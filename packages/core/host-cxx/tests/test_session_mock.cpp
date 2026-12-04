@@ -312,6 +312,16 @@ void test_scene_reader_and_session_mock() {
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);
 
+    // Invoke `focus_traverse` wrapper (valid call + scrolled flag + null out_target rejection).
+    uint32_t focus_target = 0u;
+    uint32_t focus_out_flags = 0u;
+    CHECK(sess->focus_traverse(0u, NV_FOCUS_DIR_NEXT, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                               &focus_target, &focus_out_flags) == NV_RUNTIME_OK);
+    CHECK(focus_target == 1u);
+    CHECK(focus_out_flags == NV_FOCUS_TRAVERSE_OUT_SCROLLED);
+    CHECK(sess->focus_traverse(0u, NV_FOCUS_DIR_NEXT, 0u, nullptr, &focus_out_flags) ==
+          NV_RUNTIME_INVALID_ARG);
+
     // Corrupted view MUST release reader lock immediately instead of leaking!
     state.corrupt_view = true;
     SceneError err = SceneError::None;

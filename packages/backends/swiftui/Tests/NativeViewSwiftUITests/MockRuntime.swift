@@ -60,6 +60,8 @@ final class MockRuntime: @unchecked Sendable {
     var intrinsicInvalidatedClearCount = 0
     var measureCalls: [(constraints: NvSizeConstraints, flags: UInt32)] = []
     var measureHandler: ((NvSizeConstraints, UInt32) -> NvSurfaceMeasure)?
+    var focusTraverseCalls: [(current: UInt32, direction: UInt8, flags: UInt32)] = []
+    var focusTraverseHandler: ((UInt32, UInt8, UInt32) -> (UInt32, UInt32))?
     var failCallbackClearWith: Int32?
     var onDispatchEvents: (([NativeViewSwiftUI.NvEvent]) -> Void)?
     var resourcePayloadCalls = 0
@@ -87,6 +89,7 @@ final class MockRuntime: @unchecked Sendable {
         hostCallbackSets = []; completedRequests = []; pushedEvents = []; publishedChannels = []
         intrinsicInvalidated = (nil, nil); intrinsicInvalidatedSetCount = 0; intrinsicInvalidatedClearCount = 0
         measureCalls = []; measureHandler = nil
+        focusTraverseCalls = []; focusTraverseHandler = nil
         failCallbackClearWith = nil; onDispatchEvents = nil; resourcePayloadCalls = 0
         registeredInterfaces = []; unregisteredInterfaces = []
     }
@@ -426,10 +429,18 @@ final class MockRuntime: @unchecked Sendable {
             m.loads.append((String(decoding: UnsafeBufferPointer(start: path.ptr, count: path.len), as: UTF8.self), carry))
             return m.status()
         }
-        a.focus_traverse = { _, _, _, _, outTarget, outFlags in
-            outTarget?.pointee = 0
-            outFlags?.pointee = 0
-            return MockRuntime.shared.status()
+        a.focus_traverse = { _, current, direction, flags, outTarget, outFlags in
+            let m = MockRuntime.shared
+            m.focusTraverseCalls.append((current, direction, flags))
+            if let handler = m.focusTraverseHandler {
+                let (target, outF) = handler(current, direction, flags)
+                outTarget?.pointee = target
+                outFlags?.pointee = outF
+            } else {
+                outTarget?.pointee = 0
+                outFlags?.pointee = 0
+            }
+            return m.status()
         }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)

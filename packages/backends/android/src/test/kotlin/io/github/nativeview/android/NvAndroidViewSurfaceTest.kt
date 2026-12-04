@@ -66,6 +66,10 @@ class NvAndroidViewSurfaceTest {
         var closeDeferred: Boolean = false
         var refuseCloseOffThread: Boolean = false
         val sentRings = ArrayList<EventRingReader>()
+        var onSendHook: (() -> Unit)? = null
+        var focusTraverseCalls: Int = 0
+        var lastFocusTraverseFlags: Int = 0
+        var focusTraverseHandler: ((Int, Int, Int) -> Pair<Int, Int>)? = null
 
         override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
@@ -192,6 +196,20 @@ class NvAndroidViewSurfaceTest {
         override fun dispatchesSynchronously(): Boolean = !paired
         override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
         override fun pressHit(x: Float, y: Float): Long = 0L
+        override fun focusTraverse(
+            currentNodeId: Int,
+            direction: Int,
+            flags: Int,
+            outTarget: IntArray,
+            outFlags: IntArray,
+        ): Int {
+            focusTraverseCalls++
+            lastFocusTraverseFlags = flags
+            val res = focusTraverseHandler?.invoke(currentNodeId, direction, flags) ?: (0 to 0)
+            outTarget[0] = res.first
+            outFlags[0] = res.second
+            return NvRuntimeAbi.STATUS_OK
+        }
         override fun resource(id: Int): ByteBuffer? = null
         override fun resourceKind(): Key64 = Key64.ZERO
 
@@ -199,6 +217,7 @@ class NvAndroidViewSurfaceTest {
             val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
             writer.write(ring)
             sentRings.add(EventRingReader().attach(ring.buffer().array().copyOf(ring.length())))
+            onSendHook?.invoke()
             return NvRuntimeAbi.STATUS_OK
         }
 
@@ -530,5 +549,78 @@ class NvAndroidViewSurfaceTest {
         backend.emittedConsumer!!.onEmittedEvents(ring.buffer().array().copyOf(ring.length()))
         assertEquals(listOf("first"), delivered)
         assertTrue(view.isDestroyed)
+    }
+
+    @Test
+    fun tabKeyDelegatesToRendererFocusNodeHonorsNoWrapModalTrapAndDestroyGuard() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val customKey = Key64.of("nv.test.focus_component")
+        var componentFocusCalls = 0
+        val comp = object : NvAndroidNativeViewComponent {
+            override fun tableKey(): Key64 = customKey
+            override fun clear() = Unit
+            override fun mount(
+                ctx: android.content.Context,
+                nodeId: Int,
+                subtag: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                host: FrameHost,
+                density: Float,
+            ): android.view.View = FrameLayout(ctx)
+            override fun sync(
+                view: android.view.View,
+                nodeId: Int,
+                scene: io.github.nativeview.host.SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                host: FrameHost,
+                density: Float,
+                full: Boolean,
+            ) = Unit
+            override fun unmount(view: android.view.View, nodeId: Int) = Unit
+            override fun focus(view: android.view.View): Boolean {
+                componentFocusCalls++
+                return true
+            }
+        }
+        val scene = TestScene(frameId = 1L).node(2, 1, 0f, 0f, 120f, 40f)
+        val t = scene.table(customKey, 1)
+        val tagField = io.github.nativeview.host.FieldSpec(
+            0, 0, 32, io.github.nativeview.host.FieldKind.U32,
+            io.github.nativeview.host.OptEncoding.REQUIRED,
+            io.github.nativeview.host.FieldSpec.NO_WORD,
+            io.github.nativeview.host.FieldSpec.NO_WORD, false,
+        )
+        scene.set(t, 2, tagField, 1).primary(2, 0)
+        backend.nextScene = scene
+        val view = NvAndroidViewSurface(context, 8, backend)
+        view.registerComponent(comp)
+        assertTrue(view.render())
+
+        val node2 = scene.id(2)
+        // 1. Tab delegates to NvAndroidNativeViewComponent.focus via renderer.focusNode.
+        backend.focusTraverseHandler = { _, _, _ -> node2 to 0 }
+        assertTrue(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertEquals(
+            NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP or NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+            backend.lastFocusTraverseFlags,
+        )
+        assertEquals(1, componentFocusCalls)
+
+        // 2. Boundary exit (target == 0, !trapped) returns false so Android moves focus outside.
+        backend.focusTraverseHandler = { _, _, _ -> 0 to 0 }
+        assertFalse(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+
+        // 3. Modal trap (target == 0, TRAPPED) consumes Tab.
+        backend.focusTraverseHandler = { _, _, _ -> 0 to NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED }
+        assertTrue(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+
+        // 4. Destroy triggered during sendKey aborts before focusTraverse.
+        val callsBefore = backend.focusTraverseCalls
+        backend.onSendHook = { view.destroy() }
+        assertFalse(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
+        assertTrue(view.isDestroyed)
+        assertEquals(callsBefore, backend.focusTraverseCalls)
     }
 }

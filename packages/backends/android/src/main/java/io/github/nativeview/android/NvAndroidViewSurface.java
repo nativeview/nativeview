@@ -348,6 +348,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final int action = event.getAction();
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
+            if (destroyed) return false;
         }
         if (action == KeyEvent.ACTION_DOWN
                 && code == KeyEvent.KEYCODE_TAB
@@ -369,16 +370,12 @@ public final class NvAndroidViewSurface extends FrameLayout {
         if (st != NvRuntimeAbi.STATUS_OK) return false;
         if ((focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
             backend.render();
+            if (destroyed) return false;
         }
         final int target = focusTargetOut[0];
         final boolean trapped = (focusFlagsOut[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED) != 0;
         if (target == 0) return trapped;
-        final View view = renderer.viewOf(target);
-        if (view != null) {
-            if (!view.isFocusable()) view.setFocusable(true);
-            view.requestFocus();
-            return true;
-        }
+        if (renderer.focusNode(target)) return true;
         return trapped;
     }
 

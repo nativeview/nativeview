@@ -345,11 +345,13 @@ public final class NvSurfaceController: ObservableObject {
 
     /// Advances focus in `direction` (`NV_FOCUS_DIR_*`) through the runtime's unified
     /// `FocusTraversalPolicy`, dispatching `Blur`/`Focus` events and pumping when scroll-into-view
-    /// moved a scroll container. Returns `true` when focus moved or an active modal trapped Tab.
+    /// moved a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces
+    /// yield Tab at the boundary (blurring any previously focused node on exit) while modals still
+    /// trap unconditionally. Returns `true` when focus moved or an active modal trapped Tab.
     @discardableResult
     public func traverseFocus(
         direction: UInt8,
-        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
+        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
     ) -> Bool {
         guard let outcome = try? session.focusTraverse(
             current: NodeId(raw: focusedNodeId),
@@ -363,6 +365,11 @@ public final class NvSurfaceController: ObservableObject {
         }
         let next = outcome.target.raw
         if next == 0 {
+            if !outcome.isTrapped, focusedNodeId != 0 {
+                let prev = focusedNodeId
+                focusedNodeId = 0
+                dispatchEvent(NvEvent(surfaceId: surfaceId, nodeId: prev, timestampUs: NvEvent.nowUs(), kind: .blur))
+            }
             return outcome.isTrapped
         }
         if next != focusedNodeId {
@@ -379,11 +386,14 @@ public final class NvSurfaceController: ObservableObject {
         return true
     }
 
-    /// Handles a hardware `Tab` / `Shift+Tab` press via `traverseFocus`.
+    /// Handles a hardware `Tab` / `Shift+Tab` press via `traverseFocus` (`NO_WRAP` outside modals).
     @discardableResult
-    public func handleTabKey(reverse: Bool) -> Bool {
+    public func handleTabKey(
+        reverse: Bool,
+        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
+    ) -> Bool {
         let dir = UInt8(reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT)
-        return traverseFocus(direction: dir, flags: UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW))
+        return traverseFocus(direction: dir, flags: flags)
     }
 
     @discardableResult

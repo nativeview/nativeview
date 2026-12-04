@@ -346,7 +346,15 @@ class NvSurfaceController(
     private val scratchWriter = BinWriter()
 
     init {
-        host.setFrameListener { reader, resources -> NvSceneCapture.capture(reader, resources, scene, components) }
+        host.setFrameListener { reader, resources ->
+            NvSceneCapture.capture(reader, resources, scene, components)
+            if (focusedNodeId != 0) {
+                val idx = reader.resolve(focusedNodeId)
+                if (idx < 0 || reader.facts().focusableAt(idx) == 0) {
+                    focusedNodeId = 0
+                }
+            }
+        }
     }
 
     private fun dispatchEmittedBatch(batchBytes: ByteArray) {
@@ -509,7 +517,14 @@ class NvSurfaceController(
         if ((outFlags and NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
             render()
         }
-        if (target == 0) return trapped
+        if (target == 0) {
+            if (!trapped && focusedNodeId != 0) {
+                val prev = focusedNodeId
+                focusedNodeId = 0
+                host.send { it.blur(prev, now()) }
+            }
+            return trapped
+        }
         if (target != focusedNodeId) {
             val prev = focusedNodeId
             focusedNodeId = target
@@ -522,11 +537,17 @@ class NvSurfaceController(
         return true
     }
 
+    /** Clears tracked focus without emitting an extra blur (e.g. when Compose clears focus on modal open). */
+    internal fun clearFocusedNode() {
+        focusedNodeId = 0
+    }
+
     /** The overlays one press light-dismisses, front to back (reused). */
     private val closes = CloseBatch()
     private val focusTargetOut = IntArray(1)
     private val focusFlagsOut = IntArray(1)
-    private var focusedNodeId = 0
+    var focusedNodeId: Int = 0
+        private set
 
     /** Encodes a `BinWriter` payload and sends a named `nv.custom` event to the runtime. */
     fun dispatchCustom(name: String, nodeId: Int = 0, encode: (BinWriter) -> Unit): Int {

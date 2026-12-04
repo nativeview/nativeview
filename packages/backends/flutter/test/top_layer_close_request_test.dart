@@ -141,4 +141,32 @@ void main() {
     expect(c.focusedNodeId, 0, reason: 'a node in a closed overlay cannot hold focus');
     expect(sentClose(), isFalse);
   });
+
+  testWidgets('Tab traverses focus with NO_WRAP exit blur and traps inside an open modal', (tester) async {
+    await tester.pumpWidget(liveHost(c, autofocus: true));
+    await settle(tester, c);
+    // Walk to the last focusable via runtime policy, then verify Tab exits cleanly and blurs it.
+    final last = c.session.focusTraverse(0, nvFocusDirLast).target;
+    expect(last, isNot(0));
+    c.reportFocus(last, focused: true);
+    await settle(tester, c);
+    expect(c.focusedNodeId, last);
+    seen.clear();
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.tab), isFalse,
+        reason: 'Tab at boundary outside modal yields focus under NO_WRAP');
+    expect(c.focusedNodeId, 0, reason: 'exiting surface clears tracked focus');
+    expect(seen.any((e) => e.interaction == NvInteractionEvent.blur && e.nodeId == last), isTrue,
+        reason: 'exiting surface emits Blur for the previously focused node');
+
+    // Inside a modal, Tab stays trapped even past the last focusable in the modal.
+    await openModal(tester);
+    final modalLast = c.session.focusTraverse(0, nvFocusDirLast).target;
+    expect(modalLast, isNot(0));
+    c.reportFocus(modalLast, focused: true);
+    await settle(tester, c);
+    seen.clear();
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.tab), isTrue,
+        reason: 'Tab inside an open modal is trapped and never escapes');
+    expect(c.focusedNodeId, isNot(0), reason: 'focus stays inside the modal');
+  });
 }

@@ -252,6 +252,13 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   c.that(ideal.width > 0 && ideal.height > 0, 'ideal measureSurface returns positive size');
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => attached.measureSurface(minW: -1), 'negative minW rejected');
 
+  // 1b. `focusTraverse`: traverses live kitchen-sink focusables and rejects invalid direction.
+  final firstFocus = attached.focusTraverse(0, nvFocusDirFirst);
+  c.that(firstFocus.target != 0, 'focusTraverse(First) finds a focusable in kitchen sink');
+  final nextFocus = attached.focusTraverse(firstFocus.target, nvFocusDirNext, flags: nvFocusTraverseNoWrap);
+  c.that(nextFocus.target != firstFocus.target, 'focusTraverse(Next) advances from First');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => attached.focusTraverse(0, 99), 'invalid focus direction rejected');
+
   // 2. `setIntrinsicSizeInvalidatedListener`: register, re-register, and clear cleanly.
   attached.setIntrinsicSizeInvalidatedListener(() {});
   attached.setIntrinsicSizeInvalidatedListener(() {});

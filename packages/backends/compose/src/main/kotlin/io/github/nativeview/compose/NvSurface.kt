@@ -140,7 +140,10 @@ fun NvSurface(
     }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(scene.topmostModal) {
-        if (scene.topmostModal != 0) focusManager.clearFocus(force = true)
+        if (scene.topmostModal != 0) {
+            focusManager.clearFocus(force = true)
+            controller.clearFocusedNode()
+        }
     }
     Box(
         modifier

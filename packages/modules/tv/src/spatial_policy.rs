@@ -233,7 +233,7 @@ impl<Inner: FocusTraversalPolicy> FocusTraversalPolicy for SpatialFocusPolicy<In
                 .and_then(|s| overrides.get(s as usize))
                 .filter(|&&(oid, _)| oid == id)
                 .map(|&(_, o)| o);
-            let mut node = SpatialFocusNode::new(id, rect).with_traps_focus(trapped);
+            let mut node = SpatialFocusNode::new(id, rect);
             if let Some(o) = ov {
                 node.group = o.group;
                 node.next = o.next;

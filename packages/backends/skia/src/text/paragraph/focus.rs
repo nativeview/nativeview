@@ -35,8 +35,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Computes the next focus target in `direction` under the scene's installed
-    /// [`FocusTraversalPolicy`], syncing compositor scroll offsets and open overlays when
-    /// `SCROLL_INTO_VIEW` moves any scroll container.
+    /// [`FocusTraversalPolicy`], revealing the resolved target via [`Self::scroll_into_view`]
+    /// (inline paragraph bounds, live animated transforms, compositor scroll sync, and overlays)
+    /// when `SCROLL_INTO_VIEW` is requested.
     pub fn traverse_focus(
         &mut self,
         store: &NodeStore,
@@ -44,18 +45,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         direction: FocusMove,
         flags: FocusTraverseFlags,
     ) -> FocusTraversalOutcome {
-        let outcome = self
-            .layout_tree
-            .scene_mut()
-            .traverse_focus(store, current, direction, flags);
-        if outcome.scrolled {
-            self.reconcile_overlays_if_open(store);
-            let count = self.layout_tree.scene().last_focus_scroll_dirty().len();
-            for idx in 0..count {
-                let pid = self.layout_tree.scene().last_focus_scroll_dirty()[idx];
-                let (cx, cy) = self.layout_tree.scene().scroll_offset(pid);
-                self.update_scene_scroll(store, pid, cx, cy);
-            }
+        let mut outcome = self.layout_tree.scene_mut().traverse_focus(
+            store,
+            current,
+            direction,
+            flags.without(FocusTraverseFlags::SCROLL_INTO_VIEW),
+        );
+        if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
+            && let Some(target) = outcome.target
+        {
+            outcome.scrolled = self.scroll_into_view(store, target);
         }
         outcome
     }

@@ -111,7 +111,10 @@ class _NvCanvasViewState extends State<NvCanvasView> {
       if (kb.isControlPressed || kb.isAltPressed || kb.isMetaPressed) {
         return KeyEventResult.ignored;
       }
-      final handled = c.traverseFocus(reverse: kb.isShiftPressed);
+      final handled = c.traverseFocus(
+        reverse: kb.isShiftPressed,
+        flags: nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+      );
       return handled ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     if (event.logicalKey != LogicalKeyboardKey.escape) {

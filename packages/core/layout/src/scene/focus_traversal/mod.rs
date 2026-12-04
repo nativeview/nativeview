@@ -18,12 +18,13 @@ use nativeview_abi::{
 };
 use nativeview_engine::{
     LayoutRect, Viewport, is_focusable_node, is_focusable_self, is_subtree_closed_overlay,
+    is_tabbable_self,
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::semantics::{
     SemanticStyleOracle, resolve_effective_disabled, resolve_effective_visibility_hidden,
 };
-use nativeview_tables::tables::{Interaction, Overlay, OverlayFlags, Visibility};
+use nativeview_tables::tables::{Overlay, OverlayFlags, Visibility};
 
 use crate::StoreLayoutEngine;
 
@@ -77,6 +78,11 @@ impl FocusTraverseFlags {
     #[inline]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
+    }
+
+    #[inline]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 }
 
@@ -184,12 +190,18 @@ impl FocusTraversalScratch {
 
 pub(crate) trait FocusLayoutLookup {
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect>;
+    fn visual_rect_of(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect>;
 }
 
-impl<L: StoreLayoutEngine> FocusLayoutLookup for L {
+impl<L: StoreLayoutEngine> FocusLayoutLookup for LaidOutScene<L> {
     #[inline]
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
-        StoreLayoutEngine::layout_of(self, id)
+        LaidOutScene::layout_of(self, id)
+    }
+
+    #[inline]
+    fn visual_rect_of(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect> {
+        LaidOutScene::visual_rect_of(self, store, id)
     }
 }
 
@@ -236,16 +248,19 @@ impl<'a> FocusTraversalCtx<'a> {
 
     #[inline]
     pub fn topmost_modal_index(&self) -> Option<usize> {
-        let modal = self.overlays.topmost_modal()?;
-        self.overlays
-            .open_overlays()
-            .iter()
-            .position(|ro| ro.node == modal)
+        self.overlays.topmost_modal_index()
     }
 
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.layout.layout_of(id)
+    }
+
+    /// Viewport-space visual rectangle of `id` accounting for ancestor scroll offsets, sticky
+    /// clamping, 2D transforms, and hoisted open-overlay positioning.
+    #[inline]
+    pub fn visual_rect_of(&self, id: NodeId) -> Option<LayoutRect> {
+        self.layout.visual_rect_of(self.store, id)
     }
 
     #[inline]
@@ -262,12 +277,7 @@ impl<'a> FocusTraversalCtx<'a> {
     /// Canonical tabbability check: focusable and `tab_index` is absent or `>= 0`.
     #[inline]
     pub fn is_tabbable(&self, id: NodeId) -> bool {
-        self.is_focusable(id)
-            && self
-                .store
-                .try_row::<Interaction>(id)
-                .and_then(|i| i.tab_index())
-                .is_none_or(|ti| ti >= 0)
+        self.is_focusable(id) && is_tabbable_self(self.store, id)
     }
 
     /// Returns `true` when `id` is connected and not inert under the topmost open modal.
@@ -300,8 +310,9 @@ impl<'a> FocusTraversalCtx<'a> {
     }
 
     /// Walks every focusable, non-hidden node in the active focus scope in document pre-order,
-    /// passing `(node_id, viewport_rect)` where open-overlay subtrees are translated into viewport
-    /// coordinates. Zero heap allocations once scratch buffers are warm.
+    /// passing `(node_id, viewport_rect)` resolved via [`LaidOutScene::visual_rect_of`] (scroll
+    /// offsets, sticky clamping, 2D transforms, and hoisted open overlays). Zero heap allocations
+    /// once scratch buffers are warm.
     pub fn visit_active_scope_focusables(
         &mut self,
         mut visit: impl FnMut(NodeId, Option<LayoutRect>),
@@ -315,25 +326,11 @@ impl<'a> FocusTraversalCtx<'a> {
             cascade,
             overlays,
             &mut self.scratch.dfs_stack,
-            &mut |s, id, eff_hidden, active_ov| {
-                if eff_hidden || !is_focusable_self(s, id) || cascade.is_inert(s, id) {
+            &mut |s, id, eff_hidden, _active_ov| {
+                if eff_hidden || !is_focusable_self(s, id) {
                     return;
                 }
-                let rect = layout.layout_of(id).map(|r| match active_ov {
-                    Some(ov) => {
-                        let (dx, dy) = layout
-                            .layout_of(ov.node)
-                            .map_or((0.0, 0.0), |base| (ov.origin_x - base.x, ov.origin_y - base.y));
-                        LayoutRect {
-                            x: r.x + dx,
-                            y: r.y + dy,
-                            width: r.width,
-                            height: r.height,
-                        }
-                    }
-                    None => r,
-                });
-                visit(id, rect);
+                visit(id, layout.visual_rect_of(s, id));
             },
         );
     }
@@ -361,21 +358,9 @@ pub(super) fn walk_active_scope<'a>(
     visit: &mut impl FnMut(&NodeStore, NodeId, bool, Option<ResolvedOverlay>),
 ) {
     let open = overlays.open_overlays();
-    if let Some(modal_id) = overlays.topmost_modal() {
-        if let Some(modal_idx) = open.iter().position(|ro| ro.node == modal_id) {
-            for &ov in &open[modal_idx..] {
-                walk_root(store, cascade, overlays, dfs_stack, ov.node, Some(ov), visit);
-            }
-        } else {
-            walk_root(
-                store,
-                cascade,
-                overlays,
-                dfs_stack,
-                modal_id,
-                overlays.get(modal_id),
-                visit,
-            );
+    if let Some(modal_idx) = overlays.topmost_modal_index() {
+        for &ov in &open[modal_idx..] {
+            walk_root(store, cascade, overlays, dfs_stack, ov.node, Some(ov), visit);
         }
     } else {
         walk_root(store, cascade, overlays, dfs_stack, NodeId::ROOT, None, visit);
@@ -454,6 +439,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         direction: FocusMove,
         flags: FocusTraverseFlags,
     ) -> FocusTraversalOutcome {
+        self.focus_scratch.scroll_dirty.clear();
+
+        // Zero-alloc swaps: `TabOrderPolicy` is a ZST (`Box::new` does not allocate) and
+        // `FocusTraversalScratch` moves only Vec headers, letting `&*self` serve `visual_rect_of`.
+        let mut policy = std::mem::replace(&mut self.focus_policy, Box::new(TabOrderPolicy));
+        let mut scratch = std::mem::take(&mut self.focus_scratch);
         let mut outcome = {
             let cascade: StyleCascade<'_, dyn ResponsivePatches + '_> = StyleCascade {
                 responsive: &self.layout,
@@ -464,19 +455,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 store,
                 cascade,
                 overlays: &self.overlays,
-                layout: &self.layout,
+                layout: &*self,
                 viewport: self.viewport,
-                scratch: &mut self.focus_scratch,
+                scratch: &mut scratch,
             };
-            self.focus_policy.traverse(&mut ctx, current, direction, flags)
+            policy.traverse(&mut ctx, current, direction, flags)
         };
+        self.focus_policy = policy;
+        self.focus_scratch = scratch;
 
         if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
             && let Some(target) = outcome.target
             && let Some(rect) = self.layout_of(target)
         {
             let mut dirty = std::mem::take(&mut self.focus_scratch.scroll_dirty);
-            dirty.clear();
             let scrolled = self.scroll_into_view_box_with_transform(
                 store,
                 target,

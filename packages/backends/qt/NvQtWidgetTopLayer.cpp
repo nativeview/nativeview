@@ -213,9 +213,10 @@ bool NvQtWidget::Impl::trap_tab(bool next) {
           QtWidgetSyncContext ctx{owner_, this};
           if (native_components_.focus_native(v->primary_slot, ctx, v->widget)) return true;
         }
-        if (v->widget != nullptr) {
+        if (v->widget != nullptr && tab_candidate(v->widget, owner_) &&
+            v->widget != owner_->focusWidget()) {
           v->widget->setFocus(next ? Qt::TabFocusReason : Qt::BacktabFocusReason);
-          return true;
+          if (owner_->focusWidget() == v->widget || v->widget->hasFocus()) return true;
         }
       }
     }

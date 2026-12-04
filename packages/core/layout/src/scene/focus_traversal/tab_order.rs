@@ -3,7 +3,6 @@
 use nativeview_abi::FocusMove;
 use nativeview_engine::is_focusable_self;
 use nativeview_store::NodeId;
-use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::Interaction;
 
 use super::{
@@ -45,7 +44,6 @@ impl FocusTraversalPolicy for TabOrderPolicy {
 
         let mut cur_in_dfs = false;
         let mut nat_pos_at_cur = 0usize;
-        let mut pos_count_at_cur = 0usize;
 
         walk_active_scope(
             store,
@@ -56,9 +54,8 @@ impl FocusTraversalPolicy for TabOrderPolicy {
                 if current == Some(id) {
                     cur_in_dfs = true;
                     nat_pos_at_cur = scratch.natural_buf.len();
-                    pos_count_at_cur = scratch.positive_buf.len();
                 }
-                if eff_hidden || !is_focusable_self(s, id) || cascade.is_inert(s, id) {
+                if eff_hidden || !is_focusable_self(s, id) {
                     return;
                 }
                 let tab_index = s.try_row::<Interaction>(id).and_then(|i| i.tab_index());
@@ -132,8 +129,6 @@ impl FocusTraversalPolicy for TabOrderPolicy {
                     if forward {
                         if nat_pos_at_cur < nat_len {
                             (Some(scratch.natural_buf[nat_pos_at_cur]), false)
-                        } else if nat_len == 0 && pos_count_at_cur < pos_len {
-                            (Some(scratch.positive_buf[0].1), false)
                         } else if wrap_allowed {
                             (Some(combined_at(0)), true)
                         } else {
@@ -141,7 +136,7 @@ impl FocusTraversalPolicy for TabOrderPolicy {
                         }
                     } else if nat_pos_at_cur > 0 {
                         (Some(scratch.natural_buf[nat_pos_at_cur - 1]), false)
-                    } else if nat_len == 0 && pos_count_at_cur > 0 {
+                    } else if pos_len > 0 {
                         (Some(scratch.positive_buf[pos_len - 1].1), false)
                     } else if wrap_allowed {
                         (Some(combined_at(total - 1)), true)

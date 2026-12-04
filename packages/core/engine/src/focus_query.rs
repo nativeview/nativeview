@@ -187,7 +187,7 @@ pub fn first_focusable_in_subtree<O: SemanticStyleOracle + ?Sized>(
 
 /// [`is_focusable_self`] without a negative `tab_index` (same pruned-DFS contract).
 #[inline]
-pub(crate) fn is_tabbable_self(store: &NodeStore, id: NodeId) -> bool {
+pub fn is_tabbable_self(store: &NodeStore, id: NodeId) -> bool {
     is_focusable_self(store, id)
         && store
             .try_row::<Interaction>(id)

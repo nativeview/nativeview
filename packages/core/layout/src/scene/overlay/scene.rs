@@ -111,6 +111,12 @@ impl OverlayState {
         self.topmost_modal.map(|i| self.resolved[i as usize].node)
     }
 
+    /// Paint-order index in [`Self::open_overlays`] of the topmost resolved modal, in O(1).
+    #[inline]
+    pub fn topmost_modal_index(&self) -> Option<usize> {
+        self.topmost_modal.map(|i| i as usize)
+    }
+
     /// `true` when a modal is resolved and `id`'s nearest resolved ancestor-or-self overlay is
     /// painted below the topmost modal, or there is none (the background): HTML modal-dialog
     /// `inert`. O(depth) with an O(1) paint position per hop. Non-modal backdrop scrims block

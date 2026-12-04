@@ -7,8 +7,8 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    core_realization_order, register_core_tables, FlexDirection, Interaction, Layout, Overlay,
-    OverlayFlags, OverlayLayer,
+    core_realization_order, register_core_tables, FlexDirection, Interaction, Layout, Overflow,
+    Overlay, OverlayFlags, OverlayLayer, Scroll, Visual,
 };
 use nativeview_tv::{
     FocusDirection, SpatialFocusGroupId, SpatialFocusOverrides, SpatialFocusPolicy,
@@ -241,5 +241,131 @@ fn spatial_policy_warm_traversal_is_zero_alloc() {
     assert_eq!(
         allocs, 0,
         "warm SpatialFocusPolicy::traverse must perform 0 heap allocations"
+    );
+}
+
+#[test]
+fn spatial_policy_multi_group_modal_allows_cross_group_navigation_while_trapped() {
+    let (mut store, mut scene, grid) = make_grid_scene();
+    let mut changes = ChangeSet::default();
+    let existing_root = store.children(NodeId::ROOT).to_vec();
+    let (m_top, m_bottom) = {
+        let mut tx = store.tx();
+        let modal = tx.create();
+        tx.edit::<Layout>(modal)
+            .width(Length::points(240.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Overlay>(modal)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN);
+        let m_top = tx.create();
+        tx.edit::<Layout>(m_top)
+            .width(Length::points(200.0))
+            .height(Length::points(80.0));
+        tx.edit::<Interaction>(m_top).focusable(true);
+        let m_bottom = tx.create();
+        tx.edit::<Layout>(m_bottom)
+            .width(Length::points(200.0))
+            .height(Length::points(80.0));
+        tx.edit::<Interaction>(m_bottom).focusable(true);
+        tx.set_children(modal, &[m_top, m_bottom]);
+        let mut next_root = existing_root;
+        next_root.push(modal);
+        tx.set_children(NodeId::ROOT, &next_root);
+        tx.commit_into(&mut changes);
+        (m_top, m_bottom)
+    };
+    scene.commit_frame(&store, &changes);
+
+    let mut policy = SpatialFocusPolicy::new();
+    policy.set_group(m_top, Some(SpatialFocusGroupId(10)));
+    policy.set_group(m_bottom, Some(SpatialFocusGroupId(20)));
+    scene.set_focus_traversal_policy(Box::new(policy));
+
+    // Must move across distinct groups inside the same modal without locking inside group 10.
+    let down = scene.traverse_focus(&store, Some(m_top), FocusMove::Down, FocusTraverseFlags::NONE);
+    assert_eq!(down.target, Some(m_bottom));
+    assert!(down.trapped);
+
+    let up = scene.traverse_focus(&store, Some(m_bottom), FocusMove::Up, FocusTraverseFlags::NONE);
+    assert_eq!(up.target, Some(m_top));
+    assert!(up.trapped);
+
+    // Background nodes remain completely unreachable while modal is open.
+    let from_bg = scene.traverse_focus(&store, Some(grid[0][0]), FocusMove::Down, FocusTraverseFlags::NONE);
+    assert!(from_bg.trapped);
+    assert!(from_bg.target == Some(m_top) || from_bg.target == Some(m_bottom));
+}
+
+#[test]
+fn spatial_policy_uses_viewport_visual_rects_across_scroll_and_skips_degenerate_nodes() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (scroller, items, zero_sized) = {
+        let mut tx = store.tx();
+        let scroller = tx.create();
+        tx.edit::<Layout>(scroller)
+            .width(Length::points(200.0))
+            .height(Length::points(120.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(scroller).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(scroller);
+
+        let mut items = Vec::new();
+        for _ in 0..8 {
+            let cell = tx.create();
+            tx.edit::<Layout>(cell)
+                .width(Length::points(180.0))
+                .height(Length::points(60.0))
+                .flex_shrink(0.0);
+            tx.edit::<Interaction>(cell).focusable(true);
+            items.push(cell);
+        }
+        // Degenerate 0x0 focusable must be skipped cleanly without breaking spatial search.
+        let zero_sized = tx.create();
+        tx.edit::<Layout>(zero_sized)
+            .width(Length::points(0.0))
+            .height(Length::points(0.0));
+        tx.edit::<Interaction>(zero_sized).focusable(true);
+
+        let mut children = items.clone();
+        children.push(zero_sized);
+        tx.set_children(scroller, &children);
+        tx.set_children(NodeId::ROOT, &[scroller]);
+        tx.commit_into(&mut changes);
+        (scroller, items, zero_sized)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 200.0,
+        height: 120.0,
+        scale_factor: 1.0,
+    });
+    scene.set_focus_traversal_policy(Box::new(SpatialFocusPolicy::new()));
+    scene.commit_frame(&store, &changes);
+
+    // Scroll down by 240px so items[4] (y=240..300) is now at viewport y=0..60.
+    let (_, sy, _) = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 240.0);
+    assert!((sy - 240.0).abs() < 1.0);
+
+    // With no current focus, `focus_initial()` picks the top-left *in-viewport* node (items[4]),
+    // proving `visit_active_scope_focusables` supplies scrolled `visual_rect_of`, not raw layout!
+    let initial = scene.traverse_focus(&store, None, FocusMove::Down, FocusTraverseFlags::NONE);
+    assert_eq!(initial.target, Some(items[4]));
+    assert_ne!(initial.target, Some(zero_sized));
+
+    // Empty scene returns None without panicking.
+    let empty_store = NodeStore::new();
+    let mut empty_scene = LaidOutScene::new(TaffyStoreLayout::new());
+    empty_scene.set_focus_traversal_policy(Box::new(SpatialFocusPolicy::new()));
+    assert_eq!(
+        empty_scene
+            .traverse_focus(&empty_store, None, FocusMove::Down, FocusTraverseFlags::NONE)
+            .target,
+        None
     );
 }

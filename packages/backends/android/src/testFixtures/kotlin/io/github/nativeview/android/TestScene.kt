@@ -117,6 +117,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Marks [index] in the `focusable` scene fact. */
+    fun focusable(index: Int): TestScene {
+        builder.focusable(index)
+        return this
+    }
+
     fun build(): Pair<LongArray, Array<ByteBuffer?>> {
         builder.frame(frameId, epoch)
         dirty?.let { builder.dirty(*it) }

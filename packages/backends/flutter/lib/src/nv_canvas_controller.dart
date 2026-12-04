@@ -328,8 +328,14 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Advances focus via the runtime's unified `FocusTraversalPolicy` (`nvFocusDirNext` /
   /// `nvFocusDirPrev`), dispatching `Blur`/`Focus` events and ticking if `SCROLL_INTO_VIEW` moved
-  /// a scroll container. Returns `true` when focus moved or an active modal trapped Tab.
-  bool traverseFocus({required bool reverse, int flags = nvFocusTraverseScrollIntoView}) {
+  /// a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces yield Tab
+  /// cleanly to sibling Flutter widgets at the boundary (and clears `_focused` with a `Blur` on
+  /// exit); modals still trap unconditionally. Returns `true` when focus moved or an active modal
+  /// trapped Tab.
+  bool traverseFocus({
+    required bool reverse,
+    int flags = nvFocusTraverseNoWrap | nvFocusTraverseScrollIntoView,
+  }) {
     if (isDisposed) {
       return false;
     }
@@ -346,10 +352,14 @@ class NvCanvasController extends ChangeNotifier {
     }
     final next = outcome.target;
     final trapped = (outcome.flags & nvFocusTraverseOutTrapped) != 0;
+    final prev = focusedNodeId;
     if (next == 0) {
+      if (!trapped && prev != 0) {
+        _focused = 0;
+        dispatch([RuntimeEvent.focus(prev, focused: false, timestampUs: _nowUs())]);
+      }
       return trapped;
     }
-    final prev = focusedNodeId;
     if (next != prev) {
       _focused = next;
       final ts = _nowUs();

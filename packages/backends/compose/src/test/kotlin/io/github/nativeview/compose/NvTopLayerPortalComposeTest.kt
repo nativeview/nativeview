@@ -216,9 +216,62 @@ class NvTopLayerPortalComposeTest {
         )
         .facts(closeTarget = 4, topmostModal = 4)
 
+    @Test
+    fun tabTraversalBlursOnNoWrapExitTrapsModalAndPrunesStaleFocusOnFrame() {
+        val sent = ArrayList<ByteArray>()
+        var focusable2 = true
+        var frame = 1L
+        var traverseFn: (Int, Int, Int) -> Pair<Int, Int> = { _, _, _ -> 0 to 0 }
+        val node2 = (1 shl 24) or 2
+        val ctrl = NvSurfaceController(
+            fakeHost(
+                sent,
+                focusTraverseFn = { cur, dir, flags -> traverseFn(cur, dir, flags) },
+            ) {
+                TestScene(capacity = 8, frameId = frame++)
+                    .node(1, 0, 0f, 0f, 400f, 300f)
+                    .node(2, 1, 0f, 0f, 100f, 40f)
+                    .also { if (focusable2) it.focusable(2) }
+            },
+        )
+        ctrl.render()
+
+        // 1. Tab enters node2 and emits Focus.
+        traverseFn = { cur, dir, flags ->
+            assertEquals(
+                NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP or NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                flags,
+            )
+            if (cur == 0 && dir == NvRuntimeAbi.FOCUS_DIR_NEXT) node2 to 0 else 0 to 0
+        }
+        assertTrue(ctrl.traverseFocus(reverse = false))
+        assertEquals(node2, ctrl.focusedNodeId)
+
+        // 2. Tab past boundary outside modal returns false, clears focusedNodeId, and emits Blur.
+        sent.clear()
+        assertFalse(ctrl.traverseFocus(reverse = false))
+        assertEquals(0, ctrl.focusedNodeId)
+        assertEquals(1, sent.size)
+        val blurReader = EventRingReader().attach(sent[0])
+        assertEquals(NvAbi.INTERACTION_EVENT_BLUR, blurReader.event(0))
+        assertEquals(node2, blurReader.node(0))
+
+        // 3. Empty modal (target == 0, TRAPPED) consumes Tab.
+        traverseFn = { _, _, _ -> 0 to NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED }
+        assertTrue(ctrl.traverseFocus(reverse = false))
+
+        // 4. Frame capture prunes stale focusedNodeId when node stops being focusable.
+        ctrl.focusChanged(node2, true)
+        assertEquals(node2, ctrl.focusedNodeId)
+        focusable2 = false
+        ctrl.render()
+        assertEquals(0, ctrl.focusedNodeId, "unfocusable node must be pruned from focusedNodeId on frame capture")
+    }
+
     private fun fakeHost(
         sent: MutableList<ByteArray>,
         hit: () -> Long = { 0L },
+        focusTraverseFn: (Int, Int, Int) -> Pair<Int, Int> = { _, _, _ -> 0 to 0 },
         scene: () -> TestScene = ::modalScene,
     ): NvRuntimeHost =
         object : NvRuntimeHost {
@@ -242,6 +295,14 @@ class NvTopLayerPortalComposeTest {
             }
             override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = NvRuntimeAbi.STATUS_OK
             override fun pressHit(xDp: Float, yDp: Float): Long = hit()
+            override fun focusTraverse(
+                currentNodeId: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,
+            ): Int {
+                val (t, f) = focusTraverseFn(currentNodeId, direction, flags)
+                outTarget[0] = t
+                outFlags[0] = f
+                return NvRuntimeAbi.STATUS_OK
+            }
             override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = NvRuntimeAbi.STATUS_OK
             override fun drainEmittedEvents(): ByteArray? = null
             override fun snapshotState(): ByteArray? = null
