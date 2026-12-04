@@ -3,7 +3,6 @@
 #import "NveAppleComponentHost.h"
 
 #include <nve/host/close_key_press.hpp>
-#include <nve/host/controlled_text.hpp>
 #include <nve/host/owned_events.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/top_layer_policy.hpp>
@@ -12,29 +11,7 @@
 #include <atomic>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
-
-namespace nve::apple {
-
-struct TextEventSpec {
-  NveTextInputEvent kind;
-  std::string text;
-};
-
-struct AppleTextInputState {
-  nve::host::ControlledText controlled;
-  bool synced{false};
-  bool composing{false};
-  bool focused{false};
-  uint32_t max_length{0u};
-  std::string last_committed;
-  std::string pre_comp;
-  std::string comp_text;
-  std::optional<std::string> pending_app;
-};
-
-}  // namespace nve::apple
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -72,7 +49,7 @@ NS_ASSUME_NONNULL_BEGIN
   const nve::host::RuntimeSceneGuard *_Nullable _activeScene;
   nve::apple::ValueArena _arena;
   nve::host::NveValueTree _propsTree;
-  std::unordered_map<uint32_t, nve::apple::AppleTextInputState> _textInputs;
+  uint32_t _trackedFocusedNodeId;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
   /// App-local event monitors: top-layer press on pointer DOWN, Tab trapped in the topmost modal.
@@ -101,8 +78,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSError *)_errorWithCode:(NSInteger)code description:(NSString *)description;
 - (NSError *)_runtimeError:(NSString *)what status:(NveRuntimeStatus)status;
 - (NSError *)_frame0Error:(NSString *)what status:(NveRuntimeStatus)status;
-- (void)_dispatchTextEvent:(NveTextInputEvent)kind nodeId:(uint32_t)nodeId text:(NSString *)text;
-- (void)_dispatchTextEvents:(const std::vector<nve::apple::TextEventSpec> &)specs nodeId:(uint32_t)nodeId;
 /// Runs `block` with this host on the next main-queue turn, unless the host is gone by then (the
 /// block never retains it). For calls made during reconcile, which must not re-enter the runtime.
 - (void)_deferToNextTurn:(void (^)(NveAppleComponentHost *host))block;

@@ -106,9 +106,12 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
     public var tables: [Table] = []
     public var resources: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     public var boxKinds: [Int: UInt8] = [:]
+    public var focusable: Set<UInt32> = []
     public var dirtyResources: [UInt32] = []
     public var frameId: UInt64 = 1
     public var sceneEpoch: UInt32 = 1
+    public var dispatchedBatches: [[NveSwiftUI.NveEvent]] = []
+    public var onDispatchEvents: (([NveSwiftUI.NveEvent]) -> Void)?
 
     private var pinned: [UnsafeMutableRawPointer] = []
     private var tableViews: [NveTableView] = []
@@ -128,9 +131,12 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
         tables = []
         resources = [:]
         boxKinds = [:]
+        focusable = []
         dirtyResources = []
         frameId = 1
         sceneEpoch = 1
+        dispatchedBatches = []
+        onDispatchEvents = nil
     }
 
     public func intern(_ s: String) -> (off: UInt32, len: UInt32) {
@@ -283,6 +289,10 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
         for (slot, kind) in boxKinds where slot < rows.count {
             facts.boxKinds[slot] = kind
         }
+        for id in focusable {
+            let idx = NodeId(raw: id).index
+            if idx < rows.count { facts.focusable[idx] = 1 }
+        }
         return NveSceneView(
             schema_hash: NVE_RUNTIME_SCHEMA_HASH, frame_id: frameId, node_capacity: UInt32(rows.count),
             dirty_count: 0, removed_count: 0, text_slab_len: UInt32(textSlab.count),
@@ -310,7 +320,15 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
         a.attach_app_interface = { _, _ in 0 }
         a.submit_nve2 = { _, _ in 0 }
         a.tick = { _, _, ch in ch?.pointee = 1; return 0 }
-        a.dispatch_events = { _, _, ch in ch?.pointee = 0; return 0 }
+        a.dispatch_events = { _, batch, ch in
+            ch?.pointee = 0
+            if let reader = try? EventBatchReader.validate(batch: batch) {
+                let events = reader.decodeEvents()
+                NveSwiftUISceneDouble.shared.dispatchedBatches.append(events)
+                NveSwiftUISceneDouble.shared.onDispatchEvents?(events)
+            }
+            return 0
+        }
         a.hit_test = { _, _, _, out in out?.pointee = 0; return 0 }
         a.scroll_by = { _, _, _, _, ox, oy in ox?.pointee = 0; oy?.pointee = 0; return 0 }
         a.scene_acquire = { _, out in out?.pointee = NveSwiftUISceneDouble.shared.publish(); return 0 }

@@ -70,6 +70,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
+/// Delegates focus/blur/focused queries to the node's `NativeViewComponent` plugin (if any).
+- (BOOL)focusNodeId:(uint32_t)nodeId;
+- (BOOL)blurNodeId:(uint32_t)nodeId;
+- (uint32_t)focusedPluginNodeId;
 - (void)clearNativeNodeViews;
 /// Forwards OS memory pressure or backgrounding to all registered component plugins.
 - (void)notifyMemoryPressure:(NveMemoryPressureLevel)level;

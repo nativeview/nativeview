@@ -9,6 +9,8 @@
 #import "NveAppleKeyboardObserver.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSvgPlugin.h"
+#import "NveAppleTextInputPlugin.h"
+#import "NveMacInputField.h"
 
 extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_demo(uint32_t id) {
   return DemoApp::get_interface(id);
@@ -315,6 +317,7 @@ int main() {
     // 7. Core tables: secure text input, image with a11y, scroll document sizing.
     RCTNveMacComponentView *scene = make_view();
     [scene registerTablePlugin:nve::image::apple::make_image_view_component()];
+    [scene registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
     CHECK([scene.nveHost submitNve2Frame:core_table_scene()]);
     NSView *input = [scene nativeViewForNodeId:2u];
     CHECK([input isKindOfClass:[NSSecureTextField class]]);

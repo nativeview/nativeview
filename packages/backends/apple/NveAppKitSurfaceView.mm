@@ -1,7 +1,6 @@
 #import "NveAppKitSurfaceViewInternal.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
-#import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 
 #include <nve/generated/nve_tables.generated.h>
@@ -103,11 +102,6 @@ using nve::apple::NodeView;
   switch (node.kind) {
     case NodeKind::Text:
       return [[NveLabelTextField alloc] initWithFrame:NSZeroRect];
-    case NodeKind::TextInput: {
-      NSTextField *input = nve::apple::make_input_field(node.semantics.secure_text_entry);
-      input.delegate = self;
-      return input;
-    }
     case NodeKind::Scroll: {
       NveMacScrollView *scroll = [[NveMacScrollView alloc] initWithFrame:NSZeroRect];
       scroll.hasVerticalScroller = YES;
@@ -146,50 +140,32 @@ using nve::apple::NodeView;
 - (void)nveUpdateNativeView:(NSView *)view forNode:(const NodeView &)node {
   [super nveUpdateNativeView:view forNode:node];
   if ([view isKindOfClass:[NveAppleContainerView class]]) ((NveAppleContainerView *)view).nveNodeId = node.node_id;
-  if ([view isKindOfClass:[NSTextField class]]) {
-    NSTextField *field = (NSTextField *)view;
+  if ([view isKindOfClass:[NveLabelTextField class]]) {
+    NveLabelTextField *lbl = (NveLabelTextField *)view;
     NSColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
-    NSFont *font = nve::apple::platform_font(
-        node.style.font_size, node.style.font_weight, node.style.italic, node.style.font_family);
-    if (node.kind == NodeKind::TextInput) {
-      [self.nveHost setTextInputMaxLength:node.semantics.max_length forNodeId:node.node_id];
-      NSString *nextVal = nve::apple::nsstring_from_utf8_or_empty(node.text);
-      const BOOL hasMarked = nve::apple::is_text_input_composing_ime(field);
-      const BOOL shouldWrite = [self.nveHost shouldApplyAppText:nextVal
-                                                       toNodeId:node.node_id
-                                                      shownText:(field.stringValue ?: @"")
-                                                  hasMarkedText:hasMarked];
-      nve::apple::apply_text_input_props(field, node.text, node.semantics, shouldWrite == YES);
-      field.textColor = color;
-      field.font = font;
-    } else {
-      // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
-      // its attributes) through `NveLabelCell`; field-level font / color / alignment setters would
-      // only rewrite that string on every update. Wrapping still steers the field editor.
-      const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
-      const bool singleLineNoWrap = node.style.white_space == NVE_WHITE_SPACE_NO_WRAP;
-      const bool preservePre = node.style.white_space == NVE_WHITE_SPACE_PRE;
-      field.usesSingleLineMode = singleLineNoWrap ? YES : NO;
-      field.cell.wraps = (singleLineNoWrap || preservePre) ? NO : YES;
-      field.selectable = (node.style.user_select == NVE_USER_SELECT_TEXT ||
-                          node.style.user_select == NVE_USER_SELECT_ALL)
-                             ? YES
-                             : NO;
-      if ([field isKindOfClass:[NveLabelTextField class]]) {
-        NveLabelTextField *lbl = (NveLabelTextField *)field;
-        lbl.nveMaxLines = node.style.max_lines;
-        const BOOL overline = (node.style.text_decoration & NVE_TEXT_DECORATION_OVERLINE) != 0u;
-        if (lbl.nveOverline != overline || lbl.nveOverlineColor != color) {
-          lbl.nveOverline = overline;
-          lbl.nveOverlineColor = color;
-          [lbl setNeedsDisplay:YES];
-        }
-      }
-      NSAttributedString *attributed =
-          node.attributed_text != nil ? node.attributed_text : nve::apple::attributed_text(node.text, spec);
-      if (![field.attributedStringValue isEqualToAttributedString:attributed]) {
-        field.attributedStringValue = attributed;
-      }
+    // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
+    // its attributes) through `NveLabelCell`; field-level font / color / alignment setters would
+    // only rewrite that string on every update. Wrapping still steers the field editor.
+    const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
+    const bool singleLineNoWrap = node.style.white_space == NVE_WHITE_SPACE_NO_WRAP;
+    const bool preservePre = node.style.white_space == NVE_WHITE_SPACE_PRE;
+    lbl.usesSingleLineMode = singleLineNoWrap ? YES : NO;
+    lbl.cell.wraps = (singleLineNoWrap || preservePre) ? NO : YES;
+    lbl.selectable = (node.style.user_select == NVE_USER_SELECT_TEXT ||
+                      node.style.user_select == NVE_USER_SELECT_ALL)
+                         ? YES
+                         : NO;
+    lbl.nveMaxLines = node.style.max_lines;
+    const BOOL overline = (node.style.text_decoration & NVE_TEXT_DECORATION_OVERLINE) != 0u;
+    if (lbl.nveOverline != overline || lbl.nveOverlineColor != color) {
+      lbl.nveOverline = overline;
+      lbl.nveOverlineColor = color;
+      [lbl setNeedsDisplay:YES];
+    }
+    NSAttributedString *attributed =
+        node.attributed_text != nil ? node.attributed_text : nve::apple::attributed_text(node.text, spec);
+    if (![lbl.attributedStringValue isEqualToAttributedString:attributed]) {
+      lbl.attributedStringValue = attributed;
     }
   }
 
@@ -257,7 +233,6 @@ using nve::apple::NodeView;
 }
 
 - (void)nveWillDestroyNativeView:(NSView *)view forNodeId:(uint32_t)nodeId {
-  [self.nveHost clearTextInputStateForNodeId:nodeId];
   _dropTargets.erase(nodeId);
   _disabledNodes.erase(nodeId);
   _opaqueBlockers.erase(nodeId);
@@ -266,7 +241,6 @@ using nve::apple::NodeView;
     _activeDragSession = 0u;
   }
   [self _syncRegisteredDraggedTypes];
-  if ([view isKindOfClass:[NSTextField class]]) ((NSTextField *)view).delegate = nil;
   if ([view isKindOfClass:[NSScrollView class]]) {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc removeObserver:self
@@ -351,59 +325,6 @@ using nve::apple::NodeView;
                                      y:static_cast<float>(clip.bounds.origin.y)
                           contentWidth:static_cast<float>(doc.width)
                          contentHeight:static_cast<float>(doc.height)];
-}
-
-- (uint32_t)_nodeIdForControl:(id)object {
-  return [object isKindOfClass:[NSTextField class]] ? [self.nveHost nodeIdForNativeView:(NSTextField *)object] : 0u;
-}
-
-- (void)controlTextDidBeginEditing:(NSNotification *)obj {
-  if (const uint32_t nodeId = [self _nodeIdForControl:obj.object]) {
-    [self.nveHost handleTextInputFocusOnNodeId:nodeId focused:YES];
-  }
-}
-
-- (void)controlTextDidEndEditing:(NSNotification *)obj {
-  if (const uint32_t nodeId = [self _nodeIdForControl:obj.object]) {
-    [self.nveHost handleTextInputFocusOnNodeId:nodeId focused:NO];
-  }
-}
-
-- (void)controlTextDidChange:(NSNotification *)obj {
-  if (![obj.object isKindOfClass:[NSTextField class]]) return;
-  NSTextField *field = (NSTextField *)obj.object;
-  const uint32_t nodeId = [self _nodeIdForControl:field];
-  if (nodeId == 0u) return;
-  id rawEditor = obj.userInfo[@"NSFieldEditor"] ?: field.currentEditor;
-  NSTextView *editor = [rawEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)rawEditor : nil;
-  BOOL hasMarked = NO;
-  NSString *markedText = nil;
-  if (editor != nil) {
-    const NSRange r = editor.markedRange;
-    hasMarked = editor.hasMarkedText || r.length > 0;
-    if (hasMarked && r.location != NSNotFound && r.location + r.length <= editor.string.length) {
-      markedText = [editor.string substringWithRange:r];
-    }
-  }
-  __weak NSTextField *weakField = field;
-  [self.nveHost handleTextInputEditOnNodeId:nodeId
-                                       text:(field.stringValue ?: @"")
-                              hasMarkedText:hasMarked
-                                 markedText:markedText
-                                  writeBack:^(NSString *nextText) {
-                                    if (weakField != nil) nve::apple::write_text_input_preserving_selection(weakField, nextText);
-                                  }];
-}
-
-- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {
-  if (commandSelector != @selector(insertNewline:)) return NO;
-  if (![control isKindOfClass:[NSTextField class]]) return NO;
-  NSTextField *field = (NSTextField *)control;
-  if (!field.usesSingleLineMode || !field.editable || !field.enabled) return NO;
-  const uint32_t nodeId = [self _nodeIdForControl:field];
-  if (nodeId == 0u) return NO;
-  const BOOL hasMarked = textView != nil && (textView.hasMarkedText || textView.markedRange.length > 0);
-  return [self.nveHost handleTextInputSubmitOnNodeId:nodeId text:(field.stringValue ?: @"") hasMarkedText:hasMarked];
 }
 
 - (void)_handleNodeClick:(NveAppleNodePressRecognizer *)recognizer {

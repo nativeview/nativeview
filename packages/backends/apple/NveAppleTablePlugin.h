@@ -124,6 +124,12 @@ class NativeViewComponent : public ComponentPlugin {
   virtual void update_view(NvePlatformView *_Nonnull view, const TablePluginContext &ctx) = 0;
   [[nodiscard]] virtual NvePlatformView *_Nullable child_container(NvePlatformView *_Nonnull view) const { return view; }
   virtual void destroy_view(NvePlatformView *_Nonnull view, uint32_t node_id) { (void)view; (void)node_id; }
+  /// Requests platform focus on `view`; returns `true` when handled.
+  virtual bool focus_view(NvePlatformView *_Nonnull view) { (void)view; return false; }
+  /// Releases platform focus from `view`; returns `true` when handled.
+  virtual bool blur_view(NvePlatformView *_Nonnull view) { (void)view; return false; }
+  /// Returns `true` when `view` currently holds platform focus.
+  [[nodiscard]] virtual bool is_view_focused(NvePlatformView *_Nonnull view) const { (void)view; return false; }
 };
 
 }  // namespace nve::apple

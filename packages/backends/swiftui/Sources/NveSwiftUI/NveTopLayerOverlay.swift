@@ -9,13 +9,13 @@ import NveHost
 /// non-targetable, non-focusable and hidden from accessibility) and never float above the scrim.
 /// Built once per frame (`NveSceneStore.layeredSceneOverlays`), so view bodies only read it.
 public struct NveLayeredSceneOverlays: Equatable, Sendable {
-    public let backgroundInputs: [NveTextInputDescriptor]
+    public let backgroundOverlays: [NveAnyOverlayDescriptor]
     public let backgroundSelectableTexts: [NveSelectableTextDescriptor]
     public let backgroundAccessibility: [NveSceneAccessibilityElement]
-    public let topLayerInputs: [NveTextInputDescriptor]
+    public let topLayerOverlays: [NveAnyOverlayDescriptor]
     public let topLayerSelectableTexts: [NveSelectableTextDescriptor]
     public let topLayerAccessibility: [NveSceneAccessibilityElement]
-    /// The accessibility elements the canvases expose: those no native input / selectable-text view
+    /// The accessibility elements the canvases expose: those no native overlay / selectable-text view
     /// already exposes.
     public let backgroundAccessibilityLayer: [NveSceneAccessibilityElement]
     public let topLayerAccessibilityLayer: [NveSceneAccessibilityElement]
@@ -27,20 +27,20 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
     public let capturesHits: Bool
     /// `true` when at least one active paint component node requires a 1 Hz `TimelineView` redraw.
     public let hasTimeVaryingComponents: Bool
-    /// Ids the canvases skip because a native view draws them (inputs, selectable text) and the
-    /// accessibility elements those native views already expose.
+    /// Ids the canvases skip because a native view draws them (overlay components, selectable text)
+    /// and the accessibility elements those native views already expose.
     public let backgroundSkip: Skip
     public let topLayerSkip: Skip
 
     public struct Skip: Equatable, Sendable {
-        public let inputs: Set<NodeId>
+        public let overlays: Set<NodeId>
         public let texts: Set<NodeId>
         public let accessibility: Set<NodeId>
 
-        init(_ inputs: [NveTextInputDescriptor], _ texts: [NveSelectableTextDescriptor]) {
-            self.inputs = Set(inputs.map(\.id))
+        init(_ overlays: [NveAnyOverlayDescriptor], _ texts: [NveSelectableTextDescriptor]) {
+            self.overlays = Set(overlays.map(\.id))
             self.texts = Set(texts.map(\.id))
-            accessibility = self.inputs.union(self.texts)
+            accessibility = self.overlays.union(self.texts)
         }
     }
 
@@ -49,15 +49,15 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
         capturesHits: false, hasTimeVaryingComponents: false)
 
     init(
-        background: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
-        topLayer: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
+        background: ([NveAnyOverlayDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
+        topLayer: ([NveAnyOverlayDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
         overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
     ) {
         let bgSkip = Skip(background.0, background.1)
         let topSkip = Skip(topLayer.0, topLayer.1)
-        backgroundInputs = background.0
+        backgroundOverlays = background.0
         backgroundSelectableTexts = background.1
-        topLayerInputs = topLayer.0
+        topLayerOverlays = topLayer.0
         topLayerSelectableTexts = topLayer.1
         backgroundAccessibility = background.2
         topLayerAccessibility = topLayer.2
@@ -77,7 +77,7 @@ struct NveLayeredSceneKey: Equatable {
     let epoch: UInt32
     let frame: UInt64
     let componentRevision: UInt64
-    let includeTextInputs: Bool
+    let includeOverlays: Bool
     let includeSelectableText: Bool
 }
 
@@ -109,36 +109,36 @@ public extension NveSceneStore {
         } ?? false
     }
 
-    /// Background and top-layer native overlays (editable inputs, selectable text, accessibility
-    /// elements) of the published frame, built in one `SceneReader` pass and cached per frame.
-    func layeredSceneOverlays(includeTextInputs: Bool, includeSelectableText: Bool) -> NveLayeredSceneOverlays {
+    /// Background and top-layer native overlays (registered interactive overlay components,
+    /// selectable text, accessibility elements) of the published frame, cached per frame.
+    func layeredSceneOverlays(includeOverlays: Bool = true, includeSelectableText: Bool = false) -> NveLayeredSceneOverlays {
         withTables { tables in
             let key = NveLayeredSceneKey(
                 epoch: tables.scene.sceneEpoch, frame: tables.scene.frameId,
                 componentRevision: components.revision,
-                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
+                includeOverlays: includeOverlays, includeSelectableText: includeSelectableText)
             if let cached = layeredCache, cached.key == key { return cached.value }
-            let value = buildLayered(tables, includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
+            let value = buildLayered(tables, includeOverlays: includeOverlays, includeSelectableText: includeSelectableText)
             layeredCache = (key, value)
             return value
         } ?? .empty
     }
 
     private func buildLayered(
-        _ tables: NveRuntimeTables, includeTextInputs: Bool, includeSelectableText: Bool
+        _ tables: NveRuntimeTables, includeOverlays: Bool, includeSelectableText: Bool
     ) -> NveLayeredSceneOverlays {
         let policy = tables.scene.topLayer
         let modalIndex = policy.topmostModalIndex
         let hasModal = modalIndex < policy.overlays.count
-        var background: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) =
+        var background: ([NveAnyOverlayDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) =
             ([], [], [])
         if !hasModal, let root = tables.scene.index(of: .root) {
             collectSubtreeOverlays(
                 tables, root: root, translate: .zero,
-                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
-                inputs: &background.0, selectable: &background.1, accessibility: &background.2)
+                includeOverlays: includeOverlays, includeSelectableText: includeSelectableText,
+                overlays: &background.0, selectable: &background.1, accessibility: &background.2)
         }
-        var top: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) = ([], [], [])
+        var top: ([NveAnyOverlayDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) = ([], [], [])
         var capturesHits = false
         // Overlays below the topmost modal are inert like the background content.
         for i in policy.overlays.indices where !policy.isInert(i) {
@@ -149,8 +149,8 @@ public extension NveSceneStore {
             let shift = CGPoint(x: CGFloat(ov.x) - base.minX, y: CGFloat(ov.y) - base.minY)
             collectSubtreeOverlays(
                 tables, root: idx, translate: shift,
-                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
-                inputs: &top.0, selectable: &top.1, accessibility: &top.2)
+                includeOverlays: includeOverlays, includeSelectableText: includeSelectableText,
+                overlays: &top.0, selectable: &top.1, accessibility: &top.2)
         }
         let hasTimeVarying = tables.boundComponents?.hasTimeVaryingNodes(in: tables) ?? false
         return NveLayeredSceneOverlays(
@@ -176,7 +176,7 @@ public extension NveSceneStore {
     // MARK: Accessibility
 
     func accessibilityElements() -> [NveSceneAccessibilityElement] {
-        sceneOverlays(includeTextInputs: false, includeSelectableText: false).accessibility
+        sceneOverlays(includeOverlays: false, includeSelectableText: false).accessibility
     }
 
     internal func collect(
@@ -188,22 +188,22 @@ public extension NveSceneStore {
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let visible = clip.map { rect.intersection($0) } ?? rect
         let isVisible = !visible.isNull && visible.width > 0 && visible.height > 0
-        let input = t.textInput(i)
+        let overlayInfo = t.registeredOverlayComponent(at: i).flatMap {
+            $0.component.accessibilityInfo(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
+        }
         let fallback = t.registeredPaintComponent(at: i).flatMap {
             $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
         }
-        var role = Self.role(t, i, aria: a11y?.role, input: input != nil)
+        var role = Self.role(t, i, aria: a11y?.role, overlayRole: overlayInfo?.role)
         if role == .none, a11y?.role == nil, let fb = fallback { role = fb.role }
         let interactive = role == .button || role == .link || role == .textField
         var label = a11y?.label ?? ""
         var value = a11y?.value
         var hint = a11y?.hint
-        if let input {
-            if label.isEmpty { label = input.placeholder }
-            if !input.value.isEmpty {
-                value = input.secure ? String(repeating: "\u{2022}", count: input.value.count) : input.value
-            }
-            if hint == nil, !input.placeholder.isEmpty, label != input.placeholder { hint = input.placeholder }
+        if let overlayInfo {
+            if label.isEmpty { label = overlayInfo.label }
+            if let ovValue = overlayInfo.value, !ovValue.isEmpty { value = ovValue }
+            if hint == nil, let ovHint = overlayInfo.hint, !ovHint.isEmpty, label != ovHint { hint = ovHint }
         } else if label.isEmpty {
             label = interactive ? collectText(t, i) : (t.text(i) ?? fallback?.label ?? "")
             if label.isEmpty, interactive, let fb = fallback { label = fb.label }
@@ -212,7 +212,7 @@ public extension NveSceneStore {
         if expose {
             out.append(NveSceneAccessibilityElement(
                 id: id, frame: visible, label: label, value: value, hint: hint?.isEmpty == true ? nil : hint,
-                role: role, isInteractive: interactive, isSecure: input?.secure == true))
+                role: role, isInteractive: interactive, isSecure: overlayInfo?.isSecure == true))
             if interactive { return }  // A control's subtree is its label.
         }
         let clipsChildren = t.clipsChildren(i)
@@ -227,7 +227,9 @@ public extension NveSceneStore {
         }
     }
 
-    private static func role(_ t: NveRuntimeTables, _ i: Int, aria: NveAriaRole?, input: Bool) -> NveAccessibilityRole {
+    private static func role(
+        _ t: NveRuntimeTables, _ i: Int, aria: NveAriaRole?, overlayRole: NveAccessibilityRole?
+    ) -> NveAccessibilityRole {
         switch aria {
         case .button?: return .button
         case .link?: return .link
@@ -238,7 +240,7 @@ public extension NveSceneStore {
         case .text?: return .text
         default: break
         }
-        if input { return .textField }
+        if let overlayRole, overlayRole != .none { return overlayRole }
         if t.isLink(i) { return .link }
         if t.isInteractive(i) { return .button }
         if t.isScroll(i) { return .scrollView }

@@ -399,149 +399,12 @@ final class NveAppleParityTests: XCTestCase {
         XCTAssertGreaterThan(darkPixels, 40, "CoreText painted visible decorated glyphs")
     }
 
-    // MARK: 6. Editable `TextInput` IME + Echo Suppression + Mounted Overlay Skipping
-
-    @MainActor
-    func testControlledTextImeGuardEchoSuppressionAndMountedOverlaySkip() throws {
-        let state = NveControlledTextState()
-
-        // Initial app publish writes into control.
-        XCTAssertTrue(state.shouldApplyAppValue("hello", currentShownText: "", hasMarkedText: false))
-
-        // Start CJK IME composition: emits CompositionStart, NEVER TextChange.
-        let start = state.handleUserEdit(newText: "helloni", hasMarkedText: true, markedText: "ni")
-        XCTAssertEqual(start, [.compositionStart("ni")])
-        XCTAssertTrue(state.isComposing)
-
-        // While marked text is active, app re-render MUST NOT clobber active preedit.
-        XCTAssertFalse(state.shouldApplyAppValue("server-reset", currentShownText: "helloni", hasMarkedText: true))
-
-        // Preedit update emits CompositionUpdate only.
-        let update = state.handleUserEdit(newText: "hellonihao", hasMarkedText: true, markedText: "nihao")
-        XCTAssertEqual(update, [.compositionUpdate("nihao")])
-
-        // Submit (Return) during active composition is suppressed so IME can commit candidate.
-        XCTAssertNil(state.handleSubmit(currentText: "hellonihao", hasMarkedText: true))
-
-        // Candidate commit clears marked text -> emits CompositionEnd("你好") + TextChange("hello你好").
-        let commit = state.handleUserEdit(newText: "hello你好", hasMarkedText: false, markedText: nil)
-        XCTAssertEqual(commit, [.compositionEnd("你好"), .textChange("hello你好")])
-        XCTAssertFalse(state.isComposing)
-
-        // Async echo of in-flight edit is absorbed without overwriting caret/typing.
-        let typingMore = state.handleUserEdit(newText: "hello你好!", hasMarkedText: false, markedText: nil)
-        XCTAssertEqual(typingMore, [.textChange("hello你好!")])
-        XCTAssertFalse(state.shouldApplyAppValue("hello你好", currentShownText: "hello你好!", hasMarkedText: false),
-                       "stale echo of earlier in-flight edit must not clobber newer typing")
-        XCTAssertFalse(state.shouldApplyAppValue("hello你好!", currentShownText: "hello你好!", hasMarkedText: false),
-                       "latest in-flight echo absorbed")
-
-        // Genuine app transform (not in-flight) overwrites control.
-        XCTAssertTrue(state.shouldApplyAppValue("HELLO", currentShownText: "hello你好!", hasMarkedText: false))
-
-        // Host programmatic writes never emit user edit events.
-        let ignored = state.withHostWrite {
-            state.handleUserEdit(newText: "HELLO", hasMarkedText: false, markedText: nil)
-        }
-        XCTAssertTrue(ignored.isEmpty)
-
-        // Synchronous local app answer snaps back rejected/transformed edit.
-        _ = state.handleUserEdit(newText: "HELLO9", hasMarkedText: false, markedText: nil)
-        XCTAssertEqual(state.reconcileSynchronousAnswer(appValue: "HELLO", hasMarkedText: false), "HELLO")
-
-        // Blur mid-composition emits balanced CompositionEnd("") + Blur.
-        XCTAssertEqual(state.handleFocusChange(true), [.focus])
-        XCTAssertEqual(state.handleUserEdit(newText: "HELLOz", hasMarkedText: true, markedText: "z"), [.compositionStart("z")])
-        XCTAssertEqual(state.handleFocusChange(false), [.compositionEnd(""), .blur])
-        XCTAssertFalse(state.isComposing)
-
-        // Submit outside composition emits .submit.
-        XCTAssertEqual(state.handleSubmit(currentText: "HELLO", hasMarkedText: false), .submit("HELLO"))
-
-        // Verify `NveSceneStore.textInputs()` and `skipTextInputIds` passive paint skipping.
-        var s = SceneBuilder()
-        let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 80))
-        let input = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 180, height: 40))
-        s.setChildren(root, [input])
-        s.visual(root) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
-        s.visual(input) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
-        let val = s.str("VISIBLE_TEXT")
-        let ph = s.str("Enter...")
-        s.sparse(NveTables.TextInput.key, words: NveTables.TextInput.words, defaults: NveTables.TextInput.defaults, input) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, val)
-            SceneBuilder.put(&$0, NveTables.TextInput.placeholder, ph)
-            SceneBuilder.put(&$0, NveTables.TextInput.readOnly, UInt32(1))
-            SceneBuilder.put(&$0, NveTables.TextInput.inputKind, NveInputKind.email.rawValue)
-        }
-        m.scene = s
-        let controller = try NveSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
-        controller.store.sync()
-
-        let inputs = controller.store.textInputs()
-        XCTAssertEqual(inputs.count, 1)
-        XCTAssertEqual(inputs[0].id, input)
-        XCTAssertEqual(inputs[0].props.value, "VISIBLE_TEXT")
-        XCTAssertEqual(inputs[0].props.placeholder, "Enter...")
-        XCTAssertTrue(inputs[0].props.readOnly)
-        XCTAssertEqual(inputs[0].props.inputKind, .email)
-
-        func countDarkPixels(skip: Set<NodeId>) throws -> Int {
-            let canvas = Canvas { ctx, _ in
-                NveSceneRenderer.draw(store: controller.store, into: &ctx, skipTextInputIds: skip)
-            }.frame(width: 200, height: 80)
-            let r = ImageRenderer(content: canvas)
-            r.scale = 1
-            let cg = try XCTUnwrap(r.cgImage)
-            var count = 0
-            for y in 12..<48 {
-                for x in 12..<188 {
-                    let p = pixelAt(cg, x: x, y: y)
-                    if p.0 < 150 && p.1 < 150 && p.2 < 150 { count += 1 }
-                }
-            }
-            return count
-        }
-
-        XCTAssertGreaterThan(try countDarkPixels(skip: []), 30, "passive drawTextInput paints when not mounted")
-        XCTAssertEqual(try countDarkPixels(skip: [input]), 0, "mounted input skips passive canvas drawTextInput")
-    }
-
-    // MARK: 7. Deferred Silent IME Snap-Back & Unmount Race
+    // MARK: 6. Unmount Race Guard
 
     #if os(macOS)
     @MainActor
-    func testDeferredSilentImeSnapBackAndUnmountedSyncPropsRaceGuard() throws {
-        // 1. Silent IME end during update defers dispatch AND snaps back rejected commit via processNativeEdit.
-        var s = SceneBuilder()
-        let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 80))
-        let input = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 160, height: 40))
-        s.setChildren(root, [input])
-        let val = s.str("hello")
-        s.sparse(NveTables.TextInput.key, words: NveTables.TextInput.words, defaults: NveTables.TextInput.defaults, input) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, val)
-            SceneBuilder.put(&$0, NveTables.TextInput.multiline, UInt32(1))
-        }
-        m.scene = s
-        let controller = try NveSurfaceController(surfaceId: 52, getInterface: noApp, runtimeApi: MockRuntime.api)
-        controller.store.sync()
-        let desc = try XCTUnwrap(controller.store.textInputs().first)
-        let coord = NveMacTextInputRepresentable.Coordinator(descriptor: desc, controller: controller)
-        let tv = NvePlatformNSTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 40))
-        coord.textView = tv
-        tv.string = "hello"
-        _ = coord.state.shouldApplyAppValue("hello", currentShownText: "hello", hasMarkedText: false)
-        _ = coord.state.handleUserEdit(newText: "helloX", hasMarkedText: true, markedText: "X")
-        tv.string = "helloX" // Native IME silently ended without callback; app still publishes "hello".
-        m.dispatched.removeAll()
-
-        coord.state.deferAppValue("hello")
-        coord.scheduleSilentCompositionReconcile()
-        XCTAssertTrue(m.dispatched.isEmpty, "silent composition reconcile must not dispatch synchronously")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
-        XCTAssertEqual(m.dispatched.last?.map(\.kind), [.compositionEnd, .textChange])
-        XCTAssertEqual(tv.string, "hello", "rejected silent IME commit snaps back to appValue")
-
-        // 2. Unmounting before queued syncProps runs prevents stale prop push and onEvent restoration.
+    func testUnmountedSyncPropsRaceGuard() throws {
+        // Unmounting before queued syncProps runs prevents stale prop push and onEvent restoration.
         let ctrl2 = try NveSurfaceController(surfaceId: 53, getInterface: noApp, runtimeApi: MockRuntime.api)
         m.propCounts.removeAll()
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -625,7 +488,7 @@ final class NveAppleParityTests: XCTestCase {
         let lateRegistry = NveSwiftUIComponentRegistry()
         let c3 = try NveSurfaceController(surfaceId: 60, getInterface: noApp, runtimeApi: MockRuntime.api, components: lateRegistry)
         c3.store.sync()
-        _ = c3.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false)
+        _ = c3.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false)
         XCTAssertNotNil(c3.store.layeredCache)
         XCTAssertEqual(c3.store.componentRevision, 0)
         let cgBefore = try render(c3.store)

@@ -2,9 +2,11 @@
 
 #import "NveAppleSupport.h"
 
+#if TARGET_OS_OSX
+
 NS_ASSUME_NONNULL_BEGIN
 
-/// `NodeKind::TextInput` field: an unbezeled `NSTextField` (the node's CSS border, background and
+/// `nve.text_input` AppKit field: an unbezeled `NSTextField` (the node's CSS border, background and
 /// radius are its layer's) whose `NveInputCell` draws and edits its text inside the node's CSS
 /// content box (border + padding, `NveContentBoxView`), a single line vertically centered there as
 /// a web `<input>` centers it.
@@ -18,11 +20,13 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) CGRect nveContentBox;
 @end
 
-namespace nve::apple {
+namespace nve::text_input::apple {
 
 /// A new `NveInputTextField` or, for secure entry, `NveSecureInputTextField`.
 NSTextField *make_input_field(bool secure);
 
-}  // namespace nve::apple
+}  // namespace nve::text_input::apple
 
 NS_ASSUME_NONNULL_END
+
+#endif

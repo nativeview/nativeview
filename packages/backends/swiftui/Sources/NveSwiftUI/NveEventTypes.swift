@@ -10,17 +10,13 @@ public enum NveEventKind: UInt8, Sendable, Hashable {
     case press = 1
     case longPress = 2
     case scroll = 3
-    case textChange = 4
+    case tableEvent = 4
     case focus = 5
     case blur = 6
     case layout = 7
     case custom = 8
-    case compositionStart = 9
-    case compositionUpdate = 10
-    case compositionEnd = 11
     case keyDown = 12
     case keyUp = 13
-    case submit = 14
     case pointerDown = 15
     case pointerMove = 16
     case pointerUp = 17
@@ -42,7 +38,7 @@ public enum NveEventPayload: Sendable, Equatable {
     case empty
     case point(x: Float, y: Float)
     case scroll(x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0)
-    case text(String)
+    case tableText(table: Key64, event: UInt32, text: String)
     case layout(x: Float = 0, y: Float = 0, width: Float, height: Float)
     case binValue(Data)
     case key(key: String, code: String = "", modifiers: UInt8 = 0, keyCode: UInt32 = 0, isComposing: Bool = false)
@@ -153,16 +149,10 @@ public extension EventBatchBuilder {
             } else {
                 pushWheel(surface: s, node: n, timestamp: ts, deltaX: 0, deltaY: 0)
             }
-        case .textChange:
-            pushTextChange(surface: s, node: n, timestamp: ts, text: textPayload(event.payload))
-        case .submit:
-            pushSubmit(surface: s, node: n, timestamp: ts, text: textPayload(event.payload))
-        case .compositionStart:
-            pushComposition(surface: s, node: n, timestamp: ts, event: .compositionStart, text: textPayload(event.payload))
-        case .compositionUpdate:
-            pushComposition(surface: s, node: n, timestamp: ts, event: .compositionUpdate, text: textPayload(event.payload))
-        case .compositionEnd:
-            pushComposition(surface: s, node: n, timestamp: ts, event: .compositionEnd, text: textPayload(event.payload))
+        case .tableEvent:
+            if case let .tableText(table, eventId, text) = event.payload {
+                pushTableEventText(table: table, surface: s, node: n, timestamp: ts, event: eventId, text: text)
+            }
         case .scroll:
             if case let .scroll(x, y, cw, ch) = event.payload {
                 pushScroll(surface: s, node: n, timestamp: ts, x: x, y: y, contentWidth: cw, contentHeight: ch)
@@ -201,10 +191,6 @@ public extension EventBatchBuilder {
         return (0, 0)
     }
 
-    private func textPayload(_ payload: NveEventPayload) -> String {
-        if case let .text(text) = payload { return text }
-        return ""
-    }
 }
 
 public extension EventBatchReader {
@@ -273,23 +259,6 @@ public extension EventBatchReader {
             }
             return NveEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: kind, payload: payload)
         }
-        if let id = rec.textInput {
-            let kind: NveEventKind
-            switch id {
-            case .change: kind = .textChange
-            case .submit: kind = .submit
-            case .compositionStart: kind = .compositionStart
-            case .compositionUpdate: kind = .compositionUpdate
-            case .compositionEnd: kind = .compositionEnd
-            }
-            return NveEvent(
-                surfaceId: rec.surface,
-                nodeId: rec.node,
-                timestampUs: rec.timestamp,
-                kind: kind,
-                payload: .text(text(at: index))
-            )
-        }
         if rec.scrollEvent == .scroll {
             return NveEvent(
                 surfaceId: rec.surface,
@@ -306,6 +275,15 @@ public extension EventBatchReader {
                 timestampUs: rec.timestamp,
                 kind: .layout,
                 payload: .layout(x: rec.x, y: rec.y, width: rec.width, height: rec.height)
+            )
+        }
+        if rec.flags.contains(.utf8Bytes) {
+            return NveEvent(
+                surfaceId: rec.surface,
+                nodeId: rec.node,
+                timestampUs: rec.timestamp,
+                kind: .tableEvent,
+                payload: .tableText(table: rec.table, event: rec.event, text: text(at: index))
             )
         }
         return nil

@@ -20,6 +20,8 @@ import NveSvgApple
 import NveSvgSwiftUI
 import NveSwiftUI
 import NveSwiftUITestSupport
+import NveTextInputApple
+import NveTextInputSwiftUI
 import NveToggleApple
 import NveToggleSwiftUI
 import SwiftUI
@@ -31,11 +33,58 @@ final class NveStandardComponentsTests: XCTestCase {
         NveSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllEightPainters() {
+    func testStandardComponentsRegistersAllNineComponents() {
         let registry = NveStandardComponents.makeRegistry()
-        XCTAssertEqual(registry.count, 8)
+        XCTAssertEqual(registry.paintCount, 8)
+        XCTAssertEqual(registry.overlayCount, 1)
+        XCTAssertEqual(registry.count, 9)
         NveStandardComponents.register(on: registry)
-        XCTAssertEqual(registry.count, 8)
+        XCTAssertEqual(registry.paintCount, 8)
+        XCTAssertEqual(registry.overlayCount, 1)
+        XCTAssertEqual(registry.count, 9)
+    }
+
+    @MainActor
+    func testStandardComponentsMountsAndPaintsTextInputEndToEnd() throws {
+        let d = NveSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 60))
+        let input = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 40))
+        d.setChildren(root, [input])
+        d.edit(NveTables.Visual.key, words: NveTables.Visual.words, sparse: false, defaults: NveTables.Visual.defaults, root) {
+            NveSwiftUISceneDouble.put(&$0, NveTables.Visual.background, Rgba.pack(255, 255, 255))
+        }
+        d.edit(NveTables.Visual.key, words: NveTables.Visual.words, sparse: false, defaults: NveTables.Visual.defaults, input) {
+            NveSwiftUISceneDouble.put(&$0, NveTables.Visual.background, Rgba.pack(255, 255, 255))
+        }
+        let val = d.intern("HELLO")
+        let ph = d.intern("Email")
+        d.edit(
+            NveTextInputTables.TextInput.key, words: NveTextInputTables.TextInput.words,
+            sparse: true, defaults: NveTextInputTables.TextInput.defaults, input, primary: true
+        ) {
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.value, val)
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.placeholder, ph)
+            NveSwiftUISceneDouble.put(&$0, NveTextInputTables.TextInput.inputKind, NveTextInputApple.NveInputKind.email.rawValue)
+        }
+        let controller = try d.makeController(surfaceId: 54, components: NveStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        let inputs = controller.store.textInputs()
+        XCTAssertEqual(inputs.count, 1)
+        XCTAssertEqual(inputs[0].props.value, "HELLO")
+        XCTAssertEqual(inputs[0].props.placeholder, "Email")
+        XCTAssertEqual(inputs[0].props.inputKind, .email)
+        XCTAssertEqual(controller.store.textInputValue(for: input), "HELLO")
+
+        let a11y = controller.store.accessibilityElements()
+        XCTAssertEqual(a11y.first?.role, .textField)
+        XCTAssertEqual(a11y.first?.value, "HELLO")
+
+        let cg = try XCTUnwrap(nveRenderScene(controller.store, width: 220, height: 60))
+        let darkGlyphs = nveCountPixels(cg, in: CGRect(x: 12, y: 12, width: 196, height: 36)) { r, g, b, _ in
+            r < 150 && g < 150 && b < 150
+        }
+        XCTAssertGreaterThan(darkGlyphs, 20, "standard-swift text-input passive fallback renders text")
     }
 
     @MainActor

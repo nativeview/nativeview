@@ -56,8 +56,8 @@ internal struct NveEquatableDirectProps: Equatable {
 }
 
 /// SwiftUI `View` hosting an NVE app (`nve_get_interface`) on a `libnve_runtime` surface on every
-/// Apple platform: paints the runtime scene with ``NveSceneCanvasView`` (which mounts platform
-/// editable `TextInput` overlays), negotiates Model A intrinsic sizing and text baselines via
+/// Apple platform: paints the runtime scene with ``NveSceneCanvasView`` (which mounts registered
+/// interactive overlay components), negotiates Model A intrinsic sizing and text baselines via
 /// ABI v6 `measure_surface`, deduplicates prop pushes deterministically, and forwards outbound
 /// app events to `onEvent`.
 public struct NveSurfaceRepresentable: View {

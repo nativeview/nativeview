@@ -95,14 +95,25 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 #if TARGET_OS_OSX
   return [self _nodeIdAtOrAbove:[self _focusedView]];
 #else
-  for (const auto &[node, state] : _textInputs) {
-    if (state.focused) return node;
+  if (const uint32_t pluginFocused = [_reconciler focusedPluginNodeId]; pluginFocused != 0u) {
+    return pluginFocused;
   }
-  return 0u;
+  return _trackedFocusedNodeId;
 #endif
 }
 
 - (void)_focusView:(nullable NvePlatformView *)view {
+  if (view != nil) {
+    const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
+    if (nodeId != 0u && [_reconciler focusNodeId:nodeId]) {
+#if !TARGET_OS_OSX
+      UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
+#endif
+      return;
+    }
+  } else if (const uint32_t cur = [self _focusedNodeId]; cur != 0u) {
+    (void)[_reconciler blurNodeId:cur];
+  }
 #if TARGET_OS_OSX
   NSWindow *window = [_adapter nveHostRootView].window;
   if (window != nil) [window makeFirstResponder:view];  // nil: the window itself, off inert content

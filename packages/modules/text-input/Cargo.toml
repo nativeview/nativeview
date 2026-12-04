@@ -25,6 +25,14 @@ shared_value_sets = ["InputKind", "InputMode", "AutofillHint"]
 [package.metadata.nve.component]
 optional = true
 
+[package.metadata.nve.component.apple]
+subdir = "text-input/apple"
+target = "nve::text_input_apple"
+raw_targets = ["nve_text_input_apple"]
+header = "\"NveAppleTextInputPlugin.h\""
+objc = true
+factory = "nve::text_input::apple::make_text_input_view_component"
+
 [package.metadata.nve.component.gtk]
 subdir = "text-input/gtk"
 target = "nve::text_input_gtk"

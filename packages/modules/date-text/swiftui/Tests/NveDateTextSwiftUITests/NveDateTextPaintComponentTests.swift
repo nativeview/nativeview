@@ -86,7 +86,7 @@ final class NveDateTextPaintComponentTests: XCTestCase {
         }
         let liveCtrl = try d.makeController(surfaceId: 402, components: NveSwiftUIComponentRegistry([NveDateTextPaintComponent()]))
         liveCtrl.store.sync()
-        XCTAssertFalse(liveCtrl.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false).hasTimeVaryingComponents)
+        XCTAssertFalse(liveCtrl.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false).hasTimeVaryingComponents)
 
         // Live `.boundedCountdown` -> true
         d.frameId += 1
@@ -96,7 +96,7 @@ final class NveDateTextPaintComponentTests: XCTestCase {
             NveSwiftUISceneDouble.put(&$0, NveDateTextTables.DateText.mode, NveDateTextTables.Values.DateTextMode.boundedCountdown.rawValue)
         }
         liveCtrl.store.sync()
-        XCTAssertTrue(liveCtrl.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false).hasTimeVaryingComponents)
+        XCTAssertTrue(liveCtrl.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false).hasTimeVaryingComponents)
 
         // Static fallback `.timer` (zero start & target) -> false
         d.frameId += 1
@@ -105,6 +105,6 @@ final class NveDateTextPaintComponentTests: XCTestCase {
             NveSwiftUISceneDouble.putStr(&$0, NveDateTextTables.DateText.fallback, d.intern("Idle"))
         }
         liveCtrl.store.sync()
-        XCTAssertFalse(liveCtrl.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false).hasTimeVaryingComponents)
+        XCTAssertFalse(liveCtrl.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false).hasTimeVaryingComponents)
     }
 }

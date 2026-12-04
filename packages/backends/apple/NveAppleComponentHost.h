@@ -2,6 +2,10 @@
 
 #import "NveAppleSceneReconciler.h"
 
+#ifdef __cplusplus
+#include <nve/host/owned_events.hpp>
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
 
 /// `NSError.userInfo` key carrying the exact `NveRuntimeStatus` integer (`NSNumber`).
@@ -24,6 +28,8 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 @property (nonatomic, readonly) BOOL isAppAttached;
 @property (nonatomic, readonly) BOOL isPaired;
 @property (nonatomic, readonly) BOOL isPairedConnected;
+@property (nonatomic, readonly) BOOL dispatchesSynchronously;
+@property (nonatomic, readonly) BOOL isReconciling;
 @property (nonatomic, readonly) BOOL hasReplayedFrame0;
 
 /// `nil` when `libnve_runtime` is not linked or its ABI does not match this build.
@@ -46,11 +52,6 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (void)renderFrame;
 - (void)drainEmittedEvents;
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y;
-- (void)dispatchTextChangeOnNodeId:(uint32_t)nodeId text:(NSString *)text;
-- (void)dispatchSubmitOnNodeId:(uint32_t)nodeId text:(NSString *)text;
-- (void)dispatchCompositionStartOnNodeId:(uint32_t)nodeId text:(NSString *)text;
-- (void)dispatchCompositionUpdateOnNodeId:(uint32_t)nodeId text:(NSString *)text;
-- (void)dispatchCompositionEndOnNodeId:(uint32_t)nodeId text:(NSString *)text;
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
 /// Dispatches a non-bubbling (`NVE_EVENT_FLAG_NO_BUBBLE`) custom event (e.g. `"close"`).
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId;
@@ -108,13 +109,18 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 /// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
 /// `NativeViewComponent`) on this host's reconciler.
 - (void)registerTablePlugin:(std::shared_ptr<nve::apple::ComponentPlugin>)plugin;
+/// Dispatches an owned event batch (`nve::host::OwnedEvents`) and pumps the runtime.
+/// Deferred to the next main-queue turn when invoked during reconcile.
+- (void)dispatchOwnedEvents:(nve::host::OwnedEvents)events;
+/// Runs `fn` against the active or acquired `SceneReader`; returns `NO` when no scene is live.
+- (BOOL)withSceneReader:(void (^)(const nve::host::SceneReader &scene))fn;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;
 
 @end
 
-/// Dev loop, pairing, Frame-0 replay, and controlled-text IME state (`NveAppleComponentHost+Session.mm`).
+/// Dev loop, pairing, and Frame-0 replay (`NveAppleComponentHost+Session.mm`).
 /// The top layer on the shared `TopLayerPolicy` (`NveAppleComponentHost+TopLayer.mm`).
 @interface NveAppleComponentHost (TopLayer)
 /// A modal top-layer overlay is open (the content is inert).
@@ -138,23 +144,6 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 @end
 
 @interface NveAppleComponentHost (Session)
-
-/// Controlled-text + IME helpers backed by `nve::host::ControlledText` (shared by AppKit & UIKit).
-- (BOOL)shouldApplyAppText:(NSString *)value
-                  toNodeId:(uint32_t)nodeId
-                 shownText:(NSString *)shown
-             hasMarkedText:(BOOL)hasMarkedText;
-- (void)handleTextInputEditOnNodeId:(uint32_t)nodeId
-                               text:(NSString *)text
-                      hasMarkedText:(BOOL)hasMarkedText
-                         markedText:(nullable NSString *)markedText
-                          writeBack:(void (^)(NSString *nextText))writeBack;
-- (void)handleTextInputFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused;
-- (BOOL)handleTextInputSubmitOnNodeId:(uint32_t)nodeId text:(NSString *)text hasMarkedText:(BOOL)hasMarkedText;
-- (void)clearTextInputStateForNodeId:(uint32_t)nodeId;
-- (nullable NSString *)textInputValueForNodeId:(uint32_t)nodeId;
-- (void)setTextInputMaxLength:(uint32_t)maxLength forNodeId:(uint32_t)nodeId;
-- (BOOL)isTextInputComposingForNodeId:(uint32_t)nodeId;
 
 /// Tier-2 hot swap: snapshots app state, attaches the rebuilt dylib, restores state. A failed
 /// reload keeps the running app.

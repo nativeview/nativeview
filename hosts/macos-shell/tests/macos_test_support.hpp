@@ -4,7 +4,6 @@
 
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
-#import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 #import "RCTNveMacComponentView.h"
 

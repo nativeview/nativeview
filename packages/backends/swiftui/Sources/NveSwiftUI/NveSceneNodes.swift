@@ -65,49 +65,11 @@ public struct NveTextStyle: Equatable, Sendable {
     }
 }
 
-/// Decoded `nve.text_input` row with interaction disabled state.
-public struct NveTextInputProps: Equatable, Sendable {
-    public let value: String
-    public let placeholder: String
-    public let secure: Bool
-    public let multiline: Bool
-    public let readOnly: Bool
-    public let disabled: Bool
-    public let inputKind: NveInputKind
-    public let inputMode: NveInputMode
-    public let autofill: NveAutofillHint?
-    public let maxLength: Int
-
-    public init(
-        value: String,
-        placeholder: String,
-        secure: Bool,
-        multiline: Bool,
-        readOnly: Bool,
-        disabled: Bool,
-        inputKind: NveInputKind,
-        inputMode: NveInputMode = .text,
-        autofill: NveAutofillHint? = nil,
-        maxLength: Int = 0
-    ) {
-        self.value = value
-        self.placeholder = placeholder
-        self.secure = secure
-        self.multiline = multiline
-        self.readOnly = readOnly
-        self.disabled = disabled
-        self.inputKind = inputKind
-        self.inputMode = inputMode
-        self.autofill = autofill
-        self.maxLength = maxLength
-    }
-}
-
 /// The published core tables of one borrowed scene, read through `NveTables`, plus an optional
-/// immutable per-scene `BoundComponentSlots` snapshot for modular `PaintComponent` leaves.
+/// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, scroll, accessibility, textInput, link, interaction: TableReader?
+    public let layout, visual, typography, text, scroll, accessibility, link, interaction: TableReader?
     public let boundComponents: BoundComponentSlots?
 
     public init(scene: NveScene, boundComponents: BoundComponentSlots? = nil) {
@@ -119,7 +81,6 @@ public struct NveRuntimeTables {
         text = scene.table(key: NveTables.Text.key)
         scroll = scene.table(key: NveTables.Scroll.key)
         accessibility = scene.table(key: NveTables.Accessibility.key)
-        textInput = scene.table(key: NveTables.TextInput.key)
         link = scene.table(key: NveTables.Link.key)
         interaction = scene.table(key: NveTables.Interaction.key)
     }
@@ -145,6 +106,29 @@ public struct NveRuntimeTables {
         let slot = nodeRow.primary_slot
         guard boundComponents.hasSlot(slot),
               let entry = boundComponents.entry(forSlot: slot),
+              let table = scene.table(entry.tableIndex),
+              let row = scene.tableRow(table, forNode: index)
+        else { return nil }
+        return (entry.component, table, row)
+    }
+
+    /// Single bitmask check whether node `index` is realized by a registered `OverlayComponent`.
+    @inline(__always)
+    public func hasRegisteredOverlayComponent(_ index: Int) -> Bool {
+        guard let boundComponents, let row = scene.row(index) else { return false }
+        return boundComponents.hasOverlaySlot(row.primary_slot)
+    }
+
+    /// O(1) `primary_slot` lookup returning the registered `OverlayComponent`, its `TableReader`,
+    /// and its row index for node `index`.
+    @inline(__always)
+    public func registeredOverlayComponent(
+        at index: Int
+    ) -> (component: any NveSwiftUIOverlayComponent, table: TableReader, row: Int)? {
+        guard let boundComponents, let nodeRow = scene.row(index) else { return nil }
+        let slot = nodeRow.primary_slot
+        guard boundComponents.hasOverlaySlot(slot),
+              let entry = boundComponents.overlayEntry(forSlot: slot),
               let table = scene.table(entry.tableIndex),
               let row = scene.tableRow(table, forNode: index)
         else { return nil }
@@ -233,7 +217,6 @@ public struct NveRuntimeTables {
         return string(text, i, NveTables.Text.text)
     }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
-    public func isTextInput(_ i: Int) -> Bool { row(textInput, i) != nil }
     public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
@@ -254,22 +237,6 @@ public struct NveRuntimeTables {
 
     public func hasInteractionEvent(_ i: Int, bit: UInt32) -> Bool {
         interaction.map { scene.hasEvent($0, forNode: i, eventsWord: NveTables.Interaction.eventsWord, bit: bit) } ?? false
-    }
-
-    public func textInput(_ i: Int) -> NveTextInputProps? {
-        guard let textInput, let r = row(textInput, i) else { return nil }
-        return NveTextInputProps(
-            value: string(textInput, i, NveTables.TextInput.value) ?? "",
-            placeholder: string(textInput, i, NveTables.TextInput.placeholder) ?? "",
-            secure: textInput.bool(r, NveTables.TextInput.secure) == true,
-            multiline: textInput.bool(r, NveTables.TextInput.multiline) == true,
-            readOnly: textInput.bool(r, NveTables.TextInput.readOnly) == true,
-            disabled: isDisabled(i),
-            inputKind: NveInputKind(rawValue: textInput.enumValue(r, NveTables.TextInput.inputKind) ?? 0) ?? .text,
-            inputMode: NveInputMode(rawValue: textInput.enumValue(r, NveTables.TextInput.inputMode) ?? 0) ?? .text,
-            autofill: textInput.enumValue(r, NveTables.TextInput.autofill).flatMap(NveAutofillHint.init(rawValue:)),
-            maxLength: Int(textInput.u32(r, NveTables.TextInput.maxLength) ?? 0)
-        )
     }
 
     // MARK: Typography (inherited)

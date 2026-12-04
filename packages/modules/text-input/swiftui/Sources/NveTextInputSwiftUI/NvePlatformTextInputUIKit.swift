@@ -2,6 +2,8 @@ import CoreGraphics
 import CoreText
 import Foundation
 import NveHost
+import NveSwiftUI
+import NveTextInputApple
 import SwiftUI
 
 #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
@@ -31,33 +33,7 @@ private func uiColor(for c: NveColor?) -> UIColor {
     return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
 }
 
-/// UIKit host container enforcing true visual AND hit-test clipping (`clipsToBounds`) to
-/// scroll/overflow viewports while positioning the full-size input control at its scrolled offset.
-internal final class NveUIKitClippedInputHostView: UIView {
-    let contentView: UIView
-    var contentRect: CGRect = .zero {
-        didSet {
-            if contentView.frame != contentRect { contentView.frame = contentRect }
-        }
-    }
-
-    init(contentView: UIView) {
-        self.contentView = contentView
-        super.init(frame: .zero)
-        clipsToBounds = true
-        backgroundColor = .clear
-        addSubview(contentView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        if contentView.frame != contentRect { contentView.frame = contentRect }
-    }
-}
-
+@MainActor
 internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
     let descriptor: NveTextInputDescriptor
     let controller: NveSurfaceController
@@ -66,7 +42,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         Coordinator(descriptor: descriptor, controller: controller)
     }
 
-    func makeUIView(context: Context) -> NveUIKitClippedInputHostView {
+    func makeUIView(context: Context) -> NveUIKitClippedOverlayHostView {
         let content: UIView
         if descriptor.props.multiline {
             let tv = UITextView(frame: .zero)
@@ -100,12 +76,12 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
             applySingleLineProps(to: field, coordinator: context.coordinator)
             content = field
         }
-        let host = NveUIKitClippedInputHostView(contentView: content)
+        let host = NveUIKitClippedOverlayHostView(contentView: content)
         updateHostGeometry(host)
         return host
     }
 
-    func updateUIView(_ uiView: NveUIKitClippedInputHostView, context: Context) {
+    func updateUIView(_ uiView: NveUIKitClippedOverlayHostView, context: Context) {
         context.coordinator.descriptor = descriptor
         updateHostGeometry(uiView)
         if let tv = context.coordinator.textView {
@@ -115,11 +91,11 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ uiView: NveUIKitClippedInputHostView, coordinator: Coordinator) {
+    static func dismantleUIView(_ uiView: NveUIKitClippedOverlayHostView, coordinator: Coordinator) {
         coordinator.teardown()
     }
 
-    private func updateHostGeometry(_ host: NveUIKitClippedInputHostView) {
+    private func updateHostGeometry(_ host: NveUIKitClippedOverlayHostView) {
         let outer = descriptor.visibleClip.map { descriptor.frame.intersection($0) } ?? descriptor.frame
         let offset = CGPoint(x: descriptor.frame.minX - outer.minX, y: descriptor.frame.minY - outer.minY)
         host.contentRect = CGRect(origin: offset, size: descriptor.frame.size)
@@ -133,7 +109,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         field.font = uiFont(for: descriptor.style)
         field.textColor = uiColor(for: descriptor.style.color)
         field.textAlignment = uiAlignment(descriptor.style.align)
-        NveTextInputHints.apply(props: props, to: field)
+        NveTextInputHints.apply(props.hintInput, to: field)
         field.accessibilityLabel = descriptor.accessibilityLabel
         field.accessibilityHint = descriptor.accessibilityHint
 
@@ -156,7 +132,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         tv.font = uiFont(for: descriptor.style)
         tv.textColor = fg
         tv.textAlignment = uiAlignment(descriptor.style.align)
-        NveTextInputHints.apply(props: props, to: tv)
+        NveTextInputHints.apply(props.hintInput, to: tv)
         tv.accessibilityLabel = descriptor.accessibilityLabel
         tv.accessibilityHint = descriptor.accessibilityHint
 
@@ -179,6 +155,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, UITextFieldDelegate, UITextViewDelegate {
         var descriptor: NveTextInputDescriptor
         let controller: NveSurfaceController
@@ -207,11 +184,11 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
             }
             guard !actions.isEmpty else { return }
             let ctrl = controller
-            let sid = ctrl.surfaceId
             let nid = descriptor.id
-            let ts = NveEvent.nowUs()
             DispatchQueue.main.async {
-                ctrl.dispatchEvents(actions.map { $0.toEvent(surfaceId: sid, nodeId: nid, timestampUs: ts) })
+                MainActor.assumeIsolated {
+                    dispatchTextInputActions(actions, nodeId: nid, controller: ctrl)
+                }
             }
         }
 
@@ -219,12 +196,14 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
             guard !pendingSilentReconcile else { return }
             pendingSilentReconcile = true
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pendingSilentReconcile = false
-                if let tv = self.textView {
-                    self.textViewDidChange(tv)
-                } else if let field = self.textField {
-                    self.onTextFieldEditingChanged(field)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pendingSilentReconcile = false
+                    if let tv = self.textView {
+                        self.textViewDidChange(tv)
+                    } else if let field = self.textField {
+                        self.onTextFieldEditingChanged(field)
+                    }
                 }
             }
         }
@@ -253,11 +232,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
         }
 
         private func emit(_ actions: [NveTextInputAction]) {
-            guard !actions.isEmpty else { return }
-            let sid = controller.surfaceId
-            let nid = descriptor.id
-            let ts = NveEvent.nowUs()
-            controller.dispatchEvents(actions.map { $0.toEvent(surfaceId: sid, nodeId: nid, timestampUs: ts) })
+            dispatchTextInputActions(actions, nodeId: descriptor.id, controller: controller)
         }
 
         func textFieldShouldBeginEditing(_ textField: UITextField) -> Bool {
@@ -365,14 +340,10 @@ internal struct NveFallbackTextInputView: View {
         .onChange(of: descriptor.props.value) { text = $0 }
         .onChange(of: text) { next in
             guard next != descriptor.props.value else { return }
-            controller.dispatchEvent(NveEvent(
-                surfaceId: controller.surfaceId, nodeId: descriptor.id.raw,
-                timestampUs: NveEvent.nowUs(), kind: .textChange, payload: .text(next)))
+            dispatchTextInputActions([.textChange(next)], nodeId: descriptor.id, controller: controller)
         }
         .onSubmit {
-            controller.dispatchEvent(NveEvent(
-                surfaceId: controller.surfaceId, nodeId: descriptor.id.raw,
-                timestampUs: NveEvent.nowUs(), kind: .submit, payload: .text(text)))
+            dispatchTextInputActions([.submit(text)], nodeId: descriptor.id, controller: controller)
         }
     }
 }

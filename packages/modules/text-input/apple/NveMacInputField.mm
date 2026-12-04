@@ -1,5 +1,7 @@
 #import "NveMacInputField.h"
 
+#if TARGET_OS_OSX
+
 namespace {
 
 /// The line fragment padding AppKit lays text field text out with, drawn and in the field editor
@@ -85,7 +87,7 @@ NVE_INPUT_FIELD_BODY(NveInputCell)
 NVE_INPUT_FIELD_BODY(NveSecureInputCell)
 @end
 
-namespace nve::apple {
+namespace nve::text_input::apple {
 
 NSTextField *make_input_field(bool secure) {
   NSTextField *input = secure ? [[NveSecureInputTextField alloc] initWithFrame:NSZeroRect]
@@ -98,4 +100,6 @@ NSTextField *make_input_field(bool secure) {
   return input;
 }
 
-}  // namespace nve::apple
+}  // namespace nve::text_input::apple
+
+#endif

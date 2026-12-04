@@ -148,12 +148,12 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
 }
 
 #if TARGET_OS_OSX
-static NSAccessibilityRole appkit_role_for(A11yRole role, bool multiline) {
+static NSAccessibilityRole appkit_role_for(A11yRole role) {
   switch (role) {
     case A11yRole::Button: return NSAccessibilityButtonRole;
     case A11yRole::Text:
     case A11yRole::Header: return NSAccessibilityStaticTextRole;
-    case A11yRole::TextBox: return multiline ? NSAccessibilityTextAreaRole : NSAccessibilityTextFieldRole;
+    case A11yRole::TextBox: return NSAccessibilityTextFieldRole;
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
     case A11yRole::Image: return NSAccessibilityImageRole;
     case A11yRole::List: return NSAccessibilityListRole;
@@ -165,6 +165,7 @@ static NSAccessibilityRole appkit_role_for(A11yRole role, bool multiline) {
 #endif
 
 void apply_node_accessibility(NvePlatformView *view, NodeKind kind, const NodeSemantics &sem) {
+  (void)kind;
   if (view == nil) return;
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
                          (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role);
@@ -173,21 +174,19 @@ void apply_node_accessibility(NvePlatformView *view, NodeKind kind, const NodeSe
   NSString *valueStr = sem.has_explicit_value ? nsstring_or_nil_from_utf8(sem.value) : nil;
 #if TARGET_OS_OSX
   view.accessibilityElement = isElement;
-  view.accessibilityRole = appkit_role_for(sem.role, sem.multiline);
+  view.accessibilityRole = appkit_role_for(sem.role);
   view.accessibilityLabel = labelStr;
   view.accessibilityHelp = hintStr;
   view.accessibilityEnabled = !sem.disabled;
   if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
-  if (kind == NodeKind::TextInput && [view isKindOfClass:[NSControl class]]) ((NSControl *)view).enabled = !sem.disabled;
 #else
-  (void)kind;
   view.isAccessibilityElement = isElement;
   view.accessibilityElementsHidden = sem.hidden;
   view.accessibilityLabel = labelStr;
   view.accessibilityHint = hintStr;
   if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
-  else if (![view isKindOfClass:[UITextField class]]) view.accessibilityValue = nil;
+  else if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
     case A11yRole::Button:
@@ -201,98 +200,6 @@ void apply_node_accessibility(NvePlatformView *view, NodeKind kind, const NodeSe
   if (sem.disabled) traits |= UIAccessibilityTraitNotEnabled;
   view.accessibilityTraits = traits;
   if ([view isKindOfClass:[UIControl class]]) ((UIControl *)view).enabled = !sem.disabled;
-#endif
-}
-
-BOOL is_text_input_composing_ime(NvePlatformView *view) {
-  if (view == nil) return NO;
-#if TARGET_OS_OSX
-  if ([view isKindOfClass:[NSTextField class]]) {
-    NSText *ed = ((NSTextField *)view).currentEditor;
-    if ([ed isKindOfClass:[NSTextView class]]) return ((NSTextView *)ed).hasMarkedText || ((NSTextView *)ed).markedRange.length > 0;
-  }
-  return NO;
-#else
-  if ([view isKindOfClass:[UITextField class]]) return ((UITextField *)view).markedTextRange != nil;
-  if ([view isKindOfClass:[UITextView class]]) return ((UITextView *)view).markedTextRange != nil;
-  return NO;
-#endif
-}
-
-void write_text_input_preserving_selection(NvePlatformView *view, NSString *text) {
-  if (view == nil) return;
-  NSString *safe = text ?: @"";
-#if TARGET_OS_OSX
-  if ([view isKindOfClass:[NSTextField class]]) {
-    NSTextField *field = (NSTextField *)view;
-    NSTextView *ed = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
-    const NSRange prev = ed != nil ? ed.selectedRange : NSMakeRange(0u, 0u);
-    field.stringValue = safe;
-    if (ed != nil) {
-      const NSUInteger len = safe.length, loc = std::min(prev.location, len);
-      ed.selectedRange = NSMakeRange(loc, std::min(prev.length, len - loc));
-    }
-  }
-#else
-  if ([view isKindOfClass:[UITextField class]]) {
-    UITextField *field = (UITextField *)view;
-    UITextRange *prev = field.selectedTextRange;
-    field.text = safe;
-    if (prev != nil) {
-      const NSInteger len = static_cast<NSInteger>(safe.length);
-      const NSInteger sOff = std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.start], NSInteger{0}, len);
-      const NSInteger eOff = std::clamp([field offsetFromPosition:field.beginningOfDocument toPosition:prev.end], sOff, len);
-      UITextPosition *sPos = [field positionFromPosition:field.beginningOfDocument offset:sOff];
-      UITextPosition *ePos = [field positionFromPosition:field.beginningOfDocument offset:eOff];
-      if (sPos != nil && ePos != nil) field.selectedTextRange = [field textRangeFromPosition:sPos toPosition:ePos];
-    }
-  } else if ([view isKindOfClass:[UITextView class]]) {
-    UITextView *tv = (UITextView *)view;
-    const NSRange prev = tv.selectedRange;
-    tv.text = safe;
-    const NSUInteger len = safe.length, loc = std::min(prev.location, len);
-    tv.selectedRange = NSMakeRange(loc, std::min(prev.length, len - loc));
-  }
-#endif
-}
-
-void apply_text_input_props(NvePlatformView *view, std::string_view text, const NodeSemantics &sem, bool apply_text) {
-  if (view == nil) return;
-  NSString *nextText = nsstring_from_utf8_or_empty(text);
-  NSString *placeholderStr = nsstring_or_nil_from_utf8(sem.placeholder);
-#if TARGET_OS_OSX
-  if (![view isKindOfClass:[NSTextField class]]) return;
-  NSTextField *field = (NSTextField *)view;
-  field.placeholderString = placeholderStr;
-  field.enabled = !sem.disabled;
-  field.editable = !sem.read_only && !sem.disabled;
-  field.selectable = !sem.disabled;
-  field.usesSingleLineMode = sem.multiline ? NO : YES;
-  field.lineBreakMode = sem.multiline ? NSLineBreakByWordWrapping : NSLineBreakByClipping;
-  if (field.cell != nil) { field.cell.wraps = sem.multiline ? YES : NO; field.cell.scrollable = sem.multiline ? NO : YES; }
-  apply_text_input_hints(field, sem);
-  if (apply_text && !is_text_input_composing_ime(field) && ![field.stringValue isEqualToString:nextText]) {
-    write_text_input_preserving_selection(field, nextText);
-  }
-#else
-  if ([view isKindOfClass:[UITextField class]]) {
-    UITextField *field = (UITextField *)view;
-    field.placeholder = placeholderStr;
-    field.secureTextEntry = sem.secure_text_entry ? YES : NO;
-    field.enabled = !sem.disabled;
-    apply_text_input_hints(field, sem);
-    if (apply_text && field.markedTextRange == nil && ![(field.text ?: @"") isEqualToString:nextText]) {
-      write_text_input_preserving_selection(field, nextText);
-    }
-  } else if ([view isKindOfClass:[UITextView class]]) {
-    UITextView *tv = (UITextView *)view;
-    tv.editable = !sem.read_only && !sem.disabled;
-    tv.selectable = !sem.disabled;
-    apply_text_input_hints(tv, sem);
-    if (apply_text && tv.markedTextRange == nil && ![(tv.text ?: @"") isEqualToString:nextText]) {
-      write_text_input_preserving_selection(tv, nextText);
-    }
-  }
 #endif
 }
 

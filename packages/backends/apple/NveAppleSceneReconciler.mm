@@ -451,7 +451,7 @@ struct NveAppleAdapter {
       h.view.frame = local;
       nve::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
     }
-    if (h.kind == NodeKind::TextInput && [h.view conformsToProtocol:@protocol(NveContentBoxView)]) {
+    if ([h.view conformsToProtocol:@protocol(NveContentBoxView)]) {
       [(id<NveContentBoxView>)h.view setNveContentBox:cg_rect(g.content)];
     }
     queue_scroll(h);
@@ -533,6 +533,29 @@ struct NveAppleAdapter {
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view {
   const auto it = _adapter.ids.find((__bridge const void *)view);
   return it != _adapter.ids.end() ? it->second : 0u;
+}
+
+- (BOOL)focusNodeId:(uint32_t)nodeId {
+  AppleView *h = _tree.find(nodeId);
+  if (h == nullptr || h->view == nil || h->native_plugin == nullptr) return NO;
+  return h->native_plugin->focus_view(h->view) ? YES : NO;
+}
+
+- (BOOL)blurNodeId:(uint32_t)nodeId {
+  AppleView *h = _tree.find(nodeId);
+  if (h == nullptr || h->view == nil || h->native_plugin == nullptr) return NO;
+  return h->native_plugin->blur_view(h->view) ? YES : NO;
+}
+
+- (uint32_t)focusedPluginNodeId {
+  for (const auto &[rawView, nodeId] : _adapter.ids) {
+    (void)rawView;
+    const AppleView *h = _tree.find(nodeId);
+    if (h != nullptr && h->view != nil && h->native_plugin != nullptr && h->native_plugin->is_view_focused(h->view)) {
+      return nodeId;
+    }
+  }
+  return 0u;
 }
 
 - (void)clearNativeNodeViews {

@@ -242,6 +242,25 @@ public final class NveSurfaceController: ObservableObject {
     @discardableResult
     public func dispatchEvent(_ event: NveEvent) -> Bool { dispatchEvents([event]) }
 
+    /// Builds and dispatches one wire-ready `EventBatchBuilder` batch (for opt-in module table
+    /// events such as `pushTableEvent` / `pushTableEventText`) and pumps the runtime.
+    @discardableResult
+    public func dispatchBatch(_ build: (inout EventBatchBuilder) -> Void) -> Bool {
+        inboundBatch.clear()
+        build(&inboundBatch)
+        guard !inboundBatch.isEmpty else { return false }
+        inboundBatch.withValidated { reader in
+            for i in 0 ..< reader.count {
+                guard let rec = reader.record(at: i), let inter = rec.interaction else { continue }
+                if inter == .focus { focusedNodeId = rec.node }
+                else if inter == .blur, rec.node == focusedNodeId { focusedNodeId = 0 }
+            }
+        }
+        let changed = (try? inboundBatch.withRawBatch { try session.dispatch($0) }) ?? false
+        pump()
+        return changed
+    }
+
     public func dispatchCommand(name: String, value: NveBinValue, nodeId: UInt32 = 1) {
         inboundBatch.clear()
         guard (try? inboundBatch.pushCustomEvent(

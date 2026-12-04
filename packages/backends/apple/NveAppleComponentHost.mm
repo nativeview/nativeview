@@ -136,6 +136,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 - (BOOL)isAppAttached { return _appAttached; }
 - (BOOL)isPaired { return _pairRequested; }
 - (BOOL)isPairedConnected { return _session.pair_is_connected(); }
+- (BOOL)dispatchesSynchronously { return (_appAttached && !_pairRequested) ? YES : NO; }
+- (BOOL)isReconciling { return _reconciling; }
 - (BOOL)hasReplayedFrame0 { return _hasReplayedFrame0; }
 - (uint32_t)lastReconciledDirtyCount { return _reconciler.lastReconciledDirtyCount; }
 - (uint32_t)lastReconciledRemovedCount { return _reconciler.lastReconciledRemovedCount; }
@@ -236,38 +238,34 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchBatch:NveEventBatch{&aligned, nullptr, 1u, 0u}];
 }
 
-- (void)_dispatchTextEvents:(const std::vector<nve::apple::TextEventSpec> &)specs nodeId:(uint32_t)nodeId {
-  if (specs.empty()) return;
+- (void)dispatchOwnedEvents:(nve::host::OwnedEvents)events {
+  if (events.empty()) return;
   if (_reconciling) {
-    auto copy = specs;
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host _dispatchTextEvents:copy nodeId:nodeId]; }];
+    auto shared = std::make_shared<nve::host::OwnedEvents>(std::move(events));
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) {
+      [host dispatchOwnedEvents:std::move(*shared)];
+    }];
     return;
   }
-  const nve::host::EventFactory factory{_surfaceId};
-  alignas(NVE_EVENT_ALIGN) NveEvent events[4];
-  std::vector<uint8_t> bytes;
-  uint32_t count = 0u;
-  for (const auto &spec : specs) {
-    if (count >= 4u) break;
-    if (spec.text.size() > std::numeric_limits<uint32_t>::max() - bytes.size()) continue;
-    const auto off = static_cast<uint32_t>(bytes.size());
-    const auto len = static_cast<uint32_t>(spec.text.size());
-    bytes.insert(bytes.end(), reinterpret_cast<const uint8_t *>(spec.text.data()),
-                 reinterpret_cast<const uint8_t *>(spec.text.data()) + len);
-    NveEvent ev = factory.base(NVE_TABLE_TEXT_INPUT, nodeId, static_cast<uint32_t>(spec.kind), NVE_EVENT_FLAG_UTF8_BYTES);
-    ev.bytes = RawEventBytes{off, len};
-    events[count++] = ev;
+  for (const NveEvent &ev : events.events()) {
+    if (nve::host::is_interaction_event(ev, NVE_INTERACTION_EVENT_FOCUS)) _trackedFocusedNodeId = ev.node;
+    else if (nve::host::is_interaction_event(ev, NVE_INTERACTION_EVENT_BLUR) && ev.node == _trackedFocusedNodeId) {
+      _trackedFocusedNodeId = 0u;
+    }
   }
-  if (count == 0u) return;
-  [self _dispatchBatch:NveEventBatch{events, bytes.empty() ? nullptr : bytes.data(), count,
-                                     static_cast<uint32_t>(bytes.size())}];
+  [self _dispatchBatch:events.batch()];
 }
 
-- (void)_dispatchTextEvent:(NveTextInputEvent)kind nodeId:(uint32_t)nodeId text:(NSString *)text {
-  const char *utf8 = text.UTF8String ?: "";
-  std::vector<nve::apple::TextEventSpec> one;
-  one.push_back({kind, std::string(utf8)});
-  [self _dispatchTextEvents:one nodeId:nodeId];
+- (BOOL)withSceneReader:(void (^)(const nve::host::SceneReader &scene))fn {
+  if (fn == nil) return NO;
+  if (_activeScene != nullptr) {
+    fn(_activeScene->reader());
+    return YES;
+  }
+  auto guard = _session.acquire_scene();
+  if (!guard) return NO;
+  fn(guard->reader());
+  return YES;
 }
 
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y {
@@ -278,56 +276,13 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.press(nodeId, x, y)];
 }
 
-- (void)dispatchTextChangeOnNodeId:(uint32_t)nodeId text:(NSString *)text {
-  if (_reconciling) {
-    NSString *copy = [text copy];
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchTextChangeOnNodeId:nodeId text:copy]; }];
-    return;
-  }
-  [self _dispatchTextEvent:NVE_TEXT_INPUT_EVENT_CHANGE nodeId:nodeId text:text];
-}
-
-- (void)dispatchSubmitOnNodeId:(uint32_t)nodeId text:(NSString *)text {
-  if (_reconciling) {
-    NSString *copy = [text copy];
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchSubmitOnNodeId:nodeId text:copy]; }];
-    return;
-  }
-  [self _dispatchTextEvent:NVE_TEXT_INPUT_EVENT_SUBMIT nodeId:nodeId text:text];
-}
-
-- (void)dispatchCompositionStartOnNodeId:(uint32_t)nodeId text:(NSString *)text {
-  if (_reconciling) {
-    NSString *copy = [text copy];
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchCompositionStartOnNodeId:nodeId text:copy]; }];
-    return;
-  }
-  [self _dispatchTextEvent:NVE_TEXT_INPUT_EVENT_COMPOSITION_START nodeId:nodeId text:text];
-}
-
-- (void)dispatchCompositionUpdateOnNodeId:(uint32_t)nodeId text:(NSString *)text {
-  if (_reconciling) {
-    NSString *copy = [text copy];
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchCompositionUpdateOnNodeId:nodeId text:copy]; }];
-    return;
-  }
-  [self _dispatchTextEvent:NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE nodeId:nodeId text:text];
-}
-
-- (void)dispatchCompositionEndOnNodeId:(uint32_t)nodeId text:(NSString *)text {
-  if (_reconciling) {
-    NSString *copy = [text copy];
-    [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchCompositionEndOnNodeId:nodeId text:copy]; }];
-    return;
-  }
-  [self _dispatchTextEvent:NVE_TEXT_INPUT_EVENT_COMPOSITION_END nodeId:nodeId text:text];
-}
-
 - (void)dispatchFocusOnNodeId:(uint32_t)nodeId focused:(BOOL)focused {
   if (_reconciling) {
     [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host dispatchFocusOnNodeId:nodeId focused:focused]; }];
     return;
   }
+  if (focused) _trackedFocusedNodeId = nodeId;
+  else if (_trackedFocusedNodeId == nodeId) _trackedFocusedNodeId = 0u;
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.focus(nodeId, focused == YES)];
 }
 

@@ -7,6 +7,7 @@
 
 #include "macos_test_support.hpp"
 
+#import "NveAppleTextInputPlugin.h"
 #import "NveAppleTopLayer.h"
 
 namespace {
@@ -97,6 +98,7 @@ int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
     RCTNveMacComponentView *view = make_view();
+    [view registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
                                                    styleMask:NSWindowStyleMaskTitled
                                                      backing:NSBackingStoreBuffered

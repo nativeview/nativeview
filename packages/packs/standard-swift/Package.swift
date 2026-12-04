@@ -5,7 +5,7 @@ let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
     "haptics", "desktop-menu", "webview", "camera", "video", "app-scene",
 ]
-let visualModules = ["media-fit", "svg", "canvas", "image", "toggle", "gauge", "progress", "date-text", "charts"]
+let visualModules = ["media-fit", "svg", "canvas", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input"]
 
 let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NveSwiftUI", package: "swiftui"),
@@ -36,6 +36,7 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NveProgressSwiftUI", package: "progress"),
     .product(name: "NveDateTextSwiftUI", package: "date-text"),
     .product(name: "NveChartsSwiftUI", package: "charts"),
+    .product(name: "NveTextInputSwiftUI", package: "text-input"),
 ]
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
@@ -50,6 +51,7 @@ let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NveProgressApple", package: "progress"),
     .product(name: "NveDateTextApple", package: "date-text"),
     .product(name: "NveChartsApple", package: "charts"),
+    .product(name: "NveTextInputApple", package: "text-input"),
 ]
 
 let package = Package(

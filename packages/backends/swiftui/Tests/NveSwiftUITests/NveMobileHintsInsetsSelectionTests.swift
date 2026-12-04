@@ -19,116 +19,6 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
         MockRuntime.shared.reset()
     }
 
-    func testAll16AutofillHintsAndQuickTypeAutocorrectRule() {
-        // Absent autofill (`nil`) on plain text keeps default prose autocorrection and does NOT
-        // suppress inline prediction, whereas explicit `.off` disables both.
-        let absent = NveTextInputProps(
-            value: "", placeholder: "", secure: false, multiline: false,
-            readOnly: false, disabled: false, inputKind: .text,
-            inputMode: .text, autofill: nil, maxLength: 0
-        )
-        let absentResolved = NveTextInputHints.resolve(absent)
-        XCTAssertNil(absentResolved.autofill)
-        XCTAssertEqual(absentResolved.autocorrect, .default)
-        XCTAssertFalse(absentResolved.suppressInlinePrediction)
-
-        for hint in NveAutofillHint.allCases {
-            let props = NveTextInputProps(
-                value: "", placeholder: "", secure: false, multiline: false,
-                readOnly: false, disabled: false, inputKind: .text,
-                inputMode: .text, autofill: hint, maxLength: 0
-            )
-            let resolved = NveTextInputHints.resolve(props)
-            XCTAssertEqual(resolved.autofill, hint)
-            if hint == .off {
-                XCTAssertEqual(resolved.autocorrect, .no)
-                XCTAssertTrue(resolved.suppressInlinePrediction)
-                #if os(macOS)
-                XCTAssertNil(NveTextInputHints.macContentType(for: hint))
-                #endif
-            } else {
-                // Critical iOS QuickType invariant: NEVER disable autocorrection when autofill is active.
-                XCTAssertEqual(resolved.autocorrect, .default, "autofill \(hint) must keep autocorrect=.default")
-                XCTAssertFalse(resolved.suppressInlinePrediction)
-                #if os(macOS)
-                if #available(macOS 14.0, *) {
-                    XCTAssertNotNil(NveTextInputHints.macContentType(for: hint), "hint \(hint) must map to NSTextContentType")
-                }
-                #endif
-            }
-        }
-    }
-
-    func testInputModePrecedenceSecurePinAndMaxLengthGuard() {
-        // Explicit inputMode overrides inputKind.
-        let otp = NveTextInputProps(
-            value: "", placeholder: "000000", secure: false, multiline: false,
-            readOnly: false, disabled: false, inputKind: .text,
-            inputMode: .numeric, autofill: .oneTimeCode, maxLength: 6
-        )
-        let otpHints = NveTextInputHints.resolve(otp)
-        XCTAssertEqual(otpHints.keyboard, .numberPad)
-        XCTAssertEqual(otpHints.returnKey, .done)
-        XCTAssertEqual(otpHints.autocap, .none)
-        XCTAssertEqual(otpHints.autocorrect, .default)
-
-        // Secure numeric PIN keeps numeric keypad.
-        let pin = NveTextInputProps(
-            value: "", placeholder: "", secure: true, multiline: false,
-            readOnly: false, disabled: false, inputKind: .text,
-            inputMode: .numeric, autofill: .off, maxLength: 4
-        )
-        let pinHints = NveTextInputHints.resolve(pin)
-        XCTAssertEqual(pinHints.keyboard, .numberPad)
-        XCTAssertEqual(pinHints.autocorrect, .no)
-
-        // Search input sets search return key unless multiline.
-        let search = NveTextInputProps(
-            value: "", placeholder: "", secure: false, multiline: false,
-            readOnly: false, disabled: false, inputKind: .search,
-            inputMode: .text, autofill: .off, maxLength: 0
-        )
-        XCTAssertEqual(NveTextInputHints.resolve(search).keyboard, .webSearch)
-        XCTAssertEqual(NveTextInputHints.resolve(search).returnKey, .search)
-
-        let multi = NveTextInputProps(
-            value: "", placeholder: "", secure: false, multiline: true,
-            readOnly: false, disabled: false, inputKind: .search,
-            inputMode: .search, autofill: .off, maxLength: 0
-        )
-        XCTAssertEqual(NveTextInputHints.resolve(multi).returnKey, .default)
-
-        // Grapheme-safe maxLength guard (allows backspace & active IME marked text).
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "12345", range: NSRange(location: 5, length: 0), replacement: "6", maxLength: 6, hasMarkedText: false
-        ))
-        XCTAssertFalse(NveTextInputHints.shouldAllowReplacement(
-            current: "123456", range: NSRange(location: 6, length: 0), replacement: "7", maxLength: 6, hasMarkedText: false
-        ))
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "123456", range: NSRange(location: 5, length: 1), replacement: "", maxLength: 6, hasMarkedText: false
-        ))
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "123456", range: NSRange(location: 6, length: 0), replacement: "あ", maxLength: 6, hasMarkedText: true
-        ))
-        // Multi-scalar ZWJ emoji counts as 1 grapheme cluster.
-        let zwj = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "ab", range: NSRange(location: 2, length: 0), replacement: zwj, maxLength: 3, hasMarkedText: false
-        ))
-        XCTAssertFalse(NveTextInputHints.shouldAllowReplacement(
-            current: "abc", range: NSRange(location: 3, length: 0), replacement: zwj, maxLength: 3, hasMarkedText: false
-        ))
-        // Multi-grapheme paste / OTP autofill exceeding maxLength is permitted so downstream
-        // `NveControlledTextState.processNativeEdit` truncates cleanly to `maxLength` graphemes.
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "", range: NSRange(location: 0, length: 0), replacement: "12345678", maxLength: 6, hasMarkedText: false
-        ))
-        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
-            current: "1234", range: NSRange(location: 4, length: 0), replacement: "5678", maxLength: 6, hasMarkedText: false
-        ))
-    }
-
     func testKeyboardGeometryDockedSplitScreenFloatingAndWireEncoding() throws {
         // 1. Full-screen docked iPhone keyboard.
         let full = NveWindowInsetsGeometry.computeKeyboard(
@@ -204,25 +94,12 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
         XCTAssertEqual(m.pushedEvents[1].2, Array(saBytes))
     }
 
-    func testSceneDecodesInputModeAutofillAndSelectableTextOverlays() throws {
+    func testSceneDecodesSelectableTextOverlays() throws {
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 400, height: 400))
-        let inputNode = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 40))
         let selTextNode = s.node(parent: root, rect: CGRect(x: 10, y: 60, width: 200, height: 30))
         let plainTextNode = s.node(parent: root, rect: CGRect(x: 10, y: 100, width: 200, height: 30))
-        s.setChildren(root, [inputNode, selTextNode, plainTextNode])
-
-        let (valOff, valLen) = s.str("")
-        let (phOff, phLen) = s.str("6-digit code")
-        s.edit(NveTables.TextInput.key, words: NveTables.TextInput.words, sparse: true, defaults: NveTables.TextInput.defaults, inputNode) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, valOff)
-            $0[Int(NveTables.TextInput.value.word) + 1] = valLen
-            SceneBuilder.put(&$0, NveTables.TextInput.placeholder, phOff)
-            $0[Int(NveTables.TextInput.placeholder.word) + 1] = phLen
-            SceneBuilder.put(&$0, NveTables.TextInput.inputMode, NveInputMode.numeric.rawValue)
-            SceneBuilder.put(&$0, NveTables.TextInput.autofill, NveAutofillHint.oneTimeCode.rawValue)
-            SceneBuilder.put(&$0, NveTables.TextInput.maxLength, UInt32(6))
-        }
+        s.setChildren(root, [selTextNode, plainTextNode])
 
         let (selOff, selLen) = s.str("Copy this invoice code")
         s.edit(NveTables.Text.key, words: NveTables.Text.words, sparse: true, defaults: NveTables.Text.defaults, selTextNode) {
@@ -244,12 +121,7 @@ final class NveMobileHintsInsetsSelectionTests: XCTestCase {
         let controller = try NveSurfaceController(surfaceId: 12, getInterface: noApp, runtimeApi: MockRuntime.api)
         controller.store.sync()
 
-        let overlays = controller.store.sceneOverlays(includeTextInputs: true, includeSelectableText: true)
-        XCTAssertEqual(overlays.inputs.count, 1)
-        XCTAssertEqual(overlays.inputs[0].props.inputMode, .numeric)
-        XCTAssertEqual(overlays.inputs[0].props.autofill, .oneTimeCode)
-        XCTAssertEqual(overlays.inputs[0].props.maxLength, 6)
-
+        let overlays = controller.store.sceneOverlays(includeOverlays: true, includeSelectableText: true)
         XCTAssertEqual(overlays.selectableTexts.count, 1, "only user-select: text|all mounts a selectable overlay")
         XCTAssertEqual(overlays.selectableTexts[0].id, selTextNode)
         XCTAssertEqual(overlays.selectableTexts[0].text, "Copy this invoice code")

@@ -2,53 +2,17 @@ import CoreGraphics
 import CoreText
 import Foundation
 import NveHost
+import NveSwiftUI
+import NveTextInputApple
 import SwiftUI
 
 #if os(macOS)
 import AppKit
 #endif
 
-internal enum NvePlatformTextInputSupport {
-    static var usesNativeOverlays: Bool {
-        #if os(macOS) || (canImport(UIKit) && !os(watchOS) && !os(tvOS))
-        return true
-        #else
-        return false
-        #endif
-    }
-}
-
-/// Deterministic identity for mounted overlays: toggles of `multiline` or `secure` recreate the
-/// backing AppKit / UIKit control cleanly (`NSSecureTextField` vs `NSTextField` vs `NSTextView`).
-private struct NveTextInputIdentity: Hashable {
-    let nodeId: NodeId
-    let multiline: Bool
-    let secure: Bool
-}
-
-/// Mounts positioned native editable text input overlays for every live `nve.text_input` node.
-/// Uses the visible clipped bounds as the outer frame so both visual painting AND hit-testing are
-/// strictly clipped to scroll/overflow ancestors (no `.mask` hit-test leaks).
-internal struct NveTextInputOverlayLayer: View {
-    let controller: NveSurfaceController
-    let inputs: [NveTextInputDescriptor]
-
-    var body: some View {
-        ForEach(inputs) { desc in
-            let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
-            if !outer.isNull, outer.width > 0, outer.height > 0 {
-                NvePlatformTextInput(descriptor: desc, controller: controller)
-                    .id(NveTextInputIdentity(nodeId: desc.id, multiline: desc.props.multiline, secure: desc.props.secure))
-                    .frame(width: outer.width, height: outer.height)
-                    .position(x: outer.midX, y: outer.midY)
-                    .opacity(desc.opacity)
-            }
-        }
-    }
-}
-
 /// Platform-backed editable text input overlay (`NSTextField`/`NSTextView` on macOS,
-/// `UITextField`/`UITextView` on iOS / visionOS) with IME guards and controlled-echo suppression.
+/// `UITextField`/`UITextView` on iOS / visionOS) with IME guards and controlled-echo suppression
+/// backed by `NveTextInputApple.NveControlledTextState` and `NveTextInputApple.NveTextInputHints`.
 public struct NvePlatformTextInput: View {
     public let descriptor: NveTextInputDescriptor
     public let controller: NveSurfaceController
@@ -66,6 +30,22 @@ public struct NvePlatformTextInput: View {
         #else
         NveFallbackTextInputView(descriptor: descriptor, controller: controller)
         #endif
+    }
+}
+
+@MainActor
+internal func dispatchTextInputActions(
+    _ actions: [NveTextInputAction],
+    nodeId: NodeId,
+    controller: NveSurfaceController
+) {
+    guard !actions.isEmpty else { return }
+    let sid = controller.surfaceId
+    let ts = NveEvent.nowUs()
+    controller.dispatchBatch { batch in
+        for action in actions {
+            action.push(into: &batch, surface: sid, node: nodeId, timestamp: ts)
+        }
     }
 }
 
@@ -97,41 +77,7 @@ private func macColor(for c: NveColor?) -> NSColor {
     return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
 }
 
-/// Flipped AppKit host container enforcing true visual AND hit-test clipping to scroll/overflow
-/// viewports while positioning the full-size input control at its scrolled offset.
-internal final class NveMacClippedInputHostView: NSView {
-    let contentView: NSView
-    var contentRect: CGRect = .zero {
-        didSet {
-            if contentView.frame != contentRect { contentView.frame = contentRect }
-        }
-    }
-
-    init(contentView: NSView) {
-        self.contentView = contentView
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.masksToBounds = true
-        addSubview(contentView)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override var isFlipped: Bool { true }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        guard bounds.contains(local) else { return nil }
-        return super.hitTest(point)
-    }
-
-    override func layout() {
-        super.layout()
-        if contentView.frame != contentRect { contentView.frame = contentRect }
-    }
-}
-
+@MainActor
 internal final class NvePlatformNSTextView: NSTextView {
     var onMarkedTextChanged: (() -> Void)?
     var placeholderString: String = "" { didSet { if oldValue != placeholderString { needsDisplay = true } } }
@@ -172,6 +118,7 @@ internal final class NvePlatformNSTextView: NSTextView {
     }
 }
 
+@MainActor
 internal struct NveMacTextInputRepresentable: NSViewRepresentable {
     let descriptor: NveTextInputDescriptor
     let controller: NveSurfaceController
@@ -180,7 +127,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         Coordinator(descriptor: descriptor, controller: controller)
     }
 
-    func makeNSView(context: Context) -> NveMacClippedInputHostView {
+    func makeNSView(context: Context) -> NveMacClippedOverlayHostView {
         let content: NSView
         if descriptor.props.multiline {
             let scroll = NSScrollView(frame: .zero)
@@ -220,12 +167,12 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
             applySingleLineProps(to: field, coordinator: context.coordinator)
             content = field
         }
-        let host = NveMacClippedInputHostView(contentView: content)
+        let host = NveMacClippedOverlayHostView(contentView: content)
         updateHostGeometry(host)
         return host
     }
 
-    func updateNSView(_ nsView: NveMacClippedInputHostView, context: Context) {
+    func updateNSView(_ nsView: NveMacClippedOverlayHostView, context: Context) {
         context.coordinator.descriptor = descriptor
         updateHostGeometry(nsView)
         if let tv = context.coordinator.textView {
@@ -235,11 +182,11 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ nsView: NveMacClippedInputHostView, coordinator: Coordinator) {
+    static func dismantleNSView(_ nsView: NveMacClippedOverlayHostView, coordinator: Coordinator) {
         coordinator.teardown()
     }
 
-    private func updateHostGeometry(_ host: NveMacClippedInputHostView) {
+    private func updateHostGeometry(_ host: NveMacClippedOverlayHostView) {
         let outer = descriptor.visibleClip.map { descriptor.frame.intersection($0) } ?? descriptor.frame
         let offset = CGPoint(x: descriptor.frame.minX - outer.minX, y: descriptor.frame.minY - outer.minY)
         host.contentRect = CGRect(origin: offset, size: descriptor.frame.size)
@@ -251,7 +198,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         field.isEnabled = !props.disabled
         field.isEditable = !props.readOnly && !props.disabled
         field.isSelectable = !props.disabled
-        field.contentType = NveTextInputHints.macContentType(for: props.autofill)
+        NveTextInputHints.apply(props.hintInput, to: field)
         field.font = macFont(for: descriptor.style)
         field.textColor = macColor(for: descriptor.style.color)
         field.alignment = macAlignment(descriptor.style.align)
@@ -295,6 +242,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         var descriptor: NveTextInputDescriptor
         let controller: NveSurfaceController
@@ -322,11 +270,11 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
             }
             guard !actions.isEmpty else { return }
             let ctrl = controller
-            let sid = ctrl.surfaceId
             let nid = descriptor.id
-            let ts = NveEvent.nowUs()
             DispatchQueue.main.async {
-                ctrl.dispatchEvents(actions.map { $0.toEvent(surfaceId: sid, nodeId: nid, timestampUs: ts) })
+                MainActor.assumeIsolated {
+                    dispatchTextInputActions(actions, nodeId: nid, controller: ctrl)
+                }
             }
         }
 
@@ -334,12 +282,14 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
             guard !pendingSilentReconcile else { return }
             pendingSilentReconcile = true
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.pendingSilentReconcile = false
-                if let tv = self.textView {
-                    self.handleTextViewEdit(tv)
-                } else if let field = self.textField {
-                    self.handleTextFieldEdit(field, editor: field.currentEditor() as? NSTextView)
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pendingSilentReconcile = false
+                    if let tv = self.textView {
+                        self.handleTextViewEdit(tv)
+                    } else if let field = self.textField {
+                        self.handleTextFieldEdit(field, editor: field.currentEditor() as? NSTextView)
+                    }
                 }
             }
         }
@@ -363,11 +313,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
         }
 
         private func emit(_ actions: [NveTextInputAction]) {
-            guard !actions.isEmpty else { return }
-            let sid = controller.surfaceId
-            let nid = descriptor.id
-            let ts = NveEvent.nowUs()
-            controller.dispatchEvents(actions.map { $0.toEvent(surfaceId: sid, nodeId: nid, timestampUs: ts) })
+            dispatchTextInputActions(actions, nodeId: descriptor.id, controller: controller)
         }
 
         private func markedText(in tv: NSTextView?) -> (hasMarked: Bool, text: String?) {

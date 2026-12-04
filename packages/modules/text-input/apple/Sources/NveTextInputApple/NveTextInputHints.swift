@@ -248,6 +248,49 @@ public enum NveTextInputHints {
         case .no: return .no
         }
     }
+
+    @MainActor
+    private static func applyResolved(_ h: NveResolvedInputHints, to traits: UITextInputTraits) {
+        let ct = uiContentType(for: h.autofill)
+        let kb = uiKeyboardType(for: h.keyboard)
+        let ret = uiReturnKeyType(for: h.returnKey)
+        let ac = uiAutocapType(for: h.autocap)
+        let ar = uiAutocorrectType(for: h.autocorrect)
+        let sp: UITextSpellCheckingType = h.autocorrect == .no ? .no : .default
+        if let field = traits as? UITextField {
+            if field.textContentType != ct { field.textContentType = ct }
+            if field.keyboardType != kb { field.keyboardType = kb }
+            if field.returnKeyType != ret { field.returnKeyType = ret }
+            if field.autocapitalizationType != ac { field.autocapitalizationType = ac }
+            if field.autocorrectionType != ar { field.autocorrectionType = ar }
+            if field.spellCheckingType != sp { field.spellCheckingType = sp }
+            if #available(iOS 17.0, visionOS 1.0, *) {
+                let pr: UITextInlinePredictionType = h.suppressInlinePrediction ? .no : .default
+                if field.inlinePredictionType != pr { field.inlinePredictionType = pr }
+            }
+        } else if let tv = traits as? UITextView {
+            if tv.textContentType != ct { tv.textContentType = ct }
+            if tv.keyboardType != kb { tv.keyboardType = kb }
+            if tv.returnKeyType != ret { tv.returnKeyType = ret }
+            if tv.autocapitalizationType != ac { tv.autocapitalizationType = ac }
+            if tv.autocorrectionType != ar { tv.autocorrectionType = ar }
+            if tv.spellCheckingType != sp { tv.spellCheckingType = sp }
+            if #available(iOS 17.0, visionOS 1.0, *) {
+                let pr: UITextInlinePredictionType = h.suppressInlinePrediction ? .no : .default
+                if tv.inlinePredictionType != pr { tv.inlinePredictionType = pr }
+            }
+        }
+    }
+
+    @MainActor
+    public static func apply(_ input: NveTextInputHintInput, to field: UITextField) {
+        applyResolved(resolve(input), to: field)
+    }
+
+    @MainActor
+    public static func apply(_ input: NveTextInputHintInput, to tv: UITextView) {
+        applyResolved(resolve(input), to: tv)
+    }
     #endif
     #endif
 }

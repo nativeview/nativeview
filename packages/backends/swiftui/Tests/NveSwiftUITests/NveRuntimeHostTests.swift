@@ -71,12 +71,12 @@ final class NveRuntimeHostTests: XCTestCase {
         }
         s.text(title, "Hello")
         s.sparse(NveTables.Scroll.key, words: NveTables.Scroll.words, defaults: NveTables.Scroll.defaults, scroll)
-        let value = s.str("hunter2")
-        let placeholder = s.str("Password")
-        s.sparse(NveTables.TextInput.key, words: NveTables.TextInput.words, defaults: NveTables.TextInput.defaults, input) {
-            SceneBuilder.put(&$0, NveTables.TextInput.value, value)
-            SceneBuilder.put(&$0, NveTables.TextInput.placeholder, placeholder)
-            SceneBuilder.put(&$0, NveTables.TextInput.secure, UInt32(1))
+        let inputLabel = s.str("Password")
+        let inputValue = s.str("•••••••")
+        s.sparse(NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults, input) {
+            SceneBuilder.put(&$0, NveTables.Accessibility.role, NveAriaRole.textBox.rawValue)
+            SceneBuilder.put(&$0, NveTables.Accessibility.label, inputLabel)
+            SceneBuilder.put(&$0, NveTables.Accessibility.valueText, inputValue)
         }
         let label = s.str("Brand logo")
         s.sparse(NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults, badge) {
@@ -272,9 +272,6 @@ final class NveRuntimeHostTests: XCTestCase {
             XCTAssertFalse(t.hasInteractionEvent(ids.card.index, bit: NveInteractionEventSet.longPress))
             XCTAssertEqual(t.interactionEvents(ids.card.index), NveInteractionEventSet.press)
             XCTAssertEqual(t.interactionEvents(ids.title.index), 0)
-            let input = try XCTUnwrap(t.textInput(ids.input.index))
-            XCTAssertEqual(input.value, "hunter2")
-            XCTAssertTrue(input.secure)
             // Paint order: z_index 1 card moves after the z 0 siblings, which keep source order.
             XCTAssertEqual(t.paintOrderedChildren(ids.root.index), [ids.title, ids.scroll, ids.input, ids.badge, ids.card].map(\.index))
             // Stale generations never resolve rows.
@@ -311,9 +308,9 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertEqual(byId[ids.card]?.role, .button)
         XCTAssertEqual(byId[ids.title]?.role, .header, "24pt inherited text is announced as a heading")
         XCTAssertEqual(byId[ids.title]?.label, "Hello")
+        XCTAssertEqual(byId[ids.input]?.role, .textField)
         XCTAssertEqual(byId[ids.input]?.value, "•••••••")
         XCTAssertEqual(byId[ids.input]?.label, "Password")
-        XCTAssertTrue(byId[ids.input]?.isSecure == true)
         XCTAssertEqual(byId[ids.badge]?.label, "Brand logo")
         XCTAssertEqual(byId[ids.badge]?.role, .image)
 

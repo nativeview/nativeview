@@ -33,7 +33,7 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
 
 NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
-    case nve::host::NodeKind::TextInput: return NodeKind::TextInput;
+    case nve::host::NodeKind::TextInput: return NodeKind::Container;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
     case nve::host::NodeKind::View: return NodeKind::Container;
@@ -76,16 +76,6 @@ NodeView node_view(const NodeData &n) {
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
     case nve::host::NodeKind::TextInput:
-      v.kind = NodeKind::TextInput;
-      v.text = n.input.value;
-      a.placeholder = n.input.placeholder;
-      a.secure_text_entry = n.input.secure;
-      a.multiline = n.input.multiline;
-      a.read_only = n.input.read_only;
-      a.input_kind = n.input.input_kind;
-      a.input_mode = n.input.input_mode;
-      a.autofill = n.input.autofill;
-      a.max_length = n.input.max_length;
       break;
     case nve::host::NodeKind::Scroll:
       v.kind = NodeKind::Scroll;
@@ -182,7 +172,7 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
   if (row == nullptr) return 0u;
   NodeKind kind = NodeKind::Container;
   switch (tables.kind_of(*row, index)) {
-    case nve::host::NodeKind::TextInput: kind = NodeKind::TextInput; break;
+    case nve::host::NodeKind::TextInput: kind = NodeKind::Container; break;
     case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
     case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
     case nve::host::NodeKind::Link:
@@ -190,19 +180,12 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
       break;
     case nve::host::NodeKind::View: kind = NodeKind::Container; break;
   }
-  bool secure = false, multiline = false, selectable = false;
-  if (kind == NodeKind::TextInput) {
-    const nve::host::RowRef ir = tables.text_input.at(index, *row);
-    secure = ir.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
-    multiline = ir.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
-  } else if (kind == NodeKind::Text) {
+  bool selectable = false;
+  if (kind == NodeKind::Text) {
     const uint8_t us = resolved_user_select(scene, tables, index);
     selectable = (us == NVE_USER_SELECT_TEXT || us == NVE_USER_SELECT_ALL);
   }
-  return static_cast<uint16_t>(static_cast<uint16_t>(kind) |
-                               (secure ? 0x100u : 0u) |
-                               (multiline ? 0x200u : 0u) |
-                               (selectable ? 0x400u : 0u));
+  return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
 }
 
 }  // namespace nve::apple

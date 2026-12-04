@@ -10,11 +10,9 @@ if(NOT TARGET nve_backend_apple)
 
   set(_nve_apple_sources
     "${_nve_apple_core_dir}/nve_apple_text_core.m"
-    "${_nve_apple_core_dir}/nve_apple_text_hints_core.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTextLayout.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTextInputHints.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleKeyboardObserver.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveApplePaintHostView.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSceneNodes.mm"
@@ -33,7 +31,6 @@ if(NOT TARGET nve_backend_apple)
     )
   else()
     list(APPEND _nve_apple_sources
-      "${CMAKE_CURRENT_SOURCE_DIR}/NveMacInputField.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/NveMacLabelField.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/NveAppKitSurfaceView.mm"
       "${CMAKE_CURRENT_SOURCE_DIR}/NveAppKitSurfaceView+DragDrop.mm"
