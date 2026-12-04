@@ -180,7 +180,7 @@ pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection
 #[cfg(feature = "wire")]
 pub use value::{
     encode_bin_value, encode_bin_value_to_vec, BinArrayIter, BinArrayWriter, BinMapIter,
-    BinMapWriter, BinValueView, BinWriter, NvValueTree,
+    BinMapWriter, BinValueView, BinWriter, NvValueTree, EMPTY_BIN_MAP,
 };
 pub use value::{
     NvArrayRef, NvMapEntry, NvMapRef, NvPropsRef, NvStrSlice, NvValue, NvValueArray,

@@ -15,14 +15,18 @@ use crate::ReactiveRuntimeApp;
 /// [`ReactiveRuntimeApp`] (`StateSlab::dump_persisted()` verbatim bytes + XXH64 checksum).
 pub struct ReactiveStateFile {
     file: StateFile,
+    unreported_outer_corrupt: bool,
 }
 
 impl ReactiveStateFile {
     /// Opens or creates a state file at `path` for `schema_version` with `fsync` enabled.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: impl AsRef<Path>, schema_version: u32) -> Result<Self, PersistenceError> {
+        let file = StateFile::open(path, schema_version)?;
+        let unreported_outer_corrupt = file.recovery_stats().recovered_from_corrupt;
         Ok(Self {
-            file: StateFile::open(path, schema_version)?,
+            file,
+            unreported_outer_corrupt,
         })
     }
 
@@ -33,8 +37,11 @@ impl ReactiveStateFile {
         schema_version: u32,
         sync_on_save: bool,
     ) -> Result<Self, PersistenceError> {
+        let file = StateFile::open_with_sync(path, schema_version, sync_on_save)?;
+        let unreported_outer_corrupt = file.recovery_stats().recovered_from_corrupt;
         Ok(Self {
-            file: StateFile::open_with_sync(path, schema_version, sync_on_save)?,
+            file,
+            unreported_outer_corrupt,
         })
     }
 
@@ -43,6 +50,7 @@ impl ReactiveStateFile {
     pub fn in_memory(schema_version: u32) -> Self {
         Self {
             file: StateFile::new_in_memory(schema_version),
+            unreported_outer_corrupt: false,
         }
     }
 
@@ -73,25 +81,44 @@ impl ReactiveStateFile {
         &mut self,
         surface: &ReactiveSurface,
     ) -> Result<StateSaveOutcome, PersistenceError> {
-        surface.with_state_slab_mut(|slab| slab.save_to_state_file(&mut self.file))
+        let outcome = surface.with_state_slab_mut(|slab| slab.save_to_state_file(&mut self.file))?;
+        self.unreported_outer_corrupt = false;
+        Ok(outcome)
     }
 
-    /// Loads persisted slots into `surface`'s `StateSlab` for zero-copy Frame-0 adoption.
+    /// Loads persisted slots into `surface`'s `StateSlab` (staging for Frame-0 pre-mount or
+    /// hydrating live slots post-mount).
     ///
-    /// Returns `Ok(true)` if state was staged, `Ok(false)` if no state file existed yet, or
-    /// `Err(PersistenceError::Corrupt(_))` (quarantining the corrupt file) if the inner slab
-    /// header or XXH64 checksum is invalid.
+    /// Returns `Ok(true)` if state was loaded, `Ok(false)` if no state file existed yet, or
+    /// `Err(PersistenceError::Corrupt(_))` if either the outer `NV_STATE` envelope was corrupt on
+    /// open or the inner `NVSS` slab header / XXH64 checksum is invalid (quarantining it).
     pub fn load_into_surface(
         &mut self,
         surface: &ReactiveSurface,
     ) -> Result<bool, PersistenceError> {
-        match surface.with_state_slab_mut(|slab| slab.load_from_state_file(&self.file)) {
-            Ok(loaded) => Ok(loaded),
-            Err(PersistenceError::Corrupt(msg)) => {
+        if self.unreported_outer_corrupt {
+            self.unreported_outer_corrupt = false;
+            return Err(PersistenceError::Corrupt(
+                "state file envelope corrupt and quarantined",
+            ));
+        }
+        let Some(raw) = self.file.load()? else {
+            return Ok(false);
+        };
+        let res = if surface.is_mounted() {
+            surface
+                .runtime()
+                .hydrate_live_state_snapshot(&raw)
+                .map(|_| ())
+        } else {
+            surface.load_state_snapshot(&raw)
+        };
+        match res {
+            Ok(()) => Ok(true),
+            Err(err) => {
                 let _ = self.file.quarantine_corrupt();
-                Err(PersistenceError::Corrupt(msg))
+                Err(PersistenceError::Corrupt(err.as_str()))
             }
-            Err(err) => Err(err),
         }
     }
 
@@ -103,16 +130,25 @@ impl ReactiveStateFile {
         self.save_surface(app.surface())
     }
 
-    /// Loads persisted slots into `app`'s surface for zero-copy Frame-0 adoption.
+    /// Loads persisted slots into `app` (staging for Frame-0 pre-mount or hydrating live slots
+    /// post-mount), reporting unreported outer `NV_STATE` corruption and quarantining corrupt
+    /// inner `NVSS` slabs while recording `app.last_state_error()`.
     pub fn load_into_app(
         &mut self,
         app: &mut ReactiveRuntimeApp,
     ) -> Result<bool, PersistenceError> {
-        self.load_into_surface(app.surface())
+        if self.unreported_outer_corrupt {
+            self.unreported_outer_corrupt = false;
+            return Err(PersistenceError::Corrupt(
+                "state file envelope corrupt and quarantined",
+            ));
+        }
+        app.load_from_state_file(&mut self.file)
     }
 
     /// Deletes the backing file and clears cached bytes.
     pub fn reset(&mut self) -> Result<(), PersistenceError> {
+        self.unreported_outer_corrupt = false;
         self.file.reset()
     }
 }
@@ -138,10 +174,5 @@ pub fn load_persisted_state(
     surface: &ReactiveSurface,
 ) -> Result<bool, PersistenceError> {
     let mut store = ReactiveStateFile::open(path, schema_version)?;
-    if store.recovery_stats().recovered_from_corrupt {
-        return Err(PersistenceError::Corrupt(
-            "state file envelope corrupt and quarantined",
-        ));
-    }
     store.load_into_surface(surface)
 }

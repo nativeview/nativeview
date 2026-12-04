@@ -109,6 +109,7 @@ impl<S: ReactiveAppSpec> ReactiveSurfaceApp<S> {
         let changed = self.inner.set_props_binary(props_bin)?;
         if changed {
             let props = self.inner.host_props().clone();
+            let _enter = self.inner.surface().runtime().enter();
             S::on_props_changed(self.inner.surface_mut(), &props);
         }
         Ok(changed)
@@ -169,7 +170,7 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        self.inner.mark_mounted();
+        self.inner.clear_internal_wake_pending();
         self.inner.surface_mut().render_nv02_slice(frame_id.0)
     }
 
@@ -182,7 +183,11 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
             if ev.is_custom() && ev.node().raw() == 0 {
                 let name = ev.custom_name();
                 let data = ev.custom_data();
-                if !S::on_command(self.inner.surface_mut(), name, data) {
+                let handled = {
+                    let _enter = self.inner.surface().runtime().enter();
+                    S::on_command(self.inner.surface_mut(), name, data)
+                };
+                if !handled {
                     self.inner.push_host_command(name, data);
                 }
                 command_dirty = true;
@@ -201,10 +206,12 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+        let _enter = self.inner.surface().runtime().enter();
         S::measure(self.inner.surface_mut(), constraints)
     }
 
     fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NvGestureDisposition {
+        let _enter = self.inner.surface().runtime().enter();
         S::hit_test(self.inner.surface_mut(), x, y, pointer_phase)
     }
 
@@ -212,6 +219,7 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         let changed = self.inner.set_props(props).unwrap_or(false);
         if changed {
             let host_props = self.inner.host_props().clone();
+            let _enter = self.inner.surface().runtime().enter();
             S::on_props_changed(self.inner.surface_mut(), &host_props);
         }
         changed

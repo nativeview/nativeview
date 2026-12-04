@@ -285,14 +285,46 @@ impl ReactiveRuntime {
         self.with_state_slab_mut(StateSlab::dump_all)
     }
 
+    /// Dumps every live flat signal slot verbatim into `out`, reusing buffer capacity.
+    pub fn dump_all_state_into(&self, out: &mut Vec<u8>) {
+        self.with_state_slab_mut(|s| s.dump_all_into(out));
+    }
+
     /// Dumps all non-volatile flat signal slots for cold disk persistence.
     pub fn dump_persisted_state(&self) -> Vec<u8> {
         self.with_state_slab_mut(StateSlab::dump_persisted)
     }
 
+    /// Dumps all non-volatile flat signal slots into `out`, reusing buffer capacity.
+    pub fn dump_persisted_state_into(&self, out: &mut Vec<u8>) {
+        self.with_state_slab_mut(|s| s.dump_persisted_into(out));
+    }
+
     /// Validates and stages a snapshot for zero-copy mount-time adoption.
     pub fn load_state_snapshot(&self, raw: &[u8]) -> Result<(), SnapshotError> {
         self.with_state_slab_mut(|s| s.load_snapshot(raw))
+    }
+
+    /// Validates `raw` and hydrates matching already-mounted live `StateSlab` slots in place by
+    /// `(key, type_tag)`, notifying reactive subscribers for every slot whose payload changed.
+    pub fn hydrate_live_state_snapshot(&self, raw: &[u8]) -> Result<HydrationReport, SnapshotError> {
+        let mut changed = Vec::new();
+        let report = self
+            .inner
+            .state_slab
+            .borrow_mut()
+            .hydrate_live_snapshot(raw, &mut changed)?;
+        if !changed.is_empty() {
+            {
+                let mut core = self.inner.core.borrow_mut();
+                for slot_id in changed {
+                    core.bump_flat_dep_and_push(slot_id);
+                }
+            }
+            let _guard = self.enter();
+            self.inner.maybe_auto_flush();
+        }
+        Ok(report)
     }
 
     /// Stages a pre-mount 3-way hot-reload merge (cleared strictly after Frame-0 `flush()`).

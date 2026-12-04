@@ -477,7 +477,7 @@ fn multi_surface_shared_atom_signal_direct_bus_and_traits() {
 
     assert_eq!(ms.len(), 2);
     assert_eq!(ms.reconcile_all(FrameId(1)), 2);
-    assert_eq!(ms.direct_events().subscriber_count(), 2);
+    assert_eq!(ms.direct_event_subscriber_count(), 2);
 
     // Mutate SharedAtom + SharedSignal from outside -> wakes & syncs both surfaces!
     GLOBAL_THEME_LABEL.set("dark".to_owned());
@@ -507,7 +507,7 @@ fn multi_surface_shared_atom_signal_direct_bus_and_traits() {
     let removed = ms.remove_surface(id_a);
     assert!(removed.is_some());
     drop(removed);
-    assert_eq!(ms.direct_events().subscriber_count(), 1);
+    assert_eq!(ms.direct_event_subscriber_count(), 1);
     assert!(ms.dispatch_direct_event(svc, 7, 0, b"ping2"));
     assert_eq!(*seen_bus_a.borrow(), 1);
     assert_eq!(*seen_bus_b.borrow(), 2);

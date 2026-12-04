@@ -99,6 +99,30 @@ impl SurfaceWaker {
     pub fn take_wake_pending(&self) -> bool {
         self.inner.take_wake_pending()
     }
+
+    /// Returns `true` if any spawned async tasks are currently queued for polling.
+    #[inline]
+    pub fn has_ready_tasks(&self) -> bool {
+        self.inner.has_ready_tasks()
+    }
+
+    /// Arms `waker` as the surface's host waker and returns `true` if a cross-thread wake or
+    /// ready async task is already pending.
+    pub fn arm_waker(&self, waker: &Waker) -> bool {
+        let (woken, old_waker) = {
+            let mut guard = self
+                .inner
+                .host_waker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let old = guard.replace(waker.clone());
+            let woken = self.inner.wake_pending.load(Ordering::SeqCst)
+                || self.inner.has_ready_tasks();
+            (woken, old)
+        };
+        drop(old_waker);
+        woken
+    }
 }
 
 impl fmt::Debug for SurfaceWaker {

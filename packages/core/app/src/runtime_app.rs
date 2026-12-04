@@ -30,6 +30,18 @@ use nativeview_view::{ReactiveSurface, View};
 use crate::direct_host::{provide_root_direct_host, DirectEventBus, DirectHostHandle};
 use crate::host_bridge::{HostCommands, HostEventEmitter, HostProps};
 
+/// Provenance-preserving wrapper for an opaque C host context pointer passed to
+/// `NvHostCallbacks::invoke(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME)`.
+#[derive(Clone, Copy)]
+struct SendOpaquePtr(*mut core::ffi::c_void);
+
+// SAFETY: The embedding host guarantees `host_ctx` is valid for thread-safe
+// `METHOD_WINDOW_REQUEST_FRAME` calls until `bind_host(None)` or `Drop`, both of which
+// synchronize with any in-flight callback via `WakeBridge::clear_sink()`.
+unsafe impl Send for SendOpaquePtr {}
+// SAFETY: Same host lifecycle and `WakeBridge::clear_sink()` synchronization guarantee as `Send`.
+unsafe impl Sync for SendOpaquePtr {}
+
 /// Hosts a [`ReactiveSurface`] directly inside any `SurfaceRuntime` (or standalone loop) with
 /// zero `NV02` wire serialization, coalesced [`WakeBridge`] wakeups, reactive [`HostProps`],
 /// [`HostEventEmitter`], [`HostCommands`], `NV_IFACE_DIRECT_HOST = 6`, `SERVICE_WINDOW` inset
@@ -39,9 +51,7 @@ pub struct ReactiveRuntimeApp {
     // BEFORE `surface` drops.
     wake: AppWake,
     surface: ReactiveSurface,
-    mounted: bool,
     has_external_wake_bridge: bool,
-    owns_direct_events: bool,
     host_props: HostProps,
     event_emitter: HostEventEmitter,
     host_commands: HostCommands,
@@ -58,32 +68,6 @@ impl ReactiveRuntimeApp {
     /// [`ScopeId::ROOT`] and wiring `SharedAtomBridge` wakes into the app's [`WakeBridge`].
     #[must_use]
     pub fn new(surface: ReactiveSurface) -> Self {
-        Self::build(surface, DirectEventBus::new(), true)
-    }
-
-    /// Convenience constructor building a [`ReactiveSurface`] directly from a root [`View`] factory.
-    #[must_use]
-    pub fn from_view<V: View + 'static>(
-        surface_id: SurfaceId,
-        root: impl FnOnce() -> V + 'static,
-    ) -> Self {
-        Self::new(ReactiveSurface::new(surface_id, root))
-    }
-
-    /// Wraps `surface` while attaching a shared [`DirectEventBus`] (used by [`crate::MultiSurface`]).
-    #[must_use]
-    pub fn with_shared_direct_events(
-        surface: ReactiveSurface,
-        direct_events: DirectEventBus,
-    ) -> Self {
-        Self::build(surface, direct_events, false)
-    }
-
-    fn build(
-        surface: ReactiveSurface,
-        direct_events: DirectEventBus,
-        owns_direct_events: bool,
-    ) -> Self {
         let surface_id = surface.surface_id();
         let wake = AppWake::new();
         let bridge_for_shared = Arc::clone(wake.bridge());
@@ -92,6 +76,7 @@ impl ReactiveRuntimeApp {
         }));
 
         let event_emitter = HostEventEmitter::new(surface_id);
+        let direct_events = DirectEventBus::new();
         let (host_props, host_commands, traits, direct_host) = surface.run_in_runtime(|| {
             in_scope(ScopeId::ROOT, || {
                 let props = HostProps::new_reactive(ScopeId::ROOT);
@@ -110,9 +95,7 @@ impl ReactiveRuntimeApp {
         Self {
             wake,
             surface,
-            mounted: false,
             has_external_wake_bridge: false,
-            owns_direct_events,
             host_props,
             event_emitter,
             host_commands,
@@ -123,6 +106,15 @@ impl ReactiveRuntimeApp {
             state_scratch: Vec::new(),
             last_state_error: None,
         }
+    }
+
+    /// Convenience constructor building a [`ReactiveSurface`] directly from a root [`View`] factory.
+    #[must_use]
+    pub fn from_view<V: View + 'static>(
+        surface_id: SurfaceId,
+        root: impl FnOnce() -> V + 'static,
+    ) -> Self {
+        Self::new(ReactiveSurface::new(surface_id, root))
     }
 
     /// Injects an additional typed context value into [`ScopeId::ROOT`] before initial mount.
@@ -154,17 +146,38 @@ impl ReactiveRuntimeApp {
         self.wake.bridge()
     }
 
-    /// Installs a coalesced host wake callback on this app's [`WakeBridge`] (blocking until any
-    /// in-flight invocation of a prior sink returns — zero UAF).
+    /// Installs a coalesced host wake callback on this app's internal [`WakeBridge`] (blocking
+    /// until any in-flight invocation of a prior sink returns — zero UAF).
+    ///
+    /// No-ops once an external [`WakeBridge`] has been installed via
+    /// [`RuntimeApp::install_wake_bridge`] so host runtime sinks are never clobbered.
     #[inline]
     pub fn set_wake_sink(&self, cb: WakeCallback) {
+        if self.has_external_wake_bridge {
+            return;
+        }
         self.wake.bridge().set_sink(cb);
     }
 
-    /// Clears the installed host wake sink, synchronizing with any in-flight callback.
+    /// Clears the installed internal host wake sink, synchronizing with any in-flight callback.
+    ///
+    /// No-ops once an external [`WakeBridge`] has been installed via
+    /// [`RuntimeApp::install_wake_bridge`].
     #[inline]
     pub fn clear_wake_sink(&self) {
+        if self.has_external_wake_bridge {
+            return;
+        }
         self.wake.bridge().clear_sink();
+    }
+
+    /// Clears the internal [`WakeBridge`]'s coalesced `pending` latch when no external
+    /// `SurfaceRuntime` owns wake draining (`cdylib`, `MultiSurface`, or standalone loops).
+    #[inline]
+    pub(crate) fn clear_internal_wake_pending(&self) {
+        if !self.has_external_wake_bridge {
+            let _ = self.wake.bridge().take_pending();
+        }
     }
 
     #[inline]
@@ -216,7 +229,7 @@ impl ReactiveRuntimeApp {
     /// Reconciles pending reactive effects and returns the resulting [`ChangeSet`].
     #[inline]
     pub fn reconcile(&mut self, frame_id: FrameId) -> &ChangeSet {
-        self.mounted = true;
+        self.clear_internal_wake_pending();
         self.surface.reconcile_frame(frame_id)
     }
 
@@ -224,6 +237,7 @@ impl ReactiveRuntimeApp {
     /// a `NodeStore` transaction.
     #[inline]
     pub fn poll_work(&mut self, waker: &Waker) -> bool {
+        self.clear_internal_wake_pending();
         self.surface.poll_work(waker)
     }
 
@@ -251,9 +265,9 @@ impl ReactiveRuntimeApp {
         frame_id: FrameId,
         backend: &mut B,
     ) -> Result<(u64, BackendApplyStats), BackendError> {
+        self.clear_internal_wake_pending();
         #[cfg(not(target_arch = "wasm32"))]
         let t_rec = std::time::Instant::now();
-        self.mounted = true;
         let _ = self.surface.reconcile_frame(frame_id);
         #[cfg(not(target_arch = "wasm32"))]
         let reconcile_us = t_rec.elapsed().as_micros() as u64;
@@ -268,12 +282,11 @@ impl ReactiveRuntimeApp {
         let direct_host = self.direct_host.clone();
         let direct_events = self.direct_events.clone();
         let unbinding = env.is_none();
-        let owns_bus = self.owns_direct_events;
         self.surface.run_in_runtime(|| {
             in_scope(ScopeId::ROOT, || {
                 let had_prev = direct_host.peek_env().is_some();
                 let changed = direct_host.bind_in_root_scope(env);
-                if owns_bus && (unbinding || (had_prev && changed)) {
+                if unbinding || (had_prev && changed) {
                     direct_events.clear_retained();
                 }
                 changed
@@ -310,38 +323,51 @@ impl ReactiveRuntimeApp {
             .run_in_runtime(|| traits.set::<TextScale>(sanitized))
     }
 
-    /// Dumps every live `StateSlab` slot verbatim into the internal scratch buffer.
+    /// Dumps every live `StateSlab` slot verbatim into the internal scratch buffer (reusing capacity).
     pub fn snapshot_all_state(&mut self) -> &[u8] {
         self.state_scratch.clear();
         if self.surface.with_state_slab(|s| s.live_slot_count() == 0) {
             self.last_state_error = None;
             return &[];
         }
-        self.state_scratch = self.surface.dump_all_state();
+        self.surface
+            .runtime()
+            .dump_all_state_into(&mut self.state_scratch);
         self.last_state_error = None;
         &self.state_scratch
     }
 
-    /// Dumps all non-volatile (`dump_persisted`) `StateSlab` slots into the internal scratch buffer.
+    /// Dumps all non-volatile (`dump_persisted`) `StateSlab` slots into the internal scratch buffer
+    /// (reusing capacity and short-circuiting to `&[]` when no persisted slots exist).
     pub fn snapshot_persisted_state(&mut self) -> &[u8] {
         self.state_scratch.clear();
-        if self.surface.with_state_slab(|s| s.live_slot_count() == 0) {
+        if self.surface.with_state_slab(|s| s.persisted_slot_count() == 0) {
             self.last_state_error = None;
             return &[];
         }
-        self.state_scratch = self.surface.dump_persisted_state();
+        self.surface
+            .runtime()
+            .dump_persisted_state_into(&mut self.state_scratch);
         self.last_state_error = None;
         &self.state_scratch
     }
 
-    /// Validates and stages a `StateSlab` snapshot for zero-copy Frame-0 adoption, returning any
-    /// [`SnapshotError`] directly.
+    /// Validates and restores a `StateSlab` snapshot, staging for Frame-0 adoption pre-mount or
+    /// hydrating live slots in place (and notifying reactive subscribers) post-mount.
     pub fn restore_state_checked(&mut self, state: &[u8]) -> Result<(), SnapshotError> {
         if state.is_empty() {
             self.last_state_error = None;
             return Ok(());
         }
-        match self.surface.load_state_snapshot(state) {
+        let res = if self.surface.is_mounted() {
+            self.surface
+                .runtime()
+                .hydrate_live_state_snapshot(state)
+                .map(|_| ())
+        } else {
+            self.surface.load_state_snapshot(state)
+        };
+        match res {
             Ok(()) => {
                 self.last_state_error = None;
                 Ok(())
@@ -381,14 +407,24 @@ impl ReactiveRuntimeApp {
             .with_state_slab_mut(|slab| slab.save_to_state_file(file))
     }
 
-    /// Loads persisted slots from `file` into this surface's `StateSlab` for Frame-0 adoption.
-    pub fn load_from_state_file(&mut self, file: &StateFile) -> Result<bool, PersistenceError> {
-        self.surface
-            .with_state_slab_mut(|slab| slab.load_from_state_file(file))
-    }
-
-    pub(crate) fn mark_mounted(&mut self) {
-        self.mounted = true;
+    /// Loads persisted slots from `file` into this surface's `StateSlab`, staging for Frame-0
+    /// pre-mount or hydrating live slots post-mount, quarantining corrupt inner `NVSS` slabs and
+    /// recording [`Self::last_state_error`].
+    pub fn load_from_state_file(
+        &mut self,
+        file: &mut StateFile,
+    ) -> Result<bool, PersistenceError> {
+        let Some(raw) = file.load()? else {
+            self.last_state_error = None;
+            return Ok(false);
+        };
+        match self.restore_state_checked(&raw) {
+            Ok(()) => Ok(true),
+            Err(err) => {
+                let _ = file.quarantine_corrupt();
+                Err(PersistenceError::Corrupt(err.as_str()))
+            }
+        }
     }
 
     pub(crate) fn push_host_command(&mut self, name: &str, data: &[u8]) {
@@ -405,13 +441,10 @@ impl Drop for ReactiveRuntimeApp {
         }
         let direct_host = self.direct_host.clone();
         let direct_events = self.direct_events.clone();
-        let owns_bus = self.owns_direct_events;
         self.surface.run_in_runtime(|| {
             in_scope(ScopeId::ROOT, || {
                 direct_host.unbind_for_drop();
-                if owns_bus {
-                    direct_events.clear_all();
-                }
+                direct_events.clear_all();
             });
         });
     }
@@ -419,9 +452,9 @@ impl Drop for ReactiveRuntimeApp {
 
 impl RuntimeApp for ReactiveRuntimeApp {
     fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
+        self.clear_internal_wake_pending();
+        let first_mount = !self.surface.is_mounted();
         let _ = self.surface.reconcile_frame(frame_id);
-        let first_mount = !self.mounted;
-        self.mounted = true;
         if !first_mount && self.surface.last_changes().is_empty() {
             return AppFrame::Clean;
         }
@@ -461,6 +494,7 @@ impl RuntimeApp for ReactiveRuntimeApp {
     }
 
     fn poll_async_work(&mut self) -> bool {
+        self.clear_internal_wake_pending();
         self.surface.poll_work(self.wake.waker())
     }
 
@@ -474,9 +508,17 @@ impl RuntimeApp for ReactiveRuntimeApp {
             bridge_for_shared.trigger();
         }));
         let had_pending = self.wake.install(wake);
+        // Re-arm the surface's host waker onto the newly installed WakeBridge so already-parked
+        // tasks wake the new bridge instead of the silenced old waker.
+        let surface_woken = self
+            .surface
+            .runtime()
+            .surface_waker()
+            .arm_waker(self.wake.waker());
         had_pending
+            || surface_woken
             || self.surface.shared_bridge().has_dirty()
-            || self.surface.runtime().surface_waker().is_wake_pending()
+            || self.surface.runtime().has_dirty_work()
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
@@ -523,14 +565,15 @@ impl RuntimeApp for ReactiveRuntimeApp {
         }
         match callbacks.and_then(|cb| cb.invoke.map(|invoke| (cb.host_ctx, invoke))) {
             Some((host_ctx, invoke)) => {
-                let ctx_addr = host_ctx as usize;
+                let host_ctx = SendOpaquePtr(host_ctx);
                 self.wake.bridge().set_sink(Arc::new(move || {
+                    let host_ctx = host_ctx;
                     let mut out_len = 0usize;
                     // SAFETY: `bind_host(None)` and `Drop` call `clear_sink()`, which acquires
                     // the `WakeBridge` write lock and blocks until any in-flight call returns.
                     unsafe {
                         let _ = invoke(
-                            ctx_addr as *mut core::ffi::c_void,
+                            host_ctx.0,
                             SERVICE_WINDOW,
                             METHOD_WINDOW_REQUEST_FRAME,
                             0,

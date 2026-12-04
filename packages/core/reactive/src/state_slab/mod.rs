@@ -79,6 +79,11 @@ impl SlotHeader {
 
 pub(crate) type MaterializeFn = unsafe fn(&StateSlab, u32, *mut ());
 pub(crate) type WriteFromPtrFn = unsafe fn(&mut StateSlab, u32, *mut ()) -> bool;
+pub(crate) type ValidateFn = fn(SlabData<'_>) -> bool;
+
+fn reject_slot_data(_: SlabData<'_>) -> bool {
+    false
+}
 
 unsafe fn write_owned<T: FlatState>(slab: &mut StateSlab, slot_idx: u32, src: *mut ()) -> bool {
     // SAFETY: Caller verified `meta.rust_type_id == TypeId::of::<T>()` and passed a pointer to
@@ -95,6 +100,7 @@ pub(crate) struct SlotMeta {
     pub(crate) rust_type_id: TypeId,
     pub(crate) materialize: Option<MaterializeFn>,
     pub(crate) write_from_ptr: Option<WriteFromPtrFn>,
+    pub(crate) validate: ValidateFn,
     pub(crate) hydrated_from_default: bool,
 }
 
@@ -142,6 +148,15 @@ impl StateSlab {
         self.headers
             .iter()
             .filter(|h| (h.flags & SLOT_LIVE) != 0)
+            .count()
+    }
+
+    /// Number of live non-volatile slots included in [`Self::dump_persisted`].
+    #[inline]
+    pub fn persisted_slot_count(&self) -> usize {
+        self.headers
+            .iter()
+            .filter(|h| (h.flags & SLOT_LIVE) != 0 && (h.flags & SLOT_VOLATILE) == 0)
             .count()
     }
 
@@ -220,6 +235,7 @@ impl StateSlab {
             m.rust_type_id = TypeId::of::<T>();
             m.materialize = materialize;
             m.write_from_ptr = Some(write_owned::<T>);
+            m.validate = T::validate_slab_bytes;
             m.hydrated_from_default = missed_default;
             SlotId::new(idx, generation)
         } else {
@@ -233,6 +249,7 @@ impl StateSlab {
                 rust_type_id: TypeId::of::<T>(),
                 materialize,
                 write_from_ptr: Some(write_owned::<T>),
+                validate: T::validate_slab_bytes,
                 hydrated_from_default: missed_default,
             });
             SlotId::new(idx, 1)
@@ -425,6 +442,7 @@ impl StateSlab {
         self.meta[i].generation = next_gen(self.meta[i].generation);
         self.meta[i].materialize = None;
         self.meta[i].write_from_ptr = None;
+        self.meta[i].validate = reject_slot_data;
         self.meta[i].hydrated_from_default = false;
         self.free_slots.push_back(id.index);
         true

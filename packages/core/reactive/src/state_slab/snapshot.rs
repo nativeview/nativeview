@@ -6,6 +6,8 @@ use nativeview_engine::{PersistenceError, StateFile, StateSaveOutcome};
 use nativeview_store::Span;
 use rustc_hash::FxHashMap;
 
+use crate::ids::SlotId;
+
 use super::flat_state::{FlatState, SlabData};
 use super::merge::{merge_three_way, ConflictPolicy, MergeOutcome};
 use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
@@ -199,6 +201,66 @@ impl StateSlab {
         self.pending_hot_reload = None;
         self.hydration_report = HydrationReport::default();
         Ok(())
+    }
+
+    /// Validates `raw` and hydrates matching live slots in place by `(key, type_tag)`, appending
+    /// every modified [`SlotId`] into `changed_slots` so the runtime can notify subscribers.
+    pub(crate) fn hydrate_live_snapshot(
+        &mut self,
+        raw: &[u8],
+        changed_slots: &mut Vec<SlotId>,
+    ) -> Result<HydrationReport, SnapshotError> {
+        let mut snap = ParsedSnapshot::parse(raw)?;
+        self.pending_snapshot = None;
+        self.pending_hot_reload = None;
+        let mut report = HydrationReport::default();
+
+        for i in 0..self.headers.len() {
+            let hdr = self.headers[i];
+            if (hdr.flags & SLOT_LIVE) == 0 {
+                continue;
+            }
+            let Some((snap_idx, snap_hdr, snap_data)) = snap.get_by_key(hdr.key) else {
+                report.defaults_used += 1;
+                continue;
+            };
+            let same_storage =
+                (snap_hdr.flags & SLOT_STORAGE_BYTES) == (hdr.flags & SLOT_STORAGE_BYTES);
+            if snap_hdr.type_tag != hdr.type_tag || !same_storage {
+                snap.claimed[snap_idx] = true;
+                report.type_mismatches += 1;
+                continue;
+            }
+            if !(self.meta[i].validate)(snap_data) {
+                snap.claimed[snap_idx] = true;
+                report.validation_failures += 1;
+                continue;
+            }
+            let updated = match snap_data {
+                SlabData::Bytes(b) if self.bytes.get(self.meta[i].byte_span) != b => {
+                    let sp = self.bytes.replace(self.meta[i].byte_span, b);
+                    self.meta[i].byte_span = sp;
+                    Some((sp.off(), sp.len()))
+                }
+                SlabData::Words(w) if self.words.get(self.meta[i].word_span) != w => {
+                    let sp = self.words.replace(self.meta[i].word_span, w);
+                    self.meta[i].word_span = sp;
+                    Some((sp.off(), sp.len()))
+                }
+                _ => None,
+            };
+            snap.claimed[snap_idx] = true;
+            if let Some((off, len)) = updated {
+                self.headers[i].offset = off;
+                self.headers[i].len = len;
+                changed_slots.push(SlotId::new(i as u32, self.meta[i].generation));
+            }
+            report.adopted += 1;
+        }
+
+        report.unclaimed_snapshot_slots = snap.unclaimed_count();
+        self.hydration_report = report;
+        Ok(report)
     }
 
     /// Stages a pre-mount 3-way hot-reload merge (cleared strictly after Frame-0 `flush()`).
@@ -463,39 +525,59 @@ impl StateSlab {
         }
     }
 
+    /// Dumps every live slot verbatim into `out`, reusing its capacity (compacting dead spans only
+    /// when fragmentation > 25%).
+    pub fn dump_all_into(&mut self, out: &mut Vec<u8>) {
+        self.compact_if_fragmented();
+        self.encode_verbatim_all_into(out);
+    }
+
     /// Dumps every live slot verbatim with 28-byte header + XXH64 checksum (compacting dead spans
     /// only when fragmentation > 25%).
     pub fn dump_all(&mut self) -> Vec<u8> {
-        self.compact_if_fragmented();
-        self.encode_verbatim_all()
+        let mut out = Vec::new();
+        self.dump_all_into(&mut out);
+        out
+    }
+
+    /// Dumps all non-volatile live slots (skipping `SLOT_VOLATILE`) into `out`, reusing capacity.
+    pub fn dump_persisted_into(&mut self, out: &mut Vec<u8>) {
+        self.encode_filtered_into(out, |h| {
+            (h.flags & SLOT_LIVE) != 0 && (h.flags & SLOT_VOLATILE) == 0
+        });
     }
 
     /// Dumps all non-volatile live slots (skipping `SLOT_VOLATILE`) for cold disk persistence.
     pub fn dump_persisted(&mut self) -> Vec<u8> {
-        self.encode_filtered(|h| (h.flags & SLOT_LIVE) != 0 && (h.flags & SLOT_VOLATILE) == 0)
+        let mut out = Vec::new();
+        self.dump_persisted_into(&mut out);
+        out
     }
 
     /// Dumps only explicitly `.persist(...)`-flagged non-volatile slots.
     pub fn dump_flagged_persisted(&mut self) -> Vec<u8> {
-        self.encode_filtered(|h| {
+        let mut out = Vec::new();
+        self.encode_filtered_into(&mut out, |h| {
             (h.flags & SLOT_LIVE) != 0
                 && (h.flags & SLOT_PERSIST) != 0
                 && (h.flags & SLOT_VOLATILE) == 0
-        })
+        });
+        out
     }
 
-    fn encode_verbatim_all(&self) -> Vec<u8> {
+    fn encode_verbatim_all_into(&self, out: &mut Vec<u8>) {
         let live_count = self.live_slot_count();
         let words_data = self.words.data();
         let bytes_data = self.bytes.data();
 
         let payload_len = live_count * SLOT_HEADER_BYTES + words_data.len() * 4 + bytes_data.len();
-        let mut out = Vec::with_capacity(SNAPSHOT_HEADER_BYTES + payload_len);
+        out.clear();
+        out.reserve(SNAPSHOT_HEADER_BYTES + payload_len);
         out.resize(SNAPSHOT_HEADER_BYTES, 0);
 
         for hdr in &self.headers {
             if (hdr.flags & SLOT_LIVE) != 0 {
-                hdr.encode_le(&mut out);
+                hdr.encode_le(out);
             }
         }
         for &w in words_data {
@@ -503,11 +585,10 @@ impl StateSlab {
         }
         out.extend_from_slice(bytes_data);
 
-        Self::finalize_header(&mut out, live_count, words_data.len(), bytes_data.len());
-        out
+        Self::finalize_header(out, live_count, words_data.len(), bytes_data.len());
     }
 
-    fn encode_filtered(&self, predicate: impl Fn(&SlotHeader) -> bool) -> Vec<u8> {
+    fn encode_filtered_into(&self, out: &mut Vec<u8>, predicate: impl Fn(&SlotHeader) -> bool) {
         let mut filtered_headers: Vec<SlotHeader> = Vec::new();
         let mut packed_words: Vec<u32> = Vec::new();
         let mut packed_bytes: Vec<u8> = Vec::new();
@@ -533,11 +614,12 @@ impl StateSlab {
 
         let payload_len =
             filtered_headers.len() * SLOT_HEADER_BYTES + packed_words.len() * 4 + packed_bytes.len();
-        let mut out = Vec::with_capacity(SNAPSHOT_HEADER_BYTES + payload_len);
+        out.clear();
+        out.reserve(SNAPSHOT_HEADER_BYTES + payload_len);
         out.resize(SNAPSHOT_HEADER_BYTES, 0);
 
         for hdr in &filtered_headers {
-            hdr.encode_le(&mut out);
+            hdr.encode_le(out);
         }
         for &w in &packed_words {
             out.extend_from_slice(&w.to_le_bytes());
@@ -545,12 +627,11 @@ impl StateSlab {
         out.extend_from_slice(&packed_bytes);
 
         Self::finalize_header(
-            &mut out,
+            out,
             filtered_headers.len(),
             packed_words.len(),
             packed_bytes.len(),
         );
-        out
     }
 
     fn finalize_header(out: &mut [u8], slot_count: usize, words_len: usize, bytes_len: usize) {

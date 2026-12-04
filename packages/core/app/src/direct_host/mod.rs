@@ -193,12 +193,6 @@ impl DirectHostHandle {
         let prev = self.env.replace(None);
         self.cancel_and_clear(prev);
     }
-
-    /// Copies the live [`NvDirectHostEnv`] from `prev` onto a replacement handle before mount.
-    #[allow(dead_code)]
-    pub(crate) fn inherit_env_from(&self, prev: &Self) {
-        self.env.set(prev.env.get());
-    }
 }
 
 /// Provides [`DirectHostHandle`] and [`DirectEventBus`] into `scope` (typically [`ScopeId::ROOT`]).

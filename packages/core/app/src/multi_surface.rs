@@ -1,10 +1,12 @@
 //! Multi-surface coordinator ([`MultiSurface`]) and route-keyed multi-surface adapters
 //! ([`ReactiveMultiSurfaceApp`], [`SurfaceMountCtx`], [`ReactiveMultiSurfaceNvApp`]).
 //!
-//! [`MultiSurface`] manages multiple independent [`SurfaceId`] [`ReactiveRuntimeApp`] instances
-//! sharing a single [`DirectEventBus`], cross-surface [`nativeview_reactive::SharedAtom`] /
-//! [`nativeview_reactive::SharedSignal`] sync, `NvDirectHostEnv` binding, wake sink, and
-//! [`TraitKey`] / `SERVICE_WINDOW` inset broadcasts.
+//! [`MultiSurface`] manages multiple independent [`SurfaceId`] [`ReactiveRuntimeApp`] instances,
+//! each owning its own [`crate::DirectEventBus`] (seeded from a shared retained-event cache so
+//! direct event fan-out always runs inside each surface's [`nativeview_reactive::ReactiveRuntime`]),
+//! cross-surface [`nativeview_reactive::SharedAtom`] / [`nativeview_reactive::SharedSignal`] sync,
+//! per-surface `NvDirectHostEnv` binding, shared wake sink, and [`TraitKey`] / `SERVICE_WINDOW`
+//! inset broadcasts.
 
 use core::marker::PhantomData;
 use core::task::Waker;
@@ -12,15 +14,15 @@ use core::task::Waker;
 use nativeview_abi::{
     FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
+    NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_engine::{AppFrame, HotPatchMsg, NvApp, RuntimeApp, WakeCallback};
 use nativeview_interop::traits::{TraitKey, TraitOverrides};
 use nativeview_reactive::{
-    provide_context_in_scope, try_use_context, LocalSignal, ScopeId,
+    batch, provide_context_in_scope, try_use_context, LocalSignal, ScopeId,
 };
 use nativeview_view::{AnyView, Match, ReactiveSurface, View};
 
-use crate::direct_host::DirectEventBus;
 use crate::host_bridge::HostProps;
 use crate::runtime_app::ReactiveRuntimeApp;
 
@@ -32,13 +34,19 @@ pub const SURFACE_KEY_PROP: &str = "surface_key";
 /// `nv_runtime::INITIAL_PROPS_PROP`).
 pub const INITIAL_PROPS_PROP: &str = "initial_props";
 
-/// Coordinator managing multiple [`SurfaceId`] [`ReactiveRuntimeApp`] instances sharing one
-/// [`DirectEventBus`], `NvDirectHostEnv` binding, wake sink, cross-surface `SharedAtom` /
-/// `SharedSignal` polling, and broadcast [`TraitKey`] / host-event updates.
+struct RetainedDirectEvent {
+    service_id: HostServiceId,
+    event_id: u32,
+    payload: Vec<u8>,
+}
+
+/// Coordinator managing multiple [`SurfaceId`] [`ReactiveRuntimeApp`] instances with per-surface
+/// [`crate::DirectEventBus`]es (seeded from a shared retained-event cache), per-surface
+/// `NvDirectHostEnv` binding, shared wake sink, cross-surface `SharedAtom` / `SharedSignal`
+/// polling, and broadcast [`TraitKey`] / host-event updates.
 pub struct MultiSurface {
     surfaces: Vec<(SurfaceId, ReactiveRuntimeApp)>,
-    direct_events: DirectEventBus,
-    direct_host: Option<NvDirectHostEnv>,
+    retained_events: Vec<RetainedDirectEvent>,
     wake_sink: Option<WakeCallback>,
 }
 
@@ -53,16 +61,24 @@ impl MultiSurface {
     pub fn new() -> Self {
         Self {
             surfaces: Vec::new(),
-            direct_events: DirectEventBus::new(),
-            direct_host: None,
+            retained_events: Vec::new(),
             wake_sink: None,
         }
     }
 
-    /// Borrows the shared [`DirectEventBus`] provisioned into every managed surface.
+    /// Total active direct-event subscribers across all managed surfaces.
     #[inline]
-    pub fn direct_events(&self) -> &DirectEventBus {
-        &self.direct_events
+    pub fn direct_event_subscriber_count(&self) -> usize {
+        self.surfaces
+            .iter()
+            .map(|(_, app)| app.direct_events().subscriber_count())
+            .sum()
+    }
+
+    /// Number of retained direct-event snapshots cached for late-mounting surfaces.
+    #[inline]
+    pub fn retained_direct_event_count(&self) -> usize {
+        self.retained_events.len()
     }
 
     #[inline]
@@ -101,37 +117,38 @@ impl MultiSurface {
             .map(|(_, app)| app)
     }
 
-    /// Creates and mounts a new [`ReactiveSurface`] for `surface_id`, replacing any prior surface
-    /// with the same ID and automatically binding the coordinator's shared [`DirectEventBus`],
-    /// `NvDirectHostEnv`, and wake sink.
+    /// Creates and mounts a new [`ReactiveSurface`] for `surface_id`, dropping any prior surface
+    /// with the same ID before constructing the replacement and binding retained events and the
+    /// shared wake sink.
     pub fn add_view<V: View + 'static>(
         &mut self,
         surface_id: SurfaceId,
         root: impl FnOnce() -> V + 'static,
     ) -> &mut ReactiveRuntimeApp {
+        if let Some(old) = self.remove_surface(surface_id) {
+            drop(old);
+        }
         self.insert_surface(ReactiveSurface::new(surface_id, root))
     }
 
-    /// Inserts an existing [`ReactiveSurface`] into this coordinator, replacing any prior entry
-    /// with the same [`SurfaceId`].
+    /// Inserts an existing [`ReactiveSurface`] into this coordinator, removing and dropping any
+    /// prior entry with the same [`SurfaceId`] before constructing and binding the replacement.
     pub fn insert_surface(&mut self, surface: ReactiveSurface) -> &mut ReactiveRuntimeApp {
         let surface_id = surface.surface_id();
-        let mut app =
-            ReactiveRuntimeApp::with_shared_direct_events(surface, self.direct_events.clone());
-        if let Some(env) = self.direct_host {
-            app.bind_direct_host(Some(env));
+        if let Some(old) = self.remove_surface(surface_id) {
+            drop(old);
+        }
+        let app = ReactiveRuntimeApp::new(surface);
+        for entry in &self.retained_events {
+            app.direct_events()
+                .seed_retained(entry.service_id, entry.event_id, &entry.payload);
         }
         if let Some(ref sink) = self.wake_sink {
             app.set_wake_sink(sink.clone());
         }
-        if let Some(pos) = self.surfaces.iter().position(|(id, _)| *id == surface_id) {
-            self.surfaces[pos].1 = app;
-            &mut self.surfaces[pos].1
-        } else {
-            self.surfaces.push((surface_id, app));
-            let last = self.surfaces.len() - 1;
-            &mut self.surfaces[last].1
-        }
+        self.surfaces.push((surface_id, app));
+        let last = self.surfaces.len() - 1;
+        &mut self.surfaces[last].1
     }
 
     /// Removes and returns the [`ReactiveRuntimeApp`] for `surface_id`, leaving sibling surfaces
@@ -213,29 +230,41 @@ impl MultiSurface {
         any_changed
     }
 
-    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` across all managed surfaces, clearing shared
-    /// retained events once on unbind or host switch.
-    pub fn bind_direct_host_all(&mut self, env: Option<NvDirectHostEnv>) {
-        let had_prev = self.direct_host.is_some();
-        let changed = match (self.direct_host, env) {
-            (None, None) => false,
-            (Some(a), Some(b)) => !a.same_binding(&b),
-            _ => true,
-        };
-        self.direct_host = env;
-        for (_, app) in &mut self.surfaces {
-            app.bind_direct_host(env);
+    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` for a single managed surface.
+    ///
+    /// Verifies `env.surface.surface_id == surface_id` when `env` is `Some`; returns `false`
+    /// without mutating if the surface is missing or the token's `surface_id` does not match.
+    #[must_use]
+    pub fn bind_direct_host(
+        &mut self,
+        surface_id: SurfaceId,
+        env: Option<NvDirectHostEnv>,
+    ) -> bool {
+        if let Some(e) = env
+            && e.surface.surface_id != surface_id
+        {
+            return false;
         }
-        if env.is_none() || (had_prev && changed) {
-            self.direct_events.clear_retained();
+        let Some(app) = self.get_mut(surface_id) else {
+            return false;
+        };
+        app.bind_direct_host(env);
+        true
+    }
+
+    /// Unbinds `NV_IFACE_DIRECT_HOST = 6` across all managed surfaces and clears the shared
+    /// retained direct-event cache.
+    pub fn unbind_direct_host_all(&mut self) {
+        self.retained_events.clear();
+        for (_, app) in &mut self.surfaces {
+            app.bind_direct_host(None);
         }
     }
 
-    /// Dispatches one Direct-FFI push event through the shared [`DirectEventBus`].
-    ///
-    /// Note: subscriber closures that mutate a specific surface's local `Signal` should enter that
-    /// surface's runtime or write to a [`nativeview_reactive::SharedAtom`] /
-    /// [`nativeview_reactive::SharedSignal`].
+    /// Fans out one Direct-FFI push event through every managed surface's own
+    /// [`ReactiveRuntimeApp::dispatch_direct_event`] (entering each surface's `ReactiveRuntime`
+    /// and `ScopeId::ROOT`), updating the shared retained cache when
+    /// [`NV_DIRECT_EVENT_FLAG_RETAINED`] is set.
     pub fn dispatch_direct_event(
         &mut self,
         service_id: HostServiceId,
@@ -243,15 +272,34 @@ impl MultiSurface {
         flags: u32,
         payload: &[u8],
     ) -> bool {
-        self.direct_events
-            .dispatch(service_id, event_id, flags, payload)
+        if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
+            if let Some(entry) = self
+                .retained_events
+                .iter_mut()
+                .find(|e| e.service_id == service_id && e.event_id == event_id)
+            {
+                entry.payload.clear();
+                entry.payload.extend_from_slice(payload);
+            } else {
+                self.retained_events.push(RetainedDirectEvent {
+                    service_id,
+                    event_id,
+                    payload: payload.to_vec(),
+                });
+            }
+        }
+        let mut any_delivered = false;
+        for (_, app) in &mut self.surfaces {
+            any_delivered |= app.dispatch_direct_event(service_id, event_id, flags, payload);
+        }
+        any_delivered
     }
 }
 
 impl Drop for MultiSurface {
     fn drop(&mut self) {
         self.surfaces.clear();
-        self.direct_events.clear_all();
+        self.retained_events.clear();
     }
 }
 
@@ -332,26 +380,22 @@ struct SurfaceRouteSignals {
 
 fn multi_surface_root<A: ReactiveMultiSurfaceApp>() -> impl View {
     let route = try_use_context::<SurfaceRouteSignals>();
+    let host_props = try_use_context::<HostProps>();
     Match::new(
         move || {
-            let (surface_id, fallback_key, fallback_props) = match route {
-                Some(r) => (
-                    r.surface_id,
-                    r.surface_key.get(),
-                    r.initial_props.get(),
-                ),
-                None => (SurfaceId::ROOT, String::new(), Vec::new()),
-            };
-            if let Some(host_props) = try_use_context::<HostProps>() {
+            let surface_id = route.map_or(SurfaceId::ROOT, |r| r.surface_id);
+            let fallback_key = || route.map_or_else(String::new, |r| r.surface_key.get());
+            let fallback_props = || route.map_or_else(Vec::new, |r| r.initial_props.get());
+            if let Some(ref host_props) = host_props {
                 let key = host_props
                     .get_str(SURFACE_KEY_PROP)
-                    .unwrap_or(fallback_key);
+                    .unwrap_or_else(fallback_key);
                 let props = host_props
                     .get_bytes_with(INITIAL_PROPS_PROP, <[u8]>::to_vec)
-                    .unwrap_or(fallback_props);
+                    .unwrap_or_else(fallback_props);
                 SurfaceMountCtx::new(surface_id, key, props)
             } else {
-                SurfaceMountCtx::new(surface_id, fallback_key, fallback_props)
+                SurfaceMountCtx::new(surface_id, fallback_key(), fallback_props())
             }
         },
         |ctx: &SurfaceMountCtx| A::mount_surface(ctx.clone()),
@@ -425,7 +469,7 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        self.inner.mark_mounted();
+        self.inner.clear_internal_wake_pending();
         self.inner.surface_mut().render_nv02_slice(frame_id.0)
     }
 
@@ -442,35 +486,45 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
     }
 
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
-        let host_changed = self.inner.set_props(props).unwrap_or(false);
         let route = self.route;
-        let route_changed = self.inner.surface().run_in_runtime(|| {
-            let mut changed = false;
-            for (k, v) in props.iter() {
-                if k == SURFACE_KEY_PROP
-                    && let Some(s) = v.as_str()
-                    && route.surface_key.with_untracked(|cur| cur.as_str() != s)
-                {
-                    route.surface_key.set(s.to_owned());
-                    changed = true;
-                } else if k == INITIAL_PROPS_PROP
-                    && let Some(bytes) = v.as_bytes()
-                    && route.initial_props.with_untracked(|cur| cur.as_slice() != bytes)
-                {
-                    route.initial_props.set(bytes.to_vec());
-                    changed = true;
+        let host_props = self.inner.host_props().clone();
+        self.inner.surface().run_in_runtime(|| {
+            batch(|| {
+                let host_changed = host_props.replace_from_props(props);
+                let mut route_changed = false;
+                for (k, v) in props.iter() {
+                    if k == SURFACE_KEY_PROP
+                        && let Some(s) = v.as_str()
+                        && route.surface_key.with_untracked(|cur| cur.as_str() != s)
+                    {
+                        route.surface_key.set(s.to_owned());
+                        route_changed = true;
+                    } else if k == INITIAL_PROPS_PROP
+                        && let Some(bytes) = v.as_bytes()
+                        && route.initial_props.with_untracked(|cur| cur.as_slice() != bytes)
+                    {
+                        route.initial_props.set(bytes.to_vec());
+                        route_changed = true;
+                    }
                 }
-            }
-            changed
-        });
-        host_changed || route_changed
+                host_changed || route_changed
+            })
+        })
+    }
+
+    fn drain_emitted_events(&mut self) -> ValidatedEvents<'_> {
+        self.inner
+            .drain_emitted_events()
+            .unwrap_or(ValidatedEvents::EMPTY)
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+        let _enter = self.inner.surface().runtime().enter();
         A::measure(self.inner.surface_mut(), constraints)
     }
 
     fn hit_test(&mut self, x: f32, y: f32, pointer_phase: u8) -> NvGestureDisposition {
+        let _enter = self.inner.surface().runtime().enter();
         A::hit_test(self.inner.surface_mut(), x, y, pointer_phase)
     }
 

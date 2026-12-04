@@ -20,7 +20,7 @@ nativeview_abi_macros::abi_consts! {
 #[cfg(feature = "wire")]
 pub use bin::codec::{encode_bin_value, encode_bin_value_to_vec};
 #[cfg(feature = "wire")]
-pub use bin::view::{BinArrayIter, BinMapIter, BinValueView};
+pub use bin::view::{BinArrayIter, BinMapIter, BinValueView, EMPTY_BIN_MAP};
 #[cfg(feature = "wire")]
 pub use bin::writer::{BinArrayWriter, BinMapWriter, BinWriter};
 #[cfg(feature = "wire")]

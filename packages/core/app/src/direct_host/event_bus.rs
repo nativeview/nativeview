@@ -7,7 +7,7 @@ use std::fmt;
 use std::rc::Rc;
 
 use nativeview_abi::{HostServiceId, NV_DIRECT_EVENT_FLAG_RETAINED};
-use nativeview_reactive::{create_effect, on_cleanup, try_use_context, untrack};
+use nativeview_reactive::{has_current_runtime, on_cleanup, try_use_context, untrack};
 use nativeview_view::{IntoOptProp, OptProp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,28 +37,55 @@ impl SessionFilter {
 }
 
 type EventHandler = Box<dyn FnMut(&[u8])>;
+type SessionGetter = Box<dyn Fn() -> Option<u32>>;
 
 struct SubscriberRecord {
     id: u64,
     service_id: HostServiceId,
     event_id: u32,
     filter: Cell<SessionFilter>,
+    has_dynamic_filter: Cell<bool>,
     active: Cell<bool>,
     handler: RefCell<Option<EventHandler>>,
+    session_getter: RefCell<Option<SessionGetter>>,
 }
 
 impl SubscriberRecord {
     #[inline]
-    fn clear_handler(&self) -> Option<EventHandler> {
-        self.handler
+    fn clear_closures(&self) -> (Option<EventHandler>, Option<SessionGetter>) {
+        let handler = self
+            .handler
             .try_borrow_mut()
             .ok()
-            .and_then(|mut slot| slot.take())
+            .and_then(|mut slot| slot.take());
+        let getter = self
+            .session_getter
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        self.has_dynamic_filter.set(false);
+        (handler, getter)
+    }
+
+    #[inline]
+    fn current_filter(&self) -> SessionFilter {
+        if self.has_dynamic_filter.get()
+            && let Ok(slot) = self.session_getter.try_borrow()
+            && let Some(getter) = slot.as_ref()
+        {
+            let sid = if has_current_runtime() {
+                untrack(getter)
+            } else {
+                getter()
+            };
+            return SessionFilter::from_session(sid);
+        }
+        self.filter.get()
     }
 
     #[inline]
     fn invoke(&self, payload: &[u8]) -> bool {
-        if !self.active.get() {
+        if !self.active.get() || !self.current_filter().matches_payload(payload) {
             return false;
         }
         let ran = {
@@ -72,7 +99,7 @@ impl SubscriberRecord {
             }
         };
         if ran && !self.active.get() {
-            drop(self.clear_handler());
+            drop(self.clear_closures());
         }
         ran
     }
@@ -103,6 +130,7 @@ struct BusState {
 #[derive(Clone)]
 pub struct DirectEventBus {
     state: Rc<RefCell<BusState>>,
+    needs_prune: Rc<Cell<bool>>,
 }
 
 impl Default for DirectEventBus {
@@ -164,6 +192,14 @@ impl DirectEventSubscription {
     /// - `Some(sid)`: deliver only when `payload.len() >= 4 && payload[..4] == sid.to_le_bytes()`.
     #[inline]
     pub fn set_session_id(&self, session_id: Option<u32>) {
+        self.record.has_dynamic_filter.set(false);
+        let old_getter = self
+            .record
+            .session_getter
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        drop(old_getter);
         self.record
             .filter
             .set(SessionFilter::from_session(session_id));
@@ -179,7 +215,7 @@ impl Drop for DirectEventSubscription {
     fn drop(&mut self) {
         self.record.active.set(false);
         let _ = self.bus.unsubscribe(self.record.id);
-        drop(self.record.clear_handler());
+        drop(self.record.clear_closures());
     }
 }
 
@@ -193,6 +229,7 @@ impl DirectEventBus {
                 retained: Vec::new(),
                 scratch: Vec::with_capacity(8),
             })),
+            needs_prune: Rc::new(Cell::new(false)),
         }
     }
 
@@ -207,7 +244,7 @@ impl DirectEventBus {
     where
         F: FnMut(&[u8]) + 'static,
     {
-        self.insert_subscriber(service_id, event_id, SessionFilter::Any, callback)
+        self.insert_subscriber(service_id, event_id, SessionFilter::Any, None, callback)
     }
 
     /// Subscribes `callback` to non-retained per-session events for `(service_id, event_id)`.
@@ -225,6 +262,27 @@ impl DirectEventBus {
             service_id,
             event_id,
             SessionFilter::from_session(session_id),
+            None,
+            callback,
+        )
+    }
+
+    fn subscribe_for_reactive_session<G, F>(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        getter: G,
+        callback: F,
+    ) -> DirectEventSubscription
+    where
+        G: Fn() -> Option<u32> + 'static,
+        F: FnMut(&[u8]) + 'static,
+    {
+        self.insert_subscriber(
+            service_id,
+            event_id,
+            SessionFilter::Suppressed,
+            Some(Box::new(getter)),
             callback,
         )
     }
@@ -234,13 +292,18 @@ impl DirectEventBus {
         service_id: HostServiceId,
         event_id: u32,
         filter: SessionFilter,
+        session_getter: Option<SessionGetter>,
         callback: F,
     ) -> DirectEventSubscription
     where
         F: FnMut(&[u8]) + 'static,
     {
+        let has_dynamic = session_getter.is_some();
         let (record, initial_retained) = {
             let mut st = self.state.borrow_mut();
+            if self.needs_prune.replace(false) {
+                st.subscribers.retain(|r| r.active.get());
+            }
             let id = st.next_id;
             st.next_id = st.next_id.wrapping_add(1).max(1);
             let record = Rc::new(SubscriberRecord {
@@ -248,8 +311,10 @@ impl DirectEventBus {
                 service_id,
                 event_id,
                 filter: Cell::new(filter),
+                has_dynamic_filter: Cell::new(has_dynamic),
                 active: Cell::new(true),
                 handler: RefCell::new(Some(Box::new(callback))),
+                session_getter: RefCell::new(session_getter),
             });
             st.subscribers.push(Rc::clone(&record));
             let retained = st
@@ -258,7 +323,7 @@ impl DirectEventBus {
                 .find(|entry| {
                     entry.service_id == service_id
                         && entry.event_id == event_id
-                        && filter.matches_payload(&entry.payload)
+                        && (has_dynamic || filter.matches_payload(&entry.payload))
                 })
                 .map(|entry| entry.payload.clone());
             (record, retained)
@@ -278,18 +343,55 @@ impl DirectEventBus {
     pub fn unsubscribe(&self, subscription_id: u64) -> bool {
         let removed = {
             let Ok(mut st) = self.state.try_borrow_mut() else {
+                self.needs_prune.set(true);
                 return false;
             };
             let Some(pos) = st.subscribers.iter().position(|r| r.id == subscription_id) else {
                 return false;
             };
-            let rec = st.subscribers.swap_remove(pos);
+            // Preserve FIFO subscriber invocation order.
+            let rec = st.subscribers.remove(pos);
             rec.active.set(false);
             rec
         };
-        drop(removed.clear_handler());
+        drop(removed.clear_closures());
         drop(removed);
         true
+    }
+
+    /// Seeds or updates a retained snapshot without dispatching to subscribers (used when mounting
+    /// a new surface inside [`crate::MultiSurface`]).
+    pub(crate) fn seed_retained(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        payload: &[u8],
+    ) {
+        let mut st = self.state.borrow_mut();
+        Self::upsert_retained_locked(&mut st, service_id, event_id, payload);
+    }
+
+    #[inline]
+    fn upsert_retained_locked(
+        st: &mut BusState,
+        service_id: HostServiceId,
+        event_id: u32,
+        payload: &[u8],
+    ) {
+        if let Some(entry) = st
+            .retained
+            .iter_mut()
+            .find(|e| e.service_id == service_id && e.event_id == event_id)
+        {
+            entry.payload.clear();
+            entry.payload.extend_from_slice(payload);
+        } else {
+            st.retained.push(RetainedSnapshot {
+                service_id,
+                event_id,
+                payload: payload.to_vec(),
+            });
+        }
     }
 
     /// Dispatches one direct-FFI push event to all matching active subscribers.
@@ -306,21 +408,11 @@ impl DirectEventBus {
     ) -> bool {
         let mut targets = {
             let mut st = self.state.borrow_mut();
+            if self.needs_prune.replace(false) {
+                st.subscribers.retain(|r| r.active.get());
+            }
             if (flags & NV_DIRECT_EVENT_FLAG_RETAINED) != 0 {
-                if let Some(entry) = st
-                    .retained
-                    .iter_mut()
-                    .find(|e| e.service_id == service_id && e.event_id == event_id)
-                {
-                    entry.payload.clear();
-                    entry.payload.extend_from_slice(payload);
-                } else {
-                    st.retained.push(RetainedSnapshot {
-                        service_id,
-                        event_id,
-                        payload: payload.to_vec(),
-                    });
-                }
+                Self::upsert_retained_locked(&mut st, service_id, event_id, payload);
             }
             let mut buf = core::mem::take(&mut st.scratch);
             buf.clear();
@@ -328,7 +420,7 @@ impl DirectEventBus {
                 if rec.service_id == service_id
                     && rec.event_id == event_id
                     && rec.active.get()
-                    && rec.filter.get().matches_payload(payload)
+                    && (rec.has_dynamic_filter.get() || rec.filter.get().matches_payload(payload))
                 {
                     buf.push(Rc::clone(rec));
                 }
@@ -371,7 +463,12 @@ impl DirectEventBus {
 
     #[inline]
     pub fn subscriber_count(&self) -> usize {
-        self.state.borrow().subscribers.len()
+        let st = self.state.borrow();
+        if self.needs_prune.get() {
+            st.subscribers.iter().filter(|r| r.active.get()).count()
+        } else {
+            st.subscribers.len()
+        }
     }
 
     #[inline]
@@ -388,8 +485,10 @@ impl DirectEventBus {
     pub(crate) fn clear_all(&self) {
         let drained = {
             let Ok(mut st) = self.state.try_borrow_mut() else {
+                self.needs_prune.set(true);
                 return;
             };
+            self.needs_prune.set(false);
             st.retained.clear();
             for rec in &st.subscribers {
                 rec.active.set(false);
@@ -397,7 +496,7 @@ impl DirectEventBus {
             core::mem::take(&mut st.subscribers)
         };
         for rec in &drained {
-            drop(rec.clear_handler());
+            drop(rec.clear_closures());
         }
         drop(drained);
     }
@@ -453,24 +552,15 @@ pub fn use_direct_session_event<M, F>(
             on_cleanup(move || drop(sub));
         }
         reactive_prop => {
-            let initial = untrack(|| reactive_prop.get());
-            let sub = Rc::new(RefCell::new(Some(bus.subscribe_for_session(
+            // Evaluates `reactive_prop.get()` under `untrack` on every dispatch so signal updates
+            // filter events instantaneously even before a `FlushMode::Manual` frame flush.
+            let sub = bus.subscribe_for_reactive_session(
                 service_id,
                 event_id,
-                initial,
+                move || reactive_prop.get(),
                 handler,
-            ))));
-            let sub_for_effect = Rc::clone(&sub);
-            create_effect(move || {
-                let next_sid = reactive_prop.get();
-                if let Some(ref active_sub) = *sub_for_effect.borrow() {
-                    active_sub.set_session_id(next_sid);
-                }
-            });
-            on_cleanup(move || {
-                let taken = sub.borrow_mut().take();
-                drop(taken);
-            });
+            );
+            on_cleanup(move || drop(sub));
         }
     }
 }

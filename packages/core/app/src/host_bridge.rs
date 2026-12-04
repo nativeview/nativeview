@@ -5,6 +5,7 @@
 //! - [`HostEventEmitter`]: outbound [`EventBatchBuf`] queue drained by embedding hosts.
 //! - [`HostCommands`]: bounded FIFO queue of surface-level `nv.custom` commands (`NodeId::NULL`).
 
+use core::marker::PhantomData;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -12,12 +13,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use nativeview_abi::hybrid::HybridCodec;
 use nativeview_abi::{
     encode_bin_value, BinValueView, BinWriter, DecodeError, EventBatchBuf, NodeId, NvPropsRef,
-    NvValueTag, NvValueTree, SurfaceId, TimestampUs,
+    NvValueTag, NvValueTree, SurfaceId, TimestampUs, EMPTY_BIN_MAP,
 };
 use nativeview_reactive::{try_use_context, ScopeId, Trigger};
-
-/// Canonical 9-byte empty `NvBinValue` map (`tag=Map, payload_len=0, entry_count=0`).
-const EMPTY_BIN_MAP: [u8; 9] = [NvValueTag::Map as u8, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// Upper bound on queued unhandled host commands before oldest entries are evicted.
 pub const MAX_QUEUED_COMMANDS: usize = 256;
@@ -28,11 +26,15 @@ pub const MAX_QUEUED_COMMANDS: usize = 256;
 /// [`nativeview_reactive::Trigger`]. Prop lookups (`get_*`, `decode_prop`, `decode_bin`) read
 /// zero-copy directly from the binary map without constructing an intermediate `NvValueTree`,
 /// and binary prop updates diff byte-for-byte in place.
+///
+/// Strictly `!Send + !Sync` because its reactive [`Trigger`] belongs to the owning surface's
+/// thread-local [`nativeview_reactive::ReactiveRuntime`].
 #[derive(Clone)]
 pub struct HostProps {
     raw_map: Arc<RwLock<Vec<u8>>>,
     revision: Arc<AtomicU64>,
     rev_trigger: Option<Trigger>,
+    _not_send_sync: PhantomData<*const ()>,
 }
 
 impl Default for HostProps {
@@ -52,6 +54,7 @@ impl HostProps {
             raw_map,
             revision: Arc::new(AtomicU64::new(0)),
             rev_trigger: None,
+            _not_send_sync: PhantomData,
         }
     }
 
@@ -64,6 +67,7 @@ impl HostProps {
             raw_map,
             revision: Arc::new(AtomicU64::new(0)),
             rev_trigger: Some(Trigger::new_in_scope(owner_scope)),
+            _not_send_sync: PhantomData,
         }
     }
 
@@ -86,7 +90,9 @@ impl HostProps {
         } else {
             guard.as_slice()
         };
-        f(BinValueView::parse(bytes)?)
+        // `raw_map` only ever stores bytes validated by `BinValueView::parse` or emitted by
+        // `BinWriter`, and `EMPTY_BIN_MAP` is canonical — skip redundant O(N) re-validation.
+        f(BinValueView::from_validated(bytes))
     }
 
     #[track_caller]
@@ -249,7 +255,7 @@ impl HostProps {
 
     /// Replaces the stored props snapshot directly from validated binary `NvBinValue` map bytes.
     /// Rejects non-map values with [`DecodeError::UnexpectedTag`]; empty slices clear to empty.
-    pub fn replace_from_binary(&self, raw: &[u8]) -> Result<bool, DecodeError> {
+    pub(crate) fn replace_from_binary(&self, raw: &[u8]) -> Result<bool, DecodeError> {
         if raw.is_empty() {
             return Ok(self.apply_canonical_map(&[]));
         }
@@ -264,7 +270,7 @@ impl HostProps {
     }
 
     /// Encodes `props` once into canonical `NvBinValue` map bytes and swaps if changed.
-    pub fn replace_from_props(&self, props: NvPropsRef<'_>) -> bool {
+    pub(crate) fn replace_from_props(&self, props: NvPropsRef<'_>) -> bool {
         if props.is_empty() {
             return self.apply_canonical_map(&[]);
         }
@@ -342,11 +348,15 @@ type CommandQueue = Arc<Mutex<VecDeque<(String, Vec<u8>)>>>;
 
 /// Bounded reactive FIFO queue of host-dispatched imperative component commands (surface-level
 /// `nv.custom` events targeting [`NodeId::NULL`]), provided in [`ScopeId::ROOT`].
+///
+/// Strictly `!Send + !Sync` because its reactive [`Trigger`] belongs to the owning surface's
+/// thread-local [`nativeview_reactive::ReactiveRuntime`].
 #[derive(Clone)]
 pub struct HostCommands {
     queue: CommandQueue,
     revision: Arc<AtomicU64>,
     rev_trigger: Option<Trigger>,
+    _not_send_sync: PhantomData<*const ()>,
 }
 
 impl Default for HostCommands {
@@ -364,6 +374,7 @@ impl HostCommands {
             queue,
             revision: Arc::new(AtomicU64::new(0)),
             rev_trigger: None,
+            _not_send_sync: PhantomData,
         }
     }
 
@@ -375,6 +386,7 @@ impl HostCommands {
             queue,
             revision: Arc::new(AtomicU64::new(0)),
             rev_trigger: Some(Trigger::new_in_scope(owner_scope)),
+            _not_send_sync: PhantomData,
         }
     }
 
@@ -539,6 +551,63 @@ mod tests {
         assert!(props.replace_from_binary(&[]).expect("clear"));
         assert!(!props.replace_from_binary(&[]).expect("already empty"));
         assert!(props.is_empty());
+        assert_eq!(props.revision(), 2);
+    }
+
+    #[test]
+    fn empty_host_props_decodes_cleanly_and_dedups_canonical_empty_map() {
+        let props = HostProps::default();
+
+        // Empty HostProps must decode as a valid 0-entry binary map and empty NvPropsRef.
+        let bin_len = props
+            .decode_bin(|view| {
+                assert_eq!(view.tag(), NvValueTag::Map);
+                assert_eq!(view.as_raw_bytes(), &EMPTY_BIN_MAP);
+                Ok(view.map_len().expect("map_len"))
+            })
+            .expect("decode_bin on empty HostProps");
+        assert_eq!(bin_len, 0);
+
+        let view_len = props
+            .decode_view_props(|p| Ok(p.len()))
+            .expect("decode_view_props on empty HostProps");
+        assert_eq!(view_len, 0);
+
+        // Passing a BinWriter-encoded empty map to an already-empty HostProps must not bump rev.
+        let mut w = BinWriter::new();
+        w.map(|_| {});
+        let empty_writer_map = w.finish().expect("encode empty map");
+        assert_eq!(empty_writer_map.as_slice(), &EMPTY_BIN_MAP);
+        assert!(
+            !props
+                .replace_from_binary(&empty_writer_map)
+                .expect("canonical empty map")
+        );
+        assert_eq!(props.revision(), 0);
+        assert!(props.is_empty());
+
+        // Non-empty -> canonical empty map clears and bumps revision once.
+        let mut w2 = BinWriter::new();
+        w2.map(|m| {
+            m.key("k").i64(7);
+        });
+        assert!(props
+            .replace_from_binary(&w2.finish().expect("map"))
+            .expect("apply non-empty"));
+        assert_eq!(props.revision(), 1);
+        assert_eq!(
+            props
+                .decode_view_props(|p| Ok(p.get("k").and_then(|v| v.as_i64())))
+                .expect("decode_view_props non-empty"),
+            Some(7)
+        );
+        assert!(props
+            .replace_from_binary(&empty_writer_map)
+            .expect("clear with canonical empty map"));
+        assert_eq!(props.revision(), 2);
+        assert!(!props
+            .replace_from_binary(&empty_writer_map)
+            .expect("second canonical empty map is no-op"));
         assert_eq!(props.revision(), 2);
     }
 

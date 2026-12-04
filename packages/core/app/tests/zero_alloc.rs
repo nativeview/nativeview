@@ -2,17 +2,20 @@
 
 nativeview_test_support::install_counting_allocator!();
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{
-    BinWriter, EventBatchBuf, EventFlags, FrameId, HostServiceId, InteractionEvent,
-    NvHostEventBatchBuilder, SurfaceId, TimestampUs, NV_EVENT_WINDOW_KEYBOARD_INSETS,
-    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_TABLE_INTERACTION, SERVICE_WINDOW,
+    BinWriter, EventBatchBuf, EventFlags, FrameId, HostServiceId, InteractionEvent, NodeId,
+    NvHostEventBatchBuilder, SurfaceId, TimestampUs, NV_DIRECT_EVENT_FLAG_RETAINED,
+    NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_TABLE_INTERACTION,
+    SERVICE_WINDOW,
 };
 use nativeview_app::prelude::*;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{AppFrame, RuntimeApp};
+use nativeview_interop::traits::reactive::use_trait;
+use nativeview_interop::traits::KeyboardInsets;
 use nativeview_reactive::Signal;
 use nativeview_tables::tables::Visual;
 use nativeview_test_support::count_allocs;
@@ -110,23 +113,61 @@ fn steady_state_host_props_lookup_and_frame_event_dispatch_are_zero_alloc() {
 }
 
 #[test]
-fn steady_state_direct_event_bus_and_window_insets_are_zero_alloc() {
+fn steady_state_live_effects_direct_events_async_poll_and_emitter_are_zero_alloc() {
     let svc = HostServiceId(0x0077);
-    let count = Rc::new(RefCell::new(0u64));
-    let cc = Rc::clone(&count);
+    let prop_seen = Rc::new(Cell::new(0i64));
+    let kb_seen = Rc::new(Cell::new(0.0f32));
+    let retained_seen = Rc::new(Cell::new(0u64));
+    let session_seen = Rc::new(Cell::new(0u64));
+
+    let ps = Rc::clone(&prop_seen);
+    let ks = Rc::clone(&kb_seen);
+    let rs = Rc::clone(&retained_seen);
+    let ss = Rc::clone(&session_seen);
 
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
-        use_direct_event(svc, 1, move |payload| {
-            *cc.borrow_mut() += payload.len() as u64;
+        let props = use_host_props();
+        let session = LocalSignal::new(Some(7u32));
+
+        // (a) Live effect reading HostProps.
+        create_effect(move || {
+            ps.set(props.get_i64("count").unwrap_or(0));
         });
+
+        // (b) Live effect subscribing to KeyboardInsets trait.
+        create_effect(move || {
+            ks.set(use_trait::<KeyboardInsets>().height);
+        });
+
+        // (c) Retained direct event + reactive session direct event.
+        use_direct_event(svc, 1, move |payload| {
+            rs.set(rs.get() + u64::from(payload[0]));
+        });
+        use_direct_session_event(svc, 2, session, move |payload| {
+            ss.set(ss.get() + payload.len() as u64);
+        });
+
         Node::new()
     });
+
+    // Build two equal-size binary prop maps for changed-in-place updates.
+    let mut w1 = BinWriter::new();
+    w1.map(|m| {
+        m.key("count").i64(10);
+    });
+    let props_a = w1.finish().expect("props_a");
+    let mut w2 = BinWriter::new();
+    w2.map(|m| {
+        m.key("count").i64(25);
+    });
+    let props_b = w2.finish().expect("props_b");
+    assert_eq!(props_a.len(), props_b.len());
+
+    assert!(app.set_props_binary(&props_a).expect("seed props"));
     let _ = app.frame(FrameId(1));
+    assert_eq!(prop_seen.get(), 10);
 
-    // Warm up one direct event and one window inset batch.
-    let payload = [1u8, 2, 3, 4];
-    assert!(app.dispatch_direct_event(svc, 1, 0, &payload));
-
+    // Warm (b): KeyboardInsets batches.
     let mut batch_a = NvHostEventBatchBuilder::new();
     let mut kb_a = [0u8; 8];
     kb_a[0..4].copy_from_slice(&280.0f32.to_le_bytes());
@@ -144,15 +185,78 @@ fn steady_state_direct_event_bus_and_window_insets_are_zero_alloc() {
         .expect("kb_b");
 
     assert!(app.dispatch_host_events(batch_a.as_bytes()));
-    *count.borrow_mut() = 0;
+    let _ = app.frame(FrameId(2));
+    assert!((kb_seen.get() - 280.0).abs() < 1e-4);
 
-    let ((), allocs) = count_allocs(|| {
-        assert!(app.dispatch_direct_event(svc, 1, 0, &payload));
-        assert!(app.dispatch_host_events(batch_b.as_bytes()));
+    // Warm (c): Retained direct event buffer + session event.
+    let retained_a = [1u8, 2, 3, 4];
+    let retained_b = [9u8, 2, 3, 4];
+    let mut sess_payload = [0u8; 8];
+    sess_payload[0..4].copy_from_slice(&7u32.to_le_bytes());
+    sess_payload[4..8].copy_from_slice(b"ping");
+    assert!(app.dispatch_direct_event(svc, 1, NV_DIRECT_EVENT_FLAG_RETAINED, &retained_a));
+    assert!(app.dispatch_direct_event(svc, 2, 0, &sess_payload));
+    retained_seen.set(0);
+    session_seen.set(0);
+
+    // Warm (d): Idle poll_async_work().
+    assert!(!app.poll_async_work());
+
+    // Warm (e): Both swapped EventBatchBuf buffers inside HostEventEmitter + emitted_drain.
+    let emitter = app.event_emitter().clone();
+    for _ in 0..2 {
+        emitter.emit_custom(NodeId::ROOT, "tick", b"1234");
+        let drained = app.drain_emitted_events().expect("warm drain");
+        assert_eq!(drained.len(), 1);
+    }
+
+    // (a) Changed equal-size HostProps + live effect + frame: 0 allocs.
+    let ((), allocs_a) = count_allocs(|| {
+        assert!(app.set_props_binary(&props_b).expect("set props_b"));
+        let _ = app.frame(FrameId(3));
     });
     assert_eq!(
-        allocs, 0,
-        "steady-state DirectEventBus dispatch and SERVICE_WINDOW inset update must allocate 0 bytes"
+        allocs_a, 0,
+        "(a) changed equal-size HostProps + live effect + frame must allocate 0 bytes"
     );
-    assert_eq!(*count.borrow(), 4);
+    assert_eq!(prop_seen.get(), 25);
+
+    // (b) dispatch_host_events with mounted KeyboardInsets subscriber + frame: 0 allocs.
+    let ((), allocs_b) = count_allocs(|| {
+        assert!(app.dispatch_host_events(batch_b.as_bytes()));
+        let _ = app.frame(FrameId(4));
+    });
+    assert_eq!(
+        allocs_b, 0,
+        "(b) dispatch_host_events + KeyboardInsets subscriber + frame must allocate 0 bytes"
+    );
+    assert!((kb_seen.get() - 300.0).abs() < 1e-4);
+
+    // (c) Steady-state RETAINED update + use_direct_session_event: 0 allocs.
+    let ((), allocs_c) = count_allocs(|| {
+        assert!(app.dispatch_direct_event(svc, 1, NV_DIRECT_EVENT_FLAG_RETAINED, &retained_b));
+        assert!(app.dispatch_direct_event(svc, 2, 0, &sess_payload));
+    });
+    assert_eq!(
+        allocs_c, 0,
+        "(c) steady-state retained direct event + use_direct_session_event must allocate 0 bytes"
+    );
+    assert_eq!(retained_seen.get(), 9);
+    assert_eq!(session_seen.get(), 8);
+
+    // (d) Idle poll_async_work(): 0 allocs.
+    let (ready, allocs_d) = count_allocs(|| app.poll_async_work());
+    assert!(!ready);
+    assert_eq!(allocs_d, 0, "(d) idle poll_async_work() must allocate 0 bytes");
+
+    // (e) Steady-state HostEventEmitter::emit_custom + drain_emitted_events: 0 allocs.
+    let (drained_len, allocs_e) = count_allocs(|| {
+        emitter.emit_custom(NodeId::ROOT, "tick", b"5678");
+        app.drain_emitted_events().expect("drain").len()
+    });
+    assert_eq!(drained_len, 1);
+    assert_eq!(
+        allocs_e, 0,
+        "(e) steady-state emit_custom + drain_emitted_events must allocate 0 bytes"
+    );
 }
