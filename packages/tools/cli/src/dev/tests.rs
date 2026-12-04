@@ -523,3 +523,38 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
             .expect("fast workspace lookup from standalone example dir");
     assert_eq!(std::fs::canonicalize(fast_from_example).unwrap(), canon_sdk);
 }
+
+#[test]
+fn watch_classifier_dispatches_view_macro_files_with_anchor_key_and_empty_node_path() {
+    let dir = std::env::temp_dir().join(format!("nv-dev-watch-view-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).expect("create temp src");
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"view-demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .expect("write Cargo.toml");
+    let file = src.join("ui.rs");
+    let base = "fn ui() -> impl View {\n    view! { Column(padding: 8.0) { \"Hello\" } }\n}\n";
+    std::fs::write(&file, base).expect("write ui.rs");
+
+    let mut cache = rsx_diff::RsxWatchCache::new();
+    cache.seed_dir(&src);
+
+    let edited = base.replace("padding: 8.0", "padding: 16.0").replace("\"Hello\"", "\"World\"");
+    std::fs::write(&file, &edited).expect("rewrite ui.rs");
+    let (patches, reason) = classify_watch_changes(true, std::slice::from_ref(&file), &mut cache, 9);
+    assert_eq!(reason, None);
+    assert_eq!(patches.len(), 1);
+    let (_, messages) = &patches[0];
+    assert_eq!(messages.len(), 2);
+    for msg in messages {
+        let HotPatchMsg::TemplatePatch { node_path, .. } = msg else {
+            panic!("expected TemplatePatch, got {msg:?}");
+        };
+        assert!(node_path.is_empty(), "view! patches must use empty node_path");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

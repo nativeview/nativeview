@@ -38,7 +38,7 @@ impl ValueClasses {
 
 /// Property-slot bitmask for overlap detection inside a `TypedStyle` builder chain or between
 /// `nv_style` and standalone numeric attributes on the same element.
-pub(super) mod prop_bits {
+pub(crate) mod prop_bits {
     pub const WIDTH: u64 = 1 << 0;
     pub const HEIGHT: u64 = 1 << 1;
     pub const MIN_WIDTH: u64 = 1 << 2;

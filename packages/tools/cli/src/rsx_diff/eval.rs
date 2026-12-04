@@ -162,7 +162,7 @@ impl EvalError {
 }
 
 /// Evaluates the attribute value tokens `lex[start..end]` into a [`TypedAttrValue`].
-pub(super) fn evaluate(
+pub(crate) fn evaluate(
     lex: Lex<'_>,
     start: usize,
     end: usize,
@@ -513,7 +513,7 @@ fn number_shape(text: &str) -> Option<(bool, &str)> {
 /// Whether two value spans have the same constructor shape: identical tokens except literal
 /// leaves (numbers of the same int/float kind and suffix, with optional unary `-`; strings; and,
 /// when `leaf_ident`, the final identifier: an enum variant or theme field).
-pub(super) fn same_shape(
+pub(crate) fn same_shape(
     old: Lex<'_>,
     (mut i, old_end): (usize, usize),
     new: Lex<'_>,

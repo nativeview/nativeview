@@ -142,6 +142,7 @@ pub(crate) fn build_request_from_options_with_roots(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn build_request_from_options_with_env(
     opts: &XcframeworkOptions,
     repo_root: &Path,
@@ -151,6 +152,7 @@ pub(crate) fn build_request_from_options_with_env(
     build_request_from_options_with_roots(opts, repo_root, repo_root, cwd, env_target_dir)
 }
 
+#[cfg(test)]
 pub(crate) fn run_xcframework_with_probe(
     opts: XcframeworkOptions,
     repo_root: &Path,

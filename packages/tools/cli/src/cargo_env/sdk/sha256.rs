@@ -203,12 +203,21 @@ pub(crate) fn parse_sha256sums_for_file(text: &str, target_filename: &str, allow
             .trim_start_matches("./");
         if rest.is_empty() {
             if allow_bare && non_empty_lines == 1 {
-                bare_candidate = Some(digest.to_ascii_lowercase());
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "cold CLI SDK SHA-256 checksum parser normalizing a 64-char hex digest"
+                )]
+                let normalized = digest.to_ascii_lowercase();
+                bare_candidate = Some(normalized);
             }
             continue;
         }
         let entry_name = rest.rsplit(['/', '\\']).next().unwrap_or(rest);
         if rest == target_filename || entry_name == target_filename {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "cold CLI SDK SHA-256 checksum parser normalizing a 64-char hex digest"
+            )]
             return Some(digest.to_ascii_lowercase());
         }
     }

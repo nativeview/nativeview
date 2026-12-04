@@ -32,6 +32,7 @@ nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-view-syntax = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
@@ -42,6 +43,7 @@ nativeview-system-env = { workspace = true }
 
 [dev-dependencies]
 nativeview-backend-headless = { workspace = true }
+nativeview-hot-reload = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

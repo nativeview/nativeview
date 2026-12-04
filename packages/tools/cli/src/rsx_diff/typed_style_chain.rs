@@ -12,10 +12,10 @@ const MAX_CHAIN_ARGS: usize = 2;
 
 /// Candidate argument span extracted from one `TypedStyle` builder chain.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct ChainArgSpan {
-    pub(super) start: u32,
-    pub(super) end: u32,
-    pub(super) spec: &'static AttrSpec,
+pub(crate) struct ChainArgSpan {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+    pub(crate) spec: &'static AttrSpec,
 }
 
 /// Classification of a non-patchable method inside a `TypedStyle` chain.
@@ -124,8 +124,20 @@ pub(super) fn scan_typed_style_chain(
     end: usize,
     steps: &mut Vec<(Option<ChainArgSpan>, u64)>,
 ) -> bool {
+    scan_typed_style_chain_with_aliases(lex, start, end, steps, false)
+}
+
+/// Variant of [`scan_typed_style_chain`] allowing the `Style` type alias and `::default()`
+/// constructor used in `view!` files.
+pub(crate) fn scan_typed_style_chain_with_aliases(
+    lex: Lex<'_>,
+    start: usize,
+    end: usize,
+    steps: &mut Vec<(Option<ChainArgSpan>, u64)>,
+    allow_style_alias: bool,
+) -> bool {
     steps.clear();
-    let Some(mut cur) = match_typed_style_ctor(lex, start, end) else {
+    let Some(mut cur) = match_typed_style_ctor(lex, start, end, allow_style_alias) else {
         return false;
     };
 
@@ -217,8 +229,14 @@ pub(super) fn scan_typed_style_chain(
     true
 }
 
-/// Matches `[path::]* TypedStyle :: (new | row | col) ()`, returning the token index after `)`.
-fn match_typed_style_ctor(lex: Lex<'_>, start: usize, end: usize) -> Option<usize> {
+/// Matches `[path::]* TypedStyle :: (new | row | col) ()` (plus `Style` / `default()` when
+/// `allow_style_alias` is `true`), returning the token index after `)`.
+fn match_typed_style_ctor(
+    lex: Lex<'_>,
+    start: usize,
+    end: usize,
+    allow_style_alias: bool,
+) -> Option<usize> {
     let mut cur = start;
     if cur + 1 < end && lex.is_punct(cur, b':') && lex.is_punct(cur + 1, b':') {
         cur += 2;
@@ -234,7 +252,10 @@ fn match_typed_style_ctor(lex: Lex<'_>, start: usize, end: usize) -> Option<usiz
         }
         break;
     }
-    if segs.0 != "TypedStyle" || !matches!(segs.1, "new" | "row" | "col") {
+    let valid_ty = segs.0 == "TypedStyle" || (allow_style_alias && segs.0 == "Style");
+    let valid_ctor = matches!(segs.1, "new" | "row" | "col")
+        || (allow_style_alias && segs.1 == "default");
+    if !valid_ty || !valid_ctor {
         return None;
     }
     if cur >= end || !lex.is_punct(cur, b'(') {

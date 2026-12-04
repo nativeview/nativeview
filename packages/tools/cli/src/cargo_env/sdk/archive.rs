@@ -472,6 +472,10 @@ pub fn fetch_and_extract_verified_with_policy(
                     "invalid --sha256 digest '{hex}' for '{url_or_path}' (expected 64 hex chars)"
                 ));
             }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "cold CLI SDK install path normalizing an explicit 64-char SHA-256 hex digest"
+            )]
             Some(hex.to_ascii_lowercase())
         }
         None => resolve_auto_sha256(url_or_path, &filename),

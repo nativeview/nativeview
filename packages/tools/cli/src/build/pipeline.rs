@@ -315,7 +315,7 @@ fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     Ok(())
 }
 
-fn require_sdk<'a>(sdk_root: Option<&'a NvSdkRoot>, target: BuildTarget) -> Result<&'a NvSdkRoot, String> {
+fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
     sdk_root.ok_or_else(|| {
         format!(
             "NV SDK root is required for --target {} (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)",
