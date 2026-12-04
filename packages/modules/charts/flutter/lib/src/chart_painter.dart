@@ -33,13 +33,15 @@ final class NveChartPainter {
     return nveColor((packed & 0x00FFFFFF) | (a << 24));
   }
 
-  /// Paints [spec] with [palette] inside [bounds] on [canvas], clipped by [borderRadius].
+  /// Paints [spec] with [palette] inside [bounds] on [canvas], clipped by [borderRadius],
+  /// optionally highlighting [selected] treemap tile or heatmap cell.
   void paint(
     Canvas canvas,
     Rect bounds,
     NveChartSpecData spec,
     NveChartPalette palette, {
     double borderRadius = 0.0,
+    NveChartSelection? selected,
   }) {
     if (!bounds.width.isFinite ||
         !bounds.height.isFinite ||
@@ -76,9 +78,9 @@ final class NveChartPainter {
         case NveChartKind.line || NveChartKind.area || NveChartKind.sparkline:
           _paintLines(canvas, spec, palette, plot);
         case NveChartKind.treemap:
-          _paintTreemap(canvas, spec, palette, plot);
+          _paintTreemap(canvas, spec, palette, plot, selected);
         case NveChartKind.heatmap:
-          _paintHeatmap(canvas, spec, palette, plot);
+          _paintHeatmap(canvas, spec, palette, plot, selected);
       }
     } finally {
       canvas.restore();
@@ -418,7 +420,13 @@ final class NveChartPainter {
     }
   }
 
-  void _paintTreemap(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
+  void _paintTreemap(
+    Canvas canvas,
+    NveChartSpecData spec,
+    NveChartPalette pal,
+    ChartPlotRect plot,
+    NveChartSelection? selected,
+  ) {
     final layout = computeChartTreemap(spec, plot.w, plot.h);
     final surfaceColor = _color(pal, NveChartColorSlot.surface);
     final gridColor = _color(pal, NveChartColorSlot.grid);
@@ -477,9 +485,16 @@ final class NveChartPainter {
       final tw = tile.normRect.w * plot.w;
       final th = tile.normRect.h * plot.h;
       if (tw < 1.0 || th < 1.0) continue;
+      final isSelected = selected != null &&
+          tile.groupIdx >= 0 &&
+          tile.groupIdx <= 0xFFFF &&
+          tile.itemIdx >= 0 &&
+          tile.itemIdx <= 0xFFFF &&
+          selected.groupIdx == tile.groupIdx &&
+          selected.itemIdx == tile.itemIdx;
       final rect = Rect.fromLTWH(tx, ty, tw, th);
       final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4.0));
-      _fill.color = _color(pal, tile.item.colorSlot, 0.22);
+      _fill.color = _color(pal, tile.item.colorSlot, isSelected ? 0.38 : 0.22);
       canvas.drawRRect(rr, _fill);
       if (tile.item.hatched) {
         _stroke
@@ -495,9 +510,15 @@ final class NveChartPainter {
           canvas.restore();
         }
       }
-      _stroke
-        ..color = _color(pal, tile.item.colorSlot, 0.75)
-        ..strokeWidth = 1.0;
+      if (isSelected) {
+        _stroke
+          ..color = _color(pal, NveChartColorSlot.focus)
+          ..strokeWidth = 2.25;
+      } else {
+        _stroke
+          ..color = _color(pal, tile.item.colorSlot, 0.75)
+          ..strokeWidth = 1.0;
+      }
       canvas.drawRRect(rr, _stroke);
       if (tile.showLabel || tile.showDetail) {
         canvas.save();
@@ -531,7 +552,13 @@ final class NveChartPainter {
     }
   }
 
-  void _paintHeatmap(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
+  void _paintHeatmap(
+    Canvas canvas,
+    NveChartSpecData spec,
+    NveChartPalette pal,
+    ChartPlotRect plot,
+    NveChartSelection? selected,
+  ) {
     final layout = computeChartHeatmap(spec, plot);
     if (layout.rows == 0 || layout.cols == 0) return;
     final muted = _color(pal, NveChartColorSlot.textMuted);
@@ -564,13 +591,26 @@ final class NveChartPainter {
       );
     }
     for (final c in layout.cells) {
+      final isSelected = selected != null &&
+          c.cell.row >= 0 &&
+          c.cell.row <= 0xFFFF &&
+          c.cell.col >= 0 &&
+          c.cell.col <= 0xFFFF &&
+          selected.groupIdx == c.cell.row &&
+          selected.itemIdx == c.cell.col;
       final rect = Rect.fromLTWH(c.rect.x, c.rect.y, c.rect.w, c.rect.h);
       final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4.0));
-      _fill.color = _color(pal, c.cell.colorSlot, 0.28);
+      _fill.color = _color(pal, c.cell.colorSlot, isSelected ? 0.42 : 0.28);
       canvas.drawRRect(rr, _fill);
-      _stroke
-        ..color = _color(pal, c.cell.colorSlot, 0.80)
-        ..strokeWidth = 1.0;
+      if (isSelected) {
+        _stroke
+          ..color = _color(pal, NveChartColorSlot.focus)
+          ..strokeWidth = 2.25;
+      } else {
+        _stroke
+          ..color = _color(pal, c.cell.colorSlot, 0.80)
+          ..strokeWidth = 1.0;
+      }
       canvas.drawRRect(rr, _stroke);
       if (c.cell.label.isNotEmpty && c.rect.w >= 26.0 && c.rect.h >= 18.0) {
         final maxC = math.max(1, ((c.rect.w - 6.0) / 6.0).floor());

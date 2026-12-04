@@ -81,6 +81,25 @@ enum NveChartTreemapWeighting {
       raw >= 0 && raw < values.length ? values[raw] : null;
 }
 
+/// Identifies one selectable chart element: `(groupIdx, itemIdx)` for treemaps or
+/// `(row, col)` for heatmaps.
+final class NveChartSelection {
+  const NveChartSelection(this.groupIdx, this.itemIdx);
+
+  final int groupIdx;
+  final int itemIdx;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NveChartSelection && other.groupIdx == groupIdx && other.itemIdx == itemIdx;
+
+  @override
+  int get hashCode => Object.hash(groupIdx, itemIdx);
+
+  @override
+  String toString() => 'NveChartSelection($groupIdx, $itemIdx)';
+}
+
 final class NveChartDataPoint {
   const NveChartDataPoint({required this.x, required this.y, this.label = ''});
   final double x;

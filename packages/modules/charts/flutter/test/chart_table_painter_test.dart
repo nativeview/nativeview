@@ -15,6 +15,8 @@ NveSceneTree _chartScene({
   Rect chartRect = const Rect.fromLTWH(0, 0, 240, 140),
   Key64 frameId = const Key64(1, 0),
   List<int> dirtyResources = const <int>[],
+  int? selectedGroup,
+  int? selectedItem,
 }) {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 240, 140));
@@ -23,6 +25,8 @@ NveSceneTree _chartScene({
     ..pinSlot(_chartShape, 28)
     ..bits(_chartShape, node, ChartTable.spec, specId)
     ..bits(_chartShape, node, ChartTable.palette, paletteId)
+    ..optBits(_chartShape, node, ChartTable.selectedGroup, selectedGroup)
+    ..optBits(_chartShape, node, ChartTable.selectedItem, selectedItem)
     ..primarySlot(node, 28);
   if (borderRadius > 0.0) {
     b.f32(visualShape, node, VisualTable.borderRadius, borderRadius);
@@ -448,6 +452,149 @@ void main() {
       });
       expect(pixelAt(px, 240, 120, 70).$4, 0, reason: 'bad resource $badId paints nothing');
     }
+    painter.dispose();
+  });
+
+  test('renders selected treemap tile & heatmap cell with palette.focus and 0 extra spec decodes', () async {
+    final chartTablePainter = NveChartTablePainter();
+    final painter = NveScenePainter(tablePainters: <NveTablePainter>[chartTablePainter]);
+
+    // Use a distinct magenta focus color so focus border pixels cannot collide with any series slot.
+    final customPalette = NveChartPalette(
+      bg: NveChartPalette.defaultDark.bg,
+      surface: NveChartPalette.defaultDark.surface,
+      grid: NveChartPalette.defaultDark.grid,
+      axis: NveChartPalette.defaultDark.axis,
+      text: NveChartPalette.defaultDark.text,
+      textMuted: NveChartPalette.defaultDark.textMuted,
+      focus: packRgba(255, 0, 220),
+      threshold: NveChartPalette.defaultDark.threshold,
+      series: NveChartPalette.defaultDark.series,
+    );
+
+    const tmSpec = NveChartSpecData(
+      kind: NveChartKind.treemap,
+      treemapGroups: <NveChartTreemapGroup>[
+        NveChartTreemapGroup(
+          label: 'Engine',
+          colorSlot: NveChartColorSlot.series2,
+          items: <NveChartTreemapItem>[
+            NveChartTreemapItem(label: 'Core', detail: '60%', weight: 60, colorSlot: NveChartColorSlot.series1),
+            NveChartTreemapItem(label: 'GPU', detail: '40%', weight: 40, colorSlot: NveChartColorSlot.series4),
+          ],
+        ),
+      ],
+    );
+    const hmSpec = NveChartSpecData(
+      kind: NveChartKind.heatmap,
+      xLabels: <String>['A', 'B'],
+      yLabels: <String>['R0', 'R1'],
+      heatmapCells: <NveChartHeatmapCell>[
+        NveChartHeatmapCell(row: 0, col: 0, value: 1, colorSlot: NveChartColorSlot.series1, label: '1'),
+        NveChartHeatmapCell(row: 1, col: 1, value: 9, colorSlot: NveChartColorSlot.series4, label: '9'),
+      ],
+    );
+
+    final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
+      1: (ChartTable.specResourceKind, tmSpec.encode()),
+      2: (ChartTable.specResourceKind, hmSpec.encode()),
+      10: (ChartTable.paletteResourceKind, customPalette.encode()),
+    });
+
+    // Treemap unselected -> 0 focus pixels, 1 decode.
+    final tmNone = await rasterize(240, 140, (c) {
+      painter.paint(c, _chartScene(specId: 1, paletteId: 10, frameId: const Key64(1, 0)), Offset.zero,
+          resources: resources);
+    });
+    expect(chartTablePainter.decodeCount, 1);
+    expect(_countColor(tmNone, 240, 140, customPalette.focus, tol: 24), 0,
+        reason: 'unselected treemap paints no focus border');
+
+    // Treemap select (0, 0) (verifies 0-index optU32 bit0Present) -> focus border pixels, 0 extra decodes.
+    final tmSel00 = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 1, paletteId: 10, frameId: const Key64(2, 0), selectedGroup: 0, selectedItem: 0),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    expect(chartTablePainter.decodeCount, 1, reason: 'selection change must not re-decode spec');
+    expect(_countColor(tmSel00, 240, 140, customPalette.focus, tol: 24), greaterThan(80),
+        reason: 'selected treemap tile (0, 0) paints palette.focus stroke');
+
+    // Treemap select (0, 1) -> focus border pixels move, still 0 extra decodes.
+    final tmSel01 = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 1, paletteId: 10, frameId: const Key64(3, 0), selectedGroup: 0, selectedItem: 1),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    expect(chartTablePainter.decodeCount, 1, reason: 'switching selected tile must not re-decode spec');
+    expect(_countColor(tmSel01, 240, 140, customPalette.focus, tol: 24), greaterThan(60),
+        reason: 'selected treemap tile (0, 1) paints palette.focus stroke');
+    expect(tmSel00, isNot(equals(tmSel01)), reason: 'selecting different tiles changes rendered pixels');
+
+    // Partial selection (only selectedGroup or only selectedItem) -> no selection highlight, 0 extra decodes.
+    final tmPartialGroup = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 1, paletteId: 10, frameId: const Key64(4, 0), selectedGroup: 0),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    final tmPartialItem = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 1, paletteId: 10, frameId: const Key64(5, 0), selectedItem: 0),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    expect(chartTablePainter.decodeCount, 1);
+    expect(_countColor(tmPartialGroup, 240, 140, customPalette.focus, tol: 24), 0,
+        reason: 'partial selectedGroup without selectedItem paints no selection');
+    expect(_countColor(tmPartialItem, 240, 140, customPalette.focus, tol: 24), 0,
+        reason: 'partial selectedItem without selectedGroup paints no selection');
+
+    // Heatmap unselected -> 0 focus pixels, decodeCount increments to 2 for heatmap spec.
+    final hmNone = await rasterize(240, 140, (c) {
+      painter.paint(c, _chartScene(specId: 2, paletteId: 10, frameId: const Key64(6, 0)), Offset.zero,
+          resources: resources);
+    });
+    expect(chartTablePainter.decodeCount, 2);
+    expect(_countColor(hmNone, 240, 140, customPalette.focus, tol: 24), 0,
+        reason: 'unselected heatmap paints no focus border');
+
+    // Heatmap select (1, 1) -> focus border pixels, still decodeCount == 2.
+    final hmSel11 = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 2, paletteId: 10, frameId: const Key64(7, 0), selectedGroup: 1, selectedItem: 1),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    expect(chartTablePainter.decodeCount, 2, reason: 'heatmap selection change must not re-decode spec');
+    expect(_countColor(hmSel11, 240, 140, customPalette.focus, tol: 24), greaterThan(60),
+        reason: 'selected heatmap cell (1, 1) paints palette.focus stroke');
+
+    // Heatmap select (0, 0) -> distinct raster with focus border, still decodeCount == 2.
+    final hmSel00 = await rasterize(240, 140, (c) {
+      painter.paint(
+        c,
+        _chartScene(specId: 2, paletteId: 10, frameId: const Key64(8, 0), selectedGroup: 0, selectedItem: 0),
+        Offset.zero,
+        resources: resources,
+      );
+    });
+    expect(chartTablePainter.decodeCount, 2);
+    expect(_countColor(hmSel00, 240, 140, customPalette.focus, tol: 24), greaterThan(60));
+    expect(hmSel00, isNot(equals(hmSel11)));
+
     painter.dispose();
   });
 }

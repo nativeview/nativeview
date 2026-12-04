@@ -25,6 +25,8 @@ final class NveChartTablePainter extends NveTablePainter {
   final NveChartPainter _painter;
   final int maxCacheEntries;
   final Map<_ChartCacheKey, _ChartCacheEntry> _cache = <_ChartCacheKey, _ChartCacheEntry>{};
+  final Expando<ResourceVersions> _versionsByResources =
+      Expando<ResourceVersions>('NveChartTablePainter.versions');
   int _decodeCount = 0;
 
   @visibleForTesting
@@ -36,18 +38,39 @@ final class NveChartTablePainter extends NveTablePainter {
   @override
   Key64 get tableKey => ChartTable.key;
 
+  ResourceVersions _versionsFor(NveSceneResources resources) =>
+      _versionsByResources[resources] ??= ResourceVersions();
+
+  void _evictVersion(int retiredVersion) {
+    _cache.removeWhere((key, _) => key.$2 == retiredVersion || key.$4 == retiredVersion);
+  }
+
+  @override
+  void onFrame(NveSceneTree tree, NveSceneResources? resources) {
+    if (resources == null) return;
+    final s = tree.s;
+    _versionsFor(resources).observe(
+      s.sceneEpoch,
+      s.frameId,
+      s.dirtyResources,
+      onRetired: _evictVersion,
+    );
+  }
+
   @override
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final resources = ctx.resources;
     if (resources == null) {
       return;
     }
+    final s = ctx.tree.s;
+    final versions = _versionsFor(resources);
+    versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources, onRetired: _evictVersion);
     final specId = table.resource(row, ChartTable.spec);
     if (specId == 0) {
       return;
     }
     final palId = table.resource(row, ChartTable.palette);
-    final versions = resources.versions;
     final key = (specId, versions.versionOf(specId), palId, palId == 0 ? 0 : versions.versionOf(palId));
 
     final hit = _cache.remove(key);
@@ -74,6 +97,9 @@ final class NveChartTablePainter extends NveTablePainter {
     if (spec == null) {
       return;
     }
-    _painter.paint(ctx.canvas, rect, spec, entry.$2, borderRadius: radius);
+    final selGroup = table.optU32(row, ChartTable.selectedGroup);
+    final selItem = table.optU32(row, ChartTable.selectedItem);
+    final selected = (selGroup != null && selItem != null) ? NveChartSelection(selGroup, selItem) : null;
+    _painter.paint(ctx.canvas, rect, spec, entry.$2, borderRadius: radius, selected: selected);
   }
 }

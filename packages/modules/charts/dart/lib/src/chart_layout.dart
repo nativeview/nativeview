@@ -377,3 +377,63 @@ ChartHeatmapLayout computeChartHeatmap(NveChartSpecData spec, ChartPlotRect plot
     ],
   );
 }
+
+/// Hit-tests a treemap or heatmap chart at chart-local pixel coordinates `(x, y)` inside
+/// `(width, height)`, returning the matching [NveChartSelection] (matching
+/// `nve_charts::geometry::hit_test_chart`).
+NveChartSelection? hitTestChart(
+  NveChartSpecData spec,
+  double width,
+  double height,
+  double x,
+  double y,
+) {
+  if (!x.isFinite || !y.isFinite) return null;
+  final frame = computeChartFrame(spec, width, height);
+  final plot = frame.plot;
+  switch (spec.kind) {
+    case NveChartKind.treemap:
+      final layout = computeChartTreemap(spec, plot.w, plot.h);
+      for (final tile in layout.tiles) {
+        final tx = plot.x + tile.normRect.x * plot.w;
+        final ty = plot.y + tile.normRect.y * plot.h;
+        final tw = tile.normRect.w * plot.w;
+        final th = tile.normRect.h * plot.h;
+        if (tw >= 1.0 &&
+            th >= 1.0 &&
+            x >= tx &&
+            x <= tx + tw &&
+            y >= ty &&
+            y <= ty + th &&
+            tile.groupIdx >= 0 &&
+            tile.groupIdx <= 0xFFFF &&
+            tile.itemIdx >= 0 &&
+            tile.itemIdx <= 0xFFFF) {
+          return NveChartSelection(tile.groupIdx, tile.itemIdx);
+        }
+      }
+      return null;
+    case NveChartKind.heatmap:
+      final layout = computeChartHeatmap(spec, plot);
+      for (final c in layout.cells) {
+        final r = c.rect;
+        if (x >= r.x &&
+            x <= r.x + r.w &&
+            y >= r.y &&
+            y <= r.y + r.h &&
+            c.cell.row >= 0 &&
+            c.cell.row <= 0xFFFF &&
+            c.cell.col >= 0 &&
+            c.cell.col <= 0xFFFF) {
+          return NveChartSelection(c.cell.row, c.cell.col);
+        }
+      }
+      return null;
+    case NveChartKind.bar ||
+        NveChartKind.stackedBar ||
+        NveChartKind.line ||
+        NveChartKind.area ||
+        NveChartKind.sparkline:
+      return null;
+  }
+}

@@ -50,6 +50,24 @@ void runChartsSuite(ChartsCheck c) {
   c.eq(ChartTable.key, constId('nve.chart'), 'ChartTable.key');
   c.eq(ChartTable.specResourceKind, NveChartSpec.kind, 'specResourceKind');
   c.eq(ChartTable.paletteResourceKind, constId('nve.res.chart_palette'), 'paletteResourceKind');
+  c.eq(ChartTable.selectedGroup.opt, OptEncoding.bit0Present, 'selectedGroup opt encoding');
+  c.eq(ChartTable.selectedItem.opt, OptEncoding.bit0Present, 'selectedItem opt encoding');
+  c.eq(ChartTable.eventSelect, 0, 'eventSelect wire id');
+  c.eq(NveChartEventSet.select, ChartTable.listenerSelect, 'NveChartEventSet.select');
+
+  // NveChartSelection value equality, hashCode, and toString.
+  const selA = NveChartSelection(1, 2);
+  const selB = NveChartSelection(1, 2);
+  const selDiffGroup = NveChartSelection(0, 2);
+  const selDiffItem = NveChartSelection(1, 3);
+  c.eq(selA.groupIdx, 1, 'selection groupIdx');
+  c.eq(selA.itemIdx, 2, 'selection itemIdx');
+  c.that(selA == selB, 'equal selections compare equal');
+  c.eq(selA.hashCode, selB.hashCode, 'equal selections have equal hashCode');
+  c.that(selA != selDiffGroup, 'different groupIdx not equal');
+  c.that(selA != selDiffItem, 'different itemIdx not equal');
+  c.that(<NveChartSelection>{selA}.contains(selB), 'selection usable in Set');
+  c.eq(selA.toString(), 'NveChartSelection(1, 2)', 'selection toString');
 
   // Roundtrip & XXH64 tamper rejection.
   const spec = NveChartSpecData(
@@ -268,11 +286,45 @@ void runChartsSuite(ChartsCheck c) {
           NveChartTreemapItem(label: 'B', detail: '40%', weight: 40, hatched: true),
         ],
       ),
+      NveChartTreemapGroup(
+        label: 'Mods',
+        items: <NveChartTreemapItem>[
+          NveChartTreemapItem(label: 'C', detail: '50%', weight: 50),
+        ],
+      ),
     ],
   );
-  final tm = computeChartTreemap(tmSpec, 300, 200);
-  c.eq(tm.groups.length, 1, 'treemap groups');
-  c.eq(tm.tiles.length, 2, 'treemap tiles');
+  final tmFrame = computeChartFrame(tmSpec, 300, 200);
+  final tm = computeChartTreemap(tmSpec, tmFrame.plot.w, tmFrame.plot.h);
+  c.eq(tm.groups.length, 2, 'treemap groups');
+  c.eq(tm.tiles.length, 3, 'treemap tiles');
+
+  // hitTestChart: treemap center of every tile, out-of-bounds, and NaN/Inf.
+  for (final tile in tm.tiles) {
+    final tx = tmFrame.plot.x + tile.normRect.x * tmFrame.plot.w;
+    final ty = tmFrame.plot.y + tile.normRect.y * tmFrame.plot.h;
+    final tw = tile.normRect.w * tmFrame.plot.w;
+    final th = tile.normRect.h * tmFrame.plot.h;
+    c.eq(
+      hitTestChart(tmSpec, 300, 200, tx + tw * 0.5, ty + th * 0.5),
+      NveChartSelection(tile.groupIdx, tile.itemIdx),
+      'treemap hitTest (${tile.groupIdx}, ${tile.itemIdx})',
+    );
+  }
+  c.eq(hitTestChart(tmSpec, 300, 200, double.nan, 50), null, 'treemap hitTest NaN x');
+  c.eq(hitTestChart(tmSpec, 300, 200, 50, double.nan), null, 'treemap hitTest NaN y');
+  c.eq(hitTestChart(tmSpec, 300, 200, double.infinity, 50), null, 'treemap hitTest Inf x');
+  c.eq(hitTestChart(tmSpec, 300, 200, 50, double.negativeInfinity), null, 'treemap hitTest -Inf y');
+  c.eq(hitTestChart(tmSpec, 300, 200, -1, 50), null, 'treemap hitTest negative x');
+  c.eq(hitTestChart(tmSpec, 300, 200, 50, -1), null, 'treemap hitTest negative y');
+  c.eq(hitTestChart(tmSpec, 300, 200, 305, 50), null, 'treemap hitTest x > width');
+  c.eq(hitTestChart(tmSpec, 300, 200, 50, 205), null, 'treemap hitTest y > height');
+  c.eq(hitTestChart(tmSpec, 300, 200, 1, 1), null, 'treemap hitTest outer frame margin');
+  c.eq(
+    hitTestChart(const NveChartSpecData(kind: NveChartKind.treemap), 300, 200, 150, 100),
+    null,
+    'treemap hitTest empty spec',
+  );
 
   const hmSpec = NveChartSpecData(
     kind: NveChartKind.heatmap,
@@ -283,8 +335,46 @@ void runChartsSuite(ChartsCheck c) {
       NveChartHeatmapCell(row: 1, col: 1, value: 2, label: '2'),
     ],
   );
-  final hm = computeChartHeatmap(hmSpec, computeChartFrame(hmSpec, 200, 160).plot);
+  final hmPlot = computeChartFrame(hmSpec, 200, 160).plot;
+  final hm = computeChartHeatmap(hmSpec, hmPlot);
   c.eq(hm.rows, 2, 'heatmap rows');
   c.eq(hm.cols, 2, 'heatmap cols');
   c.eq(hm.cells.length, 2, 'heatmap cells');
+
+  // hitTestChart: heatmap populated cells, empty cell slot, out-of-bounds, and NaN.
+  for (final cell in hm.cells) {
+    c.eq(
+      hitTestChart(hmSpec, 200, 160, cell.rect.x + cell.rect.w * 0.5, cell.rect.y + cell.rect.h * 0.5),
+      NveChartSelection(cell.cell.row, cell.cell.col),
+      'heatmap hitTest (${cell.cell.row}, ${cell.cell.col})',
+    );
+  }
+  // Cell (0, 1) is absent from heatmapCells.
+  c.eq(
+    hitTestChart(hmSpec, 200, 160, hmPlot.x + (hm.cellW + hm.gap) + hm.cellW * 0.5, hmPlot.y + hm.cellH * 0.5),
+    null,
+    'heatmap hitTest unpopulated cell (0, 1)',
+  );
+  c.eq(hitTestChart(hmSpec, 200, 160, double.nan, 40), null, 'heatmap hitTest NaN x');
+  c.eq(hitTestChart(hmSpec, 200, 160, 100, double.nan), null, 'heatmap hitTest NaN y');
+  c.eq(hitTestChart(hmSpec, 200, 160, 2, 2), null, 'heatmap hitTest label margin');
+  c.eq(hitTestChart(hmSpec, 200, 160, 250, 80), null, 'heatmap hitTest x > width');
+  c.eq(
+    hitTestChart(const NveChartSpecData(kind: NveChartKind.heatmap), 200, 160, 100, 80),
+    null,
+    'heatmap hitTest empty spec',
+  );
+
+  // Non-selectable cartesian/sparkline chart kinds return null.
+  c.eq(hitTestChart(barSpec, 300, 180, 150, 90), null, 'bar hitTest returns null');
+  c.eq(
+    hitTestChart(const NveChartSpecData(kind: NveChartKind.line), 300, 180, 150, 90),
+    null,
+    'line hitTest returns null',
+  );
+  c.eq(
+    hitTestChart(const NveChartSpecData(kind: NveChartKind.sparkline), 300, 180, 150, 90),
+    null,
+    'sparkline hitTest returns null',
+  );
 }
