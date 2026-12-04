@@ -9,6 +9,7 @@
     "src",
     "ios",
     "android",
+    "android/nve-host",
     "NveReactNative.podspec"
   ],
   "peerDependencies": {

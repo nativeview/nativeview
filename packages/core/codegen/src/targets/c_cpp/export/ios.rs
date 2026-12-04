@@ -6,17 +6,31 @@
 
 use crate::naming::{cpp_ident, escape_c_like_string, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridViewSpec};
-use crate::targets::export_common::{event_handler_name, event_wire_aliases, rn_codegen_spec_name};
+use crate::targets::export_common::{
+    default_ios_module_name, event_handler_name, event_wire_aliases, ios_core_framework_name,
+    rn_codegen_spec_name,
+};
 use crate::writer::CodeWriter;
 
 use super::ios_codec::{
     emit_cpp_read_expr, emit_cpp_write_expr, emit_objc_codec_helpers, emit_objc_ns_arg_write,
 };
 
-pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
+pub(crate) fn emit_ios_component_view_mm(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+    ios_module_name: Option<&str>,
+) -> String {
     let name = &view.name;
     let codegen_spec = rn_codegen_spec_name(file);
     let vtable_sym = view.vtable_symbol(file);
+    let mod_name = ios_module_name
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| default_ios_module_name(file));
+    let framework_name = ios_core_framework_name(&mod_name);
+    let escaped_fw = escape_c_like_string(&framework_name);
+    let escaped_sym = escape_c_like_string(&vtable_sym);
     let (_enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
 
@@ -30,6 +44,8 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     );
     writeln!(out);
     writeln!(out, "#import \"RCTNveComponentView.h\"");
+    writeln!(out, "#include <dispatch/dispatch.h>");
+    writeln!(out, "#include <dlfcn.h>");
     writeln!(out, "#include <nve/host/bin_codec.hpp>");
     writeln!(out, "#include <algorithm>");
     writeln!(out, "#include <cmath>");
@@ -42,10 +58,23 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out, "#include <type_traits>");
     writeln!(out, "#include <vector>");
     writeln!(out);
+    writeln!(out, "static NveGetInterfaceFn _Nullable nveResolve{name}Interface(void) {{");
+    writeln!(out, "  static NveGetInterfaceFn resolved = nullptr;");
+    writeln!(out, "  static dispatch_once_t onceToken;");
+    writeln!(out, "  dispatch_once(&onceToken, ^{{");
     writeln!(
         out,
-        "extern \"C\" const void* {vtable_sym}(uint32_t interface_id);"
+        "    void *handle = dlopen(\"@rpath/{escaped_fw}.framework/{escaped_fw}\", RTLD_NOW | RTLD_LOCAL);"
     );
+    writeln!(out, "    if (handle != nullptr) {{");
+    writeln!(
+        out,
+        "      resolved = reinterpret_cast<NveGetInterfaceFn>(dlsym(handle, \"{escaped_sym}\"));"
+    );
+    writeln!(out, "    }}");
+    writeln!(out, "  }});");
+    writeln!(out, "  return resolved;");
+    writeln!(out, "}}");
     writeln!(out);
     writeln!(out, "@class {name}ComponentView;");
     writeln!(out);
@@ -77,7 +106,7 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
 
     emit_objc_codec_helpers(&mut out, file, view, &structs);
     emit_encode_props_helper(&mut out, view);
-    emit_fabric_measure_descriptor(&mut out, name, &vtable_sym, !view.props.is_empty());
+    emit_fabric_measure_descriptor(&mut out, name, !view.props.is_empty());
     writeln!(out, "#endif");
     writeln!(out);
 
@@ -113,7 +142,7 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out);
 
     writeln!(out, "- (nullable NveGetInterfaceFn)defaultNveGetInterface {{");
-    writeln!(out, "  return &{vtable_sym};");
+    writeln!(out, "  return nveResolve{name}Interface();");
     writeln!(out, "}}");
     writeln!(out);
 
@@ -203,7 +232,6 @@ fn emit_encode_props_helper(out: &mut CodeWriter, view: &HybridViewSpec) {
 fn emit_fabric_measure_descriptor(
     out: &mut CodeWriter,
     name: &str,
-    vtable_sym: &str,
     has_props: bool,
 ) {
     writeln!(out, "struct {name}MeasureRuntime {{");
@@ -225,7 +253,9 @@ fn emit_fabric_measure_descriptor(
         "      session = nve::host::RuntimeSession::create(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));"
     );
     writeln!(out, "      if (session.has_value()) {{");
-    writeln!(out, "        (void)session->attach_app_interface(&{vtable_sym});");
+    writeln!(out, "        if (const NveGetInterfaceFn fn = nveResolve{name}Interface()) {{");
+    writeln!(out, "          (void)session->attach_app_interface(fn);");
+    writeln!(out, "        }}");
     writeln!(out, "      }}");
     writeln!(out, "    }}");
     writeln!(out, "    if (!session.has_value()) return constraints.clamp({{0.0f, 0.0f}});");

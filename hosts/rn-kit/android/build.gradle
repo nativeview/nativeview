@@ -1,7 +1,9 @@
 // Pure-ViewGroup React Native Fabric shared runtime library (zero Jetpack Compose).
 apply plugin: "com.android.library"
 
-def nveRepoRoot = new File(projectDir.canonicalFile, "../../..").canonicalFile
+def nveKitAndroidDir = projectDir.canonicalFile
+def stagedJavaDir = new File(nveKitAndroidDir, "nve-host/java")
+def nveRepoRoot = new File(nveKitAndroidDir, "../../..").canonicalFile
 def safeExtGet = { prop, fallback -> rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }
 
 android {
@@ -20,8 +22,12 @@ android {
 
   sourceSets {
     main {
-      java.srcDir(new File(nveRepoRoot, "packages/core/host-java/src/main/java"))
-      java.srcDir(new File(nveRepoRoot, "packages/backends/android/src/main/java"))
+      if (stagedJavaDir.isDirectory()) {
+        java.srcDir(stagedJavaDir)
+      } else {
+        java.srcDir(new File(nveRepoRoot, "packages/core/host-java/src/main/java"))
+        java.srcDir(new File(nveRepoRoot, "packages/backends/android/src/main/java"))
+      }
       jniLibs.srcDir("src/main/jniLibs")
     }
   }

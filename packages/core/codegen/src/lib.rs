@@ -69,15 +69,18 @@ pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, pol
 pub use direct_specs::{DirectSpec, ModuleLeaf, discover_direct_specs, discover_direct_specs_in, generate_direct_spec_host_files};
 pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
-pub use targets::export_common::{export_lib_stem, nitro_ios_anchor_fn, rn_codegen_spec_name};
+pub use targets::export_common::{
+    export_lib_stem, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,
+};
 pub use targets::export_pkg::{
     ExportPackageMeta, IosFrameworkPlistMeta, emit_android_library_manifest_xml,
     emit_apple_export_anchor_h, emit_apple_export_anchor_m, emit_ios_framework_info_plist,
     emit_nitro_android_build_gradle, emit_nitro_package_swift, emit_nitro_pkg_index_ts,
     emit_nitro_pkg_package_json, emit_rn_android_build_gradle, emit_rn_pkg_index_ts,
     emit_rn_pkg_package_json, emit_rn_podspec, emit_web_pkg_index_ts, emit_web_pkg_package_json,
-    emit_web_pkg_tsconfig_json,
+    emit_web_pkg_tsconfig_json, xml_escape,
 };
+pub use targets::nitro_ui::emit_nitro_json_with_module_name;
 pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
 pub use error::CodegenError;
 pub use frontend::{
@@ -99,10 +102,10 @@ pub use schema::hybrid::{
 };
 pub use targets::{
     generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
-    generate_export_swiftui, generate_export_web_component, generate_hybrid_all,
-    generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin, generate_hybrid_rust,
-    generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts, generate_import_rn,
-    HybridGenerateOutput,
+    generate_export_rn_with_ios_module, generate_export_swiftui, generate_export_web_component,
+    generate_hybrid_all, generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin,
+    generate_hybrid_rust, generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts,
+    generate_import_rn, HybridGenerateOutput,
 };
 
 // ===========================================================================

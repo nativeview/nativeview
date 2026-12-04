@@ -535,3 +535,82 @@ fn rejects_duplicate_baseline_rows_and_short_why() {
         "short `why` must fail: {v:?}"
     );
 }
+
+#[test]
+fn gradle_plugin_apply_false_handles_single_line_multiline_and_rejects_fakes() {
+    // Ignored root-project plugin declarations: single-line & multiline apply false / apply(false).
+    let clean = run(
+        &[
+            (
+                "hosts/demo/build.gradle.kts",
+                concat!(
+                    "plugins {\n",
+                    "    id(\"com.android.library\") version \"8.13.2\" apply false\n",
+                    "    id(\"org.jetbrains.kotlin.jvm\") version \"2.0.0\" apply(false)\n",
+                    "    id(\"java-library\")\n",
+                    "        version \"1.0\"\n",
+                    "        apply false\n",
+                    "    id(\"com.android.dynamic-feature\")\n",
+                    "        .version(\"8.13.2\")\n",
+                    "        .apply(false)\n",
+                    "    alias(\n",
+                    "        libs.plugins.android.library\n",
+                    "    ) apply false\n",
+                    "}\n",
+                ),
+            ),
+            (
+                "hosts/demo-groovy/build.gradle",
+                "plugins {\n  id 'com.android.library' version '8.13.2' apply false\n}\n",
+            ),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    assert!(clean.is_empty(), "valid apply-false declarations must not trigger: {clean:#?}");
+
+    // Must still flag: apply true, apply(true), applyfalse (missing separator),
+    // underscore-prefixed my_apply false, and applied plugin followed on next line by apply false.
+    let bad = run(
+        &[
+            (
+                "hosts/bad1/build.gradle.kts",
+                "plugins { id(\"com.android.library\") version \"8.13.2\" apply true }\n",
+            ),
+            (
+                "hosts/bad2/build.gradle.kts",
+                "plugins { id(\"com.android.library\") version \"8.13.2\" apply(true) }\n",
+            ),
+            (
+                "hosts/bad3/build.gradle.kts",
+                "plugins { id(\"com.android.library\") version \"8.13.2\" applyfalse }\n",
+            ),
+            (
+                "hosts/bad4/build.gradle.kts",
+                "plugins { id(\"com.android.library\") version \"8.13.2\" my_apply false }\n",
+            ),
+            (
+                "hosts/bad5/build.gradle.kts",
+                "plugins { id(\"com.android.library\") version \"8.13.2\" my_apply(false) }\n",
+            ),
+            (
+                "hosts/bad6/build.gradle.kts",
+                concat!(
+                    "plugins {\n",
+                    "    id(\"com.android.library\")\n",
+                    "    id(\"org.jetbrains.kotlin.jvm\") version \"2.0.0\" apply false\n",
+                    "}\n",
+                ),
+            ),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(
+        bad.len(),
+        6,
+        "apply true, applyfalse, my_apply false, and preceding applied plugin must all fail: {bad:#?}"
+    );
+}

@@ -22,6 +22,13 @@ cargo run --locked -p nve-cli -- build examples/embed-card --target rn-pkg --pla
 ```bash
 cd hosts/rn-kit/example
 npm install
-npx pod-install ios
-npm run ios   # or npm run android
+(cd ios && pod install)
+npm run ios
+```
+
+For Android, pass `-PreactNativeArchitectures=arm64-v8a` when only `android-arm64` was built (or include `android-x86_64` in `--platforms` for `x86_64` emulators):
+
+```bash
+cd hosts/rn-kit/example/android
+./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a
 ```

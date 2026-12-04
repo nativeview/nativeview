@@ -18,10 +18,29 @@ pub fn rn_codegen_spec_name(file: &HybridFileSpec) -> String {
     format!("{}Spec", file.stem_pascal())
 }
 
-/// C anchor function exported by `NveExportAnchor.m` in `NveAppleHost` so iOS static linking
-/// directly references `&<vtable_symbol>` without `dlsym` dead-stripping.
+/// C anchor function exported by `<Mod>Anchor`'s `NveExportAnchor.m` in `nitro-ui-pkg` that
+/// resolves each view's `<vtable_symbol>` from its isolated `<Mod>Core.framework` via
+/// `dlopen(RTLD_LOCAL)` + `dlsym`.
 pub fn nitro_ios_anchor_fn(view_name: &str) -> String {
     format!("nve_export_interface_{}", to_snake_case(view_name))
+}
+
+/// Default Apple module name derived from `file.stem_pascal()`, avoiding double `NveNve` prefixes.
+pub(crate) fn default_ios_module_name(file: &HybridFileSpec) -> String {
+    let stem_pascal = file.stem_pascal();
+    if stem_pascal.is_empty() {
+        "NveComponent".to_owned()
+    } else if stem_pascal.starts_with("Nve") {
+        stem_pascal
+    } else {
+        format!("Nve{stem_pascal}")
+    }
+}
+
+/// Dynamic iOS `.framework` / `.xcframework` bundle name for an exported component (`<Mod>Core`),
+/// keeping the dynamic Rust binary distinct from the CocoaPods/SwiftPM wrapper module `<Mod>`.
+pub fn ios_core_framework_name(ios_module_name: &str) -> String {
+    format!("{ios_module_name}Core")
 }
 
 /// Kotlin-safe `package` header name preserving segment underscores/casing while backtick-escaping

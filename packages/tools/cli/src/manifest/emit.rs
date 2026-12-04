@@ -2,27 +2,13 @@
 
 use std::collections::BTreeSet;
 
+use nve_codegen::xml_escape;
 use serde_json::{json, Value};
 
 use super::{
     sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
     EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
 };
-
-fn xml_escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            other => out.push(other),
-        }
-    }
-    out
-}
 
 fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
     out.push_str(&format!(

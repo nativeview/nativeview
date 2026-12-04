@@ -13,13 +13,11 @@ Pod::Spec.new do |s|
   s.source       = { :path => "." }
 
   s.source_files = [
-    "ios/NveRuntimeAnchor.{h,m}",
     "ios/nve-host/ios-shell/*.{h,m,mm}",
     "ios/nve-host/apple/*.{h,m,mm}",
     "ios/nve-host/apple/Sources/NveAppleCore/*.m",
   ]
   s.public_header_files = [
-    "ios/NveRuntimeAnchor.h",
     "ios/nve-host/ios-shell/RCTNveComponentView.h",
     "ios/nve-host/apple/NveUiKitSurfaceView.h",
     "ios/nve-host/apple/NveAppleComponentViewBase.h",

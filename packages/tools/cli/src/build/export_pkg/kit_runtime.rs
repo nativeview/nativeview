@@ -11,13 +11,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::native_libs::{
-    android_cmake_configure_args, android_host_cache_dir, build_ios_dynamic_xcframework,
-    build_kit_android_shell_so, discover_android_ndk, has_rust_target_installed, ios_cdylib_spec,
-    ios_dynamic_framework_rustc_args, ios_xcf_staging_dir, ios_xcf_target_dir,
-    DynamicFrameworkCrate, IOS_DEVICE_RUST_TARGET, IOS_SIM_X86_64_RUST_TARGET,
+    android_cmake_configure_args, android_host_cache_dir, append_ios_xcframework_plan,
+    build_ios_dynamic_xcframework, build_kit_android_shell_so, discover_android_ndk,
+    ios_xcf_staging_dir, ios_xcf_target_dir, run_android_if_ndk, run_ios_if_supported,
+    DynamicFrameworkCrate,
 };
-use super::{copy_tree_filtered, write_text_file, ExportPlatformSelection};
-use crate::build::apple::ios_bundle::IOS_SIM_RUST_TARGET;
+use super::{
+    copy_tree_filtered, write_text_file, ExportPlatformSelection, SUPPORTED_EXPORT_HOST_MODULES,
+};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{absolutize_path_from, find_workspace_root, NveSdkRoot};
 
@@ -83,7 +84,7 @@ impl HostKit {
 }
 
 fn default_kit_modules() -> Vec<String> {
-    vec!["canvas".to_owned(), "svg".to_owned()]
+    SUPPORTED_EXPORT_HOST_MODULES.iter().map(|&m| m.to_owned()).collect()
 }
 
 fn resolve_sdk_root_for_kit(sdk_root_opt: Option<&Path>, cwd: &Path) -> Result<NveSdkRoot, String> {
@@ -142,81 +143,57 @@ pub(crate) fn run_kit_runtime_build(
 
     println!("==> Staging shared Apple/C++/Swift host runtime into {}...", kit_dir.display());
     stage_kit_apple_host(sdk_root.path(), &kit_dir, kit == HostKit::NitroUi)?;
-    if kit == HostKit::NitroUi {
-        println!("==> Staging shared Android Java host sources into {}...", kit_dir.display());
-        stage_kit_android_host(sdk_root.path(), &kit_dir)?;
-    }
+    println!("==> Staging shared Android Java host sources into {}...", kit_dir.display());
+    stage_kit_android_host(sdk_root.path(), &kit_dir)?;
 
     let mut notes = Vec::new();
     let min_ios = kit.min_ios();
-    if platforms.has_ios() {
-        if env::consts::OS != "macos" {
-            if platforms.explicit {
-                return Err("building iOS NveRuntime.xcframework requires macOS with Xcode".to_owned());
-            }
-            notes.push("ios: skipped (non-macOS host)".to_owned());
-        } else {
-            let xcf_target_dir = ios_xcf_target_dir(&target_dir, min_ios);
-            let staging_root =
-                ios_xcf_staging_dir(&target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
-            let manifest_path = sdk_root.path().join("Cargo.toml");
-            let krate = DynamicFrameworkCrate {
-                manifest_path: &manifest_path,
-                working_dir: sdk_root.path(),
-                package: "nve-runtime",
-                package_id: "",
-                artifact_name: "nve_runtime",
-                locked: sdk_root.path().join("Cargo.lock").is_file(),
-                target_dir: &xcf_target_dir,
-                workspace_root: sdk_root.path(),
-            };
-            let xcf_out = kit_dir.join("ios").join(format!("{KIT_RUNTIME_FRAMEWORK_NAME}.xcframework"));
-            let xcf = build_ios_dynamic_xcframework(
-                &krate,
-                KIT_RUNTIME_FRAMEWORK_NAME,
-                KIT_RUNTIME_BUNDLE_ID,
-                KIT_RUNTIME_VERSION,
-                &xcf_out,
-                &staging_root,
-                release,
-                &platforms,
-                min_ios,
-            )?;
-            notes.push(format!("ios: {}", xcf.display()));
-        }
-    }
+    run_ios_if_supported(&platforms, "iOS NveRuntime.xcframework", &mut notes, || {
+        let xcf_target_dir = ios_xcf_target_dir(&target_dir, min_ios);
+        let staging_root = ios_xcf_staging_dir(&target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
+        let manifest_path = sdk_root.path().join("Cargo.toml");
+        let krate = DynamicFrameworkCrate {
+            manifest_path: &manifest_path,
+            working_dir: sdk_root.path(),
+            package: "nve-runtime",
+            package_id: "",
+            artifact_name: "nve_runtime",
+            locked: sdk_root.path().join("Cargo.lock").is_file(),
+            target_dir: &xcf_target_dir,
+            workspace_root: sdk_root.path(),
+        };
+        let xcf_out = kit_dir.join("ios").join(format!("{KIT_RUNTIME_FRAMEWORK_NAME}.xcframework"));
+        build_ios_dynamic_xcframework(
+            &krate,
+            KIT_RUNTIME_FRAMEWORK_NAME,
+            KIT_RUNTIME_BUNDLE_ID,
+            KIT_RUNTIME_VERSION,
+            &xcf_out,
+            &staging_root,
+            release,
+            &platforms,
+            min_ios,
+        )
+    })?;
 
-    if !platforms.android_abis.is_empty() {
-        let modules = default_kit_modules();
-        match discover_android_ndk() {
-            Some(ndk) => {
-                for &abi in &platforms.android_abis {
-                    let shell_so = build_kit_android_shell_so(
-                        &sdk_root,
-                        &target_dir,
-                        &kit_dir,
-                        KIT_DEFAULT_ANDROID_MIN_SDK,
-                        release,
-                        &modules,
-                        &ndk,
-                        abi,
-                    )?;
-                    notes.push(format!("android ({}): {}", abi.jni_dir(), shell_so.display()));
-                }
-            }
-            None if platforms.explicit => {
-                return Err(
-                    "Android NDK not found (set $ANDROID_NDK_HOME or install NDK under ~/Library/Android/sdk/ndk)"
-                        .to_owned(),
-                );
-            }
-            None => {
-                notes.push(
-                    "android: skipped libnve_android_shell.so (Android NDK not detected)".to_owned(),
-                );
-            }
-        }
-    }
+    let modules = default_kit_modules();
+    run_android_if_ndk(
+        &platforms,
+        "android: skipped libnve_android_shell.so (Android NDK not detected)",
+        &mut notes,
+        |ndk, abi| {
+            build_kit_android_shell_so(
+                &sdk_root,
+                &target_dir,
+                &kit_dir,
+                KIT_DEFAULT_ANDROID_MIN_SDK,
+                release,
+                &modules,
+                ndk,
+                abi,
+            )
+        },
+    )?;
 
     let mut summary = format!(
         "==> Host kit runtime ({}, {}) complete:\n    kit_dir: {}\n",
@@ -256,58 +233,35 @@ pub(crate) fn format_kit_runtime_plan(
         kit_dir.display(),
         if kit == HostKit::NitroUi { ", host-swift" } else { "" }
     ));
-    if kit == HostKit::NitroUi {
-        out.push_str(&format!(
-            "  android {}/android/nve-host/java (packages/core/host-java, packages/backends/android)\n",
-            kit_dir.display()
-        ));
-    }
-    out.push('\n');
+    out.push_str(&format!(
+        "  android {}/android/nve-host/java (packages/core/host-java, packages/backends/android)\n\n",
+        kit_dir.display()
+    ));
 
     out.push_str("[2/3] iOS dynamic NveRuntime.xcframework (nve-runtime cdylib)\n");
-    if platforms.has_ios() {
-        let xcf_target_dir = ios_xcf_target_dir(target_dir, min_ios);
-        let staging_root = ios_xcf_staging_dir(target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
-        let manifest_path = sdk_root.path().join("Cargo.toml");
-        let krate = DynamicFrameworkCrate {
-            manifest_path: &manifest_path,
-            working_dir: sdk_root.path(),
-            package: "nve-runtime",
-            package_id: "",
-            artifact_name: "nve_runtime",
-            locked: sdk_root.path().join("Cargo.lock").is_file(),
-            target_dir: &xcf_target_dir,
-            workspace_root: sdk_root.path(),
-        };
-        let rustc_args = ios_dynamic_framework_rustc_args(KIT_RUNTIME_FRAMEWORK_NAME);
-        let has_x64_sim =
-            platforms.ios_sim && has_rust_target_installed(IOS_SIM_X86_64_RUST_TARGET, sdk_root.path());
-        for (enabled, triple) in [
-            (platforms.ios_sim, IOS_SIM_RUST_TARGET),
-            (has_x64_sim, IOS_SIM_X86_64_RUST_TARGET),
-            (platforms.ios_device, IOS_DEVICE_RUST_TARGET),
-        ] {
-            if !enabled {
-                continue;
-            }
-            let cmd = ios_cdylib_spec(&krate, triple, release, None, min_ios)
-                .cargo_args_with_rustc(&rustc_args)
-                .join(" ");
-            out.push_str(&format!("  cmd  cargo {cmd}\n"));
-        }
-        if has_x64_sim {
-            out.push_str(&format!(
-                "  cmd  lipo -create ... -output {}/universal-sim/{KIT_RUNTIME_FRAMEWORK_NAME}\n",
-                staging_root.display()
-            ));
-        }
-        out.push_str(&format!(
-            "  cmd  xcodebuild -create-xcframework -framework ... -output {}/ios/{KIT_RUNTIME_FRAMEWORK_NAME}.xcframework\n\n",
-            kit_dir.display()
-        ));
-    } else {
-        out.push_str("  skip (iOS not selected in --platforms)\n\n");
-    }
+    let xcf_target_dir = ios_xcf_target_dir(target_dir, min_ios);
+    let staging_root = ios_xcf_staging_dir(target_dir, KIT_RUNTIME_FRAMEWORK_NAME, min_ios);
+    let manifest_path = sdk_root.path().join("Cargo.toml");
+    let krate = DynamicFrameworkCrate {
+        manifest_path: &manifest_path,
+        working_dir: sdk_root.path(),
+        package: "nve-runtime",
+        package_id: "",
+        artifact_name: "nve_runtime",
+        locked: sdk_root.path().join("Cargo.lock").is_file(),
+        target_dir: &xcf_target_dir,
+        workspace_root: sdk_root.path(),
+    };
+    append_ios_xcframework_plan(
+        &mut out,
+        &krate,
+        KIT_RUNTIME_FRAMEWORK_NAME,
+        kit_dir,
+        &staging_root,
+        release,
+        platforms,
+        min_ios,
+    );
 
     out.push_str("[3/3] Android JNI runtime (libnve_android_shell.so)\n");
     if platforms.android_abis.is_empty() {
@@ -434,7 +388,8 @@ fn stage_kit_apple_host(
 }
 
 /// Stages shared pure-Android Java host sources into `<kit_dir>/android/nve-host/java/`
-/// (gitignored) so `@nve/nitro-ui` stays self-contained when copied into `node_modules/`.
+/// (gitignored) so both `@nve/react-native` and `@nve/nitro-ui` stay self-contained when copied
+/// into `node_modules/` without monorepo symlinks.
 fn stage_kit_android_host(sdk_root: &Path, kit_dir: &Path) -> Result<(), String> {
     let java_dst = kit_dir.join("android/nve-host/java");
     if java_dst.exists() {

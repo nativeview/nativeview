@@ -130,6 +130,16 @@ pub fn generate_export_rn(
     file: &HybridFileSpec,
     view: &HybridViewSpec,
 ) -> Result<ExportRnOutput, CodegenError> {
+    generate_export_rn_with_ios_module(file, view, None)
+}
+
+/// Like [`generate_export_rn`], parameterizing the iOS `<Mod>Core.framework` name loaded via
+/// `dlopen(RTLD_LOCAL)` in `<Name>ComponentView.generated.mm`.
+pub fn generate_export_rn_with_ios_module(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+    ios_module_name: Option<&str>,
+) -> Result<ExportRnOutput, CodegenError> {
     export_common::validate_export_view(file, view)?;
 
     let name = &view.name;
@@ -139,7 +149,7 @@ pub fn generate_export_rn(
     };
     let ios_component_view_mm = GeneratedFile {
         relative_path: format!("{name}ComponentView.generated.mm"),
-        content: c_cpp::export_rn_ios::emit_ios_component_view_mm(file, view),
+        content: c_cpp::export_rn_ios::emit_ios_component_view_mm(file, view, ios_module_name),
     };
     let android_view_manager_kt = GeneratedFile {
         relative_path: format!("{name}ViewManager.generated.kt"),

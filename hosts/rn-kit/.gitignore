@@ -1,12 +1,14 @@
 ios/nve-host/
 ios/*.xcframework/
 android/build/
+android/nve-host/
 android/src/main/jniLibs/
 example/node_modules/
 example/package-lock.json
 example/ios/Pods/
 example/ios/Podfile.lock
 example/ios/NveRnKitExample.xcworkspace/
+example/ios/NveRnKitExample.xcodeproj/xcuserdata/
 example/ios/build/
 example/ios/.xcode.env
 example/ios/.xcode.env.local

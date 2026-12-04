@@ -278,17 +278,83 @@ fn is_id_call_context(before: &str) -> bool {
     lead.is_empty() || !lead.ends_with('.')
 }
 
-/// True when a Gradle `plugins { ... }` statement declares a plugin version without applying it
-/// (`... apply false` or `... apply(false)` on the comment-stripped statement tail).
-fn is_gradle_plugin_apply_false(stripped: &str, offset: usize) -> bool {
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn starts_with_keyword(s: &str, kw: &str) -> bool {
+    s.strip_prefix(kw)
+        .is_some_and(|rest| rest.is_empty() || !is_ident_byte(rest.as_bytes()[0]))
+}
+
+/// Scans a Gradle plugin declaration tail from `offset`, continuing across line breaks whenever
+/// inside parentheses or when the next non-whitespace token chains onto the declaration with
+/// `.`, `version`, or `apply`.
+fn gradle_plugin_statement_tail(stripped: &str, offset: usize) -> &str {
     let tail = &stripped[offset..];
-    let stmt_end = tail.find(['\n', ';', '}']).unwrap_or(tail.len());
-    let stmt = tail[..stmt_end].trim_end();
-    if let Some(prefix) = stmt.strip_suffix("false") {
-        let prefix = prefix.trim_end();
-        if let Some(before_apply) = prefix.strip_suffix("apply") {
-            return before_apply.is_empty()
-                || !before_apply.as_bytes()[before_apply.len() - 1].is_ascii_alphanumeric();
+    let bytes = tail.as_bytes();
+    let mut i = 0usize;
+    let mut paren_depth = 0usize;
+    let mut quote: Option<u8> = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'(' => {
+                paren_depth += 1;
+                i += 1;
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                i += 1;
+            }
+            b';' | b'}' if paren_depth == 0 => break,
+            b'\n' if paren_depth == 0 => {
+                let rest = tail[i + 1..].trim_start();
+                if rest.starts_with('.')
+                    || starts_with_keyword(rest, "version")
+                    || starts_with_keyword(rest, "apply")
+                {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    tail[..i].trim_end()
+}
+
+/// True when a Gradle `plugins { ... }` statement declares a plugin version without applying it
+/// (`... apply false`, `... apply(false)`, or multiline chained `.version(...)\n.apply(false)`).
+fn is_gradle_plugin_apply_false(stripped: &str, offset: usize) -> bool {
+    let stmt = gradle_plugin_statement_tail(stripped, offset);
+    if let Some(before_false) = stmt.strip_suffix("false") {
+        let trimmed = before_false.trim_end();
+        let separated = trimmed.len() < before_false.len() || trimmed.ends_with('.');
+        let before_sep = trimmed.strip_suffix('.').unwrap_or(trimmed).trim_end();
+        if separated
+            && let Some(before_apply) = before_sep.strip_suffix("apply")
+            && (before_apply.is_empty()
+                || !is_ident_byte(before_apply.as_bytes()[before_apply.len() - 1]))
+        {
+            return true;
         }
     }
     if let Some(prefix) = stmt.strip_suffix(')') {
@@ -299,7 +365,7 @@ fn is_gradle_plugin_apply_false(stripped: &str, offset: usize) -> bool {
                 let prefix = prefix.trim_end();
                 if let Some(before_apply) = prefix.strip_suffix("apply") {
                     return before_apply.is_empty()
-                        || !before_apply.as_bytes()[before_apply.len() - 1].is_ascii_alphanumeric();
+                        || !is_ident_byte(before_apply.as_bytes()[before_apply.len() - 1]);
                 }
             }
         }

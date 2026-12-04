@@ -293,7 +293,24 @@ pub mod single {
     .expect("parse single view");
     assert_eq!(single.views[0].vtable_symbol(&single), "nve_get_interface");
     let rn_empty = export_rn(&single, &single.views[0]).expect("rn empty");
-    assert!(rn_empty.ios_component_view_mm.content.contains("return &nve_get_interface;"));
+    assert!(
+        rn_empty
+            .ios_component_view_mm
+            .content
+            .contains("dlopen(\"@rpath/NveEmptyCanvasCore.framework/NveEmptyCanvasCore\", RTLD_NOW | RTLD_LOCAL)")
+    );
+    assert!(
+        rn_empty
+            .ios_component_view_mm
+            .content
+            .contains("dlsym(handle, \"nve_get_interface\")")
+    );
+    assert!(
+        rn_empty
+            .ios_component_view_mm
+            .content
+            .contains("return nveResolveEmptyCanvasInterface();")
+    );
 }
 
 #[test]

@@ -1,7 +1,4 @@
-//! Thin CLI adapter over `nve_codegen::targets::export_pkg` manifest/anchor emitters plus
-//! `nitro.json` module-name normalization.
-
-use serde_json::Value;
+//! Thin CLI adapter over `nve_codegen::targets::export_pkg` manifest and anchor emitters.
 
 use nve_cli::manifest::NveManifest;
 use nve_codegen::{
@@ -101,24 +98,5 @@ pub(crate) fn emit_apple_export_anchor_h(ctx: &ExportContext) -> Result<String, 
 }
 
 pub(crate) fn emit_apple_export_anchor_m(ctx: &ExportContext) -> Result<String, String> {
-    cg_anchor_m(&ctx.spec).map_err(|e| e.to_string())
-}
-
-/// Normalizes `nitro.json` emitted by `nve-codegen` so both `apple.moduleName` and
-/// `android.cxxLibName` match `[export].ios_module_name`.
-pub(crate) fn patch_nitro_json_module_name(
-    raw_json: &str,
-    ios_module_name: &str,
-) -> Result<String, String> {
-    let mut parsed: Value = serde_json::from_str(raw_json)
-        .map_err(|e| format!("generated nitro.json is invalid JSON: {e}"))?;
-    if let Some(apple) = parsed.get_mut("apple").and_then(Value::as_object_mut) {
-        apple.insert("moduleName".to_owned(), Value::String(ios_module_name.to_owned()));
-    }
-    if let Some(android) = parsed.get_mut("android").and_then(Value::as_object_mut) {
-        android.insert("cxxLibName".to_owned(), Value::String(ios_module_name.to_owned()));
-    }
-    serde_json::to_string_pretty(&parsed)
-        .map(|s| s + "\n")
-        .map_err(|e| format!("failed to serialize JSON manifest: {e}"))
+    cg_anchor_m(&ctx.spec, &ctx.ios_module_name).map_err(|e| e.to_string())
 }

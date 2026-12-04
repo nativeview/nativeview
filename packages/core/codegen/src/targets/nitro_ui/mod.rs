@@ -14,7 +14,9 @@ use crate::schema::export::{ExportNitroUiOutput, GeneratedFile};
 use crate::schema::hybrid::{
     HybridEnumSpec, HybridEventSpec, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
-use crate::targets::export_common::{event_handler_name, event_stem_pascal, validate_export_view};
+use crate::targets::export_common::{
+    default_ios_module_name, event_handler_name, event_stem_pascal, validate_export_view,
+};
 use crate::writer::CodeWriter;
 
 /// Returns the Android sub-namespace segments relative to `com.margelo.nitro`
@@ -78,16 +80,22 @@ pub fn generate_export_nitro_ui(
 /// Emits `nitro.json` (`"environment": "bare"`) matching `margelo/nitro-ui` 0.3.0 / Nitrogen v1.
 /// Autolinking is declared via `@iOS` / `@Android` decorators in `src/specs/Native<Name>.nitro.ts`.
 pub(crate) fn emit_nitro_json(file: &HybridFileSpec) -> GeneratedFile {
-    let stem_pascal = file.stem_pascal();
+    emit_nitro_json_with_module_name(file, None)
+}
+
+/// Emits `nitro.json` (`"environment": "bare"`), allowing callers (e.g. `nve build --target nitro-ui-pkg`)
+/// to supply an explicit `ios_module_name` for `apple.moduleName` and `android.cxxLibName`.
+pub fn emit_nitro_json_with_module_name(
+    file: &HybridFileSpec,
+    ios_module_name: Option<&str>,
+) -> GeneratedFile {
     let stem_snake = file.stem_snake();
-    let escaped_pascal = escape_c_like_string(&stem_pascal);
-    let module_name = if escaped_pascal.is_empty() {
-        "NveComponent".to_owned()
-    } else if escaped_pascal.starts_with("Nve") {
-        escaped_pascal
-    } else {
-        format!("Nve{escaped_pascal}")
-    };
+    let module_name = escape_c_like_string(
+        &ios_module_name
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| default_ios_module_name(file)),
+    );
     let mut out = CodeWriter::with_capacity(512);
 
     writeln!(out, "{{");

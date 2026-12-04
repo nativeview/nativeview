@@ -36,7 +36,7 @@ let bridgeSources = ["c++", "\(name)-Swift-Cxx-Bridge.cpp", "\(name)Autolinking.
 var targets: [Target] = [
   .binaryTarget(
     name: "\(name)Core",
-    path: "ios/\(name).xcframework"
+    path: "ios/\(name)Core.xcframework"
   ),
   .target(
     name: "\(name)Anchor",

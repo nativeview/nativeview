@@ -18,6 +18,10 @@ use nve_codegen::{export_lib_stem, HybridFileSpec};
 use super::pipeline::{BuildTarget, ResolvedBuildPlan};
 use crate::cargo_env::{AppContext, NveSdkRoot};
 
+/// Optional native host modules bundled out of the box by shared mobile kits (`@nve/react-native`,
+/// `@nve/nitro-ui`) and accepted by component export targets (`rn-pkg`, `nitro-ui-pkg`).
+pub(super) const SUPPORTED_EXPORT_HOST_MODULES: &[&str] = &["canvas", "svg"];
+
 /// Supported Android NDK ABIs for `rn-pkg` and `nitro-ui-pkg` native `.so` packaging.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum AndroidAbi {

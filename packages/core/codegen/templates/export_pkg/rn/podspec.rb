@@ -15,8 +15,8 @@ Pod::Spec.new do |s|
 
   s.dependency "NveReactNative"
 
-  s.source_files = "ios/*.{h,m,mm}"
-  s.vendored_frameworks = "ios/{{ mod_name }}.xcframework"
+  s.source_files = "ios/*.{h,mm}"
+  s.vendored_frameworks = "ios/{{ mod_name }}Core.xcframework"
 
   s.user_target_xcconfig = {
     "OTHER_LDFLAGS" => "$(inherited) -ObjC",

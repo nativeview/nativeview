@@ -3,15 +3,20 @@
 //!
 //! Backed by compile-time checked Askama templates under `packages/core/codegen/templates/export_pkg/`.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use askama::Template;
 
 use crate::error::CodegenError;
-use crate::naming::{to_pascal_case, web_component_tag};
+use crate::naming::{escape_c_like_string, to_pascal_case, web_component_tag};
 use crate::schema::hybrid::HybridFileSpec;
-use crate::targets::export_common::{nitro_ios_anchor_fn, rn_codegen_spec_name};
+use crate::targets::export_common::{
+    event_stem_pascal, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,
+};
 
 fn render_template(template: &impl Template, label: &str) -> Result<String, CodegenError> {
     let mut out = template
@@ -51,7 +56,8 @@ fn json_str(value: &str) -> String {
     out
 }
 
-fn xml_escape(value: &str) -> String {
+/// Escapes XML special characters for plist/manifest attribute and element text.
+pub fn xml_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
         match ch {
@@ -64,6 +70,34 @@ fn xml_escape(value: &str) -> String {
         }
     }
     out
+}
+
+/// Sanitizes an Apple `CFBundleIdentifier` by replacing `_` (and any non-RFC-1034 character) with `-`.
+fn sanitize_ios_bundle_id(bundle_id: &str) -> String {
+    bundle_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// Strips semver pre-release (`-...`) and build metadata (`+...`) for Apple `CFBundleShortVersionString`.
+fn sanitize_ios_short_version(version: &str) -> &str {
+    version
+        .split(['-', '+'])
+        .next()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.split('.')
+                    .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .unwrap_or("0.1.0")
 }
 
 /// Common metadata for rendering an embeddable package manifest.
@@ -91,15 +125,23 @@ pub struct IosFrameworkPlistMeta<'a> {
 // `web-pkg` manifests (thin package; depends on peer `@nve/web`)
 // ===========================================================================
 
-struct WebViewEntry<'a> {
+struct WebSingleViewEntry<'a> {
     name: &'a str,
     tag: String,
+}
+
+struct WebMultiViewEntry<'a> {
+    name: &'a str,
+    tag: String,
+    value_exports: String,
+    type_exports: String,
 }
 
 #[derive(Template)]
 #[template(path = "export_pkg/web/index.ts", escape = "none")]
 struct WebIndexTsTemplate<'a> {
-    views: Vec<WebViewEntry<'a>>,
+    single_view: Option<WebSingleViewEntry<'a>>,
+    views: Vec<WebMultiViewEntry<'a>>,
 }
 
 #[derive(Template)]
@@ -115,16 +157,62 @@ struct WebPackageJsonTemplate {
 struct WebTsconfigJsonTemplate;
 
 /// Emits `<pkg>/src/index.ts` re-exporting every custom element, React wrapper, and type.
+/// Multi-view specs emit explicit non-colliding named exports so shared enums/structs avoid `TS2308`.
 pub fn emit_web_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    let views = spec
-        .views
-        .iter()
-        .map(|v| WebViewEntry {
-            name: &v.name,
-            tag: web_component_tag(&v.name),
-        })
-        .collect();
-    render_template(&WebIndexTsTemplate { views }, "export_pkg/web/index.ts")
+    if spec.views.len() == 1 {
+        let v = &spec.views[0];
+        return render_template(
+            &WebIndexTsTemplate {
+                single_view: Some(WebSingleViewEntry {
+                    name: &v.name,
+                    tag: web_component_tag(&v.name),
+                }),
+                views: Vec::new(),
+            },
+            "export_pkg/web/index.ts",
+        );
+    }
+    let mut exported_shared = BTreeSet::new();
+    let mut views = Vec::with_capacity(spec.views.len());
+    for view in &spec.views {
+        let (enums, structs) = view.referenced_types(spec);
+        let mut value_exports = vec![
+            format!("{}Element", view.name),
+            format!("define{}", view.name),
+        ];
+        for e in &enums {
+            if exported_shared.insert(e.name.clone()) {
+                value_exports.push(e.name.clone());
+            }
+        }
+        let mut type_exports = vec![
+            format!("{}Props", view.name),
+            format!("{}EventMap", view.name),
+        ];
+        for ev in &view.events {
+            if !ev.params.is_empty() {
+                type_exports.push(format!("{}{}Detail", view.name, event_stem_pascal(&ev.name)));
+            }
+        }
+        for s in &structs {
+            if exported_shared.insert(s.name.clone()) {
+                type_exports.push(s.name.clone());
+            }
+        }
+        views.push(WebMultiViewEntry {
+            name: &view.name,
+            tag: web_component_tag(&view.name),
+            value_exports: value_exports.join(", "),
+            type_exports: type_exports.join(", "),
+        });
+    }
+    render_template(
+        &WebIndexTsTemplate {
+            single_view: None,
+            views,
+        },
+        "export_pkg/web/index.ts",
+    )
 }
 
 /// Emits `<pkg>/package.json` for `--target web-pkg` declaring `@nve/web` as a peerDependency.
@@ -323,10 +411,17 @@ pub fn emit_android_library_manifest_xml() -> Result<String, CodegenError> {
 // `nitro-ui-pkg` manifests (thin bare package; depends on `@nve/nitro-ui`)
 // ===========================================================================
 
+struct NitroMultiViewEntry<'a> {
+    name: &'a str,
+    value_exports: String,
+    type_exports: String,
+}
+
 #[derive(Template)]
 #[template(path = "export_pkg/nitro_ui/index.ts", escape = "none")]
 struct NitroIndexTsTemplate<'a> {
-    views: Vec<&'a str>,
+    single_view: Option<&'a str>,
+    views: Vec<NitroMultiViewEntry<'a>>,
 }
 
 #[derive(Template)]
@@ -350,9 +445,51 @@ struct NitroPackageSwiftTemplate<'a> {
 struct NitroAndroidBuildGradleTemplate;
 
 /// Emits `<pkg>/src/index.ts` re-exporting every Nitro UI view registration and typed spec.
+/// Multi-view specs emit explicit non-colliding named exports so shared enums/structs avoid `TS2308`.
 pub fn emit_nitro_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    let views = spec.views.iter().map(|v| v.name.as_str()).collect();
-    render_template(&NitroIndexTsTemplate { views }, "export_pkg/nitro_ui/index.ts")
+    if spec.views.len() == 1 {
+        return render_template(
+            &NitroIndexTsTemplate {
+                single_view: Some(&spec.views[0].name),
+                views: Vec::new(),
+            },
+            "export_pkg/nitro_ui/index.ts",
+        );
+    }
+    let mut exported_shared = BTreeSet::new();
+    let mut views = Vec::with_capacity(spec.views.len());
+    for view in &spec.views {
+        let (enums, structs) = view.referenced_types(spec);
+        let mut value_exports = vec![format!("Native{}", view.name)];
+        for e in &enums {
+            if exported_shared.insert(e.name.clone()) {
+                value_exports.push(e.name.clone());
+            }
+        }
+        let mut type_exports = Vec::new();
+        for ev in &view.events {
+            if !ev.params.is_empty() {
+                type_exports.push(format!("{}{}Event", view.name, event_stem_pascal(&ev.name)));
+            }
+        }
+        for s in &structs {
+            if exported_shared.insert(s.name.clone()) {
+                type_exports.push(s.name.clone());
+            }
+        }
+        views.push(NitroMultiViewEntry {
+            name: &view.name,
+            value_exports: value_exports.join(", "),
+            type_exports: type_exports.join(", "),
+        });
+    }
+    render_template(
+        &NitroIndexTsTemplate {
+            single_view: None,
+            views,
+        },
+        "export_pkg/nitro_ui/index.ts",
+    )
 }
 
 /// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.3.0 bare packages with `@nve/nitro-ui` peer.
@@ -373,18 +510,18 @@ pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<Strin
 
 fn swift_ios_platform_spec(min_ios: &str) -> String {
     // NitroUI 0.3.0 hardcodes `platforms: [.iOS(.v16)]` in `.nitro/app/Package.swift`;
-    // SwiftPM rejects any dependency whose minimum iOS platform exceeds the host app's.
+    // SwiftPM rejects any dependency whose minimum iOS platform exceeds the host app's (or is < 12).
     let major = min_ios
         .split('.')
         .next()
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(16)
-        .min(16);
+        .clamp(12, 16);
     format!(".iOS(.v{major})")
 }
 
 /// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nvehost` (`NveHost`, `NveAppleHost`)
-/// plus this component's dynamic `<Mod>.xcframework` and `<Mod>Anchor` C target.
+/// plus this component's dynamic `<Mod>Core.xcframework` and `<Mod>Anchor` C target.
 pub fn emit_nitro_package_swift(
     spec: &HybridFileSpec,
     ios_module_name: &str,
@@ -427,7 +564,7 @@ struct ExportAnchorEntry {
 #[derive(Template)]
 #[template(path = "export_pkg/apple/NveExportAnchor.m", escape = "none")]
 struct AppleExportAnchorMTemplate {
-    extern_symbols: Vec<String>,
+    framework_name: String,
     entries: Vec<ExportAnchorEntry>,
 }
 
@@ -442,7 +579,7 @@ struct IosFrameworkInfoPlistTemplate {
 }
 
 /// Emits `NveExportAnchor.h` declaring C anchor functions returning each view's `nve_get_interface*`
-/// function pointer (prevents dead-stripping; never anchors `nve_runtime_get_interface`).
+/// function pointer (never anchors `nve_runtime_get_interface`).
 pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, CodegenError> {
     let anchors = spec.views.iter().map(|v| nitro_ios_anchor_fn(&v.name)).collect();
     render_template(
@@ -451,24 +588,24 @@ pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, Codeg
     )
 }
 
-/// Emits `NveExportAnchor.m` directly referencing `&<vtable_sym>` for each exported view so `ld`
-/// retains every view's `nve_get_interface*` symbol from `<Mod>.xcframework`.
-pub fn emit_apple_export_anchor_m(spec: &HybridFileSpec) -> Result<String, CodegenError> {
-    let mut extern_symbols = Vec::new();
-    let mut entries = Vec::with_capacity(spec.views.len());
-    for view in &spec.views {
-        let symbol = view.vtable_symbol(spec);
-        if !extern_symbols.contains(&symbol) {
-            extern_symbols.push(symbol.clone());
-        }
-        entries.push(ExportAnchorEntry {
+/// Emits `NveExportAnchor.m` resolving each view's `<vtable_sym>` from its own isolated dynamic
+/// `<Mod>Core.framework` via `dlopen(RTLD_NOW | RTLD_LOCAL)` + `dlsym` (cached with `dispatch_once`).
+pub fn emit_apple_export_anchor_m(
+    spec: &HybridFileSpec,
+    ios_module_name: &str,
+) -> Result<String, CodegenError> {
+    let framework_name = escape_c_like_string(&ios_core_framework_name(ios_module_name));
+    let entries = spec
+        .views
+        .iter()
+        .map(|view| ExportAnchorEntry {
             anchor: nitro_ios_anchor_fn(&view.name),
-            symbol,
-        });
-    }
+            symbol: escape_c_like_string(&view.vtable_symbol(spec)),
+        })
+        .collect();
     render_template(
         &AppleExportAnchorMTemplate {
-            extern_symbols,
+            framework_name,
             entries,
         },
         "export_pkg/apple/NveExportAnchor.m",
@@ -479,11 +616,13 @@ pub fn emit_apple_export_anchor_m(spec: &HybridFileSpec) -> Result<String, Codeg
 pub fn emit_ios_framework_info_plist(
     meta: &IosFrameworkPlistMeta<'_>,
 ) -> Result<String, CodegenError> {
+    let clean_bundle_id = sanitize_ios_bundle_id(meta.bundle_id);
+    let clean_version = sanitize_ios_short_version(meta.version);
     render_template(
         &IosFrameworkInfoPlistTemplate {
             framework_name: xml_escape(meta.framework_name),
-            bundle_id: xml_escape(meta.bundle_id),
-            version: xml_escape(meta.version),
+            bundle_id: xml_escape(&clean_bundle_id),
+            version: xml_escape(clean_version),
             min_ios: xml_escape(meta.min_ios),
             platform_name: xml_escape(meta.platform_name),
         },
