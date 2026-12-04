@@ -532,6 +532,42 @@ void test_drag_events_codec_and_zero_alloc() {
   std::filesystem::remove_all(dir, ec);
 }
 
+void test_table_event_and_table_event_text_roundtrip() {
+  constexpr uint64_t kModTable = xxh64("nve.test.media");
+  const std::array<uint32_t, 6> w0{11u, 22u, 33u, 44u, 55u, 66u};
+  const std::array<uint32_t, 6> w1{101u, 202u, 303u, 404u, 505u, 606u};
+  const std::array<uint8_t, 3> bin{0x01u, 0xFFu, 0xFEu};
+
+  OwnedEvents evs;
+  CHECK(evs.push_table_event(kModTable, 2u, 42u, 1234u, 3u,
+                             NVE_EVENT_FLAG_MOD_SHIFT | NVE_EVENT_FLAG_UTF8_BYTES | NVE_EVENT_FLAG_CUSTOM_NAMED,
+                             w0, bin));
+  CHECK(evs.push_table_event_text(kModTable, 2u, 43u, 1235u, 4u, "status: caf\xC3\xA9 \xF0\x9F\x9A\x80",
+                                  NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_CUSTOM_NAMED,
+                                  w1));
+  // Malformed UTF-8 rejected atomically without appending.
+  CHECK(!evs.push_table_event_text(kModTable, 2u, 44u, 1236u, 5u, std::string_view("\xFF", 1u)));
+  CHECK(evs.size() == 2u);
+
+  const std::vector<uint8_t> wire = evs.to_wire_bytes();
+  const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(wire);
+  CHECK(dec.has_value() && dec->size() == 2u);
+  if (dec) {
+    const NveEventBatch b = dec->batch();
+    CHECK(b.events[0].table == kModTable && b.events[0].event == 3u && b.events[0].flags == NVE_EVENT_FLAG_MOD_SHIFT);
+    for (size_t i = 0u; i < 6u; ++i) CHECK(b.events[0].payload[i] == w0[i]);
+    const std::span<const uint8_t> raw = event_bytes(b.events[0], b);
+    CHECK(raw.size() == 3u && raw[0] == 0x01u && raw[1] == 0xFFu && raw[2] == 0xFEu);
+    CHECK(event_text(b.events[0], b).empty());
+
+    const uint32_t exp_flags = NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_UTF8_BYTES;
+    CHECK(b.events[1].table == kModTable && b.events[1].event == 4u && b.events[1].flags == exp_flags &&
+          !event_bubbles(b.events[1]));
+    for (size_t i = 0u; i < 6u; ++i) CHECK(b.events[1].payload[i] == w1[i]);
+    CHECK(event_text(b.events[1], b) == "status: caf\xC3\xA9 \xF0\x9F\x9A\x80");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -542,6 +578,7 @@ int main() {
   test_sink_destroying_the_session();
   test_host_session_dispatch_custom_flags();
   test_drag_events_codec_and_zero_alloc();
+  test_table_event_and_table_event_text_roundtrip();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_events_test: %d failure(s)\n", g_failures);
     return 1;

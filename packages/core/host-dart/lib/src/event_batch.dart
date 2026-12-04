@@ -168,11 +168,21 @@ final class EventBatch {
           if (rp.length > 4) p4 = rp[4] & 0xFFFFFFFF;
           if (rp.length > 5) p5 = rp[5] & 0xFFFFFFFF;
         }
-        final rawData = e.data;
-        if (rawData != null && rawData.isNotEmpty) {
-          byteOff = arena.length;
-          arena.writeBytes(rawData);
-          byteLen = rawData.length;
+        if (e.hasUtf8Text) {
+          final textLen = utf8EncodedLength(e.text);
+          flags |= nveEventFlagUtf8Bytes;
+          if (textLen > 0) {
+            byteOff = arena.length;
+            arena.writeUtf8(e.text, textLen);
+            byteLen = textLen;
+          }
+        } else {
+          final rawData = e.data;
+          if (rawData != null && rawData.isNotEmpty) {
+            byteOff = arena.length;
+            arena.writeBytes(rawData);
+            byteLen = rawData.length;
+          }
         }
       }
 
@@ -431,6 +441,7 @@ final class EventBatch {
         data: data,
         value: value,
         rawPayload: List<int>.unmodifiable(<int>[p0, p1, p2, p3, p4, p5]),
+        hasUtf8Text: hasUtf8 && !hasCustom && !hasInlineKey && !hasSplitKey,
       ));
     }
     return out;

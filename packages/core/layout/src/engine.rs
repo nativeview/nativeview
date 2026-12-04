@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as SurfaceMeasure};
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
+use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSlot};
 use nve_tables::media::{ConditionalTier, MediaEnv};
 
-use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
+use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
 /// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
@@ -145,6 +145,10 @@ pub trait StoreLayoutEngine: Send {
     /// Installs a custom text measurer and invalidates cached text measurements.
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>);
 
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` and invalidates
+    /// cached layout entries. Engines without leaf-hook support ignore it by default.
+    fn register_measure_hook(&mut self, _slot: TableSlot, _hook: Arc<dyn LeafMeasureHook>) {}
+
     /// Clears all cached layout state.
     fn reset(&mut self);
 
@@ -266,6 +270,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         (**self).set_text_measurer(measurer);
+    }
+
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) {
+        (**self).register_measure_hook(slot, hook);
     }
 
     fn reset(&mut self) {

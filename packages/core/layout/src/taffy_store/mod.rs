@@ -23,13 +23,14 @@ mod transform_cb;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use nve_engine::ext::slot_registry::SlotRegistry;
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_tables::container::ContainerEnv;
 use nve_tables::media::MediaEnv;
 
 use crate::{
-    HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer,
-    TopLayerIndex,
+    HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
+    TextMeasurer, TopLayerIndex,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -109,6 +110,8 @@ pub struct TaffyStoreLayout {
     last_viewport: Option<(NodeId, f32, f32)>,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
+    /// Table-slot indexed intrinsic leaf measurement hooks (32 B inline when empty, 0 alloc).
+    measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
     /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text)`).
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
     /// Reusable stack of the post-layout commit walk ([`round::RoundFrame`]).
@@ -218,6 +221,7 @@ impl TaffyStoreLayout {
             last_viewport: None,
             committed_store_rev: None,
             measurer: Arc::new(HeuristicTextMeasurer),
+            measure_hooks: SlotRegistry::new(),
             inherit_stack: Vec::new(),
             round_stack: Vec::new(),
             media_env: MediaEnv::default(),
@@ -538,6 +542,7 @@ impl TaffyStoreLayout {
             top_layer: &self.top_layer,
             interaction,
             measurer: &*self.measurer,
+            measure_hooks: &self.measure_hooks,
         };
 
         compute_root_layout(

@@ -285,4 +285,42 @@ final class EventCodecTests: XCTestCase {
         XCTAssertGreaterThan(checksum, 0)
         XCTAssertEqual(count, 0, "warm EventBatchBuilder / NVEV v2 / C NveEventBatch path allocated \(count) times")
     }
+
+    func testTableEventAndTableEventTextRoundTrip() throws {
+        let modKey = Key64.of("nve.test.media")
+        var b = EventBatchBuilder()
+        // Raw binary table event: internal framing flags stripped, 6 payload words + bytes preserved.
+        b.pushTableEvent(
+            table: modKey, surface: 2, node: 42, timestamp: 1234, event: 3,
+            flags: [.modShift, .utf8Bytes, .customNamed],
+            p0: 11, p1: 22, p2: 33, p3: 44, p4: 55, p5: 66,
+            data: [UInt8(0x01), 0xFF, 0xFE]
+        )
+        // UTF-8 text table event: UTF8_BYTES set, NO_BUBBLE preserved, 6 words + UTF-8 text preserved.
+        b.pushTableEventText(
+            table: modKey, surface: 2, node: 43, timestamp: 1235, event: 4,
+            flags: [.noBubble, .modCtrl, .customNamed],
+            p0: 101, p1: 202, p2: 303, p3: 404, p4: 505, p5: 606,
+            text: "status: café 🚀"
+        )
+
+        let wire = b.toWireBytes()
+        try EventBatchReader.withValidatedWire(wire) { r in
+            XCTAssertEqual(r.count, 2)
+            let e0 = try XCTUnwrap(r.record(at: 0))
+            XCTAssertEqual(e0.table, modKey)
+            XCTAssertEqual(e0.event, 3)
+            XCTAssertEqual(e0.flags, .modShift)
+            XCTAssertEqual([e0.p0, e0.p1, e0.p2, e0.p3, e0.p4, e0.p5], [11, 22, 33, 44, 55, 66])
+            XCTAssertEqual(Array(r.bytes(at: 0)), [0x01, 0xFF, 0xFE])
+            XCTAssertNil(r.textBytes(at: 0))
+
+            let e1 = try XCTUnwrap(r.record(at: 1))
+            XCTAssertEqual(e1.table, modKey)
+            XCTAssertEqual(e1.event, 4)
+            XCTAssertEqual(e1.flags, [.noBubble, .modCtrl, .utf8Bytes])
+            XCTAssertEqual([e1.p0, e1.p1, e1.p2, e1.p3, e1.p4, e1.p5], [101, 202, 303, 404, 505, 606])
+            XCTAssertEqual(r.text(at: 1), "status: café 🚀")
+        }
+    }
 }

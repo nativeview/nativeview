@@ -155,6 +155,8 @@ struct FakePaintComp final : PaintComponent<PaintLog> {
 struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t>> {
   uint64_t table_key() const noexcept override { return kNativeDesc.key; }
   size_t mounts = 0u, syncs = 0u, unmounts = 0u, clear_calls = 0u;
+  size_t focus_calls = 0u, blur_calls = 0u;
+  uint32_t last_focused = 0u, last_blurred = 0u;
 
   void mount_batch(std::vector<uint32_t>& ctx, const SceneReader&, const SceneTables&,
                    std::span<MountItem<uint32_t>> items) override {
@@ -172,7 +174,27 @@ struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t
     ++unmounts;
     for (auto& it : items) it.handle = 0u;
   }
+  bool focus(std::vector<uint32_t>& ctx, uint32_t& handle) override {
+    ++focus_calls;
+    last_focused = handle;
+    ctx.push_back(handle);
+    return handle != 0u;
+  }
+  void blur(std::vector<uint32_t>& ctx, uint32_t& handle) override {
+    ++blur_calls;
+    last_blurred = handle;
+    ctx.push_back(handle);
+  }
   void clear() noexcept override { ++clear_calls; }
+};
+
+struct DefaultFocusNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t>> {
+  uint64_t table_key() const noexcept override { return kPaintBDesc.key; }
+  void mount_batch(std::vector<uint32_t>&, const SceneReader&, const SceneTables&,
+                   std::span<MountItem<uint32_t>>) override {}
+  void sync_batch(std::vector<uint32_t>&, const SceneReader&, const SceneTables&, const TableReader&,
+                  std::span<const SyncItem<uint32_t>>, std::span<const uint32_t>) override {}
+  void unmount_batch(std::vector<uint32_t>&, std::span<UnmountItem<uint32_t>>) override {}
 };
 
 struct TestNode {
@@ -329,7 +351,7 @@ void test_component_registry_end_to_end() {
   CHECK(n4 != nullptr && h.rec.reg.paint_node(log, 4u, n4->primary_slot, n4->active_paint, PaintLayer::BeforeBorders, box));
   CHECK((log.painted == std::vector<std::pair<char, uint32_t>>{{'A', 3u}, {'B', 4u}}));
   CHECK(n5 != nullptr && n5->native_handle == 5u && nv_raw->mounts == 1u && nv_raw->syncs == 1u);
-  CHECK(h.rec.redraws[3u] == 1u && h.rec.redraws[4u] == 1u);
+  CHECK(h.rec.redraws[3u] == 1u && h.rec.redraws[4u] == 2u);
 
   // Frame 2: republish resource 10 -> only A's prepare_batch runs and invalidates node 3.
   const std::array<uint8_t, 4> bytes3 = {5u, 5u, 5u, 5u};
@@ -374,9 +396,13 @@ void test_component_registry_end_to_end() {
   // Epoch change clears all registered paint + native plugins.
   CHECK(pa_raw->clear_calls == 0u && pb_raw->clear_calls == 0u && nv_raw->clear_calls == 0u);
   NveSceneView next_epoch{};
-  next_epoch.abi_version = NVE_ABI_VERSION;
+  SceneFactsTable next_facts{};
+  next_epoch.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
   next_epoch.scene_epoch = 999u;
-  h.rec.reg.bind(SceneReader(next_epoch), true);
+  next_facts.bind(next_epoch);
+  const auto next_scene = SceneReader::open(&next_epoch);
+  CHECK(next_scene.has_value());
+  if (next_scene) h.rec.reg.bind(*next_scene, true);
   CHECK(pa_raw->clear_calls == 1u && pb_raw->clear_calls == 1u && nv_raw->clear_calls == 1u);
 }
 
@@ -397,7 +423,7 @@ void test_modifiers_foreground_and_order() {
   h.w.create(2u);  // realizing A + two BeforeBorders modifiers (L, H) + one Foreground modifier (F)
   h.w.create(3u);  // single BeforeBorders modifier (L) -> exercises 1-bit fast path
   h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
-  const std::array<uint8_t, 2> payload = {1u, 2u};
+  const std::array<uint8_t, 4> payload = {1u, 2u, 3u, 4u};
   h.w.define_resource(20u, kTestPayloadKind, payload);
   h.w.set(2u, kModLowDesc, kModRes, 20u);
   h.w.set(2u, kModHighDesc, kModRes, 20u);
@@ -444,19 +470,39 @@ void test_same_epoch_slot_swap_and_overlap_dedup() {
 
   // Two scenes with IDENTICAL scene_epoch and table_count, but swapped table slots.
   NveTableView tv1[2]{};
-  tv1[0].key = kPaintADesc.key; tv1[0].slot = 0u;
-  tv1[1].key = kPaintBDesc.key; tv1[1].slot = 1u;
+  tv1[0].key_lo = static_cast<uint32_t>(kPaintADesc.key & 0xFFFFFFFFu);
+  tv1[0].key_hi = static_cast<uint32_t>(kPaintADesc.key >> 32u);
+  tv1[0].slot = 0u;
+  tv1[0].words = 1u;
+  tv1[1].key_lo = static_cast<uint32_t>(kPaintBDesc.key & 0xFFFFFFFFu);
+  tv1[1].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
+  tv1[1].slot = 1u;
+  tv1[1].words = 1u;
   NveSceneView s1{};
-  s1.abi_version = NVE_ABI_VERSION; s1.scene_epoch = 7u; s1.tables = tv1; s1.table_count = 2u;
-  reg.bind(SceneReader(s1), true);
+  SceneFactsTable f1{};
+  s1.schema_hash = NVE_RUNTIME_SCHEMA_HASH; s1.scene_epoch = 7u; s1.tables = tv1; s1.table_count = 2u;
+  f1.bind(s1);
+  const auto r1 = SceneReader::open(&s1);
+  CHECK(r1.has_value());
+  if (r1) reg.bind(*r1, true);
   CHECK(reg.paint_for_slot(0u) == pa_raw && reg.paint_for_slot(1u) == pb_raw);
 
   NveTableView tv2[2]{};
-  tv2[0].key = kPaintBDesc.key; tv2[0].slot = 0u;
-  tv2[1].key = kPaintADesc.key; tv2[1].slot = 1u;
+  tv2[0].key_lo = static_cast<uint32_t>(kPaintBDesc.key & 0xFFFFFFFFu);
+  tv2[0].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
+  tv2[0].slot = 0u;
+  tv2[0].words = 1u;
+  tv2[1].key_lo = static_cast<uint32_t>(kPaintADesc.key & 0xFFFFFFFFu);
+  tv2[1].key_hi = static_cast<uint32_t>(kPaintADesc.key >> 32u);
+  tv2[1].slot = 1u;
+  tv2[1].words = 1u;
   NveSceneView s2{};
-  s2.abi_version = NVE_ABI_VERSION; s2.scene_epoch = 7u; s2.tables = tv2; s2.table_count = 2u;
-  reg.bind(SceneReader(s2), true);
+  SceneFactsTable f2{};
+  s2.schema_hash = NVE_RUNTIME_SCHEMA_HASH; s2.scene_epoch = 7u; s2.tables = tv2; s2.table_count = 2u;
+  f2.bind(s2);
+  const auto r2 = SceneReader::open(&s2);
+  CHECK(r2.has_value());
+  if (r2) reg.bind(*r2, true);
   CHECK(reg.paint_for_slot(0u) == pb_raw && reg.paint_for_slot(1u) == pa_raw);
 
   // Overlapping dirty_owners and resource_dirty_owners must fetch each resource ONCE.
@@ -499,6 +545,57 @@ void test_same_epoch_slot_swap_and_overlap_dedup() {
   CHECK(pc_raw->payloads[nid].second == std::vector<uint8_t>({4u, 3u, 2u, 1u}));
 }
 
+void test_native_view_focus_and_blur() {
+  ComponentRegistry<PaintLog, uint32_t, std::vector<uint32_t>> reg;
+  auto nv = std::make_unique<FakeNativeComp>();
+  auto def_nv = std::make_unique<DefaultFocusNativeComp>();
+  auto* nv_raw = nv.get();
+  CHECK(reg.register_native(std::move(nv)));
+  CHECK(reg.register_native(std::move(def_nv)));
+
+  NveTableView tv[2]{};
+  tv[0].key_lo = static_cast<uint32_t>(kNativeDesc.key & 0xFFFFFFFFu);
+  tv[0].key_hi = static_cast<uint32_t>(kNativeDesc.key >> 32u);
+  tv[0].slot = 3u;
+  tv[0].words = 1u;
+  tv[1].key_lo = static_cast<uint32_t>(kPaintBDesc.key & 0xFFFFFFFFu);
+  tv[1].key_hi = static_cast<uint32_t>(kPaintBDesc.key >> 32u);
+  tv[1].slot = 4u;
+  tv[1].words = 1u;
+  NveSceneView s{};
+  SceneFactsTable f{};
+  s.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  s.scene_epoch = 1u;
+  s.tables = tv;
+  s.table_count = 2u;
+  f.bind(s);
+  const auto scene = SceneReader::open(&s);
+  CHECK(scene.has_value());
+  if (scene) reg.bind(*scene, true);
+
+  std::vector<uint32_t> log;
+  uint32_t handle = 77u;
+
+  // Registered NativeViewComponent receives focus() / blur() via O(1) slot dispatch.
+  CHECK(reg.focus_native(3u, log, handle));
+  CHECK(nv_raw->focus_calls == 1u && nv_raw->last_focused == 77u);
+  reg.blur_native(3u, log, handle);
+  CHECK(nv_raw->blur_calls == 1u && nv_raw->last_blurred == 77u);
+  CHECK((log == std::vector<uint32_t>{77u, 77u}));
+
+  // Default NativeViewComponent::focus() returns false and blur() is a safe no-op.
+  CHECK(!reg.focus_native(4u, log, handle));
+  reg.blur_native(4u, log, handle);
+  CHECK(log.size() == 2u);
+
+  // Plain/unbound slots (including NVE_PRIMARY_SLOT_NONE) return false and do not crash.
+  CHECK(!reg.focus_native(0u, log, handle));
+  CHECK(!reg.focus_native(NVE_PRIMARY_SLOT_NONE, log, handle));
+  reg.blur_native(0u, log, handle);
+  reg.blur_native(NVE_PRIMARY_SLOT_NONE, log, handle);
+  CHECK(nv_raw->focus_calls == 1u && nv_raw->blur_calls == 1u);
+}
+
 }  // namespace
 
 int main() {
@@ -506,5 +603,6 @@ int main() {
   test_component_registry_end_to_end();
   test_modifiers_foreground_and_order();
   test_same_epoch_slot_swap_and_overlap_dedup();
+  test_native_view_focus_and_blur();
   return 0;
 }

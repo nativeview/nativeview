@@ -380,6 +380,13 @@ export class EventBatchBuilder {
     this.pushSealedPair(table, surface, node, timestamp, eventId, ((flags & ~INTERNAL_FRAMING_MASK) | NVE_EVENT_FLAG_UTF8_BYTES) >>> 0, payload, encoded, EMPTY_BYTES);
   }
 
+  pushTableEventText(
+    table: Key64, surface: number, node: number, timestamp: Key64, eventId: number, flags: number,
+    payload: readonly [number, number, number, number, number, number] = ZERO_PAYLOAD, text = '',
+  ): void {
+    this.pushEventText(table, surface, node, timestamp, eventId, flags, payload, text);
+  }
+
   pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
     this.pushTableEvent(NVE_TABLE_INTERACTION, surface, node, timestamp, NVE_INTERACTION_EVENT.PRESS, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
   }

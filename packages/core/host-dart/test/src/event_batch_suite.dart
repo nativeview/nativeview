@@ -74,8 +74,19 @@ void runEventBatch(Check c) {
       3,
       surfaceId: 9,
       nodeId: 20,
+      flags: nveEventFlagModShift | nveEventFlagUtf8Bytes | nveEventFlagCustomNamed,
       payload: const [11, 22, 33, 44, 55, 66],
       data: Uint8List.fromList([1, 2, 3]),
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.tableText(
+      customTable,
+      4,
+      'status: café 🚀',
+      surfaceId: 9,
+      nodeId: 21,
+      flags: nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagCustomNamed,
+      payload: const [101, 202, 303, 404, 505, 606],
       timestamp: tsBig,
     ),
   ];
@@ -159,9 +170,26 @@ void runEventBatch(Check c) {
   // Generic table event + exact 64-bit timestamp.
   final gen = decoded[17];
   c.eq((gen.table, gen.event, gen.surfaceId, gen.nodeId), (customTable, 3, 9, 20), 'generic table event');
+  c.eq(gen.flags, nveEventFlagModShift, 'generic table event strips internal framing bits');
   c.eq(gen.timestamp, tsBig, '64-bit timestamp exact above 2^53');
   c.eq(gen.rawPayload?.join(','), '11,22,33,44,55,66', 'raw payload preserved');
   c.eq(gen.data?.join(','), '1,2,3', 'generic data preserved');
+  c.that(!gen.hasUtf8Text, 'raw binary table event hasUtf8Text == false');
+
+  final genText = decoded[18];
+  c.eq((genText.table, genText.event, genText.surfaceId, genText.nodeId), (customTable, 4, 9, 21), 'generic tableText');
+  c.eq(
+    genText.flags,
+    nveEventFlagNoBubble | nveEventFlagModCtrl | nveEventFlagUtf8Bytes,
+    'tableText preserves caller flags + sets UTF8_BYTES',
+  );
+  c.that(genText.hasUtf8Text && !genText.bubbles, 'tableText hasUtf8Text & non-bubbling');
+  c.eq(genText.rawPayload?.join(','), '101,202,303,404,505,606', 'tableText 6 words preserved');
+  c.eq(genText.text, 'status: café 🚀', 'tableText UTF-8 round-trip');
+  c.throwsA<BinCodecException>(
+    () => EventBatch.encode([RuntimeEvent.tableText(customTable, 5, '\uD800')]),
+    'lone surrogate tableText',
+  );
 
   // Empty batch round-trip.
   c.eq(EventBatch.fromWireBytes(EventBatch.empty.toWireBytes()).decodeEvents().length, 0, 'empty wire round-trip');

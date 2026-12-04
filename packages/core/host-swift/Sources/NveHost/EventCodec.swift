@@ -344,6 +344,25 @@ public struct EventBatchBuilder: Sendable {
         ))
     }
 
+    public mutating func pushTableEvent<Bytes: Collection>(
+        table: Key64, surface: UInt32, node: UInt32, timestamp: UInt64, event: UInt32,
+        flags: EventFlags = [],
+        p0: UInt32 = 0, p1: UInt32 = 0, p2: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0, p5: UInt32 = 0,
+        data: Bytes
+    ) where Bytes.Element == UInt8 {
+        let done: Void? = data.withContiguousStorageIfAvailable {
+            pushTableEvent(table: table, surface: surface, node: node, timestamp: timestamp, event: event,
+                           flags: flags, p0: p0, p1: p1, p2: p2, p3: p3, p4: p4, p5: p5,
+                           data: UnsafeRawBufferPointer($0))
+        }
+        if done == nil {
+            Array(data).withUnsafeBytes {
+                pushTableEvent(table: table, surface: surface, node: node, timestamp: timestamp, event: event,
+                               flags: flags, p0: p0, p1: p1, p2: p2, p3: p3, p4: p4, p5: p5, data: $0)
+            }
+        }
+    }
+
     public mutating func pushEventText(
         table: Key64, surface: UInt32, node: UInt32, timestamp: UInt64, event: UInt32,
         flags: EventFlags = [],
@@ -360,6 +379,16 @@ public struct EventBatchBuilder: Sendable {
             p0: p0, p1: p1, p2: p2, p3: p3, p4: p4, p5: p5,
             bytesOffset: off, bytesLen: len
         ))
+    }
+
+    public mutating func pushTableEventText(
+        table: Key64, surface: UInt32, node: UInt32, timestamp: UInt64, event: UInt32,
+        flags: EventFlags = [],
+        p0: UInt32 = 0, p1: UInt32 = 0, p2: UInt32 = 0, p3: UInt32 = 0, p4: UInt32 = 0, p5: UInt32 = 0,
+        text: String
+    ) {
+        pushEventText(table: table, surface: surface, node: node, timestamp: timestamp, event: event,
+                      flags: flags, p0: p0, p1: p1, p2: p2, p3: p3, p4: p4, p5: p5, text: text)
     }
 
     // MARK: typed event helpers (match Rust EventBatchBuf)

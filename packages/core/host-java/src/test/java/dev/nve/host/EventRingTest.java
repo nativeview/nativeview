@@ -16,6 +16,7 @@ final class EventRingTest {
         overflowAndValidation(c);
         readerRejects(c);
         steadyState(c);
+        tableEventRoundTrip(c);
         imageSources(c);
         androidKeys(c);
     }
@@ -235,6 +236,39 @@ final class EventRingTest {
         frames.run();  // warm scratch and JIT
         final long bytes = Alloc.bytes(frames);
         c.eq(bytes, 0, "steady-state NVEV v2 writes + validation allocate nothing");
+    }
+
+    static void tableEventRoundTrip(Check c) {
+        final Key64 table = Key64.of("nve.test.media");
+        final EventRingWriter w = new EventRingWriter(ByteBuffer.allocateDirect(512), 2);
+        w.tableEvent(table, 3, node(42), 1234L,
+                NveAbi.EVENT_FLAG_MOD_SHIFT | NveAbi.EVENT_FLAG_UTF8_BYTES | NveAbi.EVENT_FLAG_CUSTOM_NAMED,
+                11, 22, 33, 44, 55, 66, new byte[] {1, (byte) 0xFF, (byte) 0xFE});
+        w.tableEventText(table, 4, node(43), 1235L,
+                NveAbi.EVENT_FLAG_NO_BUBBLE | NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_CUSTOM_NAMED,
+                101, 202, 303, 404, 505, 606, "status: caf\u00e9 \ud83d\ude80");
+
+        final EventRingReader r = new EventRingReader().attach(w.buffer(), w.length());
+        c.eq(r.count(), 2, "tableEvent round-trip count");
+        c.that(r.table(0).equals(table) && r.event(0) == 3 && r.flags(0) == NveAbi.EVENT_FLAG_MOD_SHIFT,
+                "tableEvent header and stripped flags");
+        c.that(r.payloadU32(0, 0) == 11 && r.payloadU32(0, 1) == 22 && r.payloadU32(0, 2) == 33
+                && r.payloadU32(0, 3) == 44 && r.payloadU32(0, 4) == 55 && r.payloadU32(0, 5) == 66,
+                "tableEvent 6 payload words");
+        c.that(java.util.Arrays.equals(r.bytes(0), new byte[] {1, (byte) 0xFF, (byte) 0xFE}),
+                "tableEvent raw bytes");
+
+        final int expectedTextFlags =
+                NveAbi.EVENT_FLAG_NO_BUBBLE | NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_UTF8_BYTES;
+        c.that(r.table(1).equals(table) && r.event(1) == 4 && r.flags(1) == expectedTextFlags && !r.bubbles(1),
+                "tableEventText header and flags");
+        c.that(r.payloadU32(1, 0) == 101 && r.payloadU32(1, 1) == 202 && r.payloadU32(1, 2) == 303
+                && r.payloadU32(1, 3) == 404 && r.payloadU32(1, 4) == 505 && r.payloadU32(1, 5) == 606,
+                "tableEventText 6 payload words");
+        c.eq(r.text(1), "status: caf\u00e9 \ud83d\ude80", "tableEventText UTF-8 round-trip");
+        c.throwsA(BinCodecException.class,
+                () -> w.tableEventText(table, 5, node(44), 1236L, 0, 0, 0, 0, 0, 0, 0, "\ud800"),
+                "tableEventText rejects lone surrogate");
     }
 
     static void androidKeys(Check c) {

@@ -1,8 +1,10 @@
 //! Taffy tree adapter (`LayoutView`) over disjoint borrows of `NodeStore` and `TaffyStoreLayout`.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use nve_engine::InteractionTracker;
+use nve_engine::ext::slot_registry::SlotRegistry;
 use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
@@ -17,7 +19,10 @@ use taffy::{
 };
 
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
-use crate::{ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer, TopLayerIndex};
+use crate::{
+    LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer,
+    TopLayerIndex,
+};
 
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
@@ -72,6 +77,7 @@ pub(super) struct LayoutView<'s> {
     /// Live pseudo-state for the cascade's `StateRules` tier (`None` in dry runs).
     pub(super) interaction: Option<&'s InteractionTracker>,
     pub(super) measurer: &'s dyn TextMeasurer,
+    pub(super) measure_hooks: &'s SlotRegistry<Arc<dyn LeafMeasureHook>>,
 }
 
 #[inline(always)]
@@ -174,6 +180,33 @@ impl<'s> LayoutView<'s> {
         }
     }
 
+    #[inline]
+    fn measure_leaf_hook(
+        &self,
+        id: NodeId,
+        known: Size<Option<f32>>,
+        available: Size<AvailableSpace>,
+    ) -> Option<Size<f32>> {
+        if self.measure_hooks.is_empty() {
+            return None;
+        }
+        let mask = self.store.node_tables(id).raw();
+        let size = self
+            .measure_hooks
+            .find_map_in_mask(mask, |hook| hook.measure(self.store, id, known, available))?;
+        let width = if size.width.is_finite() && size.width >= 0.0 {
+            size.width
+        } else {
+            0.0
+        };
+        let height = if size.height.is_finite() && size.height >= 0.0 {
+            size.height
+        } else {
+            0.0
+        };
+        Some(Size { width, height })
+    }
+
     pub(super) fn measure(
         &self,
         n: taffy::NodeId,
@@ -183,6 +216,9 @@ impl<'s> LayoutView<'s> {
     ) -> Size<f32> {
         let id = self.id_of(n);
         let Some(para_view) = self.paragraphs.paragraph_view(self.store, id) else {
+            if let Some(size) = self.measure_leaf_hook(id, known, available) {
+                return size;
+            }
             return self
                 .aspect_ratio_content_size(n, known, parent_width)
                 .unwrap_or(Size::ZERO);

@@ -56,14 +56,27 @@ pub struct Interaction {
     /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
     #[effect(semantics, events)]
     pub pointer_events: Option<PointerEvents>,
+    /// Captures printable/editing keyboard input (e.g. `TextInput`, `WebView`, canvas editors,
+    /// terminal widgets) without requiring a core `TextInput` row.
+    #[effect(semantics, events)]
+    pub captures_text_keys: bool,
+    /// Marks a composite roving-focus container (e.g. ARIA `tablist`/`menu`/`radiogroup`/
+    /// `listbox`/`grid`, toolbars) without requiring a core `Accessibility` role row.
+    #[effect(semantics, events)]
+    pub roving_focus_group: bool,
+    /// Receives fallback global `KeyDown` events when no focused ancestor handles them (e.g.
+    /// `Shortcuts`, command palettes, media key handlers) without requiring a `Shortcuts` row.
+    #[effect(semantics, events)]
+    pub global_key_target: bool,
     #[effect(paint)]
     pub state_rules: Res<StateRules>,
 }
 
 const _: () = {
-    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit), and
-    // `pointer_events` (2 bits) pack into the existing `semantics|events` word alongside
-    // `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
+    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit),
+    // `pointer_events` (2 bits), `captures_text_keys` (1 bit), `roving_focus_group` (1 bit),
+    // and `global_key_target` (1 bit) pack into the existing `semantics|events` word alongside
+    // `focusable` (1 bit) and `tab_index` (17 bits) — 26/32 bits, 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 
@@ -512,4 +525,43 @@ pub struct StreamBoundary {
     pub suspense: Str,
     #[effect(semantics)]
     pub slot_role: Option<StreamSlotRole>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_store::{ChangeSet, NodeStore, NveTable};
+
+    #[test]
+    fn interaction_zero_word_capability_flags_round_trip() {
+        assert_eq!(
+            Interaction::DESC.defaults.len(),
+            5,
+            "Interaction must stay 5 words (0 extra words for capability flags)"
+        );
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Interaction>(n)
+            .captures_text_keys(true)
+            .roving_focus_group(true)
+            .global_key_target(true);
+        tx.commit_into(&mut changes);
+
+        let row = store.row::<Interaction>(n);
+        assert!(row.captures_text_keys());
+        assert!(row.roving_focus_group());
+        assert!(row.global_key_target());
+        assert!(!row.focusable());
+        assert!(!row.disabled());
+
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(n).roving_focus_group(false);
+        tx.commit_into(&mut changes);
+        let row = store.row::<Interaction>(n);
+        assert!(row.captures_text_keys());
+        assert!(!row.roving_focus_group());
+        assert!(row.global_key_target());
+    }
 }

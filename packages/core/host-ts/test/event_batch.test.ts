@@ -334,5 +334,38 @@ test('adversarial NVEV v2 wire frames, validation errors, handle canonicalizatio
   assert.throws(() => atomic.pushTextChange(1, 1, Key64.ZERO, '\ud800'), (e: unknown) => e instanceof BinCodecError && e.kind === 'invalidUtf8');
   assert.throws(() => atomic.pushKeyDown(1, 1, Key64.ZERO, '\udc00', 'KeyA', 0, 65), BinCodecError);
   assert.throws(() => atomic.pushCustom(1, 1, Key64.ZERO, 'bad\ud800'), BinCodecError);
+  assert.throws(() => atomic.pushTableEventText(Key64.of('nve.test.media'), 1, 1, Key64.ZERO, 4, 0, [0, 0, 0, 0, 0, 0], '\ud800'), BinCodecError);
   assert.equal(atomic.length, 0);
+
+  // Generic pushTableEvent + pushTableEventText full round-trip (words[6], flags, UTF-8 text).
+  const tblKey = Key64.of('nve.test.media');
+  const tb = new EventBatchBuilder();
+  tb.pushTableEvent(
+    tblKey, 2, 42, new Key64(1234, 0), 3,
+    NVE_EVENT_FLAG_MOD_META | NVE_EVENT_FLAG_UTF8_BYTES | NVE_EVENT_FLAG_CUSTOM_NAMED,
+    [11, 22, 33, 44, 55, 66],
+    Uint8Array.of(0x01, 0xff, 0xfe),
+  );
+  tb.pushTableEventText(
+    tblKey, 2, 43, new Key64(1235, 0), 4,
+    NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_CUSTOM_NAMED,
+    [101, 202, 303, 404, 505, 606],
+    'status: café 🚀',
+  );
+  const tr = EventBatchReader.decodeWire(tb.encodeWire());
+  assert.equal(tr.length, 2);
+  const t0 = tr.get(0);
+  assert.ok(t0.table.equals(tblKey));
+  assert.equal(t0.event, 3);
+  assert.equal(t0.flags, NVE_EVENT_FLAG_MOD_META);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => t0.payloadU32(i)), [11, 22, 33, 44, 55, 66]);
+  assert.deepEqual([...t0.bytes()], [0x01, 0xff, 0xfe]);
+  assert.equal(t0.text(), '');
+
+  const t1 = tr.get(1);
+  assert.ok(t1.table.equals(tblKey));
+  assert.equal(t1.event, 4);
+  assert.equal(t1.flags, (NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_UTF8_BYTES) >>> 0);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => t1.payloadU32(i)), [101, 202, 303, 404, 505, 606]);
+  assert.equal(t1.text(), 'status: café 🚀');
 });

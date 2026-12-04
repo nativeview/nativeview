@@ -30,6 +30,7 @@ use nve_tables::tables::{
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
 pub use drag_attrs::{DropAccept, DropEffectAttr};
+pub use listeners::{table_listener_attr, TableListenerAttr};
 
 use crate::hot_patch::{HotPatchIndex, NVE_TEMPLATE_ATTR};
 use crate::typed_style::TypedStyle;

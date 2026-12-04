@@ -9,7 +9,7 @@
 use core::marker::PhantomData;
 
 use dioxus_core::{Attribute, AttributeValue, Event};
-use nve_abi::table::TableKey;
+use nve_abi::table::{TableKey, Word};
 use nve_abi::{
     DragPayload, DragSessionId, DragSourceKind, EventFlags, EventId, EventSet, NveEvent,
     SurfaceId, TimestampUs,
@@ -133,7 +133,33 @@ pub struct DragEventData {
 pub struct TableEventData {
     pub table_key: TableKey,
     pub event_id: EventId,
+    pub flags: EventFlags,
+    pub words: [Word; 6],
     pub payload: Vec<u8>,
+}
+
+impl TableEventData {
+    /// Returns the UTF-8 text payload when `flags` carries `UTF8_BYTES` and `payload` is valid
+    /// UTF-8, or `None` for binary / non-UTF-8 table events.
+    #[inline]
+    pub fn text(&self) -> Option<&str> {
+        if self.flags.has_utf8_text() {
+            core::str::from_utf8(&self.payload).ok()
+        } else {
+            None
+        }
+    }
+
+    /// Interprets inline payload word `index` (`0..6`) as a little-endian `f32`, or `0.0` out of
+    /// range.
+    #[inline]
+    pub const fn word_f32(&self, index: usize) -> f32 {
+        if index < 6 {
+            f32::from_bits(self.words[index])
+        } else {
+            0.0
+        }
+    }
 }
 
 /// Generic 64-byte [`NveEvent`] payload carrying the fixed POD header plus a reusable byte buffer.

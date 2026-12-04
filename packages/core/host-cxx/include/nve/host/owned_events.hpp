@@ -10,6 +10,7 @@
 //   reuses (`clear()` + `assign()` / `push_*()`) make zero heap allocations.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -433,6 +434,28 @@ class OwnedEvents {
     ev.bytes = span;
     events_.push_back(ev);
     return true;
+  }
+
+  /// Appends an arbitrary module/table event (`table`, `event_id`, caller `flags`, 6 inline
+  /// `words`, and optional raw binary `data`), stripping internal framing bits from `flags`.
+  bool push_table_event(uint64_t table, uint32_t surface, uint32_t node, uint64_t ts, uint32_t event_id,
+                        uint32_t flags = 0u, std::array<uint32_t, 6> words = {},
+                        std::span<const uint8_t> data = {}) {
+    NveEvent ev = make_base(table, surface, node, ts, event_id);
+    ev.flags = flags & ~kEventInternalFramingMask;
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    return push_raw(ev, data);
+  }
+
+  /// Appends an arbitrary module/table event carrying validated UTF-8 `text` (`UTF8_BYTES` set),
+  /// rejecting malformed UTF-8 before touching the slabs.
+  bool push_table_event_text(uint64_t table, uint32_t surface, uint32_t node, uint64_t ts, uint32_t event_id,
+                             std::string_view text, uint32_t flags = 0u, std::array<uint32_t, 6> words = {}) {
+    if (!utf8_ok(text)) return false;
+    NveEvent ev = make_base(table, surface, node, ts, event_id);
+    ev.flags = (flags & ~kEventInternalFramingMask) | NVE_EVENT_FLAG_UTF8_BYTES;
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    return push_raw(ev, str_bytes(text));
   }
 
   /// Appends this batch as a little-endian `NVEV` v2 wire frame into `out`.

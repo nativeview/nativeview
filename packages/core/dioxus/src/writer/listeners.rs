@@ -1,13 +1,18 @@
 //! Typed per-table listener subscriptions (`EventSet` bits in each table's `events_word`) plus
 //! dense auxiliary flags for listeners without a table (`ontableevent`, custom named events).
 
-use dioxus_core::ElementId;
+use std::any::Any;
+
+use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue};
 use nve_abi::table::TableKey;
 use nve_abi::{
-    DragDropEvent, EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
+    DragDropEvent, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ScrollEvent,
+    TextInputEvent,
 };
 use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, Shortcuts, TextInput};
-use nve_store::{HasEvents, NodeId, NveTable, TableStorage};
+use nve_store::{HasEvents, NodeId, NveTable, TableStorage, Transaction};
+
+use crate::table_attr::{TableAttr, TableWriter};
 
 use super::{NveMutationWriter, StoreMutationTx};
 
@@ -65,14 +70,31 @@ impl NveMutationWriter {
         None
     }
 
-    /// Resolves the live node owning the sparse [`Shortcuts`] table that listens to
-    /// [`InteractionEvent::KeyDown`] (zero allocations; O(active ShortcutProviders)).
+    /// Resolves a live fallback global-key target (`Interaction::global_key_target` or sparse
+    /// [`Shortcuts`] table) listening to [`InteractionEvent::KeyDown`] (zero allocations).
     pub fn resolve_shortcuts_listener(&self) -> Option<ElementId> {
+        let slot = Interaction::slot();
+        let bit = InteractionEvent::KeyDown.bit();
+        if let Some(TableStorage {
+            owners, row_count, ..
+        }) = self.store.table_storage(slot)
+        {
+            for &nid in owners.iter().take(row_count) {
+                if !nid.is_null()
+                    && self.store.is_live(nid)
+                    && self
+                        .store
+                        .try_row::<Interaction>(nid)
+                        .is_some_and(|i| i.global_key_target() && (i.listeners().raw() & bit) != 0)
+                    && let Some(el_id) = self.element_id_of(nid)
+                {
+                    return Some(el_id);
+                }
+            }
+        }
         let TableStorage {
             owners, row_count, ..
         } = self.store.table_storage(Shortcuts::slot())?;
-        let slot = Interaction::slot();
-        let bit = InteractionEvent::KeyDown.bit();
         for &nid in owners.iter().take(row_count) {
             if !nid.is_null()
                 && self.store.is_live(nid)
@@ -242,4 +264,104 @@ impl StoreMutationTx<'_, '_> {
             _ => self.set_aux_event_flag(node, AUX_CUSTOM_EVENT, listen),
         }
     }
+}
+
+/// Generic [`TableWriter`] subscribing a node to a typed [`EventSet<T::Event>`] on any
+/// [`HasEvents`] table without adding per-table listener arms to `nve-dioxus`.
+///
+/// Pass directly to `nve_table` (implements [`IntoAttributeValue`]) or compose with sibling table
+/// writers via [`TableListenerAttr::into_attr`] + [`TableAttr::chain`] / [`TableAttr::chain_all`].
+/// Updates touch only `T::LISTENERS` (`events_word`) and removal unsubscribes only its own bits
+/// without detaching `T`, preserving sibling data fields on the same table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableListenerAttr<T: HasEvents> {
+    events: EventSet<T::Event>,
+    _table: core::marker::PhantomData<fn() -> T>,
+}
+
+impl<T: HasEvents> TableListenerAttr<T> {
+    /// Subscribes to every event bit set in `events`.
+    #[inline]
+    pub const fn new(events: EventSet<T::Event>) -> Self {
+        Self {
+            events,
+            _table: core::marker::PhantomData,
+        }
+    }
+
+    /// Subscribes to a single typed table event.
+    #[inline]
+    pub fn one(event: T::Event) -> Self {
+        Self::new(EventSet::one(event))
+    }
+
+    /// Adds another event to this subscription set.
+    #[inline]
+    pub fn with(mut self, event: T::Event) -> Self {
+        self.events = EventSet::from_raw(self.events.raw() | event.bit());
+        self
+    }
+
+    /// Returns the subscribed [`EventSet`].
+    #[inline]
+    pub const fn events(self) -> EventSet<T::Event> {
+        self.events
+    }
+
+    /// Converts into a composable [`TableAttr`].
+    #[inline]
+    pub fn into_attr(self) -> TableAttr {
+        TableAttr::new(self)
+    }
+}
+
+impl<T: HasEvents> From<TableListenerAttr<T>> for TableAttr {
+    #[inline]
+    fn from(value: TableListenerAttr<T>) -> Self {
+        value.into_attr()
+    }
+}
+
+impl<T: HasEvents> IntoAttributeValue for TableListenerAttr<T> {
+    #[inline]
+    fn into_value(self) -> AttributeValue {
+        self.into_attr().into_value()
+    }
+}
+
+impl<T: HasEvents> TableWriter for TableListenerAttr<T> {
+    #[inline]
+    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if self.events.is_empty() && !tx.store().has::<T>(node) {
+            return;
+        }
+        tx.set(node, T::LISTENERS, self.events);
+    }
+
+    #[inline]
+    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if !tx.store().has::<T>(node) {
+            return;
+        }
+        let current = tx.store().node_events_mask(T::slot(), node);
+        let remaining = EventSet::<T::Event>::from_raw(current & !self.events.raw());
+        tx.set(node, T::LISTENERS, remaining);
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "type-erased Dioxus attribute diff: one downcast per changed `nve_table` attribute, after the writer TypeIds matched (never per node)"
+    )]
+    fn writes_same(&self, other: &dyn TableWriter) -> bool {
+        (other as &dyn Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|o| o.events == self.events)
+    }
+}
+
+/// Convenience constructor producing a composable [`TableAttr`] that subscribes `node` to `events`
+/// on any [`HasEvents`] table `T`.
+#[inline]
+pub fn table_listener_attr<T: HasEvents>(events: EventSet<T::Event>) -> TableAttr {
+    TableListenerAttr::<T>::new(events).into_attr()
 }

@@ -1,6 +1,10 @@
 //! Platform-agnostic drag-and-drop state, accept-mask matching, bounded LRU dropped-file
 //! handle registry (`max 256`), and non-flickering ancestor enter/leave diffing.
 
+mod contributor;
+
+pub use contributor::{DragPayloadContributor, DragPayloadRegistry};
+
 use std::collections::VecDeque;
 
 use nve_abi::{

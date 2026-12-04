@@ -35,7 +35,9 @@ final class RuntimeEvent {
     this.data,
     this.value,
     this.rawPayload,
-  }) : _timestamp = timestamp;
+    bool hasUtf8Text = false,
+  })  : _timestamp = timestamp,
+        _hasUtf8Text = hasUtf8Text;
 
   /// App-defined named custom event (`nve.custom` + `CUSTOM_NAMED`).
   ///
@@ -262,7 +264,7 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
-  /// Generic table event for any module-defined `EventEnum`.
+  /// Generic table event for any module-defined `EventEnum` with optional raw binary [data].
   const RuntimeEvent.table(
     Key64 table,
     int event, {
@@ -278,11 +280,36 @@ final class RuntimeEvent {
           event: event,
           surfaceId: surfaceId,
           nodeId: nodeId,
-          flags: flags,
+          flags: (flags & ~_internalFramingMask) & 0xFFFFFFFF,
           rawPayload: payload,
           data: data,
           timestampUs: timestampUs,
           timestamp: timestamp,
+        );
+
+  /// Generic table event for any module-defined `EventEnum` with validated UTF-8 [text]
+  /// (`UTF8_BYTES` set, 6 optional inline payload words, internal framing bits stripped).
+  const RuntimeEvent.tableText(
+    Key64 table,
+    int event,
+    String text, {
+    int surfaceId = 0,
+    int nodeId = 0,
+    int flags = 0,
+    List<int>? payload,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) : this(
+          table: table,
+          event: event,
+          surfaceId: surfaceId,
+          nodeId: nodeId,
+          flags: ((flags & ~_internalFramingMask) | nveEventFlagUtf8Bytes) & 0xFFFFFFFF,
+          text: text,
+          rawPayload: payload,
+          timestampUs: timestampUs,
+          timestamp: timestamp,
+          hasUtf8Text: true,
         );
 
   final Key64 table;
@@ -291,6 +318,7 @@ final class RuntimeEvent {
   final int nodeId;
   final int timestampUs;
   final Key64? _timestamp;
+  final bool _hasUtf8Text;
   final int flags;
   final double x, y, width, height;
   final int pointerId;
@@ -304,6 +332,9 @@ final class RuntimeEvent {
   final Uint8List? data;
   final Object? value;
   final List<int>? rawPayload;
+
+  /// Whether this event carries validated UTF-8 text bytes (`NVE_EVENT_FLAG_UTF8_BYTES`).
+  bool get hasUtf8Text => _hasUtf8Text;
 
   /// Exact 64-bit timestamp in microseconds (safe above 2^53 on Dart-web).
   Key64 get timestamp => _timestamp ?? Key64.fromInt(timestampUs);

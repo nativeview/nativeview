@@ -130,7 +130,10 @@ pub use typed_style::{
     PendingResponsiveRule, PendingStateRule, PendingStylePatch, ShowOn, TypedStyle,
     NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR,
 };
-pub use writer::{DropAccept, DropEffectAttr, NveMutationWriter, StoreMutationTx};
+pub use writer::{
+    table_listener_attr, DropAccept, DropEffectAttr, NveMutationWriter, StoreMutationTx,
+    TableListenerAttr,
+};
 
 /// Alias matching `elements::events::onblur` (`FocusEvent`) so blur listeners share one canonical payload type.
 pub type BlurEventData = FocusEventData;
@@ -216,7 +219,7 @@ pub mod prelude {
     pub use crate::use_signal;
     pub use dioxus_signals;
     pub use dioxus_signals::{ReadableExt, Signal, WritableExt};
-    pub use crate::writer::{DropAccept, DropEffectAttr};
+    pub use crate::writer::{table_listener_attr, DropAccept, DropEffectAttr, TableListenerAttr};
     pub use nve_abi::{
         ColorRgba, Dimension, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
         DragSessionId, DragSourceKind, EdgeInsets, FlexAlign, FlexDirection, FlexJustify,

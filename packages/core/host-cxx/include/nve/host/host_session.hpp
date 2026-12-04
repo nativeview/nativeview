@@ -339,6 +339,30 @@ class HostSession {
     return dispatch(tmp);
   }
 
+  /// Dispatches one arbitrary table event zero-alloc and pumps.
+  bool dispatch_table_event(uint64_t table, uint32_t node, uint32_t event_id, uint32_t flags = 0u,
+                            std::array<uint32_t, 6> words = {}, std::span<const uint8_t> data = {}) {
+    if (data.size() > std::numeric_limits<uint32_t>::max()) return false;
+    alignas(NVE_EVENT_ALIGN) NveEvent ev = events_.base(table, node, event_id, flags & ~kEventInternalFramingMask);
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    const auto len = static_cast<uint32_t>(data.size());
+    ev.bytes = RawEventBytes{0u, len};
+    return dispatch(NveEventBatch{&ev, len != 0u ? data.data() : nullptr, 1u, len});
+  }
+
+  /// Dispatches one arbitrary table event carrying validated UTF-8 `text` zero-alloc and pumps.
+  bool dispatch_table_event_text(uint64_t table, uint32_t node, uint32_t event_id, std::string_view text,
+                                 uint32_t flags = 0u, std::array<uint32_t, 6> words = {}) {
+    if (text.size() > std::numeric_limits<uint32_t>::max()) return false;
+    if (!text.empty() && nve_utf8_valid(reinterpret_cast<const uint8_t*>(text.data()), text.size()) == 0) return false;
+    alignas(NVE_EVENT_ALIGN) NveEvent ev =
+        events_.base(table, node, event_id, (flags & ~kEventInternalFramingMask) | NVE_EVENT_FLAG_UTF8_BYTES);
+    for (size_t i = 0u; i < 6u; ++i) ev.payload[i] = words[i];
+    const auto len = static_cast<uint32_t>(text.size());
+    ev.bytes = RawEventBytes{0u, len};
+    return dispatch(NveEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
+  }
+
   /// Primary pointer DOWN against the top layer (`top_layer_press`): dispatches every
   /// light-dismissed overlay's `close` as one batch and pumps. The caller resyncs after a
   /// `LightDismiss` and swallows the press on `modal_barrier`. Allocation-free once warm.

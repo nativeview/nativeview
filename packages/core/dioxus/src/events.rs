@@ -466,6 +466,8 @@ impl DioxusSurface {
                         let data = EventSlots::reuse(&mut self.event_slots.table, |d| {
                             d.table_key = table_key;
                             d.event_id = ev.event();
+                            d.flags = ev.flags();
+                            d.words = ev.payload();
                             d.payload.clear();
                             d.payload.extend_from_slice(ev.bytes());
                         });

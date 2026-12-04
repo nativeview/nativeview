@@ -170,6 +170,12 @@ class NativeViewComponent {
 
   virtual void move(SyncContext&, NativeHandle&, const NodeGeometry&) {}
 
+  /// Requests native OS focus for the bound widget; returns `true` if handled.
+  virtual bool focus(SyncContext&, NativeHandle&) { return false; }
+
+  /// Releases native OS focus from the bound widget.
+  virtual void blur(SyncContext&, NativeHandle&) {}
+
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
 
   virtual void clear() noexcept {}
@@ -240,6 +246,17 @@ class ComponentRegistry {
 
   [[nodiscard]] NativeComp* native_for_slot(uint8_t slot) const noexcept {
     return slot < kMaxBatchTableSlots ? native_by_slot_[slot] : nullptr;
+  }
+
+  /// Forwards native OS focus to the `NativeViewComponent` registered at `primary_slot`, if any.
+  [[nodiscard]] bool focus_native(uint8_t primary_slot, SyncContext& ctx, NativeHandle& handle) const {
+    if (NativeComp* n = native_for_slot(primary_slot)) return n->focus(ctx, handle);
+    return false;
+  }
+
+  /// Forwards native OS blur to the `NativeViewComponent` registered at `primary_slot`, if any.
+  void blur_native(uint8_t primary_slot, SyncContext& ctx, NativeHandle& handle) const {
+    if (NativeComp* n = native_for_slot(primary_slot)) n->blur(ctx, handle);
   }
 
   [[nodiscard]] bool has_realizing_paint(uint8_t primary_slot) const noexcept {
