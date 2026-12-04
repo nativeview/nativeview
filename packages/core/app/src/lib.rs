@@ -18,6 +18,7 @@ pub mod multi_surface;
 pub mod runtime_app;
 pub mod state_file;
 pub mod surface_app;
+pub mod wake_sched;
 
 pub use direct_host::{
     try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
@@ -41,6 +42,7 @@ pub use state_file::{
     DEFAULT_STATE_FILE_NAME,
 };
 pub use surface_app::{ReactiveAppSpec, ReactiveSurfaceApp};
+pub use wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 
 /// Convenient prelude re-exporting everyday application, host-bridge, and multi-surface APIs.
 pub mod prelude {

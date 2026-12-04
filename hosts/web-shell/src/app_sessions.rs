@@ -6,17 +6,19 @@ use std::any::Any;
 #[cfg(feature = "web-host-services")]
 use std::sync::Arc;
 
+use nativeview_abi::SurfaceId;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
+use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, ValidatedEvents};
 #[cfg(feature = "app-studio")]
 use nativeview_abi::{EventBatchBuf, TimestampUs, ROOT_NODE_ID};
-#[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nativeview_backend_web::WebBackend;
+use nativeview_app::ReactiveRuntimeApp;
+use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_backend_web_runtime::WebAppSession;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 use nativeview_backend_web_runtime::WebSessionApp;
+use nativeview_engine::Viewport;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
-use nativeview_engine::{BackendApplyStats, BackendError, NvApp, Viewport};
+use nativeview_engine::{BackendApplyStats, BackendError, NvApp};
 #[cfg(all(feature = "web-host-services", not(any(feature = "app-studio", feature = "app-kitchen-sink"))))]
 use nativeview_engine::{BackendError, FrameTiming};
 #[cfg(all(feature = "web-host-services", any(feature = "app-studio", feature = "app-kitchen-sink")))]
@@ -27,6 +29,7 @@ use nativeview_example_kitchen_sink::{KitchenSinkModule, KITCHEN_SINK_STATE_VERS
 use nativeview_store::NodeStore;
 #[cfg(feature = "app-studio")]
 use nativeview_studio_workspace::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
+use nativeview_view::View;
 
 #[cfg(feature = "web-host-services")]
 use crate::host_services::{WebHostBridgeOwner, WebHostServices};
@@ -68,17 +71,11 @@ macro_rules! impl_module_web_app {
             fn bind_host(&mut self, $cbs: Option<NvHostCallbacks>) -> bool { let $s_bh = self; $bh }
             fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.0.dispatch_host_events(batch) }
             fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.0.bind_direct_host_sync(env) }
-            fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool {
-                self.0.dispatch_direct_completion(id, st, p)
-            }
-            fn dispatch_direct_event(&mut self, sid: HostServiceId, eid: u32, f: u32, p: &[u8]) -> bool {
-                self.0.dispatch_direct_event(sid, eid, f, p)
-            }
+            fn dispatch_direct_completion(&mut self, id: u64, st: i32, p: &[u8]) -> bool { self.0.dispatch_direct_completion(id, st, p) }
+            fn dispatch_direct_event(&mut self, sid: HostServiceId, eid: u32, f: u32, p: &[u8]) -> bool { self.0.dispatch_direct_event(sid, eid, f, p) }
             fn snapshot_state(&mut self) -> Option<Vec<u8>> { Some(self.0.snapshot_state().to_vec()) }
             fn try_restore_state(&mut self, bytes: &[u8]) -> bool { self.0.try_restore_state(bytes) }
-            fn build_canonical_for_state(&self, $sid_c: SurfaceId, $vp_c: Viewport, $bytes: &[u8]) -> Option<Box<dyn WebSessionApp>> {
-                $canon
-            }
+            fn build_canonical_for_state(&self, $sid_c: SurfaceId, $vp_c: Viewport, $bytes: &[u8]) -> Option<Box<dyn WebSessionApp>> { $canon }
             fn as_any(&self) -> &dyn Any { self }
             fn as_any_mut(&mut self) -> &mut dyn Any { self }
         }
@@ -128,6 +125,8 @@ pub(crate) fn schema_version_for_slug(slug: &str) -> Option<u32> {
 
 /// Extension constructors and host-service wiring on [`WebAppSession`].
 pub trait WebAppSessionExt {
+    fn new_reactive_app(sid: SurfaceId, app: ReactiveRuntimeApp, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self;
+    fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self;
     #[cfg(feature = "app-studio")]
     fn new_studio_workspace(surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Self;
     #[cfg(feature = "app-studio")]
@@ -147,6 +146,14 @@ pub trait WebAppSessionExt {
 }
 
 impl WebAppSessionExt for WebAppSession {
+    fn new_reactive_app(sid: SurfaceId, app: ReactiveRuntimeApp, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
+        let mut s = Self::new_reactive(sid, app, reg, backend, vp);
+        let _ = nativeview_shortcuts_web::install_shortcuts_web(s.backend_mut());
+        s
+    }
+    fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
+        Self::new_reactive_app(sid, ReactiveRuntimeApp::from_view(sid, root), reg, backend, vp)
+    }
     #[cfg(feature = "app-studio")]
     fn new_studio_workspace(surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Self {
         Self::new_studio_workspace_with_state(surface_id, backend, viewport, None).0

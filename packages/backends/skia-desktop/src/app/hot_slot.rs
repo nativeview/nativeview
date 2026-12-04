@@ -125,6 +125,43 @@ impl HotAppSlot {
             host_services: None,
         })
     }
+    fn capture_saved_state(&mut self) {
+        if let Some(inst) = self.instance.as_mut() {
+            let state = inst.snapshot_state();
+            if !state.is_empty() {
+                self.last_saved_state.clear();
+                self.last_saved_state.extend_from_slice(state);
+            }
+        }
+    }
+
+    fn prior_state(&self) -> Option<&[u8]> {
+        (!self.last_saved_state.is_empty()).then_some(self.last_saved_state.as_slice())
+    }
+
+    fn next_host_bindings(
+        &self,
+        surface_id: SurfaceId,
+    ) -> (Option<Arc<SlotHostBinding>>, Option<DirectSurfaceBinding>) {
+        let Some(svc) = self.host_services.as_ref() else {
+            return (None, None);
+        };
+        (Some(svc.new_slot_binding()), Some(new_direct_binding(surface_id, svc)))
+    }
+
+    fn discard_bindings(
+        svc: Option<&Arc<CoreHostServices>>,
+        slot_binding: Option<Arc<SlotHostBinding>>,
+        direct_binding: Option<DirectSurfaceBinding>,
+    ) {
+        if let Some(db) = direct_binding {
+            db.deactivate_and_invalidate();
+            drop(db);
+        }
+        if let (Some(svc), Some(binding)) = (svc, slot_binding.as_ref()) {
+            let _ = svc.discard_pending_for_owner(binding.owner_tag());
+        }
+    }
 }
 
 impl Drop for HotAppSlot {
@@ -136,15 +173,11 @@ impl Drop for HotAppSlot {
             let _ = inst.bind_direct_host(None);
             let _ = inst.bind_host(None);
         }
-        if let (Some(svc), Some(binding)) =
-            (self.host_services.as_ref(), self.slot_binding.as_ref())
-        {
-            let _ = svc.discard_pending_for_owner(binding.owner_tag());
-        }
         self.instance.take();
-        self.direct_binding.take();
-        self.slot_binding.take();
-        self.host_services.take();
+        let old_db = self.direct_binding.take();
+        let old_slot = self.slot_binding.take();
+        let old_svc = self.host_services.take();
+        Self::discard_bindings(old_svc.as_ref(), old_slot, old_db);
     }
 }
 
@@ -185,23 +218,11 @@ impl DesktopApp for HotAppSlot {
         new_dylib_path: &Path,
         surface_id: SurfaceId,
     ) -> Result<u64, DesktopHostError> {
+        self.capture_saved_state();
+        let (next_binding, next_direct) = self.next_host_bindings(surface_id);
+        let prior = (!self.last_saved_state.is_empty()).then_some(self.last_saved_state.as_slice());
         if let Some(inst) = self.instance.as_mut() {
-            let state = inst.snapshot_state();
-            if !state.is_empty() {
-                self.last_saved_state.clear();
-                self.last_saved_state.extend_from_slice(state);
-            }
-            let prior = (!self.last_saved_state.is_empty())
-                .then_some(self.last_saved_state.as_slice());
-            let next_binding = self
-                .host_services
-                .as_ref()
-                .map(CoreHostServices::new_slot_binding);
             let next_cbs = next_binding.as_ref().map(SlotHostBinding::callbacks);
-            let next_direct = self
-                .host_services
-                .as_ref()
-                .map(|svc| new_direct_binding(surface_id, svc));
             let next_direct_env = next_direct.as_ref().map(DirectSurfaceBinding::env);
             let prev_direct = self.direct_binding.as_ref();
             let prev_owner_tag = self.slot_binding.as_ref().map(|b| b.owner_tag());
@@ -211,11 +232,7 @@ impl DesktopApp for HotAppSlot {
                 next_cbs,
                 next_direct_env,
                 prior,
-                || {
-                    if let Some(old_db) = prev_direct {
-                        old_db.deactivate_and_invalidate();
-                    }
-                },
+                || { if let Some(old_db) = prev_direct { old_db.deactivate_and_invalidate(); } },
                 || {
                     if let (Some(svc), Some(tag)) = (svc_for_discard.as_ref(), prev_owner_tag) {
                         let _ = svc.discard_pending_for_owner(tag);
@@ -224,15 +241,7 @@ impl DesktopApp for HotAppSlot {
             ) {
                 Ok(outcome) => outcome,
                 Err(err) => {
-                    if let Some(nd) = next_direct {
-                        nd.deactivate_and_invalidate();
-                        drop(nd);
-                    }
-                    if let (Some(svc), Some(nb)) =
-                        (self.host_services.as_ref(), next_binding.as_ref())
-                    {
-                        let _ = svc.discard_pending_for_owner(nb.owner_tag());
-                    }
+                    Self::discard_bindings(self.host_services.as_ref(), next_binding, next_direct);
                     return Err(err.into());
                 }
             };
@@ -240,42 +249,19 @@ impl DesktopApp for HotAppSlot {
             self.generation = outcome.generation;
             self.direct_binding = next_direct;
             self.slot_binding = next_binding;
-            let _ = self.drain_direct_host_events();
-            Ok(self.generation)
         } else {
-            let next_gen = self.generation + 1;
-            let prior = (!self.last_saved_state.is_empty())
-                .then_some(self.last_saved_state.as_slice());
-            let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, next_gen, prior)?;
-            let next_binding = self
-                .host_services
-                .as_ref()
-                .map(CoreHostServices::new_slot_binding);
-            let next_direct = self
-                .host_services
-                .as_ref()
-                .map(|svc| new_direct_binding(surface_id, svc));
-            if let Some(nb) = next_binding.as_ref() {
-                let _ = loaded.bind_host(Some(nb.callbacks()));
-            }
-            if let Some(nd) = next_direct.as_ref() {
-                let _ = loaded.bind_direct_host(Some(nd.env()));
-            }
-            if let Some(old_db) = self.direct_binding.take() {
-                old_db.deactivate_and_invalidate();
-                drop(old_db);
-            }
-            let old_binding = std::mem::replace(&mut self.slot_binding, next_binding);
-            if let (Some(svc), Some(old)) = (self.host_services.as_ref(), old_binding.as_ref()) {
-                let _ = svc.discard_pending_for_owner(old.owner_tag());
-            }
+            let mut loaded = HotAppInstance::load(new_dylib_path, surface_id, self.generation + 1, prior)?;
+            if let Some(nb) = next_binding.as_ref() { let _ = loaded.bind_host(Some(nb.callbacks())); }
+            if let Some(nd) = next_direct.as_ref() { let _ = loaded.bind_direct_host(Some(nd.env())); }
+            let old_db = std::mem::replace(&mut self.direct_binding, next_direct);
+            let old_slot = std::mem::replace(&mut self.slot_binding, next_binding);
+            Self::discard_bindings(self.host_services.as_ref(), old_slot, old_db);
             self.surface_id = surface_id;
             self.generation = loaded.generation();
-            self.direct_binding = next_direct;
             self.instance = Some(loaded);
-            let _ = self.drain_direct_host_events();
-            Ok(self.generation)
         }
+        let _ = self.drain_direct_host_events();
+        Ok(self.generation)
     }
 
     fn measure_surface(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
@@ -286,41 +272,21 @@ impl DesktopApp for HotAppSlot {
         &mut self,
         new_module: &NvAppModule,
     ) -> Result<u64, DesktopHostError> {
-        if let Some(inst) = self.instance.as_mut() {
-            let state = inst.snapshot_state();
-            if !state.is_empty() {
-                self.last_saved_state.clear();
-                self.last_saved_state.extend_from_slice(state);
-            }
-        }
-        let prior = (!self.last_saved_state.is_empty()).then_some(self.last_saved_state.as_slice());
-        let mut candidate = HotAppInstance::from_module(new_module, self.surface_id, prior)?;
+        self.capture_saved_state();
+        let mut candidate = HotAppInstance::from_module(new_module, self.surface_id, self.prior_state())?;
         apply_surface_mount_props(&mut candidate, &self.surface_key, &self.initial_props);
-        let next_binding = self.host_services.as_ref().map(CoreHostServices::new_slot_binding);
-        let next_direct = self
-            .host_services
-            .as_ref()
-            .map(|svc| new_direct_binding(self.surface_id, svc));
-        if let Some(nb) = next_binding.as_ref() {
-            let _ = candidate.bind_host(Some(nb.callbacks()));
-        }
-        if let Some(nd) = next_direct.as_ref() {
-            let _ = candidate.bind_direct_host(Some(nd.env()));
-        }
-        if let Some(ref old_db) = self.direct_binding {
-            old_db.deactivate_and_invalidate();
-        }
+        let (next_binding, next_direct) = self.next_host_bindings(self.surface_id);
+        if let Some(nb) = next_binding.as_ref() { let _ = candidate.bind_host(Some(nb.callbacks())); }
+        if let Some(nd) = next_direct.as_ref() { let _ = candidate.bind_direct_host(Some(nd.env())); }
+        if let Some(ref old_db) = self.direct_binding { old_db.deactivate_and_invalidate(); }
         if let Some(mut old_inst) = self.instance.replace(candidate) {
             let _ = old_inst.bind_direct_host(None);
             let _ = old_inst.bind_host(None);
             drop(old_inst);
         }
         let old_db = std::mem::replace(&mut self.direct_binding, next_direct);
-        drop(old_db);
-        let old_binding = std::mem::replace(&mut self.slot_binding, next_binding);
-        if let (Some(svc), Some(old)) = (self.host_services.as_ref(), old_binding.as_ref()) {
-            let _ = svc.discard_pending_for_owner(old.owner_tag());
-        }
+        let old_slot = std::mem::replace(&mut self.slot_binding, next_binding);
+        Self::discard_bindings(self.host_services.as_ref(), old_slot, old_db);
         self.generation = new_module.generation();
         let _ = self.drain_direct_host_events();
         Ok(self.generation)

@@ -334,6 +334,14 @@ macro_rules! impl_element_builders {
                 self
             }
 
+            /// Marks `STYLE_COLOR_*` channels as overridden by a standalone capability-module
+            /// modifier before static or reactive `.style(...)` application runs.
+            #[inline]
+            pub fn mark_style_override_color_channels(mut self, channels: u8) -> Self {
+                self.core.override_mask.mark_color_channels(channels);
+                self
+            }
+
             #[inline]
             pub fn when<M, Mod: Modifier + 'static>(
                 mut self,

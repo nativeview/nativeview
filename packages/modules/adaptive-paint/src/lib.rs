@@ -9,9 +9,20 @@
 
 #[cfg(feature = "dioxus")]
 pub mod style_ext;
+#[cfg(feature = "style")]
+pub mod typed_style_ext;
+#[cfg(feature = "view")]
+pub mod view_ext;
 
 #[cfg(feature = "dioxus")]
 pub use style_ext::AdaptiveStyleExt;
+#[cfg(feature = "style")]
+pub use typed_style_ext::TypedStyleAdaptiveExt;
+#[cfg(feature = "view")]
+pub use view_ext::{
+    adaptive_bg, adaptive_border_color, adaptive_color, AdaptiveChannel, AdaptiveNodeExt,
+    AdaptivePaintModifier, IntoAdaptiveColorProp,
+};
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NvTable, Rgba, WordEnum};

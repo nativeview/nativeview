@@ -18,6 +18,8 @@
 pub mod stream_boundary;
 #[cfg(feature = "dioxus")]
 pub mod stream_slot;
+#[cfg(feature = "view")]
+pub mod view;
 
 pub use stream_boundary::{
     StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NV_STREAM_SLOT_ATTR,
@@ -26,6 +28,12 @@ pub use stream_boundary::{
 #[cfg(feature = "dioxus")]
 pub use stream_slot::{
     suspense_boundary_attr, NvStreamSlot, NvStreamSlotProps, SuspenseSlot, SuspenseSlotProps,
+};
+#[cfg(feature = "view")]
+pub use view::{
+    stream_slot_modifier, suspense_boundary_modifier, web_html_modifier, RawHtml,
+    StreamBoundaryView, StreamSlot, StreamSlotModifier, SuspenseBoundaryModifier, WebHtmlModifier,
+    WebHtmlView,
 };
 
 use std::sync::Arc;

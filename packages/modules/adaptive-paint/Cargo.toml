@@ -15,14 +15,22 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 default = []
 # Enables `AdaptiveStyleExt` and `StyleExtension` integration on `nativeview_dioxus::TypedStyle`.
 dioxus = ["dep:nativeview-dioxus"]
+# Enables `TypedStyleAdaptiveExt` and `StyleExtension` integration on `nativeview_style::TypedStyle`.
+style = ["dep:nativeview-style"]
+# Enables `AdaptiveNodeExt` and standalone adaptive paint `Modifier`s on `nativeview_view` nodes.
+view = ["style", "dep:nativeview-view", "dep:nativeview-tables"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
+nativeview-style = { workspace = true, optional = true }
+nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 dioxus-core = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }
 
@@ -36,6 +44,10 @@ harness = false
 [[test]]
 name = "typed_style_integration"
 required-features = ["dioxus"]
+
+[[test]]
+name = "view_style_integration"
+required-features = ["view"]
 
 [lints]
 workspace = true

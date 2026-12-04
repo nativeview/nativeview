@@ -2,12 +2,14 @@
 //! feature `dev`), and canonical 0ms snapshot capture.
 
 use nativeview_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
 use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{BackendError, FrameTiming, StoreBackend, Viewport};
 use nativeview_store::NodeStore;
+use nativeview_view::ReactiveSurface;
 
-use crate::session_app::{DioxusWebApp, WebSessionApp};
+use crate::session_app::{DioxusWebApp, ReactiveWebApp, WebSessionApp};
 use crate::session_host::OwnedHostBridge;
 
 pub mod app;
@@ -67,6 +69,16 @@ impl WebAppSession {
             backend,
             viewport,
         )
+    }
+
+    /// Hosts a reactive [`ReactiveRuntimeApp`] alongside its web table registrar.
+    pub fn new_reactive(sid: SurfaceId, app: ReactiveRuntimeApp, register: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
+        Self::with_app(sid, Box::new(ReactiveWebApp::new(app, register)), backend, vp)
+    }
+
+    /// Hosts a reactive [`ReactiveSurface`] wrapped in a default [`ReactiveRuntimeApp`].
+    pub fn new_reactive_surface(sid: SurfaceId, surface: ReactiveSurface, register: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
+        Self::new_reactive(sid, ReactiveRuntimeApp::new(surface), register, backend, vp)
     }
 
     /// Hosts any [`WebSessionApp`] implementation on `backend`.

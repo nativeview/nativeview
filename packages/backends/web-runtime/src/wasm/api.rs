@@ -532,3 +532,21 @@ pub fn mount_app_with(
         SurfaceRuntimeHooks::default(),
     )
 }
+
+/// Mounts a standalone reactive root [`nativeview_view::View`] into `#nv-root` on `SurfaceId::ROOT`.
+pub fn mount_reactive_app<V: nativeview_view::View + 'static>(root: impl FnOnce() -> V + 'static) {
+    if let Err(err) = mount_reactive_app_with(root, "nv-root", |_| {}) { web_sys::console::error_1(&err); }
+}
+
+/// Mounts a standalone reactive root [`nativeview_view::View`] into `mount_id` with a web table registrar.
+pub fn mount_reactive_app_with<V: nativeview_view::View + 'static>(
+    root: impl FnOnce() -> V + 'static,
+    mount_id: &str,
+    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+) -> Result<WebSurfaceController, JsValue> {
+    start_surface_app_with_mode(
+        "app", DEFAULT_SURFACE_ID, mount_id, None, false, MountMode::Standalone,
+        move |sid, backend, vp| WebAppSession::new_reactive(sid, nativeview_app::ReactiveRuntimeApp::from_view(sid, root), register, backend, vp),
+        SurfaceRuntimeHooks::default(),
+    )
+}

@@ -240,8 +240,45 @@ impl ReactiveRuntimeApp {
         frame_id: FrameId,
         backend: &mut B,
     ) -> Result<BackendApplyStats, BackendError> {
+        let (_, stats) = self.commit_to_timed(frame_id, backend)?;
+        Ok(stats)
+    }
+
+    /// Timed variant of [`Self::commit_to`] returning `(reconcile_us, stats)`.
+    #[inline]
+    pub fn commit_to_timed<B: StoreBackend>(
+        &mut self,
+        frame_id: FrameId,
+        backend: &mut B,
+    ) -> Result<(u64, BackendApplyStats), BackendError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let t_rec = std::time::Instant::now();
         self.mounted = true;
-        self.surface.commit_to(frame_id, backend)
+        let _ = self.surface.reconcile_frame(frame_id);
+        #[cfg(not(target_arch = "wasm32"))]
+        let reconcile_us = t_rec.elapsed().as_micros() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let reconcile_us = 0u64;
+        let stats = backend.commit(self.surface.store(), self.surface.last_changes())?;
+        Ok((reconcile_us, stats))
+    }
+
+    /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6`, returning `true` when the bound env changed.
+    pub fn bind_direct_host_sync(&mut self, env: Option<NvDirectHostEnv>) -> bool {
+        let direct_host = self.direct_host.clone();
+        let direct_events = self.direct_events.clone();
+        let unbinding = env.is_none();
+        let owns_bus = self.owns_direct_events;
+        self.surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                let had_prev = direct_host.peek_env().is_some();
+                let changed = direct_host.bind_in_root_scope(env);
+                if owns_bus && (unbinding || (had_prev && changed)) {
+                    direct_events.clear_retained();
+                }
+                changed
+            })
+        })
     }
 
     /// Applies validated binary `NvBinValue` map bytes directly to [`HostProps`] with zero
@@ -523,19 +560,7 @@ impl RuntimeApp for ReactiveRuntimeApp {
     }
 
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
-        let direct_host = self.direct_host.clone();
-        let direct_events = self.direct_events.clone();
-        let unbinding = env.is_none();
-        let owns_bus = self.owns_direct_events;
-        self.surface.run_in_runtime(|| {
-            in_scope(ScopeId::ROOT, || {
-                let had_prev = direct_host.peek_env().is_some();
-                let changed = direct_host.bind_in_root_scope(env);
-                if owns_bus && (unbinding || (had_prev && changed)) {
-                    direct_events.clear_retained();
-                }
-            });
-        });
+        let _ = self.bind_direct_host_sync(env);
     }
 
     fn dispatch_direct_completion(
