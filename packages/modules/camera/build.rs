@@ -114,6 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .flag("-Wextra")
             .flag("-Werror")
             .compile("nv_camera_apple_core");
+        nativeview_module_build::link_apple_clang_rt(&build);
 
         for fw in [
             "Foundation",
