@@ -86,6 +86,7 @@ fn single_command_buffer_drives_headless_skia_and_web_with_events() {
     skia.register_table_system(nve_text_input_skia::TextInputSkiaSystem::new());
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
     nve_linking_web::register_linking_web_tables(web.table_registry_mut());
     web.register_table_system(nve_image_web::ImageWebSystem);
     web.register_table_system(CanvasWebSystem::new());

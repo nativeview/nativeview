@@ -3,6 +3,7 @@
 //! hook enforcement, and the monotonic 650-line production `.rs` ratchet across `packages/` + `hosts/`.
 
 pub mod bench;
+pub mod component_dispatch;
 pub mod dir_clutter;
 pub mod extension_points;
 pub mod handles;

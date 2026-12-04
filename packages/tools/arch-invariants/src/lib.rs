@@ -27,11 +27,12 @@ pub use guards::{
     effective_display as effective_display_guard, image_eviction as image_eviction_guard,
     link_eviction as link_eviction_guard, persistence as persistence_guard,
     progress as progress_guard, state_border as state_border_guard,
+    table_semantics_eviction as table_semantics_eviction_guard,
     text_input_eviction as text_input_eviction_guard, ui_focus as ui_focus_guard,
 };
 pub use hygiene::{
-    bench, dir_clutter, extension_points, handles as handle_hygiene, hot_path, purity,
-    theme as theme_hygiene,
+    bench, component_dispatch, dir_clutter, extension_points, handles as handle_hygiene, hot_path,
+    purity, theme as theme_hygiene,
 };
 pub use native::{
     build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,
@@ -39,8 +40,8 @@ pub use native::{
     widgets as widgets_guard,
 };
 pub use scene::{
-    abi_guard as scene_abi_guard, ast_layout, codegen_53bit, facts_guard as scene_facts_guard,
-    sync_layout,
+    abi_guard as scene_abi_guard, ast_layout, codegen_53bit, core_tables as core_tables_guard,
+    facts_guard as scene_facts_guard, sync_layout,
 };
 pub use source::{
     files as source_files, lexer as source_lexer, repo_index, rust_modules,

@@ -62,10 +62,7 @@ use nve_tables::keyboard::KeyboardInsets;
 use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
 use nve_store::{ChangeSet, NodeStore};
 
-pub use aria::{
-    visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS,
-    ALL_TABLE_SEMANTICS_ATTRS,
-};
+pub use aria::{visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS};
 pub use css::{
     canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,
     NVE_BASE_RESET_CSS,
@@ -210,8 +207,6 @@ pub struct WebBackend {
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) table_semantics_nodes: nve_abi::hash::HashSet<NodeId>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -319,8 +314,6 @@ impl WebBackend {
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]
             overlay_anchor_targets: HashMap::default(),
-            #[cfg(target_arch = "wasm32")]
-            table_semantics_nodes: nve_abi::hash::HashSet::default(),
             overlay_layer: None,
         }
     }
@@ -445,16 +438,18 @@ impl WebBackend {
     }
 
     fn sync_event_state(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        let control_mask = self.renderer.registry().value_control_mask();
-        {
-            let mut st = self.event_state.borrow_mut();
-            for sys in self.renderer.registry().iter() {
+        let reg = self.renderer.registry();
+        let control_mask = reg.value_control_mask();
+        let tracked_mask = reg.tracked_events_mask();
+        let mut st = self.event_state.borrow_mut();
+        if tracked_mask != 0 {
+            reg.for_each_in_mask(tracked_mask, |sys| {
                 if let Some(word) = sys.tracked_events_word() {
                     st.tracker.track_slot(sys.slot(), word);
                 }
-            }
-            st.sync_with_controls(store, changes, control_mask, |_, _, _| {});
+            });
         }
+        st.sync_with_controls(store, changes, control_mask, |_, _, _| {});
     }
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions

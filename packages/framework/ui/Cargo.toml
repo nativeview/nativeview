@@ -15,6 +15,7 @@ spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-accessibility = { workspace = true }
 nve-adaptive-paint = { workspace = true, features = ["dioxus"] }
 nve-charts = { workspace = true }
 nve-codec = { workspace = true }
@@ -47,6 +48,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Performance", "Storage", "Window"] }
 
 [dev-dependencies]
+nve-accessibility-web = { workspace = true }
 nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
@@ -60,7 +62,6 @@ nve-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-nve-accessibility = { workspace = true }
 nve-backend-skia = { workspace = true }
 accesskit = { workspace = true }
 

@@ -8,9 +8,8 @@ use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
 use nve_charts::{AxisScale, Chart, ChartSpec, TreemapWeighting};
-use nve_tables::tables::{
-    Accessibility, AriaTriState, TableSemantics, TableSortDirection, TextContent,
-};
+use nve_accessibility::{TableSemantics, TableSortDirection};
+use nve_tables::tables::{Accessibility, AriaTriState, TextContent};
 use nve_docs::{DocsViewport, default_component_registry};
 use nve_engine::{StoreBackend, StoreWireReplica};
 use nve_mdx::validate_site;

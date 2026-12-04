@@ -20,6 +20,7 @@
 pub mod baseline;
 pub mod cmake;
 pub mod gradle;
+pub mod packs;
 pub mod parsers;
 
 use std::collections::BTreeSet;

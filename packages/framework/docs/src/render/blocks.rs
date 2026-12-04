@@ -528,7 +528,7 @@ description: "Table column alignment verification."
     #[test]
     fn table_view_handles_headerless_and_jagged_rows_without_placeholders() {
         use nve_mdx::{Block, Inline};
-        use nve_tables::tables::TableSemantics;
+        use nve_accessibility::TableSemantics;
 
         let mut src = SiteSource::new();
         src.insert("_meta.toml", "index = \"Headerless\"\n");

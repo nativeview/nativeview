@@ -12,7 +12,9 @@ use nve_backend_web::{WebBackend, NVE_BASE_RESET_CSS};
 use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::*;
 use nve_store::{Length, NodeId};
-use nve_tables::tables::{Layout, Overflow, Position, TableSemantics, TableSortDirection, Visual};
+use nve_accessibility::{TableSemantics, TableSortDirection};
+use nve_accessibility_web::register_accessibility_web_tables;
+use nve_tables::tables::{Layout, Overflow, Position, Visual};
 use nve_tables::TestIdExt;
 use nve_ui::{
     Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
@@ -37,6 +39,7 @@ fn render_surface(app: fn() -> Element) -> (DioxusSurface, HeadlessBackend, WebB
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    register_accessibility_web_tables(web.table_registry_mut());
     web.commit(surface.store(), surface.last_changes())
         .expect("web commit");
     (surface, headless, web)
@@ -349,6 +352,7 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
     let mut h = UiHarness::new(app);
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    register_accessibility_web_tables(web.table_registry_mut());
 
     // Helper to find the inner sort button inside `th-sort`.
     let sort_btn_id = |h: &UiHarness| -> NodeId {

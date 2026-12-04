@@ -1,0 +1,139 @@
+//! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nve.table_semantics`
+//! ([`TableSemanticsWebSystem`]).
+//!
+//! Emits WAI-ARIA table/grid metadata (`aria-rowcount`, `aria-colcount`, `aria-rowindex`,
+//! `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) identically in SSR
+//! (`write_ssr_attrs`) and live DOM (`commit_node` / `remove_node`) with dirty-word gating
+//! and stack-formatted integers (zero heap allocations on SSR).
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+use nve_abi::num::format_u64;
+pub use nve_accessibility::{
+    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSortDirection,
+};
+use nve_backend_web::html::write_attr;
+use nve_backend_web::{
+    WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
+};
+use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+
+const ROW_COUNT_MASK: u32 = 1u32 << TableSemantics::ROW_COUNT.word();
+const COL_COUNT_MASK: u32 = 1u32 << TableSemantics::COL_COUNT.word();
+const ROW_INDEX_MASK: u32 = 1u32 << TableSemantics::ROW_INDEX.word();
+const COL_INDEX_MASK: u32 = 1u32 << TableSemantics::COL_INDEX.word();
+const ROW_SPAN_MASK: u32 = 1u32 << TableSemantics::ROW_SPAN.word();
+const COL_SPAN_MASK: u32 = 1u32 << TableSemantics::COL_SPAN.word();
+const SORT_MASK: u32 = 1u32 << TableSemantics::SORT.word();
+
+/// [`WebTableSystem`] plugin for [`TableSemantics`] (`nve.table_semantics`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TableSemanticsWebSystem;
+
+impl TableSemanticsWebSystem {
+    #[must_use]
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+/// Registers [`TableSemanticsWebSystem`] into a [`WebTableRegistry`].
+#[inline]
+pub fn register_accessibility_web_tables(registry: &mut WebTableRegistry) {
+    registry.register(TableSemanticsWebSystem);
+}
+
+/// Installs [`TableSemanticsWebSystem`] on a [`WebBackend`].
+#[inline]
+pub fn install_accessibility_web(backend: &mut WebBackend) {
+    backend.register_table_system(TableSemanticsWebSystem);
+}
+
+impl WebTableSystem for TableSemanticsWebSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        TableSemantics::slot()
+    }
+
+    #[inline]
+    fn priority(&self) -> u8 {
+        10
+    }
+
+    #[inline]
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+    }
+
+    fn write_ssr_attrs(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) {
+        if let Some(ts) = store.try_row::<TableSemantics>(node) {
+            ts.visit_aria_attrs(|name, val| write_attr(name, val, out));
+        }
+    }
+
+    fn commit_node(
+        &self,
+        ctx: &mut WebSystemCommitCtx<'_>,
+        store: &NodeStore,
+        node: NodeId,
+        dirty_words: u32,
+    ) {
+        let Some(ts) = store.try_row::<TableSemantics>(node) else {
+            for attr in ALL_TABLE_SEMANTICS_ATTRS {
+                ctx.remove_attr(node, attr);
+            }
+            return;
+        };
+        let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+        let mut buf = [0u8; 24];
+
+        for (mask, attr, val) in [
+            (ROW_COUNT_MASK, "aria-rowcount", ts.row_count()),
+            (COL_COUNT_MASK, "aria-colcount", ts.col_count()),
+            (ROW_INDEX_MASK, "aria-rowindex", ts.row_index()),
+            (COL_INDEX_MASK, "aria-colindex", ts.col_index()),
+        ] {
+            if sync_all || (dirty_words & mask) != 0 {
+                if val > 0 {
+                    ctx.set_attr(node, attr, format_u64(&mut buf, u64::from(val)));
+                } else {
+                    ctx.remove_attr(node, attr);
+                }
+            }
+        }
+
+        for (mask, attr, val) in [
+            (ROW_SPAN_MASK, "aria-rowspan", ts.row_span()),
+            (COL_SPAN_MASK, "aria-colspan", ts.col_span()),
+        ] {
+            if sync_all || (dirty_words & mask) != 0 {
+                if val > 1 {
+                    ctx.set_attr(node, attr, format_u64(&mut buf, u64::from(val)));
+                } else {
+                    ctx.remove_attr(node, attr);
+                }
+            }
+        }
+
+        if sync_all || (dirty_words & SORT_MASK) != 0 {
+            if let Some(sort) = ts.sort() {
+                ctx.set_attr(node, "aria-sort", sort.as_aria_str());
+            } else {
+                ctx.remove_attr(node, "aria-sort");
+            }
+        }
+    }
+
+    fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        for attr in ALL_TABLE_SEMANTICS_ATTRS {
+            ctx.remove_attr(node, attr);
+        }
+    }
+}

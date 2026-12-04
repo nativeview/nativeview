@@ -55,6 +55,7 @@ members = [
     "packages/tools/test-support",
     "packages/tools/scaffold",
     "packages/modules/accessibility",
+    "packages/modules/accessibility/web",
     "packages/modules/accessibility/windows",
     "packages/modules/adaptive-paint",
     "packages/modules/app-scene",
@@ -213,6 +214,7 @@ nve-backend-skia-desktop = { version = "0.1.0", path = "packages/backends/skia-d
 nve-backend-web = { version = "0.1.0", path = "packages/backends/web" }
 nve-backend-web-runtime = { version = "0.1.0", path = "packages/backends/web-runtime" }
 nve-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
+nve-accessibility-web = { version = "0.1.0", path = "packages/modules/accessibility/web" }
 nve-accessibility-windows = { version = "0.1.0", path = "packages/modules/accessibility/windows" }
 nve-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
 nve-app-scene = { version = "0.1.0", path = "packages/modules/app-scene" }

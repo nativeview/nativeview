@@ -4,7 +4,7 @@
 //! Emits genuine HTML5 `<table>`/`<caption>`/`<thead>`/`<tbody>`/`<tfoot>`/`<tr>`/`<th>`/`<td>`
 //! with `HtmlTableCell` (`scope`, `colspan`, `rowspan`, `headers`, `abbr`) on Web while preserving
 //! native CSS table layout (`display: table / table-row / table-cell`, `width: auto`), and pairs
-//! every table/row/cell with sparse [`nve_tables::tables::TableSemantics`] + WAI-ARIA roles for
+//! every table/row/cell with sparse [`nve_accessibility::TableSemantics`] + WAI-ARIA roles for
 //! full AccessKit and Skia/Taffy layout parity.
 
 mod cells;

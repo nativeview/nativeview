@@ -2906,6 +2906,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-accessibility-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-accessibility",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-accessibility-windows"
 version = "0.1.0"
 dependencies = [
@@ -3503,6 +3517,8 @@ dependencies = [
  "dioxus-core-macro",
  "dioxus-signals",
  "nve-abi",
+ "nve-accessibility",
+ "nve-accessibility-web",
  "nve-backend-headless",
  "nve-backend-web",
  "nve-clipboard",
@@ -3532,6 +3548,8 @@ dependencies = [
  "dioxus-signals",
  "js-sys",
  "nve-abi",
+ "nve-accessibility",
+ "nve-accessibility-web",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -3634,6 +3652,7 @@ dependencies = [
  "dioxus-core",
  "dioxus-core-macro",
  "dioxus-signals",
+ "nve-accessibility-web",
  "nve-backend-web",
  "nve-dioxus",
  "nve-example-issues-api",
@@ -3704,6 +3723,7 @@ dependencies = [
  "dioxus-core-macro",
  "dioxus-signals",
  "nve-abi",
+ "nve-accessibility-web",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -4539,6 +4559,7 @@ dependencies = [
  "dioxus-signals",
  "minicbor",
  "nve-abi",
+ "nve-accessibility-web",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -4876,6 +4897,7 @@ dependencies = [
  "dioxus-signals",
  "nve-abi",
  "nve-accessibility",
+ "nve-accessibility-web",
  "nve-adaptive-paint",
  "nve-backend-headless",
  "nve-backend-skia",
@@ -5015,6 +5037,7 @@ dependencies = [
  "dioxus-core-macro",
  "js-sys",
  "nve-abi",
+ "nve-accessibility-web",
  "nve-app-scene",
  "nve-app-scene-web",
  "nve-backend-web",

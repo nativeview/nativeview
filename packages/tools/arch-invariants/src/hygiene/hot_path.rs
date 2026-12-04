@@ -425,6 +425,7 @@ pub fn check_zero_overhead_component_dispatch(idx: &RepoIndex) -> Vec<Violation>
         scanned > 0,
         "zero_overhead_component_dispatch must scan > 0 files under packages/backends/ and hosts/"
     );
+    super::component_dispatch::check_non_rust_backend_component_dispatch(idx, &mut violations);
     violations
 }
 

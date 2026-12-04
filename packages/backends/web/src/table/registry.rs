@@ -207,6 +207,7 @@ pub struct WebTableRegistry {
     ssr_slot: u128,
     ssr_text: u128,
     value_control: u128,
+    tracked_events: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -230,6 +231,7 @@ impl WebTableRegistry {
             ssr_slot: 0,
             ssr_text: 0,
             value_control: 0,
+            tracked_events: 0,
             revision: 0,
         }
     }
@@ -241,6 +243,7 @@ impl WebTableRegistry {
         let watched = system.watched_slots();
         let caps = system.capabilities();
         let owns_children = system.owns_children();
+        let tracked_events = system.tracked_events_word().is_some();
         self.slots
             .register_ordered(slot, Arc::new(system), watched, |existing| existing.priority() < prio);
         let bit = slot.bit();
@@ -255,6 +258,7 @@ impl WebTableRegistry {
         self.ssr_slot = (self.ssr_slot & !bit) | if caps.contains(WebTableCaps::SSR_SLOT) { bit } else { 0 };
         self.ssr_text = (self.ssr_text & !bit) | if caps.contains(WebTableCaps::SSR_TEXT) { bit } else { 0 };
         self.value_control = (self.value_control & !bit) | if caps.contains(WebTableCaps::VALUE_CONTROL) { bit } else { 0 };
+        self.tracked_events = (self.tracked_events & !bit) | if tracked_events { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -272,6 +276,7 @@ impl WebTableRegistry {
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
     #[inline] pub fn ssr_text_mask(&self) -> u128 { self.ssr_text }
     #[inline] pub fn value_control_mask(&self) -> u128 { self.value_control }
+    #[inline] pub fn tracked_events_mask(&self) -> u128 { self.tracked_events }
 
     #[inline]
     pub fn has_value_control_on(&self, store: &NodeStore, node: NodeId) -> bool {
