@@ -54,6 +54,7 @@ EXPECTED_WAVE1_SWIFT_PRODUCTS: tuple[str, ...] = (
     "NativeViewAppleCore",
     "NativeViewSwiftUI",
     "NativeViewAppSceneApple",
+    "NativeViewAppleImageCore",
     "NativeViewCameraApple",
     "NativeViewCameraAppleCore",
     "NativeViewChartsApple",
@@ -63,13 +64,18 @@ EXPECTED_WAVE1_SWIFT_PRODUCTS: tuple[str, ...] = (
     "NativeViewFilesystemApple",
     "NativeViewGaugeApple",
     "NativeViewHapticsApple",
+    "NativeViewImageApple",
+    "NativeViewImageSwiftUI",
     "NativeViewLinkingApple",
+    "NativeViewMediaFit",
     "NativeViewProgressApple",
     "NativeViewSecureStoreApple",
     "NativeViewSvgApple",
     "NativeViewSvgAppleCore",
     "NativeViewSvgSwiftUI",
     "NativeViewSystemEnvApple",
+    "NativeViewTextInputApple",
+    "NativeViewTextInputSwiftUI",
     "NativeViewToggleApple",
     "NativeViewWidgetsHostApple",
     "NativeViewWidgetsProviderApple",
@@ -153,10 +159,38 @@ def _create_mock_swift_repo(root: Path) -> None:
     (root / "packages/modules/linking/apple/Sources/NativeViewLinkingApple/LinkingHybridSpec.generated.swift").write_text(
         "public let nvLinkingServiceId: UInt32 = 0x0013\n", encoding="utf-8"
     )
-    app_scene_hdr = root / "packages/modules/app-scene/cxx/include/nv/app_scene"
-    app_scene_hdr.mkdir(parents=True)
-    (app_scene_hdr / "AppSceneHybridAbi.generated.h").write_text(
-        "#pragma once\n#define NV_MOD_APP_SCENE_SERVICE_ID 0x001Au\n", encoding="utf-8"
+    hybrid_mods = (
+        ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", (
+            "nv_app_scene_surface_policy.generated.h",
+            "app_scene_policy.h",
+        )),
+        ("camera", "Camera", "camera", "NV_MOD_CAMERA_SERVICE_ID", (
+            "nv_camera_policy.generated.h",
+        )),
+        ("clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", ()),
+        ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", ()),
+        ("filesystem", "Filesystem", "filesystem", "NV_MOD_FILESYSTEM_SERVICE_ID", ()),
+        ("haptics", "Haptics", "haptics", "NV_MOD_HAPTICS_SERVICE_ID", ()),
+        ("linking", "Linking", "linking", "NV_MOD_LINKING_SERVICE_ID", ()),
+        ("secure-store", "SecureStore", "secure_store", "NV_MOD_SECURE_STORE_SERVICE_ID", ()),
+        ("system-env", "SystemEnv", "system_env", "NV_MOD_SYSTEM_ENV_SERVICE_ID", ()),
+    )
+    for mod, pascal, snake, macro, extras in hybrid_mods:
+        hdr_dir = root / f"packages/modules/{mod}/cxx/include/nv/{snake}"
+        hdr_dir.mkdir(parents=True, exist_ok=True)
+        (hdr_dir / f"{pascal}HybridAbi.generated.h").write_text(
+            f"#pragma once\n#define {macro} 0x0010u\n", encoding="utf-8"
+        )
+        (hdr_dir / f"{pascal}HybridWire.generated.h").write_text(
+            "#pragma once\n", encoding="utf-8"
+        )
+        for extra in extras:
+            (hdr_dir / extra).write_text("#pragma once\n", encoding="utf-8")
+
+    widgets_abi_dir = root / "packages/modules/widgets/cxx/include/nv/widgets"
+    widgets_abi_dir.mkdir(parents=True, exist_ok=True)
+    (widgets_abi_dir / "WidgetsHybridAbi.generated.h").write_text(
+        "#pragma once\n#define NV_MOD_WIDGETS_HOST_SERVICE_ID 0x001Du\n", encoding="utf-8"
     )
     widgets_inc = root / "packages/modules/widgets/include"
     widgets_inc.mkdir(parents=True)
@@ -270,8 +304,13 @@ class SwiftMirrorStageTest(unittest.TestCase):
         self.assertIn("platforms: [.iOS(.v16), .macOS(.v13)]", pkg)
 
         found_products = re.findall(r'\.library\(name:\s*"([^"]+)"', pkg)
-        self.assertEqual(len(found_products), 26)
+        self.assertEqual(len(found_products), 32)
         self.assertEqual(tuple(found_products), EXPECTED_WAVE1_SWIFT_PRODUCTS)
+        # P0-7: CameraHybridAbi must stage and export nv_camera_policy.generated.h
+        cam_policy = out / "Sources/CameraHybridAbi/include/nv/camera/nv_camera_policy.generated.h"
+        self.assertTrue(cam_policy.is_file())
+        cam_mm = (out / "Sources/CameraHybridAbi/include/module.modulemap").read_text(encoding="utf-8")
+        self.assertIn("nv/camera/nv_camera_policy.generated.h", cam_mm)
 
         self.assertEqual(len(re.findall(r"\.binaryTarget\(", pkg)), 1)
         self.assertIn('name: "NvRuntime"', pkg)
@@ -338,6 +377,59 @@ class SwiftMirrorStageTest(unittest.TestCase):
         )
         self.assertIn(f'checksum: "{expected_sha}"', pkg)
 
+    def test_fails_loudly_on_missing_required_hybrid_or_m6_targets(self) -> None:
+        # P0-7 / P1-6: removing camera policy header must fail loudly.
+        (self.repo / "packages/modules/camera/cxx/include/nv/camera/nv_camera_policy.generated.h").unlink()
+        res = subprocess.run(
+            [
+                sys.executable, str(SWIFT_MIRROR_SCRIPT),
+                "--version", "0.1.0",
+                "--xcframework-url", "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip",
+                "--xcframework-checksum", "a" * 64,
+                "--repo-root", str(self.repo),
+                "--out", str(self.tmp / "out-missing-cam-policy"),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("nv_camera_policy.generated.h", res.stderr)
+
+        # Restore camera policy header and remove required CNvWidgetsScene header -> must fail loudly.
+        (self.repo / "packages/modules/camera/cxx/include/nv/camera/nv_camera_policy.generated.h").write_text(
+            "#pragma once\n", encoding="utf-8"
+        )
+        (self.repo / "packages/modules/widgets/include/nv_widgets_scene.h").unlink()
+        res2 = subprocess.run(
+            [
+                sys.executable, str(SWIFT_MIRROR_SCRIPT),
+                "--version", "0.1.0",
+                "--xcframework-url", "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip",
+                "--xcframework-checksum", "a" * 64,
+                "--repo-root", str(self.repo),
+                "--out", str(self.tmp / "out-missing-widgets-scene"),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(res2.returncode, 0)
+        self.assertIn("CNvWidgetsScene", res2.stderr)
+
+        # Restore widgets scene and remove required M6 NativeViewImageSwiftUI -> must fail loudly.
+        (self.repo / "packages/modules/widgets/include/nv_widgets_scene.h").write_text("#pragma once\n", encoding="utf-8")
+        shutil.rmtree(self.repo / "packages/modules/image/swiftui/Sources/NativeViewImageSwiftUI")
+        res3 = subprocess.run(
+            [
+                sys.executable, str(SWIFT_MIRROR_SCRIPT),
+                "--version", "0.1.0",
+                "--xcframework-url", "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip",
+                "--xcframework-checksum", "a" * 64,
+                "--repo-root", str(self.repo),
+                "--out", str(self.tmp / "out-missing-m6-image"),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(res3.returncode, 0)
+        self.assertIn("NativeViewImageSwiftUI", res3.stderr)
+
 
 class PackageSdkAndInstallerTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -366,7 +458,7 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
         (repo / "packages/modules/clipboard/cxx/clip.generated.h").write_text("#pragma once\n", encoding="utf-8")
         (repo / "packages/modules/clipboard/e2e").mkdir(parents=True)
         (repo / "packages/modules/clipboard/e2e/skip.txt").write_text("excluded\n", encoding="utf-8")
-        for l1 in ("canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga"):
+        for l1 in ("canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga", "nitro-bridge"):
             (repo / f"packages/modules/{l1}").mkdir(parents=True)
             (repo / f"packages/modules/{l1}/excluded.txt").write_text("excluded\n", encoding="utf-8")
 
@@ -400,7 +492,7 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
             self.assertIn("nativeview-sdk-v0.1.0/generated-files.sha256", names)
             self.assertNotIn("nativeview-sdk-v0.1.0/hosts/skia-shell/Cargo.toml", names)
             self.assertFalse(any("/e2e/" in n for n in names))
-            for l1 in ("canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga"):
+            for l1 in ("canvas", "video", "webview", "blur", "storage", "web-element", "layout-yoga", "nitro-bridge"):
                 self.assertFalse(any(f"packages/modules/{l1}" in n for n in names))
 
             manifest_f = tf.extractfile("nativeview-sdk-v0.1.0/sdk-manifest.json")
@@ -454,6 +546,104 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
         )
         self.assertNotEqual(bad_res.returncode, 0)
         self.assertIn("SHA-256 verification failed", bad_res.stderr)
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
+    def test_package_sdk_artifacts_dir_hashes_and_missing_failure(self) -> None:
+        # P0-1: --artifacts-dir (and NV_RELEASE_ARTIFACTS_DIR) populates all 13 prebuilt hashes
+        # and fails loudly if any required artifact is missing.
+        repo = self.tmp / "sdk-art-repo"
+        (repo / "cxx/cmake").mkdir(parents=True)
+        (repo / "cxx/cmake/nativeviewConfig.cmake").write_text("# config\n", encoding="utf-8")
+        (repo / "packages/core/host-cxx/include/nv/generated").mkdir(parents=True)
+        (repo / "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h").write_text(
+            "#pragma once\n", encoding="utf-8"
+        )
+
+        ver = "0.1.0"
+        expected_files = [
+            "NvRuntime.xcframework.zip",
+            f"libnv_runtime-v{ver}-aarch64-apple-darwin.tar.zst",
+            f"libnv_runtime-v{ver}-x86_64-apple-darwin.tar.zst",
+            f"libnv_runtime-v{ver}-x86_64-unknown-linux-gnu.tar.zst",
+            f"libnv_runtime-v{ver}-aarch64-unknown-linux-gnu.tar.zst",
+            f"libnv_runtime-v{ver}-x86_64-pc-windows-msvc.zip",
+            f"libnv_runtime-v{ver}-android-all.tar.zst",
+            f"nv_accessibility_windows-v{ver}-x86_64-pc-windows-msvc.zip",
+            f"nv-skia-shell-v{ver}-aarch64-apple-darwin.tar.zst",
+            f"nv-skia-shell-v{ver}-x86_64-apple-darwin.tar.zst",
+            f"nv-skia-shell-v{ver}-x86_64-unknown-linux-gnu.tar.zst",
+            f"nv-skia-shell-v{ver}-aarch64-unknown-linux-gnu.tar.zst",
+            f"nv-skia-shell-v{ver}-x86_64-pc-windows-msvc.zip",
+        ]
+        art_dir = self.tmp / "prebuilt-inputs"
+        art_dir.mkdir()
+        expected_hashes: dict[str, str] = {}
+        for fname in expected_files:
+            payload = f"artifact:{fname}".encode("utf-8")
+            (art_dir / fname).write_bytes(payload)
+            expected_hashes[fname] = hashlib.sha256(payload).hexdigest()
+        # Non-artifact sidecar must be ignored cleanly.
+        (art_dir / "NvRuntime.xcframework.zip.sha256").write_text("ignored\n", encoding="utf-8")
+
+        out_ok = self.tmp / "sdk-art-ok"
+        res_ok = subprocess.run(
+            [
+                str(PACKAGE_SDK_SCRIPT), "--version", ver, "--out", str(out_ok),
+                "--repo-root", str(repo), "--skip-codegen", "--git-sha", "deadbeef",
+                "--artifacts-dir", str(art_dir),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+        with tarfile.open(out_ok / f"nativeview-sdk-v{ver}.tar.gz", "r:gz") as tf:
+            mf = tf.extractfile(f"nativeview-sdk-v{ver}/sdk-manifest.json")
+            assert mf is not None
+            manifest = json.loads(mf.read().decode("utf-8"))
+        self.assertEqual(manifest["artifacts"]["xcframework"]["sha256"], expected_hashes["NvRuntime.xcframework.zip"])
+        self.assertEqual(
+            manifest["artifacts"]["runtime"]["android-all"]["sha256"],
+            expected_hashes[f"libnv_runtime-v{ver}-android-all.tar.zst"],
+        )
+        self.assertEqual(
+            manifest["artifacts"]["win_a11y"]["x86_64-pc-windows-msvc"]["sha256"],
+            expected_hashes[f"nv_accessibility_windows-v{ver}-x86_64-pc-windows-msvc.zip"],
+        )
+        self.assertEqual(
+            manifest["artifacts"]["skia_shell"]["aarch64-apple-darwin"]["sha256"],
+            expected_hashes[f"nv-skia-shell-v{ver}-aarch64-apple-darwin.tar.zst"],
+        )
+
+        # Missing one required artifact must fail loudly when NV_RELEASE_ARTIFACTS_DIR is set.
+        (art_dir / f"nv-skia-shell-v{ver}-x86_64-pc-windows-msvc.zip").unlink()
+        env = dict(os.environ, NV_RELEASE_ARTIFACTS_DIR=str(art_dir))
+        res_bad = subprocess.run(
+            [
+                str(PACKAGE_SDK_SCRIPT), "--version", ver, "--out", str(self.tmp / "sdk-art-bad"),
+                "--repo-root", str(repo), "--skip-codegen", "--git-sha", "deadbeef",
+            ],
+            capture_output=True, text=True, check=False, env=env,
+        )
+        self.assertNotEqual(res_bad.returncode, 0)
+        self.assertIn(f"nv-skia-shell-v{ver}-x86_64-pc-windows-msvc.zip", res_bad.stderr)
+
+    def test_xcframework_uses_rustc_staticlib_and_installers_hardened(self) -> None:
+        # P0-3: build-xcframework.sh must invoke cargo rustc --crate-type staticlib.
+        xcf_text = BUILD_XCF_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("cargo rustc --locked --release -p nativeview-runtime", xcf_text)
+        self.assertIn("--crate-type staticlib", xcf_text)
+        self.assertNotIn("cargo build --release --locked -p nativeview-runtime", xcf_text)
+
+        # P0-8: nativeview-installer.ps1 must wrap both PATH splits in @(...) for StrictMode safety.
+        ps1_text = INSTALLER_PS1_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("$entries = @($currentUserPath.Split(';')", ps1_text)
+        self.assertIn("$sessionEntries = @($env:Path.Split(';')", ps1_text)
+
+        # P2-7: nativeview-installer.sh must split POSIX dash traps with explicit signal exit codes.
+        sh_text = INSTALLER_SH_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("trap cleanup EXIT", sh_text)
+        self.assertIn("trap 'cleanup; exit 130' INT", sh_text)
+        self.assertIn("trap 'cleanup; exit 143' TERM", sh_text)
+        self.assertNotIn("trap cleanup EXIT INT TERM", sh_text)
 
     def test_help_flags_succeed_on_all_cli_scripts(self) -> None:
         for script in (PACKAGE_SDK_SCRIPT, BUILD_XCF_SCRIPT, INSTALLER_SH_SCRIPT, UPSTREAM_DIOXUS_SCRIPT):

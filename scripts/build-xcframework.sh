@@ -148,14 +148,14 @@ if [ "${SKIP_BUILD}" -eq 0 ]; then
         (
           cd "${REPO_ROOT}"
           IPHONEOS_DEPLOYMENT_TARGET=16.0 \
-            cargo build --release --locked -p nativeview-runtime --target "${triple}"
+            cargo rustc --locked --release -p nativeview-runtime --target "${triple}" --crate-type staticlib
         )
         ;;
       *-apple-darwin)
         (
           cd "${REPO_ROOT}"
           MACOSX_DEPLOYMENT_TARGET=13.0 \
-            cargo build --release --locked -p nativeview-runtime --target "${triple}"
+            cargo rustc --locked --release -p nativeview-runtime --target "${triple}" --crate-type staticlib
         )
         ;;
       *)

@@ -14,6 +14,7 @@ SKIP_CODEGEN=0
 ABI_VERSION=""
 GIT_SHA=""
 CHECKSUMS_FILE=""
+ARTIFACTS_DIR="${NV_RELEASE_ARTIFACTS_DIR:-}"
 RELEASE_BASE_URL="https://github.com/nativeview/nativeview/releases/download"
 ZSTD_LEVEL="${NV_ZSTD_LEVEL:-9}"
 
@@ -34,6 +35,8 @@ Options:
   --abi-version <N>        Override runtime ABI version in sdk-manifest.json
   --git-sha <sha>          Override git commit SHA in sdk-manifest.json
   --checksums <file>       Optional SHA256SUMS.txt to populate artifact sha256 fields
+  --artifacts-dir <dir>    Directory of prebuilt release artifacts to hash into sdk-manifest.json
+                           (defaults to NV_RELEASE_ARTIFACTS_DIR when set)
   --base-url <url>         Override GitHub Releases base download URL
   -h, --help               Show this help message and exit
 EOF
@@ -80,6 +83,11 @@ while [ "$#" -gt 0 ]; do
       CHECKSUMS_FILE="$2"
       shift 2
       ;;
+    --artifacts-dir)
+      [ "$#" -ge 2 ] || die "--artifacts-dir requires an argument"
+      ARTIFACTS_DIR="$2"
+      shift 2
+      ;;
     --base-url)
       [ "$#" -ge 2 ] || die "--base-url requires an argument"
       RELEASE_BASE_URL="${2%/}"
@@ -109,6 +117,11 @@ REPO_ROOT="$(cd "${REPO_ROOT}" && pwd)"
 
 if [ -n "${CHECKSUMS_FILE}" ] && [ ! -f "${CHECKSUMS_FILE}" ]; then
   die "--checksums file does not exist: ${CHECKSUMS_FILE}"
+fi
+
+if [ -n "${ARTIFACTS_DIR}" ]; then
+  [ -d "${ARTIFACTS_DIR}" ] || die "--artifacts-dir does not exist: ${ARTIFACTS_DIR}"
+  ARTIFACTS_DIR="$(cd "${ARTIFACTS_DIR}" && pwd)"
 fi
 
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
@@ -201,7 +214,8 @@ python3 - \
   "${ABI_VERSION}" \
   "${GIT_SHA}" \
   "${RELEASE_BASE_URL}" \
-  "${CHECKSUMS_FILE}" <<'PY'
+  "${CHECKSUMS_FILE}" \
+  "${ARTIFACTS_DIR}" <<'PY'
 import hashlib
 import json
 import os
@@ -217,6 +231,7 @@ abi_version = int(sys.argv[4])
 git_sha = sys.argv[5]
 base_url = sys.argv[6].rstrip("/")
 checksums_path = sys.argv[7]
+artifacts_dir = sys.argv[8]
 
 EXCLUDED_L1_MODULES = frozenset({
     "canvas",
@@ -226,6 +241,7 @@ EXCLUDED_L1_MODULES = frozenset({
     "storage",
     "web-element",
     "layout-yoga",
+    "nitro-bridge",
 })
 
 EXCLUDED_DIR_NAMES = frozenset({
@@ -323,8 +339,21 @@ for rel in generated_files:
 
 (stage_root / "generated-files.sha256").write_text("".join(sha_lines), encoding="utf-8")
 
-# 7. Parse optional SHA256SUMS.txt to populate artifact sha256 fields in sdk-manifest.json.
+# 7. Populate artifact sha256 lookup table from --artifacts-dir and/or --checksums.
 checksums: dict[str, str] = {}
+if artifacts_dir:
+    art_root = Path(artifacts_dir)
+    for art_path in sorted(art_root.rglob("*")):
+        if not art_path.is_file():
+            continue
+        if art_path.name.endswith(".sha256") or art_path.name == "SHA256SUMS.txt":
+            continue
+        h = hashlib.sha256()
+        with art_path.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        checksums[art_path.name] = h.hexdigest().lower()
+
 if checksums_path:
     for line in Path(checksums_path).read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
@@ -332,13 +361,19 @@ if checksums_path:
             continue
         m = re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+)$", stripped)
         if m:
-            checksums[m.group(2).strip()] = m.group(1).lower()
+            checksums[Path(m.group(2).strip()).name] = m.group(1).lower()
+
+require_checksums = bool(checksums_path or artifacts_dir)
+missing_checksums: list[str] = []
 
 
 def artifact(filename: str) -> dict[str, str]:
+    digest = checksums.get(filename, "")
+    if require_checksums and not digest:
+        missing_checksums.append(filename)
     return {
         "url": f"{base_url}/v{version}/{filename}",
-        "sha256": checksums.get(filename, ""),
+        "sha256": digest,
     }
 
 
@@ -373,6 +408,12 @@ manifest = {
         },
     },
 }
+
+if missing_checksums:
+    raise SystemExit(
+        "package-sdk.sh: error: missing required prebuilt artifact checksum(s): "
+        + ", ".join(missing_checksums)
+    )
 
 (stage_root / "sdk-manifest.json").write_text(
     json.dumps(manifest, indent=2) + "\n",

@@ -17,7 +17,7 @@ on:
         default: true
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && (startsWith(inputs.version, 'v') && inputs.version || format('v{0}', inputs.version)) || (startsWith(github.ref_name, 'v') && github.ref_name || format('v{0}', github.ref_name)) }}
   cancel-in-progress: false
 
 # Deny-all at workflow root; every job grants only its minimal required scope.
@@ -53,6 +53,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -60,6 +61,10 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="v${INPUT_VERSION#v}"
             DRY_RUN="${INPUT_DRY_RUN:-true}"
+            if [ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]; then
+              echo "::error::Live release via workflow_dispatch (dry_run=false) is only allowed on a Git tag ref (got ref_type='${REF_TYPE}', ref='${REF_NAME}')."
+              exit 1
+            fi
           else
             TAG="$REF_NAME"
             DRY_RUN="false"
@@ -86,9 +91,11 @@ jobs:
 
       - name: Verify cross-ecosystem version parity
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          python3 scripts/check-release-versions.py --version "${{ steps.meta.outputs.version }}"
+          python3 scripts/check-release-versions.py --version "$VERSION" --strict
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -101,8 +108,11 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Setup Dart SDK
-        uses: dart-lang/setup-dart@v1
+      - name: Setup Flutter & Dart SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
 
       - name: Materialize and verify ABI codegen
         shell: bash
@@ -121,7 +131,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          scripts/check-upstream-dioxus.sh
+          scripts/check-upstream-dioxus.sh --full
 
       - name: Verify Layer-0 crates with full cargo package (no --no-verify)
         shell: bash
@@ -138,17 +148,32 @@ jobs:
             cargo package --locked -p "$crate"
           done
 
-      - name: Dry-run npm packaging & import hygiene
+      - name: Install workspace npm dependencies
         shell: bash
         run: |
           set -euo pipefail
-          scripts/publish-npm.sh --version "${{ steps.meta.outputs.version }}" --dry-run
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Dry-run npm packaging & import hygiene
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/publish-npm.sh --version "$VERSION" --dry-run
 
       - name: Dry-run pub.dev packaging & .pubignore checks
         shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          scripts/publish-pub.sh --version "${{ steps.meta.outputs.version }}" --dry-run --skip-codegen
+          flutter pub get
+          scripts/publish-pub.sh --version "$VERSION" --dry-run --skip-codegen
 
   # ---------------------------------------------------------------------------
   # Stage 2: Native Matrix, XCFramework, Unified SDK, and npm Staging
@@ -199,9 +224,11 @@ jobs:
 
       - name: Build nativeview-cli (${{ matrix.target }})
         shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          cargo build --locked --release -p nativeview-cli --target "${{ matrix.target }}"
+          cargo build --locked --release -p nativeview-cli --target "$TARGET"
 
       - name: Package CLI archive (Unix)
         if: runner.os != 'Windows'
@@ -246,6 +273,7 @@ jobs:
           name: release-cli-${{ matrix.target }}
           path: dist/release/*
           if-no-files-found: error
+          overwrite: true
 
       - name: Upload raw CLI binary for npm staging
         uses: actions/upload-artifact@v4
@@ -253,6 +281,7 @@ jobs:
           name: cli-bin-${{ matrix.target }}
           path: dist/cli-bin/${{ matrix.target }}/*
           if-no-files-found: error
+          overwrite: true
 
   build-xcframework:
     name: Stage 2 · Apple NvRuntime.xcframework
@@ -294,6 +323,7 @@ jobs:
             dist/xcframework/NvRuntime.xcframework.zip
             dist/xcframework/NvRuntime.xcframework.zip.sha256
           if-no-files-found: error
+          overwrite: true
 
   build-runtimes:
     name: Stage 2 · Runtimes (${{ matrix.target }})
@@ -308,21 +338,27 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-14
             kind: unix-desktop
+            skia_feature: skia-metal
           - target: x86_64-apple-darwin
             os: macos-14
             kind: unix-desktop
+            skia_feature: skia-metal
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             kind: unix-desktop
+            skia_feature: skia-vulkan
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             kind: unix-desktop
+            skia_feature: skia-vulkan
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             kind: windows-desktop
+            skia_feature: skia-d3d
           - target: android-all
             os: ubuntu-22.04
             kind: android
+            skia_feature: ''
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -375,10 +411,12 @@ jobs:
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
           TARGET: ${{ matrix.target }}
+          SKIA_FEATURE: ${{ matrix.skia_feature }}
         run: |
           set -euo pipefail
+          cargo rustc --locked --release -p nativeview-runtime --target "$TARGET" --crate-type staticlib
           cargo build --locked --release -p nativeview-runtime --target "$TARGET"
-          cargo build --locked --release -p nativeview-skia-shell --target "$TARGET"
+          cargo build --locked --release -p nativeview-skia-shell --target "$TARGET" --features "$SKIA_FEATURE"
 
           mkdir -p dist/release
           RT_STAGE="dist/stage/libnv_runtime-v${VERSION}-${TARGET}"
@@ -403,10 +441,12 @@ jobs:
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
           TARGET: ${{ matrix.target }}
+          SKIA_FEATURE: ${{ matrix.skia_feature }}
         run: |
           $ErrorActionPreference = "Stop"
+          cargo rustc --locked --release -p nativeview-runtime --target $env:TARGET --crate-type staticlib
           cargo build --locked --release -p nativeview-runtime --target $env:TARGET
-          cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET
+          cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET --features $env:SKIA_FEATURE
           cargo build --locked --release -p nativeview-accessibility-windows --target $env:TARGET
 
           New-Item -ItemType Directory -Force -Path "dist/release" | Out-Null
@@ -415,7 +455,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$rtStage/include" | Out-Null
           foreach ($f in @("nv_runtime.lib", "nv_runtime.dll", "nv_runtime.dll.lib")) {
             $src = "target/$env:TARGET/release/$f"
-            if (Test-Path $src) { Copy-Item $src "$rtStage/$f" }
+            if (-not (Test-Path $src)) {
+              throw "Missing expected Windows runtime binary: $src"
+            }
+            Copy-Item $src "$rtStage/$f"
           }
           Copy-Item "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h" "$rtStage/include/"
           Compress-Archive -Path "$rtStage/*" -DestinationPath "dist/release/libnv_runtime-v$env:VERSION-$env:TARGET.zip" -Force
@@ -429,7 +472,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path $a11yStage | Out-Null
           foreach ($f in @("nv_accessibility_windows.dll", "nv_accessibility_windows.dll.lib")) {
             $src = "target/$env:TARGET/release/$f"
-            if (Test-Path $src) { Copy-Item $src "$a11yStage/$f" }
+            if (-not (Test-Path $src)) {
+              throw "Missing expected Windows accessibility binary: $src"
+            }
+            Copy-Item $src "$a11yStage/$f"
           }
           Compress-Archive -Path "$a11yStage/*" -DestinationPath "dist/release/nv_accessibility_windows-v$env:VERSION-$env:TARGET.zip" -Force
 
@@ -465,7 +511,7 @@ jobs:
             export "CC_${target//-/_}=${TOOLCHAIN}/${cc_bin}"
             export "AR_${target//-/_}=${TOOLCHAIN}/llvm-ar"
 
-            cargo build --locked --release -p nativeview-runtime --target "$target"
+            cargo rustc --locked --release -p nativeview-runtime --target "$target" --crate-type staticlib
             mkdir -p "${STAGE}/lib/${abi}" "${STAGE}/jniLibs/${abi}"
             cp "target/${target}/release/libnv_runtime.a" "${STAGE}/lib/${abi}/"
 
@@ -489,6 +535,7 @@ jobs:
           name: release-runtimes-${{ matrix.target }}
           path: dist/release/*
           if-no-files-found: error
+          overwrite: true
 
   build-sdk:
     name: Stage 2 · Unified SDK (.tar.gz + .tar.zst)
@@ -528,7 +575,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/sdk
-          scripts/package-sdk.sh --version "$VERSION" --out dist/sdk
+          scripts/package-sdk.sh --version "$VERSION" --out dist/sdk --artifacts-dir dist/prebuilt-inputs
           test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.gz"
           test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.zst"
 
@@ -540,6 +587,7 @@ jobs:
             dist/sdk/nativeview-sdk-v*.tar.gz
             dist/sdk/nativeview-sdk-v*.tar.zst
           if-no-files-found: error
+          overwrite: true
 
   build-npm-stage:
     name: Stage 2 · npm Dist & Platform Staging
@@ -574,6 +622,16 @@ jobs:
           name: release-xcframework
           path: dist/xcframework
 
+      - name: Install workspace npm dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
       - name: Stage npm tarballs & verify import/dist hygiene
         shell: bash
         env:
@@ -587,20 +645,17 @@ jobs:
             mkdir -p "dist/cli-binaries/${triple}"
             cp -R "${dir}/." "dist/cli-binaries/${triple}/"
           done
+          NV_XCFRAMEWORK_SHA256="$(awk '{print $1}' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
+          if ! [[ "$NV_XCFRAMEWORK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid NvRuntime.xcframework.zip SHA-256: '${NV_XCFRAMEWORK_SHA256}'"
+            exit 1
+          fi
           export NV_XCFRAMEWORK_SHA256
-          NV_XCFRAMEWORK_SHA256="$(tr -d '[:space:]' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
           scripts/publish-npm.sh \
             --version "$VERSION" \
             --dry-run \
             --cli-artifacts-dir dist/cli-binaries \
             --out-dir dist/npm-stage
-
-      - name: Upload staged npm tarballs
-        uses: actions/upload-artifact@v4
-        with:
-          name: npm-stage
-          path: dist/npm-stage/*.tgz
-          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # Stage 3: GitHub Release, SHA256SUMS.txt & SLSA L3 Provenance Attestation
@@ -610,6 +665,7 @@ jobs:
     needs: [verify-and-codegen, build-cli, build-xcframework, build-runtimes, build-sdk, build-npm-stage]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
+    environment: release
     permissions:
       contents: write
       id-token: write
@@ -631,19 +687,22 @@ jobs:
           set -euo pipefail
           cp scripts/installers/nativeview-installer.sh release-assets/nativeview-installer.sh
           cp scripts/installers/nativeview-installer.ps1 release-assets/nativeview-installer.ps1
-          rm -f release-assets/*.sha256 release-assets/SHA256SUMS.txt
+          rm -f release-assets/*.sha256 release-assets/SHA256SUMS.txt SHA256SUMS.txt
           (
             cd release-assets
-            find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
-          )
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | LC_ALL=C sort | xargs sha256sum
+          ) > SHA256SUMS.txt
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
           cat release-assets/SHA256SUMS.txt
 
       - name: Upload SHA256SUMS.txt for downstream jobs
         uses: actions/upload-artifact@v4
         with:
-          name: release-checksums
+          name: checksums-manifest
           path: release-assets/SHA256SUMS.txt
           if-no-files-found: error
+          overwrite: true
 
       - name: Attest SLSA build provenance for every release archive
         uses: actions/attest-build-provenance@v2
@@ -745,6 +804,7 @@ jobs:
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN || steps.crates-auth.outputs.token }}
+          CRATES_IO_BOOTSTRAP_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
         run: |
           set -euo pipefail
           if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
@@ -754,7 +814,7 @@ jobs:
           scripts/publish-crates.sh --version "$VERSION"
 
   publish-maven:
-    name: Stage 4b · Maven Central (21 Artifacts + Readiness Poll)
+    name: Stage 4b · Maven Central (Wave 1 Artifacts + Readiness Poll)
     needs: [verify-and-codegen, github-release, build-runtimes]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
@@ -770,21 +830,45 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          SKIP_MAVEN_UPLOAD: ${{ vars.SKIP_MAVEN_UPLOAD }}
         run: |
           set -euo pipefail
-          HOST_POM="https://repo1.maven.org/maven2/io/github/nativeview/nativeview-host-java/${VERSION}/nativeview-host-java-${VERSION}.pom"
-          STD_POM="https://repo1.maven.org/maven2/io/github/nativeview/nativeview-standard-android/${VERSION}/nativeview-standard-android-${VERSION}.pom"
-          HOST_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "$HOST_POM" || echo 000)"
-          STD_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "$STD_POM" || echo 000)"
-          if [ "$HOST_CODE" = "200" ] && [ "$STD_CODE" = "200" ]; then
+          ARTIFACTS=(
+            nativeview-host-java
+            nativeview-android-runtime
+            nativeview-backend-android
+            nativeview-backend-compose
+            nativeview-widgets-android
+            nativeview-standard-android
+          )
+          ALL_OK="true"
+          HOST_OK="false"
+          for artifact in "${ARTIFACTS[@]}"; do
+            url="https://repo1.maven.org/maven2/io/github/nativeview/${artifact}/${VERSION}/${artifact}-${VERSION}.pom"
+            code="$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)"
+            echo "Maven pre-check ${artifact}@${VERSION} -> HTTP ${code}"
+            if [ "$code" != "200" ]; then
+              ALL_OK="false"
+            elif [ "$artifact" = "nativeview-host-java" ]; then
+              HOST_OK="true"
+            fi
+          done
+
+          if [ "$ALL_OK" = "true" ]; then
             echo "already_published=true" >> "$GITHUB_OUTPUT"
-            echo "Maven Central already serves version ${VERSION}; skipping Gradle upload."
+            echo "skip_upload=true" >> "$GITHUB_OUTPUT"
+            echo "Maven Central already serves all 6 critical coordinates for ${VERSION}; skipping Gradle upload."
+          elif [ "$HOST_OK" = "true" ] || [ "${SKIP_MAVEN_UPLOAD:-false}" = "true" ]; then
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+            echo "skip_upload=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping Gradle upload (nativeview-host-java live=${HOST_OK}, SKIP_MAVEN_UPLOAD=${SKIP_MAVEN_UPLOAD:-false}); proceeding directly to propagation poll."
           else
             echo "already_published=false" >> "$GITHUB_OUTPUT"
+            echo "skip_upload=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup JDK 21
-        if: steps.maven-check.outputs.already_published != 'true'
+        if: steps.maven-check.outputs.skip_upload != 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -792,22 +876,22 @@ jobs:
           cache: gradle
 
       - name: Setup Android SDK & NDK
-        if: steps.maven-check.outputs.already_published != 'true'
+        if: steps.maven-check.outputs.skip_upload != 'true'
         uses: android-actions/setup-android@v3
 
       - name: Setup Rust toolchain (for ABI codegen)
-        if: steps.maven-check.outputs.already_published != 'true'
+        if: steps.maven-check.outputs.skip_upload != 'true'
         uses: dtolnay/rust-toolchain@stable
 
       - name: Download Android 4-ABI runtime archive
-        if: steps.maven-check.outputs.already_published != 'true'
+        if: steps.maven-check.outputs.skip_upload != 'true'
         uses: actions/download-artifact@v4
         with:
           name: release-runtimes-android-all
           path: dist/android-runtime
 
       - name: Publish and release to Maven Central
-        if: steps.maven-check.outputs.already_published != 'true'
+        if: steps.maven-check.outputs.skip_upload != 'true'
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
@@ -826,31 +910,36 @@ jobs:
           NV_ANDROID_RUNTIME_DIR="${PWD}/dist/android-unpacked/libnv_runtime-v${VERSION}-android-all"
           ./gradlew -c gradle/publish-settings.gradle.kts publishAndReleaseToMavenCentral --no-daemon
 
-      - name: Poll repo1.maven.org for HTTP 200 propagation (up to 25 min)
+      - name: Poll repo1.maven.org for HTTP 200 propagation (up to 35 min)
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
         run: |
           set -euo pipefail
-          URLS=(
-            "https://repo1.maven.org/maven2/io/github/nativeview/nativeview-host-java/${VERSION}/nativeview-host-java-${VERSION}.pom"
-            "https://repo1.maven.org/maven2/io/github/nativeview/nativeview-standard-android/${VERSION}/nativeview-standard-android-${VERSION}.pom"
+          ARTIFACTS=(
+            nativeview-host-java
+            nativeview-android-runtime
+            nativeview-backend-android
+            nativeview-backend-compose
+            nativeview-widgets-android
+            nativeview-standard-android
           )
-          MAX_SECONDS=1500
+          MAX_SECONDS=2100
           START_TS="$(date +%s)"
           DELAY=15
 
           while true; do
             ALL_OK="true"
-            for url in "${URLS[@]}"; do
+            for artifact in "${ARTIFACTS[@]}"; do
+              url="https://repo1.maven.org/maven2/io/github/nativeview/${artifact}/${VERSION}/${artifact}-${VERSION}.pom"
               code="$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)"
-              echo "Maven Central check ${url} -> HTTP ${code}"
+              echo "Maven Central check ${artifact}@${VERSION} -> HTTP ${code}"
               if [ "$code" != "200" ]; then
                 ALL_OK="false"
               fi
             done
             if [ "$ALL_OK" = "true" ]; then
-              echo "Maven Central propagation confirmed for ${VERSION}."
+              echo "Maven Central propagation confirmed for all 6 critical coordinates of ${VERSION}."
               break
             fi
             ELAPSED=$(( $(date +%s) - START_TS ))
@@ -904,9 +993,13 @@ jobs:
           set -euo pipefail
           REMOTE_URL="https://x-access-token:${MIRROR_TOKEN}@github.com/nativeview/nativeview-swift.git"
 
-          if git ls-remote --exit-code --tags "$REMOTE_URL" "refs/tags/${VERSION}" >/dev/null 2>&1; then
-            echo "Tag ${VERSION} already exists on nativeview/nativeview-swift; skipping push (idempotent)."
-            exit 0
+          set +e
+          git ls-remote --exit-code --tags "$REMOTE_URL" "refs/tags/${VERSION}" >/dev/null 2>&1
+          LS_RC=$?
+          set -e
+          if [ "$LS_RC" -ne 0 ] && [ "$LS_RC" -ne 2 ]; then
+            echo "::error::git ls-remote failed for nativeview/nativeview-swift (exit=${LS_RC}); aborting."
+            exit "$LS_RC"
           fi
 
           cargo xtask codegen abi
@@ -923,12 +1016,24 @@ jobs:
             find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
             cp -R ../nativeview-swift-staged/. .
             git add -A
+            STAGED_TREE="$(git write-tree)"
+
+            if [ "$LS_RC" -eq 0 ]; then
+              git fetch origin "refs/tags/${VERSION}:refs/tags/${VERSION}"
+              REMOTE_TREE="$(git rev-parse "refs/tags/${VERSION}^{tree}")"
+              if [ "$STAGED_TREE" != "$REMOTE_TREE" ]; then
+                echo "::error::Remote tag ${VERSION} tree (${REMOTE_TREE}) does not match staged SwiftPM mirror tree (${STAGED_TREE})."
+                exit 1
+              fi
+              echo "Tag ${VERSION} already exists on nativeview/nativeview-swift with matching tree (${STAGED_TREE}); skipping push (idempotent)."
+              exit 0
+            fi
+
             if ! git diff --cached --quiet; then
               git commit -m "Release ${VERSION}"
             fi
             git tag -a "${VERSION}" -m "NativeView SwiftPM ${VERSION}"
-            git push origin HEAD
-            git push origin "refs/tags/${VERSION}"
+            git push --atomic origin HEAD "refs/tags/${VERSION}"
           )
 
   publish-pub:
@@ -950,16 +1055,20 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Setup Dart SDK
-        uses: dart-lang/setup-dart@v1
+      - name: Setup Flutter & Dart SDK
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
 
-      - name: Materialize generated Dart files & publish 13 packages
+      - name: Materialize generated Dart files & publish 28 packages
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
         run: |
           set -euo pipefail
           cargo xtask codegen abi
+          flutter pub get
           scripts/publish-pub.sh --version "$VERSION" --skip-codegen
 
   publish-npm:
@@ -1003,6 +1112,16 @@ jobs:
           name: release-xcframework
           path: dist/xcframework
 
+      - name: Install workspace npm dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
       - name: Publish 16 @nativeview/* packages via OIDC + Provenance
         shell: bash
         env:
@@ -1016,8 +1135,12 @@ jobs:
             mkdir -p "dist/cli-binaries/${triple}"
             cp -R "${dir}/." "dist/cli-binaries/${triple}/"
           done
+          NV_XCFRAMEWORK_SHA256="$(awk '{print $1}' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
+          if ! [[ "$NV_XCFRAMEWORK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Invalid NvRuntime.xcframework.zip SHA-256: '${NV_XCFRAMEWORK_SHA256}'"
+            exit 1
+          fi
           export NV_XCFRAMEWORK_SHA256
-          NV_XCFRAMEWORK_SHA256="$(tr -d '[:space:]' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
           scripts/publish-npm.sh \
             --version "$VERSION" \
             --cli-artifacts-dir dist/cli-binaries
@@ -1053,7 +1176,7 @@ jobs:
       - name: Download SHA256SUMS.txt
         uses: actions/download-artifact@v4
         with:
-          name: release-checksums
+          name: checksums-manifest
           path: dist/checksums
 
       - name: Update nativeview/homebrew-tap Formula/nativeview.rb (idempotent)

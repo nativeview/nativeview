@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import http.server
 import io
 import json
+import os
 import re
 import subprocess
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
-import yaml
+try:
+    import yaml  # type: ignore[import-untyped]
+except ModuleNotFoundError:  # pragma: no cover
+    yaml = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -34,7 +41,9 @@ BUNDLE2_FILES: tuple[Path, ...] = (
 )
 
 
-def _load_workflow() -> dict:
+def _load_workflow() -> dict | None:
+    if yaml is None:
+        return None
     with WORKFLOW_PATH.open("r", encoding="utf-8") as fh:
         data = yaml.safe_load(fh)
     assert isinstance(data, dict)
@@ -42,6 +51,39 @@ def _load_workflow() -> dict:
     if True in data and "on" not in data:
         data["on"] = data.pop(True)
     return data
+
+
+def _extract_run_blocks_stdlib(wf_text: str) -> list[str]:
+    """Pure-stdlib extractor for YAML `run:` script bodies (works even without PyYAML)."""
+    blocks: list[str] = []
+    lines = wf_text.splitlines()
+    idx = 0
+    while idx < len(lines):
+        m = re.match(r"^(\s*)run:\s*(.*)$", lines[idx])
+        if not m:
+            idx += 1
+            continue
+        indent = len(m.group(1))
+        rest = m.group(2).strip()
+        if rest in ("|", "|-", "|+", ">", ">-", ">+"):
+            idx += 1
+            body: list[str] = []
+            while idx < len(lines):
+                line = lines[idx]
+                if line.strip() == "":
+                    body.append("")
+                    idx += 1
+                    continue
+                cur_indent = len(line) - len(line.lstrip(" "))
+                if cur_indent <= indent:
+                    break
+                body.append(line)
+                idx += 1
+            blocks.append("\n".join(body))
+        else:
+            blocks.append(rest)
+            idx += 1
+    return blocks
 
 
 def _needs_set(job: dict) -> set[str]:
@@ -75,10 +117,94 @@ def _make_tgz(dest: Path, files: dict[str, str]) -> None:
 
 class ReleaseWorkflowSpecTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.wf_text = WORKFLOW_PATH.read_text(encoding="utf-8")
         self.wf = _load_workflow()
-        self.jobs = self.wf["jobs"]
+        self.jobs = self.wf["jobs"] if self.wf is not None else {}
+
+    def test_stdlib_structural_workflow_invariants(self) -> None:
+        # P2-3: Always runs even on stdlib-only Python without PyYAML.
+        self.assertIn("permissions: {}", self.wf_text)
+        self.assertIn("'v[0-9]*.[0-9]*.[0-9]*'", self.wf_text)
+        # P2-2: Zero direct ${{ ... }} expressions inside any `run:` block.
+        run_blocks = _extract_run_blocks_stdlib(self.wf_text)
+        self.assertGreater(len(run_blocks), 10)
+        for block in run_blocks:
+            self.assertNotIn("${{", block, f"Direct GitHub expression found in run block:\n{block}")
+
+        # P2-1: Concurrency group normalizes leading 'v' for both tag push and workflow_dispatch.
+        self.assertRegex(self.wf_text, r"group:\s*release-\$\{\{.*startsWith\(inputs\.version,\s*'v'\)")
+
+        # P0-1: build-sdk passes --artifacts-dir dist/prebuilt-inputs explicitly.
+        self.assertIn("--artifacts-dir dist/prebuilt-inputs", self.wf_text)
+
+        # P0-2: XCFramework SHA-256 extracted via awk '{print $1}' and validated as 64-hex.
+        self.assertNotIn("tr -d '[:space:]' < dist/xcframework/NvRuntime.xcframework.zip.sha256", self.wf_text)
+        self.assertEqual(
+            self.wf_text.count("awk '{print $1}' < dist/xcframework/NvRuntime.xcframework.zip.sha256"),
+            2,
+        )
+
+        # P0-3: staticlib builds use cargo rustc --crate-type staticlib; Windows fails on missing binaries.
+        self.assertGreaterEqual(
+            self.wf_text.count("cargo rustc --locked --release -p nativeview-runtime"),
+            3,
+        )
+        self.assertIn('throw "Missing expected Windows runtime binary: $src"', self.wf_text)
+        self.assertIn('throw "Missing expected Windows accessibility binary: $src"', self.wf_text)
+
+        # P0-4: SHA256SUMS.txt generated outside release-assets/ then moved in and verified with -c.
+        self.assertIn("! -name 'SHA256SUMS.txt'", self.wf_text)
+        self.assertIn("mv SHA256SUMS.txt release-assets/SHA256SUMS.txt", self.wf_text)
+        self.assertIn("sha256sum -c SHA256SUMS.txt", self.wf_text)
+
+        # P0-5: Flutter SDK action + flutter pub get in Stage 1 and publish-pub.
+        self.assertGreaterEqual(self.wf_text.count("uses: subosito/flutter-action@v2"), 2)
+        self.assertGreaterEqual(self.wf_text.count("flutter pub get"), 2)
+
+        # P0-6: workspace npm ci before publish-npm.sh in verify-and-codegen, build-npm-stage, publish-npm.
+        self.assertGreaterEqual(self.wf_text.count("npm ci --no-audit --no-fund"), 3)
+
+        # P1-1: live workflow_dispatch requires ref_type == tag.
+        self.assertIn('REF_TYPE: ${{ github.ref_type }}', self.wf_text)
+        self.assertIn('[ "$DRY_RUN" != "true" ] && [ "$REF_TYPE" != "tag" ]', self.wf_text)
+
+        # P1-2: checksums-manifest renamed so pattern: release-* never pulls stale checksums.
+        self.assertNotIn("name: release-checksums", self.wf_text)
+        self.assertIn("name: checksums-manifest", self.wf_text)
+
+        # P1-3: nv-skia-shell built with explicit GPU features per OS.
+        for feat in ("skia-metal", "skia-vulkan", "skia-d3d"):
+            self.assertIn(f"skia_feature: {feat}", self.wf_text)
+
+        # P1-4: Stage 1 uses --strict and --full.
+        self.assertIn('scripts/check-release-versions.py --version "$VERSION" --strict', self.wf_text)
+        self.assertIn("scripts/check-upstream-dioxus.sh --full", self.wf_text)
+
+        # P1-5: Maven probes all 6 critical coordinates and uses 35 min timeout + SKIP_MAVEN_UPLOAD guard.
+        for coord in (
+            "nativeview-host-java",
+            "nativeview-android-runtime",
+            "nativeview-backend-android",
+            "nativeview-backend-compose",
+            "nativeview-widgets-android",
+            "nativeview-standard-android",
+        ):
+            self.assertGreaterEqual(self.wf_text.count(coord), 2, f"missing Maven probe for {coord}")
+        self.assertIn("MAX_SECONDS=2100", self.wf_text)
+        self.assertIn("SKIP_MAVEN_UPLOAD", self.wf_text)
+
+        # P1-6: Swift mirror distinguishes ls-remote exit 2, checks tree hash, uses git push --atomic.
+        self.assertIn('[ "$LS_RC" -ne 0 ] && [ "$LS_RC" -ne 2 ]', self.wf_text)
+        self.assertIn('STAGED_TREE="$(git write-tree)"', self.wf_text)
+        self.assertIn('REMOTE_TREE="$(git rev-parse "refs/tags/${VERSION}^{tree}")"', self.wf_text)
+        self.assertIn('git push --atomic origin HEAD "refs/tags/${VERSION}"', self.wf_text)
+
+        # P2-5: Redundant npm-stage artifact upload removed.
+        self.assertNotIn("name: npm-stage", self.wf_text)
 
     def test_triggers_use_valid_fnmatch_glob_and_workflow_dispatch(self) -> None:
+        if self.wf is None:
+            self.skipTest("PyYAML not installed")
         triggers = self.wf["on"]
         tags = triggers["push"]["tags"]
         self.assertEqual(tags, ["v[0-9]*.[0-9]*.[0-9]*"])
@@ -92,6 +218,8 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertIs(dispatch_inputs["dry_run"].get("default"), True)
 
     def test_root_permissions_deny_all_and_oidc_strictly_isolated(self) -> None:
+        if self.wf is None:
+            self.skipTest("PyYAML not installed")
         self.assertEqual(self.wf.get("permissions"), {})
 
         expected_oidc_jobs = {
@@ -122,6 +250,14 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
             self.assertNotIn("attestations", perms, f"job {name} should not request attestations")
 
     def test_stage4_environment_and_ordering_gates(self) -> None:
+        if self.wf is None:
+            self.skipTest("PyYAML not installed")
+        # P1-1: github-release AND all Stage 4 jobs must be gated on environment: release.
+        self.assertEqual(
+            self.jobs["github-release"].get("environment"),
+            "release",
+            "github-release must be gated on environment: release",
+        )
         stage4_jobs = (
             "publish-crates",
             "publish-maven",
@@ -137,6 +273,20 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
                 "release",
                 f"{name} must be gated on environment: release",
             )
+
+        # P1-2: Every actions/upload-artifact@v4 step must set overwrite: true.
+        upload_steps = 0
+        for job_name, job in self.jobs.items():
+            for step in job.get("steps", []):
+                uses = step.get("uses", "")
+                if uses.startswith("actions/upload-artifact@"):
+                    upload_steps += 1
+                    self.assertIs(
+                        step.get("with", {}).get("overwrite"),
+                        True,
+                        f"{job_name} step {step.get('name')!r} missing overwrite: true",
+                    )
+        self.assertGreaterEqual(upload_steps, 6)
 
         # publish-npm must wait for github-release AND publish-maven
         npm_needs = _needs_set(self.jobs["publish-npm"])
@@ -162,6 +312,8 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertTrue(set(stage4_jobs).issubset(smoke_needs))
 
     def test_stage1_preflight_checks_present(self) -> None:
+        if self.wf is None:
+            self.skipTest("PyYAML not installed")
         stage1_text = "\n".join(
             step.get("run", "") for step in self.jobs["verify-and-codegen"]["steps"]
         )
@@ -214,17 +366,32 @@ class CheckReleaseVersionsTest(unittest.TestCase):
 
         pub_paths = (
             "packages/core/host-dart/pubspec.yaml",
+            "packages/modules/media-fit/dart/pubspec.yaml",
             "packages/backends/flutter/pubspec.yaml",
             "packages/modules/camera/dart/pubspec.yaml",
+            "packages/modules/charts/dart/pubspec.yaml",
             "packages/modules/clipboard/dart/pubspec.yaml",
+            "packages/modules/date-text/dart/pubspec.yaml",
             "packages/modules/filesystem/dart/pubspec.yaml",
+            "packages/modules/gauge/dart/pubspec.yaml",
             "packages/modules/haptics/dart/pubspec.yaml",
+            "packages/modules/image/dart/pubspec.yaml",
             "packages/modules/linking/dart/pubspec.yaml",
+            "packages/modules/progress/dart/pubspec.yaml",
             "packages/modules/secure-store/dart/pubspec.yaml",
             "packages/modules/svg/dart/pubspec.yaml",
             "packages/modules/system-env/dart/pubspec.yaml",
+            "packages/modules/text-input/dart/pubspec.yaml",
+            "packages/modules/toggle/dart/pubspec.yaml",
             "packages/modules/camera/flutter/pubspec.yaml",
+            "packages/modules/charts/flutter/pubspec.yaml",
+            "packages/modules/date-text/flutter/pubspec.yaml",
+            "packages/modules/gauge/flutter/pubspec.yaml",
+            "packages/modules/image/flutter/pubspec.yaml",
+            "packages/modules/progress/flutter/pubspec.yaml",
             "packages/modules/svg/flutter/pubspec.yaml",
+            "packages/modules/text-input/flutter/pubspec.yaml",
+            "packages/modules/toggle/flutter/pubspec.yaml",
             "packages/packs/standard-flutter/pubspec.yaml",
         )
         for rel in pub_paths:
@@ -409,6 +576,90 @@ class PublishCratesTopoSortTest(unittest.TestCase):
             )
             self.assertEqual(res.stdout.strip(), expected)
 
+    def test_oidc_token_refresh_honors_interval_and_bootstrap_override(self) -> None:
+        # P1-7: Verify GitHub OIDC -> crates.io trusted_publishing/tokens exchange.
+        requests_seen: list[tuple[str, str]] = []
+
+        class MockHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                requests_seen.append(("GET", self.path))
+                if self.headers.get("Authorization") != "bearer mock-actions-token":
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                body = json.dumps({"value": "mock-oidc-jwt"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                requests_seen.append(("POST", self.path))
+                if payload.get("jwt") != "mock-oidc-jwt":
+                    self.send_response(400)
+                    self.end_headers()
+                    return
+                body = json.dumps({"token": "fresh-crates-token"}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, _format: str, *_args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base_env = {
+                **os.environ,
+                "ACTIONS_ID_TOKEN_REQUEST_URL": f"http://127.0.0.1:{port}/oidc?run=1",
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "mock-actions-token",
+                "NV_CRATES_OIDC_TOKEN_URL": f"http://127.0.0.1:{port}/api/v1/trusted_publishing/tokens",
+                "NV_OIDC_REFRESH_SECONDS": "1200",
+                "CARGO_REGISTRY_TOKEN": "old-token",
+                "CRATES_IO_BOOTSTRAP_TOKEN": "",
+            }
+            # 1. Stale token (>= 1200s) must trigger refresh.
+            stale_env = {**base_env, "NV_OIDC_MINTED_AT": str(int(time.time()) - 1300)}
+            res = subprocess.run(
+                ["bash", str(PUBLISH_CRATES), "--refresh-oidc-once"],
+                capture_output=True, text=True, check=False, env=stale_env,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("REFRESHED=true", res.stdout)
+            self.assertNotIn("fresh-crates-token", res.stdout + res.stderr)
+            self.assertIn(("GET", "/oidc?run=1&audience=crates.io"), requests_seen)
+            self.assertIn(("POST", "/api/v1/trusted_publishing/tokens"), requests_seen)
+
+            # 2. Fresh token (< 1200s) must NOT refresh.
+            requests_seen.clear()
+            fresh_env = {**base_env, "NV_OIDC_MINTED_AT": str(int(time.time()))}
+            res2 = subprocess.run(
+                ["bash", str(PUBLISH_CRATES), "--refresh-oidc-once"],
+                capture_output=True, text=True, check=False, env=fresh_env,
+            )
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertIn("REFRESHED=false", res2.stdout)
+            self.assertEqual(requests_seen, [])
+
+            # 3. Bootstrap token present must skip OIDC refresh even if stale.
+            boot_env = {**stale_env, "CRATES_IO_BOOTSTRAP_TOKEN": "bootstrap-secret"}
+            res3 = subprocess.run(
+                ["bash", str(PUBLISH_CRATES), "--refresh-oidc-once"],
+                capture_output=True, text=True, check=False, env=boot_env,
+            )
+            self.assertEqual(res3.returncode, 0, res3.stderr)
+            self.assertIn("REFRESHED=false", res3.stdout)
+            self.assertEqual(requests_seen, [])
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 class PublishersAndSmokeHelpersTest(unittest.TestCase):
     def test_npm_tarball_hygiene_rejects_relative_escapes_and_accepts_clean(self) -> None:
@@ -458,6 +709,224 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("../../", bad.stderr)
 
+            # P0-6: Guarded nativeviewLocalDev block in .gradle is allowed; unguarded or else-branch is rejected.
+            guarded_gradle_tgz = Path(tmp) / "guarded-gradle.tgz"
+            _make_tgz(
+                guarded_gradle_tgz,
+                {
+                    "package/package.json": json.dumps(
+                        {
+                            "name": "@nativeview/nitro-ui",
+                            "version": "0.1.0",
+                            "exports": {".": "./dist/index.js"},
+                        }
+                    ),
+                    "package/dist/index.js": "export const ok = true;\n",
+                    "package/android/build.gradle": (
+                        'if (findProperty("nativeviewLocalDev")?.toString()?.toBoolean()) {\n'
+                        '  def nvRepoRoot = new File(buildscript.sourceFile.parentFile, "../../..").canonicalFile\n'
+                        '  android.sourceSets.main.java.srcDirs(new File(nvRepoRoot, "packages/core/host-java/src/main/java"))\n'
+                        '} else {\n'
+                        '  dependencies { api("io.github.nativeview:nativeview-host-java:0.1.0") }\n'
+                        '}\n'
+                    ),
+                },
+            )
+            ok_gradle = subprocess.run(
+                ["bash", str(PUBLISH_NPM), "--verify-tarball", str(guarded_gradle_tgz), "--version", "0.1.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(ok_gradle.returncode, 0, ok_gradle.stderr)
+
+            unguarded_gradle_tgz = Path(tmp) / "unguarded-gradle.tgz"
+            _make_tgz(
+                unguarded_gradle_tgz,
+                {
+                    "package/package.json": json.dumps(
+                        {
+                            "name": "@nativeview/nitro-ui",
+                            "version": "0.1.0",
+                            "exports": {".": "./dist/index.js"},
+                        }
+                    ),
+                    "package/dist/index.js": "export const ok = true;\n",
+                    "package/android/build.gradle": (
+                        'def nvRepoRoot = new File(buildscript.sourceFile.parentFile, "../../..").canonicalFile\n'
+                    ),
+                },
+            )
+            bad_gradle = subprocess.run(
+                ["bash", str(PUBLISH_NPM), "--verify-tarball", str(unguarded_gradle_tgz), "--version", "0.1.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_gradle.returncode, 0)
+            self.assertIn("../../", bad_gradle.stderr)
+
+            else_escape_tgz = Path(tmp) / "else-escape-gradle.tgz"
+            _make_tgz(
+                else_escape_tgz,
+                {
+                    "package/package.json": json.dumps(
+                        {
+                            "name": "@nativeview/nitro-ui",
+                            "version": "0.1.0",
+                            "exports": {".": "./dist/index.js"},
+                        }
+                    ),
+                    "package/dist/index.js": "export const ok = true;\n",
+                    "package/android/build.gradle": (
+                        'if (findProperty("nativeviewLocalDev")?.toString()?.toBoolean()) {\n'
+                        '  println("dev")\n'
+                        '} else {\n'
+                        '  def badRoot = new File(buildscript.sourceFile.parentFile, "../../..").canonicalFile\n'
+                        '}\n'
+                    ),
+                },
+            )
+            bad_else = subprocess.run(
+                ["bash", str(PUBLISH_NPM), "--verify-tarball", str(else_escape_tgz), "--version", "0.1.0"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_else.returncode, 0)
+            self.assertIn("../../", bad_else.stderr)
+
+    def test_npm_stamps_xcframework_sha_in_temp_staging_copy_only(self) -> None:
+        # P0-2 & P0-6: verify Package.swift / podspec checksum stamping without mutating source tree,
+        # and verify tsc fallback uses `npx --yes -p typescript tsc`.
+        npm_script_text = PUBLISH_NPM.read_text(encoding="utf-8")
+        self.assertIn("npx --yes -p typescript tsc", npm_script_text)
+
+        sha = "a1b2c3d4" * 8
+        with tempfile.TemporaryDirectory() as tmp:
+            nitro_src = Path(tmp) / "nitro-src"
+            nitro_src.mkdir()
+            orig_pkg_swift = (
+                '// swift-tools-version: 6.0\n'
+                'var targets: [Target] = [\n'
+                '  .binaryTarget(name: "NvRuntime", path: "ios/NvRuntime.xcframework"),\n'
+                ']\n'
+            )
+            (nitro_src / "Package.swift").write_text(orig_pkg_swift, encoding="utf-8")
+            nitro_dst = Path(tmp) / "nitro-staged"
+
+            res = subprocess.run(
+                [
+                    "bash", str(PUBLISH_NPM),
+                    "--version", "0.1.0",
+                    "--xcframework-sha256", sha,
+                    "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{nitro_dst}",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            # Working tree must remain untouched.
+            self.assertEqual((nitro_src / "Package.swift").read_text(encoding="utf-8"), orig_pkg_swift)
+            staged_swift = (nitro_dst / "Package.swift").read_text(encoding="utf-8")
+            self.assertIn(
+                'url: "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip"',
+                staged_swift,
+            )
+            self.assertIn(f'checksum: "{sha}"', staged_swift)
+
+            # @nativeview/rn podspec checksum stamping.
+            rn_src = Path(tmp) / "rn-src"
+            rn_src.mkdir()
+            orig_podspec = 'NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"\n'
+            (rn_src / "NativeViewReactNative.podspec").write_text(orig_podspec, encoding="utf-8")
+            rn_dst = Path(tmp) / "rn-staged"
+            res_rn = subprocess.run(
+                [
+                    "bash", str(PUBLISH_NPM),
+                    "--version", "0.1.0",
+                    "--xcframework-sha256", sha,
+                    "--stage-package", f"@nativeview/rn:{rn_src}:{rn_dst}",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res_rn.returncode, 0, res_rn.stderr)
+            self.assertEqual(
+                (rn_src / "NativeViewReactNative.podspec").read_text(encoding="utf-8"),
+                orig_podspec,
+            )
+            self.assertEqual(
+                (rn_dst / "NativeViewReactNative.podspec").read_text(encoding="utf-8"),
+                f'NV_XCFRAMEWORK_SHA256 = "{sha}"\n',
+            )
+
+            # Malformed NV_XCFRAMEWORK_SHA256 (e.g. with trailing filename) must fail even in --dry-run.
+            bad_sha = subprocess.run(
+                [
+                    "bash", str(PUBLISH_NPM),
+                    "--version", "0.1.0",
+                    "--dry-run",
+                    "--xcframework-sha256", f"{sha}  NvRuntime.xcframework.zip",
+                    "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'bad-dst'}",
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad_sha.returncode, 0)
+            self.assertIn("invalid NV_XCFRAMEWORK_SHA256", bad_sha.stderr)
+
+            # Missing NV_XCFRAMEWORK_SHA256 must fail in live mode (no --dry-run).
+            missing_live = subprocess.run(
+                [
+                    "bash", str(PUBLISH_NPM),
+                    "--version", "0.1.0",
+                    "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'missing-dst'}",
+                ],
+                capture_output=True, text=True, check=False,
+                env={k: v for k, v in os.environ.items() if k != "NV_XCFRAMEWORK_SHA256"},
+            )
+            self.assertNotEqual(missing_live.returncode, 0)
+            self.assertIn("NV_XCFRAMEWORK_SHA256", missing_live.stderr)
+
+    def test_pub_tool_selection_and_28_wave1_packages(self) -> None:
+        # P0-5: flutter pub publish for sdk: flutter packages vs dart pub publish for pure-Dart packages.
+        with tempfile.TemporaryDirectory() as tmp:
+            dart_pkg = Path(tmp) / "pure_dart"
+            dart_pkg.mkdir()
+            (dart_pkg / "pubspec.yaml").write_text(
+                "name: nativeview_host\nversion: 0.1.0\nenvironment:\n  sdk: ^3.6.0\n",
+                encoding="utf-8",
+            )
+            flutter_pkg = Path(tmp) / "flutter_pkg"
+            flutter_pkg.mkdir()
+            (flutter_pkg / "pubspec.yaml").write_text(
+                "name: nativeview_image_flutter\nversion: 0.1.0\ndependencies:\n  flutter:\n    sdk: flutter\n",
+                encoding="utf-8",
+            )
+            r_dart = subprocess.run(
+                ["bash", str(PUBLISH_PUB), "--pub-tool", str(dart_pkg)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(r_dart.stdout.strip(), "dart")
+            r_flutter = subprocess.run(
+                ["bash", str(PUBLISH_PUB), "--pub-tool", str(flutter_pkg)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(r_flutter.stdout.strip(), "flutter")
+
+        pub_text = PUBLISH_PUB.read_text(encoding="utf-8")
+        self.assertIn("28 packages across 4 layers", pub_text)
+        for pkg in (
+            "nativeview_media_fit_dart",
+            "nativeview_charts_dart",
+            "nativeview_date_text_dart",
+            "nativeview_gauge_dart",
+            "nativeview_image_dart",
+            "nativeview_progress_dart",
+            "nativeview_text_input_dart",
+            "nativeview_toggle_dart",
+            "nativeview_charts_flutter",
+            "nativeview_date_text_flutter",
+            "nativeview_gauge_flutter",
+            "nativeview_image_flutter",
+            "nativeview_progress_flutter",
+            "nativeview_text_input_flutter",
+            "nativeview_toggle_flutter",
+        ):
+            self.assertIn(f'"{pkg}:', pub_text)
+
     def test_pubignore_validator_blocks_generated_ignores_outside_test(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ok_dir = Path(tmp) / "ok_pkg"
@@ -496,6 +965,13 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         for ch in ("crates", "npm", "swift", "maven", "pub", "cmake", "homebrew"):
             self.assertIn(f"[channel: {ch}]", res.stdout)
+
+        # P0-9 & P2-6: SceneReader class name, -DNV_RUNTIME_SKIP_CARGO=ON, and '*' strip in SHA256SUMS lookup.
+        smoke_text = SMOKE_RELEASE.read_text(encoding="utf-8")
+        self.assertIn("print(SceneReader);", smoke_text)
+        self.assertNotIn("NvSceneReader", smoke_text)
+        self.assertIn("-DNV_RUNTIME_SKIP_CARGO=ON", smoke_text)
+        self.assertIn(r'sub(/^\*/, "", file)', smoke_text)
 
 
 class ZeroLegacyPrefixTest(unittest.TestCase):

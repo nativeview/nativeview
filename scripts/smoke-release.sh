@@ -257,7 +257,7 @@ EOF
 import 'package:nativeview_host/nativeview_host.dart';
 
 void main() {
-  print(NvSceneReader);
+  print(SceneReader);
 }
 EOF
   (cd "$dir" && dart pub get && dart analyze)
@@ -279,7 +279,18 @@ smoke_cmake() {
   mkdir -p "${dir}/src"
   curl -fsSL "$sums_url" -o "${dir}/SHA256SUMS.txt"
   local sdk_sha
-  sdk_sha="$(awk -v f="nativeview-sdk-v${VERSION}.tar.gz" '$2 == f {print $1; exit}' "${dir}/SHA256SUMS.txt")"
+  sdk_sha="$(awk -v f="nativeview-sdk-v${VERSION}.tar.gz" '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    {
+      file = $2
+      sub(/^\*/, "", file)
+      sub(/^.*\//, "", file)
+      if (file == f) {
+        print $1
+        exit
+      }
+    }
+  ' "${dir}/SHA256SUMS.txt")"
   if [ -z "$sdk_sha" ]; then
     echo "error: nativeview-sdk-v${VERSION}.tar.gz not found in SHA256SUMS.txt" >&2
     return 1
@@ -307,7 +318,7 @@ EOF
 
   # Strip cargo/rustc directories from PATH to prove zero-Rust C/C++ consumption.
   local clean_path="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
-  PATH="$clean_path" cmake_configure "$dir" "${dir}/build"
+  PATH="$clean_path" cmake_configure "$dir" "${dir}/build" -DNV_RUNTIME_SKIP_CARGO=ON
   PATH="$clean_path" cmake --build "${dir}/build"
   echo "  [pass] CMake FetchContent zero-Rust build succeeded."
 }

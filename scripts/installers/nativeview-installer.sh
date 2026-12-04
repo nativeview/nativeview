@@ -154,7 +154,9 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/nv-installer.XXXXXX")"
 cleanup() {
   rm -rf "${TMP_DIR}"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 if [ -z "${NV_VERSION}" ]; then
   printf 'Resolving latest NativeView release...\n' >&2

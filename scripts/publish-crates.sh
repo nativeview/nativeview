@@ -18,6 +18,9 @@ MANIFEST_PATH="Cargo.toml"
 MODE="publish"
 SPARSE_CRATE=""
 MAX_PUBLISH_ATTEMPTS=6
+OIDC_REFRESH_INTERVAL_SECONDS="${NV_OIDC_REFRESH_SECONDS:-1200}"
+CRATES_OIDC_TOKEN_URL="${NV_CRATES_OIDC_TOKEN_URL:-https://crates.io/api/v1/trusted_publishing/tokens}"
+OIDC_MINTED_AT="${NV_OIDC_MINTED_AT:-$(date +%s)}"
 
 usage() {
   cat <<'EOF'
@@ -30,6 +33,7 @@ Options:
   --manifest-path <path>    Path to root Cargo.toml (default: Cargo.toml)
   --topo-sort-stdin         Internal/test helper: read cargo metadata JSON on stdin and print layers JSON
   --sparse-url <crate>      Internal/test helper: print crates.io sparse index URL for <crate>
+  --refresh-oidc-once       Internal/test helper: exercise OIDC token refresh and print status
   -h, --help                Show this help
 EOF
 }
@@ -60,6 +64,10 @@ while [ $# -gt 0 ]; do
       MODE="sparse-url"
       SPARSE_CRATE="${2:-}"
       shift 2
+      ;;
+    --refresh-oidc-once)
+      MODE="refresh-oidc-once"
+      shift
       ;;
     -h|--help)
       usage
@@ -192,6 +200,58 @@ if [ "$MODE" = "topo-sort-stdin" ]; then
   exit 0
 fi
 
+maybe_refresh_oidc_token() {
+  local force="${1:-false}"
+  if [ "$DRY_RUN" = "true" ]; then
+    return 0
+  fi
+  if [ -n "${CRATES_IO_BOOTSTRAP_TOKEN:-}" ]; then
+    return 0
+  fi
+  if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+    return 0
+  fi
+
+  local now elapsed
+  now="$(date +%s)"
+  elapsed=$(( now - OIDC_MINTED_AT ))
+  if [ "$force" != "true" ] && [ -n "${CARGO_REGISTRY_TOKEN:-}" ] && [ "$elapsed" -lt "$OIDC_REFRESH_INTERVAL_SECONDS" ]; then
+    return 0
+  fi
+
+  local req_url="${ACTIONS_ID_TOKEN_REQUEST_URL}"
+  case "$req_url" in
+    *\?*) req_url="${req_url}&audience=crates.io" ;;
+    *) req_url="${req_url}?audience=crates.io" ;;
+  esac
+
+  local oidc_resp jwt payload token_resp new_token
+  oidc_resp="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$req_url")"
+  jwt="$(python3 -c 'import json,sys; v=json.load(sys.stdin).get("value",""); sys.exit(1) if not v else print(v)' <<<"$oidc_resp")"
+  payload="$(python3 -c 'import json,sys; print(json.dumps({"jwt": sys.argv[1]}))' "$jwt")"
+  token_resp="$(curl -fsSL -X POST \
+    -H "Content-Type: application/json" \
+    -H "User-Agent: nativeview-release-publisher" \
+    -d "$payload" \
+    "$CRATES_OIDC_TOKEN_URL")"
+  new_token="$(python3 -c 'import json,sys; t=json.load(sys.stdin).get("token",""); sys.exit(1) if not t else print(t)' <<<"$token_resp")"
+
+  export CARGO_REGISTRY_TOKEN="$new_token"
+  OIDC_MINTED_AT="$(date +%s)"
+  echo "  [auth] Refreshed crates.io OIDC Trusted Publishing token (elapsed=${elapsed}s)."
+}
+
+if [ "$MODE" = "refresh-oidc-once" ]; then
+  before_token="${CARGO_REGISTRY_TOKEN:-}"
+  maybe_refresh_oidc_token "false"
+  if [ "${CARGO_REGISTRY_TOKEN:-}" != "$before_token" ]; then
+    echo "REFRESHED=true"
+  else
+    echo "REFRESHED=false"
+  fi
+  exit 0
+fi
+
 if [ -z "$VERSION" ]; then
   echo "error: --version is required" >&2
   usage >&2
@@ -317,6 +377,7 @@ PY
       fi
       echo "  [rate-limit] HTTP 429 for ${crate}; sleeping ${wait_s}s before retry..." >&2
       sleep "$wait_s"
+      maybe_refresh_oidc_token
       backoff=$(( backoff * 2 ))
       [ "$backoff" -gt 600 ] && backoff=600
       attempt=$(( attempt + 1 ))
@@ -345,6 +406,7 @@ for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
     [ -n "$crate_line" ] && LAYER_CRATES+=("$crate_line")
   done < <(python3 -c 'import json,sys; print("\n".join(json.loads(sys.argv[1])[int(sys.argv[2])]))' "$LAYERS_JSON" "$idx")
   echo "=== Layer ${idx} (${#LAYER_CRATES[@]} crate(s)) ==="
+  maybe_refresh_oidc_token
   PUBLISHED_IN_LAYER=()
 
   for crate in "${LAYER_CRATES[@]}"; do

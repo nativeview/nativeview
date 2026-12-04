@@ -15,6 +15,8 @@ DIST_TAG=""
 CLI_ARTIFACTS_DIR=""
 OUT_DIR=""
 VERIFY_TARBALL=""
+STAGE_PACKAGE_SPEC=""
+XCFRAMEWORK_SHA256="${NV_XCFRAMEWORK_SHA256:-}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGISTRY_URL="https://registry.npmjs.org"
 MAX_WAIT_SECONDS=180
@@ -24,13 +26,15 @@ usage() {
 Usage: scripts/publish-npm.sh --version <X.Y.Z> [options]
 
 Options:
-  --version <X.Y.Z>          Release version (required)
-  --dry-run                  Build, stage, pack, and verify tarballs without publishing
-  --tag <latest|next>        npm dist-tag (default: 'next' for prereleases, else 'latest')
-  --cli-artifacts-dir <dir>  Directory containing <triple>/nv(.exe) binaries for @nativeview/cli-*
-  --out-dir <dir>            Optional directory to retain packed .tgz tarballs
-  --verify-tarball <tgz>     Internal/test helper: inspect one .tgz for relative-import/dist hygiene
-  -h, --help                 Show this help
+  --version <X.Y.Z>                Release version (required)
+  --dry-run                        Build, stage, pack, and verify tarballs without publishing
+  --tag <latest|next>              npm dist-tag (default: 'next' for prereleases, else 'latest')
+  --cli-artifacts-dir <dir>        Directory containing <triple>/nv(.exe) binaries for @nativeview/cli-*
+  --xcframework-sha256 <64-hex>    SHA-256 of NvRuntime.xcframework.zip (defaults to NV_XCFRAMEWORK_SHA256)
+  --out-dir <dir>                  Optional directory to retain packed .tgz tarballs
+  --verify-tarball <tgz>           Internal/test helper: inspect one .tgz for relative-import/dist hygiene
+  --stage-package <pkg:src:dst>    Internal/test helper: stage & stamp a package copy without mutating src
+  -h, --help                       Show this help
 EOF
 }
 
@@ -56,8 +60,16 @@ while [ $# -gt 0 ]; do
       OUT_DIR="${2:-}"
       shift 2
       ;;
+    --xcframework-sha256)
+      XCFRAMEWORK_SHA256="${2:-}"
+      shift 2
+      ;;
     --verify-tarball)
       VERIFY_TARBALL="${2:-}"
+      shift 2
+      ;;
+    --stage-package)
+      STAGE_PACKAGE_SPEC="${2:-}"
       shift 2
       ;;
     -h|--help)
@@ -166,18 +178,65 @@ with tarfile.open(tgz_path, "r:gz") as tf:
             )
             sys.exit(1)
 
-    # Scan packed source/build files for forbidden '../../' relative monorepo escapes.
+    # Scan packed source/build files for forbidden '../../' relative monorepo escapes
+    # and unstamped XCFramework placeholders.
+    # In .gradle files, '../../' is permitted ONLY inside an explicit `if (...nativeviewLocalDev...) { ... }` guard.
     violations = []
+    placeholder_violations = []
+    local_dev_if_re = re.compile(r"^\s*if\s*\([^{}]*\bnativeviewLocalDev\b[^{}]*\)\s*\{")
     for name, member in sorted(members.items()):
         if not name.endswith(TEXT_EXTS):
             continue
         raw = tf.extractfile(member).read().decode("utf-8", errors="replace")
+        is_gradle = name.endswith((".gradle", ".gradle.kts"))
+        in_local_dev_guard = False
+        guard_depth = 0
         for lineno, line in enumerate(raw.splitlines(), 1):
+            if "<NV_XCFRAMEWORK_SHA256>" in line or "<sha256-from-SHA256SUMS.txt>" in line:
+                placeholder_violations.append((name, lineno, line.strip()[:120]))
+
+            line_guarded = False
+            if is_gradle:
+                stripped = line.strip()
+                if not in_local_dev_guard and local_dev_if_re.match(line):
+                    in_local_dev_guard = True
+                    guard_depth = line.count("{") - line.count("}")
+                    line_guarded = True
+                    if guard_depth <= 0:
+                        in_local_dev_guard = False
+                        guard_depth = 0
+                elif in_local_dev_guard:
+                    # Closing the if-block (including `} else {`) exits the local-dev guard.
+                    if stripped.startswith("}"):
+                        guard_depth += line.count("{") - line.count("}")
+                        if guard_depth <= 0 or re.match(r"^\}\s*else\b", stripped):
+                            in_local_dev_guard = False
+                            guard_depth = 0
+                        else:
+                            line_guarded = True
+                    else:
+                        line_guarded = True
+                        guard_depth += line.count("{") - line.count("}")
+                        if guard_depth <= 0:
+                            in_local_dev_guard = False
+                            guard_depth = 0
+
+            if line_guarded:
+                continue
+
             if ESCAPE_RE.search(line) or (
                 RAW_PARENT_ESCAPE_RE.search(line)
-                and any(tok in line for tok in ("import", "export", "require", "packages/", "hosts/"))
+                and any(tok in line for tok in ("import", "export", "require", "packages/", "hosts/", "new File(", "file("))
             ):
                 violations.append((name, lineno, line.strip()[:120]))
+
+    if placeholder_violations:
+        sys.stderr.write(
+            f"error: {pkg_name} ({tgz_path}) contains unstamped XCFramework checksum placeholder(s):\n"
+        )
+        for fname, lineno, snippet in placeholder_violations[:20]:
+            sys.stderr.write(f"  - {fname}:{lineno}: {snippet}\n")
+        sys.exit(1)
 
     if violations:
         sys.stderr.write(
@@ -188,6 +247,114 @@ with tarfile.open(tgz_path, "r:gz") as tf:
         sys.exit(1)
 
 print(f"  [verified] {pkg_name}@{actual_ver} ({len(members)} file(s) in tarball, 0 escape imports)")
+PY
+}
+
+resolve_and_validate_xcframework_sha() {
+  local raw="${XCFRAMEWORK_SHA256}"
+  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$raw" ]; then
+    if ! [[ "$raw" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "error: invalid NV_XCFRAMEWORK_SHA256 '${XCFRAMEWORK_SHA256}' (expected 64 lowercase hex characters)" >&2
+      return 1
+    fi
+    XCFRAMEWORK_SHA256="$raw"
+    return 0
+  fi
+
+  if [ "$DRY_RUN" = "true" ]; then
+    echo "  [warn] NV_XCFRAMEWORK_SHA256 is unset in --dry-run mode; using 64-zero placeholder for staging." >&2
+    XCFRAMEWORK_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
+    return 0
+  fi
+
+  echo "error: NV_XCFRAMEWORK_SHA256 (64-hex SHA-256 of NvRuntime.xcframework.zip) is required for live npm publish" >&2
+  return 1
+}
+
+stage_native_kit_copy() {
+  local pkg_name="$1"
+  local src_dir="$2"
+  local dst_dir="$3"
+
+  python3 - "$pkg_name" "$src_dir" "$dst_dir" "$VERSION" "$XCFRAMEWORK_SHA256" <<'PY'
+import re
+import shutil
+import sys
+from pathlib import Path
+
+pkg_name, src_s, dst_s, version, sha256 = sys.argv[1:6]
+src = Path(src_s)
+dst = Path(dst_s)
+
+if dst.exists():
+    shutil.rmtree(dst)
+
+EXCLUDED_DIRS = frozenset({"node_modules", ".git", ".nv-cache", "build", ".build", ".swiftpm"})
+
+
+def ignore(_dir: str, names: list[str]) -> set[str]:
+    return {n for n in names if n in EXCLUDED_DIRS}
+
+
+shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+xcf_url = f"https://github.com/nativeview/nativeview/releases/download/v{version}/NvRuntime.xcframework.zip"
+
+if pkg_name == "@nativeview/nitro-ui":
+    pkg_swift = dst / "Package.swift"
+    if pkg_swift.is_file():
+        text = pkg_swift.read_text(encoding="utf-8")
+        pattern = re.compile(
+            r'\.binaryTarget\(\s*name:\s*"NvRuntime"\s*,[^)]*\)',
+            re.DOTALL,
+        )
+        replacement = (
+            '.binaryTarget(\n'
+            '    name: "NvRuntime",\n'
+            f'    url: "{xcf_url}",\n'
+            f'    checksum: "{sha256}"\n'
+            '  )'
+        )
+        new_text, count = pattern.subn(replacement, text, count=1)
+        if count != 1:
+            sys.stderr.write(
+                f"error: failed to locate .binaryTarget(name: \"NvRuntime\", ...) in {pkg_swift}\n"
+            )
+            sys.exit(1)
+        pkg_swift.write_text(new_text, encoding="utf-8")
+
+if pkg_name == "@nativeview/rn":
+    podspecs = sorted(dst.glob("*.podspec"))
+    for podspec in podspecs:
+        text = podspec.read_text(encoding="utf-8")
+        updated = text
+        stamped = False
+
+        if "<NV_XCFRAMEWORK_SHA256>" in updated:
+            updated = updated.replace("<NV_XCFRAMEWORK_SHA256>", sha256)
+            stamped = True
+
+        # Stamp Ruby constant / variable assignments such as NV_XCFRAMEWORK_SHA256 = "..."
+        const_re = re.compile(
+            r'((?:NV_)?XCFRAMEWORK_SHA256|xcframework_sha256)(\s*=\s*["\'])([^"\']*)(["\'])'
+        )
+        new_updated, n_const = const_re.subn(rf"\g<1>\g<2>{sha256}\g<4>", updated)
+        if n_const > 0:
+            updated = new_updated
+            stamped = True
+
+        if "<NV_RELEASE_VERSION>" in updated:
+            updated = updated.replace("<NV_RELEASE_VERSION>", version)
+
+        if not stamped and ("NvRuntime.xcframework.zip" in updated or "xcframework" in updated.lower()):
+            # Ensure podspecs that fetch/verify the XCFramework carry the stamped checksum constant.
+            header = f'NV_XCFRAMEWORK_SHA256 = "{sha256}"\n'
+            updated = header + updated
+            stamped = True
+
+        if updated != text:
+            podspec.write_text(updated, encoding="utf-8")
 PY
 }
 
@@ -205,6 +372,18 @@ fi
 if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
   echo "error: invalid SemVer version '$VERSION'" >&2
   exit 2
+fi
+
+resolve_and_validate_xcframework_sha
+
+if [ -n "$STAGE_PACKAGE_SPEC" ]; then
+  IFS=':' read -r sp_name sp_src sp_dst <<< "$STAGE_PACKAGE_SPEC"
+  if [ -z "$sp_name" ] || [ -z "$sp_src" ] || [ -z "$sp_dst" ]; then
+    echo "error: --stage-package expects <pkg_name>:<src_dir>:<dst_dir>" >&2
+    exit 2
+  fi
+  stage_native_kit_copy "$sp_name" "$sp_src" "$sp_dst"
+  exit 0
 fi
 
 if [ -z "$DIST_TAG" ]; then
@@ -334,17 +513,24 @@ build_pack_and_publish() {
   if [ "$kind" = "js" ]; then
     if [ -f "${pkg_dir}/tsconfig.build.json" ]; then
       if ! (cd "$pkg_dir" && npx --no-install tsc -p tsconfig.build.json 2>/dev/null); then
-        (cd "$pkg_dir" && npx tsc -p tsconfig.build.json)
+        (cd "$pkg_dir" && npx --yes -p typescript tsc -p tsconfig.build.json)
       fi
     elif python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "build" in d.get("scripts", {}) else 1)' "${pkg_dir}/package.json"; then
       (cd "$pkg_dir" && npm run build)
     fi
   fi
 
+  local pack_source_dir="$pkg_dir"
+  if [ "$pkg_name" = "@nativeview/nitro-ui" ] || [ "$pkg_name" = "@nativeview/rn" ]; then
+    local staged_kit_dir="${WORK_TMP}/staged/${pkg_name#@nativeview/}"
+    stage_native_kit_copy "$pkg_name" "$pkg_dir" "$staged_kit_dir"
+    pack_source_dir="$staged_kit_dir"
+  fi
+
   # Dry-run pack preview + real tarball creation for archive inspection.
-  (cd "$pkg_dir" && npm pack --dry-run >/dev/null)
+  (cd "$pack_source_dir" && npm pack --dry-run >/dev/null)
   local tgz_filename
-  tgz_filename="$(cd "$pkg_dir" && npm pack --silent --pack-destination "$PACK_DIR" | tail -n 1)"
+  tgz_filename="$(cd "$pack_source_dir" && npm pack --silent --pack-destination "$PACK_DIR" | tail -n 1)"
   local tgz_path="${PACK_DIR}/${tgz_filename}"
   if [ ! -f "$tgz_path" ]; then
     echo "error: npm pack did not produce expected tarball ${tgz_path}" >&2

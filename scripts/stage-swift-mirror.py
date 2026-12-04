@@ -3,7 +3,7 @@
 
 Generates a collision-free SwiftPM tree with:
   - Root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`)
-  - Exactly 26 Wave 1 library products + 1 `.binaryTarget(name: "NvRuntime", ...)` (§7.1–§7.2)
+  - Exactly 32 Wave 1 library products + 1 `.binaryTarget(name: "NvRuntime", ...)` (§7.1–§7.2)
   - Sole `module CNvAbi` definition in `Sources/CNvAbi/include/module.modulemap` exporting all 5
     materialized ABI headers (`nv_abi.generated.h`, `nv_tables.generated.h`,
     `nv_runtime_abi.generated.h`, `nv_wire_c11.generated.h`, `nv_app_scene_policy.generated.h`)
@@ -39,7 +39,7 @@ CNV_ABI_HEADERS: tuple[str, ...] = (
     "nv_app_scene_policy.generated.h",
 )
 
-# Exact 26 Wave 1 library products per docs/design/release-pipeline.md §7.2.
+# Exact 32 Wave 1 library products per docs/design/release-pipeline.md §7.2.
 WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     # Core & Backends (5)
     "CNvAbi",
@@ -47,8 +47,9 @@ WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     "NativeViewHostAbi",
     "NativeViewAppleCore",
     "NativeViewSwiftUI",
-    # Wave 1 Modules (20)
+    # Wave 1 Modules (26)
     "NativeViewAppSceneApple",
+    "NativeViewAppleImageCore",
     "NativeViewCameraApple",
     "NativeViewCameraAppleCore",
     "NativeViewChartsApple",
@@ -58,13 +59,18 @@ WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     "NativeViewFilesystemApple",
     "NativeViewGaugeApple",
     "NativeViewHapticsApple",
+    "NativeViewImageApple",
+    "NativeViewImageSwiftUI",
     "NativeViewLinkingApple",
+    "NativeViewMediaFit",
     "NativeViewProgressApple",
     "NativeViewSecureStoreApple",
     "NativeViewSvgApple",
     "NativeViewSvgAppleCore",
     "NativeViewSvgSwiftUI",
     "NativeViewSystemEnvApple",
+    "NativeViewTextInputApple",
+    "NativeViewTextInputSwiftUI",
     "NativeViewToggleApple",
     "NativeViewWidgetsHostApple",
     "NativeViewWidgetsProviderApple",
@@ -122,7 +128,7 @@ def _hybrid_abi_target(
         hybrid_headers=headers,
         hybrid_module_name=target_name,
         hybrid_abi_c=abi_c,
-        optional=True,
+        optional=False,
     )
 
 
@@ -133,7 +139,7 @@ HYBRID_OS_MODULES: tuple[
 ] = (
     (
         "app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", "nv_app_scene_service_id",
-        True, (),
+        False, (),
         (("Foundation", None), ("AppKit", (".macOS",)), ("QuartzCore", (".macOS",))),
         ("nv/app_scene/nv_app_scene_surface_policy.generated.h", "nv/app_scene/app_scene_policy.h"),
     ),
@@ -145,35 +151,35 @@ HYBRID_OS_MODULES: tuple[
             ("ImageIO", None), ("QuartzCore", None), ("VideoToolbox", None),
             ("AppKit", (".macOS",)), ("UIKit", (".iOS",)),
         ),
-        (),
+        ("nv/camera/nv_camera_policy.generated.h",),
     ),
     (
         "clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", "nv_mod_clipboard_swift_abi_service_id",
-        True, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
+        False, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
     ),
     (
         "desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", "nv_desktop_menu_service_id",
-        True, (), (("Foundation", None), ("AppKit", (".macOS",))), (),
+        False, (), (("Foundation", None), ("AppKit", (".macOS",))), (),
     ),
     (
         "filesystem", "Filesystem", "filesystem", "NV_MOD_FILESYSTEM_SERVICE_ID", "nv_mod_filesystem_swift_abi_service_id",
-        True, (), (("Foundation", None), ("UniformTypeIdentifiers", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
+        False, (), (("Foundation", None), ("UniformTypeIdentifiers", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
     ),
     (
         "haptics", "Haptics", "haptics", "NV_MOD_HAPTICS_SERVICE_ID", "nv_mod_haptics_swift_abi_service_id",
-        True, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
+        False, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
     ),
     (
         "linking", "Linking", "linking", "NV_MOD_LINKING_SERVICE_ID", "nv_mod_linking_swift_abi_service_id",
-        True, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
+        False, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
     ),
     (
         "secure-store", "SecureStore", "secure_store", "NV_MOD_SECURE_STORE_SERVICE_ID", "nv_mod_secure_store_swift_abi_service_id",
-        True, (), (("Foundation", None), ("CoreFoundation", None), ("Security", None)), (),
+        False, (), (("Foundation", None), ("CoreFoundation", None), ("Security", None)), (),
     ),
     (
         "system-env", "SystemEnv", "system_env", "NV_MOD_SYSTEM_ENV_SERVICE_ID", "nv_mod_system_env_swift_abi_service_id",
-        True, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
+        False, (), (("Foundation", None), ("AppKit", (".macOS",)), ("UIKit", (".iOS",))), (),
     ),
 )
 
@@ -255,7 +261,7 @@ def build_target_specs() -> list[TargetSpec]:
                 name=f"NativeView{pascal}SwiftUI",
                 source_rel=f"packages/modules/{mod_dir}/swiftui/Sources/NativeView{pascal}SwiftUI",
                 dependencies=(apple_name, "NativeViewSwiftUI", "NativeViewHost"),
-                optional=True,
+                optional=False,
             )
         )
 
@@ -281,12 +287,12 @@ def build_target_specs() -> list[TargetSpec]:
             name="NativeViewAdaptivePaintApple",
             source_rel="packages/modules/adaptive-paint/apple/Sources/NativeViewAdaptivePaintApple",
             dependencies=("NativeViewHost",),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewMediaFit",
             source_rel="packages/modules/media-fit/apple/Sources/NativeViewMediaFit",
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewAppleImageCore",
@@ -295,13 +301,13 @@ def build_target_specs() -> list[TargetSpec]:
             public_headers_path="include",
             linker_frameworks=(("Foundation", None), ("CoreGraphics", None), ("ImageIO", None), ("UIKit", (".iOS",))),
             extra_include_copy=(("packages/modules/image/cxx/include/nv", "include/nv"),),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewImageApple",
             source_rel="packages/modules/image/apple/Sources/NativeViewImageApple",
             dependencies=("NativeViewHost", "NativeViewMediaFit"),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewImageSwiftUI",
@@ -310,19 +316,19 @@ def build_target_specs() -> list[TargetSpec]:
                 "NativeViewAppleImageCore", "NativeViewImageApple", "NativeViewMediaFit",
                 "NativeViewSwiftUI", "NativeViewHost", "CNvAbi",
             ),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewTextInputApple",
             source_rel="packages/modules/text-input/apple/Sources/NativeViewTextInputApple",
             dependencies=("NativeViewHost",),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewTextInputSwiftUI",
             source_rel="packages/modules/text-input/swiftui/Sources/NativeViewTextInputSwiftUI",
             dependencies=("NativeViewTextInputApple", "NativeViewSwiftUI", "NativeViewHost", "CNvAbi"),
-            optional=True,
+            optional=False,
         ),
         _hybrid_abi_target(
             "WidgetsHybridAbi",
@@ -347,7 +353,7 @@ def build_target_specs() -> list[TargetSpec]:
                 "\n"
                 "uint32_t nv_widgets_scene_abi_version(void) { return NV_ABI_VERSION; }\n"
             ),
-            optional=True,
+            optional=False,
         ),
         TargetSpec(
             name="NativeViewWidgetsHostApple",
@@ -447,6 +453,7 @@ def stage_target(repo_root: Path, stage_dir: Path, spec: TargetSpec) -> bool:
         dst_include = dst / "include"
         dst_include.mkdir(parents=True, exist_ok=True)
         present_headers: list[str] = []
+        missing_headers: list[str] = []
         for hdr in spec.hybrid_headers:
             src_hdr = cxx_include / hdr
             if src_hdr.is_file():
@@ -454,6 +461,14 @@ def stage_target(repo_root: Path, stage_dir: Path, spec: TargetSpec) -> bool:
                 out_hdr.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_hdr, out_hdr)
                 present_headers.append(hdr)
+            else:
+                missing_headers.append(str(src_hdr))
+        if missing_headers and not spec.optional:
+            shutil.rmtree(dst, ignore_errors=True)
+            raise RuntimeError(
+                f"missing required C ABI header(s) for target {spec.name}:\n  "
+                + "\n  ".join(missing_headers)
+            )
         if not present_headers:
             shutil.rmtree(dst, ignore_errors=True)
             if spec.optional:
@@ -488,7 +503,7 @@ def render_package_swift(
     xcframework_checksum: str,
     staged_specs: list[TargetSpec],
 ) -> str:
-    """Render the unified Swift 6.0 Package.swift with 26 library products + 1 binaryTarget."""
+    """Render the unified Swift 6.0 Package.swift with 32 library products + 1 binaryTarget."""
     staged_names = {"CNvAbi", "NvRuntime", *(s.name for s in staged_specs)}
 
     lines: list[str] = [
@@ -522,7 +537,12 @@ def render_package_swift(
     ])
 
     for spec in staged_specs:
-        deps = [d for d in spec.dependencies if d in staged_names]
+        missing_deps = [d for d in spec.dependencies if d not in staged_names]
+        if missing_deps:
+            raise RuntimeError(
+                f"target '{spec.name}' depends on unstaged target(s): {', '.join(missing_deps)}"
+            )
+        deps = list(spec.dependencies)
         lines.append("        .target(")
         lines.append(f'            name: "{spec.name}",')
         if deps:

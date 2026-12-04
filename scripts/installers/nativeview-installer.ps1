@@ -87,7 +87,7 @@ function Add-UserPathIdempotent([string]$Dir) {
     $currentUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $entries = @()
     if (-not [string]::IsNullOrWhiteSpace($currentUserPath)) {
-        $entries = $currentUserPath.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $entries = @($currentUserPath.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     }
 
     $alreadyPresent = $false
@@ -111,7 +111,7 @@ function Add-UserPathIdempotent([string]$Dir) {
     # Ensure current session PATH also includes the install directory.
     $sessionEntries = @()
     if (-not [string]::IsNullOrWhiteSpace($env:Path)) {
-        $sessionEntries = $env:Path.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        $sessionEntries = @($env:Path.Split(';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     }
     $inSession = $false
     foreach ($entry in $sessionEntries) {
@@ -121,7 +121,11 @@ function Add-UserPathIdempotent([string]$Dir) {
         }
     }
     if (-not $inSession) {
-        $env:Path = "$normalizedTarget;$env:Path"
+        $env:Path = if ($sessionEntries.Count -gt 0) {
+            "$normalizedTarget;$env:Path"
+        } else {
+            $normalizedTarget
+        }
     }
 }
 

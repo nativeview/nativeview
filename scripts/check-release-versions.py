@@ -41,18 +41,37 @@ WAVE1_NPM_MANIFESTS: tuple[str, ...] = (
 )
 
 WAVE1_PUB_MANIFESTS: tuple[str, ...] = (
+    # Layer 0 (2)
     "packages/core/host-dart/pubspec.yaml",
+    "packages/modules/media-fit/dart/pubspec.yaml",
+    # Layer 1 (16)
     "packages/backends/flutter/pubspec.yaml",
     "packages/modules/camera/dart/pubspec.yaml",
+    "packages/modules/charts/dart/pubspec.yaml",
     "packages/modules/clipboard/dart/pubspec.yaml",
+    "packages/modules/date-text/dart/pubspec.yaml",
     "packages/modules/filesystem/dart/pubspec.yaml",
+    "packages/modules/gauge/dart/pubspec.yaml",
     "packages/modules/haptics/dart/pubspec.yaml",
+    "packages/modules/image/dart/pubspec.yaml",
     "packages/modules/linking/dart/pubspec.yaml",
+    "packages/modules/progress/dart/pubspec.yaml",
     "packages/modules/secure-store/dart/pubspec.yaml",
     "packages/modules/svg/dart/pubspec.yaml",
     "packages/modules/system-env/dart/pubspec.yaml",
+    "packages/modules/text-input/dart/pubspec.yaml",
+    "packages/modules/toggle/dart/pubspec.yaml",
+    # Layer 2 (9)
     "packages/modules/camera/flutter/pubspec.yaml",
+    "packages/modules/charts/flutter/pubspec.yaml",
+    "packages/modules/date-text/flutter/pubspec.yaml",
+    "packages/modules/gauge/flutter/pubspec.yaml",
+    "packages/modules/image/flutter/pubspec.yaml",
+    "packages/modules/progress/flutter/pubspec.yaml",
     "packages/modules/svg/flutter/pubspec.yaml",
+    "packages/modules/text-input/flutter/pubspec.yaml",
+    "packages/modules/toggle/flutter/pubspec.yaml",
+    # Layer 3 (1)
     "packages/packs/standard-flutter/pubspec.yaml",
 )
 

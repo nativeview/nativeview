@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 13 Wave 1 nativeview_*
+# Validate .pubignore hygiene and idempotently publish the 28 Wave 1 nativeview_*
 # Dart/Flutter packages to pub.dev in strict 4-layer topological order via OIDC.
+# Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
+# for pure-Dart packages.
 #
 # Usage:
 #   scripts/publish-pub.sh --version <X.Y.Z> [--dry-run] [--max-wait-seconds <N>] [--skip-codegen]
 #   scripts/publish-pub.sh --check-pubignore <pkg-dir>
+#   scripts/publish-pub.sh --pub-tool <pkg-dir>
 
 set -euo pipefail
 
@@ -13,6 +16,7 @@ DRY_RUN="false"
 MAX_WAIT_SECONDS=300
 SKIP_CODEGEN="false"
 CHECK_PUBIGNORE_DIR=""
+PUB_TOOL_DIR=""
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
@@ -21,10 +25,11 @@ Usage: scripts/publish-pub.sh --version <X.Y.Z> [options]
 
 Options:
   --version <X.Y.Z>         Release version to verify and publish (required)
-  --dry-run                 Validate manifests, .pubignore, and run dart pub publish --dry-run only
+  --dry-run                 Validate manifests, .pubignore, and run dart/flutter pub publish --dry-run only
   --max-wait-seconds <N>    Max seconds to wait for pub.dev API visibility per layer (default: 300)
   --skip-codegen            Skip invoking `cargo xtask codegen abi` before publishing
   --check-pubignore <dir>   Internal/test helper: validate .pubignore inside <dir>
+  --pub-tool <dir>          Internal/test helper: print 'flutter' or 'dart' for <dir>/pubspec.yaml
   -h, --help                Show this help
 EOF
 }
@@ -49,6 +54,10 @@ while [ $# -gt 0 ]; do
       ;;
     --check-pubignore)
       CHECK_PUBIGNORE_DIR="${2:-}"
+      shift 2
+      ;;
+    --pub-tool)
+      PUB_TOOL_DIR="${2:-}"
       shift 2
       ;;
     -h|--help)
@@ -106,9 +115,42 @@ if bad_patterns:
 PY
 }
 
+pub_tool_for_package() {
+  local pkg_dir="$1"
+  local pubspec="${pkg_dir}/pubspec.yaml"
+  if [ ! -f "$pubspec" ]; then
+    echo "error: missing pubspec.yaml in ${pkg_dir}" >&2
+    return 1
+  fi
+  python3 - "$pubspec" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8").read()
+# Detect Flutter SDK dependency (`sdk: flutter`) or Flutter environment constraint (`flutter:` under `environment:`).
+if re.search(r"^\s+sdk:\s*flutter\b", text, re.MULTILINE):
+    print("flutter")
+    sys.exit(0)
+in_env = False
+for raw in text.splitlines():
+    if not raw.startswith((" ", "\t")):
+        in_env = raw.strip() == "environment:"
+        continue
+    if in_env and re.match(r"^\s+flutter:\s*", raw):
+        print("flutter")
+        sys.exit(0)
+print("dart")
+PY
+}
+
 if [ -n "$CHECK_PUBIGNORE_DIR" ]; then
   validate_pubignore "$CHECK_PUBIGNORE_DIR"
   echo "OK: ${CHECK_PUBIGNORE_DIR}/.pubignore"
+  exit 0
+fi
+
+if [ -n "$PUB_TOOL_DIR" ]; then
+  pub_tool_for_package "$PUB_TOOL_DIR"
   exit 0
 fi
 
@@ -247,15 +289,18 @@ publish_layer() {
       continue
     fi
 
-    echo "  [dry-run] dart pub publish --dry-run (${pkg_name})"
-    (cd "$pkg_dir" && dart pub publish --dry-run)
+    local pub_tool
+    pub_tool="$(pub_tool_for_package "$pkg_dir")"
+
+    echo "  [dry-run] ${pub_tool} pub publish --dry-run (${pkg_name})"
+    (cd "$pkg_dir" && "$pub_tool" pub publish --dry-run)
 
     if [ "$DRY_RUN" = "true" ]; then
       continue
     fi
 
-    echo "  [publish] dart pub publish --force (${pkg_name}@${VERSION})"
-    (cd "$pkg_dir" && dart pub publish --force)
+    echo "  [publish] ${pub_tool} pub publish --force (${pkg_name}@${VERSION})"
+    (cd "$pkg_dir" && "$pub_tool" pub publish --force)
     published+=("$pkg_name")
   done
 
@@ -272,30 +317,45 @@ if [ "$SKIP_CODEGEN" != "true" ]; then
   (cd "$REPO_ROOT" && cargo xtask codegen abi)
 fi
 
-echo "Starting Wave 1 pub.dev pipeline (13 packages across 4 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+echo "Starting Wave 1 pub.dev pipeline (28 packages across 4 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
-# Layer 0 (1 package)
+# Layer 0 (2 pure-Dart packages with zero internal dependencies)
 publish_layer 0 \
-  "nativeview_host:packages/core/host-dart"
+  "nativeview_host:packages/core/host-dart" \
+  "nativeview_media_fit_dart:packages/modules/media-fit/dart"
 
-# Layer 1 (9 packages)
+# Layer 1 (16 packages: Flutter backend + 15 pure-Dart modules)
 publish_layer 1 \
   "nativeview_flutter:packages/backends/flutter" \
   "nativeview_camera_dart:packages/modules/camera/dart" \
+  "nativeview_charts_dart:packages/modules/charts/dart" \
   "nativeview_clipboard_dart:packages/modules/clipboard/dart" \
+  "nativeview_date_text_dart:packages/modules/date-text/dart" \
   "nativeview_filesystem_dart:packages/modules/filesystem/dart" \
+  "nativeview_gauge_dart:packages/modules/gauge/dart" \
   "nativeview_haptics_dart:packages/modules/haptics/dart" \
+  "nativeview_image_dart:packages/modules/image/dart" \
   "nativeview_linking_dart:packages/modules/linking/dart" \
+  "nativeview_progress_dart:packages/modules/progress/dart" \
   "nativeview_secure_store_dart:packages/modules/secure-store/dart" \
   "nativeview_svg_dart:packages/modules/svg/dart" \
-  "nativeview_system_env_dart:packages/modules/system-env/dart"
+  "nativeview_system_env_dart:packages/modules/system-env/dart" \
+  "nativeview_text_input_dart:packages/modules/text-input/dart" \
+  "nativeview_toggle_dart:packages/modules/toggle/dart"
 
-# Layer 2 (2 packages)
+# Layer 2 (9 Flutter module leaves)
 publish_layer 2 \
   "nativeview_camera_flutter:packages/modules/camera/flutter" \
-  "nativeview_svg_flutter:packages/modules/svg/flutter"
+  "nativeview_charts_flutter:packages/modules/charts/flutter" \
+  "nativeview_date_text_flutter:packages/modules/date-text/flutter" \
+  "nativeview_gauge_flutter:packages/modules/gauge/flutter" \
+  "nativeview_image_flutter:packages/modules/image/flutter" \
+  "nativeview_progress_flutter:packages/modules/progress/flutter" \
+  "nativeview_svg_flutter:packages/modules/svg/flutter" \
+  "nativeview_text_input_flutter:packages/modules/text-input/flutter" \
+  "nativeview_toggle_flutter:packages/modules/toggle/flutter"
 
-# Layer 3 (1 package)
+# Layer 3 (1 Flutter umbrella pack)
 publish_layer 3 \
   "nativeview_standard_flutter:packages/packs/standard-flutter"
 
