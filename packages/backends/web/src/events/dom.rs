@@ -61,6 +61,9 @@ pub struct WebRootEventsCtx<'a> {
     pub root: &'a web_sys::Element,
     pub sinks: WebRootEventSinks,
     pub state: &'a WebEventState,
+    /// `true` while the surface is suspended (e.g. inactive Island), so keyboard listeners must
+    /// stay detached to route keys cleanly to enclosing hosts.
+    pub suspended: bool,
     guards: &'a mut Vec<DomListenerGuard>,
 }
 
@@ -321,7 +324,7 @@ impl RootEventDelegator {
                     any_control_active = true;
                 }
                 let guards = self.plugin_listeners.entry(slot).or_default();
-                let mut ctx = WebRootEventsCtx { root: &self.root, sinks: WebRootEventSinks { inner: self.sinks.clone() }, state: st, guards };
+                let mut ctx = WebRootEventsCtx { root: &self.root, sinks: WebRootEventSinks { inner: self.sinks.clone() }, state: st, suspended: self.suspended, guards };
                 sys.sync_root_listeners(&mut ctx);
             });
         }

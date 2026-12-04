@@ -4,9 +4,9 @@
 //! scene for `SurfaceRuntime` hosts, live Skia visual rects in the desktop shell, DOM rects on
 //! the Web); events that already carry a norm are left untouched.
 
-use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId};
+use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, NodeId};
 use nve_store::NodeStore;
-use nve_tables::tables::{Interaction, PointerCaptureMode};
+use nve_tables::tables::{Interaction, Layout, PointerCaptureMode};
 
 use super::PointerGeometry;
 
@@ -60,24 +60,46 @@ pub fn needs_pointer_norms(events: nve_abi::ValidatedEvents<'_>) -> bool {
 
 /// Attaches norms in place to every positioned pointer event (`PointerDown` / `Move` / `Up`)
 /// that lacks one: one [`PointerGeometry::local_rect`] call per such event, none otherwise.
-/// Allocation-free.
+/// When a `PointerDown` targets an owner subscribed to [`LayoutEvent::Layout`], inserts the
+/// owner's live visual rect immediately ahead of that `PointerDown` so handlers reading both
+/// layout bounds and pointer norms see exact geometry. Allocation-free when no `Layout` event is
+/// inserted.
 pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
     store: &NodeStore,
     events: &mut EventBatchBuf,
     geometry: &G,
 ) {
-    for index in 0..events.len() {
+    let mut index = 0usize;
+    while index < events.len() {
         let Some(ev) = events.as_validated().get(index) else {
             break;
         };
-        if !ev.interaction().is_some_and(carries_position)
-            || ev.flags().contains(EventFlags::TARGET_LOCAL_NORM)
-        {
+        let Some(kind) = ev.interaction().filter(|&k| carries_position(k)) else {
+            index += 1;
+            continue;
+        };
+        let needs_norm = !ev.flags().contains(EventFlags::TARGET_LOCAL_NORM);
+        let owner = pointer_norm_owner(store, ev.node());
+        let needs_layout = kind == InteractionEvent::PointerDown
+            && store
+                .try_row::<Layout>(owner)
+                .is_some_and(|l| l.listeners().contains(LayoutEvent::Layout));
+        if !needs_norm && !needs_layout {
+            index += 1;
             continue;
         }
-        let owner = pointer_norm_owner(store, ev.node());
-        if let Some((nx, ny)) = local_norm(geometry, owner, ev.x(), ev.y()) {
-            events.set_target_local_norm(index, nx, ny);
+        let (surface, ts, x, y) = (ev.surface(), ev.timestamp(), ev.x(), ev.y());
+        if let Some(r) = geometry.local_rect(owner) {
+            if needs_norm
+                && let Some((nx, ny)) = nve_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
+            {
+                events.set_target_local_norm(index, nx, ny);
+            }
+            if needs_layout && r.width.is_finite() && r.height.is_finite() && r.width > 0.0 && r.height > 0.0 {
+                events.insert_layout_before(index, surface, owner, ts, r.x, r.y, r.width, r.height);
+                index += 1;
+            }
         }
+        index += 1;
     }
 }

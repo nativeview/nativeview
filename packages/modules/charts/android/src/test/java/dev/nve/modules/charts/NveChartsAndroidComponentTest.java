@@ -82,6 +82,7 @@ public final class NveChartsAndroidComponentTest {
         renderer.apply(s1.reader(), host);
         assertEquals(kinds.length, comp.paletteIndexSizeForTest(palResId));
 
+        final int surfaceArgb = Rgba.toArgb(ChartTestFixtures.DEFAULT_SURFACE_RGBA);
         for (int i = 0; i < kinds.length; i++) {
             final View v = renderer.viewOf(s1.id(2 + i));
             assertTrue("kind " + kinds[i] + " uses NveAndroidPaintView", v instanceof NveAndroidPaintView);
@@ -89,11 +90,26 @@ public final class NveChartsAndroidComponentTest {
             assertEquals("bg pixel matches palette for " + kinds[i], bgArgb, bmp.getPixel(1, 1));
             final ChartLayout.Rect plot = ChartLayout.computePlotRect(decodedSpecs[i], 200f, 90f, 1f);
             final int nonBg = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, 0);
-            final int s0Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s0Argb);
+            final int expectedS0;
+            final int tol;
+            if (kinds[i] == ChartModel.Kind.TREEMAP) {
+                expectedS0 = ChartTestFixtures.blendOver(surfaceArgb, s0Argb, 0.22f);
+                tol = 2;
+            } else if (kinds[i] == ChartModel.Kind.HEATMAP) {
+                expectedS0 = ChartTestFixtures.blendOver(bgArgb, s0Argb, 0.28f);
+                tol = 2;
+            } else {
+                expectedS0 = s0Argb;
+                tol = 0;
+            }
+            final int s0Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, expectedS0, tol);
             assertTrue("kind " + kinds[i] + " non-bg plot pixels (" + nonBg + ")", nonBg > 40);
             assertTrue("kind " + kinds[i] + " painted series0/tile/cell pixels (" + s0Px + ")", s0Px > 20);
             if (kinds[i] == ChartModel.Kind.STACKED_BAR || kinds[i] == ChartModel.Kind.TREEMAP) {
-                final int s1Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s1Argb);
+                final int expectedS1 = kinds[i] == ChartModel.Kind.TREEMAP
+                        ? ChartTestFixtures.blendOver(surfaceArgb, s1Argb, 0.22f)
+                        : s1Argb;
+                final int s1Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, expectedS1, tol);
                 assertTrue("kind " + kinds[i] + " painted series1 pixels (" + s1Px + ")", s1Px > 20);
             }
         }

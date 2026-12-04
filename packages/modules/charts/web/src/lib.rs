@@ -59,6 +59,8 @@ const CHART_INTERACTION_CSS: &str = concat!(
     "& .nve-ch-tile[role=\"button\"]{cursor:pointer;}",
     "& .nve-ch-tile:is(:hover,:focus-visible) rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:1.75;stroke-opacity:1;fill-opacity:0.34;}",
     "& .nve-ch-tile[data-selected=\"true\"] rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:2.25;stroke-opacity:1;fill-opacity:0.38;}",
+    "&[data-nve-chart-kind=\"heatmap\"] .nve-ch-tile[data-selected=\"true\"] rect:first-of-type{fill-opacity:0.42;}",
+    "& .nve-ch-tile[data-selected=\"true\"]:focus-visible{outline:2px solid var(--nve-chart-focus);outline-offset:1px;}",
 );
 
 #[cfg(target_arch = "wasm32")]
@@ -265,11 +267,14 @@ impl WebTableSystem for ChartWebSystem {
         };
         // Selection-only edits on live `wasm32` DOM patch `[data-selected]` / `[aria-pressed]`
         // in-place so the SVG never re-parses and keyboard focus stays on the activated tile.
+        // Bypass when retagged (fresh empty element) so `set_inner_html` writes the updated SVG.
         #[cfg(target_arch = "wasm32")]
         if dirty_words != 0
+            && !ctx.is_retagged()
             && (dirty_words & SVG_DIRTY_MASK) == 0
             && (dirty_words & SELECTED_WORD_MASK) != 0
             && let Some(el) = ctx.live_element
+            && el.first_element_child().is_some()
         {
             sync_live_selection(el, chart_selection_of(row));
             return;
@@ -326,7 +331,7 @@ impl WebTableSystem for ChartWebSystem {
     fn sync_root_listeners(&self, ctx: &mut nve_backend_web::WebRootEventsCtx<'_>) {
         let slot = Chart::slot();
         let select_ev = ChartEvent::Select.event_id();
-        if !ctx.state.has_active_slot_event(slot, select_ev) {
+        if !ctx.state.has_active_slot_event(slot, select_ev) || ctx.suspended {
             ctx.detach();
             return;
         }
@@ -349,7 +354,13 @@ impl WebTableSystem for ChartWebSystem {
             let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
                 return;
             };
-            if ke.alt_key() || ke.ctrl_key() || ke.meta_key() {
+            if ke.shift_key()
+                || ke.alt_key()
+                || ke.ctrl_key()
+                || ke.meta_key()
+                || ke.repeat()
+                || ke.is_composing()
+            {
                 return;
             }
             let key = ke.key();
@@ -360,6 +371,8 @@ impl WebTableSystem for ChartWebSystem {
                 return;
             };
             if let Some((id, sel)) = resolve_tile_selection(&target, &r, &sinks) {
+                // Note: `RootEventDelegator` may already call `prevent_default()` on `" "` for
+                // `role="button"` to suppress scroll; still emit tile selection here.
                 ev.prevent_default();
                 sinks.emit(|q, sid, ts| q.push_chart_select(sid, id, ts, sel));
             }
@@ -589,5 +602,54 @@ mod tests {
         web.commit(&store, &changes).expect("clear spec commit");
         assert!(web.renderer().plugin_inner_html(n).is_none());
         assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "data-nve-chart-kind"));
+    }
+
+    #[test]
+    fn chart_web_selection_only_dirty_words_and_heatmap_row_col_aria_label() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let hm = tx.create();
+        tx.set_children(NodeId::ROOT, &[hm]);
+        ChartRow::write(
+            &mut tx,
+            hm,
+            &ChartRow {
+                spec: ChartSpec::heatmap()
+                    .x_labels(["Web", "Skia"])
+                    .y_labels(["Charts"])
+                    .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+                    .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2")),
+                palette: ChartPalette::DEFAULT_DARK,
+                title: "Matrix".to_owned(),
+                aria_label: "Matrix".to_owned(),
+                selected: Some(ChartSelection::new(0, 0)),
+            },
+        );
+        tx.edit::<Chart>(hm).listen(ChartEvent::Select);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let mut web = WebBackend::new();
+        web.register_table_system(ChartWebSystem);
+        web.commit(&store, &changes).expect("initial commit");
+        let svg0 = web.renderer().plugin_inner_html(hm).expect("initial svg");
+        assert!(svg0.contains("aria-label=\"Charts · Web — L2\""), "{svg0}");
+        assert!(svg0.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"0\" role=\"button\" aria-pressed=\"true\""), "{svg0}");
+
+        // Selection-only update dirties ONLY `SELECTED_WORD_MASK` (zero `SVG_DIRTY_MASK` bits).
+        let mut tx = store.tx();
+        tx.edit::<Chart>(hm).selected_group(Some(0)).selected_item(Some(1));
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        let dirty = changes
+            .table(Chart::slot())
+            .and_then(|tc| tc.iter().find(|&(id, _)| id == hm))
+            .map(|(_, mask)| mask)
+            .expect("dirty chart row");
+        assert_ne!(dirty & SELECTED_WORD_MASK, 0);
+        assert_eq!(dirty & SVG_DIRTY_MASK, 0, "selection-only edit must not dirty SVG_DIRTY_MASK");
+        web.commit(&store, &changes).expect("selection commit");
+        let svg1 = web.renderer().plugin_inner_html(hm).expect("updated mirror svg");
+        assert!(svg1.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg1}");
     }
 }

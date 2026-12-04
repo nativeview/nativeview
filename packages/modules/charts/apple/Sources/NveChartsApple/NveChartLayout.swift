@@ -282,7 +282,9 @@ public enum NveChartLayout {
         x: Double,
         y: Double
     ) -> NveChartSelection? {
-        guard x.isFinite, y.isFinite else { return nil }
+        guard width.isFinite, height.isFinite, width > 1.0, height > 1.0, x.isFinite, y.isFinite else {
+            return nil
+        }
         let frame = computeChartFrame(spec: spec, width: width, height: height)
         let plot = frame.plot
         switch spec.kind {

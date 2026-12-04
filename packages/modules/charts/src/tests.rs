@@ -493,6 +493,56 @@ fn interactive_web_svg_and_hit_test_chart_cover_treemap_and_heatmap() {
         assert_eq!(hit, Some(ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16)));
     }
     assert_eq!(hit_test_chart(&tm, 640.0, 360.0, f32::NAN, 10.0), None);
+    assert_eq!(hit_test_chart(&tm, 0.0, 360.0, 10.0, 10.0), None);
+    assert_eq!(hit_test_chart(&tm, 640.0, 1.0, 10.0, 10.0), None);
+    assert_eq!(hit_test_chart(&tm, f32::NAN, 360.0, 10.0, 10.0), None);
+
+    // Heatmap hit-test and interactive SVG with row/col context in aria-label.
+    let hm = ChartSpec::heatmap()
+        .x_labels(["Web", "Skia"])
+        .y_labels(["Charts", "Gauge"])
+        .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+        .heatmap_cell(ChartHeatmapCell::new(1, 1, 1.0, ChartColorSlot::Series2).label("L1"));
+    let mut hsvg = String::new();
+    write_web_svg_inner_with_options(
+        &hm,
+        "Matrix",
+        "Matrix",
+        320.0,
+        200.0,
+        WebSvgOptions {
+            interactive: true,
+            selected: Some(ChartSelection::new(0, 0)),
+        },
+        &mut hsvg,
+    );
+    assert!(hsvg.contains("aria-label=\"Charts · Web — L2\""), "{hsvg}");
+    assert!(hsvg.contains("aria-label=\"Gauge · Skia — L1\""), "{hsvg}");
+    let hframe = crate::geometry::compute_chart_frame(&hm, 320.0, 200.0);
+    let hlayout = crate::geometry::compute_heatmap_layout(&hm, hframe.plot);
+    for cell in &hlayout.cells {
+        assert_eq!(
+            hit_test_chart(&hm, 320.0, 200.0, cell.x + cell.w * 0.5, cell.y + cell.h * 0.5),
+            Some(ChartSelection::new(cell.row as u16, cell.col as u16))
+        );
+    }
+    assert_eq!(hit_test_chart(&hm, 320.0, 200.0, 0.0, 0.0), None);
+
+    // Selection decode bounds and partial/absent/zero row states.
+    assert_eq!(decode_chart_selection(&[0, 0, 0, 0, 0, 0]), Some(ChartSelection::new(0, 0)));
+    assert_eq!(decode_chart_selection(&[u32::from(u16::MAX) + 1, 0, 0, 0, 0, 0]), None);
+    assert_eq!(decode_chart_selection(&[0, u32::from(u16::MAX) + 1, 0, 0, 0, 0]), None);
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n0 = tx.create();
+    let n_partial = tx.create();
+    tx.set_children(NodeId::ROOT, &[n0, n_partial]);
+    tx.edit::<Chart>(n0).selected_group(Some(0)).selected_item(Some(0));
+    tx.edit::<Chart>(n_partial).selected_group(Some(1)).selected_item(None);
+    tx.commit_into(&mut ChangeSet::default());
+    assert_eq!(chart_selection_of(store.try_row::<Chart>(n0).unwrap()), Some(ChartSelection::new(0, 0)));
+    assert_eq!(chart_selection_of(store.try_row::<Chart>(n_partial).unwrap()), None);
 }
 
 #[test]

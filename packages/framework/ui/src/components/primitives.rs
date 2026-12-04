@@ -377,12 +377,14 @@ pub fn ChartView(
 
     let label_for_a11y = aria_label.clone().or_else(|| title.clone());
     #[cfg(not(target_arch = "wasm32"))]
+    let (style_w, style_h) = base_style.explicit_points_size();
+    #[cfg(not(target_arch = "wasm32"))]
     let mut measured_size = use_signal(|| {
         let def_w = match spec.kind {
             ChartKind::Sparkline => 120.0,
             _ => 640.0,
         };
-        (def_w, default_h)
+        (style_w.unwrap_or(def_w), style_h.unwrap_or(default_h))
     });
     #[cfg(not(target_arch = "wasm32"))]
     let spec_for_hit = on_select.as_ref().map(|_| spec.clone());

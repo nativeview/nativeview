@@ -166,7 +166,7 @@ struct HeatmapGrid {
     const ChartSpecModelView& spec, float width, float height, float x, float y,
     ChartLayoutCache* cache = nullptr, uint64_t spec_generation = 0u) {
   if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height) ||
-      width <= 0.0f || height <= 0.0f) {
+      width <= 1.0f || height <= 1.0f) {
     return std::nullopt;
   }
   switch (spec.kind) {

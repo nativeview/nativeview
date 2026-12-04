@@ -118,7 +118,7 @@ pub fn should_prevent_default_widget_key(
     let is_native_button = target_tag.eq_ignore_ascii_case("BUTTON");
     match key {
         " " => {
-            if is_native_button {
+            if is_native_button || modifiers.shift() {
                 return false;
             }
             nearest_summary_matches_key_el

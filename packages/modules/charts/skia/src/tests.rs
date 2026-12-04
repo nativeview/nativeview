@@ -213,3 +213,58 @@ fn warm_frame_picture_cache_replay_incurs_zero_heap_allocs() {
         "warm frame must hit PluginPictureCache"
     );
 }
+
+#[test]
+fn selected_treemap_tile_and_heatmap_cell_paint_distinct_focus_pixels() {
+    let pal = ChartPalette::DEFAULT_DARK;
+    let paint_with_sel = |spec: ChartSpec, sel: Option<ChartSelection>| -> PixelBuffer {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        ChartRow::write(
+            &mut tx,
+            n,
+            &ChartRow {
+                spec,
+                palette: pal,
+                title: "Sel".to_owned(),
+                aria_label: "Sel".to_owned(),
+                selected: sel,
+            },
+        );
+        tx.commit_into(&mut ChangeSet::default());
+        let mut surf = CpuSkiaSurface::new_with_scale(320, 200, 1.0).expect("cpu surface");
+        surf.canvas().clear(Color::BLACK);
+        let target = PluginCanvas::new(surf.canvas(), 320.0, 200.0, pal.text);
+        assert!(ChartSkiaSystem.paint(&store, n, &target));
+        let mut buf = PixelBuffer::new(320, 200);
+        surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+        buf
+    };
+    let diff_pixels = |a: &PixelBuffer, b: &PixelBuffer| -> usize {
+        (0..a.height())
+            .flat_map(|y| (0..a.width()).map(move |x| (x, y)))
+            .filter(|&(x, y)| a.get_rgb(x, y) != b.get_rgb(x, y))
+            .count()
+    };
+
+    let tm = ChartSpec::treemap().treemap_group(
+        ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+            ChartTreemapItem::new("abi", 80.0, ChartColorSlot::Series1).detail("L2"),
+            ChartTreemapItem::new("store", 40.0, ChartColorSlot::Series2).detail("L1").hatched(true),
+        ]),
+    );
+    let tm_none = paint_with_sel(tm.clone(), None);
+    let tm_sel = paint_with_sel(tm, Some(ChartSelection::new(0, 0)));
+    assert!(diff_pixels(&tm_none, &tm_sel) > 200, "selected treemap tile must visibly repaint with focus border");
+
+    let hm = ChartSpec::heatmap()
+        .x_labels(["Web", "Skia"])
+        .y_labels(["Charts", "Gauge"])
+        .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+        .heatmap_cell(ChartHeatmapCell::new(1, 1, 1.0, ChartColorSlot::Series2).label("L1"));
+    let hm_none = paint_with_sel(hm.clone(), None);
+    let hm_sel = paint_with_sel(hm, Some(ChartSelection::new(1, 1)));
+    assert!(diff_pixels(&hm_none, &hm_sel) > 100, "selected heatmap cell must visibly repaint with focus border");
+}

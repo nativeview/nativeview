@@ -196,20 +196,11 @@ final class NveChartSelectionTests: XCTestCase {
         XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: 640, height: 360, x: .infinity, y: 50))
         XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: 640, height: 360, x: 50, y: -.infinity))
 
-        // Invalid/tiny width & height fall back to 640x320 matching Rust compute_chart_frame.
-        let fallbackFrame = NveChartLayout.computeChartFrame(spec: tm, width: 0, height: .nan)
-        XCTAssertEqual(fallbackFrame.width, 640)
-        XCTAssertEqual(fallbackFrame.height, 320)
-        let fbLayout = NveChartLayout.computeTreemap(spec: tm, refWidth: fallbackFrame.plot.w, refHeight: fallbackFrame.plot.h)
-        let firstTile = try XCTUnwrap(fbLayout.tiles.first)
-        let fbHit = NveChartLayout.hitTestChart(
-            spec: tm,
-            width: 0,
-            height: .nan,
-            x: fallbackFrame.plot.x + (firstTile.rect.x + firstTile.rect.w * 0.5) * fallbackFrame.plot.w,
-            y: fallbackFrame.plot.y + (firstTile.rect.y + firstTile.rect.h * 0.5) * fallbackFrame.plot.h
-        )
-        XCTAssertEqual(fbHit, NveChartSelection(groupIdx: UInt16(firstTile.groupIdx), itemIdx: UInt16(firstTile.itemIdx)))
+        // Degenerate / non-finite chart bounds return nil (parity across Rust/C++/Swift/Java/Dart).
+        XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: 0, height: 360, x: 50, y: 50))
+        XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: 1.0, height: 360, x: 0.5, y: 50))
+        XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: 640, height: .nan, x: 50, y: 50))
+        XCTAssertNil(NveChartLayout.hitTestChart(spec: tm, width: -10, height: 360, x: 50, y: 50))
 
         // 2. Heatmap: every populated cell center hits (row, col); empty slot & margins return nil.
         let hm = try makeHeatmapSpec()
@@ -267,7 +258,7 @@ final class NveChartSelectionTests: XCTestCase {
 
         XCTAssertNotEqual(vStatic, vSelected)
         XCTAssertNotEqual(vSelected, vInteractive)
-        XCTAssertEqual(vInteractive, vInteractive2)
+        XCTAssertNotEqual(vInteractive, vInteractive2)
         XCTAssertNil(vStatic.onSelect)
         XCTAssertNotNil(vInteractive.onSelect)
 

@@ -53,6 +53,17 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
             "role={role} must prevent Space page scroll"
         );
     }
+    // Shift+Space is browser page-up scrolling, never ARIA widget activation.
+    assert!(!should_prevent_default_widget_key(
+        " ",
+        EventFlags::MOD_SHIFT,
+        false,
+        "DIV",
+        Some("button"),
+        false,
+        ArrowAxes::NONE,
+        true
+    ));
 
     // 3. Cmd/Ctrl/Alt + ArrowLeft must NEVER be prevented (browser back navigation!).
     assert!(!should_prevent_default_widget_key(

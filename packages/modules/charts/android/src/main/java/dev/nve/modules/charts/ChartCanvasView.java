@@ -111,10 +111,11 @@ public final class ChartCanvasView extends View {
                 tapCancelled = true;
                 return true;
             case MotionEvent.ACTION_UP: {
+                final boolean wasTracking = trackingTap;
                 final boolean cancelled = tapCancelled;
                 trackingTap = false;
                 tapCancelled = false;
-                if (!cancelled) {
+                if (wasTracking && !cancelled) {
                     final ChartModel.Selection hit = ChartLayout.hitTestChart(
                             m.spec, w, h, event.getX(), event.getY(), resolveDensity());
                     if (hit != null) {
@@ -547,11 +548,7 @@ public final class ChartCanvasView extends View {
                     && selected.itemIdx == t.itemIdx;
             final int argb = pal.colorArgb(t.item.colorSlot);
             paint.setStyle(Paint.Style.FILL);
-            if (isSelected) {
-                paint.setColor(scaleAlpha(argb, 0.38f));
-            } else {
-                paint.setColor(t.item.hatched ? ((argb & 0x00FF_FFFF) | 0x7300_0000) : argb);
-            }
+            paint.setColor(scaleAlpha(argb, isSelected ? 0.38f : 0.22f));
             s.rectF.set(tx, ty, tx + tw, ty + th);
             canvas.drawRoundRect(s.rectF, tileRadius, tileRadius, paint);
             if (t.item.hatched && tw > 1f && th > 1f) {
@@ -565,10 +562,15 @@ public final class ChartCanvasView extends View {
                 }
                 canvas.restore();
             }
-            if (isSelected && tw >= 1f && th >= 1f) {
+            if (tw >= 1f && th >= 1f) {
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(2.25f * d);
-                paint.setColor(focusArgb);
+                if (isSelected) {
+                    paint.setStrokeWidth(2.25f * d);
+                    paint.setColor(focusArgb);
+                } else {
+                    paint.setStrokeWidth(1f * d);
+                    paint.setColor(scaleAlpha(argb, 0.75f));
+                }
                 canvas.drawRoundRect(s.rectF, tileRadius, tileRadius, paint);
             }
             if (t.showLabel) {
@@ -642,13 +644,18 @@ public final class ChartCanvasView extends View {
                     && selected.itemIdx == c.cell.col;
             final int argb = pal.colorArgb(c.cell.colorSlot);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(isSelected ? scaleAlpha(argb, 0.42f) : argb);
+            paint.setColor(scaleAlpha(argb, isSelected ? 0.42f : 0.28f));
             s.rectF.set(c.rect.x, c.rect.y, c.rect.right(), c.rect.bottom());
             canvas.drawRoundRect(s.rectF, r, r, paint);
-            if (isSelected && c.rect.w >= 1f && c.rect.h >= 1f) {
+            if (c.rect.w >= 1f && c.rect.h >= 1f) {
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(2.25f * d);
-                paint.setColor(focusArgb);
+                if (isSelected) {
+                    paint.setStrokeWidth(2.25f * d);
+                    paint.setColor(focusArgb);
+                } else {
+                    paint.setStrokeWidth(1f * d);
+                    paint.setColor(scaleAlpha(argb, 0.80f));
+                }
                 canvas.drawRoundRect(s.rectF, r, r, paint);
             }
             final String lbl = layout.heatmapCellLabels[i];

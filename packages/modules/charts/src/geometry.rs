@@ -460,7 +460,13 @@ pub fn hit_test_chart(
     x: f32,
     y: f32,
 ) -> Option<crate::ChartSelection> {
-    if !x.is_finite() || !y.is_finite() {
+    if !width.is_finite()
+        || !height.is_finite()
+        || width <= 1.0
+        || height <= 1.0
+        || !x.is_finite()
+        || !y.is_finite()
+    {
         return None;
     }
     let frame = compute_chart_frame(spec, width, height);

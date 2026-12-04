@@ -362,7 +362,7 @@ public enum NveChartCanvasRenderer {
             let isSelected = selected.map { Int($0.groupIdx) == tile.groupIdx && Int($0.itemIdx) == tile.itemIdx } ?? false
             let rgba = palette.color(tile.colorSlot)
             let path = Path(roundedRect: tr, cornerRadius: 4)
-            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.38 : (tile.hatched ? 0.35 : 0.72))))
+            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.38 : 0.22)))
             if tile.hatched {
                 var hatchCtx = ctx
                 hatchCtx.clip(to: path)
@@ -405,7 +405,7 @@ public enum NveChartCanvasRenderer {
             let isSelected = selected.map { Int($0.groupIdx) == cell.row && Int($0.itemIdx) == cell.col } ?? false
             let rgba = palette.color(cell.colorSlot)
             let path = Path(roundedRect: cr, cornerRadius: 3)
-            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.42 : 0.75)))
+            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.42 : 0.28)))
             if isSelected {
                 ctx.stroke(path, with: .color(color(palette.focus)), lineWidth: 2.25)
             } else {

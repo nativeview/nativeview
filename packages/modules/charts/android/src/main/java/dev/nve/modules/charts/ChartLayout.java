@@ -565,7 +565,13 @@ public final class ChartLayout {
      */
     public static ChartModel.Selection hitTestChart(
             ChartModel.Spec spec, float width, float height, float x, float y, float density) {
-        if (spec == null || !Float.isFinite(x) || !Float.isFinite(y)) {
+        if (spec == null
+                || !Float.isFinite(width)
+                || !Float.isFinite(height)
+                || width <= 1f
+                || height <= 1f
+                || !Float.isFinite(x)
+                || !Float.isFinite(y)) {
             return null;
         }
         final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;

@@ -35,7 +35,13 @@ import java.nio.ByteBuffer
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NveChartsComposeComponentTest {
-    private fun countPlotPixels(img: ImageBitmap, plot: ChartLayout.Rect, bgArgb: Int, exactArgb: Int = 0): Int {
+    private fun countPlotPixels(
+        img: ImageBitmap,
+        plot: ChartLayout.Rect,
+        bgArgb: Int,
+        exactArgb: Int = 0,
+        tol: Int = 0,
+    ): Int {
         val pm = img.toPixelMap()
         val x0 = plot.x.toInt().coerceAtLeast(0)
         val y0 = plot.y.toInt().coerceAtLeast(0)
@@ -45,7 +51,7 @@ class NveChartsComposeComponentTest {
         for (y in y0 until y1) {
             for (x in x0 until x1) {
                 val px = pm[x, y].toArgb()
-                if (if (exactArgb != 0) px == exactArgb else px != bgArgb) count++
+                if (if (exactArgb != 0) (if (tol == 0) px == exactArgb else ChartTestFixtures.argbNear(px, exactArgb, tol)) else px != bgArgb) count++
             }
         }
         return count
@@ -104,6 +110,10 @@ class NveChartsComposeComponentTest {
         assertEquals(kinds.size, paletteReads)
 
         val painter = comp.createPainter()
+        val bg1Argb = Rgba.toArgb(bg1)
+        val surfaceArgb = Rgba.toArgb(ChartTestFixtures.DEFAULT_SURFACE_RGBA)
+        val s0Argb = Rgba.toArgb(s0)
+        val s1Argb = Rgba.toArgb(s1)
         kinds.forEachIndexed { i, kind ->
             val snap = state[f1.id(2 + i)]?.component as? NveChartsSnapshot
             assertNotNull("snapshot present for $kind", snap)
@@ -113,11 +123,21 @@ class NveChartsComposeComponentTest {
                 painter.draw(this, snap)
             }
             val plot = ChartLayout.computePlotRect(decodedSpecs[kind]!!, 200f, 90f, 1f)
-            assertEquals("bg pixel matches palette for $kind", Rgba.toArgb(bg1), img.toPixelMap()[1, 1].toArgb())
-            val s0Px = countPlotPixels(img, plot, Rgba.toArgb(bg1), Rgba.toArgb(s0))
+            assertEquals("bg pixel matches palette for $kind", bg1Argb, img.toPixelMap()[1, 1].toArgb())
+            val (expectedS0, tol) = when (kind) {
+                ChartModel.Kind.TREEMAP -> ChartTestFixtures.blendOver(surfaceArgb, s0Argb, 0.22f) to 2
+                ChartModel.Kind.HEATMAP -> ChartTestFixtures.blendOver(bg1Argb, s0Argb, 0.28f) to 2
+                else -> s0Argb to 0
+            }
+            val s0Px = countPlotPixels(img, plot, bg1Argb, expectedS0, tol)
             assertTrue("chart $kind painted series0 pixels ($s0Px)", s0Px > 20)
             if (kind == ChartModel.Kind.STACKED_BAR || kind == ChartModel.Kind.TREEMAP) {
-                val s1Px = countPlotPixels(img, plot, Rgba.toArgb(bg1), Rgba.toArgb(s1))
+                val expectedS1 = if (kind == ChartModel.Kind.TREEMAP) {
+                    ChartTestFixtures.blendOver(surfaceArgb, s1Argb, 0.22f)
+                } else {
+                    s1Argb
+                }
+                val s1Px = countPlotPixels(img, plot, bg1Argb, expectedS1, tol)
                 assertTrue("chart $kind painted series1 pixels ($s1Px)", s1Px > 20)
             }
         }

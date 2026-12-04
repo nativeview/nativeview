@@ -97,9 +97,19 @@ final class NveChartTablePainter extends NveTablePainter {
     if (spec == null) {
       return;
     }
-    final selGroup = table.optU32(row, ChartTable.selectedGroup);
-    final selItem = table.optU32(row, ChartTable.selectedItem);
-    final selected = (selGroup != null && selItem != null) ? NveChartSelection(selGroup, selItem) : null;
+    final NveChartSelection? selected;
+    if (ChartTable.selectedGroup.fits(table.words) && ChartTable.selectedItem.fits(table.words)) {
+      final selGroup = table.optU32(row, ChartTable.selectedGroup);
+      final selItem = table.optU32(row, ChartTable.selectedItem);
+      selected = (selGroup != null &&
+              selItem != null &&
+              selGroup <= 0xFFFF &&
+              selItem <= 0xFFFF)
+          ? NveChartSelection(selGroup, selItem)
+          : null;
+    } else {
+      selected = null;
+    }
     _painter.paint(ctx.canvas, rect, spec, entry.$2, borderRadius: radius, selected: selected);
   }
 }

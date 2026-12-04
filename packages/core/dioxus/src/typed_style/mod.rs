@@ -263,6 +263,31 @@ impl TypedStyle {
         self.height(Dimension::Auto)
     }
 
+    /// Returns explicit pixel `(width, height)` when set via `width_px` / `height_px`.
+    #[inline]
+    pub fn explicit_points_size(&self) -> (Option<f32>, Option<f32>) {
+        let mask = self.layout_mask.bits();
+        let w = if (mask & L_WIDTH) != 0
+            && let Dimension::Points(v) = self.layout.width
+            && v.is_finite()
+            && v > 1.0
+        {
+            Some(v)
+        } else {
+            None
+        };
+        let h = if (mask & L_HEIGHT) != 0
+            && let Dimension::Points(v) = self.layout.height
+            && v.is_finite()
+            && v > 1.0
+        {
+            Some(v)
+        } else {
+            None
+        };
+        (w, h)
+    }
+
     #[inline]
     pub fn min_width(mut self, dim: Dimension) -> Self {
         self.layout.min_width = Self::sanitize_dim(dim);

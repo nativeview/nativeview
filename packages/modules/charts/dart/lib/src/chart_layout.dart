@@ -388,7 +388,9 @@ NveChartSelection? hitTestChart(
   double x,
   double y,
 ) {
-  if (!x.isFinite || !y.isFinite) return null;
+  if (!width.isFinite || !height.isFinite || width <= 1.0 || height <= 1.0 || !x.isFinite || !y.isFinite) {
+    return null;
+  }
   final frame = computeChartFrame(spec, width, height);
   final plot = frame.plot;
   switch (spec.kind) {

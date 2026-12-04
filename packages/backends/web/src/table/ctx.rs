@@ -159,6 +159,12 @@ impl<'a> WebSystemCommitCtx<'a> {
         self.id_scope
     }
 
+    /// Returns `true` when this node's live DOM element was freshly retagged during this commit.
+    #[inline]
+    pub fn is_retagged(&self) -> bool {
+        self.is_retagged
+    }
+
     /// Returns `true` when this node is an adopted SSR form control still awaiting 3-way
     /// hydration reconciliation (plugins must preserve the user's pre-hydration DOM value).
     #[inline]

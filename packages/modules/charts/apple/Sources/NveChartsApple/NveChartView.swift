@@ -20,7 +20,7 @@ public struct NveChartView: View, Equatable {
     }
 
     public nonisolated static func == (lhs: NveChartView, rhs: NveChartView) -> Bool {
-        lhs.model == rhs.model && (lhs.onSelect != nil) == (rhs.onSelect != nil)
+        lhs.model == rhs.model && lhs.onSelect == nil && rhs.onSelect == nil
     }
 
     public var body: some View {
@@ -331,7 +331,7 @@ public struct NveChartView: View, Equatable {
                         yStart: .value("Y0", 1.0 - (r.y + r.h)),
                         yEnd: .value("Y1", 1.0 - r.y)
                     )
-                    .foregroundStyle(selected ? baseColor.opacity(0.38) : (tile.hatched ? baseColor.opacity(0.45) : baseColor.opacity(0.85)))
+                    .foregroundStyle(baseColor.opacity(selected ? 0.38 : 0.22))
                     .cornerRadius(3)
                     .annotation(position: .overlay, alignment: .center, spacing: 0) {
                         NveChartSelectableOverlay(
@@ -411,7 +411,7 @@ public struct NveChartView: View, Equatable {
                     yStart: .value("Row0", flippedRow + 0.04),
                     yEnd: .value("Row1", flippedRow + 0.96)
                 )
-                .foregroundStyle(selected ? color.opacity(0.42) : color)
+                .foregroundStyle(color.opacity(selected ? 0.42 : 0.28))
                 .cornerRadius(3)
                 .annotation(position: .overlay, alignment: .center, spacing: 0) {
                     NveChartSelectableOverlay(

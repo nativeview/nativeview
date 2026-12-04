@@ -345,18 +345,23 @@ public final class ChartCanvasViewTest {
         outUp.recycle();
         assertTrue("margin tap must not invoke selection", hits.isEmpty());
 
-        // Heatmap tap selection (including single ACTION_UP)
+        // Heatmap tap selection: unmatched ACTION_UP is ignored; ACTION_DOWN + ACTION_UP selects
         final ChartModel.Spec hmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP));
         assertNotNull(hmSpec);
         view.setModel(new ChartModel(hmSpec, ChartModel.Palette.DEFAULT_DARK, "HM", "HM"));
         final ChartLayout.Rect hmPlot = ChartLayout.computePlotRect(hmSpec, 400f, 240f, 1f);
         final ChartLayout.HeatmapCellRect cell = ChartLayout.computeHeatmap(hmSpec, hmPlot, 1f).get(0);
-        final MotionEvent hmUp = MotionEvent.obtain(
-                0, 10, MotionEvent.ACTION_UP,
-                cell.rect.x + cell.rect.w * 0.5f,
-                cell.rect.y + cell.rect.h * 0.5f,
-                0);
+        final float hx = cell.rect.x + cell.rect.w * 0.5f;
+        final float hy = cell.rect.y + cell.rect.h * 0.5f;
+        final MotionEvent orphanUp = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, hx, hy, 0);
+        view.onTouchEvent(orphanUp);
+        orphanUp.recycle();
+        assertTrue("unmatched ACTION_UP must not fire selection", hits.isEmpty());
+        final MotionEvent hmDown = MotionEvent.obtain(0, 20, MotionEvent.ACTION_DOWN, hx, hy, 0);
+        final MotionEvent hmUp = MotionEvent.obtain(0, 30, MotionEvent.ACTION_UP, hx, hy, 0);
+        assertTrue(view.onTouchEvent(hmDown));
         assertTrue(view.onTouchEvent(hmUp));
+        hmDown.recycle();
         hmUp.recycle();
         assertEquals(List.of(new ChartModel.Selection(0, 0)), hits);
 

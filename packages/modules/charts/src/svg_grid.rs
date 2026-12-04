@@ -258,14 +258,26 @@ pub(crate) fn emit_heatmap(
     for cell in &layout.cells {
         let Some(data) = spec.heatmap_cells.get(cell.cell_idx) else { continue };
         if mode.is_web() {
-            let mut fallback = String::new();
-            let title_label = if !data.label.is_empty() {
+            let mut val_buf = String::new();
+            let val_text = if !data.label.is_empty() {
                 data.label.as_str()
             } else {
-                let _ = write!(fallback, "{:.1}", data.value);
-                fallback.as_str()
+                let _ = write!(val_buf, "{:.1}", data.value);
+                val_buf.as_str()
             };
-            write_web_tile_open(cell.row, cell.col, title_label, "", opts, out);
+            let row_lbl = spec.y_labels.get(cell.row).map(String::as_str).unwrap_or("");
+            let col_lbl = spec.x_labels.get(cell.col).map(String::as_str).unwrap_or("");
+            let mut ctx_buf = String::new();
+            let (title_label, detail_label) = match (row_lbl.is_empty(), col_lbl.is_empty()) {
+                (false, false) => {
+                    let _ = write!(ctx_buf, "{row_lbl} · {col_lbl}");
+                    (ctx_buf.as_str(), val_text)
+                }
+                (false, true) => (row_lbl, val_text),
+                (true, false) => (col_lbl, val_text),
+                (true, true) => (val_text, ""),
+            };
+            write_web_tile_open(cell.row, cell.col, title_label, detail_label, opts, out);
         }
         let _ = write!(
             out,

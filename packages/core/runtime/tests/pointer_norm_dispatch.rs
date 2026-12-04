@@ -113,3 +113,66 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
     assert_eq!(log[4].1, None, "{log:?}");
     assert_eq!(log[0].0, THUMB, "targets are never rewritten");
 }
+
+#[test]
+fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node() {
+    register_core_tables();
+    let log: Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>> = Arc::default();
+    let log_app = Arc::clone(&log);
+
+    struct LayoutOrderApp {
+        frame: Option<Vec<u8>>,
+        buf: Vec<u8>,
+        log: Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>>,
+    }
+    impl RuntimeApp for LayoutOrderApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            match self.frame.take() {
+                Some(frame) => { self.buf = frame; AppFrame::Wire(&self.buf) }
+                None => AppFrame::Clean,
+            }
+        }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+            let mut l = self.log.lock().expect("log");
+            for ev in events.iter() {
+                if ev.layout_event() == Some(nve_abi::LayoutEvent::Layout) {
+                    l.push((ev.node(), "layout", (ev.width(), ev.height())));
+                } else if ev.interaction() == Some(InteractionEvent::PointerDown) {
+                    l.push((ev.node(), "pointerdown", ev.target_norm_x().zip(ev.target_norm_y()).unwrap_or((-1.0, -1.0))));
+                }
+            }
+            false
+        }
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let _ = tx.create_at(PLAIN);
+    tx.edit::<Layout>(PLAIN)
+        .width(Length::points(320.0))
+        .height(Length::points(180.0))
+        .listeners(EventSet::one(nve_abi::LayoutEvent::Layout));
+    tx.edit::<Interaction>(PLAIN).listeners(EventSet::one(InteractionEvent::PointerDown));
+    tx.set_children(NodeId::ROOT, &[PLAIN]);
+    tx.commit_into(&mut changes);
+    let mut wire = Vec::new();
+    WireEncoder::default().encode(&store, &changes, &mut wire);
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .app(Box::new(LayoutOrderApp { frame: Some(wire), buf: Vec::new(), log: log_app }))
+        .build();
+    let _ = rt.tick(0.0).expect("layout tick");
+
+    let mut buf = EventBatchBuf::new();
+    pointer(&mut buf, PLAIN, InteractionEvent::PointerDown, 160.0, 90.0, EventFlags::EMPTY);
+    let _ = rt.dispatch_events(buf.as_validated()).expect("dispatch");
+
+    let entries = log.lock().expect("log");
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0], (PLAIN, "layout", (320.0, 180.0)));
+    assert_eq!(entries[1].0, PLAIN);
+    assert_eq!(entries[1].1, "pointerdown");
+    assert!((entries[1].2.0 - 0.5).abs() < 1e-4 && (entries[1].2.1 - 0.5).abs() < 1e-4);
+}

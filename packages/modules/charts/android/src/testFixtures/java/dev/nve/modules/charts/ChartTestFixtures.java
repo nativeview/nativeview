@@ -156,11 +156,14 @@ public final class ChartTestFixtures {
         return palette(bgRgba, series0Rgba, series1Rgba, series0Rgba);
     }
 
+    /** Default {@link ChartModel.ColorSlot#SURFACE} RGBA written by {@link #palette}. */
+    public static final int DEFAULT_SURFACE_RGBA = packRgba(36, 36, 44, 255);
+
     /** Encodes a full 14-word palette with distinct background, series, and focus colors. */
     public static byte[] palette(int bgRgba, int series0Rgba, int series1Rgba, int focusRgba) {
         final ByteBuffer buf = ByteBuffer.allocate(ChartModel.Palette.BYTE_COUNT).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, bgRgba);
-        buf.putInt(4, packRgba(36, 36, 44, 255)); // surface
+        buf.putInt(4, DEFAULT_SURFACE_RGBA); // surface
         buf.putInt(8, packRgba(60, 60, 70, 255)); // grid
         buf.putInt(12, packRgba(120, 120, 130, 255)); // axis
         buf.putInt(16, packRgba(240, 240, 245, 255)); // text
@@ -175,8 +178,30 @@ public final class ChartTestFixtures {
         return buf.array();
     }
 
+    /** Source-over blends an opaque {@code srcArgb} at {@code alpha} over opaque {@code dstArgb}. */
+    public static int blendOver(int dstArgb, int srcArgb, float alpha) {
+        final int a = Math.max(0, Math.min(255, Math.round(255f * alpha)));
+        final int inv = 255 - a;
+        final int r = (((srcArgb >>> 16) & 0xFF) * a + ((dstArgb >>> 16) & 0xFF) * inv + 127) / 255;
+        final int g = (((srcArgb >>> 8) & 0xFF) * a + ((dstArgb >>> 8) & 0xFF) * inv + 127) / 255;
+        final int b = ((srcArgb & 0xFF) * a + (dstArgb & 0xFF) * inv + 127) / 255;
+        return 0xFF00_0000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Returns true when every RGB channel of {@code a} and {@code b} is within {@code tol}. */
+    public static boolean argbNear(int a, int b, int tol) {
+        return Math.abs(((a >>> 16) & 0xFF) - ((b >>> 16) & 0xFF)) <= tol
+                && Math.abs(((a >>> 8) & 0xFF) - ((b >>> 8) & 0xFF)) <= tol
+                && Math.abs((a & 0xFF) - (b & 0xFF)) <= tol;
+    }
+
     /** Counts pixels inside {@code plot} matching {@code expectedArgb} (or any non-{@code bgArgb} when {@code expectedArgb == 0}). */
     public static int countPlotPixels(Bitmap bmp, ChartLayout.Rect plot, int bgArgb, int exactArgb) {
+        return countPlotPixels(bmp, plot, bgArgb, exactArgb, 0);
+    }
+
+    /** Counts pixels inside {@code plot} within per-channel {@code tol} of {@code targetArgb} (or non-{@code bgArgb} when {@code targetArgb == 0}). */
+    public static int countPlotPixels(Bitmap bmp, ChartLayout.Rect plot, int bgArgb, int targetArgb, int tol) {
         final int x0 = Math.max(0, (int) Math.floor(plot.x));
         final int y0 = Math.max(0, (int) Math.floor(plot.y));
         final int x1 = Math.min(bmp.getWidth(), (int) Math.ceil(plot.right()));
@@ -185,7 +210,9 @@ public final class ChartTestFixtures {
         for (int y = y0; y < y1; y++) {
             for (int x = x0; x < x1; x++) {
                 final int px = bmp.getPixel(x, y);
-                if (exactArgb != 0 ? px == exactArgb : px != bgArgb) count++;
+                if (targetArgb != 0 ? (tol == 0 ? px == targetArgb : argbNear(px, targetArgb, tol)) : px != bgArgb) {
+                    count++;
+                }
             }
         }
         return count;

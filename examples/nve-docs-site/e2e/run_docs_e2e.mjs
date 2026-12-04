@@ -635,6 +635,32 @@ async function run() {
       await cdp.eval(`document.activeElement?.getAttribute("aria-label")?.startsWith("charts —")`),
       "keyboard activation on treemap tile must preserve focus on the tile"
     );
+    // Shift+Space is ignored (must neither preventDefault nor change selection); plain Space activates without scrolling
+    const shiftCheck = await cdp.eval(`(() => {
+      const tile = Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]'))
+        .find(t => t.getAttribute("aria-label")?.startsWith("camera —"));
+      tile.focus();
+      const shiftEv = new KeyboardEvent("keydown", { key: " ", shiftKey: true, bubbles: true, cancelable: true });
+      tile.dispatchEvent(shiftEv);
+      return {
+        shiftIgnored: !shiftEv.defaultPrevented,
+        stillCharts: !!document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/charts"),
+      };
+    })()`);
+    assert(shiftCheck.shiftIgnored && shiftCheck.stillCharts, `Shift+Space handling mismatch: ${JSON.stringify(shiftCheck)}`);
+    const spacePrevented = await cdp.eval(`(() => {
+      const tile = Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]'))
+        .find(t => t.getAttribute("aria-label")?.startsWith("camera —"));
+      const spaceEv = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+      tile.dispatchEvent(spaceEv);
+      return spaceEv.defaultPrevented;
+    })()`);
+    assert(spacePrevented, "plain Space on treemap tile must preventDefault to avoid page scroll");
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/camera")`,
+      4000,
+      "treemap detail drawer after Space key on tile"
+    );
     await cdp.eval(`(() => {
       const inp = document.querySelector('[data-testid="module-matrix-search"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
