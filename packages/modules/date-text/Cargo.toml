@@ -35,3 +35,24 @@ raw_targets = ["nve_date_text_apple"]
 header = "\"NveAppleDateTextPlugin.h\""
 objc = true
 factory = "nve::date_text::apple::make_date_text_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "date-text/gtk"
+target = "nve::date_text_gtk"
+raw_targets = ["nve_date_text_gtk"]
+header = "<nve/date_text/gtk/date_text_paint_component.hpp>"
+factory = "nve::date_text_gtk::make_date_text_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "date-text/qt"
+target = "nve::date_text_qt"
+raw_targets = ["nve_date_text_qt"]
+header = "<nve/date_text/qt/date_text_paint_component.hpp>"
+factory = "nve::date_text_qt::make_date_text_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "date-text/windows"
+target = "nve::date_text_windows"
+raw_targets = ["nve_date_text_windows"]
+header = "<nve/date_text/windows/date_text_paint_component.hpp>"
+factory = "nve::date_text_windows::make_date_text_paint_component"

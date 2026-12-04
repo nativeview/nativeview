@@ -365,6 +365,7 @@ void test_damage_follows_reparented_subtree() {
 void nve_test_win_media_and_input();
 void nve_test_win_canvas_scroll_and_windows();
 void nve_test_win_svg();
+void nve_test_win_components();
 void nve_test_win_keyboard_ime_and_frame0();
 void nve_test_win_top_layer();
 void nve_test_win_direct_modules();
@@ -384,6 +385,7 @@ int main() {
   nve_test_win_media_and_input();
   nve_test_win_canvas_scroll_and_windows();
   nve_test_win_svg();
+  nve_test_win_components();
   nve_test_win_keyboard_ime_and_frame0();
   nve_test_win_top_layer();
   nve_test_win_direct_modules();

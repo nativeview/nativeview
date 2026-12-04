@@ -1,19 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
 project(nve_progress_windows LANGUAGES C CXX)
 
-# Header-only C++20 `nve.progress` Windows / Adaptive Cards 1.5 leaf.
+# C++20 `nve.progress` Windows leaf: Direct2D `WinPaintComponent` plugin (`NveWinD2DProgress.cpp`)
+# plus the header-only Adaptive Cards 1.5 helper (reusing `nve::progress_cxx`).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveCodegen.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveDesktopToolkits.cmake")
 nve_ensure_abi_codegen()
 
-if(NOT TARGET nve_progress_windows)
-  add_library(nve_progress_windows INTERFACE)
-  add_library(nve::progress_windows ALIAS nve_progress_windows)
-  target_include_directories(nve_progress_windows INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../cxx/include")
-  target_link_libraries(nve_progress_windows INTERFACE nve::host_cxx)
-  target_compile_features(nve_progress_windows INTERFACE cxx_std_20)
+if(NOT TARGET nve::progress_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_BINARY_DIR}/nve_progress_cxx")
 endif()
+
+nve_define_desktop_component_module(
+  TARGET nve_progress_windows ALIAS nve::progress_windows TOOLKIT WINDOWS
+  SOURCES NveWinD2DProgress.cpp LIBS nve::progress_cxx WIN32_LIBS d2d1
+)
 
 option(NVE_PROGRESS_WINDOWS_BUILD_TESTS "Build the nve_progress_windows test suite" ${PROJECT_IS_TOP_LEVEL})
 if(NVE_PROGRESS_WINDOWS_BUILD_TESTS)
@@ -32,7 +33,7 @@ if(NVE_PROGRESS_WINDOWS_BUILD_TESTS)
   add_test(NAME nve_progress_windows COMMAND nve_progress_windows_test)
 
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_progress_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nve/progress/windows/adaptive_card.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nve/progress/windows/adaptive_card.hpp>\n#include <nve/progress/windows/progress_paint_component.hpp>\n")
   add_library(nve_progress_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nve_progress_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

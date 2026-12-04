@@ -615,6 +615,7 @@ void test_shadow_alignment_and_fast_paths() {
 }
 
 void nve_test_qt_direct_modules();
+void nve_test_qt_components();
 
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
@@ -632,6 +633,7 @@ int main(int argc, char** argv) {
   nve_test_qt_a11y_and_media();
   nve_test_qt_canvas_and_pair();
   nve_test_qt_svg();
+  nve_test_qt_components();
   nve_test_qt_window_manager();
   nve_test_qt_direct_modules();
   nve_test_qt_desktop_menu();

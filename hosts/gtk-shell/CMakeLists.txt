@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated NVE modules linked into nve-gtk-shell")
+set(NVE_MODULES "svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-gtk-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveDesktopToolkits.cmake")
 nve_enable_apple_objc_if_needed()
@@ -36,6 +36,7 @@ add_executable(nve_gtk_shell_test
   tests/gtk_shell_canvas_pair_test.cpp
   tests/gtk_shadow_test.cpp
   tests/gtk_shell_svg_test.cpp
+  tests/gtk_shell_components_test.cpp
   tests/gtk_shell_input_parity_test.cpp
   tests/gtk_top_layer_test.cpp
   tests/gtk_shell_reconcile_test.cpp

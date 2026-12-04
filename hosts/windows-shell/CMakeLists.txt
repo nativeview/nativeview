@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
+set(NVE_MODULES "svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
 
 option(NVE_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nve_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
@@ -167,6 +167,7 @@ add_executable(nve_windows_shell_test
   tests/windows_shell_media_test.cpp
   tests/windows_shell_canvas_scroll_test.cpp
   tests/windows_shell_svg_test.cpp
+  tests/windows_shell_components_test.cpp
   tests/windows_shell_parity_test.cpp
   tests/windows_top_layer_test.cpp
   tests/windows_direct_modules_test.cpp

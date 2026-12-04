@@ -27,7 +27,8 @@ unset(_nve_module_catalog)
 
 set(NVE_MODULES "" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. camera;blur;video;webview)")
 
-# Normalizes a semicolon- or comma-separated module list into unique lowercase tokens.
+# Normalizes a semicolon- or comma-separated module list into unique lowercase snake_case tokens
+# (so both directory names like `date-text` and catalog keys like `date_text` match).
 function(nve_normalize_modules out_var raw_list)
   string(REPLACE "," ";" _items "${raw_list}")
   set(_out)

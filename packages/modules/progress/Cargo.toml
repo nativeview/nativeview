@@ -32,3 +32,24 @@ raw_targets = ["nve_progress_apple"]
 header = "\"NveAppleProgressPlugin.h\""
 objc = true
 factory = "nve::progress::apple::make_progress_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "progress/gtk"
+target = "nve::progress_gtk"
+raw_targets = ["nve_progress_gtk"]
+header = "<nve/progress/gtk/progress_paint_component.hpp>"
+factory = "nve::progress_gtk::make_progress_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "progress/qt"
+target = "nve::progress_qt"
+raw_targets = ["nve_progress_qt"]
+header = "<nve/progress/qt/progress_paint_component.hpp>"
+factory = "nve::progress_qt::make_progress_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "progress/windows"
+target = "nve::progress_windows"
+raw_targets = ["nve_progress_windows"]
+header = "<nve/progress/windows/progress_paint_component.hpp>"
+factory = "nve::progress_windows::make_progress_paint_component"

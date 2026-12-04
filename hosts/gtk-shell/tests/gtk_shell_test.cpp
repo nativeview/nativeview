@@ -475,6 +475,7 @@ void nve_test_gtk_a11y_and_media();
 void nve_test_gtk_canvas_scroll_and_pair();
 void nve_test_gtk_box_shadow();
 void nve_test_gtk_svg();
+void nve_test_gtk_components();
 void nve_test_gtk_input_parity();
 void nve_test_gtk_top_layer();
 void nve_test_gtk_window_manager();
@@ -492,6 +493,7 @@ int main() {
   nve_test_gtk_canvas_scroll_and_pair();
   nve_test_gtk_box_shadow();
   nve_test_gtk_svg();
+  nve_test_gtk_components();
   nve_test_gtk_input_parity();
   nve_test_gtk_top_layer();
   nve_test_gtk_window_manager();

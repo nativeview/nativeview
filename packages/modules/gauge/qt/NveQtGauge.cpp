@@ -1,0 +1,97 @@
+// `nve.gauge` on Qt 6 (Widgets + Quick share it): circular arc rings and linear bars painted
+// via `QPainter` as a `QtPaintComponent` plugin.
+#include <nve/gauge/qt/gauge_paint_component.hpp>
+
+#include <QFont>
+#include <QPainterPath>
+#include <QPen>
+
+#include <algorithm>
+#include <cmath>
+
+namespace nve::gauge_qt {
+
+namespace {
+
+class QtGaugePaintComponent final : public nve::qt::QtPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_GAUGE_DESC.key; }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
+                     host::PaintInvalidator invalidator, bool full) override {
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, invalidator, full);
+  }
+
+  bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    if (ctx.painter == nullptr) return false;
+    const gauge::GaugeEntry* e = state_.find(node_id);
+    if (e == nullptr) return false;
+    return paint_gauge(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), *e);
+  }
+
+  void clear() noexcept override { state_.clear(); }
+
+ private:
+  gauge::GaugePaintState state_;
+};
+
+}  // namespace
+
+bool paint_gauge(QPainter& p, const QRectF& bounds, const gauge::GaugeEntry& entry) {
+  if (!std::isfinite(bounds.x()) || !std::isfinite(bounds.y())) return false;
+  const float w = static_cast<float>(bounds.width());
+  const float h = static_cast<float>(bounds.height());
+  const std::optional<gauge::GaugeVisual> vis = gauge::compute_visual(entry, w, h);
+  if (!vis) return false;
+
+  p.save();
+  p.setRenderHint(QPainter::Antialiasing, true);
+  p.setClipRect(bounds, Qt::IntersectClip);
+  p.translate(bounds.topLeft());
+
+  const QColor track_q(vis->track.r(), vis->track.g(), vis->track.b(), vis->track.a());
+  const QColor fg_q(vis->fg.r(), vis->fg.g(), vis->fg.b(), vis->fg.a());
+  if (vis->circular) {
+    const QRectF oval(vis->cx - vis->radius, vis->cy - vis->radius, vis->radius * 2.0, vis->radius * 2.0);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(track_q, vis->stroke_w, Qt::SolidLine, Qt::RoundCap));
+    p.drawEllipse(oval);
+
+    if (vis->fraction > 0.0f) {
+      p.setPen(QPen(fg_q, vis->stroke_w, Qt::SolidLine, Qt::RoundCap));
+      const int span = -static_cast<int>(std::lround(static_cast<double>(vis->fraction) * 360.0 * 16.0));
+      p.drawArc(oval, 90 * 16, span);
+    }
+    if (!entry.value_text.empty()) {
+      QFont font;
+      font.setPixelSize(std::max(1, static_cast<int>(std::lround(vis->font_size))));
+      font.setWeight(QFont::DemiBold);
+      p.setFont(font);
+      p.setPen(QColor(vis->text_color.r(), vis->text_color.g(), vis->text_color.b(), vis->text_color.a()));
+      const QString txt = QString::fromUtf8(entry.value_text.data(), static_cast<qsizetype>(entry.value_text.size()));
+      p.drawText(QRectF(0.0, 0.0, w, h), Qt::AlignCenter, txt);
+    }
+  } else {
+    const QRectF track_rect(0.0, vis->bar_y, w, vis->bar_h);
+    QPainterPath track_path;
+    track_path.addRoundedRect(track_rect, vis->bar_r, vis->bar_r);
+    p.fillPath(track_path, track_q);
+    if (vis->fill_w > 0.0f) {
+      p.setClipPath(track_path, Qt::IntersectClip);
+      QPainterPath fill_path;
+      fill_path.addRoundedRect(QRectF(0.0, vis->bar_y, vis->fill_w, vis->bar_h), vis->bar_r, vis->bar_r);
+      p.fillPath(fill_path, fg_q);
+    }
+  }
+
+  p.restore();
+  return true;
+}
+
+std::unique_ptr<nve::qt::QtPaintComponent> make_gauge_paint_component() {
+  return std::make_unique<QtGaugePaintComponent>();
+}
+
+}  // namespace nve::gauge_qt

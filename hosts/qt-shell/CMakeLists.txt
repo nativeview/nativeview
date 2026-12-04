@@ -7,7 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated NVE modules linked into nve-qt-shell")
+set(NVE_MODULES "svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NVE modules linked into nve-qt-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveDesktopToolkits.cmake")
 nve_enable_apple_objc_if_needed()
@@ -40,6 +40,7 @@ add_executable(nve_qt_shell_test
   tests/qt_shell_a11y_media_test.cpp
   tests/qt_shell_canvas_pair_test.cpp
   tests/qt_shell_svg_test.cpp
+  tests/qt_shell_components_test.cpp
   tests/qt_window_manager_test.cpp
   tests/qt_direct_modules_test.cpp
   tests/qt_desktop_menu_test.cpp
@@ -90,6 +91,7 @@ if(TARGET nve::backend_qt_quick)
     tests/qt_quick_top_layer_test.cpp
     tests/qt_quick_media_canvas_test.cpp
     tests/qt_quick_svg_test.cpp
+    tests/qt_quick_components_test.cpp
   )
   target_include_directories(nve_qt_quick_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   nve_set_desktop_warnings(nve_qt_quick_test QT_MSVC)
