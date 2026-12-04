@@ -66,9 +66,9 @@ void test_window_inputs_and_wakes() {
   };
 
   NveWinHostWindow window(WinHostWindowOptions{.title = "test", .width = 320, .height = 200, .quit_on_destroy = false});
-  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  nve::host_modules::register_component_plugins(window.host());
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
   // An app-side change arrives through a queued wake (covered regardless of NVE_MOD_TEXT_INPUT).
@@ -199,9 +199,9 @@ void test_destroy_window_during_en_change_dispatch() {
 #else
   auto window = std::make_unique<NveWinHostWindow>(
       WinHostWindowOptions{.title = "uaf-guard", .width = 320, .height = 200, .quit_on_destroy = false});
-  nve::host_modules::register_component_plugins(window->host());
   std::string error;
   NVE_CHECK(window->create(::GetModuleHandleW(nullptr), &error));
+  nve::host_modules::register_component_plugins(window->host());
   bool destroyed_in_callback = false;
   window->host().set_event_callback([&](NveEventBatch batch) {
     if (!h::batch_events(batch).empty() && window != nullptr) {
@@ -241,9 +241,9 @@ void test_window_uia_and_ime_messages() {
 
   NveWinHostWindow window(WinHostWindowOptions{.title = "uia-ime", .width = 320, .height = 200, .quit_on_destroy = false},
                           make_win_shell_window_hooks());
-  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  nve::host_modules::register_component_plugins(window.host());
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
 
@@ -298,9 +298,9 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   const uint32_t kids[] = {kInput};
   app.w.set_children(1u, kids);
   NveWinHostWindow window(WinHostWindowOptions{.title = "dpi", .width = 320, .height = 200, .quit_on_destroy = false});
-  nve::host_modules::register_component_plugins(window.host());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  nve::host_modules::register_component_plugins(window.host());
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
   const float s0 = window.host().config().scale_factor;

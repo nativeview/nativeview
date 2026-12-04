@@ -128,7 +128,7 @@ void test_overflow_slots_removal_and_reuse() {
   u.set_extra(1u, plugin_a_small, 7u);
   CHECK(u.overflow_live() == 4u);
   CHECK(users_of(u, 102u).empty() && users_of(u, 103u).empty());
-  CHECK((bindings_of(u, 109u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
+  CHECK((bindings_of(u, 109u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{7u}}}));
   u.clear_slot(1u, 9u);
   CHECK(u.overflow_live() == 2u && users_of(u, 200u).empty() && users_of(u, 201u).empty());
 
@@ -139,12 +139,14 @@ void test_overflow_slots_removal_and_reuse() {
   u.set_extra(2u, reused, 12u);
   CHECK(u.overflow_live() == 6u);
   CHECK(u.overflow_pool_size() == pool_before);
-  for (uint32_t r : reused) CHECK((bindings_of(u, r) == std::vector<std::pair<uint32_t, uint16_t>>{{2u, 12u}}));
+  for (uint32_t r : reused) {
+    CHECK((bindings_of(u, r) == std::vector<std::pair<uint32_t, uint16_t>>{{2u, uint16_t{12u}}}));
+  }
 
   // Shared resource across core + overflow on different views reports both owners and slots.
   u.set(3u, {301u, 0u, 0u, 0u});
   CHECK((bindings_of(u, 301u) ==
-         std::vector<std::pair<uint32_t, uint16_t>>{{2u, 12u}, {3u, ResourceUsers::kCoreSlot}}));
+         std::vector<std::pair<uint32_t, uint16_t>>{{2u, uint16_t{12u}}, {3u, ResourceUsers::kCoreSlot}}));
   u.reset();
   CHECK(u.referenced() == 0u && u.overflow_live() == 0u && u.overflow_pool_size() == 0u);
 
@@ -155,8 +157,8 @@ void test_overflow_slots_removal_and_reuse() {
   u.add_extra(1u, 601u, 4u);
   u.add_extra(1u, 602u, 8u);
   CHECK(u.overflow_live() == 3u);
-  CHECK((bindings_of(u, 600u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 4u}}));
-  CHECK((bindings_of(u, 602u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 8u}}));
+  CHECK((bindings_of(u, 600u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{4u}}}));
+  CHECK((bindings_of(u, 602u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{8u}}}));
   u.clear_extra(1u);
   CHECK(u.overflow_live() == 0u);
   CHECK(users_of(u, 600u).empty() && users_of(u, 601u).empty() && users_of(u, 602u).empty());
@@ -192,11 +194,11 @@ void test_reset_overflow_capacity_scaling_and_binder_safety() {
   const uint32_t ids[] = {701u, 702u};
   binder.set(packed_id, ids);
   CHECK(bounded.overflow_live() == 2u);
-  CHECK((bindings_of(bounded, 701u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
-  CHECK((bindings_of(bounded, 702u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
+  CHECK((bindings_of(bounded, 701u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, uint16_t{5u}}}));
+  CHECK((bindings_of(bounded, 702u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, uint16_t{5u}}}));
   binder.set_one(packed_id, 703u);
   CHECK(bounded.overflow_live() == 1u);
-  CHECK((bindings_of(bounded, 703u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
+  CHECK((bindings_of(bounded, 703u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, uint16_t{5u}}}));
   binder.clear(packed_id);
   CHECK(bounded.overflow_live() == 0u);
 
