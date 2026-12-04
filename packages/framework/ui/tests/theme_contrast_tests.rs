@@ -41,11 +41,12 @@ const HIGH: Bar = Bar {
     non_text: 4.5,
 };
 
-const STUDIO_ACCENTS: [(&str, Accent); 7] = [
+const STUDIO_ACCENTS: [(&str, Accent); 8] = [
     ("cyan", Accent::CYAN),
     ("violet", Accent::VIOLET),
     ("green", Accent::GREEN),
     ("amber", Accent::AMBER),
+    ("cobalt", Accent::COBALT),
     ("blue", Accent::BLUE),
     ("indigo", Accent::INDIGO),
     ("red", Accent::RED),

@@ -80,6 +80,7 @@ pub struct Accent {
 }
 
 impl Accent {
+    pub const COBALT: Self = Self::new(266.0, 0.22, 0.53);
     pub const BLUE: Self = Self::new(259.0, 0.21, 0.53);
     pub const INDIGO: Self = Self::new(277.0, 0.2, 0.51);
     pub const CYAN: Self = Self::new(225.0, 0.14, 0.75);

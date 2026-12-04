@@ -6,11 +6,11 @@
 <title>01 · Contained Bubbly Liquid-Glass Reflow</title>
 <style>
   :root {
-    --accent: #F97316;
-    --accent-soft: rgba(249, 115, 22, 0.14);
-    --accent-border: rgba(249, 115, 22, 0.42);
-    --accent-text: #FB923C;
-    --accent-glow: rgba(249, 115, 22, 0.24);
+    --accent: #4672FF;
+    --accent-soft: rgba(70, 114, 255, 0.15);
+    --accent-border: rgba(70, 114, 255, 0.42);
+    --accent-text: #7C9EFF;
+    --accent-glow: rgba(70, 114, 255, 0.26);
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -250,11 +250,11 @@
       <div class="title">Contained Bubbly Liquid-Glass Reflow</div>
     </div>
     <div class="palette-switcher" role="group" aria-label="Accent color">
-      <button class="pal-btn active" data-pal="copper" type="button">
-        <span class="dot" style="background:#EA580C"></span>Copper
+      <button class="pal-btn active" data-pal="cobalt" type="button">
+        <span class="dot" style="background:#4672FF"></span>Cobalt
       </button>
-      <button class="pal-btn" data-pal="sapphire" type="button">
-        <span class="dot" style="background:#3B82F6"></span>Sapphire
+      <button class="pal-btn" data-pal="copper" type="button">
+        <span class="dot" style="background:#EA580C"></span>Copper
       </button>
       <button class="pal-btn" data-pal="emerald" type="button">
         <span class="dot" style="background:#10B981"></span>Emerald
@@ -299,15 +299,15 @@
 (() => {
   const isLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
   const palettes = {
+    cobalt:   { rgb: [0.06, 0.17, 1.0],  hex: '#4672FF', soft: 'rgba(70, 114, 255, 0.15)', border: 'rgba(52, 91, 255, 0.42)',  textDark: '#7C9EFF', textLight: '#2543D1', glow: 'rgba(70, 114, 255, 0.26)' },
     copper:   { rgb: [0.96, 0.24, 0.02], hex: '#F97316', soft: 'rgba(249, 115, 22, 0.14)', border: 'rgba(234, 88, 12, 0.42)', textDark: '#FB923C', textLight: '#C2410C', glow: 'rgba(249, 115, 22, 0.24)' },
-    sapphire: { rgb: [0.05, 0.24, 0.96], hex: '#3B82F6', soft: 'rgba(59, 130, 246, 0.14)', border: 'rgba(37, 99, 235, 0.42)', textDark: '#60A5FA', textLight: '#1D4ED8', glow: 'rgba(59, 130, 246, 0.24)' },
     emerald:  { rgb: [0.01, 0.56, 0.28], hex: '#10B981', soft: 'rgba(16, 185, 129, 0.14)', border: 'rgba(5, 150, 105, 0.42)', textDark: '#34D399', textLight: '#047857', glow: 'rgba(16, 185, 129, 0.24)' },
     mono:     { rgb: [0.48, 0.54, 0.66], hex: '#94A3B8', soft: 'rgba(148, 163, 184, 0.16)', border: 'rgba(148, 163, 184, 0.38)', textDark: '#CBD5E1', textLight: '#334155', glow: 'rgba(148, 163, 184, 0.24)' }
   };
-  let curAccent = palettes.copper.rgb.slice();
+  let curAccent = palettes.cobalt.rgb.slice();
 
   function applyPalette(key) {
-    const p = palettes[key] || palettes.copper;
+    const p = palettes[key] || palettes.cobalt;
     curAccent = p.rgb.slice();
     const r = document.documentElement.style;
     r.setProperty('--accent', p.hex);
@@ -318,7 +318,7 @@
     document.querySelectorAll('.pal-btn').forEach(b => b.classList.toggle('active', b.dataset.pal === key));
   }
   document.querySelectorAll('.pal-btn').forEach(b => b.addEventListener('click', () => applyPalette(b.dataset.pal)));
-  applyPalette('copper');
+  applyPalette('cobalt');
 
   const canvas = document.getElementById('gl-canvas');
   const wrap = document.getElementById('canvas-wrap');
@@ -505,11 +505,11 @@
 
       float bevelMask = smoothstep(0.16, 0.88, 1.0 - abs(n.z));
       vec3 obsidianTint = vec3(0.020, 0.026, 0.042);
-      vec3 copperTint   = u_accent * 0.74 + vec3(0.05, 0.015, 0.0);
+      vec3 accentTint   = u_accent * 0.78 + vec3(0.012, 0.018, 0.045);
 
       vec3 glassBody = mix(
         refracted * vec3(0.76, 0.84, 0.98) + obsidianTint * (0.40 + 0.62 * bevelMask),
-        refracted * (vec3(0.30) + u_accent * 1.22) + copperTint * (0.46 + 0.68 * bevelMask),
+        refracted * (vec3(0.30) + u_accent * 1.22) + accentTint * (0.46 + 0.68 * bevelMask),
         cop
       );
 
@@ -522,7 +522,7 @@
       float specTight = pow(max(dot(n, halfV), 0.0), 170.0) * 2.25;
       float specSheen = pow(max(dot(n, halfV), 0.0), 24.0) * 0.22;
 
-      vec3 rimColor = mix(vec3(0.76, 0.86, 1.0), mix(vec3(1.0, 0.82, 0.62), u_accent * 2.2, 0.55), cop);
+      vec3 rimColor = mix(vec3(0.76, 0.86, 1.0), mix(vec3(0.84, 0.90, 1.0), u_accent * 2.2, 0.60), cop);
       vec3 rimLight = rimColor * (fresnel * (0.85 + 0.55 * foc) + bevelMask * (0.34 + 0.36 * foc));
 
       float topBevel = max(n.y, 0.0) * bevelMask * (1.0 - cop);

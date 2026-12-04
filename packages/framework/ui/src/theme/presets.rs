@@ -28,8 +28,8 @@ impl AppBrand {
 
     pub const fn accent(self) -> Accent {
         match self {
-            Self::Default => Accent::BLUE,
-            Self::Docs => Accent::INDIGO,
+            Self::Default => Accent::COBALT,
+            Self::Docs => Accent::COBALT,
             Self::Studio => Accent::CYAN,
         }
     }
