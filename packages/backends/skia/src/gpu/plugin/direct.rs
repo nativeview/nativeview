@@ -7,7 +7,8 @@
 //! per-presenter GPU/CPU caches inside `SkiaRendererCaches::direct_caches`, which automatically
 //! enforces `[INV:gpu-context-loss-drop-order]`.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
+use std::ptr::NonNull;
 
 use nve_engine::LayoutRect;
 pub use nve_resources::external_frame::ExternalMirrorMode;
@@ -40,7 +41,8 @@ pub struct TextureRects {
 
 /// Skia GPU resampling filter policy for live external textures.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]
+#[repr_enum(fallback = Auto)]
 pub enum TextureFilter {
     /// Automatic: nearest at exact 1:1 device pixels, linear + mipmaps when minifying, linear when magnifying.
     #[default]
@@ -51,20 +53,6 @@ pub enum TextureFilter {
     Linear = 2,
     /// High-quality filtering: nearest at 1:1, linear + mipmaps when minifying, cubic Mitchell when magnifying.
     Mipmap = 3,
-}
-
-impl TextureFilter {
-    /// Converts a raw sampling discriminant (`0=Auto, 1=Nearest, 2=Linear, 3=High/Mipmap`).
-    #[must_use]
-    #[inline]
-    pub const fn from_u8(raw: u8) -> Self {
-        match raw {
-            1 => Self::Nearest,
-            2 => Self::Linear,
-            3 => Self::Mipmap,
-            _ => Self::Auto,
-        }
-    }
 }
 
 /// Declarative live external-texture binding returned by [`crate::SkiaTableSystem::external_texture`].
@@ -149,7 +137,7 @@ impl<'a> ExternalTextureQuery<'a> {
 /// `SkiaRendererCaches` so GPU-backed textures automatically obey
 /// `[INV:gpu-context-loss-drop-order]` whenever the presenter evicts GPU caches, switches
 /// contexts, trims memory, or drops.
-pub trait DirectPluginCache: Any {
+pub trait DirectPluginCache: 'static {
     /// Drops GPU-backed entries (and any non-zero `context_tag` entries).
     fn evict_gpu(&mut self);
     /// Releases cached memory in response to OS memory pressure (`Background` and `Critical` must
@@ -159,11 +147,55 @@ pub trait DirectPluginCache: Any {
     fn clear(&mut self);
     /// Drops cached per-node entries for nodes removed since the last frame.
     fn forget_removed_nodes(&mut self, _log: &RemovedNodeLog) {}
-    /// Downcast handle for immutable inspection (e.g. telemetry/tests).
-    fn as_any(&self) -> &dyn Any;
-    /// Downcast handle for mutable access inside [`DirectPaintCtx::with_cache`].
-    fn as_any_mut(&mut self) -> &mut dyn Any;
 }
+
+pub(crate) enum CacheOp<'a> { EvictGpu, Trim(MemoryPressureLevel), Clear, Forget(&'a RemovedNodeLog), Drop }
+
+/// Type-tagged per-presenter [`DirectPluginCache`] slot owning a boxed `T` without `Any::downcast_ref`.
+pub(crate) struct DirectCacheEntry {
+    slot: TableSlot,
+    type_id: TypeId,
+    ptr: NonNull<()>,
+    op: unsafe fn(NonNull<()>, CacheOp<'_>),
+}
+
+impl DirectCacheEntry {
+    pub(crate) fn new<T: DirectPluginCache>(slot: TableSlot, val: T) -> Self {
+        unsafe fn dispatch<T: DirectPluginCache>(p: NonNull<()>, op: CacheOp<'_>) {
+            // SAFETY: caller guarantees `p` came from `Box::into_raw(Box::new(val: T))` with exclusive access.
+            unsafe { match op {
+                CacheOp::EvictGpu => p.cast::<T>().as_mut().evict_gpu(),
+                CacheOp::Trim(l) => p.cast::<T>().as_mut().trim_memory(l),
+                CacheOp::Clear => p.cast::<T>().as_mut().clear(),
+                CacheOp::Forget(log) => p.cast::<T>().as_mut().forget_removed_nodes(log),
+                CacheOp::Drop => drop(Box::from_raw(p.cast::<T>().as_ptr())),
+            } }
+        }
+        // SAFETY: `Box::into_raw` is always non-null (even for ZSTs).
+        let ptr = unsafe { NonNull::new_unchecked(Box::into_raw(Box::new(val))) }.cast::<()>();
+        Self { slot, type_id: TypeId::of::<T>(), ptr, op: dispatch::<T> }
+    }
+
+    #[inline] pub(crate) fn slot(&self) -> TableSlot { self.slot }
+    // SAFETY: `type_id == TypeId::of::<T>()` guarantees `self.ptr` points to a live `T`.
+    #[inline] pub(crate) fn get<T: DirectPluginCache>(&self) -> Option<&T> {
+        (self.type_id == TypeId::of::<T>()).then(|| {
+            // SAFETY: checked `type_id == TypeId::of::<T>()` above.
+            unsafe { self.ptr.cast::<T>().as_ref() }
+        })
+    }
+    #[inline] pub(crate) fn get_mut<T: DirectPluginCache>(&mut self) -> Option<&mut T> {
+        (self.type_id == TypeId::of::<T>()).then(|| {
+            // SAFETY: checked `type_id == TypeId::of::<T>()` above with `&mut self`.
+            unsafe { self.ptr.cast::<T>().as_mut() }
+        })
+    }
+    #[inline] pub(crate) fn run(&mut self, op: CacheOp<'_>) {
+        // SAFETY: `self.ptr` is live and matches `self.op`; `&mut self` ensures exclusive access.
+        unsafe { (self.op)(self.ptr, op) };
+    }
+}
+impl Drop for DirectCacheEntry { fn drop(&mut self) { self.run(CacheOp::Drop); } }
 
 /// Scoped GPU upload handle paired with [`DirectPaintCtx::with_cache`] so plugins can borrow
 /// their per-presenter [`DirectPluginCache`] and the active GPU `DirectContext` simultaneously
@@ -373,11 +405,7 @@ impl<'a> DirectPaintCtx<'a> {
 
     /// Uploads a raster `skia_safe::Image` to the active GPU `DirectContext` when live.
     #[inline]
-    pub fn upload_gpu_texture(
-        &mut self,
-        raster: &skia_safe::Image,
-        mipmapped: bool,
-    ) -> Option<skia_safe::Image> {
+    pub fn upload_gpu_texture(&mut self, raster: &skia_safe::Image, mipmapped: bool) -> Option<skia_safe::Image> {
         let mut gpu = DirectPaintGpu {
             context_tag: self.context_tag,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -395,23 +423,17 @@ impl<'a> DirectPaintCtx<'a> {
         f: impl FnOnce(&mut T, &mut DirectPaintGpu<'_>) -> R,
     ) -> R {
         let slot = self.current_slot;
-        let tid = TypeId::of::<T>();
         let direct_caches = &mut self.caches.direct_caches;
-        let idx = if let Some(pos) = direct_caches.iter().position(|(s, _, _)| *s == slot) {
-            if direct_caches[pos].1 != tid {
-                direct_caches[pos].1 = tid;
-                direct_caches[pos].2 = Box::new(T::default());
+        let idx = if let Some(pos) = direct_caches.iter().position(|e| e.slot() == slot) {
+            if direct_caches[pos].get::<T>().is_none() {
+                direct_caches[pos] = DirectCacheEntry::new(slot, T::default());
             }
             pos
         } else {
-            direct_caches.push((slot, tid, Box::new(T::default())));
+            direct_caches.push(DirectCacheEntry::new(slot, T::default()));
             direct_caches.len() - 1
         };
-        let cache = direct_caches[idx]
-            .2
-            .as_any_mut()
-            .downcast_mut::<T>()
-            .expect("DirectPluginCache TypeId verified");
+        let cache = direct_caches[idx].get_mut::<T>().expect("DirectCacheEntry TypeId verified");
         let mut gpu = DirectPaintGpu {
             context_tag: self.context_tag,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]

@@ -3995,6 +3995,7 @@ dependencies = [
 name = "nve-image-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-backend-web",
  "nve-engine",
  "nve-image",
@@ -4156,6 +4157,7 @@ dependencies = [
 name = "nve-media-fit"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-store",
  "serde",
 ]
@@ -4409,7 +4411,6 @@ dependencies = [
  "nve-abi",
  "nve-store",
  "nve-test-support",
- "web-sys",
 ]
 
 [[package]]
@@ -4423,6 +4424,7 @@ dependencies = [
  "nve-shortcuts",
  "nve-store",
  "nve-test-support",
+ "web-sys",
 ]
 
 [[package]]
@@ -4784,6 +4786,7 @@ version = "0.1.0"
 name = "nve-text-input"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
  "nve-store",
  "nve-test-support",
@@ -4793,6 +4796,7 @@ dependencies = [
 name = "nve-text-input-skia"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
  "nve-backend-skia",
  "nve-backend-skia-desktop",
@@ -4809,6 +4813,7 @@ dependencies = [
 name = "nve-text-input-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-abi",
  "nve-backend-web",
  "nve-engine",

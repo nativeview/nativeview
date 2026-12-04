@@ -1,6 +1,8 @@
 //! Standalone `nve.text_input` capability module: [`TextInput`], [`TextInputEvent`],
 //! [`InputKind`], [`InputMode`], and [`AutofillHint`].
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod input_hints;
 
 use nve_abi::{

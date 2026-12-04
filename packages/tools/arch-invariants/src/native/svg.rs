@@ -123,7 +123,8 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/modules/svg/qt/NveQtSvg.cpp",
         tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
     },
-    Required { file: "packages/backends/qt/NveQtHost.hpp", tokens: &["paint_components_.bind("] },
+    Required { file: "packages/core/host-cxx/include/nve/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
+    Required { file: "packages/backends/qt/NveQtComponent.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
     Required { file: "packages/backends/qt/NveQtWidget.cpp", tokens: &["sync_tree("] },
     Required { file: "packages/backends/qt/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
     Required { file: "packages/backends/qt/NveQtPaint.cpp", tokens: &["paint_node("] },
@@ -132,7 +133,7 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/modules/svg/windows/NveWinD2DSvg.cpp",
         tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
     },
-    Required { file: "packages/backends/windows/NveWinVisualTree.cpp", tokens: &["components_.bind("] },
+    Required { file: "packages/backends/windows/NveWinVisualTree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
     Required { file: "packages/backends/windows/NveWinD2DRenderer.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/windows-shell/main.cpp", tokens: &["NveWinWindowManager", "register_component_plugins("] },
 ];

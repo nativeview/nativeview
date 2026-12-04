@@ -167,7 +167,9 @@ void test_a11y_images_and_visuals() {
   NVE_CHECK(slider->role() == QAccessible::Slider && slider->valueInterface() != nullptr);
   NVE_CHECK(slider->valueInterface()->currentValue().toDouble() == 30.0);
   NVE_CHECK(slider->valueInterface()->maximumValue().toDouble() == 100.0);
+#if NVE_MOD_IMAGE
   NVE_CHECK(iface(kImgUrl)->role() == QAccessible::Graphic && iface(kImgUrl)->text(QAccessible::Name) == "Logo");
+#endif
   NVE_CHECK(widget.accessibilityInfoForNodeId(kHidden)->hidden && iface(kHidden)->state().invisible);
   NVE_CHECK(!widget.nativeWidgetForNodeId(kHidden)->isVisible());
   NVE_CHECK(!widget.accessibilityInfoForNodeId(999u));

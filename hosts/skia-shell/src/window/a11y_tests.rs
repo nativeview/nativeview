@@ -590,7 +590,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
         fn needs_next_frame(&self) -> bool {
             self.cursor < self.steps.len()
         }
-        fn set_reduced_motion(&mut self, _: bool) -> bool {
+        fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
         fn apply_visual(&self, node: NodeId, style: &mut nve_tables::snapshots::VisualSnapshot) {
@@ -624,6 +624,7 @@ fn real_desktop_session_scroll_typing_ime_drag_and_animation_sync_in_o1() {
             .width(Length::points(240.0))
             .height(Length::points(32.0))
             .flex_shrink(0.0);
+        tx.edit::<Interaction>(input).captures_text_keys(true);
         tx.edit::<TextInput>(input).value("hello world");
 
         let anim = tx.create();
@@ -1036,7 +1037,7 @@ fn inactive_bridge_keeps_a11y_dirty_nodes_bounded_and_cleared_across_120_plus_fr
         fn needs_next_frame(&self) -> bool {
             true
         }
-        fn set_reduced_motion(&mut self, _: bool) -> bool {
+        fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
         fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
@@ -1065,6 +1066,7 @@ fn inactive_bridge_keeps_a11y_dirty_nodes_bounded_and_cleared_across_120_plus_fr
             .width(Length::points(240.0))
             .height(Length::points(32.0))
             .flex_shrink(0.0);
+        tx.edit::<Interaction>(input).captures_text_keys(true);
         tx.edit::<TextInput>(input).value("hello world");
 
         let anim = tx.create();
@@ -1105,6 +1107,7 @@ fn inactive_bridge_keeps_a11y_dirty_nodes_bounded_and_cleared_across_120_plus_fr
         ColorRgba::BLACK,
         false,
     );
+    crate::host_services::register_shell_skia_capabilities(session.replica_mut().backend_mut());
     session.replica_mut().backend_mut().register_frame_hook(ContinuousTransformHook {
         target: anim_id,
         tick: 0,

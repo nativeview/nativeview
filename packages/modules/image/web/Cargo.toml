@@ -15,5 +15,12 @@ nve-backend-web = { workspace = true, features = ["ssr"] }
 nve-engine = { workspace = true }
 nve-tables = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "image_web_bench"
+harness = false
+
 [lints]
 workspace = true

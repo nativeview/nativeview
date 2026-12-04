@@ -2,19 +2,18 @@
 //! placeholder, password bullet masking, multiline text, IME preedit underline, and
 //! device-pixel-snapped vertical caret).
 
-use std::any::Any;
-
 use nve_abi::hash::HashMap;
 use nve_abi::ColorRgba;
 use nve_backend_skia::{
-    DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle, RemovedNodeCursor,
-    RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
+    to_skia_color, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle,
+    RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
+    IME_PREEDIT_UNDERLINE_COLOR,
 };
 use nve_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba};
 use nve_text_input::{InputKind, TextInput};
-use skia_safe::{ClipOp, Color, Paint, PaintStyle, Picture, RRect, Rect};
+use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
     compute_caret_raw_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
@@ -24,10 +23,6 @@ use crate::geometry::{
 
 const PLACEHOLDER_COLOR: Rgba = Rgba::new(148, 163, 184, 180);
 
-#[inline]
-fn to_skia_color(c: ColorRgba) -> Color {
-    Color::from_argb(c.a, c.r, c.g, c.b)
-}
 
 #[inline]
 fn fill_rrect(canvas: &skia_safe::Canvas, rect: LayoutRect, radius: f32, color: ColorRgba) {
@@ -124,12 +119,6 @@ impl DirectPluginCache for TextInputPictureCache {
             None => self.entries.clear(),
         }
         self.removed_cursor = end;
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
     }
 }
 

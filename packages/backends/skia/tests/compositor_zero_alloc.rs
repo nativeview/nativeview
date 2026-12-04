@@ -113,7 +113,7 @@ impl SkiaFrameHook for TestCompositeHook {
     }
 
     fn needs_next_frame(&self) -> bool { self.active }
-    fn set_reduced_motion(&mut self, _reduced: bool) -> bool { false }
+    fn set_reduce_animations(&mut self, _reduced: bool) -> bool { false }
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
         if self.active && node == self.target {

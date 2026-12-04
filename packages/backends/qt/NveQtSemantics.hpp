@@ -59,8 +59,6 @@ struct NodeSemantics {
   friend bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept;
 };
 
-/// Qt role of `host::aria_role(node)` (explicit role, else the node kind's native role).
-[[nodiscard]] QAccessible::Role accessible_role(const host::NodeData& node) noexcept;
 [[nodiscard]] NodeSemantics node_semantics(const host::NodeData& node,
                                            std::optional<host::AriaRelations> relations = std::nullopt);
 

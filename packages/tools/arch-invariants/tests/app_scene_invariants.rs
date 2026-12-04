@@ -412,7 +412,8 @@ fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
         ("hibernate", "vacate_hardware_presenter"),
         ("handle_resumed_vacant", "hibernated"),
         ("handle_system_wake", "hibernated"),
-        ("handle_image_decoded", "hibernated"),
+        ("handle_plugin_invalidated", "hibernated"),
+        ("handle_external_frame", "hibernated"),
         ("handle_external_frame", "hibernated"),
         ("drive_recovery_retries", "hibernated"),
     ];

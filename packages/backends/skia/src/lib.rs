@@ -30,7 +30,7 @@ pub use text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -44,23 +44,9 @@ pub use nve_engine::InteractionTracker;
 
 static NEXT_PLUGIN_EPOCH: AtomicU64 = AtomicU64::new(1);
 
-/// Monotonic non-zero `u64` allocator that skips the `0` empty-slot sentinel on wrap-around.
-#[inline]
-pub(crate) fn next_nonzero_u64(counter: &AtomicU64) -> u64 {
-    let mut cur = counter.load(Ordering::Relaxed);
-    loop {
-        let val = if cur == 0 { 1 } else { cur };
-        let next = val.wrapping_add(1).max(1);
-        match counter.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return val,
-            Err(actual) => cur = actual,
-        }
-    }
-}
-
 #[inline]
 pub(crate) fn next_plugin_epoch() -> u64 {
-    next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
+    nve_resources::next_nonzero_u64(&NEXT_PLUGIN_EPOCH)
 }
 
 
@@ -79,6 +65,8 @@ pub use gpu::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
     GpuSurfaceConfig, GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SwapchainExtent,
 };
+pub use gpu::skia::primitives::rect_is_valid;
+pub use gpu::skia::renderer::to_skia_color;
 pub use gpu::{
     CpuSkiaSurface, GpuSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer,
 };

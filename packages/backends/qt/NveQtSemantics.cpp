@@ -218,11 +218,9 @@ QVariant SemanticsInterfaces::attributeValue(QAccessible::Attribute key) const {
   return QVariant();
 }
 
-QAccessible::Role accessible_role(const host::NodeData& node) noexcept { return qt_role(host::aria_role(node)); }
-
 NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::AriaRelations> relations) {
   NodeSemantics s;
-  s.role = accessible_role(node);
+  s.role = qt_role(host::aria_role(node));
   const host::AccessibilityData& a = node.a11y;
   s.label = qstr(host::accessible_label(node));
   s.hint = qstr(a.hint);

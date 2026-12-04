@@ -11,8 +11,8 @@ mod codec;
 use std::sync::Arc;
 
 use nve_backend_skia::{
-    DirectPaintCtx, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase, SkiaTableRegistry,
-    SkiaTableSystem,
+    rect_is_valid, DirectPaintCtx, MemoryPressureLevel, PluginCanvas, SkiaPaintPhase,
+    SkiaTableRegistry, SkiaTableSystem,
 };
 use nve_engine::LayoutRect;
 use nve_image::{
@@ -284,16 +284,6 @@ impl SkiaTableSystem for ImageSkiaSystem {
             );
         }
     }
-}
-
-#[inline]
-fn rect_is_valid(rect: LayoutRect) -> bool {
-    rect.x.is_finite()
-        && rect.y.is_finite()
-        && rect.width.is_finite()
-        && rect.height.is_finite()
-        && rect.width > 0.0
-        && rect.height > 0.0
 }
 
 /// Resolves shared [`ImageSampling`] plus physical draw ratio into Skia [`SamplingOptions`].

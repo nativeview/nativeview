@@ -43,6 +43,7 @@ dependencies {
     implementation("dev.nve:nve-adaptive-paint-android")
     implementation("dev.nve:nve-media-fit-android")
     implementation("dev.nve:nve-image-android")
+    implementation("dev.nve:nve-linking-android")
     implementation("dev.nve:nve-svg-android")
     implementation("dev.nve:nve-gauge-android")
     implementation("dev.nve:nve-progress-android")

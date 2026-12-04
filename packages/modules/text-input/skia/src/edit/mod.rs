@@ -19,8 +19,7 @@ use nve_store::NodeStore;
 use nve_tables::a11y_action::char_index_to_byte_offset;
 
 use crate::geometry::{
-    compute_ime_cursor_rect, compute_text_input_inner_rect, is_multiline_node, is_read_only_node,
-    is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
+    is_multiline_node, is_read_only_node, is_text_input_node, raw_text_input_value,
 };
 use crate::{TextInputSkiaState, TextInputSkiaSystem};
 
@@ -184,24 +183,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         scale_factor: f32,
         text_engine: &CosmicTextEngine,
     ) -> Option<LayoutRect> {
-        let st = self.lock_state();
-        if st.focus.focused_node != Some(node) {
-            return None;
-        }
-        let committed = effective_value(&st, store, node)?;
-        let (font_size, font_weight) = resolved_typography(store, node);
-        let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
-        Some(compute_ime_cursor_rect(
-            text_engine,
-            &committed,
-            st.focus.caret_byte_index,
-            st.focus.ime_preedit.as_deref(),
-            font_size,
-            font_weight,
-            is_secure_node(store, node),
-            text_rect,
-            scale_factor,
-        ))
+        Self::ime_cursor_rect(self, store, text_engine, node, visual_rect, scale_factor)
     }
 
     fn handle_ime(

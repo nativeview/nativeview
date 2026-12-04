@@ -208,7 +208,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
 
     // Reduced-motion snap completes cleanly with 0 allocs and puts display link to sleep.
     let ((), AllocStats { allocs: rm_allocs, bytes: rm_bytes, .. }) = measure_allocs(|| {
-        backend.set_reduced_motion(&store, true);
+        backend.set_reduce_animations(&store, true);
     });
     assert_eq!(
         (rm_allocs, rm_bytes),

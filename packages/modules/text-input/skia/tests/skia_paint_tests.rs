@@ -11,13 +11,12 @@ use nve_backend_skia::{
 use nve_engine::{is_focusable_self, is_text_entry_node, LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{Interaction, Layout, Typography, Visual};
-use nve_test_support::{count_allocs, CountingAlloc};
+use nve_test_support::count_allocs;
 use nve_text_input::{InputKind, TextInput};
 use nve_text_input_skia::geometry::compute_ime_cursor_rect;
 use nve_text_input_skia::TextInputSkiaSystem;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn captures_text_keys_non_text_input_is_text_entry_but_not_skia_text_input() {

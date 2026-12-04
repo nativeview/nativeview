@@ -2,8 +2,6 @@
 //! [`nve_backend_skia::DirectPluginCache`] so GPU textures drop strictly before native devices
 //! (`[INV:gpu-context-loss-drop-order]`) and warm hits execute with zero Rust heap allocations.
 
-use std::any::Any;
-
 use nve_backend_skia::{DirectPaintGpu, DirectPluginCache, MemoryPressureLevel};
 use nve_image::{DecodedImage, ImageSlot, ImageSlotHandle};
 use nve_store::lru::{FastBuildHasher, SlabLru};
@@ -221,14 +219,6 @@ impl ImagePresenterCache {
 }
 
 impl DirectPluginCache for ImagePresenterCache {
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
-
     fn evict_gpu(&mut self) {
         self.images.retain(|k, v| k.context_tag == 0 && !v.gpu_backed);
     }

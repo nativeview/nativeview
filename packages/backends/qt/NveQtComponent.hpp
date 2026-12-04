@@ -12,14 +12,14 @@ class QWidget;
 
 namespace nve::qt {
 
+class QtHost;
+
 /// Shared `QPainter` target handed to `QtPaintComponent::paint` by both Qt Widgets and Qt Quick.
 struct QtPaintContext {
   QPainter* painter = nullptr;
 };
-using QtPaintComponent = host::PaintComponent<QtPaintContext>;
+struct QtPaintComponent : host::PaintComponent<QtPaintContext> { virtual void attach_host(QtHost*) noexcept {} };
 using QtPaintRegistry = host::ComponentRegistry<QtPaintContext, void*, void*>;
-
-class QtHost;
 
 struct QtWidgetSyncContext {
   QWidget* root_widget = nullptr;

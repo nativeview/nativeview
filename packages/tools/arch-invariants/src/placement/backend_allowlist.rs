@@ -76,7 +76,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
     infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
     render(SKIA, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
-    render(SKIA, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),
+    render(SKIA, "pixel_buffer.rs", "pixel buffer read back from Skia surfaces for presenters and tests"),
     render(SKIA, "retained/", "retained compositor: layer sync, damage tracking and replay"),
     glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),

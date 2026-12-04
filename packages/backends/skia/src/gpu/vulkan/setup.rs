@@ -611,7 +611,7 @@ pub(super) fn map_ash_to_skia_format(fmt: ash_vk::Format) -> vk::Format {
     }
 }
 
-pub(super) fn wrap_vk_swapchain_image(
+pub(super) fn wrap_vk_swapchain_surface(
     direct_context: &mut DirectContext, image: ash_vk::Image, vk_extent: ash_vk::Extent2D,
     format: ash_vk::Format, color_type: ColorType, queue_family_index: u32,
     image_available: ash_vk::Semaphore,

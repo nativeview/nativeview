@@ -10,8 +10,8 @@
 //! `Role.Image` / `NVE_ARIA_ROLE_IMAGE`, Skia `skia_safe::Image`, Vulkan `ash_vk::Image`,
 //! SwiftUI `Image(decorative:)`, Flutter `ui.Image`) remain allowed without false positives.
 
-pub use super::eviction::is_guarded_path;
-use super::eviction::{run_eviction_check, scan_eviction_source, EvictionSpec};
+pub use super::is_guarded_path;
+use super::{run_eviction_check, scan_eviction_source, EvictionSpec};
 use crate::{RepoIndex, Violation};
 
 const IMAGE_EVICTION_SPEC: EvictionSpec = EvictionSpec {

@@ -60,7 +60,7 @@ mod imp {
         SwapchainGuard, VulkanDeviceOwner, VulkanRetirementPool, VulkanWindowState,
     };
     use super::setup::{
-        create_sync_objects, create_vk_swapchain, destroy_sync_objects, wrap_vk_swapchain_image,
+        create_sync_objects, create_vk_swapchain, destroy_sync_objects, wrap_vk_swapchain_surface,
         VkSwapchainParams,
     };
     use crate::gpu::async_retirement::GpuDropToken;
@@ -458,7 +458,7 @@ mod imp {
                     win.swapchain_dirty = true;
                     return Err(GpuSurfaceError::DrawableUnavailable);
                 };
-                let Some(surface) = wrap_vk_swapchain_image(
+                let Some(surface) = wrap_vk_swapchain_surface(
                     &mut self.direct_context, image, win.vk_extent, win.format, win.color_type,
                     self.queue_family_index, sync.image_available,
                 ) else {

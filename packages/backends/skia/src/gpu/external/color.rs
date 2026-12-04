@@ -29,7 +29,7 @@ pub(crate) fn select_frame_color_space(frame: &ExternalFrame) -> Option<ColorSpa
     ColorSpace::new_cicp(primaries, transfer)
 }
 
-pub(super) fn blit_gpu_image_to_rt(
+pub(super) fn blit_gpu_texture_to_rt(
     dc: &mut DirectContext, image: &Image, dst_cs: Option<ColorSpace>, mipmapped: bool,
 ) -> Option<Image> {
     let info = ImageInfo::new_n32_premul((image.width(), image.height()), dst_cs);

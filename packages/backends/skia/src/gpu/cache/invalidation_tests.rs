@@ -279,7 +279,6 @@ fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_dr
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
 fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pictures() {
-    use std::any::Any;
     use std::sync::atomic::AtomicU32;
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
     use nve_tables::tables::Layout;
@@ -321,12 +320,6 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
         fn clear(&mut self) {
             self.gpu_entries = 0;
             self.cpu_entries = 0;
-        }
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-        fn as_any_mut(&mut self) -> &mut dyn Any {
-            self
         }
     }
 

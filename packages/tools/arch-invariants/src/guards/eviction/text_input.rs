@@ -12,7 +12,7 @@
 
 use crate::{RepoIndex, Violation};
 
-use super::eviction::{run_eviction_check, scan_eviction_source, EvictionSpec};
+use super::{run_eviction_check, scan_eviction_source, EvictionSpec};
 
 const SPEC: EvictionSpec = EvictionSpec {
     inv_id: "no-text-input-in-core-or-backends",

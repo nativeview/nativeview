@@ -47,16 +47,20 @@
   _nodeId = 0u;
 }
 
+- (void)notifyFocus:(BOOL)focused {
+  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, focused);
+}
+
 #if TARGET_OS_OSX
 
 - (void)controlTextDidBeginEditing:(NSNotification *)obj {
   (void)obj;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, YES);
+  [self notifyFocus:YES];
 }
 
 - (void)controlTextDidEndEditing:(NSNotification *)obj {
   (void)obj;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, NO);
+  [self notifyFocus:NO];
 }
 
 - (void)controlTextDidChange:(NSNotification *)obj {
@@ -130,12 +134,12 @@
 
 - (void)textFieldDidBeginEditing:(UITextField *)textField {
   (void)textField;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, YES);
+  [self notifyFocus:YES];
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
   (void)textField;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, NO);
+  [self notifyFocus:NO];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -150,12 +154,12 @@
 
 - (void)textViewDidBeginEditing:(UITextView *)textView {
   (void)textView;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, YES);
+  [self notifyFocus:YES];
 }
 
 - (void)textViewDidEndEditing:(UITextView *)textView {
   (void)textView;
-  if (const auto st = _state.lock(); st && _nodeId != 0u) st->handle_focus(_nodeId, NO);
+  [self notifyFocus:NO];
 }
 
 - (void)textViewDidChangeSelection:(UITextView *)textView {

@@ -1,6 +1,11 @@
 //! Shared scanner for permanent core/backend capability-eviction invariants
 //! (`[INV:no-image-in-core-or-backends]`, `[INV:no-link-in-core-or-backends]`, etc.).
 
+pub mod image;
+pub mod link;
+pub mod table_semantics;
+pub mod text_input;
+
 use syn::Item;
 
 use crate::source_lexer::{strip_path, Strip};

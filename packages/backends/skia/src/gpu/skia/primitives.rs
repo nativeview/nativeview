@@ -27,7 +27,7 @@ fn canvas_ctm_blur_scales(canvas: &Canvas) -> (f32, f32) {
 }
 
 #[inline]
-pub(crate) fn rect_is_valid(rect: LayoutRect) -> bool {
+pub fn rect_is_valid(rect: LayoutRect) -> bool {
     rect.x.is_finite()
         && rect.y.is_finite()
         && rect.width.is_finite()

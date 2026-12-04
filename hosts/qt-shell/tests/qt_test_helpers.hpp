@@ -3,7 +3,9 @@
 #include "NveQtHost.hpp"
 
 #include <nve/host/testing/scripted_app.hpp>
+#if __has_include(<nve/text_input/text_input_hints.hpp>)
 #include <nve/text_input/text_input_hints.hpp>
+#endif
 
 #include <QApplication>
 #include <QBuffer>
@@ -74,11 +76,13 @@ inline void subscribe(host::Nve2Writer& w, uint32_t id, std::initializer_list<Nv
   w.set_events(id, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_EVENTS_WORD, mask);
 }
 
+#if __has_include(<nve/text_input/text_input_hints.hpp>)
 inline void subscribe(host::Nve2Writer& w, uint32_t id, std::initializer_list<NveTextInputEvent> kinds) {
   uint32_t mask = 0u;
   for (const NveTextInputEvent k : kinds) mask |= nve::text_input::event_set_bit(k);
   w.set_events(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD, mask);
 }
+#endif
 
 /// A left click at widget-local `pos` (press + release, delivered synchronously).
 inline void click(QWidget* w, QPointF pos) {

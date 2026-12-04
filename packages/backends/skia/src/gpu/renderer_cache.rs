@@ -3,7 +3,6 @@
 //! direct-paint plugin caches ([`DirectPluginCache`]), the plugin picture cache
 //! ([`super::plugin_pictures`]), and `MaskFilter` blur cache.
 
-use std::any::TypeId;
 use std::sync::Arc;
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -17,7 +16,7 @@ use skia_safe::Typeface;
 
 use super::external_texture::ExternalTextureCache;
 use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
-use super::plugin::direct::DirectPluginCache;
+use super::plugin::direct::{CacheOp, DirectCacheEntry, DirectPluginCache};
 use super::plugin_pictures::PluginPictureCache;
 use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
@@ -80,7 +79,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
-    pub(crate) direct_caches: Vec<(TableSlot, TypeId, Box<dyn DirectPluginCache>)>,
+    pub(crate) direct_caches: Vec<DirectCacheEntry>,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
@@ -179,17 +178,15 @@ impl SkiaRendererCaches {
         self.plugins.reset_counters();
     }
 
-    #[expect(clippy::disallowed_methods, reason = "type-erased per-presenter DirectPluginCache slot boundary")]
     pub(crate) fn inspect_direct_cache<T: DirectPluginCache, R>(
         &self,
         slot: TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
-        let tid = TypeId::of::<T>();
         self.direct_caches
             .iter()
-            .find(|(s, t, _)| *s == slot && *t == tid)
-            .and_then(|(_, _, c)| c.as_any().downcast_ref::<T>())
+            .find(|e| e.slot() == slot)
+            .and_then(|e| e.get::<T>())
             .map(f)
     }
 
@@ -198,11 +195,10 @@ impl SkiaRendererCaches {
         slot: TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
-        let tid = TypeId::of::<T>();
         self.direct_caches
             .iter_mut()
-            .find(|(s, t, _)| *s == slot && *t == tid)
-            .and_then(|(_, _, c)| c.as_any_mut().downcast_mut::<T>())
+            .find(|e| e.slot() == slot)
+            .and_then(|e| e.get_mut::<T>())
             .map(f)
     }
 
@@ -220,9 +216,7 @@ impl SkiaRendererCaches {
     /// GPU device.
     pub(crate) fn evict_gpu_entries(&mut self) {
         self.evict_gpu_context_and_external_textures();
-        for (_, _, c) in &mut self.direct_caches {
-            c.evict_gpu();
-        }
+        for c in &mut self.direct_caches { c.run(CacheOp::EvictGpu); }
     }
 
     pub(crate) fn trim_memory(&mut self, level: super::MemoryPressureLevel) {
@@ -231,16 +225,14 @@ impl SkiaRendererCaches {
 
     pub(crate) fn forget_removed_nodes(&mut self, log: &crate::table_system::RemovedNodeLog) {
         self.plugins.forget_removed_nodes(log);
-        for (_, _, c) in &mut self.direct_caches { c.forget_removed_nodes(log); }
+        for c in &mut self.direct_caches { c.run(CacheOp::Forget(log)); }
     }
 
     pub(crate) fn clear_all(&mut self) {
         self.base_typefaces.clear();
         self.text_blobs.clear();
         self.paragraph_blobs.clear();
-        for (_, _, c) in &mut self.direct_caches {
-            c.clear();
-        }
+        for c in &mut self.direct_caches { c.run(CacheOp::Clear); }
         self.external_textures.clear();
         self.plugins.clear();
         self.mask_filters.clear();

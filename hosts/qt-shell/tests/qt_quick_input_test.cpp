@@ -302,6 +302,9 @@ void test_text_inputs_keys_ime_and_focus() {
   q.window.requestActivate();
   spin();
 #if !NVE_MOD_TEXT_INPUT
+  // Without `text-input`, mark `kEcho` as a plain focusable control so Tab/Backtab traversal stays covered.
+  w.set_bool(kEcho, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  flush(item.host());
   NVE_CHECK(item.childItems().isEmpty());
   // Button focus, Tab/Backtab, Space activation, empty-click blur, and losing item focus stay covered
   // even when `text-input` is omitted from `NVE_MODULES`.

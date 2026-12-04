@@ -769,7 +769,7 @@ fn live_frame_hook_sc_flip_and_animated_anchor_overlay_p2_3_and_p1_2_p2_1() {
             self.phase.load(Ordering::Relaxed) < 2
         }
 
-        fn set_reduced_motion(&mut self, _reduced: bool) -> bool {
+        fn set_reduce_animations(&mut self, _reduced: bool) -> bool {
             false
         }
 
@@ -1598,7 +1598,7 @@ fn p2_3_skia_composite_animations_skip_overlay_reconcile_for_unanchored_or_unrel
         fn needs_next_frame(&self) -> bool {
             self.step.load(Ordering::Relaxed) < 3
         }
-        fn set_reduced_motion(&mut self, _: bool) -> bool { false }
+        fn set_reduce_animations(&mut self, _: bool) -> bool { false }
         fn apply_visual(&self, id: NodeId, style: &mut VisualSnapshot) {
             let s = self.step.load(Ordering::Relaxed);
             if s == 1 && id == self.unrelated {

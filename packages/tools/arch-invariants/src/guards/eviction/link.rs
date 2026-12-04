@@ -11,7 +11,7 @@
 //! / `NVE_ARIA_ROLE_LINK`, `CVDisplayLink`, `NveSkiaShellDisplayLinkTarget`, `DropEffect::Link`,
 //! `link_target` in `retained_tree.hpp`) remain allowed without false positives.
 
-use super::eviction::{run_eviction_check, scan_eviction_source, EvictionSpec};
+use super::{run_eviction_check, scan_eviction_source, EvictionSpec};
 use crate::{RepoIndex, Violation};
 
 const LINK_EVICTION_SPEC: EvictionSpec = EvictionSpec {

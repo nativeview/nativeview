@@ -13,6 +13,13 @@ serde = ["dep:serde"]
 nve-store = { workspace = true }
 serde = { workspace = true, optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "media_fit_bench"
+harness = false
+
 [lints]
 workspace = true
 

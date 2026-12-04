@@ -82,6 +82,7 @@ class QtImagePaintComponent final : public nve::qt::QtPaintComponent {
   bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id,
              const NveLayoutRect& content_rect) override;
 
+  void attach_host(nve::qt::QtHost* host) noexcept override { host_ = host; }
   void clear() noexcept override;
   void prune_resources() noexcept override;
 
@@ -102,6 +103,7 @@ class QtImagePaintComponent final : public nve::qt::QtPaintComponent {
                         nve::image::ChangeFlags changes);
   QImage resolve_entry(const nve::image::ImagePaintState::Entry& entry);
 
+  nve::qt::QtHost* host_ = nullptr;
   nve::image::ImagePaintState state_;
   NveQtImageCache cache_;
   std::unordered_map<uint32_t, Resolved> resolved_;

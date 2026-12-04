@@ -5,6 +5,8 @@
 //! SSR attributes & `<textarea>` value text, live `wasm32` DOM sync with echo suppression, lazy
 //! `input`/`composition*`/`submit`/`Enter` listeners, and 3-way SSR hydration reconciliation.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod sync;
 
 use core::fmt::Write as _;

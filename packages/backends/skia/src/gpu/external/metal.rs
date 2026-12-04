@@ -61,7 +61,8 @@ unsafe extern "C" {
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
     fn CVMetalTextureCacheCreate(a: *const c_void, ca: *const c_void, dev: *mut c_void, ta: *const c_void, out: *mut *mut c_void) -> i32;
-    fn CVMetalTextureCacheCreateTextureFromImage(a: *const c_void, c: *mut c_void, src: *mut c_void, ta: *const c_void, fmt: usize, w: usize, h: usize, plane: usize, out: *mut *mut c_void) -> i32;
+    #[link_name = "CVMetalTextureCacheCreateTextureFromImage"]
+    fn cv_metal_texture_cache_create_from_surface(a: *const c_void, c: *mut c_void, src: *mut c_void, ta: *const c_void, fmt: usize, w: usize, h: usize, plane: usize, out: *mut *mut c_void) -> i32;
     fn CVMetalTextureGetTexture(image: *mut c_void) -> *mut c_void;
     fn CVMetalTextureCacheFlush(texture_cache: *mut c_void, options: u64);
     fn CVPixelBufferCreateWithIOSurface(a: *const c_void, s: *mut c_void, attrs: *const c_void, out: *mut *mut c_void) -> i32;
@@ -183,7 +184,7 @@ fn create_plane_texture(
     let mut cv_tex = ptr::null_mut();
     // SAFETY: `cache` is a live `CVMetalTextureCacheRef` and `cv_pb` is a live `CVPixelBufferRef`.
     let status = unsafe {
-        CVMetalTextureCacheCreateTextureFromImage(
+        cv_metal_texture_cache_create_from_surface(
             ptr::null(), cache, cv_pb, ptr::null(), pixel_format, width, height, plane_index, &mut cv_tex,
         )
     };

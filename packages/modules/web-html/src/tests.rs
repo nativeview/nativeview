@@ -1,6 +1,6 @@
 use super::*;
 use nve_abi::{EventBatchBuf, SurfaceId, TimestampUs};
-use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore};
 
 #[test]
 fn web_html_and_html5_tables_roundtrip() {

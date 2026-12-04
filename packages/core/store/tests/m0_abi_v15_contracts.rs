@@ -234,9 +234,10 @@ fn declarative_priority_and_dynamic_cdylib_slot_drive_primary_slot() {
     }
     assert_eq!(replica.primary_slot(n2), TestImage::slot());
 
-    // 3. NVE2 v3 rejects priority > 255 and rejects re-declaring an existing table with wrong priority.
+    // 3. NVE2 v7 packs u8 priority [0..8] + u8 flags_hi [8..16], rejects non-zero upper bits [16..32],
+    //    and rejects re-declaring an existing table with wrong priority.
     let bad_prio_key = Key64::of("cdylib.m0.bad_prio").0;
-    let bad_prio_decl = build_dynamic_decl(82, "cdylib.m0.bad_prio", 256);
+    let bad_prio_decl = build_dynamic_decl(82, "cdylib.m0.bad_prio", 1 << 16);
     let f_bad = build_nve2_frame(5, &[(Op::DeclareTables as u8, 0, 1, &bad_prio_decl)]);
     {
         let mut tx = replica.tx();

@@ -1,6 +1,8 @@
 // `nve.image` GTK4 `NativeViewComponent` plugin (`GtkPicture` + `GtkTextureLruCache`).
 #include <nve/image/gtk/image_component.hpp>
 
+#include <NveGtkHost.hpp>
+
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/ascii.hpp>
 #include <nve/host/clock.hpp>
@@ -239,8 +241,8 @@ void GtkImageComponent::mount_batch(nve::gtk::GtkNativeSyncContext&, const host:
   }
 }
 
-void GtkImageComponent::sync_batch(nve::gtk::GtkNativeSyncContext&, const host::SceneReader&,
-                                   const host::SceneTables&, const host::TableReader&,
+void GtkImageComponent::sync_batch(nve::gtk::GtkNativeSyncContext& ctx, const host::SceneReader& scene,
+                                   const host::SceneTables& tables, const host::TableReader&,
                                    std::span<const host::SyncItem<GtkWidget*>> items,
                                    std::span<const uint32_t> detached_owners) {
   for (const uint32_t nid : detached_owners) {
@@ -255,6 +257,16 @@ void GtkImageComponent::sync_batch(nve::gtk::GtkNativeSyncContext&, const host::
 #if GTK_CHECK_VERSION(4, 8, 0)
     gtk_picture_set_content_fit(GTK_PICTURE(w), content_fit(entry->fit));
 #endif
+    if (ctx.host != nullptr) {
+      const auto role = static_cast<GtkAccessibleRole>(subtag(scene, tables, item.index));
+      const bool has_explicit_label =
+          tables.accessibility.has(item.index) &&
+          !tables.accessibility.at(item.index).str(NVE_TABLE_ACCESSIBILITY_LABEL, scene).empty();
+      ctx.host->update_native_semantics(item.id, [&](nve::gtk::GtkNodeSemantics& s) {
+        s.role = role;
+        if (!has_explicit_label) s.label = entry->alt;
+      });
+    }
     const bool had_pending = pending_texture_resolve_.erase(item.id) > 0u;
     const bool had_mount = mounted_needs_texture_.erase(item.id) > 0u;
     if (!had_pending && !had_mount) continue;

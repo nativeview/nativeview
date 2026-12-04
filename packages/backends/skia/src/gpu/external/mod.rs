@@ -29,7 +29,7 @@ mod tests;
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
 pub(crate) use self::color::select_frame_color_space;
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
-use self::color::blit_gpu_image_to_rt;
+use self::color::blit_gpu_texture_to_rt;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 use self::d3d12::{import_d3d12_frame, D3d12DeviceHandle, D3d12TextureHandles};
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -409,7 +409,7 @@ impl ExternalTextureCache {
                     Some(FrameTransfer::Pq | FrameTransfer::Hlg | FrameTransfer::Linear)
                 )
                 && image.color_space().is_some()
-                && let Some(converted) = blit_gpu_image_to_rt(dc, &image, Some(ColorSpace::new_srgb()), needs_mipmaps)
+                && let Some(converted) = blit_gpu_texture_to_rt(dc, &image, Some(ColorSpace::new_srgb()), needs_mipmaps)
             {
                 image = converted;
                 is_yuva = false;
@@ -556,7 +556,7 @@ fn maybe_upgrade_entry_mipmaps(
     let use_rt_blit = entry.use_rt_mipmap_blit;
     maybe_upgrade_entry_mipmaps_with(entry, needs_mipmaps, |img| {
         if use_rt_blit {
-            blit_gpu_image_to_rt(dc, img, img.color_space(), true)
+            blit_gpu_texture_to_rt(dc, img, img.color_space(), true)
         } else {
             gpu::images::texture_from_image(dc, img, gpu::Mipmapped::Yes, gpu::Budgeted::Yes)
         }

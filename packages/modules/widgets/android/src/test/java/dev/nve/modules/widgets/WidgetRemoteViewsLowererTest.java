@@ -24,6 +24,7 @@ import android.widget.TextView;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
+import dev.nve.linking.generated.NveLinkingTables;
 import dev.nve.modules.adaptivepaint.generated.NveAdaptivePaintTables;
 import dev.nve.modules.datetext.generated.NveDateTextTables;
 import dev.nve.modules.gauge.generated.NveGaugeTables;
@@ -458,8 +459,8 @@ public final class WidgetRemoteViewsLowererTest {
         }
         final PackedTable text = b.table(NveTables.Text.KEY, 0, NveTables.Text.WORDS, false);
         text.set(11, NveTables.Text.TEXT, "Open Docs");
-        final PackedTable link = b.table(NveTables.Link.KEY, 1, NveTables.Link.WORDS, false);
-        link.set(11, NveTables.Link.HREF, "https://example.com/docs");
+        final PackedTable link = b.table(NveLinkingTables.Link.KEY, 1, NveLinkingTables.Link.WORDS, false);
+        link.set(11, NveLinkingTables.Link.HREF, "https://example.com/docs");
 
         final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
         final WidgetRemoteViewsLowerer.LowerResult res = new WidgetRemoteViewsLowerer()

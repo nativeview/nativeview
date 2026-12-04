@@ -28,6 +28,9 @@ if (gradle.parent == null) {
     includeBuild("../../image/android") {
         name = "nve-image-android"
     }
+    includeBuild("../../linking/android") {
+        name = "nve-linking-android"
+    }
     includeBuild("../../svg/android") {
         name = "nve-svg-android"
     }

@@ -252,6 +252,7 @@ bool QtHost::submit_frame(std::span<const uint8_t> nve2) {
 }
 
 bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> component) {
+  if (component) component->attach_host(this);
   if (!paint_components_.register_paint(std::move(component))) return false;
   force_resync();
   return true;

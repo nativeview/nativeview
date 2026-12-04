@@ -419,7 +419,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         } = event
         {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.set_reduced_motion(store, *rm);
+            backend.set_reduce_animations(store, *rm);
         }
         self.app.dispatch_host_event(event)
     }

@@ -7,6 +7,8 @@
 //! interactive UAX #29 editing, BiDi caret navigation, clipboard copy/cut/paste, pointer
 //! multi-click/drag selection, IME composition, and AccessKit editing.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod edit;
 pub mod geometry;
 mod paint;
@@ -299,11 +301,6 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     }
 
     fn reset(&self) {
-        let mut st = self.lock_state();
-        let next_gen = st.focus_gen.wrapping_add(1).max(1);
-        *st = TextInputSkiaState {
-            focus_gen: next_gen,
-            ..TextInputSkiaState::default()
-        };
+        <Self as SkiaEditHandler>::reset_edit_state(self);
     }
 }

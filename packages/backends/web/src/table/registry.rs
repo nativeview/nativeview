@@ -325,7 +325,7 @@ impl WebTableRegistry {
         self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node))
     }
 
-    #[inline]
+    #[inline] #[allow(clippy::too_many_arguments)]
     pub fn push_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, surface_id: SurfaceId, node: NodeId, timestamp: TimestampUs, value: &str, events: &mut EventBatchBuf) -> bool {
         self.any_in_mask(self.submit_target, |sys| sys.matches_submit_replay(store, state, node) && sys.push_submit_replay(surface_id, node, timestamp, value, events))
     }

@@ -74,13 +74,16 @@ pub fn count_violation(rel: &str, key: &str, count: usize, baseline: usize, tabl
     }
 }
 
-/// The first token whose words appear consecutively in `name`'s words.
+/// The first longest (most specific) token whose words appear consecutively in `name`'s words.
 pub fn matching_token(tokens: &[Vec<String>], name: &str) -> Option<String> {
     let words = identifier_words(name);
-    tokens
-        .iter()
-        .find(|t| words.windows(t.len()).any(|w| w == t.as_slice()))
-        .map(|t| t.join("_"))
+    let mut best: Option<&Vec<String>> = None;
+    for t in tokens {
+        if words.windows(t.len()).any(|w| w == t.as_slice()) && best.is_none_or(|b| t.len() > b.len()) {
+            best = Some(t);
+        }
+    }
+    best.map(|t| t.join("_"))
 }
 
 /// Lowercase words of an identifier or path component: splits `snake_case`, `kebab-case`,

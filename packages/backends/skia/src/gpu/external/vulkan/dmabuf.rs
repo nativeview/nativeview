@@ -8,7 +8,7 @@ use skia_safe::gpu::{vk, DirectContext};
 use skia_safe::{AlphaType, ColorType, Image};
 
 use super::{
-    borrow_vk_image_texture, identity_components, select_memory_type_index,
+    borrow_vk_external_texture, identity_components, select_memory_type_index,
     select_vk_ycbcr_model_and_range, VulkanExternalContext, VulkanTextureHandles,
 };
 
@@ -280,7 +280,7 @@ pub(super) fn import_dmabuf_frame(
     // SAFETY: `vk_image` and `vk_mem` are freshly created on `ctx.device`.
     unsafe { ctx.device.bind_image_memory(vk_image, vk_mem, 0) }.ok()?;
 
-    let img = borrow_vk_image_texture(
+    let img = borrow_vk_external_texture(
         ctx, dc, frame, vk_image, (w_i32, h_i32), sk_tiling, sk_fmt, ct, at, ycbcr, "nve_ext_vk_dmabuf",
     )?;
     Some((img, handles))

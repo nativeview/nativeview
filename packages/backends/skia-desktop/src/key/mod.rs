@@ -308,7 +308,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
             }
             EditKeyOutcome::ForwardKeydown => {
-                let fb = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE { "Escape" } else { code };
+                let fb = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE { nve_abi::CLOSE_KEY_ESCAPE } else { code };
                 self.handle_keydown_ex(key_str, fb, meta, ctrl, shift, alt, is_repeat, ime_composing, true)
             }
             EditKeyOutcome::Ignored => Ok(false),

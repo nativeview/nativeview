@@ -94,7 +94,7 @@ impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
     fn needs_next_frame(&self) -> bool {
         self.active
     }
-    fn set_reduced_motion(&mut self, reduced: bool) -> bool {
+    fn set_reduce_animations(&mut self, reduced: bool) -> bool {
         if reduced && self.active {
             self.phase = 1.0;
             self.active = false;
@@ -103,13 +103,13 @@ impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
             false
         }
     }
-    fn set_reduced_motion_collecting(
+    fn set_reduce_animations_collecting(
         &mut self,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> bool {
-        if !self.set_reduced_motion(reduced) {
+        if !self.set_reduce_animations(reduced) {
             return false;
         }
         composite_dirty.push(self.node);
@@ -405,7 +405,7 @@ fn in_place_resource_redef_gradient_shadow_frame_hook_and_recycled_node_id_aba()
         Some(SceneDirtyKind::PaintOnly)
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, 180, 120, "frame hook tick");
-    backend.set_reduced_motion(&store, true);
+    backend.set_reduce_animations(&store, true);
     assert!(!backend.needs_next_frame());
     assert_scene_matches_fresh_display_list(&mut backend, &store, 180, 120, "reduced motion snap");
 

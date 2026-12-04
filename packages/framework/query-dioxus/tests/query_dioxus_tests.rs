@@ -465,7 +465,7 @@ fn zero_input_async_wake_signal_recycling_and_action_form_work_end_to_end() {
     let actions_before = transport.state.lock().unwrap().action_calls;
     let form_node = surface.store().get_by_test_id("rename-form").unwrap_or_else(|e| panic!("{e}"));
     let mut submit_ev = nve_abi::EventBatchBuf::new();
-    nve_text_input::TextInputEventBufExt::push_submit(
+    nve_web_html::HtmlFormEventBufExt::push_form_submit(
         &mut submit_ev,
         SurfaceId::ROOT,
         form_node,

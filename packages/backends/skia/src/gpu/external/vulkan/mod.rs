@@ -254,7 +254,7 @@ pub(super) fn identity_components() -> vk::ComponentMapping {
 /// preserves producer-written pixels and GPU compression metadata (DCC/CCS/AFBC/UBWC).
 #[cfg(any(unix, target_os = "android"))]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn borrow_vk_image_texture(
+pub(super) fn borrow_vk_external_texture(
     ctx: &VulkanExternalContext, dc: &mut DirectContext, frame: &ExternalFrame,
     vk_image: ash_vk::Image, dims: (i32, i32), sk_tiling: vk::ImageTiling, sk_fmt: vk::Format,
     color_type: ColorType, alpha_type: AlphaType, ycbcr: Option<vk::YcbcrConversionInfo>, label: &str,

@@ -25,7 +25,7 @@ use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
 #[inline]
-pub(crate) fn to_skia_color(c: ColorRgba) -> Color {
+pub fn to_skia_color(c: ColorRgba) -> Color {
     Color::from_argb(c.a, c.r, c.g, c.b)
 }
 

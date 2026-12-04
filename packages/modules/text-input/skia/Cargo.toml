@@ -25,5 +25,12 @@ nve-backend-skia-desktop = { workspace = true }
 nve-test-support = { workspace = true }
 winit = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "text_input_skia_bench"
+harness = false
+
 [lints]
 workspace = true

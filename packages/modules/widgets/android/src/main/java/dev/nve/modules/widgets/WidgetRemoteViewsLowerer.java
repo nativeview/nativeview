@@ -13,6 +13,7 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.mediafit.generated.NveMediaFitValues;
 import dev.nve.modules.adaptivepaint.generated.NveAdaptivePaintTables;
+import dev.nve.linking.generated.NveLinkingTables;
 import dev.nve.modules.image.generated.NveImageTables;
 import dev.nve.modules.toggle.generated.NveToggleTables;
 import dev.nve.modules.widgets.generated.NveWidgetsTables;
@@ -218,7 +219,7 @@ public final class WidgetRemoteViewsLowerer {
             this.typoTable = reader.findTable(NveTables.Typography.KEY);
             this.textTable = reader.findTable(NveTables.Text.KEY);
             this.imageTable = reader.findTable(NveImageTables.Image.KEY);
-            this.linkTable = reader.findTable(NveTables.Link.KEY);
+            this.linkTable = reader.findTable(NveLinkingTables.Link.KEY);
             this.a11yTable = reader.findTable(NveTables.Accessibility.KEY);
             this.adaptiveTable = reader.findTable(NveAdaptivePaintTables.AdaptivePaint.KEY);
             this.styleTable = reader.findTable(NveWidgetsTables.WidgetStyle.KEY);
@@ -606,7 +607,7 @@ public final class WidgetRemoteViewsLowerer {
             final int linkRow = reader.rowOf(linkTable, node);
             if (linkRow >= 0) {
                 final PendingIntent pi = WidgetPrimitiveLowering.buildLinkPendingIntent(
-                        context, appWidgetId, family, node, reader.text(linkTable, linkRow, NveTables.Link.HREF));
+                        context, appWidgetId, family, node, reader.text(linkTable, linkRow, NveLinkingTables.Link.HREF));
                 if (pi != null) rv.setOnClickPendingIntent(viewId, pi);
             }
         }

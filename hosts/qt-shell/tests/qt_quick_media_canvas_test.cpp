@@ -323,6 +323,8 @@ void test_typography_and_accessibility() {
   NVE_CHECK(secret->role() == QAccessible::EditableText && secret->text(QAccessible::Value) == "••••");
   NVE_CHECK(item.accessibilityInfoForNodeId(kSecret)->secure && !item.accessibilityInfoForNodeId(999u));
 #else
+  w.set_bool(kSecret, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  flush(item.host());
   NVE_CHECK(!item.accessibilityInfoForNodeId(999u));
 #endif
 

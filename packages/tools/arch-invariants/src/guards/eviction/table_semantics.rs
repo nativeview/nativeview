@@ -9,7 +9,7 @@
 //! `AriaRole::ColumnHeader`, `AriaRole::RowHeader`, `AriaRole::Cell`, `AriaRole::Grid`) remain
 //! allowed without false positives.
 
-use super::eviction::{run_eviction_check, scan_eviction_source, EvictionSpec};
+use super::{run_eviction_check, scan_eviction_source, EvictionSpec};
 use crate::{RepoIndex, Violation};
 
 const SPEC: EvictionSpec = EvictionSpec {

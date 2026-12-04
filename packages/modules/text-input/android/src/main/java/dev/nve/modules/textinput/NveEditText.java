@@ -242,8 +242,7 @@ final class NveEditText extends EditText {
             hadComposing = BaseInputConnection.getComposingSpanStart(text) >= 0;
         }
 
-        @Override
-        public void onSpanAdded(Spannable text, Object what, int start, int end) {
+        private void onComposingSpanTouched(Spannable text, Object what) {
             if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) {
                 hadComposing = true;
                 pendingCommit = false;
@@ -252,12 +251,13 @@ final class NveEditText extends EditText {
         }
 
         @Override
+        public void onSpanAdded(Spannable text, Object what, int start, int end) {
+            onComposingSpanTouched(text, what);
+        }
+
+        @Override
         public void onSpanChanged(Spannable text, Object what, int ostart, int oend, int nstart, int nend) {
-            if ((text.getSpanFlags(what) & Spanned.SPAN_COMPOSING) != 0) {
-                hadComposing = true;
-                pendingCommit = false;
-                if (batchDepth == 0) syncCompositionState(text);
-            }
+            onComposingSpanTouched(text, what);
         }
 
         @Override

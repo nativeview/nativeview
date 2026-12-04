@@ -59,6 +59,7 @@ class ImagePaintState {
     std::vector<uint8_t> encoded;
     /// Populated only for `EncodedBytes` (`~32` B, SSO); URLs borrow `url` via `cache_key_view()`.
     std::string cache_key;
+    std::string alt;
 
     [[nodiscard]] bool empty() const noexcept { return !has_source || (url.empty() && encoded.empty()); }
 
@@ -116,19 +117,24 @@ class ImagePaintState {
       const auto raw_tint = table.color(*row, NVE_TABLE_IMAGE_TINT);
       const std::optional<uint32_t> tint =
           raw_tint ? std::optional<uint32_t>(raw_tint->packed) : std::nullopt;
+      std::string_view alt;
+      if (const auto span = table.str(*row, NVE_TABLE_IMAGE_ALT)) {
+        if (const auto txt = scene.text(span->offset, span->len)) alt = *txt;
+      }
 
       binder.set_one(nid, src_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
 
       ChangeFlags changes = ChangeFlags::None;
-      if (inserted || e.fit != fit || e.sampling != sampling) changes |= ChangeFlags::Props;
+      if (inserted || e.fit != fit || e.sampling != sampling || e.alt != alt) changes |= ChangeFlags::Props;
       if (e.tint != tint) changes |= ChangeFlags::Tint;
       const bool id_changed = inserted || e.resource_id != src_id;
       e.resource_id = src_id;
       e.fit = fit;
       e.sampling = sampling;
       e.tint = tint;
+      if (e.alt != alt) e.alt.assign(alt);
 
       bool source_changed = false;
       if (id_changed || force_reread) {

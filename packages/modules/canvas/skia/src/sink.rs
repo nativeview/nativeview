@@ -2,16 +2,11 @@
 //! (recorded into a cached picture; no pixel buffer, no texture upload).
 
 use nve_abi::{finite_non_neg_f32, ColorRgba};
-use nve_backend_skia::PluginCanvas;
+use nve_backend_skia::{to_skia_color, PluginCanvas};
 use nve_canvas::{CanvasPaintSize, CanvasPainter, CanvasSink, GuardedPainter, PolylinePoints};
 use skia_safe::{
-    BlendMode, ClipOp, Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, RRect, Rect,
+    BlendMode, ClipOp, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, RRect, Rect,
 };
-
-#[inline(always)]
-fn to_skia_color(c: ColorRgba) -> Color {
-    Color::from_argb(c.a, c.r, c.g, c.b)
-}
 
 /// Post-sanitization [`CanvasSink`] emitting native Skia vector draw calls onto a
 /// [`PluginCanvas`].

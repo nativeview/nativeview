@@ -4,6 +4,26 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Modular Hosts & Zero-Overhead Component Modules (M0–M6, Q1=C Closure)
+
+- **Zero-Overhead Component Dispatch, Backend Extraction & Two-Capability Native Contract (M0–M5 — `67fc9505b`, `f3ef5e012`, `016e79448`, `cff73649a`, `f9bd0251a`, `894fbb86a`, `5e07cb5ed`, `904fcd44d`, `2e504cbb3`, `96203928f`, `82b135e94`, `923e94d1a`)**:
+  - Established zero-overhead `u128` slot-bitmask and `NveNodeRow::primary_slot` O(1) component dispatch across Rust (`SkiaTableRegistry`, `WebTableRegistry`), C++ (`ComponentRegistry` / `ComponentBatchAdapterBase`), Apple/SwiftUI, Android/Compose, and Flutter (`[INV:zero-overhead-component-dispatch]`, `[INV:pack-manifest-sync]`), with `realization_priority` in `TableDesc` and `NVE2` v3 `Op::DeclareTables`.
+  - Extracted all 13/13 reusable UI-toolkit backends out of `hosts/` into `packages/backends/*` with zero compile-time module dependencies (`[INV:module-and-host-boundaries]`).
+  - Rolled out the two-capability native component contract (`PaintComponent` + `NativeViewComponent`) across all 8 native backends and evicted `svg`, `canvas`, `toggle`, `gauge`, `progress`, `date-text`, `charts`, and `blur` into standalone opt-in module leaves.
+- **`Image` + `nve-media-fit` Extraction & Eviction Lock (M6-1a..f — `692ed5c5f`, `6b65b09b0`, `6d17b272f`, `95106e35c`, `2a092cbdd`, `1d6440fb1`, `979c3688f`, `98ce33340`, `2fac72e51`, `a66c9320e`, `77c3fc3df`, `b8b998b10`)**:
+  - Extracted `ImageFit`, `ImageSampling`, and pure placement/sampling math into `packages/modules/media-fit` (`shared_value_sets` codegen), and `Image`, `ImageSrc`, `ImageCache` (`nve_image_cache_*` C ABI), and every Skia/Web/Apple/SwiftUI/Android/Compose/Flutter/GTK/Qt/Windows adapter into `packages/modules/image/*`.
+  - Purged `Image` and `SceneFact::ImageDestRect` from core and all backends with permanent lock `[INV:no-image-in-core-or-backends]`.
+- **Multi-Consumer Core Primitives, `NVE_TABLE_V7` `u16` `table_flags` + `INHERITS_TYPOGRAPHY`, Atomic `value_gen` & `TextInput` Extraction (M6-2a..b-6 — `152bc8710`, `80cbe12de`, `062bb3ce2`, `2eeb490d1`, `d5caa78c2`, `0de7d89cf`, `6df05cf44`, `cb5473346`, `9861c0b16`, `207dc6c17`, `03af4eb76`, `3547548a4`, `e22970d8c`, `8656003b8`)**:
+  - Upgraded table descriptors to `NVE_TABLE_V7` with `u16` `table_flags` + `INHERITS_TYPOGRAPHY`, migrated `value_gen` to atomic generation tracking, and added generic core seams (`SkiaEditHandler`, `ExternalTextureBinding`, module event codegen).
+  - Extracted `TextInput`, `InputKind`, `InputMode`, `AutofillHint`, `TextInputEvent`, and controlled-text foundations across desktop (`gtk`/`qt`/`windows`), Apple/SwiftUI, mobile (`android`/`compose`/`flutter`), Skia/Skia-Desktop, Web, and core into `packages/modules/text-input/*`, locked by `[INV:no-text-input-in-core-or-backends]`.
+- **`Link`, `AdaptivePaint`, `Shortcuts`, `StreamBoundary`, `TableSemantics` Extraction & 14-Table Core Lock (M6-3, M6-4a, M6-4b — `16f463abd`, `b47b049aa`, `fe069f121`, `73b8272fa`, `5d1742a48`, `61246c47b`)**:
+  - Extracted `Link` (`nve-linking`, `[INV:no-link-in-core-or-backends]`), `AdaptivePaint`, `Shortcuts` (pure root spec + `nve-shortcuts-web`), `StreamBoundary`, and `TableSemantics` (`packages/modules/accessibility/*`, `[INV:no-table-semantics-in-core-or-backends]`).
+  - Locked the exact 14 universal core box tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Scroll`, `Accessibility`, `Interaction`, `DragDrop`, `DebugId`, `Overlay`, `Focus`, `LayoutExt`, `Transform`, `Visibility`) via `[INV:core-tables-minimal-box-set]` and ADR-016.
+- **M6 Closure Hygiene & Verification**:
+  - Replaced `Any::downcast_ref` in `SkiaRendererCaches` with typed `DirectCacheEntry`, derived `ReprEnum` on `TextureFilter`, wired `nve.image` alt/role accessibility through `update_native_semantics` (`GtkImageComponent` and `QtImagePaintComponent` via `QtPaintComponent::attach_host`), removed `web-sys` from root `nve-shortcuts`, grouped eviction guards under `packages/tools/arch-invariants/src/guards/eviction/`, and added colocated Criterion benchmarks and READMEs/doctests for all M6 crates.
+
+---
+
 ## Embedded Typed Views for Web (React 19), React Native Fabric & NitroUI 0.3.0
 
 - **Unified `nve-codegen` Export Templates, Checked-In Host Runtime Kits (`@nve/web`, `@nve/react-native`, `@nve/nitro-ui`), and Dynamic `<Mod>Core.xcframework` `dlopen` Isolation (`6208f1bbe`, `e41720ec7`, `734c2501e`, `7b7aa1b1e`, `dfbd42fb7`)**:

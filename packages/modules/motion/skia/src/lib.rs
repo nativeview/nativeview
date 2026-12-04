@@ -434,7 +434,7 @@ impl SkiaFrameHook for MotionDriver {
         !self.active.is_empty() || !self.active_transform.is_empty()
     }
 
-    fn set_reduced_motion(&mut self, reduced: bool) -> bool {
+    fn set_reduce_animations(&mut self, reduced: bool) -> bool {
         let pref = MotionPreference::from_reduced_motion(reduced);
         if self.preference == pref {
             return false;
@@ -445,7 +445,7 @@ impl SkiaFrameHook for MotionDriver {
         pref.is_reduced() && self.step_all_collecting(0.0, None, None)
     }
 
-    fn set_reduced_motion_collecting(
+    fn set_reduce_animations_collecting(
         &mut self,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,

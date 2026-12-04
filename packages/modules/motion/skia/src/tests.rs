@@ -61,7 +61,7 @@ fn hover_transition_interpolates_settles_and_snaps_under_reduced_motion() {
     assert!(!skia.needs_next_frame(), "settled: display link may sleep");
     assert_eq!(skia.animated_style(&store, btn).expect("live").background, ColorRgba::rgb(59, 130, 246));
 
-    skia.set_reduced_motion(&store, true);
+    skia.set_reduce_animations(&store, true);
     assert!(skia.pointer_leave(&store));
     assert!(!skia.needs_next_frame(), "reduced motion snaps instantly");
 }
@@ -187,7 +187,7 @@ fn reduced_motion_keeps_transitions_that_opt_out_of_instant() {
         .easing(EasingCurve::Linear)
         .reduced_motion_instant(false)]);
     set_bg(&mut store, &mut skia, btn, Rgba::rgb(255, 0, 0));
-    skia.set_reduced_motion(&store, true);
+    skia.set_reduce_animations(&store, true);
     assert!(skia.needs_next_frame(), "opted-out transition keeps running under reduced motion");
     set_transitions(&mut store, &mut skia, btn, &[TransitionSpec::new(TransitionProperty::BackgroundColor, 200)]);
     set_bg(&mut store, &mut skia, btn, Rgba::rgb(0, 0, 255));
@@ -456,7 +456,7 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
 
     // 3. Reduced motion snaps both active composite & paint transitions to store targets cleanly:
     //    verify against a brand-new unmodified `SkiaBackend` built directly from `store`!
-    skia.set_reduced_motion(&store, true);
+    skia.set_reduce_animations(&store, true);
     assert!(!skia.needs_next_frame());
     let snapped_buf = assert_ground_truth_oracle(&skia, &store, "reduced motion snap");
     let fresh_changes = ChangeSet::default();

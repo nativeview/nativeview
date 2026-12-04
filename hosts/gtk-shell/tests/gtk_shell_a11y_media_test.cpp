@@ -224,8 +224,8 @@ void test_a11y_inputs_images_and_styles() {
 #endif
 
   // --- Images (`nve::image_gtk` NativeViewComponent plugin).
-  NVE_CHECK(host.accessibility_info_for_node_id(kImgUrl)->label == "Logo");
 #if NVE_MOD_IMAGE
+  NVE_CHECK(host.accessibility_info_for_node_id(kImgUrl)->label == "Logo");
   auto* img_comp = dynamic_cast<const nve::image_gtk::GtkImageComponent*>(
       host.components().find_native_by_key(NVE_TABLE_IMAGE_KEY));
   NVE_CHECK(img_comp != nullptr);

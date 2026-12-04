@@ -41,8 +41,33 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
         module.state_snapshot().last_clipboard_notice.as_deref(),
         Some("Opening Markdown file...")
     );
-    // Clicking again while busy MUST NOT start an overlapping picker!
-    press_test_id(&mut module, &mut rep, "doc-import-md", &mut frame_no);
+    // Clicking again while busy MUST NOT start an overlapping picker (`Button { disabled: busy }`
+    // drops its press listener and suppresses dispatch).
+    let import_id = module
+        .surface()
+        .store()
+        .find_by_test_id("doc-import-md")
+        .expect("doc-import-md mounted");
+    assert!(
+        module
+            .surface()
+            .store()
+            .try_row::<nve_tables::tables::Interaction>(import_id)
+            .is_some_and(|i| i.disabled()),
+        "doc-import-md must be disabled while fs_busy"
+    );
+    let mut dup_press = nve_abi::EventBatchBuf::new();
+    dup_press.push_press(
+        SurfaceId::ROOT,
+        import_id,
+        nve_abi::TimestampUs((frame_no + 1) * 16_000),
+        10.0,
+        10.0,
+    );
+    assert!(
+        !module.dispatch_events(dup_press.as_validated()),
+        "disabled doc-import-md must not handle overlapping presses"
+    );
     assert_eq!(
         host.fs.pick_calls.load(Ordering::Acquire),
         1,

@@ -61,18 +61,18 @@ pub trait SkiaFrameHook: Send + 'static {
     /// Whether another frame must be scheduled (`false` lets display links sleep).
     fn needs_next_frame(&self) -> bool;
 
-    /// Applies the user's reduced-motion preference; returns `true` when painted values changed.
-    fn set_reduced_motion(&mut self, reduced: bool) -> bool;
+    /// Applies the user's reduce-animations preference; returns `true` when painted values changed.
+    fn set_reduce_animations(&mut self, reduced: bool) -> bool;
 
-    /// Applies the user's reduced-motion preference, collecting affected nodes as in
+    /// Applies the user's reduce-animations preference, collecting affected nodes as in
     /// [`Self::advance_collecting`]. Returns `true` when any painted value changed.
-    fn set_reduced_motion_collecting(
+    fn set_reduce_animations_collecting(
         &mut self,
         reduced: bool,
         _composite_dirty: &mut Vec<NodeId>,
         _paint_dirty: &mut Vec<NodeId>,
     ) -> bool {
-        self.set_reduced_motion(reduced)
+        self.set_reduce_animations(reduced)
     }
 
     /// Returns `true` when `changes` mutates a table watched by this hook (e.g. `Motion`) that
@@ -158,16 +158,16 @@ impl SkiaFrameHooks {
 
     pub(crate) fn needs_next_frame(&self) -> bool { self.hooks.iter().any(|(_, h)| h.needs_next_frame()) }
 
-    /// Applies reduced-motion preference to every hook, collecting dirty nodes.
+    /// Applies reduce-animations preference to every hook, collecting dirty nodes.
     /// Returns `(any_changed, needs_full_sync)`.
-    pub(crate) fn set_reduced_motion_collecting(
+    pub(crate) fn set_reduce_animations_collecting(
         &mut self,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
         self.collect_hooks(composite_dirty, paint_dirty, |h, c, p| {
-            h.set_reduced_motion_collecting(reduced, c, p)
+            h.set_reduce_animations_collecting(reduced, c, p)
         })
     }
 
@@ -223,9 +223,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.frame_hooks.needs_next_frame() || self.has_active_scroll_physics()
     }
 
-    /// Applies the reduced-motion preference to every hook, incrementally updating the retained
+    /// Applies the reduce-animations preference to every hook, incrementally updating the retained
     /// scene when values changed.
-    pub fn set_reduced_motion(&mut self, store: &NodeStore, reduced: bool) {
+    pub fn set_reduce_animations(&mut self, store: &NodeStore, reduced: bool) {
         if self
             .layout_tree
             .scene_mut()
@@ -237,7 +237,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut paint_dirty = std::mem::take(&mut self.motion_paint_scratch);
         composite_dirty.clear();
         paint_dirty.clear();
-        let (changed, needs_full) = self.frame_hooks.set_reduced_motion_collecting(
+        let (changed, needs_full) = self.frame_hooks.set_reduce_animations_collecting(
             reduced,
             &mut composite_dirty,
             &mut paint_dirty,
@@ -407,7 +407,7 @@ mod tests {
         fn needs_next_frame(&self) -> bool {
             false
         }
-        fn set_reduced_motion(&mut self, _: bool) -> bool {
+        fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
         fn reset(&mut self) {}
@@ -425,7 +425,7 @@ mod tests {
         fn needs_next_frame(&self) -> bool {
             false
         }
-        fn set_reduced_motion(&mut self, _: bool) -> bool {
+        fn set_reduce_animations(&mut self, _: bool) -> bool {
             false
         }
         fn reset(&mut self) {}

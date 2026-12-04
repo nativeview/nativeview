@@ -307,7 +307,7 @@ final class NveImagePaintComponentTests: XCTestCase {
         controller.store.sync()
 
         // Prime layered overlays cache before async wake.
-        _ = controller.store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false)
+        _ = controller.store.layeredSceneOverlays(includeSelectableText: false)
         let compRevBefore = controller.store.componentRevision
         let paintRevBefore = controller.store.paintRevision
 

@@ -209,7 +209,7 @@ impl NodeChunkMeta {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<LocalPaintOp>() <= 40);
+const _: () = assert!(std::mem::size_of::<LocalPaintOp>() == 40);
 const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 
 /// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,

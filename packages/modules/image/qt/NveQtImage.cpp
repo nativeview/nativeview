@@ -1,6 +1,7 @@
 // `nve.image` Qt 6 `PaintComponent` plugin (Qt Widgets + Qt Quick) and `NveQtImageCache`.
 #include <nve/image/qt/image_paint_component.hpp>
 
+#include "NveQtHost.hpp"
 #include "NveQtPaint.hpp"
 
 #include <nve/host/clock.hpp>
@@ -210,7 +211,8 @@ void QtImagePaintComponent::on_update(void* ctx, uint32_t node_id,
   self->resolved_[node_id] = Resolved{self->resolve_entry(entry), entry.tint};
 }
 
-void QtImagePaintComponent::prepare_batch(const host::SceneReader& scene, const host::SceneTables&,
+void QtImagePaintComponent::prepare_batch(const host::SceneReader& scene,
+                                          const host::SceneTables& tables,
                                           const host::TableReader& table,
                                           std::span<const uint32_t> dirty_owners,
                                           std::span<const uint32_t> detached_owners,
@@ -221,6 +223,32 @@ void QtImagePaintComponent::prepare_batch(const host::SceneReader& scene, const 
   state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
                        resources, invalidator, full, &QtImagePaintComponent::on_drop, this,
                        &QtImagePaintComponent::on_update, this);
+  if (host_ == nullptr) return;
+  const auto sync_a11y = [&](uint32_t nid) {
+    const auto* entry = state_.find(nid);
+    if (entry == nullptr) return;
+    const uint32_t idx = host::node_index(nid);
+    if (!scene.is_live(idx) || scene.node_id(idx) != nid) return;
+    const bool has_explicit_role =
+        tables.accessibility.has(idx) &&
+        tables.accessibility.at(idx).opt_u32(NVE_TABLE_ACCESSIBILITY_ROLE).has_value();
+    const bool has_explicit_label =
+        tables.accessibility.has(idx) &&
+        !tables.accessibility.at(idx).str(NVE_TABLE_ACCESSIBILITY_LABEL, scene).empty();
+    host_->update_native_semantics(nid, [&](nve::qt::NodeSemantics& s) {
+      if (!has_explicit_role) s.role = QAccessible::Graphic;
+      if (!has_explicit_label) s.label = QString::fromUtf8(entry->alt.data(), static_cast<qsizetype>(entry->alt.size()));
+    });
+  };
+  if (full) {
+    for (uint32_t r = 0u, n = table.row_count(); r < n; ++r) {
+      if (const auto idx = table.owner(r)) {
+        if (scene.is_live(*idx)) sync_a11y(scene.node_id(*idx));
+      }
+    }
+  } else {
+    for (const uint32_t nid : dirty_owners) sync_a11y(nid);
+  }
 }
 
 bool QtImagePaintComponent::paint(nve::qt::QtPaintContext& ctx, uint32_t node_id,

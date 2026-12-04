@@ -174,7 +174,19 @@ impl InputInterceptor<WebKeyContext> for ShortcutsKeyInterceptor {
 /// Installs [`ShortcutsWebSystem`] and [`ShortcutsKeyInterceptor`] onto `backend` using the
 /// detected browser [`PlatformKeyStyle`].
 pub fn install_shortcuts_web(backend: &mut WebBackend) -> InputHookId {
-    install_shortcuts_web_with_platform(backend, PlatformKeyStyle::detect_current())
+    #[cfg(target_arch = "wasm32")]
+    let style = web_sys::window()
+        .map(|w| w.navigator())
+        .map(|nav| {
+            PlatformKeyStyle::from_browser_strings(
+                &nav.platform().unwrap_or_default(),
+                &nav.user_agent().unwrap_or_default(),
+            )
+        })
+        .unwrap_or_else(PlatformKeyStyle::current_compile_target);
+    #[cfg(not(target_arch = "wasm32"))]
+    let style = PlatformKeyStyle::current_compile_target();
+    install_shortcuts_web_with_platform(backend, style)
 }
 
 /// Installs [`ShortcutsWebSystem`] and [`ShortcutsKeyInterceptor`] onto `backend` with an explicit

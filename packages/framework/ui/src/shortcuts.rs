@@ -96,6 +96,14 @@ fn bump_revision(mut revision: Signal<u64>) {
 /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
 /// `Standard` elsewhere).
 pub fn detect_platform_key_style() -> PlatformKeyStyle {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
+            let platform = nav.platform().unwrap_or_default();
+            let ua = nav.user_agent().unwrap_or_default();
+            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
+        }
+    }
     PlatformKeyStyle::detect_current()
 }
 

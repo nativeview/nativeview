@@ -1,26 +1,12 @@
 //! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`],
 //! implementing [`nve_backend_skia::PaintLayer`].
 
-use nve_abi::ColorRgba;
+use nve_backend_skia::gpu::sanitize_scale_factor;
 use nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
-use nve_backend_skia::{PaintLayer, TextAlign};
-use skia_safe::{Canvas, Color, Paint, PaintStyle, RRect, Rect};
+use nve_backend_skia::{to_skia_color, PaintLayer, TextAlign};
+use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
 
 use crate::state::{layout_label_pill, InspectorOverlayList};
-
-#[inline]
-fn sanitize_scale_factor(scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    }
-}
-
-#[inline]
-fn to_skia_color(c: ColorRgba) -> Color {
-    Color::from_argb(c.a, c.r, c.g, c.b)
-}
 
 impl PaintLayer for InspectorOverlayList {
     fn paint(&self, canvas: &Canvas, scale_factor: f32) {

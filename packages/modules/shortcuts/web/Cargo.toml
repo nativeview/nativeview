@@ -12,6 +12,9 @@ nve-engine = { workspace = true }
 nve-shortcuts = { workspace = true }
 nve-store = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Navigator", "Window"] }
+
 [dev-dependencies]
 nve-test-support = { workspace = true }
 

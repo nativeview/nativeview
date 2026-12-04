@@ -85,8 +85,8 @@ pub(crate) fn trim_renderer_caches(
 ) {
     use super::renderer_cache::{MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGIN_BYTES};
 
-    for (_, _, c) in &mut caches.direct_caches {
-        c.trim_memory(level);
+    for c in &mut caches.direct_caches {
+        c.run(super::plugin::direct::CacheOp::Trim(level));
     }
     match level {
         MemoryPressureLevel::Moderate => {

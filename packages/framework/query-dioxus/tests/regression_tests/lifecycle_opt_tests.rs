@@ -386,7 +386,7 @@ fn use_action_run_and_action_form_survive_same_frame_unmount_without_panic() {
     let form_id = surface.store().get_by_test_id("unmount-action-form").unwrap_or_else(|e| panic!("{e}"));
     let hide_btn = surface.store().get_by_test_id("hide-form-btn").unwrap_or_else(|e| panic!("{e}"));
     batch.clear();
-    nve_text_input::TextInputEventBufExt::push_submit(
+    nve_web_html::HtmlFormEventBufExt::push_form_submit(
         &mut batch,
         SurfaceId::ROOT,
         form_id,

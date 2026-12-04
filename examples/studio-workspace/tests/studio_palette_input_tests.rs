@@ -306,7 +306,13 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
             EventFlags::from_modifiers(meta, ctrl, false, false, false),
             0,
         );
-        assert!(app.dispatch_events(ev.as_validated()), "keydown {key:?} not handled");
+        let mut close_batch = EventBatchBuf::new();
+        let handled = host.backend().scene().dispatch_routing_close_request(
+            ev.as_validated(),
+            &mut close_batch,
+            |batch| nve_abi::DispatchResult::new(app.dispatch_events(batch), app.take_close_request()),
+        );
+        assert!(handled, "keydown {key:?} not handled");
         let frame = app.render(FrameId(fid)).to_vec();
         host.submit_nve2_frame(&frame).unwrap();
     };

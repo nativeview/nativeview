@@ -492,6 +492,7 @@ description: "Table column alignment verification."
             // 2. Verify WebBackend + nve-web-html-web emits semantic table tags, overflow-x wrapper, and cell wrapping.
             let mut web = WebBackend::new();
             register_web_html_systems(web.table_registry_mut());
+            nve_accessibility_web::install_accessibility_web(&mut web);
             web.commit(surface.store(), surface.last_changes())
                 .expect("web commit");
             let ssr = web.render_ssr(surface.store());
