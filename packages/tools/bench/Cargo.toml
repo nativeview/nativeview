@@ -17,6 +17,9 @@ nativeview-text-input = { workspace = true }
 nativeview-dioxus = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 
@@ -54,6 +57,10 @@ harness = false
 
 [[bench]]
 name = "dioxus"
+harness = false
+
+[[bench]]
+name = "reactive_view"
 harness = false
 
 [[bench]]

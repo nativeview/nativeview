@@ -13,8 +13,9 @@
 //!   they sync through `use_form_value` (the prop is the single source of truth; a restored
 //!   `<Form persist_key>` draft is claimed once and applied through the control's `on_change`).
 //!
-//! `rsx!` bodies are token streams `syn` cannot see into, so these guards scan comment-stripped
-//! source lines of non-test component files.
+//! `rsx!` and `view!` bodies are token streams `syn` cannot see into, so these guards scan
+//! comment-stripped source lines of non-test component files (covering both Dioxus `rsx!` and
+//! `nativeview-view` `view!` controls).
 
 use crate::{RepoIndex, Violation};
 
@@ -32,11 +33,31 @@ const TOOLTIP_CONSUMERS: &[&str] = &[
     "inputs/range_slider.rs",
 ];
 
+/// Tokens identifying a slider role in either Dioxus `rsx!` or `nativeview-view` `view!` sources.
+const SLIDER_ROLE_MARKERS: &[&str] = &[
+    "accessibility_role: \"slider\"",
+    "AriaRole::Slider",
+    "AccessibilityRole::Slider",
+    "Role::Slider",
+    "role: \"slider\"",
+    "role(\"slider\")",
+];
+
+/// Tokens satisfying the AT numeric-value update handler in `rsx!` or `view!` sliders.
+const SLIDER_NUMERIC_HANDLERS: &[&str] = &[
+    "onsetnumericvalue",
+    "on_set_numeric_value",
+    "\"setnumericvalue\"",
+];
+
 const SLIDER_BANNED: &[&str] = &[
     "textinput {",
+    "textinput(",
     "FormHiddenField",
     "ontextchange",
+    "on_text_change",
     "oninput",
+    "on_input",
     "TextInput",
 ];
 /// Draft-safe sync primitives `form_view.rs` must keep.
@@ -59,6 +80,14 @@ fn contains_code(src: &str, needle: &str) -> bool {
     code_lines(src).any(|(_, l)| l.contains(needle))
 }
 
+fn contains_any_code(src: &str, needles: &[&str]) -> bool {
+    needles.iter().any(|n| contains_code(src, n))
+}
+
+fn is_slider_source(src: &str) -> bool {
+    contains_any_code(src, SLIDER_ROLE_MARKERS)
+}
+
 fn component_sources(idx: &RepoIndex) -> Vec<(String, String)> {
     let files = idx.rs_files_under(COMPONENTS_DIR);
     assert!(!files.is_empty(), "expected component sources under {COMPONENTS_DIR}");
@@ -69,9 +98,9 @@ fn component_sources(idx: &RepoIndex) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Scans one component source for slider text-input leaks.
+/// Scans one component source for slider text-input leaks (Dioxus `rsx!` and `view!`).
 pub fn scan_slider_source(rel: &str, src: &str, out: &mut Vec<Violation>) {
-    if !contains_code(src, "accessibility_role: \"slider\"") {
+    if !is_slider_source(src) {
         return;
     }
     for (ln, line) in code_lines(src) {
@@ -84,12 +113,12 @@ pub fn scan_slider_source(rel: &str, src: &str, out: &mut Vec<Violation>) {
             ));
         }
     }
-    if !contains_code(src, "onsetnumericvalue") {
+    if !contains_any_code(src, SLIDER_NUMERIC_HANDLERS) {
         out.push(Violation::new(
             rel,
             1,
             "",
-            "slider component lacks `onsetnumericvalue` ([INV:slider-no-text-input])",
+            "slider component lacks `onsetnumericvalue` / `on_set_numeric_value` / `\"setnumericvalue\"` handler ([INV:slider-no-text-input])",
         ));
     }
 }
@@ -138,7 +167,7 @@ pub fn check_slider_no_text_input(idx: &RepoIndex) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut sliders = 0;
     for (rel, src) in component_sources(idx) {
-        sliders += usize::from(contains_code(&src, "accessibility_role: \"slider\""));
+        sliders += usize::from(is_slider_source(&src));
         scan_slider_source(&rel, &src, &mut out);
     }
     assert!(sliders >= 2, "expected Slider + RangeSlider sources, found {sliders}");
@@ -147,7 +176,7 @@ pub fn check_slider_no_text_input(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
-/// Scans one tooltip-consuming component source.
+/// Scans one tooltip-consuming component source (Dioxus `rsx!` or `nativeview-view` `view!`).
 pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec<Violation>) {
     let consumes = contains_code(src, "use_tooltip_trigger()");
     if !consumes {
@@ -161,19 +190,22 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
         }
         return;
     }
-    let needs = [
-        ("merge_aria_describedby(", "merge the tooltip id into its own aria-describedby"),
-        ("notify_focus(", "report focus via `TooltipTriggerContext::notify_focus`"),
-        ("notify_blur(", "report blur via `TooltipTriggerContext::notify_blur`"),
+    let needs: &[(&[&str], &str)] = &[
+        (
+            &["merge_aria_describedby(", "merge_aria_ids("],
+            "merge the tooltip id into its own aria-describedby",
+        ),
+        (
+            &["notify_focus(", "tip.on_focus.call(", "(tip.on_focus)(", "tip.on_focus.run("],
+            "report focus via `TooltipTriggerContext::notify_focus`",
+        ),
+        (
+            &["notify_blur(", "tip.on_blur.call(", "(tip.on_blur)(", "tip.on_blur.run("],
+            "report blur via `TooltipTriggerContext::notify_blur`",
+        ),
     ];
-    for (needle, what) in needs {
-        // `ButtonPressable` attaches tooltip listeners only inside a tooltip (`tip.on_focus`).
-        let alt = match needle {
-            "notify_focus(" => "tip.on_focus.call(",
-            "notify_blur(" => "tip.on_blur.call(",
-            _ => needle,
-        };
-        if !contains_code(src, needle) && !contains_code(src, alt) {
+    for (needles, what) in needs {
+        if !contains_any_code(src, needles) {
             out.push(Violation::new(
                 rel,
                 1,
@@ -184,14 +216,37 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
     }
 }
 
-/// `#[component]` bodies of `src` (from each marker to the next).
+/// `#[component]` / `#[...::component]` bodies of `src` (from each attribute to the next).
 fn component_chunks(src: &str) -> Vec<&str> {
-    let starts: Vec<usize> = src.match_indices("#[component]").map(|(i, _)| i).collect();
+    let mut starts = Vec::new();
+    let mut offset = 0usize;
+    for line in src.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed == "#[component]"
+            || (trimmed.starts_with("#[") && trimmed.ends_with("::component]"))
+        {
+            starts.push(offset);
+        }
+        offset += line.len();
+    }
     starts
         .iter()
         .enumerate()
         .map(|(n, &s)| &src[s..starts.get(n + 1).copied().unwrap_or(src.len())])
         .collect()
+}
+
+fn is_focusable_chunk(chunk: &str) -> bool {
+    contains_any_code(chunk, &["tab_index:", ".tab_index("])
+}
+
+fn delegates_to_button_pressable(chunk: &str) -> bool {
+    code_lines(chunk).any(|(_, line)| {
+        !line.contains("fn ButtonPressable")
+            && (line.contains("ButtonPressable {")
+                || line.contains("ButtonPressable(")
+                || line.contains("ButtonPressable::"))
+    })
 }
 
 /// Scans every focusable `#[component]` of a tooltip-aware file: a component rendering a
@@ -200,7 +255,7 @@ fn component_chunks(src: &str) -> Vec<&str> {
 pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -> usize {
     let mut focusable = 0;
     for chunk in component_chunks(src) {
-        if !contains_code(chunk, "tab_index:") || contains_code(chunk, "ButtonPressable {") {
+        if !is_focusable_chunk(chunk) || delegates_to_button_pressable(chunk) {
             continue;
         }
         focusable += 1;
@@ -354,5 +409,102 @@ mod tests {
         scan_form_draft_writes(FORM_SYNC_FILE, "ctrl.write().set_text(n, v);\n", &mut out);
         scan_form_draft_writes(rel, "// ctrl.set_text(n, v);\n", &mut out);
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn slider_scan_covers_view_macro_aria_role_and_custom_numeric_handlers() {
+        let good_aria = "view! {\n Node(aria: AriaProps::new().role(AriaRole::Slider), on_custom: (\"setnumericvalue\", move |ev| {})) {}\n}\n";
+        let good_handler = "view! {\n Node(role: \"slider\", on_set_numeric_value: move |v| {}) {}\n}\n";
+        let good_role_enum = "let r = AccessibilityRole::Slider;\nlet h = on_set_numeric_value;\n";
+        let good_short_role = "let r = Role::Slider;\non_custom(\"setnumericvalue\", move |_| {});\n";
+        for src in [good_aria, good_handler, good_role_enum, good_short_role] {
+            let mut out = Vec::new();
+            scan_slider_source(SLIDER, src, &mut out);
+            assert!(out.is_empty(), "expected clean view! slider, got: {out:?}");
+        }
+
+        let bad_missing_handler = "view! { Node(aria: AriaProps::new().role(AriaRole::Slider)) {} }\n";
+        let mut out = Vec::new();
+        scan_slider_source(SLIDER, bad_missing_handler, &mut out);
+        assert_eq!(out.len(), 1, "missing numeric handler: {out:?}");
+
+        let bad_text_input = "view! {\n Node(aria: AriaProps::new().role(AriaRole::Slider), on_custom: (\"setnumericvalue\", move |_| {})) {\n  TextInput(value: v)\n }\n}\n";
+        let mut out = Vec::new();
+        scan_slider_source(SLIDER, bad_text_input, &mut out);
+        assert_eq!(out.len(), 1, "TextInput leak in view! slider: {out:?}");
+
+        let bad_on_text_change = "view! {\n Node(role: \"slider\", on_text_change: move |_| {}, on_input: move |_| {}) {}\n}\n";
+        let mut out = Vec::new();
+        scan_slider_source(SLIDER, bad_on_text_change, &mut out);
+        assert_eq!(out.len(), 2, "banned text handler + missing numeric listener: {out:?}");
+    }
+
+    #[test]
+    fn tooltip_scan_covers_view_macro_merge_aria_ids_and_button_pressable() {
+        let rel = "packages/framework/ui/src/components/inputs/actions.rs";
+        let good_view = "\
+#[nativeview_view::component]
+pub(crate) fn ButtonPressable() -> impl View {
+    let tip = use_tooltip_trigger();
+    let desc = merge_aria_ids(aria_describedby.as_deref(), tip.map(|t| t.id));
+    view! {
+        Node(
+            tab_index: 0,
+            aria: AriaProps::new().described_by(desc),
+            on_focus: move |_| TooltipTriggerContext::notify_focus(tip, false),
+            on_blur: move |_| TooltipTriggerContext::notify_blur(tip),
+        )
+    }
+}
+#[nativeview_view::component]
+pub fn ViewSwitch() -> impl View {
+    let tip = use_tooltip_trigger();
+    let desc = merge_aria_ids(aria_describedby.as_deref(), tip.map(|t| t.id));
+    view! {
+        Node(
+            with: table_fn(|tx, n| { tx.edit::<Interaction>(n).tab_index(Some(0)); }),
+            aria: AriaProps::new().described_by(desc),
+            on_focus: move |_| TooltipTriggerContext::notify_focus(tip, false),
+            on_blur: move |_| TooltipTriggerContext::notify_blur(tip),
+        )
+    }
+}
+#[nativeview_view::component]
+pub fn ViewDelegatedButton() -> impl View {
+    view! {
+        ButtonPressable(tab_index: 0) { Text(\"Go\") }
+    }
+}
+#[component]
+pub fn LeakyViewControl() -> impl View {
+    view! {
+        Node(with: table_fn(|tx, n| { tx.edit::<Interaction>(n).tab_index(Some(0)); }))
+    }
+}
+";
+        let mut out = Vec::new();
+        assert_eq!(scan_tooltip_components(rel, good_view, &mut out), 3);
+        assert_eq!(out.len(), 1, "expected only LeakyViewControl violation: {out:?}");
+        assert!(out[0].reason.starts_with("`LeakyViewControl`"), "{out:?}");
+
+        // Tooltip consumer missing merge_aria_ids / focus / blur.
+        let partial = "let tip = use_tooltip_trigger();\nlet _ = merge_aria_ids(a, b);\n";
+        let mut out = Vec::new();
+        scan_tooltip_consumer(rel, partial, true, &mut out);
+        assert_eq!(out.len(), 2, "missing focus + blur reporting: {out:?}");
+    }
+
+    #[test]
+    fn draft_scan_covers_view_macro_signal_update_and_use_form_value() {
+        let rel = "packages/framework/ui/src/components/inputs/slider.rs";
+        let bad_view = "form_ctrl.update(|c| { c.register_text_field(n, v); c.set_value(n, v); });\n";
+        let mut out = Vec::new();
+        scan_form_draft_writes(rel, bad_view, &mut out);
+        assert_eq!(out.len(), 1, "line with direct FormController write flagged: {out:?}");
+
+        let good_view = "let draft = use_form_value(name.as_deref(), &formatted, false);\napply_restored_draft(draft, on_change);\n";
+        let mut out = Vec::new();
+        scan_form_draft_writes(rel, good_view, &mut out);
+        assert!(out.is_empty(), "expected clean use_form_value view! control: {out:?}");
     }
 }

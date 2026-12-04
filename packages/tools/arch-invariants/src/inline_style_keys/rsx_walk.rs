@@ -7,6 +7,8 @@ use syn::LitStr;
 
 use crate::{line_at, Violation};
 
+use super::view_walk::scan_view_children;
+
 pub(super) fn scan_macro_for_nested_rsx(
     rel: &str,
     raw: &str,
@@ -16,15 +18,22 @@ pub(super) fn scan_macro_for_nested_rsx(
     let mut i = 0;
     while i < tokens.len() {
         if i + 2 < tokens.len()
-            && is_ident(&tokens[i], "rsx")
             && is_punct(&tokens[i + 1], '!')
             && let TokenTree::Group(ref g) = tokens[i + 2]
             && is_rsx_macro_delimiter(g.delimiter())
         {
-            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-            scan_rsx_children(rel, raw, &inner, out);
-            i += 3;
-            continue;
+            if is_ident(&tokens[i], "rsx") {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                scan_rsx_children(rel, raw, &inner, out);
+                i += 3;
+                continue;
+            }
+            if is_ident(&tokens[i], "view") {
+                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+                scan_view_children(rel, raw, &inner, out);
+                i += 3;
+                continue;
+            }
         }
         if let TokenTree::Group(ref g) = tokens[i] {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
@@ -58,17 +67,23 @@ fn scan_one_rsx_child(
         return pos + 1;
     }
     if pos + 2 < len
-        && is_ident(&tokens[pos], "rsx")
         && is_punct(&tokens[pos + 1], '!')
         && let TokenTree::Group(ref g) = tokens[pos + 2]
         && is_rsx_macro_delimiter(g.delimiter())
     {
-        let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-        scan_rsx_children(rel, raw, &inner, out);
-        return pos + 3;
+        if is_ident(&tokens[pos], "rsx") {
+            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+            scan_rsx_children(rel, raw, &inner, out);
+            return pos + 3;
+        }
+        if is_ident(&tokens[pos], "view") {
+            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+            scan_view_children(rel, raw, &inner, out);
+            return pos + 3;
+        }
     }
     if is_ident(&tokens[pos], "if") {
-        return scan_if_chain(rel, raw, tokens, pos + 1, out);
+        return scan_if_chain(rel, raw, tokens, pos + 1, scan_rsx_children, out);
     }
     if is_ident(&tokens[pos], "for") {
         let Some(body_idx) = find_body_brace(tokens, pos + 1, true) else {
@@ -165,11 +180,12 @@ fn scan_rsx_element_body(
     }
 }
 
-fn scan_if_chain(
+pub(super) fn scan_if_chain(
     rel: &str,
     raw: &str,
     tokens: &[TokenTree],
     mut pos: usize,
+    scan_body: fn(&str, &str, &[TokenTree], &mut Vec<Violation>),
     out: &mut Vec<Violation>,
 ) -> usize {
     loop {
@@ -180,7 +196,7 @@ fn scan_if_chain(
         scan_macro_for_nested_rsx(rel, raw, &tokens[pos..body_idx], out);
         if let TokenTree::Group(ref g) = tokens[body_idx] {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-            scan_rsx_children(rel, raw, &inner, out);
+            scan_body(rel, raw, &inner, out);
         }
         pos = body_idx + 1;
         if pos >= tokens.len() || !is_ident(&tokens[pos], "else") {
@@ -194,7 +210,7 @@ fn scan_if_chain(
             && g.delimiter() == Delimiter::Brace
         {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-            scan_rsx_children(rel, raw, &inner, out);
+            scan_body(rel, raw, &inner, out);
             return pos + 1;
         } else {
             return pos;
@@ -246,26 +262,26 @@ fn attr_value_end(tokens: &[TokenTree], start: usize) -> usize {
     tokens.len()
 }
 
-fn is_ident(tok: &TokenTree, name: &str) -> bool {
+pub(super) fn is_ident(tok: &TokenTree, name: &str) -> bool {
     matches!(tok, TokenTree::Ident(id) if id == name)
 }
 
-fn is_punct(tok: &TokenTree, ch: char) -> bool {
+pub(super) fn is_punct(tok: &TokenTree, ch: char) -> bool {
     matches!(tok, TokenTree::Punct(p) if p.as_char() == ch)
 }
 
-fn is_brace_group(tok: &TokenTree) -> bool {
+pub(super) fn is_brace_group(tok: &TokenTree) -> bool {
     matches!(tok, TokenTree::Group(g) if g.delimiter() == Delimiter::Brace)
 }
 
-fn is_rsx_macro_delimiter(delim: Delimiter) -> bool {
+pub(super) fn is_rsx_macro_delimiter(delim: Delimiter) -> bool {
     matches!(
         delim,
         Delimiter::Brace | Delimiter::Parenthesis | Delimiter::Bracket
     )
 }
 
-fn is_rust_keyword(ident: &str) -> bool {
+pub(super) fn is_rust_keyword(ident: &str) -> bool {
     matches!(
         ident,
         "if" | "else"
@@ -345,7 +361,7 @@ fn find_let_eq(tokens: &[TokenTree], mut cur: usize) -> Option<usize> {
     None
 }
 
-fn find_body_brace(tokens: &[TokenTree], start: usize, is_for: bool) -> Option<usize> {
+pub(super) fn find_body_brace(tokens: &[TokenTree], start: usize, is_for: bool) -> Option<usize> {
     let mut cur = start;
     if is_for {
         while !tokens.get(cur).is_some_and(|t| is_ident(t, "in")) {

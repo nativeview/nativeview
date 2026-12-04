@@ -1,8 +1,9 @@
 //! Shared deterministic fixtures for `nativeview-bench` Criterion benchmarks and WASM bundle
 //! size reporting.
 //!
-//! Keeps `NV02` frames, `NodeStore` fixtures, event batches, Dioxus surfaces, modular FFI
-//! modules, and `hosts/web-shell/pkg` size metrics DRY across every benchmark group.
+//! Keeps `NV02` frames, `NodeStore` fixtures, event batches, reactive `view!` and legacy Dioxus
+//! surfaces, modular FFI modules, and `hosts/web-shell/pkg` size metrics DRY across every
+//! benchmark group.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -351,6 +352,69 @@ pub fn create_bench_dioxus_surface() -> DioxusSurface {
     DioxusSurface::new(SurfaceId::ROOT, BenchCounterApp)
 }
 
+/// Interactive `nativeview-view` component mirroring [`BenchCounterApp`] for initial render,
+/// incremental reactive update, and Tier-1 hot-patch benchmarks on [`nativeview_view::ReactiveSurface`].
+#[nativeview_view::component]
+pub fn BenchReactiveCounterApp() -> impl nativeview_view::View {
+    let count = nativeview_reactive::Signal::new(0i32);
+
+    nativeview_view::view! {
+        Node(
+            test_id: "bench-root",
+            style: nativeview_style::TypedStyle::new()
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .padding(20.0)
+                .gap(12.0)
+                .bg(ColorRgba::rgb(15, 23, 42)),
+        ) {
+            Node(
+                style: nativeview_style::TypedStyle::new()
+                    .width_pct(100.0)
+                    .padding(16.0)
+                    .gap(8.0)
+                    .bg(ColorRgba::rgb(30, 41, 59))
+                    .radius(12.0),
+            ) {
+                Text(
+                    "BENCHMARK SURFACE",
+                    test_id: "bench-eyebrow",
+                    style: nativeview_style::TypedStyle::new()
+                        .color(ColorRgba::rgb(56, 189, 248))
+                        .font_size(14.0),
+                )
+                Text(
+                    "Count: {count}",
+                    test_id: "bench-count",
+                    style: nativeview_style::TypedStyle::new()
+                        .color(ColorRgba::WHITE)
+                        .font_size(24.0),
+                )
+            }
+            Node(
+                test_id: "bench-increment",
+                style: nativeview_style::TypedStyle::new()
+                    .width_px(160.0)
+                    .height_px(48.0)
+                    .bg(ColorRgba::rgb(37, 99, 235))
+                    .radius(10.0),
+                on_press: move |_| count.update(|c| *c += 1),
+            ) {
+                Text(
+                    "Increment",
+                    style: nativeview_style::TypedStyle::new()
+                        .color(ColorRgba::WHITE)
+                        .font_size(16.0),
+                )
+            }
+        }
+    }
+}
+
+pub fn create_bench_reactive_surface() -> nativeview_view::ReactiveSurface {
+    nativeview_view::ReactiveSurface::new(SurfaceId::ROOT, BenchReactiveCounterApp::new)
+}
+
 /// Minimal `NvApp` exported via `export_nv_app!` for zero-cost `nv_get_interface` FFI benchmarks.
 pub struct BenchFfiApp {
     surface_id: SurfaceId,
@@ -401,4 +465,64 @@ nativeview_engine::export_nv_app!(BenchFfiApp, symbol = nv_bench_get_interface);
 
 unsafe extern "C" {
     pub fn nv_bench_get_interface(interface_id: InterfaceId) -> *const std::ffi::c_void;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_engine::HotPatchMsg;
+    use nativeview_store::{FlatResource, RowPatch};
+    use nativeview_tables::tables::{TextContent, Visual};
+    use nativeview_tables::test_id::TestIdExt;
+
+    #[test]
+    fn reactive_counter_surface_mounts_handles_press_and_applies_hot_patch() {
+        let mut surface = create_bench_reactive_surface();
+        let init_bytes = surface.render_nv02_slice(FrameId(1));
+        assert!(!init_bytes.is_empty(), "initial NV02 frame must be non-empty");
+
+        let count_id = surface
+            .store()
+            .get_by_test_id("bench-count")
+            .expect("bench-count node");
+        assert_eq!(surface.store().row::<TextContent>(count_id).text(), "Count: 0");
+
+        let btn_id = surface
+            .store()
+            .get_by_test_id("bench-increment")
+            .expect("bench-increment node");
+        let mut ev_buf = EventBatchBuf::with_capacity(1, 0);
+        ev_buf.push_press(SurfaceId::ROOT, btn_id, TimestampUs(16_000), 40.0, 20.0);
+        assert!(surface.dispatch_events(ev_buf.as_validated()));
+        let diff_bytes = surface.render_nv02_slice(FrameId(2));
+        assert!(!diff_bytes.is_empty(), "press update must produce NV02 delta");
+        assert_eq!(surface.store().row::<TextContent>(count_id).text(), "Count: 1");
+
+        let mut words = Vec::new();
+        let mut rp = RowPatch::new();
+        rp.set(Visual::OPACITY, 0.85);
+        assert!(FlatResource::write_words(&rp, &mut words));
+        let patch = HotPatchMsg::TemplatePatch {
+            generation: 1,
+            template_key: 0,
+            node_path: Vec::new(),
+            target_test_id: Some("bench-eyebrow".to_owned()),
+            row_patch_words: words,
+            text_updates: vec![(0, "Hot Patch Gen 1".to_owned())],
+            text_replacements: Vec::new(),
+        };
+        assert!(surface.enqueue_hot_patch(&patch));
+        let patch_bytes = surface.render_nv02_slice(FrameId(3));
+        assert!(!patch_bytes.is_empty(), "hot patch must emit NV02 delta");
+
+        let eyebrow_id = surface
+            .store()
+            .get_by_test_id("bench-eyebrow")
+            .expect("bench-eyebrow node");
+        assert_eq!(
+            surface.store().row::<TextContent>(eyebrow_id).text(),
+            "Hot Patch Gen 1"
+        );
+        assert!((surface.store().row::<Visual>(eyebrow_id).opacity() - 0.85).abs() < 1e-5);
+    }
 }

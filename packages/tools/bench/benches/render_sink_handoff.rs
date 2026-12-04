@@ -1,4 +1,4 @@
-//! Microbenchmarks comparing direct single-owner `DioxusSurface::commit_to(&mut backend)`
+//! Microbenchmarks comparing direct single-owner `ReactiveSurface::commit_to(&mut backend)`
 //! (zero wire encode/decode, zero duplicate tree) against cross-boundary `NV02` wire encode +
 //! `StoreWireReplica::submit_nv02_frame` decode across 10-node incremental patches, 100-node and
 //! 1,000-node mounts, and rich extended props (CSS Grid, gradients, `:hover` state rules,
@@ -14,22 +14,20 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_web::WebBackend;
 use nativeview_bench::DEFAULT_VIEWPORT;
-use nativeview_tables::tables::{core_realization_order, Interaction};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{StoreBackend, StoreWireReplica};
-use nativeview_motion::{write_transitions, EasingCurve, Motion, TransitionProperty, TransitionSpec};
+use nativeview_motion::{write_transitions, EasingCurve, TransitionProperty, TransitionSpec};
+use nativeview_reactive::Signal;
 use nativeview_store::NodeStore;
+use nativeview_style::TypedStyle;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{core_realization_order, Interaction};
+use nativeview_tables::transform::Transform2D;
+use nativeview_tables::{GradientStop, GridTrack, StylePatchExt};
+use nativeview_view::prelude::*;
 
-#[derive(Clone, PartialEq)]
-struct RowListProps {
-    rows: usize,
-}
-
-fn row_list_app(props: RowListProps) -> Element {
-    let mut tick = use_signal(|| 0u32);
-    let rows = props.rows;
-    let t = tick();
+fn row_list_view(rows: usize) -> impl View {
+    let tick = Signal::new(0u32);
     let row_style = TypedStyle::new()
         .width_pct(100.0)
         .height_px(40.0)
@@ -40,33 +38,27 @@ fn row_list_app(props: RowListProps) -> Element {
         .radius(6.0);
     let txt_style = TypedStyle::new().color(ColorRgba::WHITE).font_size(14.0);
 
-    rsx! {
-        view {
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(4.0),
-            pressable {
-                test_id: "bench-tick",
-                onpress: move |_| tick += 1,
-                text { "Tick {t}" }
-            }
-            for i in 0..rows {
-                view {
-                    key: "{i}",
-                    nv_style: row_style.clone(),
-                    text {
-                        nv_style: txt_style.clone(),
-                        if i < 10 {
-                            "Row #{i} · frame {t}"
-                        } else {
-                            "Row #{i} · static"
-                        }
-                    }
-                }
-            }
-        }
+    let mut root = Node::new()
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(4.0))
+        .child(
+            Node::new()
+                .test_id("bench-tick")
+                .on_press(move |_| tick.update(|t| *t += 1))
+                .child(Text(move || format!("Tick {}", tick.get()))),
+        );
+
+    for i in 0..rows {
+        let label = if i < 10 {
+            Text(move || format!("Row #{i} · frame {}", tick.get())).style(txt_style.clone())
+        } else {
+            Text(format!("Row #{i} · static")).style(txt_style.clone())
+        };
+        root = root.child(Node::new().style(row_style.clone()).child(label));
     }
+    root
 }
 
-fn rich_extended_app() -> Element {
+fn rich_extended_view() -> impl View {
     let grid_style = TypedStyle::new()
         .display_grid()
         .grid_cols([GridTrack::repeat_minmax_zero_fr(3)])
@@ -97,30 +89,30 @@ fn rich_extended_app() -> Element {
         })
         .at_with(MediaQuery::min_width(768), |p| p.padding(16.0));
 
-    rsx! {
-        view {
-            nv_style: grid_style,
-            for i in 0..24usize {
-                pressable {
-                    key: "{i}",
-                    nv_style: card_style.clone(),
-                    nv_table: nativeview_dioxus::table_attr::<Motion, _>(
-                        [TransitionSpec::new(TransitionProperty::BackgroundColor, 160)
+    let badge_style = TypedStyle::new()
+        .width_px(20.0)
+        .height_px(20.0)
+        .radius(4.0)
+        .bg(ColorRgba::rgb(56, 189, 248));
+
+    let mut root = Node::new().style(grid_style);
+    for i in 0..24usize {
+        root = root.child(
+            Node::new()
+                .style(card_style.clone())
+                .with(table_fn(|tx, node| {
+                    write_transitions(
+                        tx,
+                        node,
+                        &[TransitionSpec::new(TransitionProperty::BackgroundColor, 160)
                             .easing(EasingCurve::EaseOut)],
-                        |tx, node, specs| write_transitions(tx, node, specs),
-                    ),
-                    view {
-                        nv_style: TypedStyle::new()
-                            .width_px(20.0)
-                            .height_px(20.0)
-                            .radius(4.0)
-                            .bg(ColorRgba::rgb(56, 189, 248)),
-                    }
-                    text { "Card #{i}" }
-                }
-            }
-        }
+                    );
+                }))
+                .child(LeafNode::new().style(badge_style.clone()))
+                .child(Text(format!("Card #{i}"))),
+        );
     }
+    root
 }
 
 fn find_tick_node_id(store: &NodeStore) -> NodeId {
@@ -141,8 +133,7 @@ fn bench_handoff_patch_10_nodes(c: &mut Criterion) {
     group.throughput(Throughput::Elements(10));
 
     // 1. Direct single-owner NodeStore commit -> WebBackend
-    let mut direct_surface =
-        DioxusSurface::new_with_props(SurfaceId::ROOT, row_list_app, RowListProps { rows: 50 });
+    let mut direct_surface = ReactiveSurface::new(SurfaceId::ROOT, || row_list_view(50));
     let mut direct_web = WebBackend::new();
     direct_web.set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     direct_surface
@@ -173,10 +164,11 @@ fn bench_handoff_patch_10_nodes(c: &mut Criterion) {
     });
 
     // 2. Cross-boundary NV02 wire encode + StoreWireReplica<WebBackend> decode
-    let mut wire_surface =
-        DioxusSurface::new_with_props(SurfaceId::ROOT, row_list_app, RowListProps { rows: 50 });
+    let mut wire_surface = ReactiveSurface::new(SurfaceId::ROOT, || row_list_view(50));
     let mut wire_web = StoreWireReplica::new(WebBackend::new(), core_realization_order());
-    wire_web.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
+    wire_web
+        .backend_mut()
+        .set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
     {
         let init = wire_surface.render_nv02_slice(FrameId(1));
         wire_web
@@ -219,17 +211,18 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
         group.bench_function("direct_commit_to_web", |b| {
             b.iter_batched(
                 || {
-                    let surface = DioxusSurface::new_with_props(
-                        SurfaceId::ROOT,
-                        row_list_app,
-                        RowListProps { rows },
-                    );
+                    let surface =
+                        ReactiveSurface::new(SurfaceId::ROOT, move || row_list_view(rows));
                     let mut web = WebBackend::new();
                     web.set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                     (surface, web)
                 },
                 |(mut surface, mut web)| {
-                    black_box(surface.commit_to(FrameId(1), &mut web).expect("mount commit web"))
+                    black_box(
+                        surface
+                            .commit_to(FrameId(1), &mut web)
+                            .expect("mount commit web"),
+                    )
                 },
                 BatchSize::SmallInput,
             );
@@ -238,14 +231,12 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
         group.bench_function("nv02_wire_encode_decode_web", |b| {
             b.iter_batched(
                 || {
-                    let surface = DioxusSurface::new_with_props(
-                        SurfaceId::ROOT,
-                        row_list_app,
-                        RowListProps { rows },
-                    );
+                    let surface =
+                        ReactiveSurface::new(SurfaceId::ROOT, move || row_list_view(rows));
                     let mut web =
                         StoreWireReplica::new(WebBackend::new(), core_realization_order());
-                    web.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
+                    web.backend_mut()
+                        .set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                     (surface, web)
                 },
                 |(mut surface, mut web)| {
@@ -262,11 +253,8 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
         group.bench_function("direct_commit_to_headless", |b| {
             b.iter_batched(
                 || {
-                    let surface = DioxusSurface::new_with_props(
-                        SurfaceId::ROOT,
-                        row_list_app,
-                        RowListProps { rows },
-                    );
+                    let surface =
+                        ReactiveSurface::new(SurfaceId::ROOT, move || row_list_view(rows));
                     let mut headless = HeadlessBackend::new().with_mutation_tracking(false);
                     headless.set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                     (surface, headless)
@@ -285,16 +273,15 @@ fn bench_handoff_mount_trees(c: &mut Criterion) {
         group.bench_function("nv02_wire_encode_decode_headless", |b| {
             b.iter_batched(
                 || {
-                    let surface = DioxusSurface::new_with_props(
-                        SurfaceId::ROOT,
-                        row_list_app,
-                        RowListProps { rows },
-                    );
+                    let surface =
+                        ReactiveSurface::new(SurfaceId::ROOT, move || row_list_view(rows));
                     let mut headless = StoreWireReplica::new(
                         HeadlessBackend::new().with_mutation_tracking(false),
                         core_realization_order(),
                     );
-                    headless.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
+                    headless
+                        .backend_mut()
+                        .set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                     (surface, headless)
                 },
                 |(mut surface, mut headless)| {
@@ -320,13 +307,17 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
     group.bench_function("direct_commit_to_web", |b| {
         b.iter_batched(
             || {
-                let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
+                let surface = ReactiveSurface::new(SurfaceId::ROOT, rich_extended_view);
                 let mut web = WebBackend::new();
                 web.set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                 (surface, web)
             },
             |(mut surface, mut web)| {
-                black_box(surface.commit_to(FrameId(1), &mut web).expect("rich commit web"))
+                black_box(
+                    surface
+                        .commit_to(FrameId(1), &mut web)
+                        .expect("rich commit web"),
+                )
             },
             BatchSize::SmallInput,
         );
@@ -335,9 +326,10 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
     group.bench_function("nv02_wire_encode_decode_web", |b| {
         b.iter_batched(
             || {
-                let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
+                let surface = ReactiveSurface::new(SurfaceId::ROOT, rich_extended_view);
                 let mut web = StoreWireReplica::new(WebBackend::new(), core_realization_order());
-                web.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
+                web.backend_mut()
+                    .set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                 (surface, web)
             },
             |(mut surface, mut web)| {
@@ -354,13 +346,17 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
     group.bench_function("direct_commit_to_skia", |b| {
         b.iter_batched(
             || {
-                let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
+                let surface = ReactiveSurface::new(SurfaceId::ROOT, rich_extended_view);
                 let mut skia = SkiaBackend::new();
                 skia.set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                 (surface, skia)
             },
             |(mut surface, mut skia)| {
-                black_box(surface.commit_to(FrameId(1), &mut skia).expect("rich commit skia"))
+                black_box(
+                    surface
+                        .commit_to(FrameId(1), &mut skia)
+                        .expect("rich commit skia"),
+                )
             },
             BatchSize::SmallInput,
         );
@@ -369,9 +365,10 @@ fn bench_handoff_rich_extended(c: &mut Criterion) {
     group.bench_function("nv02_wire_encode_decode_skia", |b| {
         b.iter_batched(
             || {
-                let surface = DioxusSurface::new(SurfaceId::ROOT, rich_extended_app);
+                let surface = ReactiveSurface::new(SurfaceId::ROOT, rich_extended_view);
                 let mut skia = StoreWireReplica::new(SkiaBackend::new(), core_realization_order());
-                skia.backend_mut().set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
+                skia.backend_mut()
+                    .set_viewport(SurfaceId::ROOT, DEFAULT_VIEWPORT);
                 (surface, skia)
             },
             |(mut surface, mut skia)| {
