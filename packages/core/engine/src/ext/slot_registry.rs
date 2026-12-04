@@ -121,6 +121,16 @@ impl<T> SlotRegistry<T> {
         }
     }
 
+    /// Bitmask of registered slots currently present on `node` (zero-branch fast path when empty).
+    #[inline]
+    pub fn active_mask(&self, store: &nativeview_store::NodeStore, node: nativeview_store::NodeId) -> u128 {
+        if self.registered_mask == 0 {
+            0
+        } else {
+            store.node_tables(node).raw() & self.registered_mask
+        }
+    }
+
     /// Registers `item` at `slot`, appending at the end of iteration order.
     ///
     /// Replaces any existing entry at `slot` (clearing its previous watcher masks and order

@@ -414,12 +414,12 @@ impl CompletionSink {
             };
             match rec.kind {
                 NvHostEventKind::Push => events.push(HostEvent::Push(HostPushEvent {
-                    service_id: rec.service_id,
-                    event_id: rec.method_or_event_or_channel,
+                    service_id: nativeview_abi::HostServiceId(rec.service_id),
+                    event_id: crate::provider::HostEventId(rec.method_or_event_or_channel),
                     payload: rec.payload,
                 })),
                 NvHostEventKind::Channel => events.push(HostEvent::Channel(HostChannelEvent {
-                    channel_id: rec.method_or_event_or_channel,
+                    channel_id: crate::provider::HostChannelId(rec.method_or_event_or_channel),
                     retain: (rec.flags & NV_HOST_RECORD_FLAG_RETAIN) != 0,
                     payload: rec.payload,
                 })),

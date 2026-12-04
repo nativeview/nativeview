@@ -99,9 +99,6 @@ pub struct ModuleCatalog {
     pub component_plugins: Vec<ComponentPluginEntry>,
 }
 
-fn io(path: &Path, e: impl std::fmt::Display) -> CodegenError {
-    CodegenError::Io { path: path.display().to_string(), message: e.to_string() }
-}
 
 fn reject_unknown_keys(tbl: &toml::Table, allowed: &[&str], ctx: &str) -> Result<(), CodegenError> {
     for key in tbl.keys() {
@@ -297,8 +294,8 @@ fn parse_module_manifest(
     cap_dir: &str,
     manifest: &Path,
 ) -> Result<(Option<DirectHostEntry>, Option<ComponentPluginEntry>), CodegenError> {
-    let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
-    let root: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
+    let text = std::fs::read_to_string(manifest).map_err(|e| CodegenError::io_path(manifest, e))?;
+    let root: toml::Table = text.parse().map_err(|e| CodegenError::io_path(manifest, e))?;
     let ctx_base = format!("{MODULES_DIR}/{cap_dir}/Cargo.toml");
     let Some(nv_val) = root
         .get("package")
@@ -411,8 +408,8 @@ pub fn discover_module_catalog_in(roots: &[&Path]) -> Result<ModuleCatalog, Code
             continue;
         }
         let mut entries: Vec<_> = std::fs::read_dir(&dir)
-            .map_err(|e| io(&dir, e))?
-            .map(|e| e.map(|x| x.path()).map_err(|err| io(&dir, err)))
+            .map_err(|e| CodegenError::io_path(&dir, e))?
+            .map(|e| e.map(|x| x.path()).map_err(|err| CodegenError::io_path(&dir, err)))
             .collect::<Result<Vec<_>, _>>()?;
         entries.sort();
         for mod_dir in entries {

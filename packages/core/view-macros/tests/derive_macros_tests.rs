@@ -385,7 +385,7 @@ fn reactive_store_fine_grained_per_field_notifications_and_view_interpolation() 
             }
         }
     });
-    surface.reconcile(1);
+    surface.reconcile(nativeview_abi::FrameId(1));
     let root = surface.store().children(NodeId::ROOT)[0];
     let text_node = surface.store().children(root)[0];
     assert_eq!(
@@ -396,7 +396,7 @@ fn reactive_store_fine_grained_per_field_notifications_and_view_interpolation() 
     surface.run_in_runtime(|| {
         store_h.borrow().expect("store").set_count(99);
     });
-    surface.reconcile(2);
+    surface.reconcile(nativeview_abi::FrameId(2));
     assert_eq!(
         surface.store().row::<TextContent>(text_node).text(),
         "Store: hello (99)"

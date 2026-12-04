@@ -36,14 +36,8 @@ impl FrameworkKind {
     #[cfg(feature = "traits")]
     #[inline]
     pub const fn default_host_toolkit(self) -> crate::traits::HostToolkit {
-        match self {
-            Self::Nv => crate::traits::HostToolkit::Skia,
-            Self::ReactNativeFabric => crate::traits::HostToolkit::UiKit,
-            Self::Flutter => crate::traits::HostToolkit::Flutter,
-            Self::SwiftUI => crate::traits::HostToolkit::SwiftUi,
-            Self::JetpackCompose => crate::traits::HostToolkit::AndroidCompose,
-            Self::WebDom => crate::traits::HostToolkit::WebDom,
-        }
+        use crate::traits::HostToolkit as T;
+        [T::Skia, T::UiKit, T::Flutter, T::SwiftUi, T::AndroidCompose, T::WebDom][self as usize]
     }
 }
 

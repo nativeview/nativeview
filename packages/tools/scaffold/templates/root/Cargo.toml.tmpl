@@ -3,6 +3,8 @@ name = "nativeview-{{cap}}"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "{{summary}}"
 {{#os_native}}
 
@@ -46,7 +48,7 @@ nativeview-module-build = { workspace = true }
 
 [dev-dependencies]
 {{#os_native}}
-nativeview-{{cap}} = { workspace = true, features = ["native"] }
+nativeview-{{cap}} = { path = ".", features = ["native"] }
 {{/os_native}}
 nativeview-test-support = { workspace = true }
 

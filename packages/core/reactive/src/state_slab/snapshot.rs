@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use crate::ids::SlotId;
 
 use super::flat_state::{FlatState, SlabData};
-use super::merge::{merge_three_way, ConflictPolicy, MergeOutcome};
+use super::merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 
 /// Magic bytes prefixing every `StateSlab` snapshot (`"NVSS"`).
@@ -190,7 +190,7 @@ impl ParsedSnapshot {
 pub(crate) struct PendingHotReload {
     pub(crate) base: Option<ParsedSnapshot>,
     pub(crate) archived: ParsedSnapshot,
-    pub(crate) policy: ConflictPolicy,
+    pub(crate) policy: SlabConflictPolicy,
 }
 
 impl StateSlab {
@@ -268,7 +268,7 @@ impl StateSlab {
         &mut self,
         base_raw: Option<&[u8]>,
         archived_raw: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         let base = match base_raw {
             Some(b) => Some(ParsedSnapshot::parse(b)?),

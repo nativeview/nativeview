@@ -96,6 +96,7 @@ pub fn wasm_budget_summary() -> WasmBudgetSummary {
 }
 
 /// Benchmark family filter categories covering every live `rust::*` and `cxx::*` entry.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BenchCategory {
     All,
@@ -135,12 +136,13 @@ impl BenchCategory {
     }
 
     pub const fn color_slot(self) -> ChartColorSlot {
-        match self {
-            Self::All | Self::AbiWire => ChartColorSlot::Series0,
-            Self::CxxScene => ChartColorSlot::Series4,
-            Self::Backends => ChartColorSlot::Series1,
-            Self::LayoutInterop => ChartColorSlot::Series3,
-        }
+        [
+            ChartColorSlot::Series0,
+            ChartColorSlot::Series0,
+            ChartColorSlot::Series4,
+            ChartColorSlot::Series1,
+            ChartColorSlot::Series3,
+        ][self as usize]
     }
 }
 

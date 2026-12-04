@@ -11,6 +11,7 @@ use crate::StoreLayoutEngine;
 
 mod anchor;
 mod chain;
+pub use chain::push_unique_node;
 pub(crate) mod engine;
 pub(crate) mod extent;
 mod into_view;

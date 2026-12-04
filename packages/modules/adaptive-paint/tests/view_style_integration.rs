@@ -3,7 +3,7 @@
 
 use std::hint::black_box;
 
-use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_adaptive_paint::{
     AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, SemanticTone, SystemColor,
     TypedStyleAdaptiveExt,
@@ -88,7 +88,7 @@ fn standalone_bg_adaptive_overrides_reactive_style_and_survives_clear_from() {
             .child(Text("hello").test_id("lbl").color_adaptive(SystemColor::Info))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let card = surface.store().get_by_test_id("card").unwrap();
     let lbl = surface.store().get_by_test_id("lbl").unwrap();
 
@@ -120,7 +120,7 @@ fn standalone_bg_adaptive_overrides_reactive_style_and_survives_clear_from() {
                 .color_adaptive(SystemColor::Success),
         );
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     let vis = surface.store().try_row::<Visual>(card).unwrap();
     assert_eq!(vis.background(), Rgba::rgb(240, 249, 255));
@@ -137,7 +137,7 @@ fn standalone_bg_adaptive_overrides_reactive_style_and_survives_clear_from() {
     surface.run_in_runtime(|| {
         style_sig.set(TypedStyle::new().color(ColorRgba::BLACK));
     });
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
 
     let ap = surface
         .store()
@@ -165,7 +165,7 @@ fn static_style_overridden_by_fixed_bg_adaptive_attaches_no_adaptive_row_when_on
             .style(TypedStyle::new().bg_adaptive(SystemColor::SurfaceBase))
             .bg_adaptive(ColorRgba::rgb(10, 20, 30))
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let node = surface.store().get_by_test_id("box").unwrap();
     assert_eq!(
         surface.store().try_row::<Visual>(node).unwrap().background(),
@@ -187,7 +187,7 @@ fn reactive_adaptive_modifier_updates_and_clears_channel() {
         *slot_clone.borrow_mut() = Some(bg);
         Node::new().test_id("chip").bg_adaptive(bg)
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let chip = surface.store().get_by_test_id("chip").unwrap();
     assert_eq!(
         surface.store().try_row::<AdaptivePaint>(chip).unwrap().bg_system(),
@@ -196,7 +196,7 @@ fn reactive_adaptive_modifier_updates_and_clears_channel() {
 
     let bg = color_slot.borrow().expect("signal installed");
     surface.run_in_runtime(|| bg.set(AdaptiveColor::fixed(ColorRgba::rgb(1, 2, 3))));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(
         surface.store().try_row::<Visual>(chip).unwrap().background(),
         Rgba::rgb(1, 2, 3)

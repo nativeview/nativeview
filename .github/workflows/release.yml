@@ -1029,7 +1029,7 @@ jobs:
           (
             cd dist/nativeview-swift-repo
             git config user.name "nativeview-release-bot[bot]"
-            git config user.email "release-bot@nativeview.dev"
+            git config user.email "release-bot@nativeview.org"
             find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
             cp -R ../nativeview-swift-staged/. .
             git add -A
@@ -1221,7 +1221,7 @@ jobs:
           (
             cd dist/homebrew-tap
             git config user.name "nativeview-release-bot[bot]"
-            git config user.email "release-bot@nativeview.dev"
+            git config user.email "release-bot@nativeview.org"
             if git diff --quiet -- Formula/nativeview.rb && [ -z "$(git status --porcelain -- Formula/nativeview.rb)" ]; then
               echo "Formula/nativeview.rb already up to date for ${VERSION}; skipping push."
               exit 0

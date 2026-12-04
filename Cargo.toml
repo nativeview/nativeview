@@ -25,7 +25,7 @@ members = [
     "packages/core/dioxus",
     "packages/core/hybrid-spec",
     "packages/core/hybrid-macros",
-    "packages/core/module-build",
+    "packages/tools/module-build",
     "packages/core/codegen",
     "packages/core/interop",
     "packages/core/host-services",
@@ -205,7 +205,7 @@ nativeview-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-mac
 nativeview-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nativeview-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }
 nativeview-hybrid-macros = { version = "0.1.0", path = "packages/core/hybrid-macros" }
-nativeview-module-build = { version = "0.1.0", path = "packages/core/module-build" }
+nativeview-module-build = { version = "0.1.0", path = "packages/tools/module-build" }
 nativeview-codegen = { version = "0.1.0", path = "packages/core/codegen" }
 nativeview-interop = { version = "0.1.0", path = "packages/core/interop" }
 nativeview-host-services = { version = "0.1.0", path = "packages/core/host-services" }

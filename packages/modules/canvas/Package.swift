@@ -18,6 +18,7 @@ let package = Package(
             name: "NativeViewCanvasAppleCore",
             path: "apple/Sources/NativeViewCanvasAppleCore",
             publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),

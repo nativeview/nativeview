@@ -34,6 +34,13 @@ impl PeerId {
     }
 }
 
+impl PartialEq<u64> for PeerId {
+    #[inline]
+    fn eq(&self, other: &u64) -> bool {
+        self.0 == *other
+    }
+}
+
 impl fmt::Display for PeerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "peer:{}", self.0)
@@ -80,28 +87,40 @@ impl fmt::Display for OpId {
     }
 }
 
+/// Physical wall-clock component of a Hybrid Logical Clock timestamp (milliseconds since epoch).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
+pub struct HlcPhysicalMs(pub u64);
+
+impl PartialEq<u64> for HlcPhysicalMs {
+    #[inline]
+    fn eq(&self, other: &u64) -> bool {
+        self.0 == *other
+    }
+}
+
 /// Hybrid Logical Clock timestamp with strict total order `(physical_ms, logical, peer_id)`
 /// and 18-byte fixed little-endian binary encoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, NvCodec)]
 pub struct HlcTimestamp {
-    pub physical_ms: u64,
+    pub physical_ms: HlcPhysicalMs,
     pub logical: u16,
-    pub peer_id: u64,
+    pub peer_id: PeerId,
 }
 
 impl HlcTimestamp {
     pub const ZERO: Self = Self {
-        physical_ms: 0,
+        physical_ms: HlcPhysicalMs(0),
         logical: 0,
-        peer_id: 0,
+        peer_id: PeerId(0),
     };
 
     #[inline]
     pub const fn new(physical_ms: u64, logical: u16, peer_id: u64) -> Self {
         Self {
-            physical_ms,
+            physical_ms: HlcPhysicalMs(physical_ms),
             logical,
-            peer_id,
+            peer_id: PeerId(peer_id),
         }
     }
 
@@ -116,7 +135,7 @@ impl HlcTimestamp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HlcClock {
     peer_id: PeerId,
-    last_physical_ms: u64,
+    last_physical_ms: HlcPhysicalMs,
     last_logical: u16,
 }
 
@@ -125,7 +144,7 @@ impl HlcClock {
     pub const fn new(peer_id: PeerId) -> Self {
         Self {
             peer_id,
-            last_physical_ms: 0,
+            last_physical_ms: HlcPhysicalMs(0),
             last_logical: 0,
         }
     }
@@ -134,7 +153,7 @@ impl HlcClock {
     pub const fn with_initial(peer_id: PeerId, physical_ms: u64) -> Self {
         Self {
             peer_id,
-            last_physical_ms: physical_ms,
+            last_physical_ms: HlcPhysicalMs(physical_ms),
             last_logical: 0,
         }
     }
@@ -149,17 +168,17 @@ impl HlcClock {
         HlcTimestamp {
             physical_ms: self.last_physical_ms,
             logical: self.last_logical,
-            peer_id: self.peer_id.0,
+            peer_id: self.peer_id,
         }
     }
 
     /// Generates a new strictly monotonic timestamp for a local event at wall clock `now_ms`.
     pub fn tick(&mut self, now_ms: u64) -> HlcTimestamp {
-        if now_ms > self.last_physical_ms {
-            self.last_physical_ms = now_ms;
+        if now_ms > self.last_physical_ms.0 {
+            self.last_physical_ms.0 = now_ms;
             self.last_logical = 0;
         } else {
-            self.bump_logical_from(self.last_physical_ms, self.last_logical);
+            self.bump_logical_from(self.last_physical_ms.0, self.last_logical);
         }
         self.last_timestamp()
     }
@@ -167,16 +186,16 @@ impl HlcClock {
     /// Updates the local clock upon observing `remote` at wall clock `now_ms`, returning a
     /// timestamp strictly greater than both the previous local timestamp and `remote`.
     pub fn receive(&mut self, now_ms: u64, remote: HlcTimestamp) -> HlcTimestamp {
-        let max_phys = now_ms.max(self.last_physical_ms).max(remote.physical_ms);
-        if max_phys == self.last_physical_ms && max_phys == remote.physical_ms {
+        let max_phys = now_ms.max(self.last_physical_ms.0).max(remote.physical_ms.0);
+        if max_phys == self.last_physical_ms.0 && max_phys == remote.physical_ms.0 {
             let max_log = self.last_logical.max(remote.logical);
             self.bump_logical_from(max_phys, max_log);
-        } else if max_phys == self.last_physical_ms {
-            self.bump_logical_from(self.last_physical_ms, self.last_logical);
-        } else if max_phys == remote.physical_ms {
-            self.bump_logical_from(remote.physical_ms, remote.logical);
+        } else if max_phys == self.last_physical_ms.0 {
+            self.bump_logical_from(self.last_physical_ms.0, self.last_logical);
+        } else if max_phys == remote.physical_ms.0 {
+            self.bump_logical_from(remote.physical_ms.0, remote.logical);
         } else {
-            self.last_physical_ms = max_phys;
+            self.last_physical_ms.0 = max_phys;
             self.last_logical = 0;
         }
         self.last_timestamp()
@@ -185,10 +204,10 @@ impl HlcClock {
     #[inline]
     fn bump_logical_from(&mut self, base_phys: u64, base_logical: u16) {
         if base_logical == u16::MAX {
-            self.last_physical_ms = base_phys.saturating_add(1);
+            self.last_physical_ms.0 = base_phys.saturating_add(1);
             self.last_logical = 0;
         } else {
-            self.last_physical_ms = base_phys;
+            self.last_physical_ms.0 = base_phys;
             self.last_logical = base_logical + 1;
         }
     }

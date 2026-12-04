@@ -23,13 +23,7 @@ pub const MAX_URL_BYTES: usize = WEBVIEW_MAX_URL_BYTES;
 /// Alias for [`WEBVIEW_MAX_MESSAGE_BYTES`] for ergonomic Rust callers.
 pub const MAX_MESSAGE_BYTES: usize = WEBVIEW_MAX_MESSAGE_BYTES;
 
-#[inline]
-fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
+use nativeview_abi::starts_with_ignore_ascii_case;
 
 #[inline]
 fn has_valid_authority(rest: &str) -> bool {

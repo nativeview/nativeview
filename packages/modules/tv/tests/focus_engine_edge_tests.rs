@@ -4,7 +4,8 @@
 
 use nativeview_tv::{
     DecimalDigit, FocusDirection, FocusOutcome, GROUP_MEMORY_CAPACITY, GamepadFrame,
-    GamepadRepeater, NodeId, RemoteAction, RemoteInput, RepeatThrottle, SpatialFocusEngine,
+    GamepadRepeater, NodeId, RemoteAction, RemoteInput, RemoteTimestampUs, RepeatThrottle,
+    SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
 };
 
@@ -23,7 +24,7 @@ fn press(action: RemoteAction, repeat: bool, timestamp_us: u64) -> RemoteInput {
     RemoteInput {
         action,
         repeat,
-        timestamp_us,
+        timestamp_us: RemoteTimestampUs(timestamp_us),
     }
 }
 

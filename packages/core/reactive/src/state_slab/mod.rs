@@ -17,7 +17,7 @@ use crate::ids::{next_gen, ReactiveError, ScopeId, SlotId};
 
 pub use flat_state::{combine_type_tag, FlatState, FlatStateOwned, FlatStr, FlatVec, SlabData};
 pub use flat_vec::{FlatRes, FlatSlice, FlatSliceIter, MAX_ZST_VEC_LEN};
-pub use merge::{merge_three_way, ConflictPolicy, MergeOutcome};
+pub use merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 pub use snapshot::{
     HydrationReport, SnapshotError, SLOT_HEADER_BYTES, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC,
     SNAPSHOT_VERSION,

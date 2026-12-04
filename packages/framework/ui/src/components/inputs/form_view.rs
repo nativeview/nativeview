@@ -25,13 +25,13 @@ use crate::theme::use_theme;
 
 /// HTTP submission method emitted on `<form method="...">`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FormMethod {
+pub enum FormSubmitMethod {
     Get,
     #[default]
     Post,
 }
 
-impl FormMethod {
+impl FormSubmitMethod {
     #[inline]
     pub const fn as_html_method(self) -> &'static str {
         match self {
@@ -82,7 +82,7 @@ fn dispatch_form_submit(ctx: FormSubmitContext) {
 /// [`FormController`] validation + automatic draft persistence across Web and Native.
 #[component]
 pub fn Form(
-    #[props(default)] method: FormMethod,
+    #[props(default)] method: FormSubmitMethod,
     #[props(default)] action: Option<String>,
     #[props(default)] target: Option<String>,
     #[props(default)] novalidate: bool,

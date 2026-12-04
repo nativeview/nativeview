@@ -26,10 +26,28 @@ const FRAME0_XXH64_SEED: u64 = 0x4E56_4546_524D_3032;
 #[cfg(not(target_arch = "wasm32"))]
 const NV02_MAGIC_BYTES: [u8; 4] = *b"NV02";
 
+/// Application build identifier stamped into `frame0.nv02` footers for cache invalidation.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct AppBuildId(pub u64);
+
+impl PartialEq<u64> for AppBuildId {
+    #[inline]
+    fn eq(&self, other: &u64) -> bool {
+        self.0 == *other
+    }
+}
+
+impl fmt::Display for AppBuildId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Frame0Meta {
     pub table_schema_hash: u64,
-    pub app_build_id: u64,
+    pub app_build_id: AppBuildId,
     pub env_hash: u64,
 }
 
@@ -39,7 +57,7 @@ impl Frame0Meta {
     pub fn default_core() -> Self {
         Self {
             table_schema_hash: nativeview_tables::tables::core_tables_schema_hash(),
-            app_build_id: 0,
+            app_build_id: AppBuildId(0),
             env_hash: 0,
         }
     }
@@ -50,7 +68,7 @@ pub struct Frame0Footer {
     pub node_count: u32,
     pub flags: u32,
     pub table_schema_hash: u64,
-    pub app_build_id: u64,
+    pub app_build_id: AppBuildId,
     pub env_hash: u64,
     pub payload_xxh64: u64,
 }
@@ -61,7 +79,7 @@ impl Frame0Footer {
         out[0..4].copy_from_slice(&self.node_count.to_le_bytes());
         out[4..8].copy_from_slice(&self.flags.to_le_bytes());
         out[8..16].copy_from_slice(&self.table_schema_hash.to_le_bytes());
-        out[16..24].copy_from_slice(&self.app_build_id.to_le_bytes());
+        out[16..24].copy_from_slice(&self.app_build_id.0.to_le_bytes());
         out[24..32].copy_from_slice(&self.env_hash.to_le_bytes());
         out[32..40].copy_from_slice(&self.payload_xxh64.to_le_bytes());
         out
@@ -73,7 +91,7 @@ impl Frame0Footer {
             node_count: r.read_u32().unwrap_or(0),
             flags: r.read_u32().unwrap_or(0),
             table_schema_hash: r.read_u64().unwrap_or(0),
-            app_build_id: r.read_u64().unwrap_or(0),
+            app_build_id: AppBuildId(r.read_u64().unwrap_or(0)),
             env_hash: r.read_u64().unwrap_or(0),
             payload_xxh64: r.read_u64().unwrap_or(0),
         }
@@ -231,8 +249,8 @@ impl Frame0File {
         }
         if footer.app_build_id != expected.app_build_id {
             return Err(Frame0Miss::BuildIdMismatch {
-                expected: expected.app_build_id,
-                actual: footer.app_build_id,
+                expected: expected.app_build_id.0,
+                actual: footer.app_build_id.0,
             });
         }
         if footer.env_hash != expected.env_hash {
@@ -257,7 +275,7 @@ impl Frame0File {
             bytes,
             Frame0Meta {
                 table_schema_hash: expected_schema_hash,
-                app_build_id: expected_app_build_id,
+                app_build_id: AppBuildId(expected_app_build_id),
                 env_hash: expected_env_hash,
             },
         )
@@ -417,7 +435,7 @@ mod tests {
             node_count: 1,
             flags: 0,
             table_schema_hash: 0,
-            app_build_id: 0,
+            app_build_id: AppBuildId(0),
             env_hash: 0,
             payload_xxh64: 0,
         };
@@ -494,12 +512,12 @@ mod tests {
         let store = NodeStore::new();
         let meta_alpha = Frame0Meta {
             table_schema_hash: nativeview_store::tables_schema_hash(&[&SchemaAlpha::DESC]),
-            app_build_id: 1,
+            app_build_id: AppBuildId(1),
             env_hash: 0,
         };
         let meta_beta = Frame0Meta {
             table_schema_hash: nativeview_store::tables_schema_hash(&[&SchemaBeta::DESC]),
-            app_build_id: 1,
+            app_build_id: AppBuildId(1),
             env_hash: 0,
         };
         assert_ne!(meta_alpha.table_schema_hash, meta_beta.table_schema_hash);

@@ -613,7 +613,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     // 2. While waiting for a valid keyframe: a corrupt SceneKeyframe MUST NOT clear waiting state
     //    or spam another KeyframeRequest!
     assert!(server
-        .send_scene_keyframe_to_peer(req.session_id, 3, b"BROKEN_KF")
+        .send_scene_keyframe_to_peer(req.session_id.0, 3, b"BROKEN_KF")
         .unwrap());
     wait_rx(&session, 3);
     session
@@ -640,7 +640,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     enc_rec.encode(&store_rec, &ch_rec, &mut delta_green);
 
     assert!(server
-        .send_scene_keyframe_to_peer(req.session_id, 4, &kf_yellow)
+        .send_scene_keyframe_to_peer(req.session_id.0, 4, &kf_yellow)
         .unwrap());
     assert_eq!(server.broadcast_command_delta(5, &delta_green).unwrap(), 1);
     wait_rx(&session, 5);
@@ -679,7 +679,7 @@ fn paired_remote_app_recovers_from_corrupt_frame_and_shows_auth_rejected_banner(
     assert_eq!(req2.frame.kind, NvWireKind::KeyframeRequest);
 
     assert!(server
-        .send_scene_keyframe_to_peer(req2.session_id, 7, &kf_yellow)
+        .send_scene_keyframe_to_peer(req2.session_id.0, 7, &kf_yellow)
         .unwrap());
     wait_rx(&session, 7);
     session

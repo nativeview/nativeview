@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use nativeview_abi::FrameId;
+use nativeview_abi::{DurationUs, FrameId};
 
 /// Exact microsecond breakdown across every pipeline stage so performance stays measurable.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -11,22 +11,22 @@ pub struct FrameTiming {
     pub frame_id: FrameId,
     pub op_count: u32,
     pub mutation_count: u32,
-    pub reconcile_us: u64,
-    pub encode_us: u64,
-    pub decode_us: u64,
-    pub layout_us: u64,
-    pub diff_us: u64,
-    pub mount_us: u64,
+    pub reconcile_us: DurationUs,
+    pub encode_us: DurationUs,
+    pub decode_us: DurationUs,
+    pub layout_us: DurationUs,
+    pub diff_us: DurationUs,
+    pub mount_us: DurationUs,
 }
 
 impl FrameTiming {
     pub fn total_us(&self) -> u64 {
-        self.reconcile_us
-            + self.encode_us
-            + self.decode_us
-            + self.layout_us
-            + self.diff_us
-            + self.mount_us
+        self.reconcile_us.0
+            + self.encode_us.0
+            + self.decode_us.0
+            + self.layout_us.0
+            + self.diff_us.0
+            + self.mount_us.0
     }
 }
 
@@ -83,12 +83,12 @@ impl FrameProfiler {
         let mut first = true;
         for f in &self.frames {
             let stages = [
-                ("rust.reconcile", f.reconcile_us, 1u32),
-                ("abi.encode", f.encode_us, 1u32),
-                ("backend.decode", f.decode_us, 2u32),
-                ("backend.layout", f.layout_us, 2u32),
-                ("backend.diff", f.diff_us, 2u32),
-                ("backend.mount", f.mount_us, 3u32),
+                ("rust.reconcile", f.reconcile_us.0, 1u32),
+                ("abi.encode", f.encode_us.0, 1u32),
+                ("backend.decode", f.decode_us.0, 2u32),
+                ("backend.layout", f.layout_us.0, 2u32),
+                ("backend.diff", f.diff_us.0, 2u32),
+                ("backend.mount", f.mount_us.0, 3u32),
             ];
             for (name, dur, tid) in stages {
                 if !first {

@@ -50,19 +50,55 @@ pub enum InvokeResult {
     Pending { request_id: u64 },
 }
 
+/// Typed host-to-app push event identifier scoped to a [`nativeview_abi::HostServiceId`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct HostEventId(pub u32);
+
+impl PartialEq<u32> for HostEventId {
+    #[inline]
+    fn eq(&self, other: &u32) -> bool {
+        self.0 == *other
+    }
+}
+
+impl std::fmt::Display for HostEventId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// Typed `NvChannelBus` numeric topic identifier delivered from the host.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct HostChannelId(pub u32);
+
+impl PartialEq<u32> for HostChannelId {
+    #[inline]
+    fn eq(&self, other: &u32) -> bool {
+        self.0 == *other
+    }
+}
+
+impl std::fmt::Display for HostChannelId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
 /// Unsolicited host-to-app push event (e.g., incoming deep link URL, tapped notification,
 /// or live system theme/locale change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPushEvent {
-    pub service_id: u32,
-    pub event_id: u32,
+    pub service_id: nativeview_abi::HostServiceId,
+    pub event_id: HostEventId,
     pub payload: Vec<u8>,
 }
 
 /// Binary channel message delivered from the host onto an `NvChannelBus` topic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostChannelEvent {
-    pub channel_id: u32,
+    pub channel_id: HostChannelId,
     pub retain: bool,
     pub payload: Vec<u8>,
 }

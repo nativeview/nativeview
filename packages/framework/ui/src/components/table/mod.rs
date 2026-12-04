@@ -25,7 +25,7 @@ pub use cells::{TableCell, TableHeaderCell};
 pub use styles::{TableAlign, TableHeaderScope};
 
 use styles::{
-    is_row_activation_key, table_semantics_attr, table_wrapper_style, tag_attr, TableSemanticsSpec,
+    table_semantics_attr, table_wrapper_style, tag_attr, TableSemanticsSpec,
     TableTag,
 };
 
@@ -266,7 +266,7 @@ pub fn TableRow(
                 tab_index: 0,
                 onpress: move |_| handler.call(()),
                 onkeydown: move |ev: KeyEvent| {
-                    if is_row_activation_key(&ev) {
+                    if crate::components::inputs::actions::is_activation_key(&ev) {
                         ev.stop_propagation();
                         handler.call(());
                     }

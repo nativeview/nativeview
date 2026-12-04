@@ -18,6 +18,7 @@ let package = Package(
             name: "NativeViewSvgAppleCore",
             path: "apple/Sources/NativeViewSvgAppleCore",
             publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),

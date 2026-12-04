@@ -267,9 +267,9 @@ impl SyncDoc {
                     h.update_u64(key.raw());
                     h.update(&[meta.kind as u8]);
                     let ts = register.timestamp();
-                    h.update_u64(ts.physical_ms);
+                    h.update_u64(ts.physical_ms.0);
                     h.update(&ts.logical.to_le_bytes());
-                    h.update_u64(ts.peer_id);
+                    h.update_u64(ts.peer_id.as_u64());
                     hash_crdt_value(&mut h, register.value());
                 }
                 SyncSlotData::RgaList { list } => {
@@ -497,7 +497,7 @@ fn is_authored_by(rec: &CrdtRecord, author: PeerId) -> bool {
     match rec {
         CrdtRecord::LwwSet {
             op_id, timestamp, ..
-        } => op_id.peer == author && timestamp.peer_id == author.as_u64(),
+        } => op_id.peer == author && timestamp.peer_id == author,
         CrdtRecord::GCounterSet { peer, op_id, .. }
         | CrdtRecord::PnCounterSet { peer, op_id, .. } => *peer == author && op_id.peer == author,
         CrdtRecord::OrSetAddU64 { op_id, .. } | CrdtRecord::OrSetAddString { op_id, .. } => {

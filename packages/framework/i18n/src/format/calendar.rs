@@ -10,6 +10,7 @@ use crate::format::number_types::{numbering_system_digits, push_digits_mapped};
 use crate::locale::{LocaleId, UnicodeHourCycle};
 
 /// Day of the week.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Weekday {
     Sunday,
@@ -36,15 +37,7 @@ impl Weekday {
     /// 0-based index with `Sunday = 0` .. `Saturday = 6`.
     #[inline]
     pub const fn index_from_sunday(self) -> usize {
-        match self {
-            Self::Sunday => 0,
-            Self::Monday => 1,
-            Self::Tuesday => 2,
-            Self::Wednesday => 3,
-            Self::Thursday => 4,
-            Self::Friday => 5,
-            Self::Saturday => 6,
-        }
+        self as usize
     }
 
     /// Returns the weekday corresponding to `index % 7` (`0 = Sunday`).

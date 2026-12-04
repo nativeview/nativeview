@@ -3,6 +3,9 @@ name = "nativeview-reactive"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "NodeStore-native fine-grained reactive kernel (Signal, Memo, Effect, Scope, and StateSlab) for NativeView"
 
 [dependencies]
 nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }

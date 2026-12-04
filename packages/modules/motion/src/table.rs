@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::Key64;
+use nativeview_abi::{DurationMs, Key64};
 use nativeview_store::{FlatResource, NodeId, NvTable, Res, TxCore, ValidatedWords, WordEnum};
 
 use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
@@ -39,8 +39,8 @@ impl TransitionProperty {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransitionSpec {
     pub property: TransitionProperty,
-    pub duration_ms: u32,
-    pub delay_ms: u32,
+    pub duration_ms: DurationMs,
+    pub delay_ms: DurationMs,
     pub easing: EasingCurve,
     pub reduced_motion_instant: bool,
 }
@@ -59,8 +59,8 @@ impl TransitionSpec {
     pub const fn new(property: TransitionProperty, duration_ms: u32) -> Self {
         Self {
             property,
-            duration_ms,
-            delay_ms: 0,
+            duration_ms: DurationMs(duration_ms),
+            delay_ms: DurationMs(0),
             easing: EasingCurve::EaseOut,
             reduced_motion_instant: true,
         }
@@ -80,7 +80,7 @@ impl TransitionSpec {
 
     #[inline]
     pub const fn delay_ms(mut self, delay_ms: u32) -> Self {
-        self.delay_ms = delay_ms;
+        self.delay_ms = DurationMs(delay_ms);
         self
     }
 
@@ -99,12 +99,12 @@ impl TransitionSpec {
 
     #[inline]
     pub fn duration_s(&self) -> f32 {
-        self.duration_ms as f32 / 1000.0
+        self.duration_ms.0 as f32 / 1000.0
     }
 
     #[inline]
     pub fn delay_s(&self) -> f32 {
-        self.delay_ms as f32 / 1000.0
+        self.delay_ms.0 as f32 / 1000.0
     }
 }
 
@@ -203,8 +203,8 @@ impl<'a> TransitionsView<'a> {
         };
         Some(TransitionSpec {
             property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
-            duration_ms: w[1],
-            delay_ms: w[2],
+            duration_ms: DurationMs(w[1]),
+            delay_ms: DurationMs(w[2]),
             easing,
             reduced_motion_instant: ((hdr >> 16) & 0xFF) != 0,
         })
@@ -247,7 +247,7 @@ impl FlatResource for Transitions {
             let hdr = u32::from(t.property as u8)
                 | (tag << 8)
                 | (u32::from(t.reduced_motion_instant) << 16);
-            out.extend_from_slice(&[hdr, t.duration_ms, t.delay_ms]);
+            out.extend_from_slice(&[hdr, t.duration_ms.0, t.delay_ms.0]);
             out.extend_from_slice(&payload);
         }
         if !Self::validate(&out[start..]) {

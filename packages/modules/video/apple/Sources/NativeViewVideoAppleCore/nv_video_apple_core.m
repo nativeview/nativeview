@@ -96,62 +96,76 @@ void nv_video_apple_clear_callbacks(
     NvVideoAppleRegistryRef _Nullable reg, void * _Nullable expected_ctx) {
   (void)reg; (void)expected_ctx;
 }
+#define NV_VIDEO_UNUSED __attribute__((unused))
 int32_t nv_video_apple_create_session(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint32_t gen,
-    const NvVideoAppleConfig * _Nullable cfg, uint32_t * _Nullable out_id) {
-  (void)reg; (void)sid; (void)gen; (void)cfg; (void)out_id;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t sid,
+    NV_VIDEO_UNUSED uint32_t gen, NV_VIDEO_UNUSED const NvVideoAppleConfig * _Nullable cfg,
+    NV_VIDEO_UNUSED uint32_t * _Nullable out_id) {
   return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_close_session(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
-  (void)reg; (void)s; (void)g; (void)sid; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_source(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid,
-    const char * _Nullable u, size_t n) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)u; (void)n; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid,
+    NV_VIDEO_UNUSED const char * _Nullable u, NV_VIDEO_UNUSED size_t n) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_play(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
-  (void)reg; (void)s; (void)g; (void)sid; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_pause(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
-  (void)reg; (void)s; (void)g; (void)sid; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_seek_ms(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, uint64_t ms) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)ms; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED uint64_t ms) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_volume(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, float v) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)v; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED float v) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_muted(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool m) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)m; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED bool m) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_looping(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool l) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)l; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED bool l) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_playback_rate(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, float r) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)r; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED float r) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_allow_background_audio(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool a) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)a; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED bool a) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_set_progress_interval_ms(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, uint32_t ms) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)ms; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid, NV_VIDEO_UNUSED uint32_t ms) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nv_video_apple_playback_state(
-    NvVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid,
-    NvVideoAppleSnapshot * _Nullable out) {
-  (void)reg; (void)s; (void)g; (void)sid; (void)out; return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NV_VIDEO_UNUSED NvVideoAppleRegistryRef _Nullable reg, NV_VIDEO_UNUSED uint32_t s,
+    NV_VIDEO_UNUSED uint32_t g, NV_VIDEO_UNUSED uint32_t sid,
+    NV_VIDEO_UNUSED NvVideoAppleSnapshot * _Nullable out) {
+  return NV_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
+#undef NV_VIDEO_UNUSED
 void nv_video_apple_on_surface_teardown(
     NvVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint32_t gen) {
   (void)reg; (void)sid; (void)gen;

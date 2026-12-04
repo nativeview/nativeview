@@ -562,7 +562,7 @@ struct ExportAnchorEntry {
 }
 
 #[derive(Template)]
-#[template(path = "export_pkg/apple/NvExportAnchor.m", escape = "none")]
+#[template(path = "export_pkg/apple/NvExportAnchor.m.tmpl", escape = "none")]
 struct AppleExportAnchorMTemplate {
     framework_name: String,
     entries: Vec<ExportAnchorEntry>,
@@ -608,7 +608,7 @@ pub fn emit_apple_export_anchor_m(
             framework_name,
             entries,
         },
-        "export_pkg/apple/NvExportAnchor.m",
+        "export_pkg/apple/NvExportAnchor.m.tmpl",
     )
 }
 

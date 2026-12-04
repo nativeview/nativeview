@@ -67,6 +67,10 @@ pub(super) fn gen_tag(id: NodeId) -> u16 {
 }
 
 /// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RespMemoLen(usize);
+
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
     boxes: Vec<UnroundedBox>,
@@ -139,7 +143,7 @@ pub struct TaffyStoreLayout {
     /// the responsive tree.
     resp_memo_slot: Vec<responsive::RespMemoSlot>,
     resp_memo: SyncOnlyMut<Vec<RefCell<responsive::RespMemo>>>,
-    resp_memo_len: usize,
+    resp_memo_len: RespMemoLen,
     resp_pass_gen: u64,
     /// Lazy buffers allocated ONLY when `responsive_node_count > 0` / `container_node_count > 0`.
     subtree_has_responsive: Vec<bool>,
@@ -239,7 +243,7 @@ impl TaffyStoreLayout {
             responsive_epoch: 0,
             resp_memo_slot: Vec::new(),
             resp_memo: SyncOnlyMut::new(Vec::new()),
-            resp_memo_len: 0,
+            resp_memo_len: RespMemoLen(0),
             resp_pass_gen: 0,
             subtree_has_responsive: Vec::new(),
             has_responsive_typo: Vec::new(),
@@ -300,7 +304,7 @@ impl TaffyStoreLayout {
         self.resp_order_scratch.clear();
         self.resp_memo_slot.clear();
         self.resp_memo.get_mut().clear();
-        self.resp_memo_len = 0;
+        self.resp_memo_len.0 = 0;
         self.resp_pass_gen = 0;
         self.pass_root = None;
         self.hoisted.reset();
@@ -430,7 +434,7 @@ impl TaffyStoreLayout {
         }
         self.resp_pass_gen = self.resp_pass_gen.wrapping_add(1);
         if self.resp_pass_gen == 0 {
-            for entry in &mut self.resp_memo.get_mut()[..self.resp_memo_len] {
+            for entry in &mut self.resp_memo.get_mut()[..self.resp_memo_len.0] {
                 entry.get_mut().0 = 0;
             }
             self.resp_pass_gen = 1;
@@ -505,7 +509,7 @@ impl TaffyStoreLayout {
             self.promote_dirty_boundaries_to_root(store, root);
         }
 
-        let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len];
+        let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len.0];
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,

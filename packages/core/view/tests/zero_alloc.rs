@@ -7,7 +7,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use nativeview_abi::{
-    ColorRgba, Dimension, EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs,
+    ColorRgba, Dimension, EventBatchBuf, EventFlags, FrameId, InteractionEvent, SurfaceId,
+    TimestampUs,
     NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{try_use_context, FlatStr, LocalSignal, Signal, SuspenseContext};
@@ -48,13 +49,13 @@ fn scalar_layout_style_and_flat_text_reconcile_is_zero_alloc() {
     });
 
     // Warm up Frame 1 and one steady-state update to warm `ChangeSet` / `StrArena` buffers.
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     surface.run_in_runtime(|| {
         opacity_h.borrow().expect("op").set(0.75);
         width_h.borrow().expect("w").set(120.0);
         label_h.borrow().expect("l").set_str("warm-up");
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     let opacity_sig = opacity_h.borrow().expect("op");
     let width_sig = width_h.borrow().expect("w");
@@ -70,7 +71,7 @@ fn scalar_layout_style_and_flat_text_reconcile_is_zero_alloc() {
             width_sig.set(200.0);
             label_sig.set_str("steady-0");
         });
-        surface.reconcile(3);
+        surface.reconcile(FrameId(3));
     });
     assert_eq!(allocs, 0, "steady-state signal write + reconcile must allocate 0 bytes");
     assert!((surface.store().row::<Visual>(node).opacity() - 0.5).abs() < 1e-6);
@@ -120,7 +121,7 @@ fn bubbling_pointer_and_key_dispatch_4_deep_is_zero_alloc() {
             )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let leaf = surface
         .run_in_runtime(|| leaf_h.borrow().expect("leaf").get())
         .expect("mounted");
@@ -184,14 +185,14 @@ fn for_keyed_and_show_steady_state_no_new_nodes_is_zero_alloc() {
             .child(ForKeyed::range(range, move |_i| Node::new().opacity(val)))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     // Warm up one update cycle.
     surface.run_in_runtime(|| {
         show_h.borrow().expect("s").set(true);
         range_h.borrow().expect("r").set(0..8);
         item_val_h.borrow().expect("v").set(0.9);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     let show_sig = show_h.borrow().expect("s");
     let range_sig = range_h.borrow().expect("r");
@@ -203,7 +204,7 @@ fn for_keyed_and_show_steady_state_no_new_nodes_is_zero_alloc() {
             range_sig.set(0..8);
             val_sig.set(0.5);
         });
-        surface.reconcile(3);
+        surface.reconcile(FrameId(3));
     });
     assert_eq!(
         allocs, 0,
@@ -239,22 +240,22 @@ fn reactive_style_toggle_is_zero_alloc() {
     });
 
     // Warm up Frame 1 + one toggle so `ChangeSet` and `TypedStyle` diff state are primed.
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let sig = style_h.borrow().expect("style sig");
     let node = surface
         .run_in_runtime(|| node_h.borrow().expect("ref").get())
         .expect("mounted");
 
     surface.run_in_runtime(|| sig.set(style_b.clone()));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     surface.run_in_runtime(|| sig.set(style_a.clone()));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
 
     let ((), allocs) = count_allocs(|| {
         surface.run_in_runtime(|| sig.set(style_b.clone()));
-        surface.reconcile(4);
+        surface.reconcile(FrameId(4));
         surface.run_in_runtime(|| sig.set(style_a.clone()));
-        surface.reconcile(5);
+        surface.reconcile(FrameId(5));
     });
     assert_eq!(
         allocs, 0,
@@ -290,7 +291,7 @@ fn for_keyed_real_reorder_is_zero_alloc() {
             }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let keys_sig = keys_h.borrow().expect("keys");
     let container = surface
         .run_in_runtime(|| container_h.borrow().expect("cref").get())
@@ -303,7 +304,7 @@ fn for_keyed_real_reorder_is_zero_alloc() {
     surface.run_in_runtime(|| {
         let _ = keys_sig.try_write(|v| v.reverse());
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     let reversed_order: Vec<_> = surface.store().children(container).to_vec();
     assert_eq!(
         reversed_order,
@@ -315,7 +316,7 @@ fn for_keyed_real_reorder_is_zero_alloc() {
         surface.run_in_runtime(|| {
             let _ = keys_sig.try_write(|v| v.reverse());
         });
-        surface.reconcile(3);
+        surface.reconcile(FrameId(3));
     });
     assert_eq!(
         allocs, 0,
@@ -342,7 +343,7 @@ fn suspense_boundary_switch_toggle_is_zero_alloc() {
         ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let ctx = ctx_h.borrow().clone().expect("suspense ctx");
     let content_node = surface
         .run_in_runtime(|| content_ref_h.borrow().expect("cref").get())
@@ -351,19 +352,19 @@ fn suspense_boundary_switch_toggle_is_zero_alloc() {
 
     // Warm up one suspend -> resolve cycle so `ScopeArena` free list and `dirty_parents` are primed.
     let guard = surface.run_in_runtime(|| ctx.suspend());
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert!(!surface.store().is_connected(content_node));
     surface.run_in_runtime(|| drop(guard));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     assert!(surface.store().is_connected(content_node));
 
     // Measured full suspend -> resolve switch toggle: strictly 0 heap allocations!
     let ((), allocs) = count_allocs(|| {
         let guard = surface.run_in_runtime(|| ctx.suspend());
-        surface.reconcile(4);
+        surface.reconcile(FrameId(4));
         assert!(!surface.store().is_connected(content_node));
         surface.run_in_runtime(|| drop(guard));
-        surface.reconcile(5);
+        surface.reconcile(FrameId(5));
         assert!(surface.store().is_connected(content_node));
     });
     assert_eq!(

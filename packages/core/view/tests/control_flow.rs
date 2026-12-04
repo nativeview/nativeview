@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_reactive::{
     on_cleanup, throw_ui_error, try_use_context, ErrorBoundaryReset, LocalSignal, Signal,
     SuspendGuard, SuspenseContext, UiError,
@@ -55,7 +55,7 @@ fn show_match_and_keyed_remount_manage_scopes_and_nodes() {
             }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let container = surface.store().children(NodeId::ROOT)[0];
     let texts = |s: &ReactiveSurface| -> Vec<String> {
         s.store()
@@ -71,7 +71,7 @@ fn show_match_and_keyed_remount_manage_scopes_and_nodes() {
         tab_sig_h.borrow().expect("t").set(1);
         key_sig_h.borrow().expect("k").set(2);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(texts(&surface), vec!["hidden", "tab-1", "key-2"]);
     assert_eq!(*disposed_count.borrow(), 2);
 }
@@ -143,7 +143,7 @@ fn for_lis_reorder_dedup_uncompared_and_for_keyed_range() {
             )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let outer = surface.store().children(NodeId::ROOT)[0];
     let outer_kids = surface.store().children(outer);
     let for_list = outer_kids[0];
@@ -176,7 +176,7 @@ fn for_lis_reorder_dedup_uncompared_and_for_keyed_range() {
         }]);
         range_h.borrow().expect("range").set(2..5);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert_eq!(
         read_texts(&surface, for_list),
@@ -192,7 +192,7 @@ fn for_lis_reorder_dedup_uncompared_and_for_keyed_range() {
     // Slide range backward (`1..3`) keeping index 2 alive!
     let r2_node = surface.store().children(range_list)[0];
     surface.run_in_runtime(|| range_h.borrow().expect("range").set(1..3));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     assert_eq!(read_texts(&surface, range_list), vec!["r1", "r2"]);
     assert_eq!(surface.store().children(range_list)[1], r2_node);
 }
@@ -230,7 +230,7 @@ fn suspense_boundary_preserves_content_scope_toggles_connected_and_isolates_inac
         ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let host = surface.store().children(NodeId::ROOT)[0];
     let content_node = surface
         .run_in_runtime(|| content_ref_h.borrow().expect("ref").get())
@@ -245,7 +245,7 @@ fn suspense_boundary_preserves_content_scope_toggles_connected_and_isolates_inac
         let g = ctx_holder.borrow().as_ref().expect("ctx").suspend();
         *gh.borrow_mut() = Some(g);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert!(surface.store().is_live(content_node));
     assert!(!surface.store().is_connected(content_node));
@@ -257,7 +257,7 @@ fn suspense_boundary_preserves_content_scope_toggles_connected_and_isolates_inac
     // Mutate `Show` inside the INACTIVE suspended `content` branch:
     // `host` MUST NOT be marked dirty / reparented while suspended!
     surface.run_in_runtime(|| inner_toggle_h.borrow().expect("toggle").set(true));
-    let reparented_host = surface.reconcile(3).children.contains(&host);
+    let reparented_host = surface.reconcile(FrameId(3)).children.contains(&host);
     assert!(!reparented_host, "inactive branch mutation must not dirty `host`");
     assert_eq!(surface.store().children(host), fb_kids);
     assert!(!surface.store().is_connected(content_node));
@@ -267,7 +267,7 @@ fn suspense_boundary_preserves_content_scope_toggles_connected_and_isolates_inac
         let g = guard_holder.borrow_mut().take().expect("guard");
         g.resolve();
     });
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
 
     assert_eq!(surface.store().children(host), &[content_node]);
     assert!(surface.store().is_connected(content_node));
@@ -343,7 +343,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
     });
 
     // 1. Mount error (`Result::Err`) caught in Frame 1, with `on_error` BEFORE `child-disposed`!
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let kids = surface.store().children(NodeId::ROOT);
     assert_eq!(kids.len(), 1);
     assert_eq!(
@@ -358,7 +358,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
         mode_h.borrow().expect("mode").set(1);
         reset_h.borrow().as_ref().expect("reset").reset();
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     let btn = surface
         .run_in_runtime(|| btn_ref_h.borrow().expect("btn").get())
         .expect("btn mounted");
@@ -382,7 +382,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
         &[],
     );
     assert!(surface.dispatch_events(batch.as_validated()));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     let kids = surface.store().children(NodeId::ROOT);
     assert_eq!(
         surface.store().row::<TextContent>(kids[0]).text(),
@@ -396,7 +396,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
         mode_h.borrow().expect("mode").set(2);
         reset_h.borrow().as_ref().expect("reset").reset();
     });
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
     let btn2 = surface
         .run_in_runtime(|| btn_ref_h.borrow().expect("btn").get())
         .expect("btn2 mounted");
@@ -413,7 +413,7 @@ fn error_boundary_handles_mount_flush_and_event_errors_with_on_error_before_disp
         &[],
     );
     assert!(surface.dispatch_events(batch.as_validated()));
-    surface.reconcile(5);
+    surface.reconcile(FrameId(5));
     let kids = surface.store().children(NodeId::ROOT);
     assert_eq!(
         surface.store().row::<TextContent>(kids[0]).text(),
@@ -447,7 +447,7 @@ fn suspense_direct_child_mutation_inside_inactive_switch_branch_does_not_dirty_p
         ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let host = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(surface.store().children(host).len(), 1);
 
@@ -456,7 +456,7 @@ fn suspense_direct_child_mutation_inside_inactive_switch_branch_does_not_dirty_p
         let g = ctx_h.borrow().as_ref().expect("ctx").suspend();
         *guard_h.borrow_mut() = Some(g);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     let fb = surface.store().children(host).to_vec();
     assert_eq!(fb.len(), 1);
 
@@ -466,7 +466,7 @@ fn suspense_direct_child_mutation_inside_inactive_switch_branch_does_not_dirty_p
     let commits_before = surface.probe().parent_commits;
 
     surface.run_in_runtime(|| toggle_h.borrow().expect("toggle").set(true));
-    let changes = surface.reconcile(3);
+    let changes = surface.reconcile(FrameId(3));
     assert!(
         !changes.children.contains(&host),
         "mutating inactive Region::Switch branch must not mark parent dirty"
@@ -479,7 +479,7 @@ fn suspense_direct_child_mutation_inside_inactive_switch_branch_does_not_dirty_p
     surface.run_in_runtime(|| {
         guard_h.borrow_mut().take().expect("guard").resolve();
     });
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
     let resolved_kids = surface.store().children(host);
     assert_eq!(resolved_kids.len(), 2);
     assert_eq!(
@@ -499,7 +499,7 @@ fn error_boundary_catches_native_mount_panic() {
             |report, _reset| Text(format!("caught:{}", report.message)),
         )
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let kids = surface.store().children(NodeId::ROOT);
     assert_eq!(kids.len(), 1);
     assert!(

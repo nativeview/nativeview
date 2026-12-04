@@ -5,6 +5,7 @@
 
 use nativeview_tv::{
     FocusDirection, FocusOutcome, GamepadFrame, GamepadRepeater, NodeId, RemoteAction, RemoteInput,
+    RemoteTimestampUs,
     SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, TextInputContext,
     WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
@@ -56,7 +57,7 @@ fn warm_move_focus_and_handle_input_allocate_nothing() {
             let outcome = engine.handle_input(RemoteInput {
                 action: RemoteAction::Move(FocusDirection::Right),
                 repeat: step % 2 == 1,
-                timestamp_us: step as u64 * 30_000,
+                timestamp_us: RemoteTimestampUs(step as u64 * 30_000),
             });
             moved += usize::from(matches!(outcome, FocusOutcome::Moved(_)));
         }

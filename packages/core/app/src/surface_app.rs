@@ -13,7 +13,7 @@ use nativeview_abi::{
 use nativeview_engine::{
     BackendApplyStats, BackendError, HotPatchMsg, NvApp, RuntimeApp, StoreBackend,
 };
-use nativeview_reactive::{ConflictPolicy, SnapshotError};
+use nativeview_reactive::{SlabConflictPolicy, SnapshotError};
 use nativeview_view::ReactiveSurface;
 
 use crate::host_bridge::{HostCommands, HostEventEmitter, HostProps};
@@ -145,7 +145,7 @@ impl<S: ReactiveAppSpec> ReactiveSurfaceApp<S> {
         &mut self,
         base: Option<&[u8]>,
         archived: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         self.inner.stage_hot_reload(base, archived, policy)
     }
@@ -171,7 +171,7 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.inner.clear_internal_wake_pending();
-        self.inner.surface_mut().render_nv02_slice(frame_id.0)
+        self.inner.surface_mut().render_nv02_slice(frame_id)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {

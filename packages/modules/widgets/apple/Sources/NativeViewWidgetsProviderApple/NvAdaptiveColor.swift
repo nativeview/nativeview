@@ -31,15 +31,7 @@ public struct NvAdaptiveColor: Hashable, Sendable {
 #if canImport(SwiftUI)
 public extension NvAdaptiveColor {
     /// Converts an `Rgba` byte quartet into a concrete SwiftUI `Color` in sRGB.
-    static func srgbColor(_ rgba: Rgba) -> Color {
-        Color(
-            .sRGB,
-            red: Double(rgba.r) / 255.0,
-            green: Double(rgba.g) / 255.0,
-            blue: Double(rgba.b) / 255.0,
-            opacity: Double(rgba.a) / 255.0
-        )
-    }
+    static func srgbColor(_ rgba: Rgba) -> Color { rgba.swiftUIColor }
 }
 
 @available(iOS 17, macOS 14, watchOS 10, tvOS 17, *)

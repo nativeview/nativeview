@@ -181,7 +181,7 @@ fn ingest_batch_routes_response_push_and_channel_with_exactly_once_semantics() {
     // Push event landed on TypedEventBus as HostPushEvent.
     let pushes = ffi.typed_events().drain_typed::<HostPushEvent>();
     assert_eq!(pushes.len(), 1);
-    assert_eq!(pushes[0].service_id, TEST_SVC_PUSH);
+    assert_eq!(pushes[0].service_id.0, TEST_SVC_PUSH);
     assert_eq!(pushes[0].event_id, 1);
 
     // Channel message landed on NvChannelBus.

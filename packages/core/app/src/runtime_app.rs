@@ -21,7 +21,7 @@ use nativeview_interop::traits::reactive::{
 };
 use nativeview_interop::traits::{TextScale, TraitStore};
 use nativeview_reactive::{
-    in_scope, provide_context_in_scope, ConflictPolicy, HydrationReport, ScopeId, SnapshotError,
+    in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
     WaitForWork,
 };
 use nativeview_store::{ChangeSet, NodeStore};
@@ -384,7 +384,7 @@ impl ReactiveRuntimeApp {
         &mut self,
         base: Option<&[u8]>,
         archived: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         match self.surface.stage_hot_reload(base, archived, policy) {
             Ok(()) => {

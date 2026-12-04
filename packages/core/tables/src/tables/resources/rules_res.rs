@@ -20,13 +20,6 @@ const VALID_MEDIA_FLAGS: u8 = MEDIA_FLAG_HAS_MIN_WIDTH
     | MEDIA_FLAG_REDUCED_MOTION_VAL;
 
 #[inline]
-const fn pack_media_query(q: MediaQuery) -> (u32, u32) {
-    let w0 = (q.min_width_px as u32) | ((q.max_width_px as u32) << 16);
-    let w1 = (q.flags as u32) | ((q.color_scheme as u32) << 8) | ((q.pointer as u32) << 16);
-    (w0, w1)
-}
-
-#[inline]
 const fn unpack_media_query(w0: u32, w1: u32) -> MediaQuery {
     MediaQuery {
         min_width_px: (w0 & 0xFFFF) as u16,
@@ -119,7 +112,7 @@ impl FlatResource for ResponsiveRules {
         let start = out.len();
         out.push(self.0.len() as u32);
         for rule in self.0.iter() {
-            let (w0, w1) = pack_media_query(rule.query);
+            let (w0, w1) = crate::tables::Responsive::pack_media_query(rule.query);
             out.push(w0);
             out.push(w1);
             let len_idx = out.len();

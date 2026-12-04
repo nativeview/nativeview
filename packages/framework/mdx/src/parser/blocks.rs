@@ -1,6 +1,6 @@
 //! Block-level syntax helpers (code fences, headings, tables, lists, plain-text extraction).
 
-use crate::ast::{Block, DirectiveBlock, TableAlign};
+use crate::ast::{Block, DirectiveBlock, MdxTableAlign};
 use crate::inline::append_inline_plain_text;
 
 pub(crate) struct ParsedCodeMeta {
@@ -177,7 +177,7 @@ pub(crate) fn looks_like_table_row(line: &str) -> bool {
     line.contains('|')
 }
 
-pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<TableAlign>> {
+pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<MdxTableAlign>> {
     let trimmed = line.trim();
     if !trimmed.contains('|') || !trimmed.contains('-') {
         return None;
@@ -200,10 +200,10 @@ pub(crate) fn parse_table_separator(line: &str) -> Option<Vec<TableAlign>> {
             return None;
         }
         aligns.push(match (left, right) {
-            (true, true) => TableAlign::Center,
-            (true, false) => TableAlign::Left,
-            (false, true) => TableAlign::Right,
-            (false, false) => TableAlign::None,
+            (true, true) => MdxTableAlign::Center,
+            (true, false) => MdxTableAlign::Left,
+            (false, true) => MdxTableAlign::Right,
+            (false, false) => MdxTableAlign::None,
         });
     }
     Some(aligns)

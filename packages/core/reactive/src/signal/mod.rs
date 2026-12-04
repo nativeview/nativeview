@@ -18,7 +18,7 @@ use crate::state_slab::{
 pub use handles::{Callback, Trigger};
 pub use local::{LocalSignal, StoredValue};
 pub use views::{CopyProp, ReadSignal, WriteSignal};
-pub(crate) use views::{READ_KIND_FLAT, WRITE_KIND_FLAT};
+pub(crate) use views::{fmt_display_with, READ_KIND_FLAT, WRITE_KIND_FLAT};
 
 /// 8-byte `Copy` reactive signal storing `T: FlatState` directly inside [`crate::StateSlab`].
 #[repr(C)]
@@ -420,7 +420,7 @@ impl<T: FlatStateOwned> Signal<T> {
     pub fn read_only(self) -> ReadSignal<T> {
         self.ensure_materializer();
         ReadSignal {
-            tagged_index: pack_tagged(READ_KIND_FLAT, self.index),
+            tagged_index: views::TaggedSlotIndex(pack_tagged(READ_KIND_FLAT, self.index)),
             generation: self.generation,
             _marker: PhantomData,
         }
@@ -430,7 +430,7 @@ impl<T: FlatStateOwned> Signal<T> {
     pub fn write_only(self) -> WriteSignal<T> {
         self.ensure_materializer();
         WriteSignal {
-            tagged_index: pack_tagged(WRITE_KIND_FLAT, self.index),
+            tagged_index: views::TaggedSlotIndex(pack_tagged(WRITE_KIND_FLAT, self.index)),
             generation: self.generation,
             _marker: PhantomData,
         }

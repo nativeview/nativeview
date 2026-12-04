@@ -235,7 +235,7 @@ impl TypedStyle {
 
     #[inline]
     pub fn z_index(mut self, z: i32) -> Self {
-        self.style.z_index = Some(z);
+        self.style.z_index = Some(nativeview_abi::ZIndex(z));
         self.style_mask |= S_Z_INDEX;
         self
     }

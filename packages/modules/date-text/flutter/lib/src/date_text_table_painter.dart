@@ -83,13 +83,7 @@ final class NvDateTextTablePainter extends NvTablePainter {
   /// Whether a live repaint timer is currently armed (for deterministic unit tests).
   bool get hasPendingTick => _ticker?.isScheduled ?? false;
 
-  BigInt _currentEpochS() {
-    final fn = _nowEpochSeconds;
-    if (fn != null) {
-      return BigInt.from(fn());
-    }
-    return BigInt.from(DateTime.now().millisecondsSinceEpoch ~/ 1000);
-  }
+  BigInt _currentEpochS() => nvCurrentEpochS(_nowEpochSeconds);
 
   TableReader? _typographyTable(SceneReader s) {
     if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {

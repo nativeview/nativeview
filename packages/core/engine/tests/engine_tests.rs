@@ -336,12 +336,12 @@ fn profiler_empty_capacity_eviction_and_percentiles() {
     let mut cap_zero = FrameProfiler::new(0);
     cap_zero.record(FrameTiming {
         frame_id: FrameId(1),
-        reconcile_us: 10,
+        reconcile_us: nativeview_abi::DurationUs(10),
         ..Default::default()
     });
     cap_zero.record(FrameTiming {
         frame_id: FrameId(2),
-        reconcile_us: 25,
+        reconcile_us: nativeview_abi::DurationUs(25),
         ..Default::default()
     });
     assert_eq!(cap_zero.frames().len(), 1);
@@ -355,7 +355,7 @@ fn profiler_empty_capacity_eviction_and_percentiles() {
             frame_id: FrameId((i + 1) as u64),
             op_count: 5,
             mutation_count: 2,
-            reconcile_us: *total,
+            reconcile_us: nativeview_abi::DurationUs(*total),
             ..Default::default()
         });
     }
@@ -373,12 +373,12 @@ fn profiler_chrome_trace_json_emits_valid_spans_and_monotonic_timestamps() {
         frame_id: FrameId(1),
         op_count: 10,
         mutation_count: 4,
-        reconcile_us: 15,
-        encode_us: 5,
-        decode_us: 7,
-        layout_us: 40,
-        diff_us: 8,
-        mount_us: 12,
+        reconcile_us: nativeview_abi::DurationUs(15),
+        encode_us: nativeview_abi::DurationUs(5),
+        decode_us: nativeview_abi::DurationUs(7),
+        layout_us: nativeview_abi::DurationUs(40),
+        diff_us: nativeview_abi::DurationUs(8),
+        mount_us: nativeview_abi::DurationUs(12),
     };
     assert_eq!(f1.total_us(), 87);
     let f2 = FrameTiming {
@@ -453,10 +453,10 @@ impl StoreBackend for StubBackend {
         Ok(BackendApplyStats {
             op_count: (changes.created.len() + changes.touched.len()) as u32,
             mutation_count: 3,
-            decode_us: 11,
-            layout_us: 22,
-            diff_us: 5,
-            mount_us: 9,
+            decode_us: nativeview_abi::DurationUs(11),
+            layout_us: nativeview_abi::DurationUs(22),
+            diff_us: nativeview_abi::DurationUs(5),
+            mount_us: nativeview_abi::DurationUs(9),
         })
     }
 

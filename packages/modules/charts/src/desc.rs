@@ -90,6 +90,12 @@ impl ChartKind {
             Self::Heatmap => "heatmap",
         }
     }
+
+    /// Whether this chart kind uses Cartesian axes, grids, and series legends.
+    #[inline]
+    pub const fn is_cartesian(self) -> bool {
+        matches!(self, Self::Bar | Self::StackedBar | Self::Line | Self::Area)
+    }
 }
 
 /// Canonical `nativeview-codec` descriptor for `nv.res.chart_spec`.

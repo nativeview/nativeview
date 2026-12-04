@@ -2,7 +2,7 @@
 
 use crate::ast::{
     Block, CodeBlock, ComponentNode, Frontmatter, Inline, ListItem, LiveBlock, SlugGenerator,
-    SourcePos, TableAlign, TocHeading,
+    SourcePos, MdxTableAlign, TocHeading,
 };
 use crate::directive::{parse_directive_block, parse_directive_open};
 use crate::highlight::highlight_code;
@@ -265,7 +265,7 @@ impl<'a> ParseCtx<'a> {
         lines: &[&str],
         start: usize,
         base_line: usize,
-        alignments: Vec<TableAlign>,
+        alignments: Vec<MdxTableAlign>,
     ) -> (Block, usize) {
         let header_cells = split_table_cells(lines[start]);
         let col_count = alignments.len().max(header_cells.len());

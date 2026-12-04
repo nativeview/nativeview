@@ -35,7 +35,7 @@ pub use host_rpc::{
 };
 pub use session::{
     NvWireClientSession, NvWireClientState, NvWireIngestEvent, NvWireIngestOutcome,
-    NvWireIngestRef, NvWireMetrics,
+    NvWireIngestRef, NvWireMetrics, WireSessionId,
 };
 pub use uri::{
     format_cert_hash_hex, format_wire_uri, parse_cert_hash_hex, parse_wire_uri,

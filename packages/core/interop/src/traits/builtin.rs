@@ -3,7 +3,8 @@
 
 use super::types::{
     f32_changed, CanHover, ColorScheme, ContainerSize, DeviceFormFactor, HasHardwareKeyboard,
-    HighContrast, HostToolkit, KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind,
+    HighContrast, HostToolkit, KeyboardInsets, Locale, PlatformOs, PointerKind,
+    ViewportOrientation,
     ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity,
     VerticalSizeClass,
 };
@@ -111,7 +112,7 @@ pub struct BuiltinTraits {
     pub size_class: SizeClass,
     pub vertical_size_class: SizeClass,
     pub container_size: ContainerSize,
-    pub orientation: Orientation,
+    pub orientation: ViewportOrientation,
     pub safe_area: SafeAreaInsets,
     pub keyboard_insets: KeyboardInsets,
     pub scale_factor: f32,
@@ -135,7 +136,7 @@ impl Default for BuiltinTraits {
             size_class: SizeClass::Compact,
             vertical_size_class: SizeClass::Compact,
             container_size: ContainerSize::ZERO,
-            orientation: Orientation::Portrait,
+            orientation: ViewportOrientation::Portrait,
             safe_area: SafeAreaInsets::ZERO,
             keyboard_insets: KeyboardInsets::HIDDEN,
             scale_factor: 1.0,
@@ -433,7 +434,13 @@ impl_builtin_trait_key!(
     vertical_size_class,
     SizeClass::Compact
 );
-impl_builtin_trait_key!(Orientation, Orientation, Orientation, orientation, Orientation::Portrait);
+impl_builtin_trait_key!(
+    ViewportOrientation,
+    ViewportOrientation,
+    Orientation,
+    orientation,
+    ViewportOrientation::Portrait
+);
 impl_builtin_trait_key!(PointerKind, PointerKind, PointerKind, pointer_kind, PointerKind::Fine);
 impl_builtin_trait_key!(CanHover, bool, CanHover, can_hover, false);
 impl_builtin_trait_key!(

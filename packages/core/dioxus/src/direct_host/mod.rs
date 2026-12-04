@@ -154,6 +154,21 @@ impl DirectHostHandle {
         self.env.get()
     }
 
+    /// Invokes `f` with a typed Direct-FFI client constructed from the currently bound
+    /// [`NvDirectHostEnv`] (without reactive subscription), returning `None` when unbound or
+    /// unsupported by the host.
+    #[inline]
+    pub fn with_client<C, R>(
+        &self,
+        build: unsafe fn(NvDirectHostEnv, Arc<LocalAsyncTable>) -> Option<C>,
+        f: impl FnOnce(&C) -> R,
+    ) -> Option<R> {
+        let env = self.peek_env()?;
+        // SAFETY: `env` stays alive while bound by the active host runtime.
+        let client = unsafe { build(env, Arc::clone(&self.local_async)) }?;
+        Some(f(&client))
+    }
+
     /// Returns `true` when `candidate` is identical to the currently bound [`NvDirectHostEnv`]
     /// (same ABI header, `SurfaceToken`, `env_ctx` pointer, and callback pointers), without
     /// subscribing the active component.

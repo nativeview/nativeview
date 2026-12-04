@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use nativeview_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, SurfaceId, TimestampUs,
-    NV_TABLE_LAYOUT,
+    ColorRgba, EventBatchBuf, EventFlags, FrameId, InteractionEvent, LayoutEvent, SurfaceId,
+    TimestampUs, NV_TABLE_LAYOUT,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{throw_ui_error, try_use_context, LocalSignal, Signal, SuspenseContext};
@@ -76,7 +76,7 @@ fn style_override_mask_static_modifiers_scroll_props_and_prev_overrides() {
             )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let static_node = surface
         .run_in_runtime(|| static_ref_h.borrow().expect("sref").get())
         .expect("mounted");
@@ -120,7 +120,7 @@ fn style_override_mask_static_modifiers_scroll_props_and_prev_overrides() {
             .when(unmask, || ClearOverridesMod)
             .style(style_sig)
     });
-    s_prev.reconcile(1);
+    s_prev.reconcile(FrameId(1));
     let target2 = s_prev
         .run_in_runtime(|| node2_h.borrow().expect("n2").get())
         .expect("mounted");
@@ -140,7 +140,7 @@ fn style_override_mask_static_modifiers_scroll_props_and_prev_overrides() {
             .expect("s2")
             .set(TypedStyle::new().bg(red));
     });
-    s_prev.reconcile(2);
+    s_prev.reconcile(FrameId(2));
     assert_eq!(
         s_prev.store().row::<Visual>(target2).background(),
         Rgba::new(255, 0, 0, 255)
@@ -195,7 +195,7 @@ fn frame0_dirty_parents_post_mount_panic_boundary_and_cascading_hooks() {
             .child(Text(move || format!("stage={}", s.get())))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert!(connected_in_effect.get());
 
     let root = surface.store().children(NodeId::ROOT)[0];
@@ -251,7 +251,7 @@ fn event_registry_faulted_listener_does_not_suppress_global_key_target() {
                     })
             }))
     });
-    s2.reconcile(1);
+    s2.reconcile(FrameId(1));
     let target = s2
         .run_in_runtime(|| tref_h.borrow().expect("tref").get())
         .expect("mounted");
@@ -318,7 +318,7 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
             }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let node = surface
         .run_in_runtime(|| node_ref_h.borrow().expect("nref").get())
         .expect("mounted");
@@ -331,7 +331,7 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
     // 1. Removing `.when(show_layout)` listener MUST NOT clobber `LayoutEvent::Layout` while
     //    `use_node_rect` is still active!
     surface.run_in_runtime(|| show_layout_h.borrow().expect("sl").set(false));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert!(
         surface
             .store()
@@ -343,7 +343,7 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
 
     // 2. While node is disconnected via SuspenseBoundary, `LayoutEvent::Layout` must NOT update rect!
     let guard = surface.run_in_runtime(|| susp_ctx_h.borrow().as_ref().expect("sc").suspend());
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     let mut batch = EventBatchBuf::new();
     batch.push_table_event(
         NV_TABLE_LAYOUT,
@@ -369,7 +369,7 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
 
     // Reconnect node -> `LayoutEvent::Layout` now updates rect!
     surface.run_in_runtime(|| drop(guard));
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
     assert!(surface.dispatch_events(batch.as_validated()));
     surface.run_in_runtime(|| {
         assert_eq!(
@@ -385,7 +385,7 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
 
     // 3. Disposing the last `use_node_rect` observer clears `LayoutEvent::Layout` from `Layout::LISTENERS`!
     surface.run_in_runtime(|| show_obs_h.borrow().expect("so").set(false));
-    surface.reconcile(5);
+    surface.reconcile(FrameId(5));
     assert!(
         !surface
             .store()
@@ -401,6 +401,6 @@ fn use_node_rect_coordinates_layout_listeners_lifo_cleanup_and_connected_gate() 
         let _rect = use_node_rect(r);
         Node::new().node_ref(r)
     });
-    lifo.reconcile(1);
+    lifo.reconcile(FrameId(1));
     drop(lifo);
 }

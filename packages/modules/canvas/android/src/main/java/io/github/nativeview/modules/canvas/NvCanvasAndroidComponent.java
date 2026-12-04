@@ -32,8 +32,8 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
         ByteBuffer retainedBuffer;
     }
 
-    private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fillPaint = NvAndroidPaintComponent.newFillPaint();
+    private final Paint strokePaint = NvAndroidPaintComponent.newStrokePaint();
     private final Path polyPath = new Path();
     private final RectF scratchRect = new RectF();
     private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
@@ -44,12 +44,7 @@ public final class NvCanvasAndroidComponent implements NvAndroidPaintComponent, 
     private float activeDensity = 1f;
     private boolean polyDrawn;
 
-    public NvCanvasAndroidComponent() {
-        fillPaint.setStyle(Paint.Style.FILL);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-    }
+    public NvCanvasAndroidComponent() {}
 
     @Override
     public Key64 tableKey() {

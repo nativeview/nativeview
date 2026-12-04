@@ -488,9 +488,9 @@ fn apple_core_avassetwriter_pause_resume_pts_offset_and_cancel_cleanup() {
     assert_eq!(meta.width, 320);
     assert_eq!(meta.height, 240);
     assert!(
-        (500..=850).contains(&meta.duration_ms),
+        (500..=850).contains(&meta.duration_ms.0),
         "pause-adjusted duration_ms={} must exclude the 500ms pause gap",
-        meta.duration_ms
+        meta.duration_ms.0
     );
 
     // Verify cancel removes any partial output file.

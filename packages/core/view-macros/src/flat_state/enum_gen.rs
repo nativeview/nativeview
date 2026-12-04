@@ -268,6 +268,8 @@ pub(super) fn generate_enum(
         }
     });
 
+    let slab_adapters = super::slab_adapter_methods();
+
     Ok(quote! {
         #view_def_tokens
 
@@ -288,34 +290,7 @@ pub(super) fn generate_enum(
             const FIXED_WORDS: ::core::option::Option<usize> = #fixed_words;
             type View<'__nv_a> = #view_ty;
 
-            #[inline]
-            fn write_to_slab(
-                &self,
-                words_out: &mut ::std::vec::Vec<u32>,
-                _bytes_out: &mut ::std::vec::Vec<u8>,
-            ) {
-                self.encode_words(words_out);
-            }
-
-            #[inline]
-            fn validate_slab_bytes(data: ::nativeview_reactive::SlabData<'_>) -> bool {
-                match data {
-                    ::nativeview_reactive::SlabData::Words(w) => {
-                        Self::validate_words(w) == ::core::option::Option::Some(w.len())
-                    }
-                    ::nativeview_reactive::SlabData::Bytes(_) => false,
-                }
-            }
-
-            #[inline]
-            fn view_from_slab<'__nv_a>(
-                data: ::nativeview_reactive::SlabData<'__nv_a>,
-            ) -> Self::View<'__nv_a> {
-                match data {
-                    ::nativeview_reactive::SlabData::Words(w) => Self::view_from_words(w).0,
-                    ::nativeview_reactive::SlabData::Bytes(_) => Self::view_from_words(&[]).0,
-                }
-            }
+            #slab_adapters
 
             fn encode_words(&self, out: &mut ::std::vec::Vec<u32>) {
                 match self {

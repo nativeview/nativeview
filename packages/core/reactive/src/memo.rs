@@ -468,11 +468,7 @@ impl<T: 'static> Memo<T> {
 
 impl<T: fmt::Display + 'static> fmt::Display for Memo<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut res = Ok(());
-        let _ = self.try_with(|v: &T| {
-            res = fmt::Display::fmt(v, f);
-        });
-        res
+        crate::signal::fmt_display_with(f, |cb| self.try_with(cb))
     }
 }
 

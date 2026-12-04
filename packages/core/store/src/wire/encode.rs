@@ -20,7 +20,7 @@ use super::{pad4, Op, HEADER_WORDS, MAGIC, VERSION};
 pub struct DeclareTableWire<'a> {
     pub key: nativeview_abi::table::TableKey,
     pub schema_hash: u64,
-    pub wire_slot: u8,
+    pub wire_slot: TableSlot,
     pub storage: u8,
     pub flags: u16,
     pub words: u8,
@@ -40,7 +40,7 @@ impl<'a> DeclareTableWire<'a> {
         Self {
             key: desc.key,
             schema_hash: desc.schema_hash,
-            wire_slot,
+            wire_slot: TableSlot(wire_slot),
             storage: desc.storage as u8,
             flags: desc.flags & !table_flags::HOST_SLOT,
             words: desc.defaults.len() as u8,
@@ -59,7 +59,7 @@ impl<'a> DeclareTableWire<'a> {
         out.extend_from_slice(&self.key.hi().to_le_bytes());
         out.extend_from_slice(&(self.schema_hash as u32).to_le_bytes());
         out.extend_from_slice(&((self.schema_hash >> 32) as u32).to_le_bytes());
-        let packed = self.wire_slot as u32
+        let packed = self.wire_slot.0 as u32
             | (self.storage as u32) << 8
             | ((self.flags & 0xFF) as u32) << 16
             | (self.words as u32) << 24;
@@ -323,7 +323,7 @@ impl WireEncoder {
                     DeclareTableWire {
                         key: m.key(),
                         schema_hash: m.schema_hash(),
-                        wire_slot,
+                        wire_slot: TableSlot(wire_slot),
                         storage: m.storage() as u8,
                         flags: m.flags() & !table_flags::HOST_SLOT,
                         words: m.defaults().len() as u8,

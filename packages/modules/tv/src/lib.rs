@@ -31,8 +31,8 @@ pub use overscan::TvOverscanInsets;
 #[cfg(feature = "runtime")]
 pub use runtime_input::{TvBackCallback, TvRuntimeInput};
 pub use spatial_focus::{
-    FocusOutcome, GROUP_MEMORY_CAPACITY, RemoteInput, SpatialFocusEngine, SpatialFocusGroupId,
-    SpatialFocusNode,
+    FocusOutcome, GROUP_MEMORY_CAPACITY, RemoteInput, RemoteTimestampUs, SpatialFocusEngine,
+    SpatialFocusGroupId, SpatialFocusNode,
 };
 pub use spatial_policy::{SpatialFocusOverrides, SpatialFocusPolicy};
 pub use throttle::{DEFAULT_REPEAT_INTERVAL_US, RepeatThrottle};

@@ -13,7 +13,8 @@ use nativeview_abi::{
 use nativeview_interop::traits::{
     dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
     use_trait_store, use_trait_with_source, ColorScheme, ContainerSize, KeyboardInsets,
-    Orientation, ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    ViewportOrientation,
     TraitStore,
 };
 use nativeview_reactive::{
@@ -71,7 +72,10 @@ fn reactive_trait_store_breakpoint_reactivity_and_lexical_scopes() {
         assert!(mask2.size_class_changed);
         assert!(mask2.orientation_changed);
         assert_eq!(size_class_runs.get(), sc_after_init + 1);
-        assert_eq!(use_trait::<Orientation>(), Orientation::Landscape);
+        assert_eq!(
+            use_trait::<ViewportOrientation>(),
+            ViewportOrientation::Landscape
+        );
 
         // Lexical TraitScopeContext override shadows ColorScheme ONLY in child scope!
         let child = create_child_scope(ScopeId::ROOT).expect("child");
@@ -193,7 +197,7 @@ fn update_viewport_and_apply_overrides_batch_multi_trait_effects_in_auto_mode() 
         let vr = Rc::clone(&viewport_runs);
         create_effect(move || {
             let _ = use_trait::<SizeClass>();
-            let _ = use_trait::<Orientation>();
+            let _ = use_trait::<ViewportOrientation>();
             vr.set(vr.get() + 1);
         });
         assert_eq!(viewport_runs.get(), 1);

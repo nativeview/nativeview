@@ -341,7 +341,7 @@ unsafe extern "C" fn rt_focus_traverse(
 ) -> i32 {
     with_runtime("nv_runtime::focus_traverse", handle, |rt| {
         let out_target_ptr = required(out_target, "null out_target")?;
-        let Some(dir) = FocusMove::from_raw(direction) else {
+        let Some(dir) = FocusMove::try_from_u8(direction) else {
             return Err(RuntimeError::InvalidArg("invalid focus_traverse direction"));
         };
         let Some(parsed_flags) = FocusTraverseFlags::from_bits(flags) else {

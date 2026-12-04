@@ -126,9 +126,6 @@ impl ModuleLayout {
     }
 }
 
-fn io(path: &Path, e: impl std::fmt::Display) -> CodegenError {
-    CodegenError::Io { path: path.display().to_string(), message: e.to_string() }
-}
 
 /// Sorted entries of `dir` (an absent directory has none).
 fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, CodegenError> {
@@ -136,8 +133,8 @@ fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, CodegenError> {
         return Ok(Vec::new());
     }
     let mut out = std::fs::read_dir(dir)
-        .map_err(|e| io(dir, e))?
-        .map(|entry| entry.map(|e| e.path()).map_err(|e| io(dir, e)))
+        .map_err(|e| CodegenError::io_path(dir, e))?
+        .map(|entry| entry.map(|e| e.path()).map_err(|e| CodegenError::io_path(dir, e)))
         .collect::<Result<Vec<_>, _>>()?;
     out.sort();
     Ok(out)
@@ -145,8 +142,8 @@ fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, CodegenError> {
 
 /// `[package.metadata.nativeview]` (`swift_target`, optional `java_package`) of `manifest`.
 fn direct_spec_metadata(manifest: &Path, spec_rel: &str) -> Result<(String, Option<String>), CodegenError> {
-    let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
-    let table: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
+    let text = std::fs::read_to_string(manifest).map_err(|e| CodegenError::io_path(manifest, e))?;
+    let table: toml::Table = text.parse().map_err(|e| CodegenError::io_path(manifest, e))?;
     let nv = table
         .get("package")
         .and_then(|p| p.get("metadata"))
@@ -231,8 +228,8 @@ pub fn discover_module_layouts_in(
             if !manifest.is_file() {
                 continue;
             }
-            let text = std::fs::read_to_string(&manifest).map_err(|e| io(&manifest, e))?;
-            let parsed: toml::Table = text.parse().map_err(|e| io(&manifest, e))?;
+            let text = std::fs::read_to_string(&manifest).map_err(|e| CodegenError::io_path(&manifest, e))?;
+            let parsed: toml::Table = text.parse().map_err(|e| CodegenError::io_path(&manifest, e))?;
             let Some(nv) = parsed
                 .get("package")
                 .and_then(|p| p.get("metadata"))
@@ -277,7 +274,7 @@ pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, Codege
         if !spec.is_file() {
             continue;
         }
-        let source = std::fs::read_to_string(&spec).map_err(|e| io(&spec, e))?;
+        let source = std::fs::read_to_string(&spec).map_err(|e| CodegenError::io_path(&spec, e))?;
         if !source_has_hybrid_spec_attr(&source) {
             continue;
         }

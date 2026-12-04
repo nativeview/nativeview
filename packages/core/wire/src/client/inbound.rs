@@ -9,7 +9,7 @@ use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
 use tokio::sync::{mpsc, Notify};
 
-use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireMetrics};
+use nativeview_wire_core::{NvWireFrame, NvWireKind, NvWireMetrics, WireSessionId};
 
 use crate::io::{recv_rpc_lane, FrameReader, FrameWriter};
 use crate::rpc_lane::{RpcLaneEvent, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP};
@@ -79,7 +79,7 @@ impl ClientStats {
 
     pub(crate) fn snapshot(&self, session_id: u32) -> NvWireMetrics {
         NvWireMetrics {
-            session_id,
+            session_id: WireSessionId(session_id),
             frames_received: self.frames_received.load(Ordering::Relaxed),
             keyframes_received: self.keyframes_received.load(Ordering::Relaxed),
             command_deltas_received: self.command_deltas_received.load(Ordering::Relaxed),

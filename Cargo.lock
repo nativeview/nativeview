@@ -3108,9 +3108,11 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-tv",
+ "nativeview-view-syntax",
  "serde",
  "serde_json",
  "taffy",
+ "toml",
 ]
 
 [[package]]
@@ -3437,6 +3439,7 @@ dependencies = [
  "nativeview-interop",
  "nativeview-runtime",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
 ]

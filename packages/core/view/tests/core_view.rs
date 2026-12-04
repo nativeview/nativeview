@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{ColorRgba, InteractionEvent, SurfaceId};
+use nativeview_abi::{ColorRgba, FrameId, InteractionEvent, SurfaceId};
 use nativeview_engine::LayoutRect;
 use nativeview_interop::traits::reactive::{use_trait, ReactiveTraitStore};
 use nativeview_interop::traits::{HostToolkit, PlatformOs, TraitOverrides, TraitStore};
@@ -114,7 +114,7 @@ fn static_container_and_single_node_text_have_zero_child_group_overhead() {
             .child(Cow::Borrowed("cow"))
             .child(LeafNode::new().test_id("leaf"))
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
 
     // Purely static tree creates zero dynamic ChildGroups.
     assert_eq!(surface.dynamic_parent_count(), 0);
@@ -203,7 +203,7 @@ fn style_override_mask_protects_fast_lanes_and_module_extensions() {
             .node_ref(nref)
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let node = surface
         .run_in_runtime(|| node_ref_holder.borrow().expect("ref").get())
         .expect("mounted");
@@ -241,7 +241,7 @@ fn style_override_mask_protects_fast_lanes_and_module_extensions() {
                     .width(nativeview_abi::Dimension::Points(50.0)),
             );
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert_eq!(
         surface.store().row::<Visual>(node).background(),
@@ -260,7 +260,7 @@ fn style_override_mask_protects_fast_lanes_and_module_extensions() {
     surface.run_in_runtime(|| {
         opacity_sig_holder.borrow().expect("opacity").set(0.4);
     });
-    let eff3 = surface.reconcile(3).effects_union();
+    let eff3 = surface.reconcile(FrameId(3)).effects_union();
     assert!((surface.store().row::<Visual>(node).opacity() - 0.4).abs() < 1e-6);
     assert_eq!(eff3 & effect::COMPOSITE, effect::COMPOSITE);
     assert_eq!(eff3 & (effect::LAYOUT | effect::PAINT), 0);
@@ -272,7 +272,7 @@ fn style_override_mask_protects_fast_lanes_and_module_extensions() {
             ..Transform2D::IDENTITY
         });
     });
-    let eff4 = surface.reconcile(4).effects_union();
+    let eff4 = surface.reconcile(FrameId(4)).effects_union();
     assert!((surface.store().row::<Transform>(node).translate_x() - 42.0).abs() < 1e-6);
     assert_eq!(eff4 & effect::COMPOSITE, effect::COMPOSITE);
     assert_eq!(eff4 & (effect::LAYOUT | effect::PAINT), 0);
@@ -323,7 +323,7 @@ fn when_table_modifier_detaches_and_resyncs_outer_listeners_and_skips_when_dispo
         })
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let node = surface
         .run_in_runtime(|| node_ref_holder.borrow().expect("ref").get())
         .expect("mounted");
@@ -338,7 +338,7 @@ fn when_table_modifier_detaches_and_resyncs_outer_listeners_and_skips_when_dispo
     // - `Interaction` detached (`focusable` reset to default `false`)
     // - `Interaction::LISTENERS` immediately re-attached with outer `Press` listener intact!
     surface.run_in_runtime(|| cond_holder.borrow().expect("cond").set(false));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert!(surface.store().has::<Interaction>(node));
     assert!(!surface.store().row::<Interaction>(node).focusable());
@@ -350,11 +350,11 @@ fn when_table_modifier_detaches_and_resyncs_outer_listeners_and_skips_when_dispo
     // Re-enable `cond`, then destroy the entire node via `show_node = false`:
     // Node's own scope is disposing, so `WhenTableModifier` skips detach/resync cleanly!
     surface.run_in_runtime(|| cond_holder.borrow().expect("cond").set(true));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     assert!(surface.store().row::<Interaction>(node).focusable());
 
     surface.run_in_runtime(|| show_node_holder.borrow().expect("show").set(false));
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
     assert!(!surface.store().is_live(node));
 }
 
@@ -450,7 +450,7 @@ fn four_type_prop_system_and_bare_none_inference() {
         Text(flat_str)
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let child = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(surface.store().row::<TextContent>(child).text(), "flat");
 }
@@ -566,7 +566,7 @@ fn aria_drag_scroll_hooks_post_mount_and_traits_work() {
         )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(*post_mount_order.borrow(), vec!["first", "second"]);
 
     let node = surface

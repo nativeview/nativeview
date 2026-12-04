@@ -1,6 +1,6 @@
 //! Local CRDT mutation builders and idempotent remote record/delta application for [`SyncDoc`].
 
-use nativeview_interop::crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId, PeerId};
+use nativeview_interop::crdt::{CrdtRecord, CrdtValue, HlcTimestamp, LwwRegister, OpId};
 
 use super::delta::record_slot_spec;
 use super::{
@@ -49,9 +49,9 @@ pub(crate) fn apply_record_to_slot_inner(
             };
             if changed {
                 *cached = None;
-                meta.hlc_ms = timestamp.physical_ms;
+                meta.hlc_ms = timestamp.physical_ms.0;
                 meta.hlc_logical = timestamp.logical;
-                meta.hlc_peer = PeerId::new(timestamp.peer_id);
+                meta.hlc_peer = timestamp.peer_id;
                 stamp_slot_op(meta, *op_id);
             }
             Ok(changed)
@@ -469,7 +469,7 @@ impl SyncDoc {
         let (key, kind, ns, wire_entity_id, field_id, _) = record_slot_spec(record);
         self.validate_slot_access(key, kind)?;
         if let CrdtRecord::LwwSet { timestamp, .. } = record
-            && timestamp.peer_id != self.local_peer.as_u64()
+            && timestamp.peer_id != self.local_peer
         {
             let _ = self.hlc.receive(now_ms, *timestamp);
         }

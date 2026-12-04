@@ -64,7 +64,8 @@ pub mod prelude {
     pub use crate::surface_app::{ReactiveAppSpec, ReactiveSurfaceApp};
     pub use nativeview_reactive::{
         batch, create_effect, on_cleanup, spawn, untrack, use_shared_atom, use_shared_signal,
-        ConflictPolicy, FlatStr, LocalSignal, Memo, ReadSignal, ScopeId, SharedAtom, SharedSignal,
+        FlatStr, LocalSignal, Memo, ReadSignal, ScopeId, SharedAtom, SharedSignal,
+        SlabConflictPolicy,
         Signal, Trigger, WriteSignal,
     };
     pub use nativeview_view::prelude::*;

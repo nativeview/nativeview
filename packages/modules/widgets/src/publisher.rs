@@ -53,7 +53,7 @@ pub struct WidgetScenePublisher {
     walk_stack: Vec<(NodeId, usize)>,
     empty_changes: ChangeSet,
     scene_epoch: u32,
-    frame_id: u64,
+    frame_id: nativeview_abi::FrameId,
     published_view: NvSceneView,
 }
 
@@ -78,7 +78,7 @@ impl WidgetScenePublisher {
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
             empty_changes: ChangeSet::default(),
             scene_epoch: 1,
-            frame_id: 0,
+            frame_id: nativeview_abi::FrameId(0),
             published_view: NvSceneView::default(),
         }
     }
@@ -86,7 +86,7 @@ impl WidgetScenePublisher {
     /// Monotonic frame id of the most recently published scene (`0` before first publish).
     #[inline]
     pub const fn frame_id(&self) -> u64 {
-        self.frame_id
+        self.frame_id.0
     }
 
     /// Current scene epoch (`>= 1`).
@@ -154,14 +154,14 @@ impl WidgetScenePublisher {
             &mut self.published_dirty_buf,
         );
 
-        self.frame_id = self.frame_id.wrapping_add(1).max(1);
+        self.frame_id.0 = self.frame_id.0.wrapping_add(1).max(1);
 
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
 
         self.published_view = NvSceneView {
             schema_hash: NV_RUNTIME_SCHEMA_HASH,
-            frame_id: self.frame_id,
+            frame_id: self.frame_id.0,
             node_capacity: cap as u32,
             dirty_count: 0,
             removed_count: 0,
@@ -399,13 +399,7 @@ pub const fn match_stock_light_theme_rgba(rgba: Rgba) -> SystemColor {
     }
 }
 
-#[inline]
-fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .as_bytes()
-        .get(..prefix.len())
-        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
+use nativeview_abi::starts_with_ignore_ascii_case as starts_with_ascii_ci;
 
 #[inline]
 fn ensure_zero_slab<T: Copy>(buf: &mut Vec<T>, len: usize, zero: T) {

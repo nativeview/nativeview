@@ -56,7 +56,7 @@ pub(crate) fn cmd_inspect() {
     let (rec_us, s1) = surface
         .commit_to_timed(FrameId(1), &mut backend)
         .expect("frame 1");
-    let total1 = rec_us + s1.layout_us + s1.diff_us + s1.mount_us;
+    let total1 = rec_us + s1.layout_us.0 + s1.diff_us.0 + s1.mount_us.0;
     println!(
         "=== Frame 1 (initial) | {} ops | total={}us (rec={}us layout={}us diff={}us) ===",
         s1.op_count, total1, rec_us, s1.layout_us, s1.diff_us
@@ -76,7 +76,7 @@ pub(crate) fn cmd_inspect() {
     let (rec2, s2) = surface
         .commit_to_timed(FrameId(2), &mut backend)
         .expect("frame 2");
-    let total2 = rec2 + s2.layout_us + s2.diff_us + s2.mount_us;
+    let total2 = rec2 + s2.layout_us.0 + s2.diff_us.0 + s2.mount_us.0;
     println!(
         "\n=== Frame 2 (after tap) | {} ops | total={}us (rec={}us layout={}us diff={}us) ===",
         s2.op_count, total2, rec2, s2.layout_us, s2.diff_us

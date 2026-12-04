@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs,
+    ColorRgba, EventBatchBuf, EventFlags, FrameId, InteractionEvent, SurfaceId, TimestampUs,
     NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{FlatStr, LocalSignal, Signal};
@@ -34,7 +34,7 @@ fn bench_mount_32_rows_nv02(c: &mut Criterion) {
                 container
             });
             buf.clear();
-            surface.render_nv02(1, &mut buf);
+            surface.render_nv02(FrameId(1), &mut buf);
             black_box(buf.len())
         });
     });
@@ -53,7 +53,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
         }
         container
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let sigs = signals_h.borrow().clone();
 
     let mut frame = 2u64;
@@ -65,7 +65,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
                     s.set(1.0);
                 }
             });
-            let changes = surface.reconcile(frame);
+            let changes = surface.reconcile(FrameId(frame));
             black_box(changes.effects_union())
         });
     });
@@ -80,7 +80,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
                     s.set(val);
                 }
             });
-            let changes = surface.reconcile(frame);
+            let changes = surface.reconcile(FrameId(frame));
             black_box(changes.effects_union())
         });
     });
@@ -97,7 +97,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
         }
         container
     });
-    style_surface.reconcile(1);
+    style_surface.reconcile(FrameId(1));
     let style_sigs = style_sigs_h.borrow().clone();
     let style_a = TypedStyle::new()
         .padding(8.0)
@@ -117,7 +117,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
                     s.set(next.clone());
                 }
             });
-            let changes = style_surface.reconcile(frame);
+            let changes = style_surface.reconcile(FrameId(frame));
             black_box(changes.effects_union())
         });
     });
@@ -134,7 +134,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
         }
         container
     });
-    text_surface.reconcile(1);
+    text_surface.reconcile(FrameId(1));
     let text_sigs = text_sigs_h.borrow().clone();
     let mut t_toggle = false;
 
@@ -148,7 +148,7 @@ fn bench_steady_state_scalar_and_style_updates_32_nodes(c: &mut Criterion) {
                     sig.set_str(s);
                 }
             });
-            let changes = text_surface.reconcile(frame);
+            let changes = text_surface.reconcile(FrameId(frame));
             black_box(changes.effects_union())
         });
     });
@@ -166,7 +166,7 @@ fn bench_keyed_reorder_and_remount_32_rows(c: &mut Criterion) {
                 .child(Text(format!("Row {k}")))
         }))
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let keys_sig = keys_h.borrow().expect("keys");
     let fwd: Vec<u32> = (0..32u32).collect();
     let rev: Vec<u32> = (0..32u32).rev().collect();
@@ -179,7 +179,7 @@ fn bench_keyed_reorder_and_remount_32_rows(c: &mut Criterion) {
             is_rev = !is_rev;
             let next = if is_rev { rev.clone() } else { fwd.clone() };
             surface.run_in_runtime(|| keys_sig.set(next));
-            let changes = surface.reconcile(frame);
+            let changes = surface.reconcile(FrameId(frame));
             black_box(changes.effects_union())
         });
     });
@@ -202,17 +202,17 @@ fn bench_keyed_reorder_and_remount_32_rows(c: &mut Criterion) {
             rows
         }))
     });
-    show_surface.reconcile(1);
+    show_surface.reconcile(FrameId(1));
     let show_sig = show_h.borrow().expect("show");
 
     c.bench_function("reactive_surface_remove_and_reinstantiate_32_rows", |b| {
         b.iter(|| {
             frame += 1;
             show_surface.run_in_runtime(|| show_sig.set(false));
-            let c1 = show_surface.reconcile(frame).effects_union();
+            let c1 = show_surface.reconcile(FrameId(frame)).effects_union();
             frame += 1;
             show_surface.run_in_runtime(|| show_sig.set(true));
-            let c2 = show_surface.reconcile(frame).effects_union();
+            let c2 = show_surface.reconcile(FrameId(frame)).effects_union();
             black_box((c1, c2))
         });
     });
@@ -250,7 +250,7 @@ fn bench_event_bubble_4_deep(c: &mut Criterion) {
                     ),
             )
     });
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let leaf = surface
         .run_in_runtime(|| leaf_h.borrow().expect("leaf").get())
         .expect("mounted");

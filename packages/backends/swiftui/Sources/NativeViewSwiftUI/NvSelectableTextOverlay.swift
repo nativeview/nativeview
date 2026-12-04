@@ -154,7 +154,7 @@ private struct NvPlatformSelectableText: View {
 /// `lineHeight`, `decoration` (underline / strikethrough), alignment, and base direction across
 /// both AppKit (`NSTextView`) and UIKit (`UITextView`) selectable text overlays.
 public enum NvSelectableTextBuilder {
-    private static func alignment(_ align: NvTextAlign) -> NSTextAlignment {
+    public static func alignment(_ align: NvTextAlign) -> NSTextAlignment {
         switch align {
         case .center: .center
         case .right, .end: .right

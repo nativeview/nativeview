@@ -48,8 +48,8 @@ impl InlineNodes {
     #[inline]
     pub fn as_slice(&self) -> &[NodeId] {
         match self {
-            Self::Inline { len, buf } => &buf[..usize::from(*len)],
-            Self::Heap(v) => v.as_slice(),
+            Self::Inline { len, buf } => buf.get(..usize::from(*len)).unwrap_or(&[]),
+            Self::Heap(v) => v,
         }
     }
 

@@ -14,12 +14,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use nativeview_store::wire::WireError;
 
 pub use frame0_file::{
-    DEFAULT_FRAME0_FILE_NAME, FRAME0_FOOTER_SIZE, Frame0File, Frame0Footer, Frame0Meta, Frame0Miss,
-    MAX_FRAME0_FILE_BYTES,
+    AppBuildId, DEFAULT_FRAME0_FILE_NAME, FRAME0_FOOTER_SIZE, Frame0File, Frame0Footer, Frame0Meta,
+    Frame0Miss, MAX_FRAME0_FILE_BYTES,
 };
 pub use state_file::{
     DEFAULT_STATE_FILE_NAME, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
-    StateFile, StateRecoveryStats, StateSaveOutcome,
+    StateByteLen, StateFile, StateRecoveryStats, StateSaveOutcome,
 };
 
 #[cfg(not(target_arch = "wasm32"))]

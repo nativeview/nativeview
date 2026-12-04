@@ -47,7 +47,10 @@ pub use event::{
 };
 pub use memory_pressure::MemoryPressureLevel;
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
-pub use num::finite_non_neg_f32;
+pub use num::{
+    alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,
+    starts_with_ignore_ascii_case,
+};
 pub use nativeview_codec as codec;
 pub use nativeview_codec::hex_nibble;
 pub use nativeview_hash::{const_id, xxh64, Key64, Xxh64Hasher};

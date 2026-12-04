@@ -141,61 +141,20 @@ pub enum AriaRole {
 }
 
 impl AriaRole {
+    const ARIA_STRS: [&'static str; 50] = [
+        "button", "link", "heading", "text", "img", "textbox", "searchbox", "region", "checkbox",
+        "switch", "radio", "slider", "tab", "tablist", "tabpanel", "dialog", "alertdialog",
+        "alert", "status", "tooltip", "navigation", "main", "article", "complementary", "banner",
+        "contentinfo", "form", "region", "group", "list", "listitem", "listbox", "option", "menu",
+        "menuitem", "separator", "presentation", "table", "row", "cell", "columnheader",
+        "rowheader", "code", "codeblock", "progressbar", "combobox", "grid", "gridcell",
+        "radiogroup", "meter",
+    ];
+
     /// Canonical WAI-ARIA role token.
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::Button => "button",
-            Self::Link => "link",
-            Self::Heading => "heading",
-            Self::Text => "text",
-            Self::Image => "img",
-            Self::TextBox => "textbox",
-            Self::SearchBox => "searchbox",
-            Self::ScrollArea => "region",
-            Self::Checkbox => "checkbox",
-            Self::Switch => "switch",
-            Self::Radio => "radio",
-            Self::Slider => "slider",
-            Self::Tab => "tab",
-            Self::TabList => "tablist",
-            Self::TabPanel => "tabpanel",
-            Self::Dialog => "dialog",
-            Self::AlertDialog => "alertdialog",
-            Self::Alert => "alert",
-            Self::Status => "status",
-            Self::Tooltip => "tooltip",
-            Self::Navigation => "navigation",
-            Self::Main => "main",
-            Self::Article => "article",
-            Self::Complementary => "complementary",
-            Self::Banner => "banner",
-            Self::ContentInfo => "contentinfo",
-            Self::Form => "form",
-            Self::Region => "region",
-            Self::Group => "group",
-            Self::List => "list",
-            Self::ListItem => "listitem",
-            Self::ListBox => "listbox",
-            Self::Option => "option",
-            Self::Menu => "menu",
-            Self::MenuItem => "menuitem",
-            Self::Separator => "separator",
-            Self::Presentation => "presentation",
-            Self::Table => "table",
-            Self::Row => "row",
-            Self::Cell => "cell",
-            Self::ColumnHeader => "columnheader",
-            Self::RowHeader => "rowheader",
-            Self::Code => "code",
-            Self::CodeBlock => "codeblock",
-            Self::ProgressBar => "progressbar",
-            Self::ComboBox => "combobox",
-            Self::Grid => "grid",
-            Self::GridCell => "gridcell",
-            Self::RadioGroup => "radiogroup",
-            Self::Meter => "meter",
-        }
+        Self::ARIA_STRS[self as usize]
     }
 
     /// Parses a WAI-ARIA / RN accessibility role string without allocating.
@@ -280,11 +239,7 @@ impl AriaTriState {
     /// Canonical WAI-ARIA tri-state attribute token.
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::False => "false",
-            Self::True => "true",
-            Self::Mixed => "mixed",
-        }
+        ["false", "true", "mixed"][self as usize]
     }
 }
 
@@ -301,11 +256,7 @@ impl AriaLive {
     /// Canonical WAI-ARIA `aria-live` attribute token.
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Polite => "polite",
-            Self::Assertive => "assertive",
-        }
+        ["off", "polite", "assertive"][self as usize]
     }
 }
 
@@ -341,11 +292,7 @@ impl AriaAutoComplete {
     /// Canonical WAI-ARIA `aria-autocomplete` attribute token.
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Inline => "inline",
-            Self::List => "list",
-        }
+        ["none", "inline", "list"][self as usize]
     }
 }
 
@@ -366,15 +313,7 @@ impl AriaHasPopup {
     /// Canonical WAI-ARIA `aria-haspopup` attribute token.
     #[inline]
     pub const fn as_aria_str(self) -> &'static str {
-        match self {
-            Self::None => "false",
-            Self::True => "true",
-            Self::Menu => "menu",
-            Self::Listbox => "listbox",
-            Self::Tree => "tree",
-            Self::Grid => "grid",
-            Self::Dialog => "dialog",
-        }
+        ["false", "true", "menu", "listbox", "tree", "grid", "dialog"][self as usize]
     }
 
     /// Parses a WAI-ARIA `aria-haspopup` attribute string without allocating.

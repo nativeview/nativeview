@@ -1,4 +1,4 @@
-//! Treemap and heatmap SVG emitters shared by [`super::svg`].
+//! Treemap and heatmap SVG emitters shared by [`super`].
 
 use core::fmt::Write as _;
 

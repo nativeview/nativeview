@@ -18,9 +18,21 @@
 #include <unordered_map>
 #include <utility>
 
+#include <nv/generated/nv_runtime_abi.generated.h>
+
 #include "utf16.hpp"
 
 namespace nv::host::jni {
+
+/// Resolves the active `NvRuntimeApi` vtable and verifies `register_host_ops`/`unregister_host_ops`.
+[[nodiscard]] inline const NvRuntimeApi* runtime_api_for_host_ops() noexcept {
+  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  if (api == nullptr || api->abi_version != NV_RUNTIME_ABI_VERSION || api->struct_size < sizeof(NvRuntimeApi) ||
+      api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
+    return nullptr;
+  }
+  return api;
+}
 
 /// Move-only RAII wrapper around a JNI local reference (`jobject`, `jclass`, `jstring`,
 /// `jbyteArray`, ...) ensuring zero local-ref leaks on early returns or thrown exceptions.

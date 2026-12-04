@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use nativeview_abi::ColorRgba;
 use nativeview_clipboard::ClipboardBackend;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
-use nativeview_mdx::{CalloutKind, TokenKind};
+use nativeview_mdx::{CalloutKind, MdxTokenKind};
 use nativeview_system_env::{SystemEnvBackend, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
 
@@ -118,20 +118,20 @@ const fn fallback_appearance(fallback_dark: bool) -> Appearance {
 }
 
 /// Foreground color of an MDX syntax token.
-pub const fn syntax_color(syntax: &Syntax, kind: TokenKind) -> ColorRgba {
+pub const fn syntax_color(syntax: &Syntax, kind: MdxTokenKind) -> ColorRgba {
     match kind {
-        TokenKind::Plain => syntax.plain,
-        TokenKind::Keyword => syntax.keyword,
-        TokenKind::TypeName => syntax.type_name,
-        TokenKind::StringLit => syntax.string,
-        TokenKind::Comment => syntax.comment,
-        TokenKind::Number => syntax.number,
-        TokenKind::Function => syntax.function,
-        TokenKind::Macro => syntax.macro_name,
-        TokenKind::Attribute => syntax.attribute,
-        TokenKind::Punctuation => syntax.punctuation,
-        TokenKind::DiffAdd => syntax.diff_add,
-        TokenKind::DiffDel => syntax.diff_del,
+        MdxTokenKind::Plain => syntax.plain,
+        MdxTokenKind::Keyword => syntax.keyword,
+        MdxTokenKind::TypeName => syntax.type_name,
+        MdxTokenKind::StringLit => syntax.string,
+        MdxTokenKind::Comment => syntax.comment,
+        MdxTokenKind::Number => syntax.number,
+        MdxTokenKind::Function => syntax.function,
+        MdxTokenKind::Macro => syntax.macro_name,
+        MdxTokenKind::Attribute => syntax.attribute,
+        MdxTokenKind::Punctuation => syntax.punctuation,
+        MdxTokenKind::DiffAdd => syntax.diff_add,
+        MdxTokenKind::DiffDel => syntax.diff_del,
     }
 }
 

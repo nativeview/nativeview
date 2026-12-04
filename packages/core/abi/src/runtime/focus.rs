@@ -42,38 +42,26 @@ nativeview_abi_macros::abi_consts! {
 
 /// Typed focus-traversal movement direction matching `NV_FOCUS_DIR_*`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
 pub enum FocusMove {
-    Next = NV_FOCUS_DIR_NEXT,
-    Prev = NV_FOCUS_DIR_PREV,
-    Up = NV_FOCUS_DIR_UP,
-    Down = NV_FOCUS_DIR_DOWN,
-    Left = NV_FOCUS_DIR_LEFT,
-    Right = NV_FOCUS_DIR_RIGHT,
-    First = NV_FOCUS_DIR_FIRST,
-    Last = NV_FOCUS_DIR_LAST,
+    Next = 0,
+    Prev = 1,
+    Up = 2,
+    Down = 3,
+    Left = 4,
+    Right = 5,
+    First = 6,
+    Last = 7,
 }
 
-impl FocusMove {
-    /// Converts a raw `NV_FOCUS_DIR_*` byte into a typed [`FocusMove`].
-    #[inline]
-    pub const fn from_raw(raw: u8) -> Option<Self> {
-        match raw {
-            NV_FOCUS_DIR_NEXT => Some(Self::Next),
-            NV_FOCUS_DIR_PREV => Some(Self::Prev),
-            NV_FOCUS_DIR_UP => Some(Self::Up),
-            NV_FOCUS_DIR_DOWN => Some(Self::Down),
-            NV_FOCUS_DIR_LEFT => Some(Self::Left),
-            NV_FOCUS_DIR_RIGHT => Some(Self::Right),
-            NV_FOCUS_DIR_FIRST => Some(Self::First),
-            NV_FOCUS_DIR_LAST => Some(Self::Last),
-            _ => None,
-        }
-    }
+const _: () = {
+    assert!(FocusMove::Next as u8 == NV_FOCUS_DIR_NEXT);
+    assert!(FocusMove::Prev as u8 == NV_FOCUS_DIR_PREV);
+    assert!(FocusMove::Up as u8 == NV_FOCUS_DIR_UP);
+    assert!(FocusMove::Down as u8 == NV_FOCUS_DIR_DOWN);
+    assert!(FocusMove::Left as u8 == NV_FOCUS_DIR_LEFT);
+    assert!(FocusMove::Right as u8 == NV_FOCUS_DIR_RIGHT);
+    assert!(FocusMove::First as u8 == NV_FOCUS_DIR_FIRST);
+    assert!(FocusMove::Last as u8 == NV_FOCUS_DIR_LAST);
+};
 
-    /// Returns the raw `NV_FOCUS_DIR_*` byte representation.
-    #[inline]
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-}

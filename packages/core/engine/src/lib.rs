@@ -22,7 +22,7 @@ pub mod wake;
 pub mod tracker;
 
 pub use nativeview_abi as abi;
-use nativeview_abi::{DecodeError, FrameId, NodeId, SurfaceId};
+use nativeview_abi::{DecodeError, DurationUs, FrameId, NodeId, SurfaceId};
 use nativeview_store::{ChangeSet, NodeStore};
 
 pub use app::{
@@ -46,10 +46,10 @@ pub use hotreload::{
     HOT_PATCH_WIRE_MAGIC,
 };
 pub use persistence::{
-    write_file_atomic, Frame0File, Frame0Footer, Frame0Meta, Frame0Miss, PersistenceError,
-    StateFile, StateRecoveryStats, StateSaveOutcome, DEFAULT_FRAME0_FILE_NAME,
-    DEFAULT_STATE_FILE_NAME, FRAME0_FOOTER_SIZE, MAX_FRAME0_FILE_BYTES, MAX_STATE_FILE_BYTES,
-    STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
+    write_file_atomic, AppBuildId, Frame0File, Frame0Footer, Frame0Meta, Frame0Miss,
+    PersistenceError, StateByteLen, StateFile, StateRecoveryStats, StateSaveOutcome,
+    DEFAULT_FRAME0_FILE_NAME, DEFAULT_STATE_FILE_NAME, FRAME0_FOOTER_SIZE, MAX_FRAME0_FILE_BYTES,
+    MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE, STATE_FILE_MAGIC,
 };
 pub use profiler::{FrameProfiler, FrameTiming};
 
@@ -82,10 +82,10 @@ pub struct LayoutRect {
 pub struct BackendApplyStats {
     pub op_count: u32,
     pub mutation_count: u32,
-    pub decode_us: u64,
-    pub layout_us: u64,
-    pub diff_us: u64,
-    pub mount_us: u64,
+    pub decode_us: DurationUs,
+    pub layout_us: DurationUs,
+    pub diff_us: DurationUs,
+    pub mount_us: DurationUs,
 }
 
 #[derive(Debug)]
@@ -173,8 +173,8 @@ impl<B: StoreBackend> SurfaceRunner<B> {
             frame_id,
             op_count: stats.op_count,
             mutation_count: stats.mutation_count,
-            reconcile_us,
-            encode_us: 0,
+            reconcile_us: DurationUs(reconcile_us),
+            encode_us: DurationUs(0),
             decode_us: stats.decode_us,
             layout_us: stats.layout_us,
             diff_us: stats.diff_us,
@@ -195,8 +195,8 @@ impl<B: StoreBackend> SurfaceRunner<B> {
             frame_id,
             op_count: stats.op_count,
             mutation_count: stats.mutation_count,
-            reconcile_us,
-            encode_us: 0,
+            reconcile_us: DurationUs(reconcile_us),
+            encode_us: DurationUs(0),
             decode_us: stats.decode_us,
             layout_us: stats.layout_us,
             diff_us: stats.diff_us,

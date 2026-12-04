@@ -143,12 +143,7 @@ pub(crate) fn emit_embedded_benchmarks(
             snap.date, snap.machine.machine_id
         );
         for (k, m) in &snap.metrics {
-            let unit_str = match m.unit {
-                BenchUnit::Ns => "ns",
-                BenchUnit::Bytes => "bytes",
-                BenchUnit::Allocs => "allocs",
-                BenchUnit::Count => "count",
-            };
+            let unit_str = m.unit.as_str();
             let val = m.median.unwrap_or(m.value);
             assert!(val.is_finite(), "non-finite history metric `{k}`");
             let budget_expr = match m.budget {

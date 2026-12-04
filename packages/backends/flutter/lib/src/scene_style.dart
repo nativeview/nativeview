@@ -14,6 +14,16 @@ const int nvDefaultTextColor = 0xFF000000;
 Color nvColor(int packed) =>
     Color.fromARGB((packed >>> 24) & 0xFF, packed & 0xFF, (packed >>> 8) & 0xFF, (packed >>> 16) & 0xFF);
 
+/// Current Unix epoch seconds as a [BigInt], using an injected [clock] when present.
+BigInt nvCurrentEpochS(int Function()? clock) =>
+    BigInt.from(clock != null ? clock() : DateTime.now().millisecondsSinceEpoch ~/ 1000);
+
+/// Inherited `Typography.color` for [index], or [nvDefaultTextColor] when absent.
+int nvInheritedTextColor(SceneReader s, TableReader? typo, int index) {
+  final row = s.inheritedRowOf(typo, index, TypographyTable.color);
+  return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nvDefaultTextColor;
+}
+
 /// Inherited text attributes of one node.
 final class NvTextStyle {
   const NvTextStyle({

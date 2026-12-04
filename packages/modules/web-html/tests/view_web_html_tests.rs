@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{NodeId, SurfaceId};
+use nativeview_abi::{FrameId, NodeId, SurfaceId};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, ReactiveSurface, Show, Text};
@@ -35,7 +35,7 @@ fn raw_html_writes_tag_and_html_and_updates_reactively() {
             )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let raw = surface.store().get_by_test_id("raw").unwrap();
     let row = surface.store().try_row::<WebHtml>(raw).expect("WebHtml row");
     assert_eq!(row.tag(), "article");
@@ -54,7 +54,7 @@ fn raw_html_writes_tag_and_html_and_updates_reactively() {
         html.set("<p>Updated</p>".to_owned());
         tag.set(None);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     let raw_after = surface.store().get_by_test_id("raw").unwrap();
     assert_eq!(raw_after, raw);
@@ -98,7 +98,7 @@ fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
         }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
 
     let boundary = surface.store().get_by_test_id("boundary").unwrap();
     let b_row = surface
@@ -131,7 +131,7 @@ fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
     // Reactive role update `Input -> Output`.
     let role = role_slot.borrow().expect("role signal");
     surface.run_in_runtime(|| role.set(StreamSlotRole::Output));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(
         surface
             .store()
@@ -144,7 +144,7 @@ fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
     // Hiding the Show branch tears down all boundary nodes cleanly with zero leaked rows.
     let visible = show_slot.borrow().expect("visible signal");
     surface.run_in_runtime(|| visible.set(false));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
         assert!(

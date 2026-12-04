@@ -2,6 +2,7 @@
 
 #import <CoreText/CoreText.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
+#include <nv/host/apple_cg.h>
 #include <nv/host/bound_table.hpp>
 
 #include <algorithm>
@@ -14,11 +15,6 @@
 namespace nv::gauge::apple {
 
 namespace {
-
-inline CGColorSpaceRef srgb_space() noexcept {
-  static CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  return cs;
-}
 
 inline void set_rgba(CGContextRef ctx, uint32_t rgba, bool stroke) noexcept {
   const CGFloat r = static_cast<CGFloat>(rgba & 0xFFu) / 255.0;
@@ -67,7 +63,7 @@ struct CachedGaugeLine {
         static_cast<CFIndex>(sv.size()), kCFStringEncodingUTF8, false);
     if (str == nullptr) return false;
     CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fs, nullptr);
-    CGColorSpaceRef cs = srgb_space();
+    CGColorSpaceRef cs = nv_cg_srgb_space();
     const CGFloat comps[4] = {
         static_cast<CGFloat>(color_rgba & 0xFFu) / 255.0,
         static_cast<CGFloat>((color_rgba >> 8u) & 0xFFu) / 255.0,

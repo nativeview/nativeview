@@ -406,7 +406,7 @@ fn state_slab_cold_restore_and_hot_reload_three_way_merge() {
     let t_hr = Rc::new(RefCell::new(None));
     let mut app_hr = build_v1(1, "v2_new_title", Rc::clone(&c_hr), Rc::clone(&t_hr));
     app_hr
-        .stage_hot_reload(Some(&base_snap), &archived_snap, ConflictPolicy::PreferLocal)
+        .stage_hot_reload(Some(&base_snap), &archived_snap, SlabConflictPolicy::PreferLocal)
         .expect("stage hot reload");
     let _ = app_hr.render_frame(FrameId(1));
     assert_eq!(
@@ -684,7 +684,7 @@ fn state_file_roundtrip_and_corrupt_rejection() {
     });
 
     let outcome = nativeview_app::save_persisted_state(&path, 1, app1.surface()).expect("save");
-    assert!(outcome.byte_len > 24);
+    assert!(outcome.byte_len.0 > 24);
 
     // 2. Cold restart: persisted slot restores 777; volatile slot stays at default 100!
     let p2_sig = Rc::new(RefCell::new(None::<Signal<i32>>));

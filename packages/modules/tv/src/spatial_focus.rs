@@ -82,13 +82,37 @@ impl SpatialFocusNode {
     }
 }
 
+/// Monotonic microsecond timestamp carried on [`RemoteInput`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct RemoteTimestampUs(pub u64);
+
+impl RemoteTimestampUs {
+    #[inline]
+    pub const fn new(us: u64) -> Self {
+        Self(us)
+    }
+
+    #[inline]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for RemoteTimestampUs {
+    #[inline]
+    fn from(us: u64) -> Self {
+        Self(us)
+    }
+}
+
 /// Timestamped input fed to [`SpatialFocusEngine::handle_input`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemoteInput {
     pub action: RemoteAction,
     /// `true` for OS auto-repeat of a held key.
     pub repeat: bool,
-    pub timestamp_us: u64,
+    pub timestamp_us: RemoteTimestampUs,
 }
 
 /// Result of [`SpatialFocusEngine::handle_input`].
@@ -104,8 +128,13 @@ pub enum FocusOutcome {
     Action(RemoteAction),
 }
 
+/// Arena slot index inside [`SpatialFocusEngine::nodes`], or [`EMPTY_SLOT`] when absent.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FocusArenaSlot(u32);
+
 /// Arena slot sentinel for "no node at this index".
-const EMPTY_SLOT: u32 = u32::MAX;
+const EMPTY_SLOT: FocusArenaSlot = FocusArenaSlot(u32::MAX);
 
 /// Groups whose last focused node is remembered; the least recently focused group is evicted
 /// beyond this (long-lived apps visit unbounded numbers of dynamic shelves).
@@ -115,7 +144,7 @@ pub const GROUP_MEMORY_CAPACITY: usize = 64;
 #[derive(Debug, Clone, Default)]
 pub struct SpatialFocusEngine {
     nodes: Vec<SpatialFocusNode>,
-    slot_by_index: Vec<u32>,
+    slot_by_index: Vec<FocusArenaSlot>,
     /// Least recently focused group first.
     group_memory: Vec<(SpatialFocusGroupId, NodeId)>,
     focused: Option<NodeId>,
@@ -180,7 +209,7 @@ impl SpatialFocusEngine {
         if index >= self.slot_by_index.len() {
             self.slot_by_index.resize(index + 1, EMPTY_SLOT);
         }
-        self.slot_by_index[index] = arena_slot(self.nodes.len());
+        self.slot_by_index[index] = FocusArenaSlot(arena_slot(self.nodes.len()));
         self.nodes.push(node);
     }
 
@@ -204,7 +233,7 @@ impl SpatialFocusEngine {
         let removed = self.nodes.swap_remove(pos);
         self.slot_by_index[id.index()] = EMPTY_SLOT;
         if let Some(moved) = self.nodes.get(pos) {
-            self.slot_by_index[moved.id.index()] = arena_slot(pos);
+            self.slot_by_index[moved.id.index()] = FocusArenaSlot(arena_slot(pos));
         }
         self.forget(id);
         Some(removed)
@@ -359,7 +388,7 @@ impl SpatialFocusEngine {
                 self.nodes.swap_remove(i);
                 self.slot_by_index[id.index()] = EMPTY_SLOT;
                 if let Some(moved) = self.nodes.get(i) {
-                    self.slot_by_index[moved.id.index()] = arena_slot(i);
+                    self.slot_by_index[moved.id.index()] = FocusArenaSlot(arena_slot(i));
                 }
             } else {
                 i += 1;
@@ -371,7 +400,7 @@ impl SpatialFocusEngine {
     #[inline]
     pub fn would_admit(&self, input: &RemoteInput) -> bool {
         self.throttle
-            .would_admit(input.action, input.repeat, input.timestamp_us)
+            .would_admit(input.action, input.repeat, input.timestamp_us.0)
     }
 
     /// Dispatches timestamped input: throttles auto-repeat, moves focus on directional actions,
@@ -379,7 +408,7 @@ impl SpatialFocusEngine {
     pub fn handle_input(&mut self, input: RemoteInput) -> FocusOutcome {
         if !self
             .throttle
-            .admit(input.action, input.repeat, input.timestamp_us)
+            .admit(input.action, input.repeat, input.timestamp_us.0)
         {
             return FocusOutcome::Throttled;
         }
@@ -403,7 +432,7 @@ impl SpatialFocusEngine {
     #[inline]
     fn slot_at(&self, index: usize) -> Option<usize> {
         let slot = *self.slot_by_index.get(index)?;
-        (slot != EMPTY_SLOT).then_some(slot as usize)
+        (slot != EMPTY_SLOT).then_some(slot.0 as usize)
     }
 
     /// Arena position of exactly `id` (index and generation).
@@ -548,7 +577,7 @@ impl SpatialFocusEngine {
 /// below [`EMPTY_SLOT`].
 #[inline]
 fn arena_slot(pos: usize) -> u32 {
-    const _: () = assert!(NodeId::MAX_INDEX < EMPTY_SLOT);
+    const _: () = assert!(NodeId::MAX_INDEX < EMPTY_SLOT.0);
     pos as u32
 }
 

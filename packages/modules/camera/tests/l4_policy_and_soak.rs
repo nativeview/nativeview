@@ -174,9 +174,9 @@ fn property_negotiate_format_randomized_1200_cases_never_panics_and_stays_determ
             assert_eq!(a.format_index, None);
             assert_eq!(a.format_id, None);
         } else {
-            let idx = a.format_index.expect("non-empty format list must select an index");
+            let idx = a.format_index.expect("non-empty format list must select an index").0;
             assert!(idx < formats.len());
-            assert_eq!(a.format_id, Some(formats[idx].format_id));
+            assert_eq!(a.format_id.map(|v| v.0), Some(formats[idx].format_id));
             assert!(a.effective_fps.is_finite() && a.effective_fps >= 0.0);
         }
     }

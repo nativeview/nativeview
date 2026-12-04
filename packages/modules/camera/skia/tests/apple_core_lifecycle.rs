@@ -117,7 +117,7 @@ fn stop_recording_before_first_frame_does_not_deadlock() {
     )
     .expect("start standalone recorder");
     let meta = rec.stop().expect("stop with 0 frames must succeed cleanly");
-    assert_eq!(meta.duration_ms, 0);
+    assert_eq!(meta.duration_ms.0, 0);
     assert_eq!(meta.bytes_written, 0);
     assert!(!direct_path.exists(), "0-frame stop must not leave an empty corrupt file");
 
@@ -211,7 +211,7 @@ fn recorder_pause_before_first_frame_double_pause_resume_and_cancel_while_paused
     assert_eq!(rec.resume(), Err(NvModStatus::InvalidArg));
     assert!(out_path.exists());
     assert!(meta.bytes_written > 0);
-    assert!(meta.duration_ms < 400, "duration_ms={} must not include pre-start gap", meta.duration_ms);
+    assert!(meta.duration_ms.0 < 400, "duration_ms={} must not include pre-start gap", meta.duration_ms.0);
 
     // Cancel while paused deletes the partial file cleanly.
     let cancel_path = tmp.join("cancel_paused.mp4");

@@ -390,7 +390,7 @@ impl SurfaceRuntime {
             // non-core tables is never falsely tagged with `core_tables_schema_hash()`.
             let meta = Frame0Meta {
                 table_schema_hash: store.schema_hash_with_base(CORE_TABLE_DESCS),
-                app_build_id,
+                app_build_id: nativeview_engine::AppBuildId(app_build_id),
                 env_hash,
             };
             Frame0File::encode(store, meta).map_err(|e| match e {
@@ -440,7 +440,7 @@ impl SurfaceRuntime {
         })?;
         let meta = Frame0Meta {
             table_schema_hash: core_tables_schema_hash(),
-            app_build_id,
+            app_build_id: nativeview_engine::AppBuildId(app_build_id),
             env_hash,
         };
         let (footer, payload) = match Frame0File::read_and_validate(path, meta) {

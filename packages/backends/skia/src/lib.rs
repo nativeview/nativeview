@@ -479,7 +479,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.last_commit_dirty_kind = dirty_kind;
         self.last_commit_chunks_delta = chunks_delta as u32;
         self.plugin_dirty_scratch = plugin_dirty;
-        stats.mount_us = t_mount.elapsed().as_micros() as u64;
+        stats.mount_us = nativeview_abi::DurationUs(t_mount.elapsed().as_micros() as u64);
         stats.mutation_count = match dirty_kind {
             SceneDirtyKind::None => 0,
             SceneDirtyKind::CompositeOnly => (changes.touched.len().max(scroll_changed)) as u32,

@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_reactive::{
     on_cleanup, throw_ui_error, try_use_context, LocalSignal, SharedSignal, Signal,
     SuspenseContext, UiError,
@@ -72,7 +72,7 @@ fn control_flow_and_modifiers_untrack_child_mount_reads() {
             ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(show_mounts.get(), 1);
     assert_eq!(for_mounts.get(), 1);
     assert_eq!(for_keyed_mounts.get(), 1);
@@ -81,7 +81,7 @@ fn control_flow_and_modifiers_untrack_child_mount_reads() {
 
     // Mutating `inner` must NOT re-trigger any outer control-flow / boundary / when effect!
     surface.run_in_runtime(|| inner_sig_h.borrow().expect("inner").set(2));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(show_mounts.get(), 1);
     assert_eq!(for_mounts.get(), 1);
     assert_eq!(for_keyed_mounts.get(), 1);
@@ -159,13 +159,13 @@ fn for_cleanup_and_table_effect_write_source_local_signal_without_borrow_conflic
             }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     surface.run_in_runtime(|| {
         list_h.borrow().expect("list").set(vec![1]);
         keyed_h.borrow().expect("keyed").set(vec![10]);
         eff_sig_h.borrow().expect("eff").set(1);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert_eq!(cleanup_writes.get(), 2);
     assert_eq!(effect_writes.get(), 1);
@@ -191,8 +191,8 @@ fn dropping_surface_b_inside_surface_a_runtime_preserves_surface_a_triggers() {
         Text(move || format!("B={}", h.get()))
     });
 
-    surface_a.reconcile(1);
-    surface_b.reconcile(1);
+    surface_a.reconcile(FrameId(1));
+    surface_b.reconcile(FrameId(1));
 
     // Drop Surface B WHILE Surface A's runtime is entered!
     surface_a.run_in_runtime(move || {
@@ -201,7 +201,7 @@ fn dropping_surface_b_inside_surface_a_runtime_preserves_surface_a_triggers() {
 
     // Mutate `shared` -> Surface A's trigger must still be alive and update cleanly!
     shared.set(77);
-    surface_a.reconcile(2);
+    surface_a.reconcile(FrameId(2));
     let node_a = surface_a.store().children(NodeId::ROOT)[0];
     assert_eq!(surface_a.store().row::<TextContent>(node_a).text(), "A=77");
 }
@@ -261,17 +261,17 @@ fn suspense_boundary_fallback_inherits_outer_context_not_self() {
             ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let inner_ctx = inner_ctx_h.borrow().clone().expect("inner ctx");
     let guard = surface.run_in_runtime(|| inner_ctx.suspend());
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     assert!(
         fallback_ctx_is_outer.get(),
         "inner SuspenseBoundary fallback must inherit outer SuspenseContext, not self"
     );
     surface.run_in_runtime(|| drop(guard));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
 }
 
 #[test]
@@ -330,7 +330,7 @@ fn for_lists_clean_up_on_panic_and_stop_on_non_unwinding_fault() {
             ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(*mounted_for.borrow(), vec![0, 1]);
     assert_eq!(*mounted_keyed.borrow(), vec![0, 1]);
     assert_eq!(*mounted_range.borrow(), vec![0, 1, 2]);
@@ -367,9 +367,9 @@ fn for_lists_clean_up_on_panic_and_stop_on_non_unwinding_fault() {
             |_, _| Text("panic-recovered"),
         )
     });
-    panic_surface.reconcile(1);
+    panic_surface.reconcile(FrameId(1));
     panic_surface.run_in_runtime(|| keys_h.borrow().expect("keys").set(vec![2, 99, 100]));
-    panic_surface.reconcile(2);
+    panic_surface.reconcile(FrameId(2));
     let root_kids = panic_surface.store().children(NodeId::ROOT);
     assert_eq!(root_kids.len(), 1);
     assert_eq!(
@@ -403,7 +403,7 @@ fn lazy_shared_signal_props_construct_outside_runtime_and_bind_to_child_scope() 
         }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let outer = surface.store().children(NodeId::ROOT)[0];
     let mounted = surface.store().children(outer)[0];
     let txt = surface.store().children(mounted)[0];
@@ -412,13 +412,13 @@ fn lazy_shared_signal_props_construct_outside_runtime_and_bind_to_child_scope() 
 
     op_shared.set(0.75);
     text_shared.set(String::from("updated"));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert!((surface.store().row::<Visual>(mounted).opacity() - 0.75).abs() < 1e-6);
     assert_eq!(surface.store().row::<TextContent>(txt).text(), "updated");
 
     // Flipping `Show` off disposes the child scope and unsubscribes the lazy `SharedSignal`s cleanly.
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(false));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     assert!(surface.store().children(outer).is_empty());
 }
 
@@ -448,22 +448,22 @@ fn for_caches_computed_key_once_and_show_skips_empty_fallback_scope() {
             .child(Show::new(show, Node::new))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     // 3 initial items -> `key_fn` called strictly 3 times (never twice per new row!).
     assert_eq!(key_calls.get(), 3);
 
     // Insert 1 new item -> 4 items in list -> strictly 4 calls (total 7).
     surface.run_in_runtime(|| list_h.borrow().expect("list").set(vec![1, 2, 3, 4]));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(key_calls.get(), 7);
 
     // Toggle `Show` (with no fallback) false -> true -> false cleanly.
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(true));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     let root = surface.store().children(NodeId::ROOT)[0];
     assert_eq!(surface.store().children(root).len(), 5);
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(false));
-    surface.reconcile(4);
+    surface.reconcile(FrameId(4));
     assert_eq!(surface.store().children(root).len(), 4);
     let _ = Range::<usize>::default();
 }

@@ -2,6 +2,7 @@
 
 #import <CoreText/CoreText.h>
 #include <nv/date_text/nv_date_text_tables.generated.h>
+#include <nv/host/apple_cg.h>
 #include <nv/host/bound_table.hpp>
 
 #include <algorithm>
@@ -18,11 +19,6 @@
 namespace nv::date_text::apple {
 
 namespace {
-
-inline CGColorSpaceRef srgb_space() noexcept {
-  static CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  return cs;
-}
 
 inline uint64_t abs_diff_i64(int64_t a, int64_t b) noexcept {
   const uint64_t ua = static_cast<uint64_t>(a) ^ (uint64_t{1} << 63u);
@@ -237,7 +233,7 @@ struct CachedDateLine {
         static_cast<CFIndex>(sv.size()), kCFStringEncodingUTF8, false);
     if (str == nullptr) return false;
     CTFontRef font = create_monospaced_digit_font(fs, weight, it);
-    CGColorSpaceRef cs = srgb_space();
+    CGColorSpaceRef cs = nv_cg_srgb_space();
     const CGFloat comps[4] = {
         static_cast<CGFloat>(rgba & 0xFFu) / 255.0,
         static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0,
@@ -335,10 +331,6 @@ struct DateTextNodeState {
 class DateTextPaintComponent final : public nv::apple::PaintComponent {
  public:
   explicit DateTextPaintComponent(std::optional<int64_t> fixed_now_s) noexcept : fixed_now_s_(fixed_now_s) {}
-  ~DateTextPaintComponent() override {
-    *alive_ = false;
-    cancel_timer();
-  }
 
   uint64_t table_key() const noexcept override { return NV_TABLE_DATE_TEXT_KEY; }
   bool watches_typography() const noexcept override { return true; }
@@ -349,8 +341,7 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
 
   void prune_inactive(const nv::host::SceneReader &scene) noexcept override {
     nv::host::prune_inactive_primary_nodes(scene, table_, nodes_);
-    std::erase_if(live_nodes_, [&](uint32_t nid) { return nodes_.find(nid) == nodes_.end(); });
-    update_timer();
+    ticker_.prune_against(nodes_, !fixed_now_s_.has_value());
   }
 
   void prepare_batch(const nv::host::SceneReader &scene,
@@ -365,19 +356,19 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
                      bool full) override {
     (void)binder;
     (void)resources;
-    if (invalidate_node != nil) invalidate_node_ = [invalidate_node copy];
+    ticker_.set_invalidate(invalidate_node);
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
     if (full) prune_inactive(scene);
     for (const uint32_t nid : detached_owners) {
       nodes_.erase(nid);
-      live_nodes_.erase(nid);
+      ticker_.erase(nid);
     }
 
     auto sync_node = [&](uint32_t nid, bool) {
       const uint32_t idx = nv::host::node_index(nid);
       const NvNodeRow *node_row = scene.row(idx);
       if (node_row == nullptr || node_row->primary_slot != my_slot || !table_.has(idx)) {
-        live_nodes_.erase(nid);
+        ticker_.erase(nid);
         if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
         return;
       }
@@ -394,8 +385,7 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
       next.text_align = style.text_align;
       next.color_rgba = style.color;
 
-      if (next.is_time_varying()) live_nodes_.insert(nid);
-      else live_nodes_.erase(nid);
+      ticker_.set_live(nid, next.is_time_varying());
 
       auto it = nodes_.find(nid);
       if (it == nodes_.end()) {
@@ -416,7 +406,7 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
     };
 
     nv::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
-    update_timer();
+    ticker_.sync(!fixed_now_s_.has_value());
   }
 
   void paint(const nv::apple::PaintContext &paint) const noexcept override {
@@ -439,8 +429,7 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
 
   void clear() noexcept override {
     nodes_.clear();
-    live_nodes_.clear();
-    cancel_timer();
+    ticker_.clear();
   }
 
   bool has_payload(uint32_t node_id) const noexcept override {
@@ -452,47 +441,10 @@ class DateTextPaintComponent final : public nv::apple::PaintComponent {
   }
 
  private:
-  void cancel_timer() noexcept {
-    if (timer_ != nil) {
-      dispatch_source_cancel(timer_);
-      timer_ = nil;
-    }
-  }
-
-  void update_timer() noexcept {
-    if (fixed_now_s_.has_value() || live_nodes_.empty() || invalidate_node_ == nil) {
-      cancel_timer();
-      return;
-    }
-    if (timer_ != nil) return;
-    timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    if (timer_ == nil) return;
-    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
-    std::shared_ptr<bool> alive = alive_;
-    DateTextPaintComponent *self = this;
-    dispatch_source_set_event_handler(timer_, ^{
-      if (!*alive) return;
-      self->on_timer_tick();
-    });
-    dispatch_resume(timer_);
-  }
-
-  void on_timer_tick() noexcept {
-    if (live_nodes_.empty() || invalidate_node_ == nil) {
-      cancel_timer();
-      return;
-    }
-    NvAppleInvalidateNode cb = invalidate_node_;
-    for (const uint32_t nid : live_nodes_) cb(nid);
-  }
-
   std::optional<int64_t> fixed_now_s_;
   nv::host::BoundTable table_;
   std::unordered_map<uint32_t, DateTextNodeState> nodes_;
-  std::unordered_set<uint32_t> live_nodes_;
-  NvAppleInvalidateNode invalidate_node_ = nil;
-  dispatch_source_t timer_ = nil;
-  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+  nv::apple::LiveNodeTicker ticker_;
 };
 
 }  // namespace

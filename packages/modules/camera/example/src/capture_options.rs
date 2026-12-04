@@ -132,7 +132,7 @@ pub fn active_format(
     }
     negotiate_format(formats, &[])
         .format_index
-        .and_then(|idx| formats.get(idx))
+        .and_then(|idx| formats.get(idx.0))
 }
 
 /// Available `max_photo_dimensions` choices for the active format: `[None (Auto), dims...]`.

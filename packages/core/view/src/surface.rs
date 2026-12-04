@@ -18,9 +18,8 @@ use nativeview_engine::{
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 use nativeview_reactive::{
-    dispose_scope, flush_with_payload, in_scope, ConflictPolicy, FlushMode, FlushResult,
-    ReactiveRuntime, ScopeId, SharedAtomBridge, SnapshotError, StateSlab, WaitForWork,
-    MAX_FLUSH_PASSES,
+    dispose_scope, flush_with_payload, in_scope, FlushMode, FlushResult, ReactiveRuntime, ScopeId,
+    SharedAtomBridge, SlabConflictPolicy, SnapshotError, StateSlab, WaitForWork, MAX_FLUSH_PASSES,
 };
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeSlotTable, NodeStore, ValidatedEvents};
@@ -175,7 +174,7 @@ impl ReactiveSurface {
     /// [`NodeStore`] (ideal for synchronous SSR / snapshot testing).
     pub fn render_to_store<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> NodeStore {
         let mut surface = Self::new(SurfaceId::ROOT, root);
-        let _ = surface.reconcile(1);
+        let _ = surface.reconcile(FrameId(1));
         // Dispose `ScopeId::ROOT` without a `PayloadCarrier` so reactive scopes/tasks tear down
         // while `on_node_cleanup` callbacks preserve the materialized nodes, then swap out `store`.
         {
@@ -321,7 +320,7 @@ impl ReactiveSurface {
 
     /// Reconciles pending reactive effects, batched `dirty_parents`, optional hot patches, and
     /// connected `on_post_mount` hooks inside a single `NodeStore` `Transaction`.
-    pub fn reconcile(&mut self, _frame_id: u64) -> &ChangeSet {
+    pub fn reconcile(&mut self, _frame_id: FrameId) -> &ChangeSet {
         let _enter = self.runtime.enter();
         let _ = self.shared_bridge.sync_dirty();
 
@@ -429,7 +428,7 @@ impl ReactiveSurface {
     /// Convenience wrapper accepting [`FrameId`].
     #[inline]
     pub fn reconcile_frame(&mut self, frame_id: FrameId) -> &ChangeSet {
-        self.reconcile(frame_id.0)
+        self.reconcile(frame_id)
     }
 
     /// Reconciles `frame_id` and commits directly into `backend` with zero wire serialization.
@@ -439,12 +438,12 @@ impl ReactiveSurface {
         frame_id: FrameId,
         backend: &mut B,
     ) -> Result<BackendApplyStats, BackendError> {
-        let _ = self.reconcile(frame_id.0);
+        let _ = self.reconcile(frame_id);
         backend.commit(&self.store, &self.last_changes)
     }
 
     /// Reconciles `frame_id` and encodes the resulting `ChangeSet` into `out` as `NV02` wire bytes.
-    pub fn render_nv02(&mut self, frame_id: u64, out: &mut Vec<u8>) {
+    pub fn render_nv02(&mut self, frame_id: FrameId, out: &mut Vec<u8>) {
         let _ = self.reconcile(frame_id);
         out.clear();
         self.wire_encoder
@@ -453,7 +452,7 @@ impl ReactiveSurface {
 
     /// Reconciles `frame_id` and returns a borrowed `NV02` slice valid until the next frame
     /// (returns `&[]` on clean frames once already mounted).
-    pub fn render_nv02_slice(&mut self, frame_id: u64) -> &[u8] {
+    pub fn render_nv02_slice(&mut self, frame_id: FrameId) -> &[u8] {
         let was_mounted = self.root_mounted;
         let _ = self.reconcile(frame_id);
         self.wire_buf.clear();
@@ -566,7 +565,7 @@ impl ReactiveSurface {
         &self,
         base: Option<&[u8]>,
         archived: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         self.runtime.stage_hot_reload(base, archived, policy)
     }

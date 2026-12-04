@@ -46,17 +46,7 @@ enum WlCommand {
     Shutdown,
 }
 
-struct SharedQueue {
-    cmds: Mutex<VecDeque<WlCommand>>,
-    wake_write_fd: RawFd,
-}
-
-impl SharedQueue {
-    fn push(&self, cmd: WlCommand) {
-        self.cmds.lock().unwrap_or_else(|e| e.into_inner()).push_back(cmd);
-        notify_wake_pipe(self.wake_write_fd);
-    }
-}
+type SharedQueue = super::WakeQueue<WlCommand>;
 
 fn read_offer_pipe_bounded(read_fd: OwnedFd) -> Result<Vec<u8>, ServiceError> {
     let raw = read_fd.as_raw_fd();
@@ -398,10 +388,7 @@ impl WaylandClipboard {
         let conn = Connection::from_backend(backend);
         let (wake_read, wake_write) = create_nonblocking_pipe()?;
         let wake_write_fd = wake_write.as_raw_fd();
-        let queue = Arc::new(SharedQueue {
-            cmds: Mutex::new(VecDeque::new()),
-            wake_write_fd,
-        });
+        let queue = Arc::new(SharedQueue::new(wake_write_fd));
         let worker_queue = Arc::clone(&queue);
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<(), ServiceError>>(1);
 

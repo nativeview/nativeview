@@ -260,51 +260,59 @@ impl fmt::Display for AnchorKey {
     }
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default)]
+struct StreamByteLen(u64);
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default)]
+struct StripeBufLen(usize);
+
 /// Streaming **XXH64** producing digests identical to [`xxh64`] for any chunking.
 #[derive(Debug, Clone)]
 pub struct Xxh64Hasher {
-    total_len: u64,
+    total_len: StreamByteLen,
     seed: u64,
     lanes: [u64; 4],
     buf: [u8; 32],
-    buf_len: usize,
+    buf_len: StripeBufLen,
 }
 
 impl Xxh64Hasher {
     #[inline]
     pub const fn new(seed: u64) -> Self {
         Self {
-            total_len: 0,
+            total_len: StreamByteLen(0),
             seed,
             lanes: init_lanes(seed),
             buf: [0; 32],
-            buf_len: 0,
+            buf_len: StripeBufLen(0),
         }
     }
 
     /// Feeds `bytes` into the digest. `const`, so compile-time schema hashes stream like runtime ones.
     pub const fn update(&mut self, bytes: &[u8]) {
-        self.total_len = self.total_len.wrapping_add(bytes.len() as u64);
+        self.total_len.0 = self.total_len.0.wrapping_add(bytes.len() as u64);
         let mut i = 0;
-        if self.buf_len > 0 {
-            while self.buf_len < 32 && i < bytes.len() {
-                self.buf[self.buf_len] = bytes[i];
-                self.buf_len += 1;
+        if self.buf_len.0 > 0 {
+            while self.buf_len.0 < 32 && i < bytes.len() {
+                self.buf[self.buf_len.0] = bytes[i];
+                self.buf_len.0 += 1;
                 i += 1;
             }
-            if self.buf_len < 32 {
+            if self.buf_len.0 < 32 {
                 return;
             }
             self.lanes = stripe(self.lanes, &self.buf, 0);
-            self.buf_len = 0;
+            self.buf_len.0 = 0;
         }
         while i + 32 <= bytes.len() {
             self.lanes = stripe(self.lanes, bytes, i);
             i += 32;
         }
         while i < bytes.len() {
-            self.buf[self.buf_len] = bytes[i];
-            self.buf_len += 1;
+            self.buf[self.buf_len.0] = bytes[i];
+            self.buf_len.0 += 1;
             i += 1;
         }
     }
@@ -331,12 +339,12 @@ impl Xxh64Hasher {
     /// Digest of everything fed so far (the hasher stays usable).
     #[inline]
     pub const fn digest(&self) -> u64 {
-        let h = if self.total_len >= 32 {
+        let h = if self.total_len.0 >= 32 {
             converge(self.lanes)
         } else {
             self.seed.wrapping_add(PRIME5)
         };
-        finalize(h.wrapping_add(self.total_len), &self.buf, 0, self.buf_len)
+        finalize(h.wrapping_add(self.total_len.0), &self.buf, 0, self.buf_len.0)
     }
 }
 

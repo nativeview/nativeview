@@ -49,7 +49,7 @@ mod native {
         let store = build_1k_store();
         let meta = Frame0Meta {
             table_schema_hash: core_tables_schema_hash(),
-            app_build_id: 0x0001_0002_0003_0004,
+            app_build_id: nativeview_engine::AppBuildId(0x0001_0002_0003_0004),
             env_hash: 0x0005_0006_0007_0008,
         };
         let encoded_frame0 = Frame0File::encode(&store, meta).expect("encode bench frame0");

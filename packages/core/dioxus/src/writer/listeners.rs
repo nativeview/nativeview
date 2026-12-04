@@ -15,6 +15,11 @@ use crate::table_attr::{TableAttr, TableWriter};
 
 use super::{NvMutationWriter, StoreMutationTx};
 
+/// Per-node bitset of non-table Dioxus listeners (`ontableevent` / `CustomEvent`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct AuxEventFlags(pub(crate) u8);
+
 /// [`NvMutationWriter::aux_event_flags`] bit of a generic `ontableevent` handler.
 const AUX_TABLE_EVENT: u8 = 1 << 0;
 /// [`NvMutationWriter::aux_event_flags`] bit of any custom named (`CustomEvent`) handler.
@@ -102,7 +107,8 @@ impl NvMutationWriter {
                 break;
             }
             let has_custom =
-                (self.aux_event_flags.get(nid.index()).copied().unwrap_or(0) & AUX_CUSTOM_EVENT)
+                (self.aux_event_flags.get(nid.index()).copied().unwrap_or_default().0
+                    & AUX_CUSTOM_EVENT)
                     != 0;
             if has_custom && let Some(el_id) = self.element_id_of(nid) {
                 return Some(el_id);
@@ -122,7 +128,9 @@ impl NvMutationWriter {
         slot: Option<nativeview_store::TableSlot>,
         bit: u32,
     ) -> bool {
-        if (self.aux_event_flags.get(nid.index()).copied().unwrap_or(0) & AUX_TABLE_EVENT) != 0 {
+        if (self.aux_event_flags.get(nid.index()).copied().unwrap_or_default().0 & AUX_TABLE_EVENT)
+            != 0
+        {
             return true;
         }
         slot.is_some_and(|s| (self.store.node_events_mask(s, nid) & bit) != 0)
@@ -189,11 +197,11 @@ impl StoreMutationTx<'_, '_> {
         let idx = node.index();
         if set {
             if idx >= self.aux_event_flags.len() {
-                self.aux_event_flags.resize(idx + 1, 0);
+                self.aux_event_flags.resize(idx + 1, AuxEventFlags(0));
             }
-            self.aux_event_flags[idx] |= bit;
+            self.aux_event_flags[idx].0 |= bit;
         } else if let Some(slot) = self.aux_event_flags.get_mut(idx) {
-            *slot &= !bit;
+            slot.0 &= !bit;
         }
     }
 

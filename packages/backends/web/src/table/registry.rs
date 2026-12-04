@@ -339,8 +339,7 @@ impl WebTableRegistry {
 
     #[inline]
     pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
-        let reg = self.slots.registered_mask();
-        if reg == 0 { 0 } else { store.node_tables(node).raw() & reg }
+        self.slots.active_mask(store, node)
     }
 
     /// Whether a plugin on `node` owns its DOM children ([`WebTableSystem::owns_children`]).

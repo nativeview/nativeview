@@ -59,7 +59,7 @@ pub use signal::{
     Callback, CopyProp, LocalSignal, ReadSignal, Signal, StoredValue, Trigger, WriteSignal,
 };
 pub use state_slab::{
-    callsite_slot_key, combine_type_tag, merge_three_way, slot_key, ConflictPolicy, FlatRes,
+    callsite_slot_key, combine_type_tag, merge_three_way, slot_key, FlatRes, SlabConflictPolicy,
     FlatSlice, FlatSliceIter, FlatState, FlatStateOwned, FlatStr, FlatVec, HydrationReport,
     MergeOutcome, SlabData, SlotHeader, SnapshotError, StateSlab, MAX_ZST_VEC_LEN,
     SLOT_HEADER_BYTES, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE,

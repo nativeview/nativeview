@@ -22,7 +22,9 @@ pub fn scan_lex_views(lex: &Lex<'_>, rel_file: &str) -> Vec<ParsedViewCall> {
     calls
 }
 
-fn is_macro_rules_at(lex: &Lex<'_>, pos: usize, end: usize) -> Option<usize> {
+/// If `lex` starts a `macro_rules! <name> { ... }` definition at `pos`, returns the token index
+/// immediately after its closing delimiter.
+pub fn is_macro_rules_at(lex: &Lex<'_>, pos: usize, end: usize) -> Option<usize> {
     if pos + 3 < end
         && lex.is_ident(pos, "macro_rules")
         && lex.is_punct(pos + 1, b'!')

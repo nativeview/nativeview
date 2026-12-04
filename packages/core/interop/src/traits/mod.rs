@@ -15,21 +15,25 @@ pub mod reactive;
 mod resolver;
 mod store;
 mod types;
+mod window;
 
 pub use builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
 pub use environment::{TraitEnvironment, TraitOverrides};
 #[cfg(feature = "reactive")]
 pub use reactive::{
-    decode_keyboard_insets_payload, decode_safe_area_insets_payload, dispatch_window_inset_events,
-    provide_root_trait_store, use_environment, use_trait, use_trait_store, use_trait_with_source,
-    ReactiveTraitStore, TraitScopeContext, WindowTraitDispatch,
+    dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
+    use_trait_store, use_trait_with_source, ReactiveTraitStore, TraitScopeContext,
 };
 pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};
+pub use window::{
+    decode_keyboard_insets_payload, decode_safe_area_insets_payload,
+    dispatch_window_inset_records, WindowInsetSink, WindowTraitDispatch,
+};
 pub use types::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, CanHover, ColorScheme,
     ContainerSize, DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit,
-    KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOs, PointerKind,
+    KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOs, PointerKind, ViewportOrientation,
     ReducedMotion, SafeAreaInsets, ScaleFactor, SizeClass, TextScale, UiDensity, VerticalSizeClass,
     VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };

@@ -52,7 +52,7 @@ pub use hit::helpers::paragraph_content_insets;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
-pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
+pub use scroll::{ScrollChainOutcome, ScrollOffsets, push_unique_node, scroll_axes_allow};
 pub use scroll::engine::{
     InstantScrollPhysics, ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
     ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,

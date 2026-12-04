@@ -14,7 +14,7 @@ use crate::effect::FlushResult;
 use crate::executor::{SurfaceWakeInner, SurfaceWaker, WaitForWork};
 use crate::ids::{DepId, ReactiveError, ScopeId};
 use crate::scope::dispose_scope_inner;
-use crate::state_slab::{ConflictPolicy, HydrationReport, SnapshotError, StateSlab};
+use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, StateSlab};
 
 pub(crate) use core::{
     CallbackSlot, DerivedPropSlot, LocalEntry, ObserverFrame, RuntimeCore, StoredEntry, TriggerSlot,
@@ -332,7 +332,7 @@ impl ReactiveRuntime {
         &self,
         base: Option<&[u8]>,
         archived: &[u8],
-        policy: ConflictPolicy,
+        policy: SlabConflictPolicy,
     ) -> Result<(), SnapshotError> {
         self.with_state_slab_mut(|s| s.stage_hot_reload(base, archived, policy))
     }

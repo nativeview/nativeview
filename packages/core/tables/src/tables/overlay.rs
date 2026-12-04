@@ -128,41 +128,23 @@ pub enum OverlayPlacement {
 impl OverlayPlacement {
     #[inline]
     pub const fn side(self) -> Side {
-        match self {
-            Self::Top | Self::TopStart | Self::TopEnd => Side::Top,
-            Self::Bottom | Self::BottomStart | Self::BottomEnd => Side::Bottom,
-            Self::Left | Self::LeftStart | Self::LeftEnd => Side::Left,
-            Self::Right | Self::RightStart | Self::RightEnd => Side::Right,
-        }
+        [Side::Top, Side::Bottom, Side::Left, Side::Right][(self as usize) / 3]
     }
 
     #[inline]
     pub const fn alignment(self) -> Alignment {
-        match self {
-            Self::Top | Self::Bottom | Self::Left | Self::Right => Alignment::Center,
-            Self::TopStart | Self::BottomStart | Self::LeftStart | Self::RightStart => {
-                Alignment::Start
-            }
-            Self::TopEnd | Self::BottomEnd | Self::LeftEnd | Self::RightEnd => Alignment::End,
-        }
+        [Alignment::Center, Alignment::Start, Alignment::End][(self as usize) % 3]
     }
 
     #[inline]
     pub const fn from_side_align(side: Side, align: Alignment) -> Self {
-        match (side, align) {
-            (Side::Top, Alignment::Center) => Self::Top,
-            (Side::Top, Alignment::Start) => Self::TopStart,
-            (Side::Top, Alignment::End) => Self::TopEnd,
-            (Side::Bottom, Alignment::Center) => Self::Bottom,
-            (Side::Bottom, Alignment::Start) => Self::BottomStart,
-            (Side::Bottom, Alignment::End) => Self::BottomEnd,
-            (Side::Left, Alignment::Center) => Self::Left,
-            (Side::Left, Alignment::Start) => Self::LeftStart,
-            (Side::Left, Alignment::End) => Self::LeftEnd,
-            (Side::Right, Alignment::Center) => Self::Right,
-            (Side::Right, Alignment::Start) => Self::RightStart,
-            (Side::Right, Alignment::End) => Self::RightEnd,
-        }
+        const TABLE: [[OverlayPlacement; 3]; 4] = [
+            [OverlayPlacement::TopStart, OverlayPlacement::Top, OverlayPlacement::TopEnd],
+            [OverlayPlacement::BottomStart, OverlayPlacement::Bottom, OverlayPlacement::BottomEnd],
+            [OverlayPlacement::LeftStart, OverlayPlacement::Left, OverlayPlacement::LeftEnd],
+            [OverlayPlacement::RightStart, OverlayPlacement::Right, OverlayPlacement::RightEnd],
+        ];
+        TABLE[side as usize][align as usize]
     }
 
     /// Flips the primary side (`Bottom -> Top`, `RightStart -> LeftStart`) while keeping alignment.

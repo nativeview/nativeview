@@ -368,10 +368,11 @@ pub fn ChartView(
         | ChartKind::Treemap
         | ChartKind::Heatmap => 200.0,
     };
+    let scaled_default_h = theme.scaled_control_px(default_h);
     let base_style = TypedStyle::new()
         .width_pct(100.0)
         .min_width_px(0.0)
-        .height_px(default_h)
+        .min_height_px(scaled_default_h)
         .color(theme.text.primary)
         .merge_opt(nv_style.as_ref());
 
@@ -384,7 +385,7 @@ pub fn ChartView(
             ChartKind::Sparkline => 120.0,
             _ => 640.0,
         };
-        (style_w.unwrap_or(def_w), style_h.unwrap_or(default_h))
+        (style_w.unwrap_or(def_w), style_h.unwrap_or(scaled_default_h))
     });
     #[cfg(not(target_arch = "wasm32"))]
     let spec_for_hit = on_select.as_ref().map(|_| spec.clone());
@@ -458,7 +459,8 @@ pub fn ChartView(
 mod tests {
     use std::sync::Arc;
 
-    use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+    use nativeview_abi::{FrameId, SurfaceId};
+    use crate::theme::Theme;
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_image::{read_image_src, Image as ImageTable, ImageFit, ImageSampling, ImageSrc, ImageSrcView};
     use nativeview_store::Rgba;
@@ -485,7 +487,7 @@ mod tests {
                         alt: Some("Photo".to_owned()),
                         fit: ImageFit::Contain,
                         sampling: ImageSampling::High,
-                        tint: Some(ColorRgba::rgba(10, 20, 30, 255)),
+                        tint: Some(Theme::default().text.primary),
                         intrinsic_width: Some(640),
                         intrinsic_height: Some(480),
                     }
@@ -526,7 +528,11 @@ mod tests {
         assert_eq!(lbl_img.alt(), "Photo");
         assert_eq!(lbl_img.fit(), ImageFit::Contain);
         assert_eq!(lbl_img.sampling(), ImageSampling::High);
-        assert_eq!(lbl_img.tint(), Some(Rgba::new(10, 20, 30, 255)));
+        let expected_tint = Theme::default().text.primary;
+        assert_eq!(
+            lbl_img.tint(),
+            Some(Rgba::new(expected_tint.r, expected_tint.g, expected_tint.b, expected_tint.a))
+        );
         assert_eq!(lbl_img.intrinsic_width(), Some(640));
         assert_eq!(lbl_img.intrinsic_height(), Some(480));
 

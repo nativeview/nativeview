@@ -320,7 +320,7 @@ mod imp {
             Ok((
                 PersistOutcome {
                     generation: 0,
-                    byte_len: 0,
+                    byte_len: nativeview_engine::StateByteLen(0),
                     payload_checksum: 0,
                 },
                 Frame0Footer {

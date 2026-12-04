@@ -186,11 +186,11 @@ fn scaffolded_modules_pass_every_repository_guard() {
                 .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
                 .unwrap_or_default();
             assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nativeview] tables");
-            let cli_file = plan.files.iter().find(|f| f.rel == "packages/tools/cli/Cargo.toml").expect("cli Cargo.toml edit");
-            let cli_toml: toml::Table = cli_file.content.parse().expect("edited cli Cargo.toml parses");
-            let cli_deps = cli_toml["dependencies"].as_table().expect("cli dependencies");
+            let xtask_file = plan.files.iter().find(|f| f.rel == "packages/tools/xtask/Cargo.toml").expect("xtask Cargo.toml edit");
+            let xtask_toml: toml::Table = xtask_file.content.parse().expect("edited xtask Cargo.toml parses");
+            let xtask_deps = xtask_toml["dependencies"].as_table().expect("xtask dependencies");
             let root_pkg = format!("nativeview-{}", plan.name.kebab);
-            assert!(cli_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] cli/Cargo.toml missing {root_pkg}");
+            assert!(xtask_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] xtask/Cargo.toml missing {root_pkg}");
         }
         if plan.request.component {
             let opt = nv_meta

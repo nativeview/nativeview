@@ -46,7 +46,7 @@ use nativeview_abi::ValidatedEvent;
 use nativeview_backend_web::{WebBackend, WebKeyContext, WebKeyDispatcher, WebKeyDown};
 use nativeview_engine::ext::input::{DefaultAction, Disposition, InputHookId, InputInterceptor};
 use nativeview_tv::{
-    DEFAULT_REPEAT_INTERVAL_US, FocusOutcome, NodeId, RemoteAction, RemoteInput,
+    DEFAULT_REPEAT_INTERVAL_US, FocusOutcome, NodeId, RemoteAction, RemoteInput, RemoteTimestampUs,
     SpatialFocusEngine, TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
 
@@ -298,7 +298,7 @@ impl WebTvController {
         let input = RemoteInput {
             action,
             repeat: ev.repeat(),
-            timestamp_us: ev.timestamp().0,
+            timestamp_us: RemoteTimestampUs(ev.timestamp().0),
         };
         let node = ev.node();
         self.inner.dispatch(input, (!node.is_null()).then_some(node), ev.key())

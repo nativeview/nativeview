@@ -144,13 +144,6 @@ impl<T: FlatState> FlatState for Vec<T> {
         self.encode_words(words_out);
     }
     #[inline]
-    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
-        match data {
-            SlabData::Words(w) => Self::validate_words(w) == Some(w.len()),
-            SlabData::Bytes(_) => false,
-        }
-    }
-    #[inline]
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
         match data {
             SlabData::Words(w) => FlatSlice::from_validated_words(w),

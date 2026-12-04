@@ -110,7 +110,7 @@ pub use traits::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, use_environment,
     use_provide_existing_trait_store, use_provide_trait_store, use_trait, use_trait_store,
     BuiltinTraitSlot, BuiltinTraits, CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard,
-    HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, Orientation,
+    HighContrast, HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, ViewportOrientation,
     PlatformOnly, PlatformOs, PointerKind, ReactiveTraitStore, ReducedMotion, SafeAreaInsets,
     ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitProvider,
     TraitResolver, TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass,
@@ -177,7 +177,7 @@ pub mod prelude {
     pub use crate::traits::{
         use_environment, use_provide_existing_trait_store, use_provide_trait_store, use_trait,
         use_trait_store, CanHover, ColorScheme, ContainerSize, HasHardwareKeyboard, HighContrast,
-        HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, Orientation, PlatformOnly,
+        HostToolkit, KeyboardInsetFlags, KeyboardInsets, Locale, PlatformOnly, ViewportOrientation,
         PlatformOs, PointerKind, ReactiveTraitStore, ReducedMotion, SafeAreaInsets, ScaleFactor,
         SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitProvider,
         TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass,

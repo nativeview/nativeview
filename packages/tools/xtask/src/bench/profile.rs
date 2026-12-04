@@ -363,7 +363,8 @@ pub(crate) fn run_backend_bench<B: StoreBackend>(
     let init = replica
         .submit_nv02_frame(&init_bytes)
         .expect("initial bench frame");
-    let init_total_us = enc0_us + init.decode_us + init.layout_us + init.diff_us + init.mount_us;
+    let init_total_us =
+        enc0_us + init.decode_us.0 + init.layout_us.0 + init.diff_us.0 + init.mount_us.0;
 
     let mut patch = Vec::with_capacity(1024);
     for f in 2..=(frames as u64 + 1) {
@@ -377,8 +378,8 @@ pub(crate) fn run_backend_bench<B: StoreBackend>(
             frame_id: FrameId(f),
             op_count: stats.op_count,
             mutation_count: stats.mutation_count,
-            reconcile_us: 0,
-            encode_us: enc_us,
+            reconcile_us: nativeview_abi::DurationUs::ZERO,
+            encode_us: nativeview_abi::DurationUs(enc_us),
             decode_us: stats.decode_us,
             layout_us: stats.layout_us,
             diff_us: stats.diff_us,

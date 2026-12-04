@@ -20,7 +20,7 @@ use nativeview_sync_dioxus::{
 };
 use nativeview_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Form,
-    FormMethod, FormSubmitButton, Input, Separator, ThemeProvider, use_theme,
+    FormSubmitMethod, FormSubmitButton, Input, Separator, ThemeProvider, use_theme,
 };
 
 use crate::collab::{
@@ -319,7 +319,7 @@ fn StudioLiveRoomView(
                         }
 
                         Form {
-                            method: FormMethod::Post,
+                            method: FormSubmitMethod::Post,
                             action: Some(title_action),
                             target: form_target.clone(),
                             test_id: Some("dsd-title-form".into()),
@@ -343,7 +343,7 @@ fn StudioLiveRoomView(
                         }
 
                         Form {
-                            method: FormMethod::Post,
+                            method: FormSubmitMethod::Post,
                             action: Some(note_action),
                             target: form_target,
                             test_id: Some("dsd-note-form".into()),

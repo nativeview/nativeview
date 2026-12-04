@@ -13,7 +13,7 @@ use crate::behavior::SnapQuery;
 
 pub(crate) const MAX_VELOCITY_PX_S: f32 = VelocityTrackerConfig::SCROLL.max_velocity;
 pub(crate) const MIN_FLING_VELOCITY_PX_S: f32 = 40.0;
-pub(crate) const VELOCITY_PAUSE_RESET_MS: u64 = VelocityTrackerConfig::SCROLL.pause_reset_ms;
+pub(crate) const VELOCITY_PAUSE_RESET_MS: u64 = VelocityTrackerConfig::SCROLL.pause_reset_ms.0;
 pub(crate) const SPRING_POS_EPS_PX: f32 = 0.25;
 pub(crate) const SPRING_VEL_EPS_PX_S: f32 = 5.0;
 const IMPACT_VEL_DAMPING: f32 = 0.35;

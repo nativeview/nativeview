@@ -21,7 +21,7 @@ native = []
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-store = { workspace = true }

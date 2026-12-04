@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use nativeview_mdx::{
     CompileOptions, ComponentRegistry, DiagnosticKind, DocsDiagnostic, SEARCH_INDEX_MAGIC,
-    SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource, TokenKind, compile_site,
+    SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteSource, MdxTokenKind, compile_site,
     compile_site_with_validation, highlight_code, validate_meta_manifests,
 };
 
@@ -99,9 +99,9 @@ fn syntax_highlighter_tracks_multiline_comments_and_raw_strings() {
     let rust = "let s = r#\"line one\nline two\"#;\n/* outer /* nested */\nstill comment */\nlet x = 1;";
     let lines = highlight_code(Some("rust"), rust, &[]);
     assert_eq!(lines.len(), 5);
-    assert!(lines[1].tokens.iter().any(|t| t.kind == TokenKind::StringLit));
-    assert!(lines[3].tokens.iter().any(|t| t.kind == TokenKind::Comment));
-    assert!(lines[4].tokens.iter().any(|t| t.kind == TokenKind::Keyword && t.text == "let"));
+    assert!(lines[1].tokens.iter().any(|t| t.kind == MdxTokenKind::StringLit));
+    assert!(lines[3].tokens.iter().any(|t| t.kind == MdxTokenKind::Comment));
+    assert!(lines[4].tokens.iter().any(|t| t.kind == MdxTokenKind::Keyword && t.text == "let"));
 }
 
 #[test]

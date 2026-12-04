@@ -309,8 +309,8 @@ impl FfiHostServices {
     /// Publishes a host push event onto [`TypedEventBus`] (single unified delivery path).
     pub fn push_host_event(&self, service_id: u32, event_id: u32, payload: Vec<u8>) {
         let _ = self.typed_events.publish(HostPushEvent {
-            service_id,
-            event_id,
+            service_id: nativeview_abi::HostServiceId(service_id),
+            event_id: crate::provider::HostEventId(event_id),
             payload,
         });
     }
@@ -334,7 +334,7 @@ impl FfiHostServices {
             );
         } else {
             let _ = self.typed_events.publish(HostChannelEvent {
-                channel_id,
+                channel_id: crate::provider::HostChannelId(channel_id),
                 retain,
                 payload,
             });

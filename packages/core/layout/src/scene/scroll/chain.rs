@@ -15,8 +15,9 @@ use super::engine::{
 use super::extent::compute_scroll_content_size;
 use super::{ScrollChainOutcome, scroll_axes_allow};
 
+/// Appends `id` to `buf` if not already present (O(n) deduplication for tiny dirty lists).
 #[inline]
-fn push_unique(buf: &mut Vec<NodeId>, id: NodeId) {
+pub fn push_unique_node(buf: &mut Vec<NodeId>, id: NodeId) {
     if !buf.contains(&id) {
         buf.push(id);
     }
@@ -180,10 +181,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
                 if res.clamped_changed {
                     self.scroll.set_raw(id, res.next_offset.0, res.next_offset.1);
-                    push_unique(&mut self.scroll.chain_clamped_scratch, id);
+                    push_unique_node(&mut self.scroll.chain_clamped_scratch, id);
                 }
                 if res.visual_changed {
-                    push_unique(&mut self.scroll.chain_changed_scratch, id);
+                    push_unique_node(&mut self.scroll.chain_changed_scratch, id);
                 }
                 if res.auto_overscroll_x {
                     last_auto_x = Some(AutoOverscrollTarget {
@@ -230,7 +231,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     kind,
                 )
             {
-                push_unique(&mut self.scroll.chain_changed_scratch, target.node);
+                push_unique_node(&mut self.scroll.chain_changed_scratch, target.node);
             }
             if rem_y.abs() > 1e-4
                 && let Some(target) = last_auto_y
@@ -241,7 +242,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     kind,
                 )
             {
-                push_unique(&mut self.scroll.chain_changed_scratch, target.node);
+                push_unique_node(&mut self.scroll.chain_changed_scratch, target.node);
             }
 
             match touch_phase {

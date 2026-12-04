@@ -7,7 +7,7 @@ use nativeview_interop::surface::{
 };
 use nativeview_interop::traits::{
     BuiltinTraitSlot, BuiltinTraits, CanHover, ColorScheme, ContainerSize, DeviceFormFactor,
-    HasHardwareKeyboard, HighContrast, HostToolkit, Locale, Orientation, PlatformOs, PointerKind,
+    HasHardwareKeyboard, HighContrast, HostToolkit, Locale, ViewportOrientation, PlatformOs, PointerKind,
     ReducedMotion, ScaleFactor, SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides,
     TraitStore, UiDensity, VerticalSizeClass, BUILTIN_TRAIT_COUNT,
 };
@@ -69,7 +69,7 @@ fn builtin_traits_o1_access_locale_rtl_and_size_class_thresholds() {
         .with::<SizeClass>(SizeClass::Medium)
         .with::<VerticalSizeClass>(SizeClass::Expanded)
         .with::<ContainerSize>(ContainerSize::new(720.0, 480.0))
-        .with::<Orientation>(Orientation::Landscape)
+        .with::<ViewportOrientation>(ViewportOrientation::Landscape)
         .with::<SafeAreaInsets>(SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0))
         .with::<ScaleFactor>(3.0)
         .with::<PointerKind>(PointerKind::Coarse)
@@ -88,7 +88,7 @@ fn builtin_traits_o1_access_locale_rtl_and_size_class_thresholds() {
     assert_eq!(env.get::<VerticalSizeClass>(), SizeClass::Expanded);
     assert_eq!(env.get::<ContainerSize>(), ContainerSize::new(720.0, 480.0));
     assert_eq!(env.get::<ContainerSize>().class, SizeClass::Medium);
-    assert_eq!(env.get::<Orientation>(), Orientation::Landscape);
+    assert_eq!(env.get::<ViewportOrientation>(), ViewportOrientation::Landscape);
     assert_eq!(
         env.get::<SafeAreaInsets>(),
         SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0)
@@ -238,15 +238,15 @@ fn trait_store_breakpoint_only_revisions_and_per_key_isolation() {
     assert!(init.container_size_changed);
     assert_eq!(store.get::<SizeClass>(), SizeClass::Expanded);
     assert_eq!(store.get::<VerticalSizeClass>(), SizeClass::Medium);
-    assert_eq!(store.get::<Orientation>(), Orientation::Landscape);
+    assert_eq!(store.get::<ViewportOrientation>(), ViewportOrientation::Landscape);
 
     let sc_rev = store.revision::<SizeClass>();
     let vsc_rev = store.revision::<VerticalSizeClass>();
-    let ori_rev = store.revision::<Orientation>();
+    let ori_rev = store.revision::<ViewportOrientation>();
     let cs_rev = store.revision::<ContainerSize>();
     let theme_rev = store.revision::<ColorScheme>();
 
-    // 1px drag: 1200x800 -> 1201x800 must NOT bump SizeClass, VerticalSizeClass, or Orientation!
+    // 1px drag: 1200x800 -> 1201x800 must NOT bump SizeClass, VerticalSizeClass, or ViewportOrientation!
     let drag = store.update_viewport(1201.0, 800.0);
     assert!(!drag.any_breakpoint_changed());
     assert!(!drag.size_class_changed);
@@ -255,7 +255,7 @@ fn trait_store_breakpoint_only_revisions_and_per_key_isolation() {
     assert!(drag.container_size_changed);
     assert_eq!(store.revision::<SizeClass>(), sc_rev);
     assert_eq!(store.revision::<VerticalSizeClass>(), vsc_rev);
-    assert_eq!(store.revision::<Orientation>(), ori_rev);
+    assert_eq!(store.revision::<ViewportOrientation>(), ori_rev);
     assert_eq!(store.revision::<ColorScheme>(), theme_rev);
     assert_eq!(store.revision::<ContainerSize>(), cs_rev + 1);
 
@@ -270,17 +270,17 @@ fn trait_store_breakpoint_only_revisions_and_per_key_isolation() {
     assert!(!mobile.vertical_size_class_changed);
     assert!(mobile.orientation_changed);
     assert_eq!(store.get::<SizeClass>(), SizeClass::Compact);
-    assert_eq!(store.get::<Orientation>(), Orientation::Portrait);
+    assert_eq!(store.get::<ViewportOrientation>(), ViewportOrientation::Portrait);
     let rev_599 = store.revision::<SizeClass>();
-    let ori_599 = store.revision::<Orientation>();
+    let ori_599 = store.revision::<ViewportOrientation>();
 
-    // Cross 599 -> 600 boundary => DOES bump SizeClass, does NOT bump Orientation!
+    // Cross 599 -> 600 boundary => DOES bump SizeClass, does NOT bump ViewportOrientation!
     let cross = store.update_viewport(600.0, 800.0);
     assert!(cross.size_class_changed);
     assert!(!cross.orientation_changed);
     assert_eq!(store.get::<SizeClass>(), SizeClass::Medium);
     assert_eq!(store.revision::<SizeClass>(), rev_599 + 1);
-    assert_eq!(store.revision::<Orientation>(), ori_599);
+    assert_eq!(store.revision::<ViewportOrientation>(), ori_599);
 
     // Custom TraitKey per-key revision isolation via set & apply_overrides
     assert!(store.set::<BrandAccent>(0xAAAA_AAFF));

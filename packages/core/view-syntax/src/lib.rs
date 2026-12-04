@@ -30,7 +30,7 @@ pub use interp::{
 };
 pub use lexer::{ByteSpan, Lex, LexError, LineCol, Tok, Token};
 pub use parser::parse_view_body;
-pub use scanner::{scan_file_views, scan_lex_views};
+pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_views};
 
 /// Parse or lex error returned by [`parse_view_body`], [`scan_file_views`], or
 /// [`analyze_string_literal`].

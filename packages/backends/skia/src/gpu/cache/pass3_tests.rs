@@ -230,7 +230,7 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     nativeview_store::wire::DeclareTableWire {
         key: dyn_key,
         schema_hash: 0x5555,
-        wire_slot,
+        wire_slot: nativeview_store::TableSlot(wire_slot),
         storage: nativeview_abi::table::Storage::Sparse as u8,
         flags: 0,
         words: 1,

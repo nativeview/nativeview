@@ -489,7 +489,7 @@ impl SharedServerState {
             return;
         }
         let _ = self.inbound_tx.send(NvWireInboundMessage {
-            session_id,
+            session_id: nativeview_wire_core::WireSessionId(session_id),
             transport,
             frame,
         });
@@ -518,7 +518,7 @@ impl SharedServerState {
             return;
         }
         let _ = self.inbound_tx.send(NvWireInboundMessage {
-            session_id,
+            session_id: nativeview_wire_core::WireSessionId(session_id),
             transport,
             frame,
         });

@@ -175,7 +175,7 @@ impl TaffyStoreLayout {
             has_responsive_typo: &self.has_responsive_typo,
             style_flags: &self.style_flags,
             resp_memo_slot: &self.resp_memo_slot,
-            resp_memo_len: self.resp_memo_len,
+            resp_memo_len: self.resp_memo_len.0,
         });
         self.dry.measure_root(
             store,

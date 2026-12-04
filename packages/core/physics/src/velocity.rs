@@ -3,16 +3,34 @@
 
 use crate::positive_or;
 
+/// Monotonic millisecond duration or timestamp used by [`VelocityTracker`] and
+/// [`VelocityTrackerConfig`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct VelocityMs(pub u64);
+
+impl VelocityMs {
+    #[inline]
+    pub const fn new(ms: u64) -> Self {
+        Self(ms)
+    }
+
+    #[inline]
+    pub const fn as_u64(self) -> u64 {
+        self.0
+    }
+}
+
 /// Configuration for [`VelocityTracker`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VelocityTrackerConfig {
     /// EMA blending factor for new samples in `(0.0, 1.0]` (`v = alpha * inst + (1 - alpha) * v`).
     pub alpha: f32,
     /// Pause duration in milliseconds beyond which stored velocity resets to `0.0`.
-    pub pause_reset_ms: u64,
+    pub pause_reset_ms: VelocityMs,
     /// Minimum `dt_ms` floor when consecutive samples share a timestamp (`0` ignores `dt_ms == 0`
     /// samples; positive values floor small deltas to `min_dt_ms` for pointer-event drags).
-    pub min_dt_ms: u64,
+    pub min_dt_ms: VelocityMs,
     /// Symmetric velocity clamp (`[-max_velocity, max_velocity]`, units/sec).
     pub max_velocity: f32,
 }
@@ -22,8 +40,8 @@ impl VelocityTrackerConfig {
     /// `min_dt_ms = 0`, `max_velocity = 6000.0`).
     pub const SCROLL: Self = Self {
         alpha: 0.7,
-        pause_reset_ms: 80,
-        min_dt_ms: 0,
+        pause_reset_ms: VelocityMs(80),
+        min_dt_ms: VelocityMs(0),
         max_velocity: 6000.0,
     };
 
@@ -31,8 +49,8 @@ impl VelocityTrackerConfig {
     /// `min_dt_ms = 8`, `max_velocity = 6000.0`).
     pub const DRAG: Self = Self {
         alpha: 0.7,
-        pause_reset_ms: 100,
-        min_dt_ms: 8,
+        pause_reset_ms: VelocityMs(100),
+        min_dt_ms: VelocityMs(8),
         max_velocity: 6000.0,
     };
 }
@@ -49,7 +67,7 @@ impl Default for VelocityTrackerConfig {
 pub struct VelocityTracker {
     config: VelocityTrackerConfig,
     velocity: f32,
-    last_ms: Option<u64>,
+    last_ms: Option<VelocityMs>,
 }
 
 impl Default for VelocityTracker {
@@ -85,7 +103,7 @@ impl VelocityTracker {
     #[inline]
     pub fn start(&mut self, now_ms: u64) {
         self.velocity = 0.0;
-        self.last_ms = Some(now_ms);
+        self.last_ms = Some(VelocityMs(now_ms));
     }
 
     /// Records a displacement `delta` that occurred over `dt_ms` milliseconds.
@@ -94,16 +112,18 @@ impl VelocityTracker {
         if !delta.is_finite() {
             return;
         }
+        let min_dt_ms = self.config.min_dt_ms.0;
+        let pause_reset_ms = self.config.pause_reset_ms.0;
         let effective_dt_ms = if dt_ms == 0 {
-            if self.config.min_dt_ms == 0 {
+            if min_dt_ms == 0 {
                 return;
             }
-            self.config.min_dt_ms
-        } else if dt_ms > self.config.pause_reset_ms {
+            min_dt_ms
+        } else if dt_ms > pause_reset_ms {
             self.velocity = 0.0;
             return;
         } else {
-            dt_ms.max(self.config.min_dt_ms)
+            dt_ms.max(min_dt_ms)
         };
 
         let max_v = f64::from(positive_or(self.config.max_velocity, 6000.0));
@@ -124,14 +144,14 @@ impl VelocityTracker {
     pub fn record_at(&mut self, delta: f32, now_ms: u64) {
         match self.last_ms {
             Some(prev_ms) => {
-                let Some(dt_ms) = now_ms.checked_sub(prev_ms) else {
+                let Some(dt_ms) = now_ms.checked_sub(prev_ms.0) else {
                     return;
                 };
-                self.last_ms = Some(now_ms);
+                self.last_ms = Some(VelocityMs(now_ms));
                 self.record_dt(delta, dt_ms);
             }
             None => {
-                self.last_ms = Some(now_ms);
+                self.last_ms = Some(VelocityMs(now_ms));
             }
         }
     }
@@ -146,7 +166,9 @@ impl VelocityTracker {
     #[inline]
     pub const fn velocity_at(&self, now_ms: u64) -> f32 {
         match self.last_ms {
-            Some(prev_ms) if now_ms.saturating_sub(prev_ms) > self.config.pause_reset_ms => 0.0,
+            Some(prev_ms) if now_ms.saturating_sub(prev_ms.0) > self.config.pause_reset_ms.0 => {
+                0.0
+            }
             _ => self.velocity,
         }
     }
@@ -154,7 +176,10 @@ impl VelocityTracker {
     /// Returns the last recorded monotonic timestamp, if any.
     #[inline]
     pub const fn last_timestamp_ms(&self) -> Option<u64> {
-        self.last_ms
+        match self.last_ms {
+            Some(ms) => Some(ms.0),
+            None => None,
+        }
     }
 
     /// Resets velocity and timestamp state to idle.

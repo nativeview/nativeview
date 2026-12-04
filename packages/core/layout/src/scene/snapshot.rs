@@ -49,7 +49,7 @@ pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
         snap.border_width = v.border_width();
         snap.border_radius = v.border_radius();
         snap.opacity = v.opacity();
-        snap.z_index = v.z_index();
+        snap.z_index = v.z_index().map(nativeview_abi::ZIndex);
     }
     if let Some(t) = store.try_row::<Typography>(id) {
         snap.text_color = ColorRgba::from(t.color());

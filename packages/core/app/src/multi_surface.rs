@@ -470,7 +470,7 @@ impl<A: ReactiveMultiSurfaceApp> NvApp for ReactiveMultiSurfaceNvApp<A> {
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.inner.clear_internal_wake_pending();
-        self.inner.surface_mut().render_nv02_slice(frame_id.0)
+        self.inner.surface_mut().render_nv02_slice(frame_id)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {

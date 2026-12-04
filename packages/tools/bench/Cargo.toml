@@ -32,6 +32,8 @@ nativeview-canvas-skia = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-interop = { workspace = true }
+nativeview-view-syntax = { workspace = true }
+toml = { workspace = true }
 nativeview-layout-yoga = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-shortcuts = { workspace = true, features = ["runtime"] }

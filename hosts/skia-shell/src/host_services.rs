@@ -199,7 +199,7 @@ impl SkiaHostServices {
             Some(ResolvedStatusAnchor {
                 rect: ScreenRect { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height },
                 bar_edge: map_bar_edge(anchor.bar_edge),
-                display_id: anchor.display_id,
+                display_id: nativeview_app_scene::coordinator::DisplayId(anchor.display_id),
             })
         })));
         let slots = ServiceSlots::builder()

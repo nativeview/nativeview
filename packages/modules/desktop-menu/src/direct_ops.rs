@@ -3,7 +3,6 @@
 
 use std::ffi::c_void;
 use std::mem::size_of;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
 use nativeview_abi::codec::{ByteReader, CodecError, NvDecode, DEFAULT_MAX_ITEMS};
@@ -43,19 +42,13 @@ fn decode_exact<T>(
 ///
 /// # Safety
 /// `ctx` must either be null or point to a live `Box<Arc<B>>` owned by the `OwnedHostOps`.
+#[inline]
 unsafe fn run_direct_op<B: DesktopMenuBackend + ?Sized + 'static>(
     ctx: *mut c_void,
     f: impl FnOnce(&B) -> i32,
 ) -> i32 {
-    if ctx.is_null() {
-        return NvModStatus::NullHandle.as_i32();
-    }
-    catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: Caller guarantees `ctx` is a live `Box<Arc<B>>` for the duration of the call.
-        let b = Arc::clone(unsafe { &*ctx.cast::<Arc<B>>() });
-        f(b.as_ref())
-    }))
-    .unwrap_or(NvModStatus::InternalError.as_i32())
+    // SAFETY: Forwarded from caller's `ctx` guarantee.
+    unsafe { nativeview_abi::run_boxed_sync_op::<B>(ctx, f) }
 }
 
 /// Decodes a Direct-FFI byte-slice argument and runs `f` against `ctx`.

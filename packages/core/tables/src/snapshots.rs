@@ -1,7 +1,9 @@
 //! Value-type resolved snapshots ([`VisualSnapshot`], [`LayoutSnapshot`]) and zero-alloc
 //! [`RowPatch`] / [`RowPatchView`] snapshot application helpers.
 
-use nativeview_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_abi::{
+    ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify, ZIndex,
+};
 use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use crate::layout_ext::{LayoutDirection, LayoutExt};
@@ -21,7 +23,7 @@ pub struct VisualSnapshot {
     pub border_radius: f32,
     pub opacity: f32,
     pub font_size: f32,
-    pub z_index: Option<i32>,
+    pub z_index: Option<ZIndex>,
 }
 
 impl VisualSnapshot {
@@ -119,7 +121,7 @@ fn apply_visual_and_typo_words(
             style.opacity = Visual::OPACITY.get(v_words);
         }
         if prop_written(v_mask, Visual::Z_INDEX) {
-            style.z_index = Visual::Z_INDEX.get(v_words);
+            style.z_index = Visual::Z_INDEX.get(v_words).map(ZIndex);
         }
     }
     if has_t {

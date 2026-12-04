@@ -14,7 +14,7 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 [features]
 default = []
 # Enables `AdaptiveStyleExt` and `StyleExtension` integration on `nativeview_dioxus::TypedStyle`.
-dioxus = ["dep:nativeview-dioxus"]
+dioxus = ["style", "dep:nativeview-dioxus"]
 # Enables `TypedStyleAdaptiveExt` and `StyleExtension` integration on `nativeview_style::TypedStyle`.
 style = ["dep:nativeview-style"]
 # Enables `AdaptiveNodeExt` and standalone adaptive paint `Modifier`s on `nativeview_view` nodes.

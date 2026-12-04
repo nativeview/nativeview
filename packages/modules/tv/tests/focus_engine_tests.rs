@@ -3,7 +3,8 @@
 
 use nativeview_tv::{
     DEFAULT_REPEAT_INTERVAL_US, DecimalDigit, FocusDirection, FocusOutcome, GamepadFrame,
-    GamepadRepeater, NodeId, RemoteAction, RemoteInput, RepeatThrottle, SpatialFocusEngine,
+    GamepadRepeater, NodeId, RemoteAction, RemoteInput, RemoteTimestampUs, RepeatThrottle,
+    SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect, standard_gamepad_button,
 };
 
@@ -29,7 +30,7 @@ fn input(action: RemoteAction, repeat: bool, timestamp_us: u64) -> RemoteInput {
     RemoteInput {
         action,
         repeat,
-        timestamp_us,
+        timestamp_us: RemoteTimestampUs(timestamp_us),
     }
 }
 
@@ -286,7 +287,7 @@ fn gamepad_repeater_detects_edges_holds_and_folds_the_left_stick() {
     let mut pad = GamepadRepeater::new();
     let mut log = Vec::new();
     let mut step = |pad: &mut GamepadRepeater, frame: GamepadFrame, t: u64| {
-        pad.update(frame, t, |i| log.push((i.action, i.repeat, i.timestamp_us)));
+        pad.update(frame, t, |i| log.push((i.action, i.repeat, i.timestamp_us.0)));
     };
     let a = GamepadFrame {
         pressed: 1,

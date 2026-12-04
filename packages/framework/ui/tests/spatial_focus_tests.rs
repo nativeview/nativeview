@@ -2,7 +2,8 @@
 
 use nativeview_store::NodeId;
 use nativeview_ui::{
-    FocusDirection, FocusOutcome, RemoteAction, RemoteInput, ScrollRegion, SpatialFocusEngine,
+    FocusDirection, FocusOutcome, RemoteAction, RemoteInput, RemoteTimestampUs, ScrollRegion,
+    SpatialFocusEngine,
     SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
 };
 
@@ -14,7 +15,7 @@ fn press(action: RemoteAction) -> RemoteInput {
     RemoteInput {
         action,
         repeat: false,
-        timestamp_us: 0,
+        timestamp_us: RemoteTimestampUs(0),
     }
 }
 

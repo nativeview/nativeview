@@ -544,7 +544,7 @@ fn same_server_reconnect_targets_keyframe_reply_without_resetting_healthy_peer()
         "join + reconnect must not emit duplicate KeyframeRequests"
     );
     assert!(server
-        .send_scene_keyframe_to_peer(kf_req.session_id, 4, b"post-delta3-fresh-kf")
+        .send_scene_keyframe_to_peer(kf_req.session_id.0, 4, b"post-delta3-fresh-kf")
         .unwrap());
 
     let mut saw_targeted = false;

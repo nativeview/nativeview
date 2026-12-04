@@ -187,7 +187,7 @@ fn is_apple_core_h(rel: &str) -> bool {
     let Some((_, rest)) = module_name_and_rest(rel) else {
         return false;
     };
-    rest.starts_with("apple/Sources/") && rest.contains("Core/include/") && rel.ends_with(".h")
+    rest.starts_with("apple/Sources/") && rest.contains("Core/") && rel.ends_with(".h")
 }
 
 /// Strips `//` and `/* ... */` comments from C/C++/ObjC source while preserving 1-based line count.
@@ -282,9 +282,7 @@ fn contains_ident(haystack: &str, needle: &str) -> bool {
     false
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
+use nativeview_progress_schema::is_ident_byte;
 
 fn check_toolkit_leaf_no_os_reimpl(rel: &str, content: &str, violations: &mut Vec<Violation>) {
     let raw_lines: Vec<&str> = content.lines().collect();
@@ -614,9 +612,16 @@ fn check_apple_core_objc_class_namespacing(
 
         let mut header_guarded = BTreeSet::new();
         let core_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+        let core_prefix = format!("{core_dir}/");
         let include_prefix = format!("{core_dir}/include/");
         for (&h_rel, h_src) in files {
-            if h_rel.starts_with(&include_prefix) && h_rel.ends_with(".h") {
+            if !h_rel.ends_with(".h") {
+                continue;
+            }
+            let in_include = h_rel.starts_with(&include_prefix);
+            let in_core_dir = h_rel.strip_prefix(&core_prefix).is_some_and(|r| !r.contains('/'));
+            let h_name = h_rel.rsplit('/').next().unwrap_or(h_rel);
+            if in_include || (in_core_dir && m_src.contains(&format!("\"{h_name}\""))) {
                 header_guarded.extend(collect_guarded_defines(h_src, &rust_build_macros).into_keys());
             }
         }

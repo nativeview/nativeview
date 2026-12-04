@@ -141,11 +141,7 @@ pub enum DensityPreset {
 impl DensityPreset {
     #[inline]
     pub const fn to_ui_density(self) -> UiDensity {
-        match self {
-            Self::Compact => UiDensity::Compact,
-            Self::Comfortable => UiDensity::Comfortable,
-            Self::Spacious => UiDensity::Spacious,
-        }
+        [UiDensity::Compact, UiDensity::Comfortable, UiDensity::Spacious][self as usize]
     }
 
     #[inline]
@@ -201,12 +197,7 @@ impl LocalePreset {
 
     #[inline]
     pub const fn currency(self) -> Currency {
-        match self {
-            Self::EnUs => Currency::Usd,
-            Self::DeDe => Currency::Eur,
-            Self::ArEg => Currency::Usd,
-            Self::JaJp => Currency::Jpy,
-        }
+        [Currency::Usd, Currency::Eur, Currency::Usd, Currency::Jpy][self as usize]
     }
 
     #[inline]

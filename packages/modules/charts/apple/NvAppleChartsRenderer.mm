@@ -1,6 +1,7 @@
 #import "NvAppleChartsRenderer.h"
 
 #import <CoreText/CoreText.h>
+#include <nv/host/apple_cg.h>
 
 #include <algorithm>
 #include <cmath>
@@ -9,11 +10,6 @@
 namespace nv::charts::apple {
 
 namespace {
-
-inline CGColorSpaceRef srgb_space() noexcept {
-  static CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  return cs;
-}
 
 inline CTFontRef chart_font(CGFloat size, bool bold) noexcept {
   if (bold) {
@@ -39,7 +35,7 @@ CGFloat draw_label(CGContextRef ctx, std::string_view text, CGPoint pt, CGFloat 
                    LabelAnchor anchor, bool vertical_ccw = false) noexcept {
   if (text.empty()) return 0.0;
   CTFontRef font = chart_font(size, bold);
-  CGColorSpaceRef cs = srgb_space();
+  CGColorSpaceRef cs = nv_cg_srgb_space();
   if (font == nullptr || cs == nullptr) return 0.0;
   CFStringRef str = CFStringCreateWithBytes(
       kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(text.data()),

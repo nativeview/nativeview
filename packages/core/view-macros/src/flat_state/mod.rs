@@ -50,6 +50,29 @@ fn generate_flat_state(input: DeriveInput) -> syn::Result<TokenStream> {
     }
 }
 
+pub(super) fn slab_adapter_methods() -> TokenStream {
+    quote! {
+        #[inline]
+        fn write_to_slab(
+            &self,
+            words_out: &mut ::std::vec::Vec<u32>,
+            _bytes_out: &mut ::std::vec::Vec<u8>,
+        ) {
+            self.encode_words(words_out);
+        }
+
+        #[inline]
+        fn view_from_slab<'__nv_a>(
+            data: ::nativeview_reactive::SlabData<'__nv_a>,
+        ) -> Self::View<'__nv_a> {
+            match data {
+                ::nativeview_reactive::SlabData::Words(w) => Self::view_from_words(w).0,
+                ::nativeview_reactive::SlabData::Bytes(_) => Self::view_from_words(&[]).0,
+            }
+        }
+    }
+}
+
 pub(super) fn add_trait_bounds(generics: &Generics, trait_path: TokenStream) -> Generics {
     let mut g = generics.clone();
     let has_type_params = generics

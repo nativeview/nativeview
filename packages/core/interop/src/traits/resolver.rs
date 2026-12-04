@@ -3,7 +3,8 @@
 use super::builtin::TraitKey;
 use super::environment::TraitEnvironment;
 use super::types::{
-    ColorScheme, DeviceFormFactor, HostToolkit, Orientation, PlatformOs, PointerKind, SizeClass,
+    ColorScheme, DeviceFormFactor, HostToolkit, PlatformOs, PointerKind, SizeClass,
+    ViewportOrientation,
     UiDensity, VerticalSizeClass,
 };
 
@@ -95,7 +96,7 @@ impl<'a, T> TraitResolver<'a, T> {
     }
 
     #[inline]
-    pub fn when_orientation(mut self, orientation: Orientation, value: T) -> Self {
+    pub fn when_orientation(mut self, orientation: ViewportOrientation, value: T) -> Self {
         if self.resolved.is_none() && self.env.builtins.orientation == orientation {
             self.resolved = Some(value);
         }

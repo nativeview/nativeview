@@ -150,7 +150,7 @@ fn dioxus_runtime_app_props_events_state_files_and_host_services_end_to_end() {
     let _sub = host_svc1.typed_events().subscribe::<nativeview_host_services::HostPushEvent, _>(
         false,
         move |ev| {
-            if ev.service_id == 0x5502 && ev.event_id == 11 {
+            if ev.service_id.0 == 0x5502 && ev.event_id == 11 {
                 push_sink
                     .lock()
                     .expect("push sink lock")
@@ -302,7 +302,7 @@ fn real_signals_v6_app() -> Element {
         let sub = host
             .typed_events()
             .subscribe::<HostPushEvent, _>(false, move |ev| {
-                if ev.service_id == 0x5512 && ev.event_id == 22 {
+                if ev.service_id.0 == 0x5512 && ev.event_id == 22 {
                     let mut sig = push_owner.get();
                     sig.set(String::from_utf8_lossy(&ev.payload).into_owned());
                 }

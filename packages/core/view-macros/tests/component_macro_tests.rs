@@ -6,7 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_reactive::{current_scope_id, on_cleanup, ScopeId, Signal};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::TextContent;
@@ -144,7 +144,7 @@ fn component_lazy_mount_and_child_scope_disposal() {
         })
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert!(mounted.get(), "component body must run on View::mount");
     assert!(!disposed.get());
     let child_scope = seen_scope.get().expect("component scope recorded");
@@ -157,7 +157,7 @@ fn component_lazy_mount_and_child_scope_disposal() {
 
     // Hide the `Show` branch: component's child scope and cleanup must run.
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(false));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert!(disposed.get(), "component child scope cleanup must fire on unmount");
     assert!(root_texts(surface.store()).is_empty());
 }
@@ -178,14 +178,14 @@ fn component_positional_new_view_sugar_and_reactive_props() {
         }
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(
         root_texts(surface.store()),
         vec!["Orders", "3/10", "NEW", "hi:today", "child-item"]
     );
 
     surface.run_in_runtime(|| count_h.borrow().expect("count").set(7));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(
         root_texts(surface.store()),
         vec!["Orders", "7/10", "NEW", "hi:today", "child-item"]
@@ -215,7 +215,7 @@ fn component_typestate_builder_build_and_direct_view_impl() {
         Node::new().child(built).child(direct).child(zero_req)
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(
         root_texts(surface.store()),
         vec![
@@ -254,14 +254,14 @@ fn component_generics_early_return_and_children_fn() {
         }
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(
         root_texts(surface.store()),
         vec!["v=11", "o=22", "early", "normal"]
     );
 
     surface.run_in_runtime(|| open_h.borrow().expect("open").set(true));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(
         root_texts(surface.store()),
         vec!["v=11", "o=22", "early", "normal", "dialog-body"]

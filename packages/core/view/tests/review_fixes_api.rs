@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, SurfaceId};
+use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_engine::WakeBridge;
 use nativeview_reactive::{
     create_child_scope, dispose_scope, in_scope, throw_ui_error, CopyProp, FlatStr, LocalSignal,
@@ -76,12 +76,12 @@ fn m2b_api_readiness_surface_text_view_props_and_reexports() {
     surface.install_wake_bridge(Arc::clone(&wake_bridge));
 
     // Frame 1 `render_nv02_slice` returns non-empty bytes.
-    let frame1 = surface.render_nv02_slice(1);
+    let frame1 = surface.render_nv02_slice(FrameId(1));
     assert!(!frame1.is_empty());
     assert!(surface.is_mounted());
 
     // Frame 2 with no changes returns empty slice `&[]`!
-    let frame2 = surface.render_nv02_slice(2);
+    let frame2 = surface.render_nv02_slice(FrameId(2));
     assert!(frame2.is_empty());
 
     // `mark_dirty` / `set_external_dirty` / `has_dirty_work` / `store_mut` / `in_root_scope`
@@ -158,7 +158,7 @@ fn render_to_store_direct_frame0_panic_recovery_and_probe_effects_run() {
         panic!("frame-0-root-panic");
     });
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = panicking.reconcile(1);
+        let _ = panicking.reconcile(FrameId(1));
     }));
     assert!(res.is_err());
     assert!(!panicking.is_mounted());
@@ -175,11 +175,11 @@ fn render_to_store_direct_frame0_panic_recovery_and_probe_effects_run() {
             *sh.borrow_mut() = Some(op);
             Node::new().opacity(op)
         });
-        s.reconcile(1);
+        s.reconcile(FrameId(1));
         let after_1 = s.probe().effects_run;
         assert!(after_1 >= 1, "expected effects_run >= 1 on Frame 1");
         s.run_in_runtime(|| sig_h.borrow().expect("op").set(0.5));
-        s.reconcile(2);
+        s.reconcile(FrameId(2));
         assert!(s.probe().effects_run > after_1);
     }
 }
@@ -202,7 +202,7 @@ fn controlled_signal_zero_clone_and_disposed_external_safety() {
 
     let clones = Rc::new(Cell::new(0u32));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
 
     surface.in_root_scope(|| {
         let child_scope = create_child_scope(nativeview_reactive::ScopeId::ROOT).expect("child");
@@ -280,7 +280,7 @@ fn modifier_list_and_tuple_stop_after_scope_fault() {
             ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert!(
         !list_second_ran.get(),
         "ModifierList must stop applying modifiers after scope faults"

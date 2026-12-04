@@ -17,11 +17,14 @@ use crate::geometry::{
 };
 use crate::palette::{ChartColorSlot, ChartPalette};
 use crate::chart_spec::ChartSpec;
-use crate::svg_bands::{emit_horizontal_bar_bands, emit_interactive_bands};
-use crate::svg_grid::{emit_heatmap, emit_treemap};
+mod bands;
+mod grid;
+
+use bands::{emit_horizontal_bar_bands, emit_interactive_bands};
+use grid::{emit_heatmap, emit_treemap};
 use crate::ChartSelection;
 
-pub(crate) const SANS_FONT: &str =
+pub(super) const SANS_FONT: &str =
     "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,sans-serif";
 pub(crate) const MONO_FONT: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
 

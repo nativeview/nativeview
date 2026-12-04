@@ -29,9 +29,13 @@ use inbound::{
 use crate::rpc_lane::{RpcLane, RpcLaneEvent, RpcLaneSender};
 use crate::{NvWireClientConfig, NvWireTransportError};
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ClientSessionId(u32);
+
 /// Connected `nativeview-wire` client (QUIC, WebTransport, WSS, or Happy-Eyeballs).
 pub struct NvWireClient {
-    session_id: u32,
+    session_id: ClientSessionId,
     transport_kind: NvWireTransportKind,
     dedicated_rpc_stream: bool,
     outbound_tx: mpsc::Sender<ClientOut>,
@@ -67,7 +71,7 @@ impl NvWireClient {
         task_aborts: Vec<AbortHandle>,
     ) -> Self {
         Self {
-            session_id,
+            session_id: ClientSessionId(session_id),
             transport_kind,
             dedicated_rpc_stream,
             outbound_tx: parts.outbound_tx,
@@ -92,7 +96,7 @@ impl NvWireClient {
 
     #[inline]
     pub fn session_id(&self) -> u32 {
-        self.session_id
+        self.session_id.0
     }
 
     #[inline]
@@ -113,7 +117,7 @@ impl NvWireClient {
 
     #[inline]
     pub fn metrics(&self) -> NvWireMetrics {
-        self.stats.snapshot(self.session_id)
+        self.stats.snapshot(self.session_id.0)
     }
 
     #[inline]

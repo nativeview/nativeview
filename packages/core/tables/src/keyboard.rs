@@ -82,6 +82,25 @@ impl BitAndAssign for KeyboardInsetFlags {
     }
 }
 
+/// Platform keyboard presentation/dismissal animation duration in milliseconds.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, nativeview_codec::NvCodec)]
+pub struct AnimationDurationMs(pub u16);
+
+impl PartialEq<u16> for AnimationDurationMs {
+    #[inline]
+    fn eq(&self, other: &u16) -> bool {
+        self.0 == *other
+    }
+}
+
+impl From<AnimationDurationMs> for u32 {
+    #[inline]
+    fn from(v: AnimationDurationMs) -> u32 {
+        u32::from(v.0)
+    }
+}
+
 /// Soft/virtual keyboard occlusion geometry propagated from mobile and web hosts.
 ///
 /// Compact 8-byte `#[repr(C)]` layout (`f32 + u16 + u16`, zero padding, zero raw FFI `bool` UB)
@@ -92,7 +111,7 @@ pub struct KeyboardInsets {
     /// Occluded vertical height at the bottom of the viewport in logical points/dp (`>= 0.0`).
     pub height: f32,
     /// Platform keyboard presentation/dismissal animation duration in milliseconds.
-    pub animation_duration_ms: u16,
+    pub animation_duration_ms: AnimationDurationMs,
     /// Packed host-reported state flags (`VISIBLE`, `INTERACTIVE_DISMISS`, `OS_ADJUSTS_RESIZE`).
     pub flags: KeyboardInsetFlags,
 }
@@ -118,7 +137,7 @@ impl KeyboardInsets {
     /// Hidden / dismissed keyboard with zero occlusion.
     pub const HIDDEN: Self = Self {
         height: 0.0,
-        animation_duration_ms: 0,
+        animation_duration_ms: AnimationDurationMs(0),
         flags: KeyboardInsetFlags::NONE,
     };
 
@@ -133,7 +152,7 @@ impl KeyboardInsets {
         };
         Self {
             height: sanitized,
-            animation_duration_ms,
+            animation_duration_ms: AnimationDurationMs(animation_duration_ms),
             flags: KeyboardInsetFlags::from_bits_truncate(flags.bits()),
         }
     }
@@ -160,7 +179,7 @@ impl KeyboardInsets {
     #[inline]
     pub const fn to_le_bytes(self) -> [u8; 8] {
         let h = self.height.to_le_bytes();
-        let dur = self.animation_duration_ms.to_le_bytes();
+        let dur = self.animation_duration_ms.0.to_le_bytes();
         let fl = self.flags.bits().to_le_bytes();
         [h[0], h[1], h[2], h[3], dur[0], dur[1], fl[0], fl[1]]
     }
@@ -172,7 +191,7 @@ impl KeyboardInsets {
         let Ok(raw) = <Self as nativeview_codec::NvDecode>::decode(&mut reader) else {
             return Self::HIDDEN;
         };
-        Self::new(raw.height, raw.animation_duration_ms, raw.flags)
+        Self::new(raw.height, raw.animation_duration_ms.0, raw.flags)
     }
 
     /// Computes the effective bottom inset combining `safe_area_bottom` and `self`; see

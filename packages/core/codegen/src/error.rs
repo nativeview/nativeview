@@ -30,11 +30,15 @@ impl CodegenError {
         Self::Validation(message.into())
     }
 
-    pub fn io(path: impl Into<String>, err: std::io::Error) -> Self {
+    pub fn io(path: impl Into<String>, err: impl fmt::Display) -> Self {
         Self::Io {
             path: path.into(),
             message: err.to_string(),
         }
+    }
+
+    pub fn io_path(path: &std::path::Path, err: impl fmt::Display) -> Self {
+        Self::io(path.display().to_string(), err)
     }
 }
 

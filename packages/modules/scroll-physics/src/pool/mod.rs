@@ -12,9 +12,9 @@ use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 
 use crate::axis::{ActiveScrollAxis, AxisPhase};
 use crate::behavior::ScrollBehavior;
-use crate::resolve::{
-    push_unique, resolve_bounce, resolve_decay, resolve_smooth_wheel, resolve_spring,
-};
+use nativeview_layout::push_unique_node;
+
+use crate::resolve::{resolve_bounce, resolve_decay, resolve_smooth_wheel, resolve_spring};
 use crate::table::ScrollPhysics;
 
 /// Upper bound on concurrently active/stretched scroll containers tracked in [`PooledScrollPhysics`].
@@ -79,11 +79,15 @@ pub(super) struct GestureLatch {
 /// Tracks at most [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating/stretched containers
 /// (`0 B` on idle containers), reads per-container [`ScrollPhysics`] sparse table overrides in
 /// `O(1)` (`CountingAlloc == 0`), and enforces macOS native-momentum rules by default.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PoolEntryLen(pub(super) usize);
+
 #[derive(Debug, Clone)]
 pub struct PooledScrollPhysics<B: ScrollBehavior> {
     pub(super) behavior: B,
     pub(super) entries: [ActiveScrollEntry; MAX_ACTIVE_SCROLL_ENTRIES],
-    pub(super) entry_len: usize,
+    pub(super) entry_len: PoolEntryLen,
     pub(super) latch: GestureLatch,
     pub(super) reduced_motion: bool,
     pub(super) synthetic_momentum: bool,
@@ -103,7 +107,7 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         Self {
             behavior,
             entries: [ActiveScrollEntry::default(); MAX_ACTIVE_SCROLL_ENTRIES],
-            entry_len: 0,
+            entry_len: PoolEntryLen(0),
             latch: GestureLatch::default(),
             reduced_motion: false,
             // CRITICAL macOS rule: AppKit already delivers native OS momentum via winit PixelDelta
@@ -135,22 +139,22 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
 
     #[inline]
     pub fn active_count(&self) -> usize {
-        self.entry_len
+        self.entry_len.0
     }
 
     #[inline]
     pub(super) fn active_entries(&self) -> &[ActiveScrollEntry] {
-        &self.entries[..self.entry_len]
+        &self.entries[..self.entry_len.0]
     }
 
     #[inline]
     pub(super) fn swap_remove_entry(&mut self, idx: usize) {
-        debug_assert!(idx < self.entry_len);
-        self.entry_len -= 1;
-        if idx < self.entry_len {
-            self.entries[idx] = self.entries[self.entry_len];
+        debug_assert!(idx < self.entry_len.0);
+        self.entry_len.0 -= 1;
+        if idx < self.entry_len.0 {
+            self.entries[idx] = self.entries[self.entry_len.0];
         }
-        self.entries[self.entry_len] = ActiveScrollEntry::default();
+        self.entries[self.entry_len.0] = ActiveScrollEntry::default();
     }
 
     #[inline]
@@ -173,9 +177,9 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         if let Some(idx) = self.entry_idx(id) {
             return idx;
         }
-        if self.entry_len >= MAX_ACTIVE_SCROLL_ENTRIES {
+        if self.entry_len.0 >= MAX_ACTIVE_SCROLL_ENTRIES {
             let mut evict_idx = 0usize;
-            for i in 1..self.entry_len {
+            for i in 1..self.entry_len.0 {
                 let e = &self.entries[i];
                 let best = &self.entries[evict_idx];
                 let prefer = (!e.is_animating() && best.is_animating())
@@ -188,16 +192,16 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
             self.entries[evict_idx] = ActiveScrollEntry::new(id, x_pos, y_pos, now_ms);
             return evict_idx;
         }
-        let idx = self.entry_len;
+        let idx = self.entry_len.0;
         self.entries[idx] = ActiveScrollEntry::new(id, x_pos, y_pos, now_ms);
-        self.entry_len += 1;
+        self.entry_len.0 += 1;
         idx
     }
 
     #[inline]
     pub(super) fn prune_idle(&mut self) {
         let mut i = 0;
-        while i < self.entry_len {
+        while i < self.entry_len.0 {
             if self.entries[i].is_idle() {
                 self.swap_remove_entry(i);
             } else {
@@ -482,10 +486,10 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         let ny = self.entries[idx].y.pos;
         if clamped {
             scroll.set_raw(anc, nx, ny);
-            push_unique(out_clamped, anc);
+            push_unique_node(out_clamped, anc);
         }
         if visual {
-            push_unique(out_visual, anc);
+            push_unique_node(out_visual, anc);
         }
     }
 }

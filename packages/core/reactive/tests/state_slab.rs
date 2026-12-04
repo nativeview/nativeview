@@ -6,7 +6,7 @@ use nativeview_abi::{xxh64, Key64};
 use nativeview_engine::StateFile;
 use nativeview_reactive::{
     create_child_scope, dispose_scope, flush, slot_key, use_local_from, use_rehydrated,
-    ConflictPolicy, FlatRes, FlatSlice, FlatState, FlatStr, FlatVec, ReactiveRuntime, Rehydrate,
+    FlatRes, FlatSlice, FlatState, FlatStr, FlatVec, ReactiveRuntime, Rehydrate, SlabConflictPolicy,
     ScopeId, Signal, SlotHeader, SnapshotError, MAX_ZST_VEC_LEN, SLOT_LIVE, SLOT_PERSIST,
     SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
 };
@@ -245,10 +245,10 @@ fn pre_mount_three_way_hot_reload_merge_and_frame_zero_clear() {
         (base, archived)
     });
 
-    // New code version remounts with `ConflictPolicy::PreferLocal`:
+    // New code version remounts with `SlabConflictPolicy::PreferLocal`:
     let rt_new = ReactiveRuntime::new();
     rt_new
-        .stage_hot_reload(Some(&base_snap), &archived_snap, ConflictPolicy::PreferLocal)
+        .stage_hot_reload(Some(&base_snap), &archived_snap, SlabConflictPolicy::PreferLocal)
         .expect("stage hot reload");
     assert!(rt_new.with_state_slab(|s| s.has_pending_hot_reload()));
 
@@ -347,7 +347,7 @@ fn persisted_and_chained_persist_hydrate_from_snapshots_and_hot_reload() {
     // 3. Hot-reload 3-way merge works identically for both constructors.
     let rt_hr = ReactiveRuntime::new();
     rt_hr
-        .stage_hot_reload(Some(&base_snap), &archived_snap, ConflictPolicy::PreferLocal)
+        .stage_hot_reload(Some(&base_snap), &archived_snap, SlabConflictPolicy::PreferLocal)
         .expect("stage");
     let rep_hr = rt_hr.run(|| {
         let c = Signal::persisted("counter", 1i32);

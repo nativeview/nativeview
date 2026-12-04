@@ -12,7 +12,8 @@ use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
     create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush, in_scope,
     is_scope_faulted, on_cleanup, on_post_mount, spawn_in_scope, throw_ui_error, use_shared_atom,
-    use_shared_signal, Callback, ConflictPolicy, ErrorBoundaryReset, ErrorContext, FlushMode, Memo,
+    use_shared_signal, Callback, ErrorBoundaryReset, ErrorContext, FlushMode, Memo,
+    SlabConflictPolicy,
     ReactiveRuntime, ScopeId, SharedAtom, SharedAtomBridge, SharedSignal, Signal, SuspenseContext,
     UiErrorReport,
 };
@@ -311,7 +312,7 @@ fn memo_panic_during_effect_deps_changed_is_routed_and_flush_completes() {
     {
         let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
         let snap = rt.dump_all_state();
-        rt.stage_hot_reload(None, &snap, ConflictPolicy::PreferLocal)
+        rt.stage_hot_reload(None, &snap, SlabConflictPolicy::PreferLocal)
             .expect("stage");
 
         let eow_ran = Rc::new(Cell::new(false));
@@ -349,7 +350,7 @@ fn memo_panic_during_effect_deps_changed_is_routed_and_flush_completes() {
             assert_eq!(sibling_runs.get(), 1);
 
             // Re-stage hot reload and schedule post-mount hook for the panicking wave.
-            rt.stage_hot_reload(None, &snap, ConflictPolicy::PreferLocal)
+            rt.stage_hot_reload(None, &snap, SlabConflictPolicy::PreferLocal)
                 .expect("re-stage");
             eow_ran.set(false);
             let pm = Rc::clone(&post_mount_ran);

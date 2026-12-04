@@ -3,7 +3,7 @@
 use nativeview_i18n::{
     first_day_of_week, format_currency, format_date, format_number, format_relative_time,
     plural_category_for_int, pseudo_localize, CalendarDate, DateStyle, NumberFormatOptions,
-    PluralKind, RelativeUnit, TextDirection, Weekday,
+    LocaleDirection, PluralKind, RelativeUnit, Weekday,
 };
 
 use crate::state::LocalePreset;
@@ -54,8 +54,8 @@ pub fn compute_locale_readout(
 ) -> LocaleReadout {
     let loc = preset.locale_id();
     let dir = match loc.text_direction() {
-        TextDirection::Rtl => "RTL (Right-to-Left)",
-        TextDirection::Ltr => "LTR (Left-to-Right)",
+        LocaleDirection::Rtl => "RTL (Right-to-Left)",
+        LocaleDirection::Ltr => "LTR (Left-to-Right)",
     };
     let first_day = weekday_name(first_day_of_week(&loc));
     let date_short = format_date(&loc, date, DateStyle::Short);

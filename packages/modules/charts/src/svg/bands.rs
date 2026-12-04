@@ -1,4 +1,4 @@
-//! Interactive Web SVG hover/focus crosshair bands and tooltip cards shared by [`super::svg`].
+//! Interactive Web SVG hover/focus crosshair bands and tooltip cards shared by [`super`].
 
 use core::fmt::Write as _;
 

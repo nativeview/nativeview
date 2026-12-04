@@ -15,14 +15,14 @@ mod spring;
 mod velocity;
 
 pub use decay::{
-    DecaySpec, DecayState, DEFAULT_DECELERATION_PER_MS, DEFAULT_MAX_VELOCITY,
+    DecaySpec, DecayState, DecelerationPerMs, DEFAULT_DECELERATION_PER_MS, DEFAULT_MAX_VELOCITY,
     DEFAULT_STOP_VELOCITY_EPS,
 };
 pub use easing::{CubicBezier, EasingCurve, StepPosition};
 pub use rubber_band::{RubberBandSpec, DEFAULT_MIN_RUBBER_VIEWPORT, DEFAULT_RUBBER_BAND_C};
 pub use smooth_wheel::{SmoothWheelSpec, DEFAULT_SMOOTH_WHEEL_EPS};
 pub use spring::{SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY};
-pub use velocity::{VelocityTracker, VelocityTrackerConfig};
+pub use velocity::{VelocityMs, VelocityTracker, VelocityTrackerConfig};
 
 #[inline]
 pub(crate) fn positive_or(v: f32, fallback: f32) -> f32 {

@@ -39,14 +39,6 @@ fn crc32_ieee(data: &[u8]) -> u32 {
     !crc
 }
 
-fn read_u16_le(buf: &[u8], off: usize) -> u16 {
-    u16::from_le_bytes([buf[off], buf[off + 1]])
-}
-
-fn read_u32_le(buf: &[u8], off: usize) -> u32 {
-    u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
-}
-
 /// Appends uncompressed (`STORE`, method 0) entries to an existing standard ZIP/APK archive in place
 /// without invoking external Unix `zip` (preserves existing `aapt2` entries byte-for-byte).
 pub(crate) fn append_stored_entries_to_zip(
@@ -61,12 +53,13 @@ pub(crate) fn append_stored_entries_to_zip(
     let min_eocd = buf.len().saturating_sub(22 + 65_535);
     let eocd_pos = (min_eocd..=buf.len() - 22)
         .rev()
-        .find(|&pos| read_u32_le(&buf, pos) == ZIP_EOCD_SIG)
+        .find(|&pos| u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) == ZIP_EOCD_SIG)
         .ok_or_else(|| format!("ZIP EOCD record not found in '{}'", zip_path.display()))?;
 
-    let mut total_entries = u32::from(read_u16_le(&buf, eocd_pos + 10));
-    let cd_size = read_u32_le(&buf, eocd_pos + 12) as usize;
-    let cd_offset = read_u32_le(&buf, eocd_pos + 16) as usize;
+    let mut total_entries =
+        u32::from(u16::from_le_bytes(buf[eocd_pos + 10..eocd_pos + 12].try_into().unwrap()));
+    let cd_size = u32::from_le_bytes(buf[eocd_pos + 12..eocd_pos + 16].try_into().unwrap()) as usize;
+    let cd_offset = u32::from_le_bytes(buf[eocd_pos + 16..eocd_pos + 20].try_into().unwrap()) as usize;
     if cd_offset + cd_size > eocd_pos {
         return Err(format!("corrupt ZIP central directory in '{}'", zip_path.display()));
     }

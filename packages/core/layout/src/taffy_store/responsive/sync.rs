@@ -211,7 +211,7 @@ impl TaffyStoreLayout {
         }
         self.responsive_tree_dirty = false;
         self.media_reshapes_boxes = false;
-        self.resp_memo_len = 0;
+        self.resp_memo_len.0 = 0;
         self.resp_memo_slot.clear();
         let cap = store.capacity();
         if self.responsive_node_count == 0 {
@@ -256,10 +256,10 @@ impl TaffyStoreLayout {
                 if self.resp_memo_slot.len() < cap {
                     self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
                 }
-                let slot = self.resp_memo_len;
-                self.resp_memo_len += 1;
+                let slot = self.resp_memo_len.0;
+                self.resp_memo_len.0 += 1;
                 let memo = self.resp_memo.get_mut();
-                if memo.len() < self.resp_memo_len {
+                if memo.len() < self.resp_memo_len.0 {
                     memo.push(RefCell::new((0, None)));
                 } else {
                     memo[slot].get_mut().0 = 0;

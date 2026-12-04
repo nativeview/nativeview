@@ -38,6 +38,12 @@
         "summary": "Proc-macro derives #[derive(NvAbi)], #[derive(ReprEnum)], #[derive(NvTable)] (compile-time first-fit packing, OptWord/WideOpt/Option<T>, inherited tables, EventSet, GridLine), #[derive(WordEnum)], word_flags!, and cross-platform trybuild UI tests."
       },
       {
+        "id": "app",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Zero-dioxus NativeView application shell (ReactiveSurfaceApp, ReactiveRuntimeApp, ReactiveMultiSurfaceApp) wiring ReactiveSurface, DirectHostHandle/DirectEventBus, ReactiveTraitStore, StateSlab hot-reload/persistence, and SharedAtom cross-surface wake fan-out."
+      },
+      {
         "id": "codec",
         "level": "L2",
         "disposition": "keep",
@@ -119,6 +125,12 @@
         ]
       },
       {
+        "id": "hot-reload",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Zero-allocation Tier-1 hot-patch registry (AnchorIndex, NodeStore anchor bindings, live text/style patch application) with CountingAlloc guards and Criterion benches."
+      },
+      {
         "id": "hybrid-macros",
         "level": "L2",
         "disposition": "keep",
@@ -149,16 +161,16 @@
         ]
       },
       {
-        "id": "module-build",
-        "level": "L2",
-        "disposition": "keep",
-        "summary": "Shared cc-only build.rs helper consolidating Apple ObjC, Win32 C, plain Linux C, and pkg-config-probed Linux C core compilation across native OS capability modules and scaffold templates, with CountingAlloc guards and Criterion bench."
-      },
-      {
         "id": "physics",
         "level": "L2",
         "disposition": "keep",
         "summary": "Zero-dependency, zero-allocation closed-form f64/f32 physics and timing-curve solvers (SpringSpec/SpringState, DecaySpec/DecayState, RubberBandSpec, SmoothWheelSpec, VelocityTracker, CubicBezier/EasingCurve) shared across layout, motion, and UI with CountingAlloc 0-alloc guards and Criterion benches."
+      },
+      {
+        "id": "reactive",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "NodeStore-native fine-grained reactive kernel (ReactiveRuntime, Signal, ReadSignal, WriteSignal, CopyProp, Memo, Effect, Scope, and zero-alloc StateSlab) with CountingAlloc guards and Criterion benches."
       },
       {
         "id": "resources",
@@ -179,10 +191,34 @@
         "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NV02 v3 codec, TableEventBus, and CountingAlloc + Criterion guards."
       },
       {
+        "id": "style",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Framework-agnostic TypedStyle builder, merge/override bitmasks, and NodeStore table emitter shared between nativeview-dioxus and native view syntax with CountingAlloc guards and Criterion benches."
+      },
+      {
         "id": "tables",
         "level": "L2",
         "disposition": "keep",
         "summary": "Pure platform-agnostic #[derive(NvTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nativeview-accessibility."
+      },
+      {
+        "id": "view",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "NodeStore-native Push-Pull reactive View tree (ReactiveSurface, zero-VNode fine-grained mounting, ChildGroupTree control flow, TypedStyle/fast-lane modifiers, event dispatch, and Tier-1 hot-reload anchors) with CountingAlloc 0-alloc guards and Criterion benches."
+      },
+      {
+        "id": "view-macros",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Proc-macros (`view!`, `#[component]`, `#[derive(FlatState)]`, `#[derive(ReactiveStore)]`) built directly on `nativeview-view-syntax` for `nativeview-view` and `nativeview-reactive`."
+      },
+      {
+        "id": "view-syntax",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Canonical lexer, parser, AST, and AnchorKey path normalizer for the nativeview view! DSL shared between compile-time macros and nv dev Tier-1 hot-patch diffing with Criterion benches."
       },
       {
         "id": "wire",
@@ -1154,7 +1190,7 @@
         "id": "cli-npm",
         "level": "L2",
         "disposition": "keep",
-        "summary": "npm launcher package (@nativeview/cli) dispatching `nv` to platform-specific prebuilt native binaries (@nativeview/cli-{darwin,linux,win32}-*)."
+        "summary": "Node/npm launcher package (@nativeview/cli) dispatching the `nv` CLI to platform-specific prebuilt native binary optionalDependencies."
       },
       {
         "id": "golden",
@@ -1170,6 +1206,12 @@
         "level": "L2",
         "disposition": "keep",
         "summary": "Deterministic NV02 v3/NV0V v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnv_runtime v15 for all native host test suites."
+      },
+      {
+        "id": "module-build",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Shared cc-only build.rs helper consolidating Apple ObjC, Win32 C, plain Linux C, and pkg-config-probed Linux C core compilation across native OS capability modules and scaffold templates, with CountingAlloc guards and Criterion bench."
       },
       {
         "id": "progress-schema",

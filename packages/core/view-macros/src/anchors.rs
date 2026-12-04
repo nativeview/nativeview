@@ -122,16 +122,12 @@ fn canonical_rel_file(local_path: &Path, raw_file: &str) -> String {
 }
 
 fn find_workspace_root(path: &Path) -> Option<PathBuf> {
-    let mut cur = path.parent();
-    while let Some(dir) = cur {
-        let manifest = dir.join("Cargo.toml");
-        if manifest.is_file()
-            && let Ok(text) = std::fs::read_to_string(&manifest)
-            && text.contains("[workspace]")
-        {
-            return Some(dir.to_path_buf());
-        }
-        cur = dir.parent();
-    }
-    None
+    path.parent()?
+        .ancestors()
+        .find(|dir| {
+            let manifest = dir.join("Cargo.toml");
+            manifest.is_file()
+                && std::fs::read_to_string(manifest).is_ok_and(|text| text.contains("[workspace]"))
+        })
+        .map(Path::to_path_buf)
 }

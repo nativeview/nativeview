@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
 use super::environment::{TraitEnvironment, TraitOverrides};
-use super::types::{ContainerSize, Orientation, SizeClass, VerticalSizeClass};
+use super::types::{ContainerSize, SizeClass, VerticalSizeClass, ViewportOrientation};
 
 /// Summary of which discrete viewport traits changed during [`TraitStore::update_viewport`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -146,7 +146,8 @@ impl TraitStore {
 
         let size_class_changed = self.set::<SizeClass>(SizeClass::from_width(w));
         let vertical_size_class_changed = self.set::<VerticalSizeClass>(SizeClass::from_height(h));
-        let orientation_changed = self.set::<Orientation>(Orientation::from_dimensions(w, h));
+        let orientation_changed =
+            self.set::<ViewportOrientation>(ViewportOrientation::from_dimensions(w, h));
         let container_size_changed = self.set::<ContainerSize>(ContainerSize::new(w, h));
 
         ViewportChangeMask {

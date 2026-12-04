@@ -19,7 +19,7 @@ This specification defines the complete, single-phase `v0.1.0` release architect
 | 3 | **npm** | `@nativeview/*` | **16 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
 | 4 | **SwiftPM** | `github.com/nativeview/nativeview-swift` (tag `0.1.0`) | **33 library products** + 1 `.binaryTarget` (`NvRuntime`) | GitHub App push + SHA-256 pinned `.xcframework.zip` |
 | 5 | **Maven Central** | `io.github.nativeview:*` | **33 artifacts** (1 JAR + 32 AARs incl. runtime) | Sonatype Central Portal (`com.vanniktech.maven.publish`) + GPG signing |
-| 6 | **pub.dev** | `nativeview_*` | **29 packages** (5 topological layers) | Tag-triggered OIDC Automated Publishing (`nativeview.dev` publisher) |
+| 6 | **pub.dev** | `nativeview_*` | **29 packages** (5 topological layers) | Tag-triggered OIDC Automated Publishing (`nativeview.org` publisher) |
 | 7 | **C / C++** | `FetchContent` (`nativeview-sdk-vX.Y.Z.tar.{gz,zst}`) + `nativeviewConfig.cmake` | Dual SDK archives + 16 `nativeview::*` targets | SHA-256 + SLSA provenance on GitHub Release |
 
 ### 1.1 Canonical Naming Contract
@@ -810,14 +810,14 @@ Complete these manual setup steps **once** before tagging `v0.1.0-rc.1`:
 ### 12.4 Maven Central Portal (`io.github.nativeview`) & GPG Key
 
 1. Sign in to `https://central.sonatype.com/` with GitHub (`nativeview` org admin) and verify namespace **`io.github.nativeview`**.
-2. Generate a dedicated 4096-bit RSA release GPG key (`NativeView Release Bot <release@nativeview.dev>`) and publish its public key to `keyserver.ubuntu.com` and `keys.openpgp.org`.
+2. Generate a dedicated 4096-bit RSA release GPG key (`NativeView Release Bot <release@nativeview.dev>`, live fingerprint `677FCAF1906DA9569AC60A1E8D35A7B423942264`) and publish its public key to `keyserver.ubuntu.com` and `keys.openpgp.org`.
 3. Generate a Central Portal **User Token** (`Account → View Account → Generate User Token`).
 4. Store four secrets in the `release` GitHub Environment (`ORG_GRADLE_PROJECT_*`): `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`, and `GPG_PASSPHRASE`.
 
-### 12.5 pub.dev (`nativeview.dev` Publisher) & OIDC Setup
+### 12.5 pub.dev (`nativeview.org` Publisher) & OIDC Setup
 
-1. Verify `nativeview.dev` in Google Search Console and create the verified publisher **`nativeview.dev`** on `https://pub.dev/create-publisher`.
-2. Perform initial `v0.1.0-rc.1` publication of the 29 Wave 1 `nativeview_*` packages under `nativeview.dev` (`dart pub publish` for pure-Dart packages, `flutter pub publish` for `sdk: flutter` packages).
+1. Verify `nativeview.org` in Google Search Console and create the verified publisher **`nativeview.org`** on `https://pub.dev/create-publisher`.
+2. Perform initial `v0.1.0-rc.1` publication of the 29 Wave 1 `nativeview_*` packages under `nativeview.org` (`dart pub publish` for pure-Dart packages, `flutter pub publish` for `sdk: flutter` packages).
 3. On each package's admin page (`https://pub.dev/packages/<pkg>/admin`), enable **Automated publishing from GitHub Actions**: repository `nativeview/nativeview`, tag pattern `v{{version}}`, environment `release`.
 
 ### 12.6 Final Go / No-Go Checklist for `v0.1.0`

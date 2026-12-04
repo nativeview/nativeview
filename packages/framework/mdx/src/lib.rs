@@ -20,12 +20,12 @@ pub mod validate;
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
     ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
-    PropValue, SlugGenerator, SourcePos, StepItem, TabItem, TableAlign, TocHeading,
+    PropValue, SlugGenerator, SourcePos, StepItem, TabItem, MdxTableAlign, TocHeading,
     normalize_route, slugify,
 };
 pub use codegen::{SiteCodegenOptions, generate_rust_module};
 pub use frontmatter::parse_frontmatter;
-pub use highlight::{HighlightLine, HighlightSpan, Language, TokenKind, highlight_code};
+pub use highlight::{HighlightLine, HighlightSpan, Language, MdxTokenKind, highlight_code};
 pub use inline::{inline_plain_text, parse_inlines};
 pub use nav::{
     MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,
@@ -38,7 +38,7 @@ pub use search::{
 };
 pub use validate::{
     ComponentRegistry, ComponentSchema, Diagnostic, DiagnosticKind, DiagnosticSeverity,
-    DocsDiagnostic, PropSchema, PropType, validate_meta_manifests, validate_site,
+    DocsDiagnostic, PropSchema, MdxPropType, validate_meta_manifests, validate_site,
 };
 
 /// Compilation options for [`compile_site`].

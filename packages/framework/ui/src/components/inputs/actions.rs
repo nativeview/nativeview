@@ -198,9 +198,8 @@ fn fire_press(on_press: Option<EventHandler<()>>, action: &Option<PressAction>) 
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 #[inline]
-fn is_button_activation_key(ev: &KeyEvent) -> bool {
+pub(crate) fn is_activation_key(ev: &KeyEvent) -> bool {
     let data = ev.data();
     !data.is_composing
         && !data.meta
@@ -252,7 +251,7 @@ pub(crate) fn ButtonPressable(
         {
             let action_key = action;
             listeners.push(nv_events::onkeydown(move |ev: KeyEvent| {
-                if is_button_activation_key(&ev) {
+                if is_activation_key(&ev) {
                     ev.stop_propagation();
                     fire_press(on_press, &action_key);
                 }

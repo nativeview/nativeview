@@ -72,8 +72,8 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
 
     // Payload-free `url_received` wake-up decoding.
     let push = |service_id: u32, payload: Vec<u8>| HostPushEvent {
-        service_id,
-        event_id: EVENT_URL_RECEIVED,
+        service_id: nativeview_abi::HostServiceId(service_id),
+        event_id: nativeview_host_services::HostEventId(EVENT_URL_RECEIVED),
         payload,
     };
     assert_eq!(

@@ -234,9 +234,7 @@ fn contains_banned_style_attr_snippet(val: &str) -> bool {
     false
 }
 
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
+use nativeview_progress_schema::is_ident_byte;
 
 #[cfg(test)]
 mod tests {

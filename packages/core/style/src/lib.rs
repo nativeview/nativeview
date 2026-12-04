@@ -295,9 +295,5 @@ impl TypedStyle {
 /// Packs a [`MediaQuery`] into `(show_on_widths, show_on_env)` `u32` words for `Responsive`.
 #[inline]
 pub const fn pack_media_query(q: MediaQuery) -> (u32, u32) {
-    let widths = (q.min_width_px as u32) | ((q.max_width_px as u32) << 16);
-    let env = (q.flags as u32)
-        | ((q.color_scheme as u32) << 8)
-        | ((q.pointer as u32) << 16);
-    (widths, env)
+    nativeview_tables::tables::Responsive::pack_media_query(q)
 }

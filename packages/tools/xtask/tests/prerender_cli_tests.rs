@@ -99,7 +99,7 @@ fn verify_frame0_boots_into_skia(
 
     let meta = Frame0Meta {
         table_schema_hash: core_tables_schema_hash(),
-        app_build_id,
+        app_build_id: nativeview_engine::AppBuildId(app_build_id),
         env_hash,
     };
     let mut skia = SkiaBackend::new();

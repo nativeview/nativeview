@@ -87,16 +87,20 @@ pub(crate) struct ComponentProp {
     pub(crate) is_optional: bool,
 }
 
+fn is_children_prop(field_ident: &Ident, kind: &PropKind) -> bool {
+    field_ident == "children"
+        && matches!(
+            kind,
+            PropKind::AnyView
+                | PropKind::ChildrenFn
+                | PropKind::OptAnyView
+                | PropKind::OptChildrenFn
+        )
+}
+
 impl ComponentProp {
     fn is_children_slot(&self) -> bool {
-        self.field_ident == "children"
-            && matches!(
-                self.kind,
-                PropKind::AnyView
-                    | PropKind::ChildrenFn
-                    | PropKind::OptAnyView
-                    | PropKind::OptChildrenFn
-            )
+        is_children_prop(&self.field_ident, &self.kind)
     }
 
     /// Returns `(extra_marker_generic, arg_type, convert_expr)` for a parameter named `val_ident`.
@@ -298,14 +302,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
                 let field_ident = extract_field_ident(&pat_type.pat, idx)?;
                 let ty = (*pat_type.ty).clone();
                 let kind = classify_prop_type(&ty);
-                let auto_children = field_ident == "children"
-                    && matches!(
-                        kind,
-                        PropKind::AnyView
-                            | PropKind::ChildrenFn
-                            | PropKind::OptAnyView
-                            | PropKind::OptChildrenFn
-                    );
+                let auto_children = is_children_prop(&field_ident, &kind);
                 let is_optional = !prop_attr.required
                     && (prop_attr.default || prop_attr.optional || auto_children);
                 props.push(ComponentProp {

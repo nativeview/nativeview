@@ -15,8 +15,6 @@ mod flat;
 pub mod geometry;
 pub mod palette;
 pub mod svg;
-mod svg_bands;
-mod svg_grid;
 pub mod treemap;
 
 pub use axes::{

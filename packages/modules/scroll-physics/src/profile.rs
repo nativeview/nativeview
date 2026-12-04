@@ -64,7 +64,7 @@ impl ScrollPhysicsProfile {
 
     #[inline]
     pub const fn deceleration_per_ms(self) -> f32 {
-        self.decay_spec().deceleration_per_ms
+        self.decay_spec().deceleration_per_ms.0
     }
 
     #[inline]

@@ -552,11 +552,11 @@ fn d() { view![Text(\"Brackets\")] }
         "examples/app/src/lib.rs"
     );
     assert_eq!(
-        workspace_rel_file("/Users/dev/nv/packages/core/src/lib.rs", "/Users/dev/nv"),
+        workspace_rel_file("/workspace/nv/packages/core/src/lib.rs", "/workspace/nv"),
         "packages/core/src/lib.rs"
     );
     assert_eq!(
-        workspace_rel_file(r".\src\main.rs", "/Users/dev/nv"),
+        workspace_rel_file(r".\src\main.rs", "/workspace/nv"),
         "src/main.rs"
     );
 }

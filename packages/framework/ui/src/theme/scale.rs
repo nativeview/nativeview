@@ -10,6 +10,7 @@ use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use super::lch::{best_foreground, Oklch, MAX_CHROMA};
 
 /// One of the four supported appearance modes.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Polarity {
     Light,
@@ -36,17 +37,12 @@ impl Polarity {
     }
 
     pub const fn scheme(self) -> ColorScheme {
-        match self {
-            Self::Light | Self::HighContrastLight => ColorScheme::Light,
-            Self::Dark | Self::HighContrastDark => ColorScheme::Dark,
-        }
+        [ColorScheme::Light, ColorScheme::Dark, ColorScheme::Light, ColorScheme::Dark][self as usize]
     }
 
     pub const fn contrast(self) -> ContrastLevel {
-        match self {
-            Self::Light | Self::Dark => ContrastLevel::Standard,
-            Self::HighContrastLight | Self::HighContrastDark => ContrastLevel::High,
-        }
+        [ContrastLevel::Standard, ContrastLevel::Standard, ContrastLevel::High, ContrastLevel::High]
+            [self as usize]
     }
 
     pub const fn is_dark(self) -> bool {

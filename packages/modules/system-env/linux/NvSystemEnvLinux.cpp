@@ -108,12 +108,7 @@ void LinuxSystemEnvHost::stop_watching() noexcept {
 }
 
 void LinuxSystemEnvHost::set_scale_factor(double scale_factor) {
-  if (!std::isfinite(scale_factor) || scale_factor <= 0.0) return;
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    state_->scale_factor = scale_factor;
-  }
-  notify_theme_changed(false);
+  if (nv::system_env_cxx::update_scale_factor(*state_, scale_factor)) notify_theme_changed(false);
 }
 
 nv::hybrid::RawThemeSnapshot LinuxSystemEnvHost::getTheme(NvSurfaceToken /*surface*/) {

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_engine::HotPatchMsg;
 use nativeview_hot_reload::AnchorKey;
 use nativeview_reactive::Signal;
@@ -22,7 +22,7 @@ fn anchored_view_registers_patches_in_o1_and_unbinds_on_unmount() {
         }))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     assert_eq!(surface.hot_patch_index().bound_node_count(), 1);
     let bound = surface
         .hot_patch_index()
@@ -43,7 +43,7 @@ fn anchored_view_registers_patches_in_o1_and_unbinds_on_unmount() {
         text_replacements: Vec::new(),
     };
     assert!(surface.enqueue_hot_patch(&patch));
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
     assert_eq!(
         surface.store().row::<TextContent>(text_node).text(),
         "after-hot-patch"
@@ -51,7 +51,7 @@ fn anchored_view_registers_patches_in_o1_and_unbinds_on_unmount() {
 
     // Unmount anchored subtree via `Show`: reverse index evicts node in O(1).
     surface.run_in_runtime(|| show_h.borrow().expect("show").set(false));
-    surface.reconcile(3);
+    surface.reconcile(FrameId(3));
     assert_eq!(surface.hot_patch_index().bound_node_count(), 0);
     assert!(surface
         .hot_patch_index()
@@ -81,7 +81,7 @@ fn nested_anchored_view_keeps_innermost_anchor_key() {
             ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
 
     // Nested single-node AnchoredView: innermost key wins and outer does not overwrite it.
     let inner_nodes = surface

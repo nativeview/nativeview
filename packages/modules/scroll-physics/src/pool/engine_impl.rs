@@ -2,7 +2,7 @@
 
 use nativeview_layout::{
     ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollInputKind,
-    ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase, push_unique_node,
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
@@ -10,12 +10,12 @@ use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 use crate::axis::AxisPhase;
 use crate::behavior::ScrollBehavior;
 use crate::resolve::{
-    is_in_ancestor_chain, push_unique, reconcile_axis, resolve_bounce, resolve_decay,
-    resolve_smooth_wheel, resolve_snap_target, resolve_spring,
+    is_in_ancestor_chain, reconcile_axis, resolve_bounce, resolve_decay, resolve_smooth_wheel,
+    resolve_snap_target, resolve_spring,
 };
 
 use super::{
-    ActiveScrollEntry, GestureLatch, MAX_ACTIVE_SCROLL_ENTRIES, PooledScrollPhysics,
+    ActiveScrollEntry, GestureLatch, MAX_ACTIVE_SCROLL_ENTRIES, PoolEntryLen, PooledScrollPhysics,
 };
 
 impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
@@ -33,7 +33,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         };
         let reduced = self.reduced_motion;
         let min_fling = self.behavior.min_fling_velocity();
-        for e in &mut self.entries[..self.entry_len] {
+        for e in &mut self.entries[..self.entry_len.0] {
             if is_in_ancestor_chain(store, bounds, start, e.node) {
                 for ax in [&mut e.x, &mut e.y] {
                     if ax.phase.is_animating() {
@@ -195,7 +195,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         let allow_mom = self.synthetic_momentum;
         let reduced = self.reduced_motion;
         let min_fling = self.behavior.min_fling_velocity();
-        for idx in 0..self.entry_len {
+        for idx in 0..self.entry_len.0 {
             let id = self.entries[idx].node;
             let decay = resolve_decay(&self.behavior, store, id);
             let spring = resolve_spring(&self.behavior, store, id);
@@ -224,8 +224,8 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             if snap_x || snap_y {
                 let (nx, ny) = (self.entries[idx].x.pos, self.entries[idx].y.pos);
                 scroll.set_raw(id, nx, ny);
-                push_unique(out_visual, id);
-                push_unique(out_clamped, id);
+                push_unique_node(out_visual, id);
+                push_unique_node(out_clamped, id);
             }
         }
         self.latch = GestureLatch::default();
@@ -241,7 +241,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         out_visual: &mut Vec<NodeId>,
         out_clamped: &mut Vec<NodeId>,
     ) -> bool {
-        if self.entry_len == 0 || dt_s <= 0.0 || !dt_s.is_finite() {
+        if self.entry_len.0 == 0 || dt_s <= 0.0 || !dt_s.is_finite() {
             return self.has_active();
         }
         let mut pending_chains =
@@ -249,7 +249,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         let mut pending_count = 0usize;
         let min_fling = self.behavior.min_fling_velocity();
         let mut i = 0usize;
-        while i < self.entry_len {
+        while i < self.entry_len.0 {
             let entry = self.entries[i];
             let id = entry.node;
             if !store.is_live(id) || !store.has::<Scroll>(id) {
@@ -292,10 +292,10 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
 
             if xc || yc {
                 scroll.set_raw(id, nx, ny);
-                push_unique(out_clamped, id);
+                push_unique_node(out_clamped, id);
             }
             if xv || yv {
-                push_unique(out_visual, id);
+                push_unique_node(out_visual, id);
             }
 
             if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_x, x_chain)
@@ -332,7 +332,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
 
     #[inline]
     fn overscroll(&self, id: NodeId) -> (f32, f32) {
-        if self.entry_len == 0 {
+        if self.entry_len.0 == 0 {
             return (0.0, 0.0);
         }
         self.active_entries()
@@ -383,7 +383,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
 
     fn prune_missing(&mut self, store: &NodeStore) {
         let mut i = 0;
-        while i < self.entry_len {
+        while i < self.entry_len.0 {
             let id = self.entries[i].node;
             if !store.is_live(id) || !store.has::<Scroll>(id) {
                 self.swap_remove_entry(i);
@@ -400,8 +400,8 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
 
     #[inline]
     fn clear(&mut self) {
-        self.entries[..self.entry_len].fill(ActiveScrollEntry::default());
-        self.entry_len = 0;
+        self.entries[..self.entry_len.0].fill(ActiveScrollEntry::default());
+        self.entry_len = PoolEntryLen(0);
         self.latch = GestureLatch::default();
     }
 
@@ -415,7 +415,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         self.reduced_motion = reduced;
         let mut snapped = false;
         if reduced {
-            for e in &mut self.entries[..self.entry_len] {
+            for e in &mut self.entries[..self.entry_len.0] {
                 let id = e.node;
                 let mut changed = false;
                 if matches!(e.x.phase, AxisPhase::SmoothWheel | AxisPhase::Snap) {
@@ -432,8 +432,8 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 }
                 if changed {
                     scroll.set_raw(id, e.x.pos, e.y.pos);
-                    push_unique(out_visual, id);
-                    push_unique(out_clamped, id);
+                    push_unique_node(out_visual, id);
+                    push_unique_node(out_clamped, id);
                     snapped = true;
                 }
             }

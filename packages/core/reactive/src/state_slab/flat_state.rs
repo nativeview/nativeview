@@ -32,7 +32,7 @@ impl<'a> SlabData<'a> {
     }
 }
 
-/// Deterministic `const fn` tag mixer built strictly on `xxh64` (`[INV:zero-fnv1a]`).
+/// Deterministic `const fn` tag mixer built strictly on `xxh64`.
 #[inline]
 pub const fn combine_type_tag(domain: &[u8], a: u64, b: u64, c: u64) -> u64 {
     let d = xxh64(domain, 0);
@@ -62,7 +62,13 @@ pub trait FlatState: Sized + 'static {
     type View<'a>;
 
     fn write_to_slab(&self, words_out: &mut Vec<u32>, bytes_out: &mut Vec<u8>);
-    fn validate_slab_bytes(data: SlabData<'_>) -> bool;
+    #[inline]
+    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
+        match data {
+            SlabData::Words(w) => Self::validate_words(w) == Some(w.len()),
+            SlabData::Bytes(_) => false,
+        }
+    }
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a>;
 
     fn encode_words(&self, out: &mut Vec<u32>);
@@ -339,13 +345,6 @@ impl<T: FlatState> FlatState for Option<T> {
         self.encode_words(words_out);
     }
     #[inline]
-    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
-        match data {
-            SlabData::Words(w) => Self::validate_words(w) == Some(w.len()),
-            SlabData::Bytes(_) => false,
-        }
-    }
-    #[inline]
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
         match data {
             SlabData::Words(w) => Self::view_from_words(w).0,
@@ -416,13 +415,6 @@ impl<A: FlatState, B: FlatState> FlatState for (A, B) {
         self.encode_words(words_out);
     }
     #[inline]
-    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
-        match data {
-            SlabData::Words(w) => Self::validate_words(w) == Some(w.len()),
-            SlabData::Bytes(_) => false,
-        }
-    }
-    #[inline]
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
         match data {
             SlabData::Words(w) => Self::view_from_words(w).0,
@@ -474,13 +466,6 @@ impl<A: FlatState, B: FlatState, C: FlatState> FlatState for (A, B, C) {
     #[inline]
     fn write_to_slab(&self, words_out: &mut Vec<u32>, _bytes_out: &mut Vec<u8>) {
         self.encode_words(words_out);
-    }
-    #[inline]
-    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
-        match data {
-            SlabData::Words(w) => Self::validate_words(w) == Some(w.len()),
-            SlabData::Bytes(_) => false,
-        }
     }
     #[inline]
     fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {

@@ -1197,7 +1197,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
         crate::wire::DeclareTableWire {
             key,
             schema_hash: 0x100 + u64::from(i),
-            wire_slot: i,
+            wire_slot: crate::table::TableSlot(i),
             storage: 0, // Dense
             flags: 0,
             words: 32,
@@ -1256,7 +1256,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     crate::wire::DeclareTableWire {
         key: key0,
         schema_hash: 0x100,
-        wire_slot: 0,
+        wire_slot: crate::table::TableSlot(0),
         storage: 1, // Sparse instead of originally declared Dense
         flags: 0,
         words: 32,
@@ -1570,7 +1570,7 @@ fn wire_detach_on_high_index_node_across_sparse_and_dynamic_tables_dedups_sparse
         crate::wire::DeclareTableWire {
             key,
             schema_hash: 0x200 + u64::from(i),
-            wire_slot: i,
+            wire_slot: crate::table::TableSlot(i),
             storage: 1, // Sparse
             flags: 0,
             words: 1,
@@ -1967,7 +1967,7 @@ fn paged_index_duplicate_patch_avoids_over_reserve_and_stride_256_hits_budget() 
             crate::wire::DeclareTableWire {
                 key,
                 schema_hash: 0x300 + u64::from(i),
-                wire_slot: i,
+                wire_slot: crate::table::TableSlot(i),
                 storage: 1, // Sparse
                 flags: 0,
                 words,

@@ -11,10 +11,18 @@ pub const DEFAULT_REPEAT_INTERVAL_US: u64 = 100_000;
 /// Fresh (non-repeat) presses always pass and restart the window. Each action is throttled
 /// independently, so holding Right never delays a Select press. Zero heap: one fixed slot per
 /// [`RemoteAction::code`].
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RepeatIntervalUs(u64);
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AcceptedTimestampUs(u64);
+
 #[derive(Debug, Clone)]
 pub struct RepeatThrottle {
-    interval_us: u64,
-    last_accepted_us: [u64; RemoteAction::CODE_COUNT],
+    interval_us: RepeatIntervalUs,
+    last_accepted_us: [AcceptedTimestampUs; RemoteAction::CODE_COUNT],
     seen: u64,
 }
 
@@ -30,20 +38,20 @@ impl RepeatThrottle {
     /// `interval_us == 0` disables rate limiting (non-repeating actions still never repeat).
     pub const fn new(interval_us: u64) -> Self {
         Self {
-            interval_us,
-            last_accepted_us: [0; RemoteAction::CODE_COUNT],
+            interval_us: RepeatIntervalUs(interval_us),
+            last_accepted_us: [AcceptedTimestampUs(0); RemoteAction::CODE_COUNT],
             seen: 0,
         }
     }
 
     #[inline]
     pub const fn interval_us(&self) -> u64 {
-        self.interval_us
+        self.interval_us.0
     }
 
     #[inline]
     pub fn set_interval_us(&mut self, interval_us: u64) {
-        self.interval_us = interval_us;
+        self.interval_us.0 = interval_us;
     }
 
     /// Returns `true` when [`Self::admit`] would accept the event, without recording it (lets
@@ -58,11 +66,11 @@ impl RepeatThrottle {
             return false;
         }
         let slot = usize::from(action.code());
-        if self.interval_us == 0 || self.seen & (1u64 << slot) == 0 {
+        if self.interval_us.0 == 0 || self.seen & (1u64 << slot) == 0 {
             return true;
         }
-        let last = self.last_accepted_us[slot];
-        timestamp_us < last || timestamp_us - last >= self.interval_us
+        let last = self.last_accepted_us[slot].0;
+        timestamp_us < last || timestamp_us - last >= self.interval_us.0
     }
 
     /// Returns `true` when the event should be dispatched, recording its timestamp.
@@ -72,7 +80,7 @@ impl RepeatThrottle {
         }
         let slot = usize::from(action.code());
         self.seen |= 1u64 << slot;
-        self.last_accepted_us[slot] = timestamp_us;
+        self.last_accepted_us[slot] = AcceptedTimestampUs(timestamp_us);
         true
     }
 

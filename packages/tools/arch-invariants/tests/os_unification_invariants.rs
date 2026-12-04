@@ -196,6 +196,37 @@ fn main() {
 
     let v = check_os_module_single_source_files(&files);
     assert_eq!(v.len(), 2, "expected NvBadElseClass + NvBadLeakyClass violations: {v:#?}");
+
+    // Private internal header in core_dir counts only when imported by the `.m` file.
+    let priv_hdr_files = vec![
+        (
+            "packages/modules/priv-mod/build.rs".into(),
+            r#"
+fn main() {
+    cc::Build::new()
+        .file("apple/Sources/NativeViewPrivAppleCore/nv_priv_apple_core.m")
+        .define("NV_PRIV_APPLE_RUST_BUILD", "1")
+        .compile("nv_priv_apple_core");
+}
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_internal.h".into(),
+            "#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvPrivHelper NvPrivRustHelper\n#endif\n".into(),
+        ),
+        (
+            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_unused.h".into(),
+            "#ifdef NV_PRIV_APPLE_RUST_BUILD\n#define NvUnimportedHelper NvUnimportedRustHelper\n#endif\n".into(),
+        ),
+        (
+            "packages/modules/priv-mod/apple/Sources/NativeViewPrivAppleCore/nv_priv_apple_core.m".into(),
+            "#import \"nv_priv_internal.h\"\n@interface NvPrivHelper : NSObject\n@end\n@interface NvUnimportedHelper : NSObject\n@end\n".into(),
+        ),
+    ];
+    let v_priv = check_os_module_single_source_files(&priv_hdr_files);
+    assert_eq!(v_priv.len(), 1, "expected only NvUnimportedHelper violation: {v_priv:#?}");
+    assert!(v_priv[0].reason.contains("NvUnimportedHelper"));
     assert!(v.iter().any(|x| x.reason.contains("NvBadElseClass")));
     assert!(v.iter().any(|x| x.reason.contains("NvBadLeakyClass")));
     assert!(v.iter().all(|x| !x.path.contains("good-mod") && !x.path.contains("blur")));

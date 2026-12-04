@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragPayload, EventBatchBuf, EventFlags,
+    DragDropEvent, DragEventMeta, DragPayload, EventBatchBuf, EventFlags, FrameId,
     InteractionEvent, SurfaceId, TimestampUs, NV_TABLE_INTERACTION,
 };
 use nativeview_reactive::{on_cleanup, try_use_context, Signal, SuspendGuard, SuspenseContext};
@@ -78,7 +78,7 @@ fn event_bubbling_stop_propagation_reentrant_and_drag_payload() {
             )
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
     let leaf = surface
         .run_in_runtime(|| leaf_ref_h.borrow().expect("lr").get())
         .expect("leaf mounted");
@@ -163,7 +163,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
         ))
     });
 
-    surface.reconcile(1);
+    surface.reconcile(FrameId(1));
 
     // Send unhandled Escape key down targeting NULL -> reaches connected global_key_target,
     // which does NOT prevent_default -> `close_request == true` and `unconsumed_key == true`!
@@ -203,7 +203,7 @@ fn global_key_targets_skip_disconnected_nodes_and_track_close_request() {
         let g = ctx_h.borrow().as_ref().expect("ctx").suspend();
         *guard_h.borrow_mut() = Some(g);
     });
-    surface.reconcile(2);
+    surface.reconcile(FrameId(2));
 
     batch.clear();
     batch.push_key_down(
@@ -245,7 +245,7 @@ fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
         assert!(surface.poll_work(waker));
         assert!(surface.store().children(NodeId::ROOT).is_empty());
 
-        surface.reconcile(1);
+        surface.reconcile(FrameId(1));
         assert!(!surface.poll_work(waker));
 
         // `wait_for_work` stays Pending when idle.
@@ -257,7 +257,7 @@ fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
         surface.run_in_runtime(|| sig_h.borrow().expect("sig").set(42));
         assert!(surface.poll_work(waker));
         let mut nv02 = Vec::new();
-        surface.render_nv02(2, &mut nv02);
+        surface.render_nv02(FrameId(2), &mut nv02);
         assert!(!nv02.is_empty());
 
         let node = surface.store().children(NodeId::ROOT)[0];
@@ -276,7 +276,7 @@ fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
             Text(move || format!("count={}", count.get()))
         })
         .expect("load snapshot");
-    restored.reconcile(1);
+    restored.reconcile(FrameId(1));
     let node = restored.store().children(NodeId::ROOT)[0];
     assert_eq!(restored.store().row::<TextContent>(node).text(), "count=42");
 }

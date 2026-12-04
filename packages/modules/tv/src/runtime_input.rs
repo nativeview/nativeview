@@ -116,14 +116,16 @@ impl TvRuntimeInput {
     }
 }
 
+const FOCUS_MOVE_BY_DIR: [FocusMove; 4] = [
+    FocusMove::Up,
+    FocusMove::Down,
+    FocusMove::Left,
+    FocusMove::Right,
+];
+
 #[inline]
 const fn direction_to_focus_move(dir: FocusDirection) -> FocusMove {
-    match dir {
-        FocusDirection::Up => FocusMove::Up,
-        FocusDirection::Down => FocusMove::Down,
-        FocusDirection::Left => FocusMove::Left,
-        FocusDirection::Right => FocusMove::Right,
-    }
+    FOCUS_MOVE_BY_DIR[dir.slot()]
 }
 
 impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for TvRuntimeInput {

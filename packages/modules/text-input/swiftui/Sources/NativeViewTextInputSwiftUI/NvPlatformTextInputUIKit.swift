@@ -9,16 +9,6 @@ import SwiftUI
 #if canImport(UIKit) && !os(watchOS) && !os(tvOS)
 import UIKit
 
-private func uiAlignment(_ align: NvTextAlign) -> NSTextAlignment {
-    switch align {
-    case .center: .center
-    case .right, .end: .right
-    case .justify: .justified
-    case .left: .left
-    case .start: .natural
-    }
-}
-
 private func uiFont(for style: NvTextStyle) -> UIFont {
     if let ct = NvTypographyEngine.shared.font(
         size: style.fontSize, weight: style.fontWeight, italic: style.italic, family: style.fontFamily)
@@ -33,8 +23,10 @@ private func uiColor(for c: NvColor?) -> UIColor {
     return UIColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
 }
 
+extension NvUIKitClippedOverlayHostView: NvClippedOverlayHostView {}
+
 @MainActor
-internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
+internal struct NvUIKitTextInputRepresentable: UIViewRepresentable, NvTextInputPlatformRepresentable {
     let descriptor: NvTextInputDescriptor
     let controller: NvSurfaceController
 
@@ -77,31 +69,19 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
             content = field
         }
         let host = NvUIKitClippedOverlayHostView(contentView: content)
-        updateHostGeometry(host)
+        host.contentRect = descriptor.contentRectInClip
         return host
     }
 
     func updateUIView(_ uiView: NvUIKitClippedOverlayHostView, context: Context) {
-        context.coordinator.descriptor = descriptor
-        updateHostGeometry(uiView)
-        if let tv = context.coordinator.textView {
-            applyMultilineProps(to: tv, coordinator: context.coordinator)
-        } else if let field = context.coordinator.textField {
-            applySingleLineProps(to: field, coordinator: context.coordinator)
-        }
+        applyUpdate(to: uiView, coordinator: context.coordinator)
     }
 
     static func dismantleUIView(_ uiView: NvUIKitClippedOverlayHostView, coordinator: Coordinator) {
         coordinator.teardown()
     }
 
-    private func updateHostGeometry(_ host: NvUIKitClippedOverlayHostView) {
-        let outer = descriptor.visibleClip.map { descriptor.frame.intersection($0) } ?? descriptor.frame
-        let offset = CGPoint(x: descriptor.frame.minX - outer.minX, y: descriptor.frame.minY - outer.minY)
-        host.contentRect = CGRect(origin: offset, size: descriptor.frame.size)
-    }
-
-    private func applySingleLineProps(to field: UITextField, coordinator: Coordinator) {
+    func applySingleLineProps(to field: UITextField, coordinator: Coordinator) {
         let props = descriptor.props
         let prev = coordinator.lastApplied
         if prev == nil || prev?.props.placeholder != props.placeholder {
@@ -119,7 +99,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
         if prev == nil || prev?.style != descriptor.style {
             field.font = uiFont(for: descriptor.style)
             field.textColor = uiColor(for: descriptor.style.color)
-            field.textAlignment = uiAlignment(descriptor.style.align)
+            field.textAlignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
         }
         if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
             prev?.accessibilityHint != descriptor.accessibilityHint
@@ -142,7 +122,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
         }
     }
 
-    private func applyMultilineProps(to tv: UITextView, coordinator: Coordinator) {
+    func applyMultilineProps(to tv: UITextView, coordinator: Coordinator) {
         let props = descriptor.props
         let prev = coordinator.lastApplied
         if prev == nil || prev?.props.disabled != props.disabled || prev?.props.readOnly != props.readOnly {
@@ -159,7 +139,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
             let fg = uiColor(for: descriptor.style.color)
             tv.font = uiFont(for: descriptor.style)
             tv.textColor = fg
-            tv.textAlignment = uiAlignment(descriptor.style.align)
+            tv.textAlignment = NvSelectableTextBuilder.alignment(descriptor.style.align)
             coordinator.placeholderLabel?.font = tv.font
             coordinator.placeholderLabel?.textColor = fg.withAlphaComponent(0.45)
         }
@@ -187,7 +167,7 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, UITextFieldDelegate, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextFieldDelegate, UITextViewDelegate, NvTextInputPlatformCoordinator {
         var descriptor: NvTextInputDescriptor
         var lastApplied: NvTextInputDescriptor?
         let controller: NvSurfaceController
@@ -274,13 +254,22 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
         func textFieldDidBeginEditing(_ textField: UITextField) { emit(state.handleFocusChange(true)) }
         func textFieldDidEndEditing(_ textField: UITextField) { emit(state.handleFocusChange(false)) }
 
-        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        private func shouldAllowReplacement(
+            current: String, range: NSRange, replacement: String, hasMarkedText: Bool
+        ) -> Bool {
             guard !descriptor.props.readOnly, !descriptor.props.disabled else { return false }
             return NvTextInputHints.shouldAllowReplacement(
-                current: textField.text ?? "",
+                current: current,
                 range: range,
-                replacement: string,
+                replacement: replacement,
                 maxLength: descriptor.props.maxLength,
+                hasMarkedText: hasMarkedText
+            )
+        }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            shouldAllowReplacement(
+                current: textField.text ?? "", range: range, replacement: string,
                 hasMarkedText: textField.markedTextRange != nil
             )
         }
@@ -316,12 +305,8 @@ internal struct NvUIKitTextInputRepresentable: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) { emit(state.handleFocusChange(false)) }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            guard !descriptor.props.readOnly, !descriptor.props.disabled else { return false }
-            return NvTextInputHints.shouldAllowReplacement(
-                current: textView.text ?? "",
-                range: range,
-                replacement: text,
-                maxLength: descriptor.props.maxLength,
+            shouldAllowReplacement(
+                current: textView.text ?? "", range: range, replacement: text,
                 hasMarkedText: textView.markedTextRange != nil
             )
         }

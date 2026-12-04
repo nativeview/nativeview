@@ -1,7 +1,7 @@
 //! Shared token-stream comparison, macro pre-scan, and `ParsedViewCall` nesting helpers for
 //! `view_diff`.
 
-use nativeview_view_syntax::{ByteSpan, Lex, ParsedViewCall, Tok};
+use nativeview_view_syntax::{is_macro_rules_at, ByteSpan, Lex, ParsedViewCall, Tok};
 
 /// Zero-allocation byte scan checking whether `view` (as a standalone identifier, not preceded by
 /// `.`) followed by `!` and `{`, `(`, or `[` appears anywhere in `src`. Rejects `rsx! { view { } }`
@@ -15,9 +15,12 @@ pub(super) fn may_contain_view_macro(src: &str) -> bool {
             return false;
         };
         let pos = i + rel;
-        let prev_ok = pos == 0 || (!is_ident_byte(bytes[pos - 1]) && bytes[pos - 1] != b'.');
+        let prev_ok = pos == 0
+            || (!(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_')
+                && bytes[pos - 1] != b'.');
         let after_view = pos + 4;
-        let next_ok = after_view < len && !is_ident_byte(bytes[after_view]);
+        let next_ok = after_view < len
+            && !(bytes[after_view].is_ascii_alphanumeric() || bytes[after_view] == b'_');
         if prev_ok && next_ok {
             let mut j = skip_ascii_ws(bytes, after_view);
             if j < len && bytes[j] == b'!' {
@@ -39,7 +42,7 @@ pub(super) fn lex_has_view_macro(lex: &Lex<'_>) -> bool {
     let end = lex.len();
     let mut pos = 0usize;
     while pos + 2 < end {
-        if let Some(after) = skip_macro_rules_at(lex, pos, end) {
+        if let Some(after) = is_macro_rules_at(lex, pos, end) {
             pos = after;
             continue;
         }
@@ -62,7 +65,7 @@ pub(super) fn lex_has_rsx_macro(lex: &Lex<'_>) -> bool {
     let end = lex.len();
     let mut pos = 0usize;
     while pos + 2 < end {
-        if let Some(after) = skip_macro_rules_at(lex, pos, end) {
+        if let Some(after) = is_macro_rules_at(lex, pos, end) {
             pos = after;
             continue;
         }
@@ -77,26 +80,6 @@ pub(super) fn lex_has_rsx_macro(lex: &Lex<'_>) -> bool {
         pos += 1;
     }
     false
-}
-
-fn skip_macro_rules_at(lex: &Lex<'_>, pos: usize, end: usize) -> Option<usize> {
-    if pos + 3 < end
-        && lex.is_ident(pos, "macro_rules")
-        && lex.is_punct(pos + 1, b'!')
-        && lex.ident(pos + 2).is_some()
-        && matches!(lex.punct_byte(pos + 3), Some(b'{' | b'(' | b'['))
-    {
-        let close = lex.close(pos + 3);
-        if close < end {
-            return Some(close + 1);
-        }
-    }
-    None
-}
-
-#[inline]
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 #[inline]

@@ -204,7 +204,7 @@ impl TypedStyle {
             if vm & S_BORDER_WIDTH != 0 { vis = vis.border_width(s.border_width); }
             if vm & S_BORDER_RADIUS != 0 { vis = vis.border_radius(s.border_radius); }
             if vm & S_OPACITY != 0 { vis = vis.opacity(s.opacity); }
-            if vm & S_Z_INDEX != 0 { vis = vis.z_index(s.z_index); }
+            if vm & S_Z_INDEX != 0 { vis = vis.z_index(s.z_index.map(|z| z.0)); }
             let _ = vis;
         }
         if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)

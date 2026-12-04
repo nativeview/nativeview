@@ -194,21 +194,12 @@ HostProvider& host_provider() noexcept {
   return *p;
 }
 
-const NvRuntimeApi* runtime_api() noexcept {
-  const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
-  if (api == nullptr || api->abi_version != NV_RUNTIME_ABI_VERSION || api->struct_size < sizeof(NvRuntimeApi) ||
-      api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
-    return nullptr;
-  }
-  return api;
-}
-
 }  // namespace
 
 extern "C" {
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_modules_widgets_NvWidgetsHost_nativeRegisterHost(JNIEnv* env, jclass cls) {
-  const NvRuntimeApi* api = runtime_api();
+  const NvRuntimeApi* api = nv::host::jni::runtime_api_for_host_ops();
   if (api == nullptr) return NV_MOD_UNSUPPORTED;
   HostProvider& p = host_provider();
   if (!p.host.java.bind(env, cls)) return NV_MOD_INTERNAL_ERROR;

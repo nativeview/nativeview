@@ -222,7 +222,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     state.send_quick_reply(ChannelKind::Engineering, "StateFile commit #1 verified");
     let out1 = store.save(&state).expect("state commit 1");
     assert_eq!(out1.generation, 1);
-    assert!(out1.byte_len > 24);
+    assert!(out1.byte_len.0 > 24);
     assert!(dir.join(STATE_FILE_NAME).exists());
 
     state.select_view(ActiveView::Docs);
