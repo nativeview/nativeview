@@ -3792,6 +3792,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-hot-reload"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "rustc-hash",
+]
+
+[[package]]
 name = "nativeview-http-hyper"
 version = "0.1.0"
 dependencies = [
@@ -4552,6 +4565,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-style"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+]
+
+[[package]]
 name = "nativeview-svg"
 version = "0.1.0"
 dependencies = [
@@ -4928,6 +4952,15 @@ dependencies = [
  "nativeview-video",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-view-syntax"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+ "nativeview-test-support",
 ]
 
 [[package]]

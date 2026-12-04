@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-hot-reload"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Direct O(1) AnchorKey hot-patch index and bounded zero-alloc PendingHotPatchQueue directly over NodeStore transactions."
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "hot-reload"]
+categories = ["gui"]
+
+[dependencies]
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+rustc-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "hot_reload_bench"
+harness = false
+
+[lints]
+workspace = true

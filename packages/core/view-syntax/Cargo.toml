@@ -1,0 +1,27 @@
+[package]
+name = "nativeview-view-syntax"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Zero-bloat canonical view! syntax AST, parser, deterministic XXH64 AnchorKey hasher, Tier-1 allowlist, and string interpolation analyzer shared by view-macros and cli/view_diff."
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "syntax"]
+categories = ["gui"]
+
+[dependencies]
+nativeview-hash = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "view_syntax_bench"
+harness = false
+
+[lints]
+workspace = true
