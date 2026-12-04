@@ -50,8 +50,8 @@ A single annotated tag push matching GitHub Actions glob `'v[0-9]*.[0-9]*.[0-9]*
 
 ```mermaid
 flowchart TD
-    TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\nupstream dioxus-core check + Layer-0 cargo package"]
-    GATE --> MAT["Stage 2: Codegen Materialization & Native Matrix\n(macOS arm64/x64, Linux x64/arm64, Windows x64, Android NDK, Apple XCFramework)"]
+    TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\ngenerated-abi.tar.gz + upstream dioxus-core + Layer-0 cargo package"]
+    GATE --> MAT["Stage 2: Consolidated Native Matrix (5 build runners)\nbuild-apple (1 macOS runner: XCFramework + CLI + runtimes)\nbuild-runtimes (Linux x64/arm64, Windows x64, Android 4-ABI)\n+ build-sdk & build-npm-stage (Rust-free, consume generated-abi)"]
     MAT --> GH["Stage 3: GitHub Release + SLSA Provenance\nCLI binaries, SDK .tar.{gz,zst}, NvRuntime.xcframework.zip,\nlibnv_runtime, nv-skia-shell, nv_accessibility_windows, installers, SHA256SUMS.txt"]
     GH --> CRATES["Stage 4a: crates.io\n66 crates across 14 layers\n(OIDC Trusted Publishing)"]
     GH --> MAVEN["Stage 4b: Maven Central\n33 io.github.nativeview:* artifacts\n+ repo1.maven.org 200 OK poll"]
@@ -90,6 +90,14 @@ flowchart TD
    - **Homebrew Tap (Stage 4e):** runs **only after Stages 4a, 4b, 4c, 4d, and 4f all succeed** (skipped on pre-releases); checks if `Formula/nativeview.rb` already matches `version` and checksums before committing.
 4. **Maven Central propagation wait:** Stage 4b polls all 6 critical coordinates (`nativeview-host-java`, `nativeview-android-runtime`, `nativeview-backend-android`, `nativeview-backend-compose`, `nativeview-widgets-android`, `nativeview-standard-android`) on `repo1.maven.org` (exponential backoff up to 35 minutes) until HTTP `200` before Stage 4f (`@nativeview/rn`, `@nativeview/nitro-ui`) and Stage 5 execute. Stage 3 (`github-release`) and Stage 4 jobs are all gated on `environment: release`, and `workflow_dispatch` with `dry_run: false` is rejected unless `github.ref_type == 'tag'`.
 5. **Pre-release semantics (`v0.1.0-rc.1`):** GitHub Release is marked `prerelease: true`, npm publishes under `--tag next` (never `latest`), Homebrew tap update is skipped, and crates.io/Maven/SwiftPM/pub.dev publish `0.1.0-rc.1` for full cross-registry dry-run verification.
+
+### 2.2 Stage 1/2 Runner Consolidation, ABI Reuse & Cache Strategy
+
+1. **Single-source `generated-abi` artifact from Stage 1:** Immediately after `cargo xtask codegen abi --check` passes in `verify-and-codegen`, Stage 1 runs `cargo xtask codegen abi --out dist/generated-abi-stage`, archives every emitted file deterministically into `dist/generated-abi/generated-abi.tar.gz` (verifying `nv_abi.generated.h`, `nv_runtime_abi.generated.h`, `NvRuntimeAbi.java`, and `nv_wire_c11.generated.h`), and uploads it as artifact `generated-abi` (`overwrite: true`, intentionally outside the `release-*` glob). Every Stage 2–4 consumer (`build-apple`, `build-runtimes`, `build-sdk`, `build-npm-stage`, `publish-maven`, `publish-swift-mirror`, `publish-pub`, `publish-npm`) unpacks `generated-abi.tar.gz` instead of compiling `nativeview-xtask`, completely removing Rust toolchain and Cargo cache setup from the 6 non-Cargo packaging/publishing jobs (`build-sdk --skip-codegen`, `build-npm-stage`, `publish-maven`, `publish-swift-mirror`, `publish-pub --skip-codegen`, `publish-npm`).
+2. **Stage 2 drops from 12 native build runners to 5:**
+   - **`build-apple` (1 `macos-15` runner, replacing 5 separate macOS jobs):** Installs all 5 Apple Rust targets under one shared `Swatinem/rust-cache@v2` (`key: apple-all`), runs `scripts/build-xcframework.sh --out dist/xcframework` once, reuses `target/{aarch64,x86_64}-apple-darwin/release/libnv_runtime.a` without recompiling the staticlib, builds `nativeview-cli`, `nativeview-runtime`, and `nativeview-skia-shell --features skia-metal` for both macOS architectures, and uploads the exact per-target `release-xcframework`, `release-cli-*`, `cli-bin-*`, and `release-runtimes-*` artifacts.
+   - **`build-runtimes` (4 runners: `ubuntu-22.04`, `ubuntu-22.04-arm`, `windows-latest`, and `ubuntu-22.04` for `android-all`):** Merges Linux and Windows CLI builds into the desktop runtime jobs (sharing one warm Cargo cache per target and uploading both `release-runtimes-*` and `cli-bin-*`), removing the separate `build-cli` job while keeping native `windows-latest` (`$PSNativeCommandUseErrorActionPreference = $true`) and the 4-ABI Android (`libnv_runtime.a`, `libnativeview_image.so`, `libnv_android_shell.so`) build intact.
+3. **Cache & action hygiene:** Every remaining `Swatinem/rust-cache@v2` step (`verify-and-codegen`, `build-apple`, `build-runtimes`, `publish-crates`) sets `cache-on-failure: true` and restricts `save-if` to `refs/heads/main`, `refs/tags/v*`, and `refs/heads/ci/*`. All JDK setup steps use `actions/setup-java@v5`.
 
 ---
 
@@ -608,7 +616,7 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
 ### 9.3 pub.dev Tag-Triggered OIDC Constraints
 
 - pub.dev OIDC automated publishing **strictly requires** a Git tag ref (`refType: tag`) and job-scoped `permissions: { contents: read, id-token: write }`.
-- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 4 sequentially via `scripts/publish-pub.sh` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading) after `cargo xtask codegen abi` materializes all generated Dart files.
+- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), unpacks the Stage 1 `generated-abi` archive (no Rust toolchain needed), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 4 sequentially via `scripts/publish-pub.sh --skip-codegen` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading).
 
 ---
 
