@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use dioxus_core::Element;
-use nativeview_mdx::{ComponentRegistry, ComponentSchema, PropSchema, MdxPropType, normalize_route};
+use nativeview_mdx::{ComponentRegistry, ComponentSchema, MdxPropType, PropSchema, normalize_route};
+use nativeview_view::{AnyView, View};
 
-/// Metadata describing an interactive live Dioxus playground embedded inside docs pages.
+/// Metadata describing an interactive live playground embedded inside docs pages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaygroundMeta {
     /// Unique identifier referenced by `:::demo{id="..."}` or `<LiveDemo id="..." />`.
@@ -57,10 +57,10 @@ impl PlaygroundMeta {
     }
 }
 
-/// Thread-safe Dioxus factory closure for rendering a live interactive playground.
-pub type PlaygroundRenderer = Arc<dyn Fn() -> Element + Send + Sync>;
+/// Thread-safe `nativeview-view` factory closure for rendering a live interactive playground.
+pub type PlaygroundRenderer = Arc<dyn Fn() -> AnyView + Send + Sync>;
 
-/// Registered interactive playground entry combining metadata and its Dioxus renderer.
+/// Registered interactive playground entry combining metadata and its view renderer.
 #[derive(Clone)]
 pub struct PlaygroundEntry {
     pub meta: PlaygroundMeta,
@@ -75,7 +75,7 @@ impl fmt::Debug for PlaygroundEntry {
     }
 }
 
-/// Registry mapping `demo_id` strings to live interactive Dioxus playgrounds.
+/// Registry mapping `demo_id` strings to live interactive `nativeview-view` playgrounds.
 ///
 /// Applications such as `examples/nativeview-docs-site` register interactive demos once and share
 /// the `Arc<PlaygroundRegistry>` across Web SSR/hydration and native Skia/AppKit/UIKit hosts.
@@ -98,23 +98,24 @@ impl PlaygroundRegistry {
     }
 
     /// Register a live playground under `meta.id`, returning `&mut Self` for chaining.
-    pub fn register<F>(&mut self, meta: PlaygroundMeta, render: F) -> &mut Self
+    pub fn register<V, F>(&mut self, meta: PlaygroundMeta, render: F) -> &mut Self
     where
-        F: Fn() -> Element + Send + Sync + 'static,
+        V: View + 'static,
+        F: Fn() -> V + Send + Sync + 'static,
     {
         let id = meta.id.clone();
         self.entries.insert(
             id,
             PlaygroundEntry {
                 meta,
-                render: Arc::new(render),
+                render: Arc::new(move || AnyView::new(render())),
             },
         );
         self
     }
 
     /// Convenience registration taking `(id, title, source_code, renderer)`.
-    pub fn register_simple<F>(
+    pub fn register_simple<V, F>(
         &mut self,
         id: impl Into<String>,
         title: impl Into<String>,
@@ -122,7 +123,8 @@ impl PlaygroundRegistry {
         render: F,
     ) -> &mut Self
     where
-        F: Fn() -> Element + Send + Sync + 'static,
+        V: View + 'static,
+        F: Fn() -> V + Send + Sync + 'static,
     {
         self.register(PlaygroundMeta::new(id, title, source_code), render)
     }
@@ -149,12 +151,12 @@ impl PlaygroundRegistry {
     }
 }
 
-/// Thread-safe Dioxus factory closure for rendering a full-bleed custom site route (such as `/`
-/// landing pages or `/examples` galleries) inside [`crate::DocsShell`].
-pub type CustomPageRenderer = Arc<dyn Fn() -> Element + Send + Sync>;
+/// Thread-safe `nativeview-view` factory closure for rendering a full-bleed custom site route (such
+/// as `/` landing pages or `/examples` galleries) inside [`crate::DocsShell`].
+pub type CustomPageRenderer = Arc<dyn Fn() -> AnyView + Send + Sync>;
 
 /// Registry mapping normalized application routes (e.g. `"/"`, `"/examples"`) to custom full-bleed
-/// Dioxus page renderers that share the global navbar, theme toggle, and `⌘K` search modal.
+/// page renderers that share the global navbar, theme toggle, and `⌘K` search modal.
 #[derive(Default, Clone)]
 pub struct CustomPageRegistry {
     entries: BTreeMap<String, CustomPageRenderer>,
@@ -174,12 +176,15 @@ impl CustomPageRegistry {
     }
 
     /// Register a custom page renderer at `route` (normalized via `normalize_route`).
-    pub fn register<F>(&mut self, route: impl AsRef<str>, render: F) -> &mut Self
+    pub fn register<V, F>(&mut self, route: impl AsRef<str>, render: F) -> &mut Self
     where
-        F: Fn() -> Element + Send + Sync + 'static,
+        V: View + 'static,
+        F: Fn() -> V + Send + Sync + 'static,
     {
-        self.entries
-            .insert(normalize_route(route.as_ref()), Arc::new(render));
+        self.entries.insert(
+            normalize_route(route.as_ref()),
+            Arc::new(move || AnyView::new(render())),
+        );
         self
     }
 

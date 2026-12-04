@@ -5,17 +5,18 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvIntrinsicSize,
-    NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
+    FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvIntrinsicSize, NvPropsRef,
+    NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nativeview_dioxus::DioxusSurface;
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_docs::DocsViewport;
-use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
+use nativeview_view::ReactiveSurface;
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
@@ -27,7 +28,7 @@ pub struct DocsSiteModule {
     viewport: DocsViewport,
     /// Pure-spec host state; theme and clipboard sync live via `NV_IFACE_DIRECT_HOST = 6`.
     host: DocsHost,
-    surface: DioxusSurface,
+    app: ReactiveRuntimeApp,
     last_state_buf: Vec<u8>,
 }
 
@@ -37,11 +38,19 @@ impl DocsSiteModule {
         let route = "/".to_string();
         let viewport = DocsViewport::desktop_default();
         let surface = host.mount(surface_id, embedded_compiled_site(), &route, "", viewport);
-        Self { surface_id, route, viewport, host, surface, last_state_buf: Vec::new() }
+        let app = ReactiveRuntimeApp::new(surface);
+        Self {
+            surface_id,
+            route,
+            viewport,
+            host,
+            app,
+            last_state_buf: Vec::new(),
+        }
     }
 
-    pub fn surface(&self) -> &DioxusSurface {
-        &self.surface
+    pub fn surface(&self) -> &ReactiveSurface {
+        self.app.surface()
     }
 
     pub fn host(&self) -> &DocsHost {
@@ -49,9 +58,19 @@ impl DocsSiteModule {
     }
 
     fn rebuild_surface(&mut self) {
-        let next = self.host.mount(self.surface_id, embedded_compiled_site(), &self.route, "", self.viewport);
-        next.inherit_host_state_from(&self.surface);
-        self.surface = next;
+        let prev_env = self.app.direct_host().peek_env();
+        let next = self.host.mount(
+            self.surface_id,
+            embedded_compiled_site(),
+            &self.route,
+            "",
+            self.viewport,
+        );
+        let mut next_app = ReactiveRuntimeApp::new(next);
+        if prev_env.is_some() {
+            next_app.bind_direct_host_sync(prev_env);
+        }
+        self.app = next_app;
     }
 }
 
@@ -61,19 +80,19 @@ impl NvApp for DocsSiteModule {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        self.surface.render_nv02_slice(frame_id)
+        self.app.surface_mut().render_nv02_slice(frame_id)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.surface.dispatch_events(events)
+        self.app.dispatch_events(events)
     }
 
     fn take_close_request(&mut self) -> bool {
-        self.surface.take_close_request()
+        self.app.take_close_request()
     }
 
     fn take_unconsumed_key(&mut self) -> bool {
-        self.surface.take_unconsumed_key()
+        self.app.take_unconsumed_key()
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
@@ -115,18 +134,18 @@ impl NvApp for DocsSiteModule {
 
     /// Lean `NV_IFACE_HOST = 5` dispatch strictly for `SERVICE_WINDOW` keyboard/safe-area insets.
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        self.surface.dispatch_window_inset_events(batch).0
+        self.app.dispatch_host_events(batch)
     }
 
     /// Binds the non-reloaded Direct-First host environment (`NV_IFACE_DIRECT_HOST = 6`),
     /// routes clipboard writes through the bound host, and syncs the host's current theme snapshot
     /// when available.
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
-        self.surface.bind_direct_host(env);
+        self.app.bind_direct_host(env);
         #[cfg(not(target_arch = "wasm32"))]
         self.host.bind_direct_host(env);
         if let Some(env) = env {
-            let local_async = Arc::clone(self.surface.direct_host().local_async());
+            let local_async = Arc::clone(self.app.direct_host().local_async());
             // SAFETY: `env` was provided by the live host in `NvDirectHostApi::bind_direct_host`
             // and remains valid for the duration of this synchronous call.
             let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) };
@@ -135,7 +154,7 @@ impl NvApp for DocsSiteModule {
             {
                 let theme = ThemeSnapshot::from(raw);
                 self.host.publish_theme(theme);
-                let _ = self.surface.set_text_scale(theme.font_scale());
+                let _ = self.app.set_text_scale(theme.font_scale());
             }
         }
     }
@@ -146,7 +165,7 @@ impl NvApp for DocsSiteModule {
         status: i32,
         payload: &[u8],
     ) -> bool {
-        self.surface
+        self.app
             .dispatch_direct_completion(local_req_id, status, payload)
     }
 
@@ -160,7 +179,7 @@ impl NvApp for DocsSiteModule {
         payload: &[u8],
     ) -> bool {
         let surface_handled =
-            self.surface
+            self.app
                 .dispatch_direct_event(service_id, event_id, flags, payload);
         if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
@@ -168,14 +187,14 @@ impl NvApp for DocsSiteModule {
         {
             let theme = ThemeSnapshot::from(ev.snapshot);
             self.host.publish_theme(theme);
-            let _ = self.surface.set_text_scale(theme.font_scale());
+            let _ = self.app.set_text_scale(theme.font_scale());
             return true;
         }
         surface_handled
     }
 
     fn apply_hot_patch(&mut self, msg: &HotPatchMsg) -> bool {
-        self.surface.apply_hot_patch(msg)
+        self.app.apply_hot_patch(msg).unwrap_or(false)
     }
 
     fn snapshot_state(&mut self) -> &[u8] {

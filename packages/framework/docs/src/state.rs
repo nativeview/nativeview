@@ -238,7 +238,7 @@ impl DocsAppState {
 
     /// Resolve the active unscaled Docs-brand [`Theme`] from the user mode and host appearance.
     ///
-    /// Dynamic Type scaling is resolved from the single [`nativeview_dioxus::traits::TextScale`]
+    /// Dynamic Type scaling is resolved from the single [`nativeview_interop::traits::TextScale`]
     /// `ReactiveTraitStore` via [`nativeview_ui::use_theme`].
     pub fn theme(&self) -> Theme {
         docs_theme_config(self.theme_mode()).resolve(self.appearance)

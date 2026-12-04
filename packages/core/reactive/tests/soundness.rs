@@ -392,3 +392,36 @@ fn write_signal_try_set_on_disposed_drops_payload_outside_slab_borrow() {
         );
     });
 }
+
+#[test]
+fn memo_pulled_inside_untrack_still_tracks_its_own_dependencies() {
+    use nativeview_reactive::{create_effect, untrack, Memo};
+
+    let rt = ReactiveRuntime::new_auto();
+    rt.run(|| {
+        let open = Signal::new(false);
+        let memo = Memo::new(move || if open.get() { 42 } else { 0 });
+
+        // First pull happens inside `untrack` (e.g. `memo.peek()` or component init):
+        // the caller must NOT subscribe, while `memo` itself MUST still record `open`.
+        let outer_runs = Rc::new(Cell::new(0u32));
+        let outer_runs_c = Rc::clone(&outer_runs);
+        create_effect(move || {
+            outer_runs_c.set(outer_runs_c.get() + 1);
+            assert_eq!(untrack(|| memo.get()), 0);
+        });
+        assert_eq!(outer_runs.get(), 1);
+
+        open.set(true);
+        assert_eq!(
+            outer_runs.get(),
+            1,
+            "outer effect read memo inside untrack and must not re-run"
+        );
+        assert_eq!(
+            memo.get(),
+            42,
+            "memo evaluated inside untrack must still track its own upstream signals"
+        );
+    });
+}

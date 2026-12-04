@@ -1,5 +1,6 @@
 //! Reusable Fumadocs × Linear documentation framework (`nativeview-docs`) built 100% on
-//! `nativeview-ui`, `nativeview-router`, `nativeview-host-services`, `nativeview-clipboard`, `nativeview-system-env`, and `nativeview-mdx`.
+//! `nativeview-view`, `nativeview-ui`, `nativeview-router`, `nativeview-host-services`,
+//! `nativeview-clipboard`, `nativeview-system-env`, and `nativeview-mdx`.
 //!
 //! The exact same compiled docs application renders cleanly for Web SSR + Progressive Hydration
 //! as well as Native Desktop/Mobile hosts (`nativeview-skia-shell`, macOS, Windows, iOS, Android).
@@ -19,17 +20,21 @@ pub mod theme;
 
 use std::sync::Arc;
 
-use dioxus_core::{consume_context, provide_context, use_drop, use_hook};
 use nativeview_abi::SurfaceId;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::prelude::*;
+use nativeview_interop::traits::reactive::{
+    provide_root_trait_store, use_trait_store, ReactiveTraitStore,
+};
+use nativeview_interop::traits::{TextScale, TraitStore};
 use nativeview_mdx::CompiledSite;
-use nativeview_router::{RouteRenderer, RouterProvider};
+use nativeview_reactive::{create_effect, on_cleanup, provide_context};
+use nativeview_router::view_ui::{use_route, RouterProvider};
+use nativeview_view::{component, ReactiveSurface, View};
 
 pub use config::{DocsNavSection, DocsSiteConfig};
+pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
 pub use registry::{
-    CustomPageRegistry, CustomPageRenderer, PlaygroundEntry, PlaygroundMeta, PlaygroundRegistry,
-    PlaygroundRenderer, default_component_registry,
+    default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
+    PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use route::DocsRoute;
 pub use search_helpers::{active_heading_for_scroll, search_match_segments};
@@ -38,61 +43,69 @@ pub use shell::{
     SearchModal,
 };
 pub use state::{
-    DocsAppState, DocsState, DocsStateHandle, DocsViewport, MOBILE_BREAKPOINT_PT,
-    SearchIndexSource, TOC_BREAKPOINT_PT, navigate_to, navigate_to_target, use_docs_state,
+    navigate_to, navigate_to_target, use_docs_state, DocsAppState, DocsState, DocsStateHandle,
+    DocsViewport, SearchIndexSource, MOBILE_BREAKPOINT_PT, TOC_BREAKPOINT_PT,
 };
 pub use theme::{
-    CalloutTone, DocsHostServices, ThemeModeCell, callout_tone, docs_theme_config,
-    snapshot_appearance, syntax_color, system_appearance,
+    callout_tone, docs_theme_config, snapshot_appearance, syntax_color, system_appearance,
+    CalloutTone, DocsHostServices, ThemeModeCell,
 };
 
-/// Root Dioxus component for a mounted `nativeview-docs` documentation application.
-///
-/// Consumes its initial [`DocsAppState`] injected via [`DioxusSurface::new_with_context`]
-/// by [`create_docs_surface`] / [`create_docs_surface_at_route`] / [`create_docs_surface_with_viewport`],
-/// wraps the shell in `nativeview_router::RouterProvider<DocsRoute>`, and provides reactive
-/// [`DocsState`] context to all shell and MDX AST renderer components, following live OS
-/// appearance changes.
 #[component]
-pub fn DocsApp() -> Element {
-    let initial = use_hook(consume_context::<DocsAppState>);
-    let initial_route = initial.active_route.clone();
-    let state_handle = initial.config.state_handle.clone();
-    let state_sig = use_hook(move || {
-        if let Some(linking) = initial.host_services.slots().get_arc::<dyn nativeview_ui::LinkingBackend>() {
-            nativeview_ui::provide_linking_backend(linking);
-        }
-        let sig = provide_context(DocsState::new_maybe_sync(initial));
-        state_handle.bind(sig);
-        sig
+fn RouterRouteSync(state: DocsState) -> impl View {
+    let route = use_route::<DocsRoute>();
+    create_effect(move || {
+        let current = route.get();
+        state::sync_route_from_router(state, &current);
     });
-    let drop_handle = state_sig.peek().config.state_handle.clone();
-    use_drop(move || {
-        drop_handle.unbind_if_same(state_sig);
-    });
-    state::use_follow_os_appearance(state_sig);
-
-    let renderer = RouteRenderer::new(move |route: &DocsRoute| {
-        state::sync_route_from_router(state_sig, route);
-        rsx! { DocsShell {} }
-    });
-
-    rsx! {
-        RouterProvider::<DocsRoute> {
-            initial: initial_route,
-            render: renderer,
-        }
-    }
 }
 
-/// Create a mounted [`DioxusSurface`] for a compiled documentation site at the root route `"/"`.
+/// Root `nativeview-view` component for a mounted `nativeview-docs` documentation application.
+///
+/// Wraps [`DocsShell`] inside `nativeview_router::view_ui::RouterProvider<DocsRoute>`, ensures a
+/// root [`ReactiveTraitStore`] carries [`TextScale`], binds [`DocsStateHandle`], and follows live
+/// OS appearance + Dynamic Type changes via `nativeview-system-env`.
+#[component]
+pub fn DocsApp(initial: DocsAppState) -> impl View {
+    let initial_route = initial.active_route.clone();
+    let initial_scale = initial.text_scale;
+    let state_handle = initial.config.state_handle.clone();
+    if let Some(linking) = initial
+        .host_services
+        .slots()
+        .get_arc::<dyn nativeview_ui::LinkingBackend>()
+    {
+        nativeview_ui::provide_linking_backend(linking);
+    }
+
+    if let Some(store) = use_trait_store() {
+        let _ = store.set::<TextScale>(initial_scale);
+    } else {
+        let mut ts = TraitStore::new();
+        let _ = ts.set::<TextScale>(initial_scale);
+        provide_root_trait_store(ReactiveTraitStore::new(ts));
+    }
+
+    let (docs_state, shared_sig) = DocsState::mount_from(initial);
+    provide_context(docs_state);
+    let bind_token = state_handle.bind(shared_sig);
+    on_cleanup(move || {
+        state_handle.unbind_if_same(bind_token);
+    });
+    state::use_follow_os_appearance(docs_state);
+
+    RouterProvider::new(initial_route, |_route: &DocsRoute| ())
+        .child((RouterRouteSync::new(docs_state), DocsShell::new()))
+}
+
+/// Create a mounted [`ReactiveSurface`] for a compiled documentation site at the root route `"/"`.
 pub fn create_docs_surface(
     surface_id: SurfaceId,
     config: DocsSiteConfig,
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
     host_services: DocsHostServices,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     create_docs_surface_with_viewport(
         surface_id,
         "/",
@@ -104,7 +117,7 @@ pub fn create_docs_surface(
     )
 }
 
-/// Create a [`DioxusSurface`] initialized directly at `initial_route` (ideal for per-route static SSR).
+/// Create a [`ReactiveSurface`] initialized directly at `initial_route` (ideal for per-route static SSR).
 pub fn create_docs_surface_at_route(
     surface_id: SurfaceId,
     initial_route: impl AsRef<str>,
@@ -112,7 +125,7 @@ pub fn create_docs_surface_at_route(
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
     host_services: DocsHostServices,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     create_docs_surface_with_viewport(
         surface_id,
         initial_route,
@@ -124,7 +137,7 @@ pub fn create_docs_surface_at_route(
     )
 }
 
-/// Create a [`DioxusSurface`] initialized at `initial_route` with an explicit responsive [`DocsViewport`].
+/// Create a [`ReactiveSurface`] initialized at `initial_route` with an explicit responsive [`DocsViewport`].
 pub fn create_docs_surface_with_viewport(
     surface_id: SurfaceId,
     initial_route: impl AsRef<str>,
@@ -133,7 +146,7 @@ pub fn create_docs_surface_with_viewport(
     site: Arc<CompiledSite>,
     playgrounds: Arc<PlaygroundRegistry>,
     host_services: DocsHostServices,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     create_docs_surface_with_pages(
         surface_id,
         initial_route,
@@ -146,7 +159,7 @@ pub fn create_docs_surface_with_viewport(
     )
 }
 
-/// Create a [`DioxusSurface`] with full-bleed custom routes (e.g. `/` landing and `/examples`
+/// Create a [`ReactiveSurface`] with full-bleed custom routes (e.g. `/` landing and `/examples`
 /// gallery) sharing the unified navbar, theme toggle, and `⌘K` search modal with MDX docs pages.
 #[allow(clippy::too_many_arguments)]
 pub fn create_docs_surface_with_pages(
@@ -158,7 +171,7 @@ pub fn create_docs_surface_with_pages(
     playgrounds: Arc<PlaygroundRegistry>,
     custom_pages: Arc<CustomPageRegistry>,
     host_services: DocsHostServices,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     let initial_state = DocsAppState::new_with_pages(
         config,
         site,
@@ -171,14 +184,11 @@ pub fn create_docs_surface_with_pages(
     create_docs_surface_with_state(surface_id, initial_state)
 }
 
-/// Create a [`DioxusSurface`] directly from a pre-configured [`DocsAppState`] (e.g. carrying a
+/// Create a [`ReactiveSurface`] directly from a pre-configured [`DocsAppState`] (e.g. carrying a
 /// cached `SearchIndex` across `popstate` remounts).
 pub fn create_docs_surface_with_state(
     surface_id: SurfaceId,
     initial_state: DocsAppState,
-) -> DioxusSurface {
-    let initial_scale = initial_state.text_scale;
-    let mut surface = DioxusSurface::new_with_context(surface_id, DocsApp, initial_state);
-    let _ = surface.set_text_scale(initial_scale);
-    surface
+) -> ReactiveSurface {
+    ReactiveSurface::new(surface_id, move || DocsApp::new(initial_state))
 }

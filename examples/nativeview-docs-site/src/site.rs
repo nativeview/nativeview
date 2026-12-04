@@ -36,7 +36,7 @@ pub const GITHUB_EDIT_BASE_URL: &str =
 /// Single-source metadata for every custom (non-MDX) full-bleed page route in `nativeview-docs-site`.
 ///
 /// Consumed by:
-/// - `landing::nv_site_custom_pages()` (Dioxus route registration)
+/// - `landing::nv_site_custom_pages()` (`nativeview-view` route registration)
 /// - `bin/nativeview_docs_site/build.rs` (static SSR page emission & `sitemap.xml`)
 /// - `wasm/chrome.rs` (browser `document.title` sync)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -153,7 +153,7 @@ pub fn nv_docs_site_config(base_path: &str) -> DocsSiteConfig {
 pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> DocsSiteConfig {
     DocsSiteConfig::new("Native View Engine")
         .with_tagline(
-            "Zero-overhead Rust + Dioxus UI runtime across Native, Skia, and Web SSR/WASM",
+            "Zero-overhead Rust UI runtime across Native, Skia, and Web SSR/WASM",
         )
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)

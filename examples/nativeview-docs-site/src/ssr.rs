@@ -18,11 +18,11 @@ use nativeview_backend_web::ssr_variants::{
     SsrStyleOverride, ssr_style_overrides_with_naming, write_scoped_overrides,
 };
 use nativeview_backend_web::{SsrOutput, WebBackend};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_docs::{DocsViewport, docs_theme_config};
 use nativeview_mdx::CompiledSite;
 use nativeview_system_env::{ColorScheme, ContrastLevel, ThemeSnapshot};
 use nativeview_ui::{Appearance, ColorHex, ThemeMode};
+use nativeview_view::ReactiveSurface;
 
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
@@ -59,7 +59,7 @@ const VARIANTS: [Appearance; 3] = [
 /// A committed docs page ready for `WebBackend::render_ssr*`, plus the `<head>` markup that makes
 /// it appearance-correct before hydration.
 pub struct DocsSsr {
-    pub surface: DioxusSurface,
+    pub surface: ReactiveSurface,
     pub backend: WebBackend,
     pub head: String,
 }
@@ -87,7 +87,7 @@ fn render(
     base_path: &str,
     viewport: DocsViewport,
     island_frame0: Option<nativeview_island_web::IslandFrame0>,
-) -> Result<(DioxusSurface, WebBackend), String> {
+) -> Result<(ReactiveSurface, WebBackend), String> {
     let mut surface = host.mount(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
     let mut backend = web_backend(island_frame0);
     surface.commit_to(FrameId(1), &mut backend).map_err(|e| format!("docs SSR commit for '{route}': {e}"))?;

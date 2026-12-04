@@ -4,8 +4,7 @@
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
-use dioxus_core::Element;
-use nativeview_dioxus::prelude::*;
+use nativeview_view::{Node, View};
 use nativeview_docs::{
     active_heading_for_scroll, callout_tone, default_component_registry, docs_theme_config,
     search_match_segments, snapshot_appearance, syntax_color, DocsAppState, DocsHostServices,
@@ -23,8 +22,8 @@ nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn dummy_demo() -> Element {
-    rsx! { view {} }
+fn dummy_demo() -> impl View {
+    Node::new()
 }
 
 #[test]

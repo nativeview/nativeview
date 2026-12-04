@@ -15,16 +15,17 @@ path = "src/bin/nativeview_docs_site/main.rs"
 [features]
 default = ["cdylib-export"]
 cdylib-export = []
+island-frame0 = ["dep:nativeview-example-kitchen-sink", "dep:nativeview-studio-workspace"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
+nativeview-app = { workspace = true }
 nativeview-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-docs = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-canvas-web = { workspace = true }
@@ -38,24 +39,24 @@ nativeview-shortcuts-web = { workspace = true }
 nativeview-svg-web = { workspace = true }
 nativeview-text-input-web = { workspace = true }
 nativeview-store = { workspace = true }
-nativeview-web-html = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["macros"] }
+nativeview-web-html = { version = "0.1.0", path = "../../packages/modules/web-html", features = ["view"] }
 nativeview-web-html-web = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }
-nativeview-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["crdt"] }
+nativeview-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["crdt", "reactive"] }
 nativeview-mdx = { workspace = true }
-nativeview-router = { workspace = true }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", default-features = false, features = ["view"] }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }
 nativeview-ui = { version = "0.1.0", path = "../../packages/framework/ui", default-features = false, features = ["virtual-list"] }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-nativeview-example-kitchen-sink = { workspace = true, features = ["web"] }
-nativeview-studio-workspace = { workspace = true, features = ["web"] }
+nativeview-example-kitchen-sink = { workspace = true, features = ["web"], optional = true }
+nativeview-studio-workspace = { workspace = true, features = ["web"], optional = true }
 serde_json = { workspace = true }
 
 [build-dependencies]

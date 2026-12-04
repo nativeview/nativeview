@@ -1,6 +1,6 @@
 //! Official `native-view-engine` documentation site & native desktop/mobile docs app.
 //!
-//! Shares one compiled Rust/Dioxus `nativeview-docs` application across:
+//! Shares one compiled Rust `nativeview-docs` (`nativeview-view`) application across:
 //! - Static Semantic HTML5 + Option 5 Hybrid CSS SSR (`cargo nv docs build`)
 //! - Progressive `wasm32` browser hydration + SPA routing (`wasm::hydrate_docs_app`)
 //! - Native Desktop/Mobile hosts via `export_nv_app!` (`native_app::DocsSiteModule`)
@@ -47,9 +47,9 @@ pub fn register_web_systems_with_island(
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_docs::{DocsViewport, PlaygroundRegistry};
 use nativeview_mdx::CompiledSite;
+use nativeview_view::ReactiveSurface;
 
 pub use host::{DocsHost, THEME_MODE_STORAGE_KEY};
 pub use landing::island_page::{
@@ -70,22 +70,22 @@ pub fn playground_registry() -> Arc<PlaygroundRegistry> {
     nv_docs_playground_registry()
 }
 
-/// Create a `DioxusSurface` for the official embedded `docs/content/` at `route`.
+/// Create a [`ReactiveSurface`] for the official embedded `docs/content/` at `route`.
 pub fn create_nv_docs_surface(
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     create_nv_docs_surface_on(SurfaceId::ROOT, route, base_path, viewport)
 }
 
-/// Create a `DioxusSurface` for the official embedded `docs/content/` on an explicit `surface_id`.
+/// Create a [`ReactiveSurface`] for the official embedded `docs/content/` on an explicit `surface_id`.
 pub fn create_nv_docs_surface_on(
     surface_id: SurfaceId,
     route: &str,
     base_path: &str,
     viewport: DocsViewport,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     create_nv_docs_surface_full(
         surface_id,
         embedded_compiled_site(),
@@ -96,7 +96,7 @@ pub fn create_nv_docs_surface_on(
     )
 }
 
-/// Create a `DioxusSurface` for an arbitrary [`CompiledSite`] on a headless host (no OS
+/// Create a [`ReactiveSurface`] for an arbitrary [`CompiledSite`] on a headless host (no OS
 /// appearance: `default_dark` decides). Used by `cargo nv docs dev` and tests.
 pub fn create_nv_docs_surface_full(
     surface_id: SurfaceId,
@@ -105,6 +105,6 @@ pub fn create_nv_docs_surface_full(
     base_path: &str,
     viewport: DocsViewport,
     default_dark: bool,
-) -> DioxusSurface {
+) -> ReactiveSurface {
     DocsHost::headless(default_dark).mount(surface_id, compiled_site, route, base_path, viewport)
 }

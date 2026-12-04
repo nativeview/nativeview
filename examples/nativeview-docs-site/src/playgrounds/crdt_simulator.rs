@@ -1,12 +1,16 @@
 //! Interactive `"crdt-simulator"` demo exercising real `nativeview_interop::crdt` primitives
 //! (`LwwRegister`, `PnCounter`, `OrSet`, `HlcClock`, `NvCrdtDelta` binary wire format).
 
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::crdt::{
-    NvCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OpId, OrSet, PeerId, PnCounter,
+    CrdtRecord, CrdtValue, HlcClock, LwwRegister, NvCrdtDelta, OpId, OrSet, PeerId, PnCounter,
     VersionVector,
 };
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, use_theme};
+use nativeview_view::{component, Node, Text, View};
 
 pub const CRDT_SIMULATOR_SOURCE: &str = r#"use nativeview_interop::crdt::{
     NvCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OrSet, PeerId, PnCounter,
@@ -212,217 +216,285 @@ impl CrdtSimState {
 }
 
 #[component]
-pub fn CrdtSimulatorDemo() -> Element {
-    let theme = use_theme();
-    let mut sim = use_signal(CrdtSimState::new);
+pub fn CrdtSimulatorDemo() -> impl View {
+    let sim = LocalSignal::new(CrdtSimState::new());
 
-    let snap = sim.read();
-    let converged = snap.is_converged();
-    let partitioned = snap.partitioned;
-    let last_bytes = snap.last_sync_bytes;
-    let rounds = snap.sync_rounds;
-    let a_title = snap.peer_a.title.value().clone();
-    let a_votes = snap.peer_a.votes.value();
-    let a_tags = snap.peer_a.tags_csv();
-    let a_pending = snap.peer_a.pending_records.len();
-    let b_title = snap.peer_b.title.value().clone();
-    let b_votes = snap.peer_b.votes.value();
-    let b_tags = snap.peer_b.tags_csv();
-    let b_pending = snap.peer_b.pending_records.len();
-    drop(snap);
-
-    rsx! {
-        view {
-            test_id: "pg-crdt-root",
-            nv_style: TypedStyle::col().width_pct(100.0).gap(12.0),
-
-            // Convergence & NvCrdtDelta binary wire telemetry bar
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .justify(FlexJustify::SpaceBetween)
-                    .align(FlexAlign::Center)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(8.0),
-                view {
-                    nv_style: TypedStyle::row()
+    Node::new()
+        .test_id("pg-crdt-root")
+        .style(TypedStyle::col().width_pct(100.0).gap(12.0))
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .justify(FlexJustify::SpaceBetween)
+                        .align(FlexAlign::Center)
                         .flex_wrap(FlexWrap::Wrap)
-                        .gap(6.0)
+                        .gap(8.0),
+                )
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::row()
+                                .flex_wrap(FlexWrap::Wrap)
+                                .gap(6.0)
+                                .align(FlexAlign::Center),
+                        )
+                        .child(
+                            Badge::new(move || {
+                                if sim.with(CrdtSimState::is_converged) {
+                                    "Converged ✓"
+                                } else {
+                                    "Diverged (Offline)"
+                                }
+                            })
+                            .test_id("pg-crdt-convergence")
+                            .variant(move || {
+                                if sim.with(CrdtSimState::is_converged) {
+                                    BadgeVariant::Success
+                                } else {
+                                    BadgeVariant::Warning
+                                }
+                            }),
+                        )
+                        .child(
+                            Badge::new(move || {
+                                sim.with(|s| {
+                                    format!(
+                                        "Last CRDT Sync: {} B ({}x)",
+                                        s.last_sync_bytes, s.sync_rounds
+                                    )
+                                })
+                            })
+                            .test_id("pg-crdt-bytes")
+                            .variant(BadgeVariant::Accent),
+                        ),
+                )
+                .child(
+                    Switch::new()
+                        .test_id("pg-crdt-partition")
+                        .checked(move || sim.with(|s| s.partitioned))
+                        .label("Network Partition")
+                        .on_change(move |p: bool| {
+                            sim.with_mut(|s| {
+                                s.partitioned = p;
+                                if !p {
+                                    s.sync_now();
+                                }
+                            });
+                        }),
+                ),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(10.0),
+                )
+                .child(
+                    Node::new()
+                        .test_id("pg-crdt-peer-a")
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::col()
+                                .flex_grow(1.0)
+                                .min_width_px(220.0)
+                                .gap(8.0)
+                                .padding(12.0)
+                                .radius(8.0)
+                                .bg(theme.surface.raised)
+                                .border(1.0, theme.border.default)
+                        })
+                        .child(
+                            Node::new()
+                                .style(
+                                    TypedStyle::row()
+                                        .justify(FlexJustify::SpaceBetween)
+                                        .align(FlexAlign::Center),
+                                )
+                                .child(Text("Peer A (iOS · id=1)").style(move || {
+                                    TypedStyle::new()
+                                        .font_size(13.0)
+                                        .font_weight(700)
+                                        .color(use_theme().status.accent.text)
+                                }))
+                                .child(
+                                    Badge::new(move || {
+                                        sim.with(|s| {
+                                            format!("Queue: {}", s.peer_a.pending_records.len())
+                                        })
+                                    })
+                                    .variant(BadgeVariant::Neutral),
+                                ),
+                        )
+                        .child(
+                            Text(move || {
+                                sim.with(|s| format!("LWW Title: {}", s.peer_a.title.value()))
+                            })
+                            .test_id("pg-crdt-a-title")
+                            .style(move || {
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .color(use_theme().text.primary)
+                            }),
+                        )
+                        .child(
+                            Text(move || {
+                                sim.with(|s| {
+                                    format!(
+                                        "PN-Counter: {} · OR-Set: [{}]",
+                                        s.peer_a.votes.value(),
+                                        s.peer_a.tags_csv()
+                                    )
+                                })
+                            })
+                            .test_id("pg-crdt-a-votes")
+                            .style(move || {
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .color(use_theme().text.secondary)
+                            }),
+                        )
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0))
+                                .child(
+                                    Button::new()
+                                        .test_id("pg-crdt-a-edit")
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ButtonSize::Sm)
+                                        .on_press(move |_| {
+                                            sim.with_mut(|s| {
+                                                s.edit_step += 1;
+                                                let step = s.edit_step;
+                                                let ms = s.next_ms();
+                                                s.peer_a
+                                                    .set_title(format!("Peer A Draft v{step}"), ms);
+                                                s.peer_a.bump_votes(1, ms + 1);
+                                                s.peer_a.add_tag("rust", ms + 2);
+                                                s.maybe_auto_sync();
+                                            });
+                                        })
+                                        .children(Text("A: Edit +1 +rust")),
+                                ),
+                        ),
+                )
+                .child(
+                    Node::new()
+                        .test_id("pg-crdt-peer-b")
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::col()
+                                .flex_grow(1.0)
+                                .min_width_px(220.0)
+                                .gap(8.0)
+                                .padding(12.0)
+                                .radius(8.0)
+                                .bg(theme.surface.raised)
+                                .border(1.0, theme.border.default)
+                        })
+                        .child(
+                            Node::new()
+                                .style(
+                                    TypedStyle::row()
+                                        .justify(FlexJustify::SpaceBetween)
+                                        .align(FlexAlign::Center),
+                                )
+                                .child(Text("Peer B (Web · id=2)").style(move || {
+                                    TypedStyle::new()
+                                        .font_size(13.0)
+                                        .font_weight(700)
+                                        .color(use_theme().status.success.text)
+                                }))
+                                .child(
+                                    Badge::new(move || {
+                                        sim.with(|s| {
+                                            format!("Queue: {}", s.peer_b.pending_records.len())
+                                        })
+                                    })
+                                    .variant(BadgeVariant::Neutral),
+                                ),
+                        )
+                        .child(
+                            Text(move || {
+                                sim.with(|s| format!("LWW Title: {}", s.peer_b.title.value()))
+                            })
+                            .test_id("pg-crdt-b-title")
+                            .style(move || {
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .color(use_theme().text.primary)
+                            }),
+                        )
+                        .child(
+                            Text(move || {
+                                sim.with(|s| {
+                                    format!(
+                                        "PN-Counter: {} · OR-Set: [{}]",
+                                        s.peer_b.votes.value(),
+                                        s.peer_b.tags_csv()
+                                    )
+                                })
+                            })
+                            .test_id("pg-crdt-b-votes")
+                            .style(move || {
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .color(use_theme().text.secondary)
+                            }),
+                        )
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0))
+                                .child(
+                                    Button::new()
+                                        .test_id("pg-crdt-b-edit")
+                                        .variant(ButtonVariant::Secondary)
+                                        .size(ButtonSize::Sm)
+                                        .on_press(move |_| {
+                                            sim.with_mut(|s| {
+                                                s.edit_step += 1;
+                                                let step = s.edit_step;
+                                                let ms = s.next_ms();
+                                                s.peer_b.set_title(
+                                                    format!("Peer B Release v{step}"),
+                                                    ms,
+                                                );
+                                                s.peer_b.bump_votes(2, ms + 1);
+                                                s.peer_b.add_tag("wasm", ms + 2);
+                                                s.maybe_auto_sync();
+                                            });
+                                        })
+                                        .children(Text("B: Edit +2 +wasm")),
+                                ),
+                        ),
+                ),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .gap(8.0)
                         .align(FlexAlign::Center),
-                    Badge {
-                        test_id: Some("pg-crdt-convergence".to_string()),
-                        label: if converged { "Converged ✓".to_string() } else { "Diverged (Offline)".to_string() },
-                        variant: if converged { BadgeVariant::Success } else { BadgeVariant::Warning },
-                    }
-                    Badge {
-                        test_id: Some("pg-crdt-bytes".to_string()),
-                        label: format!("Last CRDT Sync: {last_bytes} B ({rounds}x)"),
-                        variant: BadgeVariant::Accent,
-                    }
-                }
-                Switch {
-                    test_id: Some("pg-crdt-partition".to_string()),
-                    checked: partitioned,
-                    label: Some("Network Partition".to_string()),
-                    on_change: move |p| {
-                        let mut s = sim.write();
-                        s.partitioned = p;
-                        if !p {
-                            s.sync_now();
-                        }
-                    },
-                }
-            }
-
-            // Dual Peer A / Peer B cards
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(10.0),
-
-                // Peer A
-                view {
-                    test_id: "pg-crdt-peer-a",
-                    nv_style: TypedStyle::col()
-                        .flex_grow(1.0)
-                        .min_width_px(220.0)
-                        .gap(8.0)
-                        .padding(12.0)
-                        .radius(8.0)
-                        .bg(theme.surface.raised)
-                        .border(1.0, theme.border.default),
-                    view {
-                        nv_style: TypedStyle::row()
-                            .justify(FlexJustify::SpaceBetween)
-                            .align(FlexAlign::Center),
-                        text {
-                            nv_style: TypedStyle::new()
-                                .font_size(13.0)
-                                .font_weight(700)
-                                .color(theme.status.accent.text),
-                            "Peer A (iOS · id=1)"
-                        }
-                        Badge {
-                            label: format!("Queue: {a_pending}"),
-                            variant: BadgeVariant::Neutral,
-                        }
-                    }
-                    text {
-                        test_id: "pg-crdt-a-title",
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.primary),
-                        "LWW Title: {a_title}"
-                    }
-                    text {
-                        test_id: "pg-crdt-a-votes",
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "PN-Counter: {a_votes} · OR-Set: [{a_tags}]"
-                    }
-                    view {
-                        nv_style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                        Button {
-                            test_id: Some("pg-crdt-a-edit".to_string()),
-                            variant: ButtonVariant::Secondary,
-                            size: ButtonSize::Sm,
-                            on_press: move |_| {
-                                let mut s = sim.write();
-                                s.edit_step += 1;
-                                let step = s.edit_step;
-                                let ms = s.next_ms();
-                                s.peer_a.set_title(format!("Peer A Draft v{step}"), ms);
-                                s.peer_a.bump_votes(1, ms + 1);
-                                s.peer_a.add_tag("rust", ms + 2);
-                                s.maybe_auto_sync();
-                            },
-                            "A: Edit +1 +rust"
-                        }
-                    }
-                }
-
-                // Peer B
-                view {
-                    test_id: "pg-crdt-peer-b",
-                    nv_style: TypedStyle::col()
-                        .flex_grow(1.0)
-                        .min_width_px(220.0)
-                        .gap(8.0)
-                        .padding(12.0)
-                        .radius(8.0)
-                        .bg(theme.surface.raised)
-                        .border(1.0, theme.border.default),
-                    view {
-                        nv_style: TypedStyle::row()
-                            .justify(FlexJustify::SpaceBetween)
-                            .align(FlexAlign::Center),
-                        text {
-                            nv_style: TypedStyle::new()
-                                .font_size(13.0)
-                                .font_weight(700)
-                                .color(theme.status.success.text),
-                            "Peer B (Web · id=2)"
-                        }
-                        Badge {
-                            label: format!("Queue: {b_pending}"),
-                            variant: BadgeVariant::Neutral,
-                        }
-                    }
-                    text {
-                        test_id: "pg-crdt-b-title",
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.primary),
-                        "LWW Title: {b_title}"
-                    }
-                    text {
-                        test_id: "pg-crdt-b-votes",
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "PN-Counter: {b_votes} · OR-Set: [{b_tags}]"
-                    }
-                    view {
-                        nv_style: TypedStyle::row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                        Button {
-                            test_id: Some("pg-crdt-b-edit".to_string()),
-                            variant: ButtonVariant::Secondary,
-                            size: ButtonSize::Sm,
-                            on_press: move |_| {
-                                let mut s = sim.write();
-                                s.edit_step += 1;
-                                let step = s.edit_step;
-                                let ms = s.next_ms();
-                                s.peer_b.set_title(format!("Peer B Release v{step}"), ms);
-                                s.peer_b.bump_votes(2, ms + 1);
-                                s.peer_b.add_tag("wasm", ms + 2);
-                                s.maybe_auto_sync();
-                            },
-                            "B: Edit +2 +wasm"
-                        }
-                    }
-                }
-            }
-
-            // Binary NvCrdtDelta Sync / Heal action bar
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .gap(8.0)
-                    .align(FlexAlign::Center),
-                Button {
-                    test_id: Some("pg-crdt-sync".to_string()),
-                    variant: ButtonVariant::Primary,
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        sim.write().sync_now();
-                    },
-                    "Sync Binary CRDT Delta / Heal"
-                }
-                Button {
-                    test_id: Some("pg-crdt-reset".to_string()),
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        sim.set(CrdtSimState::new());
-                    },
-                    "Reset Peers"
-                }
-            }
-        }
-    }
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-crdt-sync")
+                        .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| sim.with_mut(CrdtSimState::sync_now))
+                        .children(Text("Sync Binary CRDT Delta / Heal")),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-crdt-reset")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| sim.set(CrdtSimState::new()))
+                        .children(Text("Reset Peers")),
+                ),
+        )
 }

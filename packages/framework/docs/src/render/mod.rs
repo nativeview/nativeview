@@ -1,4 +1,5 @@
-//! Complete `nativeview-mdx` AST → NV/Dioxus renderer (`DocsArticle`, blocks, inlines, code blocks, directives).
+//! Complete `nativeview-mdx` AST → `nativeview-view` renderer (`DocsArticle`, blocks, inlines,
+//! code blocks, directives, and declarative MDX components).
 
 pub mod blocks;
 pub mod code_block;
@@ -14,53 +15,98 @@ pub use directives::DirectiveBlockView;
 pub use inlines::InlinesView;
 pub use live_demo::LiveDemoView;
 
-use dioxus_core_macro::Props;
-use nativeview_dioxus::prelude::*;
 use nativeview_mdx::{Block, CompiledPage};
-use nativeview_ui::Separator;
+use nativeview_style::TypedStyle;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{AriaRole, FlexWrap, Interaction, ScrollAxes};
+use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_ui::{use_theme, Separator};
+use nativeview_view::{
+    component, table_effect, table_fn, AnyModifier, AriaProps, IntoOptProp, IntoProp, Node,
+    ScrollProps, Text, View,
+};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics, SemanticElement};
 
 use crate::shell::Breadcrumbs;
 use crate::state::use_docs_state;
 
 #[inline]
-pub(crate) fn html_semantic(element: SemanticElement) -> TableAttr {
-    table_attr_fn(move |tx, node| {
+pub(crate) fn html_semantic(element: SemanticElement) -> AnyModifier {
+    AnyModifier::new(table_fn(move |tx, node| {
         tx.edit::<HtmlSemantics>(node).element(Some(element));
-    })
+    }))
 }
 
 #[inline]
-pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
-    table_attr_fn(move |tx, node| {
+pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> AnyModifier {
+    AnyModifier::new(table_fn(move |tx, node| {
+        if !pairs.is_empty() {
+            tx.edit::<HtmlDataAttrs>(node)
+                .entries(Some(&DataAttrList::from_pairs(pairs)));
+        } else if tx.store().has::<HtmlDataAttrs>(node) {
+            tx.detach::<HtmlDataAttrs>(node);
+        }
+    }))
+}
+
+#[inline]
+pub(crate) fn html_data_attrs_reactive<M>(
+    prop: impl IntoProp<Vec<(String, String)>, M>,
+) -> AnyModifier {
+    AnyModifier::new(table_effect(prop, |tx, node, pairs| {
         if !pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)
                 .entries(Some(&DataAttrList::from_pairs(pairs.clone())));
-        } else {
+        } else if tx.store().has::<HtmlDataAttrs>(node) {
             tx.detach::<HtmlDataAttrs>(node);
         }
-    })
+    }))
 }
 
 /// Emits `data-nv-hard-nav="true"` when `hard_nav` is `true` so external/non-SPA links retain
 /// native browser navigation without being swallowed by hydrated `Press` click interception.
 #[inline]
-pub(crate) fn html_hard_nav_attr(hard_nav: bool) -> TableAttr {
+pub(crate) fn html_hard_nav_mod(hard_nav: bool) -> AnyModifier {
     if hard_nav {
         html_data_attrs(vec![("nv-hard-nav".to_owned(), "true".to_owned())])
     } else {
-        html_data_attrs(Vec::new())
+        AnyModifier::new(())
     }
 }
 
-/// Renders a compiled MDX page inside an `accessibility_role: "article"` semantic container.
+/// Marks a pressable node as keyboard-focusable (`Interaction::focusable = true`).
+#[inline]
+pub(crate) fn focusable_mod() -> AnyModifier {
+    AnyModifier::new(table_fn(|tx, node| {
+        tx.edit::<Interaction>(node).focusable(true);
+    }))
+}
+
+/// Writes an optional reactive `Interaction::tab_index` onto a focusable control.
+#[inline]
+pub(crate) fn tab_index_mod<M>(tab_index: impl IntoOptProp<i16, M>) -> AnyModifier {
+    let prop = tab_index.into_opt_prop().into_copy();
+    AnyModifier::new(table_effect(
+        move || prop.get(),
+        |tx, node, ti| {
+            tx.edit::<Interaction>(node)
+                .focusable(true)
+                .tab_index(*ti);
+        },
+    ))
+}
+
+/// Standard vertical scroll container modifier.
+#[inline]
+pub(crate) fn scroll_y() -> ScrollProps {
+    ScrollProps::new().axes(ScrollAxes::Vertical)
+}
+
+/// Renders a compiled MDX page inside an `AriaRole::Article` semantic container.
 #[component]
-pub fn DocsArticle(page: CompiledPage) -> Element {
+pub fn DocsArticle(page: CompiledPage) -> impl View {
     let state = use_docs_state();
-    let theme = nativeview_ui::use_theme();
-    let snap = state.read();
-    let public_route = snap.config.docs_route_for_content(&page.route);
-    drop(snap);
+    let public_route = state.with_untracked(|s| s.config.docs_route_for_content(&page.route));
 
     // Avoid duplicating an H1 when the page's first block already repeats `page.title`.
     let body_blocks: Vec<Block> = match page.blocks.first() {
@@ -74,101 +120,111 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
 
     let page_badge = page.frontmatter.badge.clone();
     let page_tags = page.frontmatter.tags.clone();
-    let h1_style = TypedStyle::new()
-        .font_size(theme.typography.display_sm.size)
-        .font_weight(700)
-        .line_height_ratio(theme.typography.title.line_height)
-        .color(theme.text.primary)
-        .at(
-            MediaQuery::max_width(639),
-            RowPatch::new().font_size(theme.typography.heading.size),
-        );
-    let lead_style = TypedStyle::new()
-        .font_size(theme.typography.docs_body.size)
-        .line_height_ratio(theme.typography.docs_body.line_height)
-        .color(theme.text.secondary);
+    let page_title = page.title.clone();
+    let page_description = page.description.clone();
+    let scope_prefix = page.route.clone();
 
-    rsx! {
-        view {
-            test_id: "docs-article",
-            accessibility_role: "article",
-            accessibility_label: "{page.title}",
-            nv_table: html_data_attrs(vec![("route".to_owned(), public_route.to_string())]),
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(18.0),
+    let badge_view = page_badge.map(|badge_txt| {
+        Node::new()
+            .style(TypedStyle::new().flex_row())
+            .child(
+                Node::new()
+                    .style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .padding_xy(8.0, 2.0)
+                            .radius(999.0)
+                            .bg(theme.status.accent.subtle)
+                            .border(1.0, theme.status.accent.border)
+                    })
+                    .child(Text(badge_txt).style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.caption.size)
+                            .font_weight(600)
+                            .color(theme.text.link)
+                    })),
+            )
+    });
 
-            // Clean borderless article header: breadcrumb + badge + H1 + lead + Separator
-            view {
-                test_id: "docs-article-header",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_col()
-                    .gap(10.0),
+    let description_view = (!page_description.is_empty()).then(|| {
+        Text(page_description)
+            .test_id("docs-page-description")
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.docs_body.size)
+                    .line_height_ratio(theme.typography.docs_body.line_height)
+                    .color(theme.text.secondary)
+            })
+    });
 
-                Breadcrumbs {}
+    let tags_view = (!page_tags.is_empty()).then(|| {
+        let tag_views: Vec<_> = page_tags
+            .into_iter()
+            .map(|tag| {
+                Node::new()
+                    .style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .padding_xy(8.0, 2.0)
+                            .radius(999.0)
+                            .bg(theme.surface.subtle)
+                            .border(1.0, theme.border.default)
+                    })
+                    .child(Text(format!("#{tag}")).style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.caption.size)
+                            .color(theme.text.secondary)
+                    }))
+            })
+            .collect();
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .gap(6.0)
+                    .padding_y(2.0),
+            )
+            .children(tag_views)
+    });
 
-                if let Some(badge_txt) = page_badge {
-                    view {
-                        nv_style: TypedStyle::new().flex_row(),
-                        view {
-                            nv_style: TypedStyle::new()
-                                .padding_xy(8.0, 2.0)
-                                .radius(999.0)
-                                .bg(theme.status.accent.subtle)
-                                .border(1.0, theme.status.accent.border),
-                            text {
-                                nv_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.link),
-                                "{badge_txt}"
-                            }
-                        }
-                    }
-                }
-
-                view {
-                    test_id: "docs-page-title",
-                    accessibility_role: "heading",
-                    "aria-level": "1",
-                    text {
-                        nv_style: h1_style,
-                        "{page.title}"
-                    }
-                }
-
-                if !page.description.is_empty() {
-                    text {
-                        test_id: "docs-page-description",
-                        nv_style: lead_style,
-                        "{page.description}"
-                    }
-                }
-
-                if !page_tags.is_empty() {
-                    view {
-                        nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0).padding_y(2.0),
-                        for tag in page_tags {
-                            view {
-                                key: "tag-{tag}",
-                                nv_style: TypedStyle::new()
-                                    .padding_xy(8.0, 2.0)
-                                    .radius(999.0)
-                                    .bg(theme.surface.subtle)
-                                    .border(1.0, theme.border.default),
-                                text {
-                                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
-                                    "#{tag}"
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Separator {}
-            }
-
-            // Rendered MDX AST blocks
-            BlocksView {
-                blocks: body_blocks,
-                scope_prefix: page.route.clone(),
-            }
-        }
-    }
+    Node::new()
+        .test_id("docs-article")
+        .aria(AriaProps::new().role(AriaRole::Article).label(page_title.clone()))
+        .with(html_data_attrs(vec![(
+            "route".to_owned(),
+            public_route.to_string(),
+        )]))
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(18.0))
+        .child(
+            Node::new()
+                .test_id("docs-article-header")
+                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0))
+                .child(Breadcrumbs::new())
+                .child(badge_view)
+                .child(
+                    Node::new()
+                        .test_id("docs-page-title")
+                        .aria(AriaProps::new().role(AriaRole::Heading).level(1u8))
+                        .child(Text(page_title).style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.display_sm.size)
+                                .font_weight(700)
+                                .line_height_ratio(theme.typography.title.line_height)
+                                .color(theme.text.primary)
+                                .at(
+                                    MediaQuery::max_width(639),
+                                    RowPatch::new().font_size(theme.typography.heading.size),
+                                )
+                        })),
+                )
+                .child(description_view)
+                .child(tags_view)
+                .child(Separator::new()),
+        )
+        .child(BlocksView::new(body_blocks, scope_prefix))
 }

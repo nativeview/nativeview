@@ -11,7 +11,13 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
 [features]
-default = []
+default = ["dioxus"]
+dioxus = [
+    "dep:nativeview-dioxus",
+    "dep:dioxus-core",
+    "dep:dioxus-core-macro",
+    "dep:dioxus-signals",
+]
 view = [
     "dep:nativeview-reactive",
     "dep:nativeview-view",
@@ -21,15 +27,15 @@ view = [
 
 [dependencies]
 nativeview-codec = { workspace = true }
-nativeview-dioxus = { workspace = true }
+nativeview-dioxus = { workspace = true, optional = true }
 nativeview-interop = { workspace = true }
 nativeview-reactive = { workspace = true, optional = true }
 nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
 nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, optional = true }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
+dioxus-core = { workspace = true, optional = true }
+dioxus-core-macro = { workspace = true, optional = true }
+dioxus-signals = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
@@ -44,6 +50,10 @@ web-sys = { workspace = true, features = ["console", "Document", "Element", "Eve
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+
+[[test]]
+name = "channel_and_e2e_tests"
+required-features = ["dioxus"]
 
 [[test]]
 name = "view_ui_tests"

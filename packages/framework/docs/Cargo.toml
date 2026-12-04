@@ -12,22 +12,24 @@ categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-dioxus = { workspace = true }
-nativeview-interop = { workspace = true }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-mdx = { workspace = true }
-nativeview-router = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-router = { version = "0.1.0", path = "../router", default-features = false, features = ["view"] }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-system-env = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-ui = { workspace = true }
-nativeview-web-html = { workspace = true }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
+nativeview-web-html = { workspace = true, features = ["view"] }
 
 [dev-dependencies]
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true }
+nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-backend-headless = { workspace = true }

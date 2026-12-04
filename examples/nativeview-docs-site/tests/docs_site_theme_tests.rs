@@ -8,7 +8,6 @@ use nativeview_abi::{
     NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_docs::DocsViewport;
 use nativeview_docs_site::ssr::{APPEARANCE_STYLE_ATTR, THEME_MODE_BOOT_SCRIPT, appearance_overrides, appearance_token};
 use nativeview_docs_site::{
@@ -21,28 +20,29 @@ use nativeview_system_env::{
 };
 use nativeview_ui::audit::text_contrast_violations;
 use nativeview_ui::{AppBrand, Appearance, ColorHex, Polarity, Theme, ThemeMode};
+use nativeview_view::ReactiveSurface;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
 /// A `data-*` attribute of the rendered `docs-root` (what the user sees; hosts read the host).
-fn rendered_root_attr(surface: &DioxusSurface, key: &str) -> Option<String> {
+fn rendered_root_attr(surface: &ReactiveSurface, key: &str) -> Option<String> {
     let store = surface.store();
     let id = surface.store().find_by_test_id("docs-root")?;
     let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
     list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
 }
 
-fn find(surface: &DioxusSurface, test_id: &str) -> NodeId {
+fn find(surface: &ReactiveSurface, test_id: &str) -> NodeId {
     surface.store().get_by_test_id(test_id).expect("exactly one node with this test_id")
 }
 
 struct Site {
-    surface: DioxusSurface,
+    surface: ReactiveSurface,
     backend: HeadlessBackend,
     frame: u64,
 }
 
 impl Site {
-    fn new(surface: DioxusSurface) -> Self {
+    fn new(surface: ReactiveSurface) -> Self {
         let mut site = Self { surface, backend: HeadlessBackend::new(), frame: 0 };
         site.render();
         site

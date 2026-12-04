@@ -6,6 +6,7 @@
 
 pub mod channel;
 pub mod deeplink;
+#[cfg(feature = "dioxus")]
 pub mod dioxus_ui;
 pub mod guard;
 pub mod nav_codec;
@@ -25,10 +26,18 @@ pub use channel::{
     NAV_FLAG_IS_MODAL, NAV_PACKET_MAGIC, NAV_PACKET_MIN_BYTES, NAV_PACKET_VERSION,
 };
 pub use deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
+#[cfg(feature = "dioxus")]
 pub use dioxus_ui::{
     try_use_navigator, use_active_modal, use_active_tab, use_navigator, use_route,
     use_tab_navigator, Link, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
     TabRouterProvider,
+};
+#[cfg(all(feature = "view", not(feature = "dioxus")))]
+pub use view_ui::{
+    try_use_navigator, try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
+    use_navigator, use_params, use_query, use_route, use_router, use_tab_navigator, Link,
+    ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
+    TabRouterProvider, Tabs, WebHistoryNavDriver,
 };
 pub use guard::{
     guard_fn, FnGuard, GuardChain, GuardDecision, GuardOutcome, NavigationContext, NavigationGuard,
@@ -54,10 +63,18 @@ pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
     pub use crate::define_routes;
+    #[cfg(feature = "dioxus")]
     pub use crate::dioxus_ui::{
         try_use_navigator, use_active_modal, use_active_tab, use_navigator, use_route,
         use_tab_navigator, Link, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
         TabRouterProvider,
+    };
+    #[cfg(all(feature = "view", not(feature = "dioxus")))]
+    pub use crate::view_ui::{
+        try_use_navigator, try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
+        use_navigator, use_params, use_query, use_route, use_router, use_tab_navigator, Link,
+        ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
+        TabRouterProvider, Tabs, WebHistoryNavDriver,
     };
     pub use crate::guard::{guard_fn, GuardDecision, NavigationContext, NavigationGuard};
     pub use crate::query::QueryParams;

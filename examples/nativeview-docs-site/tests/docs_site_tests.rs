@@ -23,7 +23,7 @@ use nativeview_docs_site::{
 };
 
 struct InteractiveHarness {
-    surface: nativeview_dioxus::DioxusSurface,
+    surface: nativeview_view::ReactiveSurface,
     backend: WebBackend,
     frame_id: u64,
 }

@@ -162,9 +162,10 @@ impl<R: Routable> RouterProvider<R> {
         let shared_adapter: Rc<RefCell<Option<WebHistoryAdapter<R, crate::BrowserHistoryBackend>>>> =
             Rc::new(RefCell::new(Some(adapter)));
         let for_factory = Rc::clone(&shared_adapter);
-        let shared_driver_slot: Rc<
-            RefCell<Option<Rc<RefCell<WebHistoryNavDriver<R, crate::BrowserHistoryBackend>>>>>,
-        > = Rc::new(RefCell::new(None));
+        type SharedBrowserDriver<R> =
+            Rc<RefCell<WebHistoryNavDriver<R, crate::BrowserHistoryBackend>>>;
+        let shared_driver_slot: Rc<RefCell<Option<SharedBrowserDriver<R>>>> =
+            Rc::new(RefCell::new(None));
         let slot_for_factory = Rc::clone(&shared_driver_slot);
 
         self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {

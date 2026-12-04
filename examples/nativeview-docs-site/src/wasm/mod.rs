@@ -14,12 +14,14 @@ use std::rc::{Rc, Weak};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_backend_web::{HydrationReport, WebBackend};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_docs::{DocsRoute, DocsViewport, SearchIndexSource};
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_interop::traits::reactive::use_trait_store;
+use nativeview_interop::traits::TextScale;
 use nativeview_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
 use nativeview_tables::TestIdExt;
 use nativeview_ui::ThemeMode;
+use nativeview_view::ReactiveSurface;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -39,7 +41,7 @@ const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
 
 pub(super) struct DocsWebSession {
     base_path: String,
-    surface: DioxusSurface,
+    surface: ReactiveSurface,
     backend: WebBackend,
     history: WebHistoryAdapter<DocsRoute, BrowserHistoryBackend>,
     frame_id: FrameId,
@@ -92,7 +94,11 @@ impl DocsWebSession {
 
     pub(super) fn repaint_external(&mut self) {
         if let Some(scale) = self.host.state_handle().read_with(|s| s.text_scale) {
-            let _ = self.surface.set_text_scale(scale);
+            self.surface.run_in_runtime(|| {
+                if let Some(store) = use_trait_store() {
+                    let _ = store.set::<TextScale>(scale);
+                }
+            });
         }
         if let Err(err) = self.render_next_frame() {
             web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site repaint] {err}")));
@@ -438,7 +444,7 @@ pub fn hydrate_docs_app(
         REPAINT_SESSION.with(|slot| schedule_session_repaint(slot.borrow().clone()));
     });
 
-    // Wire reactive event callback from WebBackend's RootEventDelegator into DioxusSurface.
+    // Wire reactive event callback from WebBackend's RootEventDelegator into ReactiveSurface.
     let session_events = Rc::downgrade(&session);
     session
         .borrow_mut()
@@ -479,7 +485,7 @@ pub fn hydrate_docs_app(
         search_fetch_in_flight,
     );
 
-    // Intercept same-origin internal `<a href>` clicks so Dioxus navigates via pushState.
+    // Intercept same-origin internal `<a href>` clicks so the reactive router navigates via pushState.
     let session_links = Rc::downgrade(&session);
     let link_interceptor = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(
         move |ev: web_sys::MouseEvent| {

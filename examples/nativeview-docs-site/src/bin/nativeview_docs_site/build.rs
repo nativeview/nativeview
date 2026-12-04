@@ -9,11 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(feature = "island-frame0")]
 use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
-use nativeview_backend_web::{
-    ReplayScope, SsrDocumentOptions, WebBackend, pre_hydration_replay_script_tag,
-};
+#[cfg(feature = "island-frame0")]
+use nativeview_backend_web::{ReplayScope, WebBackend, pre_hydration_replay_script_tag};
+use nativeview_backend_web::SsrDocumentOptions;
 use nativeview_docs::DocsViewport;
+#[cfg(feature = "island-frame0")]
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
@@ -236,6 +238,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     Ok(summary)
 }
 
+#[cfg(feature = "island-frame0")]
 fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
     Arc::new(move |app: &str, instance: &str| {
         let vp = Viewport {
@@ -288,6 +291,11 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
         }
         Some(out)
     })
+}
+
+#[cfg(not(feature = "island-frame0"))]
+fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
+    Arc::new(|_app: &str, _instance: &str| None)
 }
 
 #[allow(clippy::too_many_arguments)]

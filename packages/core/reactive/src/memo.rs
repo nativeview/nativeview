@@ -103,11 +103,13 @@ impl RuntimeCore {
 struct EvalGuard {
     rt: Rc<RuntimeInner>,
     memo_id: MemoId,
+    prev_untrack_depth: u32,
     committed: bool,
 }
 
 impl EvalGuard {
     fn enter(rt: Rc<RuntimeInner>, memo_id: MemoId) -> Self {
+        let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
             let scratch = core.take_dep_scratch();
@@ -122,12 +124,14 @@ impl EvalGuard {
         Self {
             rt,
             memo_id,
+            prev_untrack_depth,
             committed: false,
         }
     }
 
     fn commit(mut self, changed: bool) {
         self.committed = true;
+        self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         let new_deps = core
             .observer_stack
@@ -159,6 +163,7 @@ impl Drop for EvalGuard {
         if self.committed {
             return;
         }
+        self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         if let Some(frame) = core.observer_stack.pop() {
             core.return_dep_scratch(frame.deps);

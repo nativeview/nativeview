@@ -3,16 +3,18 @@
 //! Replaces the legacy iframe + hand-written HTML Portal Bar with a native NV page that mounts
 //! the example app as a coordinated [`nativeview_island::Island`] inside the same document.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::RwLock;
 
-use nativeview_abi::NodeId;
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
 use nativeview_island::{IslandProps, IslandTrigger, percent_decode, percent_encode};
-use nativeview_ui::with_subtle_nav_states;
+use nativeview_reactive::Signal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::AriaRole;
+use nativeview_ui::{link_href_modifier, with_subtle_nav_states};
+use nativeview_view::modifier::table_effect;
+use nativeview_view::{component, AriaProps, Node, Text, View};
 
 static ISLAND_MODULE_SRCS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
@@ -88,16 +90,12 @@ pub fn resolve_island_src(slug: &str, base_path: &str) -> String {
 }
 
 #[component]
-pub fn ExampleIslandPage(slug: &'static str) -> Element {
+pub fn ExampleIslandPage(slug: &'static str) -> impl View {
     let state = use_docs_state();
-    let snap = state.read();
-    let theme = snap.theme();
-    let config = snap.config.clone();
-    drop(snap);
+    let config = state.config();
 
-    let mut generation = use_signal(|| 0u32);
-    let mut suspended = use_signal(|| false);
-    let last_written = use_hook(|| Rc::new(RefCell::new(Option::<(NodeId, IslandProps)>::None)));
+    let generation = Signal::new(0u32);
+    let suspended = Signal::new(false);
 
     let title = match slug {
         "studio" => "Aether Workspace + NV Studio",
@@ -107,15 +105,6 @@ pub fn ExampleIslandPage(slug: &'static str) -> Element {
 
     let src = resolve_island_src(slug, &config.base_path);
     let instance = format!("island-{slug}");
-    let island_props = IslandProps {
-        app: slug.to_string(),
-        src,
-        instance,
-        config: String::new(),
-        trigger: IslandTrigger::Load,
-        generation: generation(),
-        suspended: suspended(),
-    };
 
     let studio_active = slug == "studio";
     let kitchen_sink_active = slug == "kitchen-sink";
@@ -123,167 +112,187 @@ pub fn ExampleIslandPage(slug: &'static str) -> Element {
     let studio_href = config.resolve_href("/examples/studio");
     let kitchen_sink_href = config.resolve_href("/examples/kitchen-sink");
 
-    let tab_style = |active: bool| {
-        let mut s = TypedStyle::new()
-            .padding_xy(10.0, 5.0)
-            .radius(6.0)
-            .font_size(12.0)
-            .font_weight(500);
-        if active {
-            s = s
-                .bg(theme.status.accent.subtle)
-                .color(theme.status.accent.text)
-                .border(1.0, theme.status.accent.border);
-        } else {
-            s = s
-                .bg(theme.surface.sunken)
-                .color(theme.text.secondary)
-                .border(1.0, theme.border.default);
+    let make_tab_style = move |active: bool| {
+        move || {
+            let theme = state.theme();
+            let mut s = TypedStyle::new()
+                .padding_xy(10.0, 5.0)
+                .radius(6.0)
+                .font_size(12.0)
+                .font_weight(500);
+            if active {
+                s = s
+                    .bg(theme.status.accent.subtle)
+                    .color(theme.status.accent.text)
+                    .border(1.0, theme.status.accent.border);
+            } else {
+                s = s
+                    .bg(theme.surface.sunken)
+                    .color(theme.text.secondary)
+                    .border(1.0, theme.border.default);
+            }
+            with_subtle_nav_states(s, &theme, active)
         }
-        with_subtle_nav_states(s, &theme, active)
     };
 
-    let btn_style = with_subtle_nav_states(
-        TypedStyle::new()
-            .padding_xy(10.0, 5.0)
-            .radius(6.0)
-            .font_size(12.0)
-            .font_weight(500)
-            .bg(theme.surface.sunken)
-            .color(theme.text.primary)
-            .border(1.0, theme.border.default),
-        &theme,
-        false,
+    let make_btn_style = move || {
+        let theme = state.theme();
+        with_subtle_nav_states(
+            TypedStyle::new()
+                .padding_xy(10.0, 5.0)
+                .radius(6.0)
+                .font_size(12.0)
+                .font_weight(500)
+                .bg(theme.surface.sunken)
+                .color(theme.text.primary)
+                .border(1.0, theme.border.default),
+            &theme,
+            false,
+        )
+    };
+
+    let island_mod = table_effect(
+        move || IslandProps {
+            app: slug.to_string(),
+            src: src.clone(),
+            instance: instance.clone(),
+            config: String::new(),
+            trigger: IslandTrigger::Load,
+            generation: generation.get(),
+            suspended: suspended.get(),
+        },
+        |tx, node, props: &IslandProps| {
+            props.write_to(tx, node);
+        },
     );
 
-    let pause_label = if suspended() { "Resume" } else { "Suspend" };
-
-    rsx! {
-        view {
-            test_id: "example-island-page",
-            nv_style: TypedStyle::new()
+    Node::new()
+        .test_id("example-island-page")
+        .style(move || {
+            let theme = state.theme();
+            TypedStyle::new()
                 .width_pct(100.0)
                 .flex_col()
                 .flex_grow(1.0)
                 .bg(theme.surface.canvas)
-                .color(theme.text.primary),
-
-            // Native NV toolbar (replaces the legacy HTML Portal Bar)
-            view {
-                test_id: "island-toolbar",
-                accessibility_role: "toolbar",
-                accessibility_label: "Example application controls",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .padding_xy(16.0, 10.0)
-                    .gap(12.0)
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.border.default),
-
-                view {
-                    nv_style: TypedStyle::new()
+                .color(theme.text.primary)
+        })
+        .child(
+            Node::new()
+                .test_id("island-toolbar")
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Group)
+                        .label("Example application controls"),
+                )
+                .style(move || {
+                    let theme = state.theme();
+                    TypedStyle::new()
+                        .width_pct(100.0)
                         .flex_row()
                         .align_items(FlexAlign::Center)
-                        .gap(10.0),
-
-                    pressable {
-                        test_id: "portal-back-examples",
-                        accessibility_role: "link",
-                        nv_table: nativeview_ui::link_href_attr(examples_href),
-                        nv_style: btn_style.clone(),
-                        onpress: move |_| {
-                            navigate_to(state, DocsRoute::new("/examples"));
-                        },
-                        text { "← Examples" }
-                    }
-
-                    text {
-                        nv_style: TypedStyle::new()
-                            .font_size(13.0)
-                            .font_weight(600)
-                            .color(theme.text.primary),
-                        "{title}"
-                    }
-                }
-
-                view {
-                    nv_style: TypedStyle::new()
-                        .flex_row()
-                        .align_items(FlexAlign::Center)
-                        .gap(8.0),
-
-                    pressable {
-                        test_id: "portal-switch-studio",
-                        accessibility_role: "link",
-                        nv_table: nativeview_ui::link_href_attr(studio_href),
-                        nv_style: tab_style(studio_active),
-                        onpress: move |_| {
-                            navigate_to(state, DocsRoute::new("/examples/studio"));
-                        },
-                        text { "Studio" }
-                    }
-
-                    pressable {
-                        test_id: "portal-switch-kitchen-sink",
-                        accessibility_role: "link",
-                        nv_table: nativeview_ui::link_href_attr(kitchen_sink_href),
-                        nv_style: tab_style(kitchen_sink_active),
-                        onpress: move |_| {
-                            navigate_to(state, DocsRoute::new("/examples/kitchen-sink"));
-                        },
-                        text { "Kitchen Sink" }
-                    }
-
-                    pressable {
-                        test_id: "portal-suspend-btn",
-                        accessibility_role: "button",
-                        accessibility_label: "{pause_label} example island",
-                        nv_style: btn_style.clone(),
-                        onpress: move |_| {
-                            let next = !suspended();
-                            suspended.set(next);
-                        },
-                        text { "{pause_label}" }
-                    }
-
-                    pressable {
-                        test_id: "portal-reset-btn",
-                        accessibility_role: "button",
-                        accessibility_label: "Reset example island",
-                        nv_style: btn_style,
-                        onpress: move |_| {
-                            generation.set(generation().wrapping_add(1));
-                        },
-                        text { "Reset" }
-                    }
-                }
-            }
-
-            // Coordinated NV Island mount container (zero store children; owned by IslandWebSystem)
-            view {
-                test_id: "example-island-host",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_grow(1.0)
-                    .min_height_px(640.0)
-                    .bg(theme.surface.canvas),
-                nv_table: table_attr_fn({
-                    let last_written = Rc::clone(&last_written);
-                    move |tx, node| {
-                        let unchanged = last_written
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|(n, p)| *n == node && *p == island_props);
-                        if !unchanged {
-                            island_props.write_to(tx, node);
-                            *last_written.borrow_mut() = Some((node, island_props.clone()));
-                        }
-                    }
+                        .justify_content(FlexJustify::SpaceBetween)
+                        .padding_xy(16.0, 10.0)
+                        .gap(12.0)
+                        .bg(theme.surface.base)
+                        .border(1.0, theme.border.default)
+                })
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(10.0),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("portal-back-examples")
+                                .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(link_href_modifier(examples_href))
+                                .style(make_btn_style)
+                                .on_press(move |_| navigate_to(state, DocsRoute::new("/examples")))
+                                .child(Text("← Examples")),
+                        )
+                        .child(Text(title).style(move || {
+                            TypedStyle::new()
+                                .font_size(13.0)
+                                .font_weight(600)
+                                .color(state.theme().text.primary)
+                        })),
+                )
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(8.0),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("portal-switch-studio")
+                                .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(link_href_modifier(studio_href))
+                                .style(make_tab_style(studio_active))
+                                .on_press(move |_| {
+                                    navigate_to(state, DocsRoute::new("/examples/studio"));
+                                })
+                                .child(Text("Studio")),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("portal-switch-kitchen-sink")
+                                .aria(AriaProps::new().role(AriaRole::Link))
+                                .with(link_href_modifier(kitchen_sink_href))
+                                .style(make_tab_style(kitchen_sink_active))
+                                .on_press(move |_| {
+                                    navigate_to(state, DocsRoute::new("/examples/kitchen-sink"));
+                                })
+                                .child(Text("Kitchen Sink")),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("portal-suspend-btn")
+                                .aria(AriaProps::new().role(AriaRole::Button).label(move || {
+                                    Some(if suspended.get() {
+                                        "Resume example island".to_owned()
+                                    } else {
+                                        "Suspend example island".to_owned()
+                                    })
+                                }))
+                                .style(make_btn_style)
+                                .on_press(move |_| suspended.update(|s| *s = !*s))
+                                .child(Text(move || {
+                                    if suspended.get() { "Resume" } else { "Suspend" }
+                                })),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id("portal-reset-btn")
+                                .aria(
+                                    AriaProps::new()
+                                        .role(AriaRole::Button)
+                                        .label("Reset example island"),
+                                )
+                                .style(make_btn_style)
+                                .on_press(move |_| {
+                                    generation.update(|g| *g = g.wrapping_add(1));
+                                })
+                                .child(Text("Reset")),
+                        ),
+                ),
+        )
+        .child(
+            Node::new()
+                .test_id("example-island-host")
+                .with(island_mod)
+                .style(move || {
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_grow(1.0)
+                        .min_height_px(640.0)
+                        .bg(state.theme().surface.canvas)
                 }),
-            }
-        }
-    }
+        )
 }
