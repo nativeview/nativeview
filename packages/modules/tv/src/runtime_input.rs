@@ -77,9 +77,34 @@ impl TvRuntimeInput {
         self
     }
 
-    /// Convenience installer registering one [`TvRuntimeInput`] as a `KeyDown` interceptor (D-pad
-    /// navigation + Select press) and one as a `KeyDown` default action (`on_back` fallback after
-    /// static #0 `CloseRequestAction`).
+    /// Installs this configured [`TvRuntimeInput`] onto `runtime` as both a `KeyDown` interceptor
+    /// (preserving `traverse_flags` and `repeat_interval_us`) and a `KeyDown` default action
+    /// (preserving `on_back` after static `#0 CloseRequestAction`).
+    pub fn install_with(
+        mut self,
+        runtime: &mut SurfaceRuntime,
+    ) -> Result<(InputHookId, InputHookId), RuntimeError> {
+        let on_back = self.on_back.take();
+        let default_action = Self {
+            traverse_flags: self.traverse_flags,
+            throttle: RepeatThrottle::new(self.throttle.interval_us()),
+            on_back,
+        };
+        let interceptor_id = runtime.add_input_interceptor_with_priority(
+            KEY_DOWN,
+            InputPriority::NORMAL,
+            Box::new(self),
+        )?;
+        let default_id = runtime.add_default_action_with_priority(
+            KEY_DOWN,
+            InputPriority::NORMAL,
+            Box::new(default_action),
+        )?;
+        Ok((interceptor_id, default_id))
+    }
+
+    /// Convenience installer registering a default [`TvRuntimeInput`] with `on_back` as both a
+    /// `KeyDown` interceptor and a `KeyDown` default action.
     pub fn install<F>(
         runtime: &mut SurfaceRuntime,
         on_back: F,
@@ -87,17 +112,7 @@ impl TvRuntimeInput {
     where
         F: FnMut(Option<NodeId>) -> bool + 'static,
     {
-        let interceptor_id = runtime.add_input_interceptor_with_priority(
-            KEY_DOWN,
-            InputPriority::NORMAL,
-            Box::new(Self::new()),
-        )?;
-        let default_id = runtime.add_default_action_with_priority(
-            KEY_DOWN,
-            InputPriority::NORMAL,
-            Box::new(Self::new().with_on_back(on_back)),
-        )?;
-        Ok((interceptor_id, default_id))
+        Self::new().with_on_back(on_back).install_with(runtime)
     }
 }
 
@@ -121,6 +136,9 @@ impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for TvRuntimeInput {
         };
         match action {
             RemoteAction::Move(dir) => {
+                if ev.shift() {
+                    return Disposition::PassThrough;
+                }
                 if !self.throttle.admit(action, ev.repeat(), ev.timestamp().0) {
                     return Disposition::ConsumedPreventDefault;
                 }
@@ -162,12 +180,20 @@ impl<'a> DefaultAction<RuntimeInputCtx<'a>> for TvRuntimeInput {
         if RemoteAction::from_key_name(ev.key()) != Some(RemoteAction::Back) {
             return Disposition::PassThrough;
         }
-        let Some(cb) = self.on_back.as_mut() else {
-            return Disposition::PassThrough;
-        };
         if ev.repeat() {
             return Disposition::ConsumedPreventDefault;
         }
+        // Matching `WebTvController`: Back inside a focused text control blurs it first before
+        // falling through to route-level `on_back` navigation.
+        if ev.in_text_input()
+            && let Some(focused) = cx.focused()
+        {
+            cx.emit_focus_change(Some(focused), None, false, ev.timestamp());
+            return Disposition::ConsumedPreventDefault;
+        }
+        let Some(cb) = self.on_back.as_mut() else {
+            return Disposition::PassThrough;
+        };
         if cb(cx.focused()) {
             Disposition::ConsumedPreventDefault
         } else {

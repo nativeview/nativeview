@@ -38,6 +38,8 @@ final class MockRuntime: @unchecked Sendable {
     var loads: [(String, UInt32)] = []
     var propCounts: [UInt32] = []
     var dispatched: [[NativeViewSwiftUI.NvEvent]] = []
+    var dispatchExChanged: UInt32 = 1
+    var dispatchExDisposition: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
     var viewports: [(Float, Float, Float)] = []
     var pairedUri = ""
     var paired = false
@@ -443,12 +445,13 @@ final class MockRuntime: @unchecked Sendable {
             return m.status()
         }
         a.dispatch_events_ex = { _, batch, changed, disposition in
+            let m = MockRuntime.shared
             let decoded = (try? EventBatchReader.validate(batch: batch).decodeEvents()) ?? []
-            MockRuntime.shared.dispatched.append(decoded)
-            MockRuntime.shared.onDispatchEvents?(decoded)
-            changed?.pointee = 1
-            disposition?.pointee = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
-            return 0
+            m.dispatched.append(decoded)
+            m.onDispatchEvents?(decoded)
+            changed?.pointee = m.dispatchExChanged
+            disposition?.pointee = m.dispatchExDisposition
+            return m.status()
         }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)

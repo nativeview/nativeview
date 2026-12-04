@@ -201,6 +201,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
 
     struct MockEditableSystem {
         editable_node: NodeId,
+        handle_key_hits: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl SkiaEditHandler for MockEditableSystem {
@@ -243,6 +244,7 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
             _: EditKeyInput<'_>,
             _: &mut dyn EditTextExchange,
         ) -> EditKeyOutcome {
+            self.handle_key_hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             EditKeyOutcome::Ignored
         }
         fn handle_pointer_down(
@@ -321,10 +323,14 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
     let mut session = DesktopSession::new(app, SurfaceId::ROOT, viewport, ColorRgba::BLACK, false);
     session.render_and_rasterize().unwrap();
     let editable = NodeId::new(2, 0);
+    let edit_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     session
         .replica
         .backend_mut()
-        .register_table_system(MockEditableSystem { editable_node: editable });
+        .register_table_system(MockEditableSystem {
+            editable_node: editable,
+            handle_key_hits: Arc::clone(&edit_hits),
+        });
 
     let log: Arc<Mutex<Vec<(&'static str, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     // Register NORMAL first, then HIGH: HIGH must still execute first, and NORMAL must execute
@@ -363,4 +369,31 @@ fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respect
     assert_eq!(*log.lock().unwrap(), vec![("high", true), ("normal", true)]);
     // Because NORMAL consumed Tab before TabMovesFocus (LOW), focus must stay on `editable`.
     assert_eq!(session.focused_node(), Some(editable));
+
+    // Pass-through interceptor blurring `editable` must prevent stale `in_text_input` from
+    // routing the key into `SkiaEditHandler::handle_key`.
+    struct BlurOnX;
+    impl InputInterceptor<DesktopSession<MockScrollAndKeyApp>> for BlurOnX {
+        fn intercept(
+            &mut self,
+            ev: &ValidatedEvent<'_>,
+            cx: &mut DesktopSession<MockScrollAndKeyApp>,
+        ) -> Disposition {
+            if ev.key() == "x" {
+                let _ = cx.focus_node_with_modality(None, FocusModality::Programmatic);
+            }
+            Disposition::PassThrough
+        }
+    }
+    session.push_key_interceptor(KEY_DOWN, Box::new(BlurOnX));
+    edit_hits.store(0, std::sync::atomic::Ordering::Relaxed);
+    let _ = session
+        .handle_keyboard_input(&Key::Character("x".into()), Some("x"), ModifiersState::empty())
+        .unwrap();
+    assert_eq!(session.focused_node(), None);
+    assert_eq!(
+        edit_hits.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "post-interceptor focus blur must skip SkiaEditHandler::handle_key"
+    );
 }

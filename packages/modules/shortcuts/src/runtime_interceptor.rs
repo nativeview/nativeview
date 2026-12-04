@@ -69,6 +69,9 @@ impl ShortcutsRuntimeInterceptor {
 }
 
 impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for ShortcutsRuntimeInterceptor {
+    // Note: `is_active()` intentionally keeps the default `true` because `NodeStore` is only
+    // observable inside `intercept(cx)`. Returning `false` after an initially empty frame would
+    // prevent re-syncing when shortcuts are mounted on a later commit.
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut RuntimeInputCtx<'a>) -> Disposition {
         self.sync_if_needed(cx.store());
         if self.active.is_empty() || ev.is_composing() {

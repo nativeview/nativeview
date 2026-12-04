@@ -255,9 +255,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.event_batch_scratch = batch;
             return routed;
         }
+        // Re-read focus/editability after pass-through interceptors so any focus mutation inside
+        // an interceptor is never shadowed by pre-interceptor locals.
+        let focused_id = self.replica.backend().focused_node();
+        let in_text_input = focused_id
+            .is_some_and(|fid| self.replica.backend().is_editable_node(self.replica.store(), fid));
         if !in_text_input {
             return self.dispatch_key_down(batch);
         }
+        flags |= EventFlags::IN_TEXT_INPUT;
         let ts = TimestampUs(now_us());
         let surface_id = self.surface_id;
         let mut edit_events = EventBatchBuf::new();

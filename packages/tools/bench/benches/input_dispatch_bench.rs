@@ -209,6 +209,14 @@ mod native {
         let _ = rt_sc.tick(0.0).expect("shortcuts tick");
         let mut cmd_k = EventBatchBuf::new();
         cmd_k.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "k", "KeyK", EventFlags::MOD_META, 75);
+        assert_eq!(
+            rt_sc
+                .dispatch_events_with_outcome(cmd_k.as_validated())
+                .expect("shortcuts pre-check")
+                .disposition,
+            nv_runtime::Disposition::ConsumedPreventDefault,
+            "shortcuts_pass_through bench must actually match and request prevent_default"
+        );
         case(c, &mut rt_sc, "shortcuts_pass_through", &cmd_k);
 
         // TvRuntimeInput + SpatialFocusPolicy D-pad consumption + focus_traverse benchmarks.
@@ -269,6 +277,20 @@ mod native {
         let _ = rt_tv
             .dispatch_events_with_outcome(focus_init.as_validated())
             .expect("focus init");
+        let mut dpad_right = EventBatchBuf::new();
+        dpad_right.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
+        let mut dpad_left = EventBatchBuf::new();
+        dpad_left.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);
+        let out_r = rt_tv
+            .dispatch_events_with_outcome(dpad_right.as_validated())
+            .expect("tv right pre-check");
+        assert_eq!(out_r.disposition, nv_runtime::Disposition::ConsumedPreventDefault);
+        let moved_to = rt_tv.focused_node().expect("focused after right");
+        assert_ne!(moved_to, Some(first_tv), "tv_dpad_consume bench must actually move focus");
+        let _ = rt_tv
+            .dispatch_events_with_outcome(dpad_left.as_validated())
+            .expect("tv left pre-check");
+        assert_eq!(rt_tv.focused_node().expect("focused after left"), Some(first_tv));
         let mut dpad_pair = EventBatchBuf::new();
         dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowRight", "ArrowRight", EventFlags::EMPTY, 39);
         dpad_pair.push_key_down(SurfaceId::ROOT, first_tv, ts, "ArrowLeft", "ArrowLeft", EventFlags::EMPTY, 37);

@@ -1,59 +1,29 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
-use nativeview_abi::{
-    DispatchResult, EventBatchBuf, InteractionEvent, NodeId, SurfaceId, ValidatedEvents,
-};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
 use nativeview_engine::ext::input::{
     annotate_pointer_norms, needs_pointer_norms, DefaultAction, Disposition,
 };
 use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
-use nativeview_tables::interaction::FocusModality;
 
-use super::{merge_disposition, InputDispatchOutcome, RuntimeInputCtx};
+use super::{
+    merge_disposition, sync_incoming_focus_event, InputDispatchOutcome, RuntimeInputCtx,
+};
 use crate::state::RuntimeInner;
 
 #[inline]
 fn sync_focus_batch(
     store: &NodeStore,
-    scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
+    mut scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
     headless_focused: &mut Option<NodeId>,
     events: ValidatedEvents<'_>,
-) {
-    let mut scene = scene;
+) -> bool {
+    let mut changed = false;
     for ev in events.iter() {
-        match ev.interaction() {
-            Some(InteractionEvent::Focus) => {
-                let target = ev.node();
-                if !target.is_null() && store.is_live(target) {
-                    let modality = if ev.focus_visible() {
-                        FocusModality::Keyboard
-                    } else {
-                        FocusModality::Pointer
-                    };
-                    if let Some(s) = scene.as_deref_mut() {
-                        let _ = s.set_focus_slice(Some(target), modality);
-                    } else {
-                        *headless_focused = Some(target);
-                    }
-                }
-            }
-            Some(InteractionEvent::Blur) => {
-                let target = ev.node();
-                let current = scene
-                    .as_deref()
-                    .map_or(*headless_focused, |s| s.interaction_tracker().focused());
-                if current == Some(target) {
-                    if let Some(s) = scene.as_deref_mut() {
-                        let _ = s.set_focus_slice(None, FocusModality::Programmatic);
-                    } else {
-                        *headless_focused = None;
-                    }
-                }
-            }
-            _ => {}
-        }
+        changed |= sync_incoming_focus_event(store, scene.as_deref_mut(), headless_focused, &ev);
     }
+    changed
 }
 
 impl RuntimeInner {
@@ -92,6 +62,7 @@ impl RuntimeInner {
         events: ValidatedEvents<'_>,
     ) -> InputDispatchOutcome {
         let mut dirty = false;
+        let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
         let mut prevent_default = false;
         self.state.input_synthetic_scratch.clear();
@@ -141,14 +112,21 @@ impl RuntimeInner {
                         filter_scratch.push_validated(ev);
                     }
                 }
+                scene_dirty |= cx.scene_dirty;
                 state.needs_publish |= cx.scene_dirty;
             } else {
                 let (store, _, state) = self.split_store_and_state();
-                sync_focus_batch(store, state.scene.as_mut(), &mut state.headless_focused, events);
+                let focus_changed =
+                    sync_focus_batch(store, state.scene.as_mut(), &mut state.headless_focused, events);
+                scene_dirty |= focus_changed;
+                state.needs_publish |= focus_changed;
             }
         } else {
             let (store, _, state) = self.split_store_and_state();
-            sync_focus_batch(store, state.scene.as_mut(), &mut state.headless_focused, events);
+            let focus_changed =
+                sync_focus_batch(store, state.scene.as_mut(), &mut state.headless_focused, events);
+            scene_dirty |= focus_changed;
+            state.needs_publish |= focus_changed;
         }
 
         // Stage 3: App dispatch + static #0 CloseRequestAction + dynamic DefaultActions #1..N.
@@ -163,9 +141,10 @@ impl RuntimeInner {
                 dirty |= app_dirty;
                 disposition = merge_disposition(disposition, app_disp);
             } else {
-                let (app_dirty, app_disp, da_prevent) =
+                let (app_dirty, da_scene_dirty, app_disp, da_prevent) =
                     self.dispatch_app_with_default_actions(surface_id, app_events);
                 dirty |= app_dirty;
+                scene_dirty |= da_scene_dirty;
                 disposition = merge_disposition(disposition, app_disp);
                 prevent_default |= da_prevent;
             }
@@ -190,12 +169,16 @@ impl RuntimeInner {
         if prevent_default && !disposition.prevents_default() {
             disposition = Disposition::ConsumedPreventDefault;
         }
-        InputDispatchOutcome { dirty, disposition }
+        InputDispatchOutcome {
+            dirty,
+            scene_dirty,
+            disposition,
+        }
     }
 
-    /// Exact existing fast path when `default_actions` is empty: splits only on close-request
-    /// keys and runs static #0 [`CloseRequestAction`] through
-    /// [`LaidOutScene::dispatch_routing_close_request`].
+    /// Fast path when `default_actions` is empty: splits only on close-request keys and runs
+    /// static `#0 CloseRequestAction` at most once per batch against the last unconsumed close key
+    /// (matching [`LaidOutScene::dispatch_routing_close_request`]).
     fn dispatch_app_fast_no_default_actions(
         &mut self,
         events: ValidatedEvents<'_>,
@@ -221,46 +204,68 @@ impl RuntimeInner {
             };
             return (dirty, disp);
         };
+
+        let mut dirty = false;
         let mut disposition = Disposition::PassThrough;
-        let mut in_close_dispatch = false;
-        let dirty = scene.dispatch_routing_close_request(
-            events,
-            &mut state.close_request_batch,
-            |ev| {
-                let part_dirty = app.dispatch_events(ev);
-                let close_req = app.take_close_request();
-                let unconsumed_key = app.take_unconsumed_key();
-                if in_close_dispatch
-                    || (part_dirty
-                        && !unconsumed_key
-                        && !close_req
-                        && ev
-                            .iter()
-                            .any(|e| e.interaction() == Some(InteractionEvent::KeyDown)))
-                {
-                    disposition = merge_disposition(disposition, Disposition::Consumed);
-                }
-                if close_req && scene.close_request_target().is_some() {
-                    in_close_dispatch = true;
-                }
-                DispatchResult::from_parts(part_dirty, close_req, unconsumed_key)
-            },
-        );
+        let mut trigger = None;
+        let mut rest = events;
+        loop {
+            let end = rest
+                .iter()
+                .position(|ev| ev.is_close_request_key_down())
+                .map_or(rest.len(), |i| i + 1);
+            let (part, tail) = rest.split_at(end);
+            let part_dirty = app.dispatch_events(part);
+            let close_req = app.take_close_request();
+            let unconsumed_key = app.take_unconsumed_key();
+            dirty |= part_dirty;
+            if part_dirty
+                && !unconsumed_key
+                && !close_req
+                && part
+                    .iter()
+                    .any(|e| e.interaction() == Some(InteractionEvent::KeyDown))
+            {
+                disposition = merge_disposition(disposition, Disposition::Consumed);
+            }
+            if close_req
+                && let Some(key) = end.checked_sub(1).and_then(|last| part.get(last))
+                && key.is_close_request_key_down()
+            {
+                trigger = Some(key);
+            }
+            if tail.is_empty() {
+                break;
+            }
+            rest = tail;
+        }
+        if let Some(trigger) = trigger {
+            let close_disp = CloseRequestAction(scene).run(&trigger, &mut state.close_request_batch);
+            if close_disp.is_consumed() {
+                disposition = merge_disposition(disposition, close_disp);
+                dirty |= app.dispatch_events(state.close_request_batch.as_validated());
+                let _ = app.take_close_request();
+                let _ = app.take_unconsumed_key();
+            }
+        }
         (dirty, disposition)
     }
 
     /// Split-and-route funnel when dynamic `DefaultAction`s are registered:
-    /// static #0 [`CloseRequestAction`] ALWAYS runs first on close-request keys so dynamic #1..N
-    /// actions never double-dismiss an open overlay ([INV:close-request-single-path]).
+    /// static `#0 CloseRequestAction` ALWAYS runs first on close-request keys (at most once per
+    /// batch against the pre-layout scene snapshot) so dynamic `#1..N` actions never double-dismiss
+    /// an open overlay ([INV:close-request-single-path]).
     fn dispatch_app_with_default_actions(
         &mut self,
         surface_id: SurfaceId,
         events: ValidatedEvents<'_>,
-    ) -> (bool, Disposition, bool) {
+    ) -> (bool, bool, Disposition, bool) {
         let da_mask = self.state.default_actions.kinds_mask();
         let mut dirty = false;
+        let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
         let mut prevent_default = false;
+        let mut close_dispatched = false;
         let mut rest = events;
 
         loop {
@@ -300,31 +305,34 @@ impl RuntimeInner {
                 disposition = merge_disposition(disposition, Disposition::Consumed);
             }
 
-            // Static #0 CloseRequestAction FIRST ([INV:close-request-single-path]).
+            // Static #0 CloseRequestAction FIRST ([INV:close-request-single-path]): at most once
+            // per batch because the scene is not re-laid out mid-batch; subsequent close keys in
+            // the same batch neither double-close the same overlay nor prematurely trigger #1..N.
             let mut handled_by_close_request = false;
-            if close_req
-                && is_close_key
-                && let Some(ev) = boundary_ev
-                && self.state.scene.is_some()
-            {
-                let close_disp = {
-                    let scene = self.state.scene.as_ref().expect("checked scene.is_some()");
-                    CloseRequestAction(scene).run(&ev, &mut self.state.close_request_batch)
-                };
-                if close_disp.is_consumed() {
+            if close_req && is_close_key && let Some(ev) = boundary_ev {
+                if close_dispatched {
                     handled_by_close_request = true;
-                    disposition = merge_disposition(disposition, close_disp);
-                    let close_batch = std::mem::take(&mut self.state.close_request_batch);
-                    if let Some(app) = self.app.as_mut() {
-                        dirty |= app.dispatch_events(close_batch.as_validated());
-                        let _ = app.take_close_request();
-                        let _ = app.take_unconsumed_key();
+                } else if self.state.scene.is_some() {
+                    let close_disp = {
+                        let scene = self.state.scene.as_ref().expect("checked scene.is_some()");
+                        CloseRequestAction(scene).run(&ev, &mut self.state.close_request_batch)
+                    };
+                    if close_disp.is_consumed() {
+                        close_dispatched = true;
+                        handled_by_close_request = true;
+                        disposition = merge_disposition(disposition, close_disp);
+                        let close_batch = std::mem::take(&mut self.state.close_request_batch);
+                        if let Some(app) = self.app.as_mut() {
+                            dirty |= app.dispatch_events(close_batch.as_validated());
+                            let _ = app.take_close_request();
+                            let _ = app.take_unconsumed_key();
+                        }
+                        self.state.close_request_batch = close_batch;
                     }
-                    self.state.close_request_batch = close_batch;
                 }
             }
 
-            // Dynamic DefaultActions #1..N AFTER #0.
+            // Dynamic DefaultActions #1..N AFTER #0 (non-KeyDown gated on `!part_dirty`).
             if !handled_by_close_request
                 && matches_da
                 && let Some(ev) = boundary_ev
@@ -332,7 +340,7 @@ impl RuntimeInner {
                 let eligible = if is_key_down {
                     unconsumed_key || close_req
                 } else {
-                    true
+                    !part_dirty
                 };
                 if eligible {
                     let (store, _, state) = self.split_store_and_state();
@@ -348,6 +356,7 @@ impl RuntimeInner {
                         .run(&ev, |hook| hook.run(&ev, &mut cx));
                     disposition = merge_disposition(disposition, d);
                     prevent_default |= cx.prevent_default;
+                    scene_dirty |= cx.scene_dirty;
                     state.needs_publish |= cx.scene_dirty;
                 }
             }
@@ -358,6 +367,6 @@ impl RuntimeInner {
             rest = tail;
         }
 
-        (dirty, disposition, prevent_default)
+        (dirty, scene_dirty, disposition, prevent_default)
     }
 }

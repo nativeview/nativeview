@@ -123,6 +123,38 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertEqual([m.creates, m.destroys], [1, 1])
     }
 
+    func testDispatchExReturnsChangedDispositionAndPropagatesErrors() throws {
+        let session = try makeSession()
+        let empty = NvEventBatch(events: nil, bytes: nil, event_count: 0, bytes_len: 0)
+
+        m.dispatchExChanged = 0
+        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+        let r0 = try session.dispatchEx(empty)
+        XCTAssertFalse(r0.changed)
+        XCTAssertEqual(r0.disposition, UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH))
+
+        m.dispatchExChanged = 1
+        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED)
+        let r1 = try session.dispatchEx(empty)
+        XCTAssertTrue(r1.changed)
+        XCTAssertEqual(r1.disposition, UInt32(NV_INPUT_DISPOSITION_CONSUMED))
+
+        m.dispatchExChanged = 1
+        m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT)
+        let r2 = try session.dispatchEx(empty)
+        XCTAssertTrue(r2.changed)
+        XCTAssertEqual(r2.disposition, UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT))
+
+        m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
+        m.lastError = "bad batch"
+        XCTAssertThrowsError(try session.dispatchEx(empty)) {
+            XCTAssertEqual(
+                $0 as? NvRuntimeError,
+                .status(code: Int32(NV_RUNTIME_INVALID_ARG.rawValue), message: "bad batch")
+            )
+        }
+    }
+
     func testStatusErrorsCarryLastErrorAndSceneBorrowsAreBalanced() throws {
         let session = try makeSession()
         m.failNextWith = Int32(NvRuntimeError.busy)

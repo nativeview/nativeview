@@ -68,11 +68,14 @@ pub(crate) const fn merge_disposition(a: Disposition, b: Disposition) -> Disposi
 
 /// Outcome of one [`SurfaceRuntime::dispatch_events_with_outcome`] pass.
 ///
-/// Disposition semantics:
-/// - [`Disposition::PassThrough`]: neither interceptors, app key handlers, static #0 close
-///   request, nor dynamic default actions consumed the batch or requested `prevent_default`.
-/// - [`Disposition::Consumed`]: handled by an interceptor, an app key listener, static #0
-///   [`nativeview_layout::CloseRequestAction`], or a dynamic default action without `prevent_default`.
+/// Disposition semantics (matching `NV_INPUT_DISPOSITION_*` in `nativeview-abi`):
+/// - [`Disposition::PassThrough`]: neither interceptors, app `KeyDown` handlers, static `#0`
+///   [`nativeview_layout::CloseRequestAction`], nor dynamic default actions consumed the batch or
+///   requested `prevent_default`. Passive non-`KeyDown` dispatches handled only by the app (e.g.
+///   `Press`, `Focus`) also report `PassThrough`.
+/// - [`Disposition::Consumed`]: consumed without `prevent_default` by an interceptor, an app
+///   `KeyDown` listener (`dirty && !unconsumed_key && !close_req`), static `#0 CloseRequestAction`,
+///   or a dynamic default action.
 /// - [`Disposition::ConsumedPreventDefault`]: any hook returned
 ///   [`Disposition::ConsumedPreventDefault`] OR set [`RuntimeInputCtx::prevent_default`] (even on
 ///   pass-through, e.g. a shortcut matcher forwarding `KeyDown` to the app while suppressing host
@@ -81,8 +84,85 @@ pub(crate) const fn merge_disposition(a: Disposition, b: Disposition) -> Disposi
 pub struct InputDispatchOutcome {
     /// `true` when app state dirtied and needs a re-render on the next `tick()`.
     pub dirty: bool,
-    /// Aggregate input disposition across interceptors, app, #0 close request, and default actions.
+    /// `true` when scene-only state (e.g. focus-visible ring or `SCROLL_INTO_VIEW`) changed and
+    /// needs a scene republish on the next `tick()`.
+    pub scene_dirty: bool,
+    /// Aggregate input disposition across interceptors, app, `#0` close request, and default actions.
     pub disposition: Disposition,
+}
+
+impl InputDispatchOutcome {
+    /// Returns `true` when either app state (`dirty`) or scene state (`scene_dirty`) changed and
+    /// requires a follow-up `tick()`.
+    #[inline]
+    pub const fn any_changed(self) -> bool {
+        self.dirty || self.scene_dirty
+    }
+}
+
+/// Applies `(target, modality)` to the scene via [`LaidOutScene::set_focus_in_store`] (or the
+/// headless fallback), returning `true` only when focus or modality actually changed.
+#[inline]
+pub(crate) fn sync_focus_in_store(
+    store: &NodeStore,
+    scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
+    headless_focused: &mut Option<NodeId>,
+    target: Option<NodeId>,
+    modality: FocusModality,
+) -> bool {
+    if let Some(scene) = scene {
+        let tracker = scene.interaction_tracker();
+        if tracker.focused() == target && tracker.focus_modality() == modality {
+            return false;
+        }
+        let _ = scene.set_focus_in_store(store, target, modality);
+        true
+    } else if *headless_focused != target {
+        *headless_focused = target;
+        true
+    } else {
+        false
+    }
+}
+
+/// Synchronizes one incoming `Focus` or `Blur` event into the scene/headless focus tracker.
+/// Returns `true` when scene focus/modality actually changed (only when a scene is present).
+#[inline]
+pub(crate) fn sync_incoming_focus_event(
+    store: &NodeStore,
+    scene: Option<&mut LaidOutScene<DynLayoutEngine>>,
+    headless_focused: &mut Option<NodeId>,
+    ev: &ValidatedEvent<'_>,
+) -> bool {
+    let has_scene = scene.is_some();
+    let changed = match ev.interaction() {
+        Some(InteractionEvent::Focus) => {
+            let target = ev.node();
+            if !target.is_null() && store.is_live(target) {
+                let modality = if ev.focus_visible() {
+                    FocusModality::Keyboard
+                } else {
+                    FocusModality::Pointer
+                };
+                sync_focus_in_store(store, scene, headless_focused, Some(target), modality)
+            } else {
+                false
+            }
+        }
+        Some(InteractionEvent::Blur) => {
+            let target = ev.node();
+            let current = scene
+                .as_deref()
+                .map_or(*headless_focused, |s| s.interaction_tracker().focused());
+            if current == Some(target) {
+                sync_focus_in_store(store, scene, headless_focused, None, FocusModality::Programmatic)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    has_scene && changed
 }
 
 /// Per-dispatch runtime context passed to [`InputInterceptor`]s and [`DefaultAction`]s registered
@@ -174,9 +254,9 @@ impl<'a> RuntimeInputCtx<'a> {
         self.synthetic_out
     }
 
-    /// Updates the runtime's tracked focus from `from` to `to` and appends synthetic `Blur` /
-    /// `Focus` (`EventFlags::FOCUS_VISIBLE` when `focus_visible`) events into
-    /// [`Self::synthetic_out`].
+    /// Updates the runtime's tracked focus from `from` to `to` via
+    /// [`LaidOutScene::set_focus_in_store`] and appends synthetic `Blur` / `Focus`
+    /// (`EventFlags::FOCUS_VISIBLE` when `focus_visible`) events into [`Self::synthetic_out`].
     pub fn emit_focus_change(
         &mut self,
         from: Option<NodeId>,
@@ -189,11 +269,16 @@ impl<'a> RuntimeInputCtx<'a> {
         } else {
             FocusModality::Pointer
         };
-        if let Some(scene) = self.scene.as_deref_mut() {
-            let _ = scene.set_focus_slice(to, modality);
+        let has_scene = self.scene.is_some();
+        let changed = sync_focus_in_store(
+            self.store,
+            self.scene.as_deref_mut(),
+            self.headless_focused,
+            to,
+            modality,
+        );
+        if has_scene && changed {
             self.scene_dirty = true;
-        } else {
-            *self.headless_focused = to;
         }
         if from != to {
             if let Some(prev) = from {
@@ -225,33 +310,13 @@ impl<'a> RuntimeInputCtx<'a> {
 
     #[inline]
     pub(crate) fn sync_incoming_focus(&mut self, ev: &ValidatedEvent<'_>) {
-        match ev.interaction() {
-            Some(InteractionEvent::Focus) => {
-                let target = ev.node();
-                if !target.is_null() && self.store.is_live(target) {
-                    let modality = if ev.focus_visible() {
-                        FocusModality::Keyboard
-                    } else {
-                        FocusModality::Pointer
-                    };
-                    if let Some(scene) = self.scene.as_deref_mut() {
-                        let _ = scene.set_focus_slice(Some(target), modality);
-                    } else {
-                        *self.headless_focused = Some(target);
-                    }
-                }
-            }
-            Some(InteractionEvent::Blur) => {
-                let target = ev.node();
-                if self.focused() == Some(target) {
-                    if let Some(scene) = self.scene.as_deref_mut() {
-                        let _ = scene.set_focus_slice(None, FocusModality::Programmatic);
-                    } else {
-                        *self.headless_focused = None;
-                    }
-                }
-            }
-            _ => {}
+        if sync_incoming_focus_event(
+            self.store,
+            self.scene.as_deref_mut(),
+            self.headless_focused,
+            ev,
+        ) {
+            self.scene_dirty = true;
         }
     }
 }
@@ -344,7 +409,7 @@ impl SurfaceRuntime {
         events: ValidatedEvents<'_>,
     ) -> Result<bool, RuntimeError> {
         self.dispatch_events_with_outcome_shared(events)
-            .map(|outcome| outcome.dirty)
+            .map(InputDispatchOutcome::any_changed)
     }
 
     pub(crate) fn dispatch_events_with_outcome_shared(
@@ -354,11 +419,10 @@ impl SurfaceRuntime {
         let surface_id = self.core.surface_id;
         let (outcome, needs_wake) = self.with_write(|inner| {
             if inner.app.is_some() {
-                let prev_publish = inner.state.needs_publish;
                 let outcome = inner.dispatch_app_events_with_outcome(surface_id, events);
                 inner.state.needs_render |= outcome.dirty;
-                let publish_dirtied = !prev_publish && inner.state.needs_publish;
-                return Ok((outcome, outcome.dirty || publish_dirtied));
+                inner.state.needs_publish |= outcome.scene_dirty;
+                return Ok((outcome, outcome.any_changed()));
             }
             if let Some(pair) = inner.pair.as_ref() {
                 let _ = pair.send_events(events);

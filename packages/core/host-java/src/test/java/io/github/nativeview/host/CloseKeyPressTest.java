@@ -40,5 +40,25 @@ final class CloseKeyPressTest {
         c.eq(p.up(CLOSE_KEY_GO_BACK), CONSUMED, "the consumed one");
         c.that(p.down(CLOSE_KEY_ESCAPE, false, 7) && !p.down(CLOSE_KEY_ESCAPE, false, 0), "re-decided per press");
         c.eq(p.up(CLOSE_KEY_ESCAPE), FORWARD, "re-decided UP");
+
+        // Verify FrameHost.sendEx default method initializes outDisposition, handles null, and delegates to send().
+        final int[] sendCalls = new int[1];
+        final FrameHost stub = new FrameHost() {
+            @Override public boolean dispatchesSynchronously() { return true; }
+            @Override public long pressHit(float x, float y) { return PRESS_HIT_UNKNOWN; }
+            @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
+            @Override public java.nio.ByteBuffer resource(int id) { return null; }
+            @Override public Key64 resourceKind() { return Key64.ZERO; }
+            @Override public int send(EventWriter writer) {
+                sendCalls[0]++;
+                return 0;
+            }
+        };
+        final int[] disp = new int[] {99};
+        c.eq(stub.sendEx(r -> {}, disp), 0, "FrameHost.sendEx delegates to send");
+        c.eq(disp[0], io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH,
+                "FrameHost.sendEx initializes outDisposition[0] to PASS_THROUGH");
+        c.eq(stub.sendEx(r -> {}, null), 0, "FrameHost.sendEx accepts null outDisposition");
+        c.eq(sendCalls[0], 2, "FrameHost.sendEx invoked send twice");
     }
 }

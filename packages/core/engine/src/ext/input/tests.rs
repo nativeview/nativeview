@@ -305,6 +305,70 @@ fn shared_dispatch_preserves_mixed_priority_positions_across_reentrancy() {
 }
 
 #[test]
+fn shared_dispatch_self_and_peer_removal_keeps_kinds_mask_consistent() {
+    let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+    let log = Log::default();
+    let chain = Rc::new(RefCell::new(InterceptorChain::<u32>::new()));
+
+    let peer_id = chain.borrow_mut().push_with_priority(
+        pointer,
+        InputPriority::LOW,
+        probe("peer-ptr", Disposition::Consumed, &log),
+    );
+    let low_key_id = chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::LOW,
+        probe("low-key", Disposition::PassThrough, &log),
+    );
+
+    struct SelfAndPeerRemover {
+        chain: Rc<RefCell<InterceptorChain<u32>>>,
+        self_id: Rc<RefCell<Option<InputHookId>>>,
+        peer_id: InputHookId,
+        log: Log,
+    }
+    impl InputInterceptor<u32> for SelfAndPeerRemover {
+        fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+            self.log.borrow_mut().push("remover");
+            let my_id = self.self_id.borrow().expect("self id initialized");
+            assert!(self.chain.borrow_mut().remove(my_id).is_some());
+            assert!(self.chain.borrow_mut().remove(self.peer_id).is_some());
+            // Nested dispatch sees `low-key` only (remover removed itself, peer_id was removed).
+            let _ = InterceptorChain::intercept_shared(&self.chain, ev, cx);
+            Disposition::PassThrough
+        }
+    }
+
+    let self_id_cell = Rc::new(RefCell::new(None));
+    let remover_id = chain.borrow_mut().push_with_priority(
+        KEYS,
+        InputPriority::NORMAL,
+        Box::new(SelfAndPeerRemover {
+            chain: Rc::clone(&chain),
+            self_id: Rc::clone(&self_id_cell),
+            peer_id,
+            log: Rc::clone(&log),
+        }),
+    );
+    *self_id_cell.borrow_mut() = Some(remover_id);
+    assert_eq!(chain.borrow().kinds_mask(), KEYS.union(pointer));
+
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let mut calls = 0;
+    assert_eq!(
+        InterceptorChain::intercept_shared(&chain, &ev, &mut calls),
+        Disposition::PassThrough
+    );
+    assert_eq!(*log.borrow(), ["remover", "low-key", "low-key"]);
+    // Pointer peer and self were both removed: `kinds_mask()` must now contain only `KEYS`.
+    assert_eq!(chain.borrow().kinds_mask(), KEYS);
+    assert_eq!(chain.borrow().len(), 1);
+    assert!(chain.borrow_mut().remove(low_key_id).is_some());
+    assert_eq!(chain.borrow().kinds_mask(), InputKinds::EMPTY);
+}
+
+#[test]
 fn local_norm_reads_the_geometry_box() {
     assert_eq!(local_norm(&Boxes, NodeId::ROOT, 60.0, 45.0), Some((0.5, 0.5)));
     assert_eq!(local_norm(&Boxes, NodeId::ROOT, 210.0, 20.0), Some((2.0, 0.0)), "outside drags extrapolate");

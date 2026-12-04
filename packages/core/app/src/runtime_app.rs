@@ -485,6 +485,10 @@ impl RuntimeApp for ReactiveRuntimeApp {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn direct_store(&self) -> Option<&NodeStore> {
         Some(self.surface.store())
     }

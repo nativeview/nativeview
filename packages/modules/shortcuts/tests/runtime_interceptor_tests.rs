@@ -206,3 +206,139 @@ fn shortcuts_runtime_interceptor_syncs_and_allocates_zero_bytes_when_warm() {
     assert_eq!(allocs, 0, "warm ShortcutsRuntimeInterceptor dispatch must allocate 0 bytes");
     assert_eq!(key_count.load(Ordering::Relaxed), 1_000);
 }
+
+#[test]
+fn shortcuts_runtime_interceptor_handles_dynamic_store_mutations_and_repeat_suppression() {
+    use std::sync::atomic::AtomicU8;
+
+    // Phase 0: empty store; Phase 1: mount Cmd+K; Phase 2: remove Cmd+K.
+    let phase = Arc::new(AtomicU8::new(0));
+    struct DynamicShortcutApp {
+        store: NodeStore,
+        changes: ChangeSet,
+        provider: Option<NodeId>,
+        phase: Arc<AtomicU8>,
+        applied_phase: u8,
+    }
+    impl RuntimeApp for DynamicShortcutApp {
+        fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
+            let target = self.phase.load(Ordering::Relaxed);
+            if target == self.applied_phase && self.provider.is_some() {
+                return AppFrame::Clean;
+            }
+            self.applied_phase = target;
+            self.changes = ChangeSet::default();
+            let mut tx = self.store.tx();
+            let provider = match self.provider {
+                Some(p) => p,
+                None => {
+                    let p = tx.create();
+                    tx.set_children(NodeId::ROOT, &[p]);
+                    self.provider = Some(p);
+                    p
+                }
+            };
+            match target {
+                1 => {
+                    let rules = vec![ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).pack()];
+                    tx.edit::<Shortcuts>(provider)
+                        .bindings(Some(&ShortcutBindings::new(rules)));
+                }
+                _ => {
+                    tx.edit::<Shortcuts>(provider).bindings(None);
+                }
+            }
+            tx.commit_into(&mut self.changes);
+            AppFrame::Direct {
+                changes: &self.changes,
+            }
+        }
+        fn poll_async_work(&mut self) -> bool {
+            self.phase.load(Ordering::Relaxed) != self.applied_phase
+        }
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
+            false
+        }
+        fn direct_store(&self) -> Option<&NodeStore> {
+            Some(&self.store)
+        }
+        fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+            Some(&mut self.store)
+        }
+    }
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        })
+        .app(Box::new(DynamicShortcutApp {
+            store: NodeStore::new(),
+            changes: ChangeSet::default(),
+            provider: None,
+            phase: Arc::clone(&phase),
+            applied_phase: u8::MAX,
+        }))
+        .build();
+    let _ = install_shortcuts_runtime(&mut rt, PlatformKeyStyle::Apple).expect("install");
+    let _ = rt.tick(0.0).expect("tick 0");
+
+    let mut cmd_k = EventBatchBuf::new();
+    cmd_k.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(1),
+        "k",
+        "KeyK",
+        EventFlags::MOD_META,
+        75,
+    );
+    let mut cmd_k_repeat = EventBatchBuf::new();
+    cmd_k_repeat.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(2),
+        "k",
+        "KeyK",
+        EventFlags::MOD_META | EventFlags::MOD_REPEAT,
+        75,
+    );
+
+    // Phase 0 (empty): PassThrough.
+    assert_eq!(
+        rt.dispatch_events_with_outcome(cmd_k.as_validated())
+            .expect("empty dispatch")
+            .disposition,
+        Disposition::PassThrough
+    );
+
+    // Phase 1 (Cmd+K mounted on tick 2): fresh Cmd+K -> ConsumedPreventDefault; repeat -> PassThrough.
+    phase.store(1, Ordering::Relaxed);
+    rt.wake_bridge().trigger();
+    let _ = rt.tick(0.0).expect("tick 1");
+    assert_eq!(
+        rt.dispatch_events_with_outcome(cmd_k.as_validated())
+            .expect("mounted dispatch")
+            .disposition,
+        Disposition::ConsumedPreventDefault
+    );
+    assert_eq!(
+        rt.dispatch_events_with_outcome(cmd_k_repeat.as_validated())
+            .expect("repeat dispatch")
+            .disposition,
+        Disposition::PassThrough,
+        "repeated key must be suppressed when allow_repeat is false"
+    );
+
+    // Phase 2 (Cmd+K removed on tick 3): reverts cleanly to PassThrough.
+    phase.store(2, Ordering::Relaxed);
+    rt.wake_bridge().trigger();
+    let _ = rt.tick(0.0).expect("tick 2");
+    assert_eq!(
+        rt.dispatch_events_with_outcome(cmd_k.as_validated())
+            .expect("removed dispatch")
+            .disposition,
+        Disposition::PassThrough
+    );
+}

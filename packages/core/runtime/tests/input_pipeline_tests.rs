@@ -392,6 +392,212 @@ fn static_close_request_zero_always_runs_before_high_priority_default_actions() 
 }
 
 #[test]
+fn double_escape_batch_closes_modal_once_and_never_runs_dynamic_fallback_mid_batch() {
+    let (mut rt, app_log, _btn, _modal) = mount_with_modal(true);
+    let da_hits = Arc::new(AtomicUsize::new(0));
+
+    struct HighDefault(Arc<AtomicUsize>);
+    impl<'a> DefaultAction<RuntimeInputCtx<'a>> for HighDefault {
+        fn run(&mut self, ev: &ValidatedEvent<'_>, _: &mut RuntimeInputCtx<'a>) -> Disposition {
+            if ev.key() == "Escape" {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                return Disposition::ConsumedPreventDefault;
+            }
+            Disposition::PassThrough
+        }
+    }
+    rt.add_default_action_with_priority(
+        KEY_DOWN,
+        InputPriority::HIGH,
+        Box::new(HighDefault(Arc::clone(&da_hits))),
+    )
+    .expect("add default action");
+
+    let mut double_esc = EventBatchBuf::new();
+    for ts in [10u64, 11] {
+        double_esc.push_key_down(
+            SurfaceId::ROOT,
+            NodeId::ROOT,
+            TimestampUs(ts),
+            "Escape",
+            "Escape",
+            EventFlags::EMPTY,
+            27,
+        );
+    }
+    let out = rt
+        .dispatch_events_with_outcome(double_esc.as_validated())
+        .expect("dispatch double escape");
+    assert!(out.dirty);
+    assert_eq!(out.disposition, Disposition::Consumed);
+    assert_eq!(
+        da_hits.load(Ordering::Relaxed),
+        0,
+        "second Escape in same batch must not fire dynamic #1..N before modal close commits"
+    );
+    assert_eq!(
+        *app_log.events.lock().expect("events lock"),
+        ["app:key:Escape", "app:close", "app:key:Escape"],
+        "Custom(close) must fire strictly once per batch"
+    );
+}
+
+#[test]
+fn focus_move_without_app_listener_sets_scene_dirty_and_c_abi_out_changed() {
+    let (mut rt, _log, btn, _modal) = mount_with_modal(false);
+
+    struct MoveFocusToBtn(NodeId);
+    impl<'a> InputInterceptor<RuntimeInputCtx<'a>> for MoveFocusToBtn {
+        fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut RuntimeInputCtx<'a>) -> Disposition {
+            if ev.key() == "ArrowRight" {
+                cx.emit_focus_change(cx.focused(), Some(self.0), true, ev.timestamp());
+                return Disposition::ConsumedPreventDefault;
+            }
+            Disposition::PassThrough
+        }
+    }
+    rt.add_input_interceptor(KEY_DOWN, Box::new(MoveFocusToBtn(btn)))
+        .expect("add MoveFocusToBtn");
+
+    let api_ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+    // SAFETY: Static vtable returned for matching ABI version.
+    let api = unsafe { *api_ptr };
+    let handle = (&mut rt as *mut SurfaceRuntime).cast::<c_void>();
+
+    let mut arrow = EventBatchBuf::new();
+    arrow.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(1),
+        "ArrowRight",
+        "ArrowRight",
+        EventFlags::EMPTY,
+        39,
+    );
+    let mut changed = 0u32;
+    let mut disp = 0u32;
+    // SAFETY: `handle` points to live owner-thread `SurfaceRuntime`; `arrow` outlives the call.
+    let rc = unsafe {
+        (api.dispatch_events_ex)(handle, arrow.as_validated().as_raw_batch(), &mut changed, &mut disp)
+    };
+    assert_eq!(NvRuntimeStatus::from_i32(rc), NvRuntimeStatus::Ok);
+    assert_eq!(
+        changed, 1,
+        "focus-ring move on node without app onfocus listener must set out_changed = 1"
+    );
+    assert_eq!(disp, NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
+
+    // Repeating focus move to the SAME node + modality must be a no-op (`out_changed == 0`).
+    let mut changed2 = 99u32;
+    // SAFETY: `handle` points to live owner-thread `SurfaceRuntime`; `arrow` outlives the call.
+    let rc2 = unsafe {
+        (api.dispatch_events_ex)(handle, arrow.as_validated().as_raw_batch(), &mut changed2, &mut disp)
+    };
+    assert_eq!(NvRuntimeStatus::from_i32(rc2), NvRuntimeStatus::Ok);
+    assert_eq!(changed2, 0, "idempotent focus update must not set scene_dirty");
+}
+
+#[test]
+fn non_keydown_default_action_gates_on_app_dirty_and_c_abi_rejects_bad_batch_and_paired_mode() {
+    let (mut rt, _log, btn, _modal) = mount_with_modal(false);
+    let press_da_hits = Arc::new(AtomicUsize::new(0));
+    struct PressDefault(Arc<AtomicUsize>);
+    impl<'a> DefaultAction<RuntimeInputCtx<'a>> for PressDefault {
+        fn run(&mut self, ev: &ValidatedEvent<'_>, _: &mut RuntimeInputCtx<'a>) -> Disposition {
+            if ev.interaction() == Some(InteractionEvent::Press) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                return Disposition::Consumed;
+            }
+            Disposition::PassThrough
+        }
+    }
+    rt.add_default_action(PRESS_MASK, Box::new(PressDefault(Arc::clone(&press_da_hits))))
+        .expect("add PressDefault");
+
+    // PipelineApp marks `dirty = true` on `Press`, so non-KeyDown DefaultAction MUST NOT fire.
+    let mut press = EventBatchBuf::new();
+    press.push_press(SurfaceId::ROOT, btn, TimestampUs(1), 5.0, 5.0);
+    let out = rt
+        .dispatch_events_with_outcome(press.as_validated())
+        .expect("dispatch press");
+    assert!(out.dirty);
+    assert_eq!(
+        press_da_hits.load(Ordering::Relaxed),
+        0,
+        "non-KeyDown DefaultAction must not fire when app handled the event"
+    );
+
+    // On a clean (unhandled) non-KeyDown event (`PointerMove`), DefaultAction DOES fire.
+    let ptr_move_mask = nativeview_engine::ext::input::InputKinds::from_raw(
+        1 << InteractionEvent::PointerMove as u32,
+    );
+    let move_da_hits = Arc::new(AtomicUsize::new(0));
+    struct MoveDefault(Arc<AtomicUsize>);
+    impl<'a> DefaultAction<RuntimeInputCtx<'a>> for MoveDefault {
+        fn run(&mut self, ev: &ValidatedEvent<'_>, _: &mut RuntimeInputCtx<'a>) -> Disposition {
+            if ev.interaction() == Some(InteractionEvent::PointerMove) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                return Disposition::Consumed;
+            }
+            Disposition::PassThrough
+        }
+    }
+    rt.add_default_action(ptr_move_mask, Box::new(MoveDefault(Arc::clone(&move_da_hits))))
+        .expect("add MoveDefault");
+    let mut mv = EventBatchBuf::new();
+    mv.push_pointer(
+        SurfaceId::ROOT,
+        btn,
+        TimestampUs(2),
+        InteractionEvent::PointerMove,
+        1.0,
+        2.0,
+        0,
+        EventFlags::EMPTY,
+    );
+    let out_mv = rt
+        .dispatch_events_with_outcome(mv.as_validated())
+        .expect("dispatch move");
+    assert_eq!(out_mv.disposition, Disposition::Consumed);
+    assert_eq!(move_da_hits.load(Ordering::Relaxed), 1);
+
+    // Invalid NvEventBatch (null pointer with event_count > 0) rejected by C ABI.
+    let api_ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+    // SAFETY: Static vtable returned for matching ABI version.
+    let api = unsafe { *api_ptr };
+    let handle = (&mut rt as *mut SurfaceRuntime).cast::<c_void>();
+    let bad_batch = NvEventBatch {
+        events: std::ptr::null(),
+        bytes: std::ptr::null(),
+        event_count: 1,
+        bytes_len: nativeview_abi::ByteLen(0),
+    };
+    let mut changed = 99u32;
+    let mut disp = 99u32;
+    // SAFETY: Testing malformed batch rejection on live owner-thread handle.
+    let bad_rc = unsafe { (api.dispatch_events_ex)(handle, bad_batch, &mut changed, &mut disp) };
+    assert_eq!(NvRuntimeStatus::from_i32(bad_rc), NvRuntimeStatus::InvalidArg);
+
+    // Paired mode: dispatch_events_ex forwards cleanly with changed=0, PASS_THROUGH.
+    rt.pair_connect("ws://127.0.0.1:9/nativeview-wire", "tok")
+        .expect("pair_connect");
+    let handle_paired = (&mut rt as *mut SurfaceRuntime).cast::<c_void>();
+    // SAFETY: Testing paired-mode dispatch_events_ex on live owner-thread handle.
+    let pair_rc = unsafe {
+        (api.dispatch_events_ex)(
+            handle_paired,
+            mv.as_validated().as_raw_batch(),
+            &mut changed,
+            &mut disp,
+        )
+    };
+    assert_eq!(NvRuntimeStatus::from_i32(pair_rc), NvRuntimeStatus::Ok);
+    assert_eq!(changed, 0);
+    assert_eq!(disp, NV_INPUT_DISPOSITION_PASS_THROUGH);
+    rt.pair_disconnect().expect("pair_disconnect");
+}
+
+#[test]
 fn c_abi_dispatch_events_ex_validates_and_reports_disposition() {
     let api_ptr = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
     assert!(!api_ptr.is_null());

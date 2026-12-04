@@ -43,6 +43,9 @@ public interface FrameHost extends EventSink {
     /**
      * Dispatches the events {@code writer} writes via {@code dispatch_events_ex}, writing the
      * aggregate {@code NvRuntimeAbi.INPUT_DISPOSITION_*} code into {@code outDisposition[0]}.
+     * When called while {@code inFrame} is {@code true} (inside {@code onFrame}), dispatch is
+     * deferred until the frame is released and {@code outDisposition[0]} stays
+     * {@code NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH}.
      */
     default int sendEx(EventWriter writer, int[] outDisposition) {
         if (outDisposition != null && outDisposition.length > 0) {

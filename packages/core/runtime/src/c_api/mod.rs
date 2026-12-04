@@ -294,7 +294,7 @@ unsafe extern "C" fn rt_dispatch_events_ex(
         let outcome = rt.dispatch_events_with_outcome_shared(events)?;
         // SAFETY: Both out pointers are null or valid caller out slots.
         unsafe {
-            write_opt(out_changed, u32::from(outcome.dirty));
+            write_opt(out_changed, u32::from(outcome.any_changed()));
             write_opt(out_disposition, crate::input::disposition_to_abi(outcome.disposition));
         }
         Ok(())

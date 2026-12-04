@@ -748,3 +748,50 @@ fn state_file_roundtrip_and_corrupt_rejection() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn take_unconsumed_key_round_trips_through_reactive_runtime_and_surface_app() {
+    struct KeySpec;
+    impl ReactiveAppSpec for KeySpec {
+        fn create_surface(surface_id: SurfaceId) -> ReactiveSurface {
+            ReactiveSurface::new(surface_id, || Node::new().opacity(1.0f32))
+        }
+    }
+
+    let mut rt_app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().opacity(1.0f32));
+    let _ = rt_app.render_frame(FrameId(1));
+
+    let mut key_batch = EventBatchBuf::new();
+    key_batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(1),
+        "x",
+        "KeyX",
+        EventFlags::EMPTY,
+        88,
+    );
+    assert!(!rt_app.dispatch_events(key_batch.as_validated()));
+    assert!(
+        rt_app.take_unconsumed_key(),
+        "ReactiveRuntimeApp must forward take_unconsumed_key from ReactiveSurface"
+    );
+    assert!(
+        !rt_app.take_unconsumed_key(),
+        "take_unconsumed_key must clear after reading"
+    );
+
+    let mut press_batch = EventBatchBuf::new();
+    press_batch.push_press(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(2), 1.0, 1.0);
+    let _ = rt_app.dispatch_events(press_batch.as_validated());
+    assert!(!rt_app.take_unconsumed_key());
+
+    let mut surface_app = ReactiveSurfaceApp::<KeySpec>::create(SurfaceId::ROOT);
+    let _ = surface_app.render(FrameId(1));
+    assert!(!surface_app.dispatch_events(key_batch.as_validated()));
+    assert!(
+        surface_app.take_unconsumed_key(),
+        "ReactiveSurfaceApp must forward take_unconsumed_key from ReactiveRuntimeApp"
+    );
+    assert!(!surface_app.take_unconsumed_key());
+}

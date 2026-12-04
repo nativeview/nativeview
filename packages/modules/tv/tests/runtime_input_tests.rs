@@ -332,3 +332,163 @@ fn tv_runtime_input_spatial_dpad_select_back_after_close_request_and_zero_alloc(
     assert_eq!(log.presses.load(Ordering::Relaxed), 200);
     assert_eq!(back_hits.load(Ordering::Relaxed), 200);
 }
+
+#[test]
+fn tv_runtime_input_install_with_throttle_shift_pass_through_and_back_blurs_text_input() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (a, b) = {
+        let mut tx = store.tx();
+        let row = tx.create();
+        tx.edit::<Layout>(row)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(400.0))
+            .height(Length::points(100.0));
+        let a = tx.create();
+        let b = tx.create();
+        for id in [a, b] {
+            tx.edit::<Layout>(id)
+                .width(Length::points(120.0))
+                .height(Length::points(60.0));
+            tx.edit::<Interaction>(id)
+                .focusable(true)
+                .listeners(EventSet::one(InteractionEvent::Press));
+        }
+        tx.set_children(row, &[a, b]);
+        tx.set_children(NodeId::ROOT, &[row]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    let log = Arc::new(TvLog::default());
+    let back_hits = Arc::new(AtomicUsize::new(0));
+    let back_hits_cb = Arc::clone(&back_hits);
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        })
+        .focus_traversal_policy(Box::new(SpatialFocusPolicy::new()))
+        .app(Box::new(TvApp {
+            store,
+            changes,
+            dirty: true,
+            log: Arc::clone(&log),
+            close_request: false,
+            unconsumed_key: false,
+        }))
+        .build();
+    let _hooks = TvRuntimeInput::new()
+        .with_repeat_interval_us(100_000)
+        .with_on_back(move |_| {
+            back_hits_cb.fetch_add(1, Ordering::Relaxed);
+            true
+        })
+        .install_with(&mut rt)
+        .expect("install_with");
+    let _ = rt.tick(0.0).expect("initial tick");
+
+    let mut focus_a = EventBatchBuf::new();
+    focus_a.push_focus_with_flags(SurfaceId::ROOT, a, TimestampUs(1), EventFlags::FOCUS_VISIBLE);
+    let _ = rt.dispatch_events_with_outcome(focus_a.as_validated()).expect("focus a");
+
+    // 1. Shift+ArrowRight passes through without moving focus.
+    let mut shift_right = EventBatchBuf::new();
+    shift_right.push_key_down(
+        SurfaceId::ROOT,
+        a,
+        TimestampUs(2),
+        "ArrowRight",
+        "ArrowRight",
+        EventFlags::MOD_SHIFT,
+        39,
+    );
+    let out = rt
+        .dispatch_events_with_outcome(shift_right.as_validated())
+        .expect("shift right");
+    assert_eq!(out.disposition, Disposition::PassThrough);
+    assert_eq!(rt.focused_node().expect("focused"), Some(a));
+
+    // 2. Rapid repeated ArrowRight within 100ms throttle window is consumed without moving focus.
+    let mut right_initial = EventBatchBuf::new();
+    right_initial.push_key_down(
+        SurfaceId::ROOT,
+        a,
+        TimestampUs(10_000),
+        "ArrowRight",
+        "ArrowRight",
+        EventFlags::EMPTY,
+        39,
+    );
+    let _ = rt.dispatch_events_with_outcome(right_initial.as_validated()).expect("right");
+    assert_eq!(rt.focused_node().expect("focused"), Some(b));
+
+    let mut left_initial = EventBatchBuf::new();
+    left_initial.push_key_down(
+        SurfaceId::ROOT,
+        b,
+        TimestampUs(20_000),
+        "ArrowLeft",
+        "ArrowLeft",
+        EventFlags::EMPTY,
+        37,
+    );
+    let _ = rt.dispatch_events_with_outcome(left_initial.as_validated()).expect("left");
+    assert_eq!(rt.focused_node().expect("focused"), Some(a));
+
+    let mut right_fast_repeat = EventBatchBuf::new();
+    right_fast_repeat.push_key_down(
+        SurfaceId::ROOT,
+        a,
+        TimestampUs(50_000),
+        "ArrowRight",
+        "ArrowRight",
+        EventFlags::MOD_REPEAT,
+        39,
+    );
+    let out_rep = rt
+        .dispatch_events_with_outcome(right_fast_repeat.as_validated())
+        .expect("fast repeat");
+    assert_eq!(out_rep.disposition, Disposition::ConsumedPreventDefault);
+    assert_eq!(
+        rt.focused_node().expect("focused"),
+        Some(a),
+        "repeat within interval_us must be throttled"
+    );
+
+    // 3. Back inside text input blurs focused text control first, then second Back calls on_back!
+    let mut back_in_text = EventBatchBuf::new();
+    back_in_text.push_key_down(
+        SurfaceId::ROOT,
+        a,
+        TimestampUs(200_000),
+        "GoBack",
+        "BrowserBack",
+        EventFlags::IN_TEXT_INPUT,
+        0,
+    );
+    let out_blur = rt
+        .dispatch_events_with_outcome(back_in_text.as_validated())
+        .expect("back in text");
+    assert_eq!(out_blur.disposition, Disposition::ConsumedPreventDefault);
+    assert!(out_blur.scene_dirty);
+    assert_eq!(rt.focused_node().expect("focused"), None);
+    assert_eq!(back_hits.load(Ordering::Relaxed), 0);
+
+    let mut back_out_text = EventBatchBuf::new();
+    back_out_text.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(300_000),
+        "GoBack",
+        "BrowserBack",
+        EventFlags::EMPTY,
+        0,
+    );
+    let out_nav = rt
+        .dispatch_events_with_outcome(back_out_text.as_validated())
+        .expect("back after blur");
+    assert_eq!(out_nav.disposition, Disposition::ConsumedPreventDefault);
+    assert_eq!(back_hits.load(Ordering::Relaxed), 1);
+}

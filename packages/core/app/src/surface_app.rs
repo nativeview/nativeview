@@ -201,6 +201,10 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         self.inner.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.inner.take_unconsumed_key()
+    }
+
     fn poll_work(&mut self, waker: &Waker) -> bool {
         self.inner.poll_work(waker)
     }
