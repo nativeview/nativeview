@@ -58,6 +58,11 @@ fn str_list(tbl: &toml::Table, key: &str, path: &Path) -> Result<Vec<String>, St
 fn main() -> Result<(), String> {
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=../../modules");
+    // Windows MSVC defaults PE stack reserve to 1 MiB, which overflows in unoptimized debug
+    // `clap::Parser::parse()` on the large `Commands` enum before subcommand dispatch.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=nve=/STACK:8388608");
+    }
 
     let cli_manifest =
         std::fs::read_to_string("Cargo.toml").map_err(|e| format!("read packages/tools/cli/Cargo.toml: {e}"))?;

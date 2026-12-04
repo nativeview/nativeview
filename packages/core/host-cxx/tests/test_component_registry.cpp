@@ -413,17 +413,11 @@ void test_component_registry_end_to_end() {
 
 void test_modifiers_foreground_and_order() {
   testing::TreeHarness<RegistryAdapter> h;
-  // Register kModHigh BEFORE kModLow even though kModLow gets the LOWER slot index in the scene.
-  auto m_high = std::make_unique<FakePaintComp>('H', kModHighDesc.key, kModRes, PaintLayer::BeforeBorders, true);
-  auto m_low = std::make_unique<FakePaintComp>('L', kModLowDesc.key, kModRes, PaintLayer::BeforeBorders, true);
-  auto m_fg = std::make_unique<FakePaintComp>('F', kFgModDesc.key, kModRes, PaintLayer::Foreground, true);
-  auto p_base = std::make_unique<FakePaintComp>('A', kPaintADesc.key, kPaintARes, PaintLayer::BeforeBorders, false);
-  CHECK(h.rec.reg.register_paint(std::move(m_high)));
-  CHECK(h.rec.reg.register_paint(std::move(m_low)));
-  CHECK(h.rec.reg.register_paint(std::move(m_fg)));
-  CHECK(h.rec.reg.register_paint(std::move(p_base)));
 
-  // Define kModLow first so its table slot index is strictly less than kModHigh's slot index.
+  // Submit the scene first so we can observe the actual slot indices assigned to kModLowDesc and
+  // kModHighDesc (independent of STL `unordered_map` iteration order) and then register the
+  // higher-slot modifier BEFORE the lower-slot modifier to prove registration order beats slot
+  // index.
   h.w.create(1u);
   h.w.create(2u);  // realizing A + two BeforeBorders modifiers (L, H) + one Foreground modifier (F)
   h.w.create(3u);  // single BeforeBorders modifier (L) -> exercises 1-bit fast path
@@ -434,12 +428,39 @@ void test_modifiers_foreground_and_order() {
   h.w.set(2u, kModHighDesc, kModRes, 20u);
   h.w.set(2u, kFgModDesc, kModRes, 20u);
   h.w.set(2u, kPaintADesc, kPaintARes, 20u);
-  h.w.set(3u, kModLowDesc, kModRes, 20u);
   CHECK(h.submit());
+
+  const NveTableDesc* low_desc = &kModLowDesc;
+  const NveTableDesc* high_desc = &kModHighDesc;
+  {
+    auto g0 = h.host->runtime().acquire_scene();
+    CHECK(g0.has_value());
+    const auto t_a = g0->reader().find_table(Key64{kModLowDesc.key});
+    const auto t_b = g0->reader().find_table(Key64{kModHighDesc.key});
+    CHECK(t_a && t_b && t_a->slot() != t_b->slot());
+    if (t_a && t_b && t_a->slot() > t_b->slot()) {
+      low_desc = &kModHighDesc;
+      high_desc = &kModLowDesc;
+    }
+  }
+  h.w.set(3u, *low_desc, kModRes, 20u);
+  CHECK(h.submit());
+
+  // Register `high_desc` ('H') BEFORE `low_desc` ('L') even though `low_desc` has the strictly
+  // lower slot index in the scene.
+  auto m_high = std::make_unique<FakePaintComp>('H', high_desc->key, kModRes, PaintLayer::BeforeBorders, true);
+  auto m_low = std::make_unique<FakePaintComp>('L', low_desc->key, kModRes, PaintLayer::BeforeBorders, true);
+  auto m_fg = std::make_unique<FakePaintComp>('F', kFgModDesc.key, kModRes, PaintLayer::Foreground, true);
+  auto p_base = std::make_unique<FakePaintComp>('A', kPaintADesc.key, kPaintARes, PaintLayer::BeforeBorders, false);
+  CHECK(h.rec.reg.register_paint(std::move(m_high)));
+  CHECK(h.rec.reg.register_paint(std::move(m_low)));
+  CHECK(h.rec.reg.register_paint(std::move(m_fg)));
+  CHECK(h.rec.reg.register_paint(std::move(p_base)));
+
   auto g = h.host->runtime().acquire_scene();
   CHECK(g.has_value());
-  const auto t_low = g->reader().find_table(Key64{kModLowDesc.key});
-  const auto t_high = g->reader().find_table(Key64{kModHighDesc.key});
+  const auto t_low = g->reader().find_table(Key64{low_desc->key});
+  const auto t_high = g->reader().find_table(Key64{high_desc->key});
   CHECK(t_low && t_high && t_low->slot() < t_high->slot());
   h.rec.guard = &*g;
   (void)h.tree.sync(g->reader(), h.tables, h.rec);
@@ -614,5 +635,5 @@ int main() {
   test_modifiers_foreground_and_order();
   test_same_epoch_slot_swap_and_overlap_dedup();
   test_native_view_focus_and_blur();
-  return 0;
+  return g_failures == 0 ? 0 : 1;
 }

@@ -146,8 +146,10 @@ void test_win_components_portable() {
     NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
   };
   render_now();
+  // Unchecked track is rgba(142, 142, 147, 96) over white -> ~rgb(212, 212, 214).
   const Rgb tog_right = px_rgb(s, 46u, 16u);
-  NVE_CHECK(tog_right.r < 210u && tog_right.g < 210u && tog_right.b < 210u);  // unchecked gray track on right
+  NVE_CHECK(tog_right.r > 190u && tog_right.r < 230u && tog_right.g > 190u && tog_right.g < 230u &&
+            tog_right.b > 190u && tog_right.b < 230u);  // unchecked gray track on right
   const Rgb gauge_top = px_rgb(s, 40u, 38u);
   NVE_CHECK(gauge_top.r > 200u && gauge_top.g < 100u);  // circular red arc
   NVE_CHECK(count_region(s, 18u, 54u, 62u, 90u, [](Rgb c) { return c.r < 120u && c.g < 120u && c.b < 120u; }) > 10u);

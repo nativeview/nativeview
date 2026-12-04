@@ -108,14 +108,14 @@ void test_overflow_slots_removal_and_reuse() {
   CHECK(u.overflow_live() == 6u);
   CHECK(u.referenced() == 10u);
   CHECK((bindings_of(u, 10u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, ResourceUsers::kCoreSlot}}));
-  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
-  CHECK((bindings_of(u, 201u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 9u}}));
+  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{7u}}}));
+  CHECK((bindings_of(u, 201u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{9u}}}));
 
   // Updating core slots preserves overflow bindings.
   u.set(1u, {11u, 20u, 0u, 40u});
   CHECK(users_of(u, 10u).empty() && users_of(u, 30u).empty());
   CHECK((users_of(u, 11u) == std::vector<uint32_t>{1u}));
-  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
+  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, uint16_t{7u}}}));
   CHECK(u.overflow_live() == 6u);
 
   // Re-setting plugin_a with same values is steady-state (pool does not grow).

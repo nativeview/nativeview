@@ -183,5 +183,5 @@ void test_lifecycle_hibernate_transient_and_close_veto() {
 int main() {
   test_default_vs_injected_flyout_hooks();
   test_lifecycle_hibernate_transient_and_close_veto();
-  return 0;
+  return g_failures == 0 ? 0 : 1;
 }

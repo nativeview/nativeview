@@ -116,7 +116,7 @@ template <class SessionLike, class Spec>
   NveSurfaceMeasure m{};
   float w = fb_w;
   float h = fb_h;
-  if (session.measure_surface(NveSizeConstraints{lo_w, hi_w, lo_h, hi_h},
+  if (session.measure_surface(NveSizeConstraints{.min_w = lo_w, .min_h = lo_h, .max_w = hi_w, .max_h = hi_h},
                               NVE_MEASURE_FLAG_DRY_RUN | NVE_MEASURE_FLAG_IDEAL, &m) == NVE_RUNTIME_OK) {
     if (std::isfinite(m.width) && m.width > 0.0f) w = m.width;
     if (std::isfinite(m.height) && m.height > 0.0f) h = m.height;

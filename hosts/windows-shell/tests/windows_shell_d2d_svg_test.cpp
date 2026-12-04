@@ -150,7 +150,10 @@ void test_svg_scene_component_pixels() {
   NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
                                             host_owner->text_measurer(), s.cache)));
   const auto sampler = [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
-  NVE_CHECK(fixture::check_pixels(sampler, 0, false, "d2d scene svg component") == 0);
+  // A transparent root clears to `COLOR_WINDOW` inside `paint_visual_tree_d2d`.
+  const COLORREF sys = ::GetSysColor(COLOR_WINDOW);
+  const fixture::Rgba8 backdrop{GetRValue(sys), GetGValue(sys), GetBValue(sys), 255u};
+  NVE_CHECK(fixture::check_pixels(sampler, 0, false, "d2d scene svg component", backdrop) == 0);
 }
 #endif
 

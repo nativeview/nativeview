@@ -237,8 +237,11 @@ template <class Adapter, class Entry>
     if (e.batch_mounted != new_is_batch) return true;
   }
   if (e.tag == new_tag) return false;
-  if constexpr (TagRecreationAdapter<Adapter>) return adapter.recreates_on_tag_change(e.tag, new_tag);
-  return mode == TreeSyncMode::RetainedView;
+  if constexpr (TagRecreationAdapter<Adapter>) {
+    return adapter.recreates_on_tag_change(e.tag, new_tag);
+  } else {
+    return mode == TreeSyncMode::RetainedView;
+  }
 }
 
 template <class Adapter, class Entry>
@@ -252,14 +255,20 @@ inline void copy_entry_table_set(Entry& e, const NveNodeRow* row) noexcept {
 
 template <class Adapter>
 [[nodiscard]] inline bool adapter_wants_prep(Adapter& a, uint8_t slot) noexcept {
-  if constexpr (TablePrepareAdapter<Adapter>) return a.wants_table_prepare(slot);
-  return false;
+  if constexpr (TablePrepareAdapter<Adapter>) {
+    return a.wants_table_prepare(slot);
+  } else {
+    return false;
+  }
 }
 
 template <class Adapter>
 [[nodiscard]] inline bool adapter_wants_sync(Adapter& a, uint8_t slot) noexcept {
-  if constexpr (TableSyncAdapter<Adapter>) return a.wants_table_sync(slot);
-  return false;
+  if constexpr (TableSyncAdapter<Adapter>) {
+    return a.wants_table_sync(slot);
+  } else {
+    return false;
+  }
 }
 
 /// Reusable batch scratch buffers and table-major passes for `RetainedTree`.
@@ -350,8 +359,9 @@ struct BatchSyncState {
       if constexpr (TableWatchAdapter<Adapter>) watch_typo = adapter.has_typography_watchers();
       if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i) || watch_typo) on_style(was_live);
       return true;
+    } else {
+      return false;
     }
-    return false;
   }
 
   template <class Adapter>

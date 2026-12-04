@@ -47,7 +47,7 @@ struct TextInputSnapshot {
   }
 
   [[nodiscard]] constexpr uint8_t effective_mode() const noexcept {
-    return effective_input_mode(input_mode, input_kind);
+    return static_cast<uint8_t>(effective_input_mode(input_mode, input_kind));
   }
 
   [[nodiscard]] constexpr bool is_search() const noexcept {
