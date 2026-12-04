@@ -4,7 +4,7 @@
 
 use nve_abi::num::{format_f64, format_i64};
 use nve_abi::ColorRgba;
-use nve_backend_web::css::{format_content_class, WriteCss};
+use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_progress::{Progress, ProgressRef};
@@ -133,8 +133,7 @@ impl WebTableSystem for ProgressWebSystem {
         let mut decls = String::new();
         Self::format_accent_css(row.tint(), &mut decls);
         if !decls.is_empty() {
-            let cls = format_content_class("nve-p-", &[decls.as_bytes()]);
-            out.push_class_rule(cls, decls);
+            out.push_hashed_class_rule("nve-p-", decls);
         }
     }
 
@@ -292,7 +291,11 @@ mod tests {
         reg.register(ProgressWebSystem::with_fixed_now(1050));
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
-        assert!(overrides[0].selector.starts_with(".nve-p-"), "{overrides:?}");
+        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
+            nve_backend_web::CssClassNaming::Readable => ".nve-p-",
+            nve_backend_web::CssClassNaming::Compact => "._p",
+        };
+        assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
         assert_eq!(overrides[0].declarations, "--nve-progress-tint:#0284c7;");
     }
 }

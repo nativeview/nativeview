@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use nve_abi::hash::HashMap;
 use nve_store::{NodeId, NodeStore};
 
-use crate::stylesheet::resolve_store_node_style;
+use crate::css::CssClassNaming;
+use crate::stylesheet::resolve_store_node_style_with_naming;
 use crate::table_system::WebTableRegistry;
 
 /// One override rule: a selector matching SSR-rendered nodes (`.n1a2b3c4d` content class, or
@@ -105,8 +106,13 @@ fn override_declarations(base: &str, variant: &str) -> String {
     out
 }
 
-fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -> (Vec<String>, String) {
-    let resolved = resolve_store_node_style(store, id, systems, true, |_| true);
+fn node_style_rules(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    naming: CssClassNaming,
+) -> (Vec<String>, String) {
+    let resolved = resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
     let mut classes = Vec::new();
     let mut decls = String::new();
     for (cls, d) in resolved.structural_rule.into_iter().chain(resolved.class_rules) {
@@ -124,12 +130,22 @@ fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -
 }
 
 /// Override rules that restyle `base`'s SSR output into `variant`'s appearance across both core
-/// structural rules and `WebTableSystem::resolve_style` class rules. Both stores must hold the
-/// same tree (same node ids and children); only declarations may differ.
+/// structural rules and `WebTableSystem::resolve_style` class rules, using [`CssClassNaming::default`].
 pub fn ssr_style_overrides(
     base: &NodeStore,
     variant: &NodeStore,
     systems: &WebTableRegistry,
+) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
+    ssr_style_overrides_with_naming(base, variant, systems, CssClassNaming::default())
+}
+
+/// Same as [`ssr_style_overrides`] with an explicit [`CssClassNaming`] mode matching the SSR
+/// pass that produced `base`'s HTML.
+pub fn ssr_style_overrides_with_naming(
+    base: &NodeStore,
+    variant: &NodeStore,
+    systems: &WebTableRegistry,
+    naming: CssClassNaming,
 ) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
     let mut by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>> = BTreeMap::new();
     let mut by_node: Vec<(NodeId, String)> = Vec::new();
@@ -139,8 +155,8 @@ pub fn ssr_style_overrides(
             return Err(SsrVariantMismatch { node: id });
         }
         stack.extend_from_slice(base.children(id));
-        let (classes, base_decls) = node_style_rules(base, id, systems);
-        let (_, variant_decls) = node_style_rules(variant, id, systems);
+        let (classes, base_decls) = node_style_rules(base, id, systems, naming);
+        let (_, variant_decls) = node_style_rules(variant, id, systems, naming);
         let diff = override_declarations(&base_decls, &variant_decls);
         if !classes.is_empty() {
             by_classes.entry(classes).or_default().push((id, diff));

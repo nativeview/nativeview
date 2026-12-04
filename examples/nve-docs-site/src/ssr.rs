@@ -14,7 +14,9 @@
 use std::sync::Arc;
 
 use nve_abi::{FrameId, SurfaceId};
-use nve_backend_web::ssr_variants::{SsrStyleOverride, ssr_style_overrides, write_scoped_overrides};
+use nve_backend_web::ssr_variants::{
+    SsrStyleOverride, ssr_style_overrides_with_naming, write_scoped_overrides,
+};
 use nve_backend_web::{SsrOutput, WebBackend};
 use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsViewport, docs_theme_config};
@@ -116,8 +118,13 @@ pub fn render_docs_ssr_with_island(
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
         let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport, None)?;
-        let rules = ssr_style_overrides(surface.store(), variant.store(), backend.table_registry())
-            .map_err(|e| format!("docs SSR '{route}': {e}"))?;
+        let rules = ssr_style_overrides_with_naming(
+            surface.store(),
+            variant.store(),
+            backend.table_registry(),
+            backend.css_class_naming(),
+        )
+        .map_err(|e| format!("docs SSR '{route}': {e}"))?;
         let scope = format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance));
         write_scoped_overrides(&rules, &scope, &mut nodes);
         write_variant(&mut chrome, appearance, |scope, out| write_chrome(out, scope, appearance));
@@ -186,5 +193,11 @@ pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<S
     let viewport = DocsViewport::desktop_default();
     let (base, backend) = render(&os_host(BASE), &site, route, "", viewport, None)?;
     let (variant, _) = render(&os_host(appearance), &site, route, "", viewport, None)?;
-    ssr_style_overrides(base.store(), variant.store(), backend.table_registry()).map_err(|e| e.to_string())
+    ssr_style_overrides_with_naming(
+        base.store(),
+        variant.store(),
+        backend.table_registry(),
+        backend.css_class_naming(),
+    )
+    .map_err(|e| e.to_string())
 }

@@ -87,7 +87,11 @@ fn compiled_rules_cover_all_instant_mixed_and_opt_out_reduced_motion() {
     ];
     let rule = compile_transitions(specs.into_iter()).expect("rule");
     assert_eq!(rule.decls, "transition:all 200ms ease,background-color 150ms ease-out 25ms;");
-    assert!(rule.class_name.starts_with("nve-t-"));
+    let expected_prefix = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => "nve-t-",
+        nve_backend_web::CssClassNaming::Compact => "_p",
+    };
+    assert!(rule.class_name.starts_with(expected_prefix), "{}", rule.class_name);
     let rm = rule.reduced_motion_rule.expect("all instant");
     assert_eq!(rm.condition, "(prefers-reduced-motion:reduce)");
     assert_eq!(rm.decls, "transition-duration:0ms!important;transition-delay:0ms!important;");

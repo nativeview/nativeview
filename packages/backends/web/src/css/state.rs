@@ -9,7 +9,7 @@ use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::tables::StateRulesView;
 use nve_store::NodeStore;
 
-use crate::css::format_content_class;
+use crate::css::{format_content_class_with, CssClassNaming};
 use crate::media_css::write_row_patch_view_decls;
 
 /// One compiled, content-addressed CSS interactive pseudo-state rule
@@ -102,37 +102,77 @@ impl CompiledStateRule {
 /// avoids multiplying structural `.s<hash>` rules and guarantees zero duplicate CSS rules during
 /// hydration.
 #[inline]
-pub const fn format_cursor_rule(cursor: CursorKind) -> Option<(&'static str, &'static str)> {
-    match cursor {
-        CursorKind::Auto => None,
-        CursorKind::Default => Some(("nve-c-default", "cursor:default;")),
-        CursorKind::Pointer => Some(("nve-c-pointer", "cursor:pointer;")),
-        CursorKind::Text => Some(("nve-c-text", "cursor:text;")),
-        CursorKind::Grab => Some(("nve-c-grab", "cursor:grab;")),
-        CursorKind::Grabbing => Some(("nve-c-grabbing", "cursor:grabbing;")),
-        CursorKind::NotAllowed => Some(("nve-c-not-allowed", "cursor:not-allowed;")),
-        CursorKind::ColResize => Some(("nve-c-col-resize", "cursor:col-resize;")),
-        CursorKind::RowResize => Some(("nve-c-row-resize", "cursor:row-resize;")),
-        CursorKind::Move => Some(("nve-c-move", "cursor:move;")),
-        CursorKind::Crosshair => Some(("nve-c-crosshair", "cursor:crosshair;")),
-        CursorKind::Progress => Some(("nve-c-progress", "cursor:progress;")),
-        CursorKind::Wait => Some(("nve-c-wait", "cursor:wait;")),
-        CursorKind::Copy => Some(("nve-c-copy", "cursor:copy;")),
-        CursorKind::Alias => Some(("nve-c-alias", "cursor:alias;")),
+pub const fn format_cursor_rule_with(
+    cursor: CursorKind,
+    naming: CssClassNaming,
+) -> Option<(&'static str, &'static str)> {
+    match (cursor, naming) {
+        (CursorKind::Auto, _) => None,
+        (CursorKind::Default, CssClassNaming::Readable) => Some(("nve-c-default", "cursor:default;")),
+        (CursorKind::Pointer, CssClassNaming::Readable) => Some(("nve-c-pointer", "cursor:pointer;")),
+        (CursorKind::Text, CssClassNaming::Readable) => Some(("nve-c-text", "cursor:text;")),
+        (CursorKind::Grab, CssClassNaming::Readable) => Some(("nve-c-grab", "cursor:grab;")),
+        (CursorKind::Grabbing, CssClassNaming::Readable) => Some(("nve-c-grabbing", "cursor:grabbing;")),
+        (CursorKind::NotAllowed, CssClassNaming::Readable) => Some(("nve-c-not-allowed", "cursor:not-allowed;")),
+        (CursorKind::ColResize, CssClassNaming::Readable) => Some(("nve-c-col-resize", "cursor:col-resize;")),
+        (CursorKind::RowResize, CssClassNaming::Readable) => Some(("nve-c-row-resize", "cursor:row-resize;")),
+        (CursorKind::Move, CssClassNaming::Readable) => Some(("nve-c-move", "cursor:move;")),
+        (CursorKind::Crosshair, CssClassNaming::Readable) => Some(("nve-c-crosshair", "cursor:crosshair;")),
+        (CursorKind::Progress, CssClassNaming::Readable) => Some(("nve-c-progress", "cursor:progress;")),
+        (CursorKind::Wait, CssClassNaming::Readable) => Some(("nve-c-wait", "cursor:wait;")),
+        (CursorKind::Copy, CssClassNaming::Readable) => Some(("nve-c-copy", "cursor:copy;")),
+        (CursorKind::Alias, CssClassNaming::Readable) => Some(("nve-c-alias", "cursor:alias;")),
+        (CursorKind::Default, CssClassNaming::Compact) => Some(("_c0", "cursor:default;")),
+        (CursorKind::Pointer, CssClassNaming::Compact) => Some(("_c1", "cursor:pointer;")),
+        (CursorKind::Text, CssClassNaming::Compact) => Some(("_c2", "cursor:text;")),
+        (CursorKind::Grab, CssClassNaming::Compact) => Some(("_c3", "cursor:grab;")),
+        (CursorKind::Grabbing, CssClassNaming::Compact) => Some(("_c4", "cursor:grabbing;")),
+        (CursorKind::NotAllowed, CssClassNaming::Compact) => Some(("_c5", "cursor:not-allowed;")),
+        (CursorKind::ColResize, CssClassNaming::Compact) => Some(("_c6", "cursor:col-resize;")),
+        (CursorKind::RowResize, CssClassNaming::Compact) => Some(("_c7", "cursor:row-resize;")),
+        (CursorKind::Move, CssClassNaming::Compact) => Some(("_c8", "cursor:move;")),
+        (CursorKind::Crosshair, CssClassNaming::Compact) => Some(("_c9", "cursor:crosshair;")),
+        (CursorKind::Progress, CssClassNaming::Compact) => Some(("_ca", "cursor:progress;")),
+        (CursorKind::Wait, CssClassNaming::Compact) => Some(("_cb", "cursor:wait;")),
+        (CursorKind::Copy, CssClassNaming::Compact) => Some(("_cc", "cursor:copy;")),
+        (CursorKind::Alias, CssClassNaming::Compact) => Some(("_cd", "cursor:alias;")),
     }
 }
 
-/// Formats a deterministic content-addressed class token `nve-s-<8hex>` for `(state, decls)`.
+/// Returns the static base-layer `(class_name, css_decl)` pair using the default build naming mode.
+#[inline]
+pub const fn format_cursor_rule(cursor: CursorKind) -> Option<(&'static str, &'static str)> {
+    let naming = if cfg!(debug_assertions) {
+        CssClassNaming::Readable
+    } else {
+        CssClassNaming::Compact
+    };
+    format_cursor_rule_with(cursor, naming)
+}
+
+/// Formats a deterministic content-addressed state class token under `naming` (`nve-s-<8hex>`
+/// or `_s<6base62>`) for `(state, decls)`.
+pub fn format_state_class_with(
+    naming: CssClassNaming,
+    state: InteractionState,
+    decls: &str,
+) -> String {
+    format_content_class_with(naming, "nve-s-", "_s", &[&[state.bits(), 0], decls.as_bytes()])
+}
+
+/// Formats a deterministic content-addressed class token for `(state, decls)` using
+/// [`CssClassNaming::default`].
 pub fn format_state_class(state: InteractionState, decls: &str) -> String {
-    format_content_class("nve-s-", &[&[state.bits(), 0], decls.as_bytes()])
+    format_state_class_with(CssClassNaming::default(), state, decls)
 }
 
 /// Compiles a zero-copy [`StateRulesView`] into content-addressed [`CompiledStateRule`]s in
-/// deterministic cascade order.
-pub fn compile_node_state_rules_view(
+/// deterministic cascade order under `naming`.
+pub fn compile_node_state_rules_view_with(
     rules: StateRulesView<'_>,
     store: Option<&NodeStore>,
     guard_hover_media: bool,
+    naming: CssClassNaming,
     out: &mut Vec<CompiledStateRule>,
 ) {
     if rules.is_empty() {
@@ -150,7 +190,7 @@ pub fn compile_node_state_rules_view(
         if decls.is_empty() {
             continue;
         }
-        let class_name = format_state_class(state, &decls);
+        let class_name = format_state_class_with(naming, state, &decls);
         if !out.iter().any(|existing| existing.class_name == class_name) {
             out.push(CompiledStateRule {
                 class_name,
@@ -160,6 +200,17 @@ pub fn compile_node_state_rules_view(
             });
         }
     }
+}
+
+/// Compiles a zero-copy [`StateRulesView`] into content-addressed [`CompiledStateRule`]s using
+/// [`CssClassNaming::default`].
+pub fn compile_node_state_rules_view(
+    rules: StateRulesView<'_>,
+    store: Option<&NodeStore>,
+    guard_hover_media: bool,
+    out: &mut Vec<CompiledStateRule>,
+) {
+    compile_node_state_rules_view_with(rules, store, guard_hover_media, CssClassNaming::default(), out);
 }
 
 

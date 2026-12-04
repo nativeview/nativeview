@@ -138,6 +138,7 @@ impl WebBackend {
         let root_hash = self.compute_ssr_tree_hash(store);
         let mut sheet = StyleSheetCache::new();
         sheet.set_id_scope(self.id_scope.clone());
+        sheet.set_class_naming(self.css_class_naming());
         let mut html = String::with_capacity(1024);
         // Infallible: streaming-slot validation only runs with a `StreamShellState`.
         let _ = self.emit_ssr_node(store, NodeId::ROOT, root_hash, &mut sheet, &mut html, None);

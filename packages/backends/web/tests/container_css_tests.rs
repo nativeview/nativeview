@@ -139,11 +139,14 @@ fn container_type_and_container_rules_emit_layered_css() {
     let css = &ssr.style_css;
     assert!(css.contains("container-type:inline-size;"), "{css}");
     let media = css.find("@layer nve-m{@media (900px <= width)").expect("media layer");
-    let container = css
-        .find("@layer nve-cq{@container (480px <= width){.nve-cq-")
-        .expect("container layer");
+    let cq_prefix = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => "nve-cq-",
+        nve_backend_web::CssClassNaming::Compact => "_q",
+    };
+    let container_needle = format!("@layer nve-cq{{@container (480px <= width){{.{cq_prefix}");
+    let container = css.find(&container_needle).expect("container layer");
     assert!(media < container, "{css}");
-    assert!(ssr.html.contains("nve-cq-"), "querying node carries its rule class: {}", ssr.html);
+    assert!(ssr.html.contains(cq_prefix), "querying node carries its rule class: {}", ssr.html);
 }
 
 #[test]

@@ -284,18 +284,22 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     nve_linking_web::register_linking_web_tables(ssr_web.table_registry_mut());
     ssr_surface.commit_to(nve_abi::FrameId(1), &mut ssr_web).expect("ssr commit_to");
     let ssr = ssr_web.render_ssr(ssr_surface.store());
+    let m_prefix = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => "nve-m-",
+        nve_backend_web::CssClassNaming::Compact => "_m",
+    };
     assert!(
-        ssr.style_css.contains("@media (width < 960px){.nve-m-"),
+        ssr.style_css.contains(&format!("@media (width < 960px){{.{m_prefix}")),
         "expected desktop-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (width < 1200px){.nve-m-"),
+        ssr.style_css.contains(&format!("@media (width < 1200px){{.{m_prefix}")),
         "expected TOC-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (960px <= width){.nve-m-"),
+        ssr.style_css.contains(&format!("@media (960px <= width){{.{m_prefix}")),
         "expected mobile-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );

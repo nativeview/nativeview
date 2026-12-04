@@ -5,7 +5,7 @@
 use nve_abi::hash::HashSet;
 use nve_store::{NodeId, NodeStore};
 
-use crate::css::NVE_BASE_RESET_CSS;
+use crate::css::{CssClassNaming, NVE_BASE_RESET_CSS};
 use crate::html::FOSTER_PARENT_TRAP_TAGS;
 use crate::ssr::SsrOutput;
 use crate::streaming::{sanitize_stream_slot_id, StreamingError, NVE_STREAM_SLOT_PREFIX};
@@ -34,6 +34,23 @@ impl SsrStyleTracker {
         sheet.seed_ssr_hashes(hashes);
         let sent = sheet.watermark();
         Self { sheet, sent }
+    }
+
+    /// Overrides the generated CSS class naming style for this streaming tracker.
+    pub fn with_class_naming(mut self, naming: CssClassNaming) -> Self {
+        self.sheet.set_class_naming(naming);
+        self
+    }
+
+    /// Overrides the generated CSS class naming style for this streaming tracker.
+    pub fn set_class_naming(&mut self, naming: CssClassNaming) {
+        self.sheet.set_class_naming(naming);
+    }
+
+    /// Active generated CSS class naming style.
+    #[inline]
+    pub fn class_naming(&self) -> CssClassNaming {
+        self.sheet.class_naming()
     }
 
     #[inline]
@@ -221,6 +238,8 @@ impl WebBackend {
     ) -> Result<StreamingShellOutput, StreamingError> {
         let root_hash = self.compute_ssr_tree_hash(store);
         let mut style_tracker = SsrStyleTracker::new();
+        style_tracker.sheet.set_id_scope(self.id_scope.clone());
+        style_tracker.sheet.set_class_naming(self.css_class_naming());
         let mut html = String::with_capacity(1024);
         let mut state = StreamShellState::default();
         self.emit_ssr_node(
@@ -286,6 +305,9 @@ impl WebBackend {
         if !store.is_live(parent_node_id) {
             return SsrDeltaChunk::default();
         }
+        if !style_tracker.sheet.naming_explicit {
+            style_tracker.sheet.class_naming = self.css_class_naming();
+        }
         let mut html = String::with_capacity(256);
         for &cid in store.children(parent_node_id) {
             // Infallible without a `StreamShellState` (no slot validation).
@@ -311,6 +333,9 @@ impl WebBackend {
     ) -> SsrDeltaChunk {
         if !store.is_live(node_id) {
             return SsrDeltaChunk::default();
+        }
+        if !style_tracker.sheet.naming_explicit {
+            style_tracker.sheet.class_naming = self.css_class_naming();
         }
         let mut html = String::with_capacity(256);
         // Infallible without a `StreamShellState` (no slot validation / no nested `<slot>`).

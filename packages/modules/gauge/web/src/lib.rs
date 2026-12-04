@@ -6,7 +6,7 @@ use core::fmt::Write as _;
 
 use nve_abi::num::format_f64;
 use nve_abi::ColorRgba;
-use nve_backend_web::css::{format_content_class, WriteCss};
+use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::{push_text_escaped, write_attr};
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_gauge::{Gauge, GaugeRef};
@@ -209,8 +209,7 @@ impl WebTableSystem for GaugeWebSystem {
         let mut decls = String::new();
         Self::write_tint_css(row.tint(), row.style().is_linear(), &mut decls);
         if !decls.is_empty() {
-            let cls = format_content_class("nve-g-", &[decls.as_bytes()]);
-            out.push_class_rule(cls, decls);
+            out.push_hashed_class_rule("nve-g-", decls);
         }
     }
 
@@ -458,12 +457,16 @@ mod tests {
         reg.register(GaugeWebSystem);
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 2, "{overrides:?}");
+        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
+            nve_backend_web::CssClassNaming::Readable => ".nve-g-",
+            nve_backend_web::CssClassNaming::Compact => "._p",
+        };
         assert!(
-            overrides.iter().any(|r| r.selector.starts_with(".nve-g-") && r.declarations == "--nve-gauge-tint:#0284c7;"),
+            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "--nve-gauge-tint:#0284c7;"),
             "{overrides:?}"
         );
         assert!(
-            overrides.iter().any(|r| r.selector.starts_with(".nve-g-") && r.declarations == "accent-color:#0284c7;"),
+            overrides.iter().any(|r| r.selector.starts_with(expected_prefix) && r.declarations == "accent-color:#0284c7;"),
             "{overrides:?}"
         );
     }

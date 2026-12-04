@@ -9,7 +9,7 @@
 use core::fmt::Write as _;
 
 use nve_abi::ColorRgba;
-use nve_backend_web::css::{WriteCss, format_content_class};
+use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_charts::{Chart, ChartKind, ChartPalette, ChartSpec, write_web_svg_inner};
@@ -153,8 +153,7 @@ impl WebTableSystem for ChartWebSystem {
             .unwrap_or_default();
         let mut palette_decls = String::with_capacity(320);
         Self::write_palette_css(&palette, &mut palette_decls);
-        let pal_cls = format_content_class("nve-chp-", &[palette_decls.as_bytes()]);
-        out.push_class_rule(pal_cls, palette_decls);
+        out.push_hashed_class_rule("nve-chp-", palette_decls);
         out.push_class_rule("nve-ch".to_owned(), CHART_INTERACTION_CSS.to_owned());
     }
 

@@ -37,7 +37,11 @@ fn nodes_sharing_a_class_are_restyled_by_that_class_once() {
     let reg = WebTableRegistry::new();
     let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT, ACCENT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
-    assert!(rules[0].selector.starts_with(".n"), "{rules:?}");
+    let struct_sel = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => ".n",
+        nve_backend_web::CssClassNaming::Compact => "._n",
+    };
+    assert!(rules[0].selector.starts_with(struct_sel), "{rules:?}");
     assert!(rules[0].declarations.contains("background:#f6f6f8"), "{rules:?}");
 
     // The selector is the very class the base SSR HTML carries on both nodes.
@@ -108,7 +112,11 @@ fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     let mut css = String::new();
     write_scoped_overrides(&rules, "html.x", &mut css);
     assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
-    assert_eq!(css.matches("html.x .n").count(), 2, "{css}");
+    let struct_sel = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => "html.x .n",
+        nve_backend_web::CssClassNaming::Compact => "html.x ._n",
+    };
+    assert_eq!(css.matches(struct_sel).count(), 2, "{css}");
 }
 
 #[test]
@@ -122,9 +130,7 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {
-                let decls = format!("accent-color:{val};");
-                let cls = nve_backend_web::css::format_content_class("nve-plug-", &[decls.as_bytes()]);
-                out.push_class_rule(cls, decls);
+                out.push_hashed_class_rule("nve-plug-", format!("accent-color:{val};"));
             }
         }
     }
@@ -150,12 +156,16 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
     let light = make("#0284c7", "#16a34a");
     let rules = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
     assert_eq!(rules.len(), 2, "{rules:?}");
+    let plug_sel = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => ".nve-plug-",
+        nve_backend_web::CssClassNaming::Compact => "._p",
+    };
     assert!(
-        rules.iter().any(|r| r.selector.starts_with(".nve-plug-") && r.declarations == "accent-color:#0284c7;"),
+        rules.iter().any(|r| r.selector.starts_with(plug_sel) && r.declarations == "accent-color:#0284c7;"),
         "bare plugin node without structural_rule must emit class override: {rules:?}"
     );
     assert!(
-        rules.iter().any(|r| r.selector.contains(".nve-plug-") && r.declarations == "accent-color:#16a34a;"),
+        rules.iter().any(|r| r.selector.contains(plug_sel) && r.declarations == "accent-color:#16a34a;"),
         "styled node with unchanged structural_rule must emit plugin diff only: {rules:?}"
     );
 
@@ -186,9 +196,7 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
             let val = row.slot();
             if !val.is_empty() {
                 // Intentionally omit trailing `;` to exercise `;` separator hardening.
-                let decls = format!("--nve-plug-tint:{val}");
-                let cls = nve_backend_web::css::format_content_class("nve-plug-", &[decls.as_bytes()]);
-                out.push_class_rule(cls, decls);
+                out.push_hashed_class_rule("nve-plug-", format!("--nve-plug-tint:{val}"));
             }
         }
     }
@@ -223,14 +231,18 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
     let variant_diverge = make(LIGHT, DARK, "#0284c7");
     let rules2 = ssr_style_overrides(&base, &variant_diverge, &reg).expect("same tree");
     assert_eq!(rules2.len(), 2, "{rules2:?}");
-    assert!(rules2[0].selector.contains(".nve-plug-"), "class rule first: {rules2:?}");
+    let plug_sel = match nve_backend_web::CssClassNaming::default() {
+        nve_backend_web::CssClassNaming::Readable => ".nve-plug-",
+        nve_backend_web::CssClassNaming::Compact => "._p",
+    };
+    assert!(rules2[0].selector.contains(plug_sel), "class rule first: {rules2:?}");
     assert_eq!(rules2[0].declarations, "--nve-plug-tint:#0284c7;");
     assert!(rules2[1].selector.starts_with("[data-nve-id=\""), "node id fallback second: {rules2:?}");
     assert_eq!(rules2[1].declarations, "background:#f6f6f8;");
 
     let mut css = String::new();
     write_scoped_overrides(&rules2, "html.x", &mut css);
-    let class_pos = css.find(".nve-plug-").expect("class selector");
+    let class_pos = css.find(plug_sel).expect("class selector");
     let id_pos = css.find("[data-nve-id=").expect("id selector");
     assert!(class_pos < id_pos, "write_scoped_overrides must emit class rules before [data-nve-id]: {css}");
 
@@ -326,9 +338,10 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {
-                let decls = format!("--nve-nested-fg:{val};& .tip{{opacity:0;pointer-events:none;}}& .band:is(:hover,:focus-within) .tip{{opacity:1;}}");
-                let cls = nve_backend_web::css::format_content_class("nve-nst-", &[decls.as_bytes()]);
-                out.push_class_rule(cls, decls);
+                out.push_hashed_class_rule(
+                    "nve-nst-",
+                    format!("--nve-nested-fg:{val};& .tip{{opacity:0;pointer-events:none;}}& .band:is(:hover,:focus-within) .tip{{opacity:1;}}"),
+                );
             }
         }
     }

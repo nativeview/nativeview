@@ -5,20 +5,23 @@
 use std::rc::Rc;
 
 use nve_abi::hash::HashSet;
-use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
 use nve_store::{NodeId, NodeStore};
 
-use crate::css::{format_content_class, write_store_node_css_scoped};
+use crate::css::{
+    format_content_class_with, format_plugin_class, write_store_node_css_scoped, CssClassNaming,
+};
 use crate::media_css::{
-    compile_node_container_rules_view, compile_node_media_rules_view, CompiledConditionalRule,
-    ConditionalTier, ConditionalTierCss,
+    compile_node_container_rules_view_with, compile_node_media_rules_view_with,
+    CompiledConditionalRule, ConditionalTier, ConditionalTierCss,
 };
 use nve_tables::container::ContainerRules;
 use nve_tables::media::container_display_allowed;
-use crate::state_css::{compile_node_state_rules_view, format_cursor_rule, CompiledStateRule};
+use crate::state_css::{
+    compile_node_state_rules_view_with, format_cursor_rule_with, CompiledStateRule,
+};
 use crate::table_system::WebTableRegistry;
 
 /// Maximum number of deduplicated dynamic CSS rules emitted before falling back to inline styles.
@@ -48,19 +51,47 @@ pub struct ResolvedNodeStyle {
     pub class_rules: Vec<(String, String)>,
     pub media_rules: Vec<CompiledConditionalRule>,
     pub state_rules: Vec<CompiledStateRule>,
+    naming: CssClassNaming,
 }
 
 impl ResolvedNodeStyle {
+    /// Active [`CssClassNaming`] mode for this style resolution pass.
+    #[inline]
+    pub fn class_naming(&self) -> CssClassNaming {
+        self.naming
+    }
+
     /// Applies the content-addressed class `class` (rule body `decls`) to this node.
     pub fn push_class_rule(&mut self, class: String, decls: String) {
         self.push_class(&class);
         self.class_rules.push((class, decls));
     }
 
+    /// Formats a plugin content-addressed class under [`Self::class_naming`] and applies it.
+    pub fn push_hashed_class_rule(&mut self, readable_prefix: &str, decls: String) {
+        let class = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]);
+        self.push_class_rule(class, decls);
+    }
+
     /// Applies the `@media`-gated rule `rule` to this node.
     pub fn push_media_rule(&mut self, rule: CompiledConditionalRule) {
         self.push_class(&rule.class_name);
         self.media_rules.push(rule);
+    }
+
+    /// Formats a conditional rule under [`Self::class_naming`] and applies it.
+    pub fn push_hashed_media_rule(
+        &mut self,
+        tier: ConditionalTier,
+        condition: String,
+        decls: String,
+    ) {
+        self.push_media_rule(CompiledConditionalRule::new_with(
+            self.naming,
+            tier,
+            condition,
+            decls,
+        ));
     }
 
     fn push_class(&mut self, class: &str) {
@@ -106,6 +137,8 @@ impl ResolvedNodeStyle {
 pub struct StyleSheetCache {
     /// Optional per-surface ID/anchor scope (`data-nve-scope` on non-root island mounts).
     pub(crate) id_scope: Option<String>,
+    pub(crate) class_naming: CssClassNaming,
+    pub(crate) naming_explicit: bool,
     /// Structural `(class, decls)` rules with non-empty decls in registration order, so
     /// [`Self::serialize_css_since`] can emit only rules added after a [`CssWatermark`].
     pub(crate) structural: Vec<(Rc<str>, String)>,
@@ -134,6 +167,24 @@ impl StyleSheetCache {
         self.id_scope = scope.filter(|s| !s.trim().is_empty());
     }
 
+    /// Configures the generated CSS class naming style (`Readable` vs `Compact`).
+    pub fn with_class_naming(mut self, naming: CssClassNaming) -> Self {
+        self.set_class_naming(naming);
+        self
+    }
+
+    /// Overrides the generated CSS class naming style (`Readable` vs `Compact`).
+    pub fn set_class_naming(&mut self, naming: CssClassNaming) {
+        self.class_naming = naming;
+        self.naming_explicit = true;
+    }
+
+    /// Returns the active generated CSS class naming style.
+    #[inline]
+    pub fn class_naming(&self) -> CssClassNaming {
+        self.class_naming
+    }
+
     pub fn clear(&mut self) {
         self.structural.clear();
         self.structural_known.clear();
@@ -158,16 +209,37 @@ impl StyleSheetCache {
     }
 
     /// Pre-seeds known SSR class hashes so live hydration never re-inserts rules already in
-    /// `<style data-nve-ssr>`.
+    /// `<style data-nve-ssr>`. When [`Self::set_class_naming`] has not been called and no live
+    /// rules have been emitted yet, infers `Readable` vs `Compact` from the seeded SSR tokens so
+    /// mixed debug/release SSR + WASM builds stay in lockstep.
     pub fn seed_ssr_hashes<'a>(&mut self, hashes: impl IntoIterator<Item = &'a str>) {
+        let can_infer = !self.naming_explicit
+            && self.structural.is_empty()
+            && self.media.is_empty()
+            && self.state.iter().all(Vec::is_empty);
+        let (mut saw_compact, mut saw_readable) = (false, false);
         for h in hashes {
             let trimmed = h.trim();
             if !trimmed.is_empty() {
+                if can_infer {
+                    match CssClassNaming::infer_from_class(trimmed) {
+                        Some(CssClassNaming::Compact) => saw_compact = true,
+                        Some(CssClassNaming::Readable) => saw_readable = true,
+                        None => {}
+                    }
+                }
                 if !self.structural_known.contains(trimmed) {
                     self.structural_known.insert(Rc::from(trimmed));
                 }
                 self.media_seen.insert(trimmed.to_owned());
                 self.state_seen.insert(trimmed.to_owned());
+            }
+        }
+        if can_infer {
+            if saw_compact {
+                self.class_naming = CssClassNaming::Compact;
+            } else if saw_readable {
+                self.class_naming = CssClassNaming::Readable;
             }
         }
     }
@@ -201,6 +273,7 @@ impl StyleSheetCache {
     ) -> ResolvedNodeStyle {
         let allow_new = self.rule_count() < MAX_DYNAMIC_RULES;
         let id_scope = self.id_scope.as_deref();
+        let naming = self.class_naming;
         let mut resolved = resolve_store_node_style_scoped_with_active(
             store,
             id,
@@ -208,6 +281,7 @@ impl StyleSheetCache {
             active,
             allow_new,
             id_scope,
+            naming,
             |cls| self.knows_structural(cls),
         );
         if let Some((cls, decls)) = resolved.structural_rule.take() {
@@ -321,10 +395,6 @@ impl StyleSheetCache {
     }
 }
 
-fn cursor_class_and_decl(c: CursorKind) -> Option<(&'static str, &'static str)> {
-    format_cursor_rule(c)
-}
-
 /// Computes content-addressed classes for `id` directly from `NodeStore` word tables.
 pub fn resolve_store_node_style(
     store: &NodeStore,
@@ -333,7 +403,15 @@ pub fn resolve_store_node_style(
     allow_new: bool,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
-    resolve_store_node_style_scoped(store, id, systems, allow_new, None, has_rule)
+    resolve_store_node_style_with_naming(
+        store,
+        id,
+        systems,
+        allow_new,
+        None,
+        CssClassNaming::default(),
+        has_rule,
+    )
 }
 
 /// Same as [`resolve_store_node_style`], applying `id_scope` to CSS Anchor Positioning names.
@@ -346,11 +424,36 @@ pub fn resolve_store_node_style_scoped(
     id_scope: Option<&str>,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
-    let active = systems.active_mask(store, id);
-    resolve_store_node_style_scoped_with_active(store, id, systems, active, allow_new, id_scope, has_rule)
+    resolve_store_node_style_with_naming(
+        store,
+        id,
+        systems,
+        allow_new,
+        id_scope,
+        CssClassNaming::default(),
+        has_rule,
+    )
 }
 
-/// Same as [`resolve_store_node_style_scoped`], reusing a precomputed `active` plugin bitmask.
+/// Same as [`resolve_store_node_style_scoped`], with an explicit [`CssClassNaming`] mode.
+#[inline]
+pub fn resolve_store_node_style_with_naming(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    naming: CssClassNaming,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    let active = systems.active_mask(store, id);
+    resolve_store_node_style_scoped_with_active(
+        store, id, systems, active, allow_new, id_scope, naming, has_rule,
+    )
+}
+
+/// Same as [`resolve_store_node_style_with_naming`], reusing a precomputed `active` plugin bitmask.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn resolve_store_node_style_scoped_with_active(
     store: &NodeStore,
     id: NodeId,
@@ -358,9 +461,13 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     active: u128,
     allow_new: bool,
     id_scope: Option<&str>,
+    naming: CssClassNaming,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
-    let mut out = ResolvedNodeStyle::default();
+    let mut out = ResolvedNodeStyle {
+        naming,
+        ..ResolvedNodeStyle::default()
+    };
     if id == NodeId::ROOT {
         out.classes.push_str("nve nve-r");
     } else {
@@ -415,7 +522,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         });
     }
     if !decls.is_empty() {
-        let cls = format_content_class("n", &[decls.as_bytes()]);
+        let cls = format_content_class_with(naming, "n", "_n", &[decls.as_bytes()]);
         if allow_new || has_rule(&cls) {
             out.classes.push(' ');
             out.classes.push_str(&cls);
@@ -426,7 +533,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {
-        if let Some((cls, decl)) = cursor_class_and_decl(inter.cursor()) {
+        if let Some((cls, decl)) = format_cursor_rule_with(inter.cursor(), naming) {
             out.classes.push(' ');
             out.classes.push_str(cls);
             out.cursor_rule = Some((cls, decl));
@@ -436,7 +543,13 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             && let Some(rules) = store.resource::<StateRules>(sr_res)
         {
             let start = out.state_rules.len();
-            compile_node_state_rules_view(rules, Some(store), true, &mut out.state_rules);
+            compile_node_state_rules_view_with(
+                rules,
+                Some(store),
+                true,
+                naming,
+                &mut out.state_rules,
+            );
             for compiled in &out.state_rules[start..] {
                 out.classes.push(' ');
                 out.classes.push_str(&compiled.class_name);
@@ -454,12 +567,19 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             ResponsiveRulesView::EMPTY
         };
         let start = out.media_rules.len();
-        compile_node_media_rules_view(resp.show_on(), rules_view, Some(store), &mut out.media_rules);
+        compile_node_media_rules_view_with(
+            resp.show_on(),
+            rules_view,
+            Some(store),
+            naming,
+            &mut out.media_rules,
+        );
         if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
-            compile_node_container_rules_view(
+            compile_node_container_rules_view_with(
                 container_rules,
                 Some(store),
                 !container_display_allowed(store, id),
+                naming,
                 &mut out.media_rules,
             );
         }

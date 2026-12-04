@@ -10,7 +10,7 @@ use nve_tables::container::{ContainerQuery, ContainerRulesView};
 use nve_tables::tables::ResponsiveRulesView;
 use nve_store::{NodeStore, RowPatchView};
 
-use crate::css::format_content_class;
+use crate::css::{format_content_class_with, CssClassNaming};
 pub use crate::patch_css::{write_container_rule_decls, write_row_patch_view_decls};
 
 /// Formats [`ColorScheme`] as a CSS `prefers-color-scheme` keyword.
@@ -141,6 +141,13 @@ pub trait ConditionalTierCss: Copy {
     fn at_rule(self) -> &'static str;
     fn layer(self) -> &'static str;
     fn class_prefix(self) -> &'static str;
+    fn compact_class_prefix(self) -> &'static str;
+    fn class_prefix_for(self, naming: CssClassNaming) -> &'static str {
+        match naming {
+            CssClassNaming::Readable => self.class_prefix(),
+            CssClassNaming::Compact => self.compact_class_prefix(),
+        }
+    }
 }
 
 impl ConditionalTierCss for ConditionalTier {
@@ -165,6 +172,14 @@ impl ConditionalTierCss for ConditionalTier {
         match self {
             Self::Media => "nve-m-",
             Self::Container => "nve-cq-",
+        }
+    }
+
+    #[inline]
+    fn compact_class_prefix(self) -> &'static str {
+        match self {
+            Self::Media => "_m",
+            Self::Container => "_q",
         }
     }
 }
@@ -203,10 +218,23 @@ pub struct CompiledConditionalRule {
 }
 
 impl CompiledConditionalRule {
-    /// A rule whose class is content-addressed from `(tier, condition, decls)`.
+    /// A rule whose class is content-addressed from `(tier, condition, decls)` using
+    /// [`CssClassNaming::default`].
     pub fn new(tier: ConditionalTier, condition: String, decls: String) -> Self {
-        let class_name = format_content_class(
+        Self::new_with(CssClassNaming::default(), tier, condition, decls)
+    }
+
+    /// A rule whose class is content-addressed from `(tier, condition, decls)` under `naming`.
+    pub fn new_with(
+        naming: CssClassNaming,
+        tier: ConditionalTier,
+        condition: String,
+        decls: String,
+    ) -> Self {
+        let class_name = format_content_class_with(
+            naming,
             tier.class_prefix(),
+            tier.compact_class_prefix(),
             &[condition.as_bytes(), &[0], decls.as_bytes()],
         );
         Self {
@@ -244,7 +272,11 @@ fn push_unique_media(out: &mut Vec<CompiledConditionalRule>, rule: CompiledCondi
     }
 }
 
-fn push_show_on_rules(show_on: Option<MediaQuery>, out: &mut Vec<CompiledConditionalRule>) {
+fn push_show_on_rules(
+    show_on: Option<MediaQuery>,
+    naming: CssClassNaming,
+    out: &mut Vec<CompiledConditionalRule>,
+) {
     if let Some(query) = show_on {
         let mut negated = Vec::new();
         write_negated_media_css_conditions(&query, &mut negated);
@@ -252,7 +284,12 @@ fn push_show_on_rules(show_on: Option<MediaQuery>, out: &mut Vec<CompiledConditi
         for condition in negated {
             push_unique_media(
                 out,
-                CompiledConditionalRule::new(ConditionalTier::Media, condition, HIDE_DECL.to_owned()),
+                CompiledConditionalRule::new_with(
+                    naming,
+                    ConditionalTier::Media,
+                    condition,
+                    HIDE_DECL.to_owned(),
+                ),
             );
         }
     }
@@ -288,6 +325,7 @@ fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
     rules: impl Iterator<Item = (Q, RowPatchView<'a>)>,
     store: Option<&NodeStore>,
     omit_display: bool,
+    naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
     for (query, patch) in rules {
@@ -303,30 +341,63 @@ fn compile_conditional_rules<'a, Q: CssConditionalQuery>(
         if decls.is_empty() {
             continue;
         }
-        push_unique_media(out, CompiledConditionalRule::new(Q::TIER, condition, decls));
+        push_unique_media(
+            out,
+            CompiledConditionalRule::new_with(naming, Q::TIER, condition, decls),
+        );
     }
 }
 
-/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules. On a
-/// node whose own `display` is `contents`, `display` declarations are dropped (native layout never
-/// switches a node out of `contents` from a container query).
+/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules under
+/// `naming`. On a node whose own `display` is `contents`, `display` declarations are dropped.
+pub fn compile_node_container_rules_view_with(
+    rules: ContainerRulesView<'_>,
+    store: Option<&NodeStore>,
+    node_is_contents: bool,
+    naming: CssClassNaming,
+    out: &mut Vec<CompiledConditionalRule>,
+) {
+    compile_conditional_rules(rules.iter(), store, node_is_contents, naming, out);
+}
+
+/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules using
+/// [`CssClassNaming::default`].
 pub fn compile_node_container_rules_view(
     rules: ContainerRulesView<'_>,
     store: Option<&NodeStore>,
     node_is_contents: bool,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    compile_conditional_rules(rules.iter(), store, node_is_contents, out);
+    compile_node_container_rules_view_with(
+        rules,
+        store,
+        node_is_contents,
+        CssClassNaming::default(),
+        out,
+    );
 }
 
-/// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules.
+/// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules
+/// under `naming`.
+pub fn compile_node_media_rules_view_with(
+    show_on: Option<MediaQuery>,
+    rules: ResponsiveRulesView<'_>,
+    store: Option<&NodeStore>,
+    naming: CssClassNaming,
+    out: &mut Vec<CompiledConditionalRule>,
+) {
+    push_show_on_rules(show_on, naming, out);
+    compile_conditional_rules(rules.iter(), store, false, naming, out);
+}
+
+/// Compiles `show_on` + a zero-copy [`ResponsiveRulesView`] into content-addressed CSS rules
+/// using [`CssClassNaming::default`].
 pub fn compile_node_media_rules_view(
     show_on: Option<MediaQuery>,
     rules: ResponsiveRulesView<'_>,
     store: Option<&NodeStore>,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    push_show_on_rules(show_on, out);
-    compile_conditional_rules(rules.iter(), store, false, out);
+    compile_node_media_rules_view_with(show_on, rules, store, CssClassNaming::default(), out);
 }
 

@@ -68,7 +68,7 @@ pub use aria::{
 };
 pub use css::{
     canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,
-    NVE_BASE_RESET_CSS,
+    CssClassNaming, NVE_BASE_RESET_CSS,
 };
 pub use document_host::scope as id_scope;
 pub use event_replay::{
@@ -342,6 +342,23 @@ impl WebBackend {
     #[inline]
     pub fn id_scope(&self) -> Option<&str> {
         self.id_scope.as_deref()
+    }
+
+    /// Overrides generated CSS class naming (`Readable` in debug / `Compact` in release by default).
+    pub fn with_css_class_naming(mut self, naming: CssClassNaming) -> Self {
+        self.set_css_class_naming(naming);
+        self
+    }
+
+    /// Overrides generated CSS class naming (`Readable` vs `Compact`).
+    pub fn set_css_class_naming(&mut self, naming: CssClassNaming) {
+        self.stylesheet.set_class_naming(naming);
+    }
+
+    /// Active generated CSS class naming style.
+    #[inline]
+    pub fn css_class_naming(&self) -> CssClassNaming {
+        self.stylesheet.class_naming()
     }
 
     #[inline]

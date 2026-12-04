@@ -2,7 +2,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_web::css::{format_content_class, WriteCss};
+use nve_backend_web::css::WriteCss;
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_svg::{ColorRgba, Svg, SvgPicture};
@@ -69,8 +69,7 @@ impl WebTableSystem for SvgWebSystem {
         let mut decls = String::new();
         Self::write_tint_decl(row.tint(), &mut decls);
         if !decls.is_empty() {
-            let cls = format_content_class("nve-svg-", &[decls.as_bytes()]);
-            out.push_class_rule(cls, decls);
+            out.push_hashed_class_rule("nve-svg-", decls);
         }
     }
 
@@ -178,7 +177,11 @@ mod tests {
         reg.register(SvgWebSystem);
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
-        assert!(overrides[0].selector.starts_with(".nve-svg-"), "{overrides:?}");
+        let expected_prefix = match nve_backend_web::CssClassNaming::default() {
+            nve_backend_web::CssClassNaming::Readable => ".nve-svg-",
+            nve_backend_web::CssClassNaming::Compact => "._p",
+        };
+        assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
         assert_eq!(overrides[0].declarations, "--nve-svg-tint:#0f172a;");
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");

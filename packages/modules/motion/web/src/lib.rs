@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use nve_abi::hash::HashMap;
 use nve_abi::num::{write_f32, write_u64};
-use nve_backend_web::css::format_content_class;
+use nve_backend_web::css::{format_plugin_class, CssClassNaming};
 use nve_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nve_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
 use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
@@ -160,9 +160,7 @@ fn write_ms_list(
     out.push_str("!important;");
 }
 
-/// Compiles `specs` into a content-addressed `transition` rule and, when any spec snaps under
-/// reduced motion, a deduplicated `@media (prefers-reduced-motion:reduce)` override.
-pub fn compile_transitions<I>(specs: I) -> Option<CompiledTransitionRule>
+fn compile_transition_decls<I>(specs: I) -> Option<(String, Option<String>)>
 where
     I: Iterator<Item = TransitionSpec> + Clone,
 {
@@ -175,8 +173,8 @@ where
     }
     write_transition_list(specs.clone(), false, &mut decls);
 
-    let reduced_motion_rule = specs.clone().any(|s| s.reduced_motion_instant).then(|| {
-        let rm_decls = if specs.clone().all(|s| s.reduced_motion_instant) {
+    let rm_decls = specs.clone().any(|s| s.reduced_motion_instant).then(|| {
+        if specs.clone().all(|s| s.reduced_motion_instant) {
             REDUCED_MOTION_ALL_INSTANT_DECLS.to_owned()
         } else {
             let snapped = |s: &TransitionSpec, ms: u32| if s.reduced_motion_instant { 0 } else { ms };
@@ -184,19 +182,91 @@ where
             write_ms_list(specs.clone(), "transition-duration", |s| snapped(s, s.duration_ms), &mut buf);
             write_ms_list(specs.clone(), "transition-delay", |s| snapped(s, s.delay_ms), &mut buf);
             buf
-        };
-        CompiledConditionalRule::new(
+        }
+    });
+    Some((decls, rm_decls))
+}
+
+/// Compiles `specs` into a content-addressed `transition` rule under `naming` and, when any spec
+/// snaps under reduced motion, a deduplicated `@media (prefers-reduced-motion:reduce)` override.
+pub fn compile_transitions_with_naming<I>(
+    specs: I,
+    naming: CssClassNaming,
+) -> Option<CompiledTransitionRule>
+where
+    I: Iterator<Item = TransitionSpec> + Clone,
+{
+    let (decls, rm_decls) = compile_transition_decls(specs)?;
+    let reduced_motion_rule = rm_decls.map(|rm| {
+        CompiledConditionalRule::new_with(
+            naming,
             ConditionalTier::Media,
             REDUCED_MOTION_COND.to_owned(),
-            rm_decls,
+            rm,
         )
     });
-
     Some(CompiledTransitionRule {
-        class_name: format_content_class("nve-t-", &[decls.as_bytes()]),
+        class_name: format_plugin_class(naming, "nve-t-", &[decls.as_bytes()]),
         decls,
         reduced_motion_rule,
     })
+}
+
+/// Compiles `specs` into a content-addressed `transition` rule using [`CssClassNaming::default`].
+pub fn compile_transitions<I>(specs: I) -> Option<CompiledTransitionRule>
+where
+    I: Iterator<Item = TransitionSpec> + Clone,
+{
+    compile_transitions_with_naming(specs, CssClassNaming::default())
+}
+
+#[derive(Debug, Clone)]
+struct CachedTransition {
+    decls: String,
+    classes: [String; 2],
+    rm: Option<(String, [String; 2])>,
+}
+
+impl CachedTransition {
+    fn from_decls(decls: String, rm_decls: Option<String>) -> Self {
+        let classes = [
+            format_plugin_class(CssClassNaming::Readable, "nve-t-", &[decls.as_bytes()]),
+            format_plugin_class(CssClassNaming::Compact, "nve-t-", &[decls.as_bytes()]),
+        ];
+        let rm = rm_decls.map(|rm| {
+            let r = CompiledConditionalRule::new_with(
+                CssClassNaming::Readable,
+                ConditionalTier::Media,
+                REDUCED_MOTION_COND.to_owned(),
+                rm.clone(),
+            );
+            let c = CompiledConditionalRule::new_with(
+                CssClassNaming::Compact,
+                ConditionalTier::Media,
+                REDUCED_MOTION_COND.to_owned(),
+                rm.clone(),
+            );
+            (rm, [r.class_name, c.class_name])
+        });
+        Self { decls, classes, rm }
+    }
+
+    fn to_rule(&self, naming: CssClassNaming) -> CompiledTransitionRule {
+        let idx = match naming {
+            CssClassNaming::Readable => 0,
+            CssClassNaming::Compact => 1,
+        };
+        CompiledTransitionRule {
+            class_name: self.classes[idx].clone(),
+            decls: self.decls.clone(),
+            reduced_motion_rule: self.rm.as_ref().map(|(rm_decls, names)| CompiledConditionalRule {
+                tier: ConditionalTier::Media,
+                class_name: names[idx].clone(),
+                condition: REDUCED_MOTION_COND.to_owned(),
+                decls: rm_decls.clone(),
+            }),
+        }
+    }
 }
 
 /// `WebTableSystem` plugin for [`Motion`] (`nve.motion`).
@@ -205,7 +275,7 @@ where
 /// re-samples spring curves (bounded: the cache resets past [`MAX_CACHED_RULES`]).
 #[derive(Debug, Default)]
 pub struct MotionWebSystem {
-    compiled: Mutex<HashMap<Box<[u32]>, Option<CompiledTransitionRule>>>,
+    compiled: Mutex<HashMap<Box<[u32]>, Option<CachedTransition>>>,
 }
 
 impl MotionWebSystem {
@@ -230,16 +300,19 @@ impl WebTableSystem for MotionWebSystem {
         let Some(specs) = store.resource::<Transitions>(row.transitions()) else {
             return;
         };
+        let naming = out.class_naming();
         let rule = {
             let mut cache = self.compiled.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(hit) = cache.get(specs.words()) {
-                hit.clone()
+                hit.as_ref().map(|c| c.to_rule(naming))
             } else {
                 if cache.len() >= MAX_CACHED_RULES {
                     cache.clear();
                 }
-                let rule = compile_transitions(specs.iter());
-                cache.insert(specs.words().into(), rule.clone());
+                let cached = compile_transition_decls(specs.iter())
+                    .map(|(d, rm)| CachedTransition::from_decls(d, rm));
+                let rule = cached.as_ref().map(|c| c.to_rule(naming));
+                cache.insert(specs.words().into(), cached);
                 rule
             }
         };
