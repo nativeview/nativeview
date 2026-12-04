@@ -10,8 +10,8 @@ use nativeview_engine::{WakeBridge, WakeCallback};
 
 use crate::executor::{register_drain_hook, SurfaceWaker};
 use crate::ids::ScopeId;
-use crate::runtime::current_surface_waker;
-use crate::scope::{on_cleanup, provide_context_in_scope, try_use_context};
+use crate::runtime::{current_surface_waker, try_with_runtime};
+use crate::scope::{on_cleanup, provide_context_in_scope};
 use crate::signal::Trigger;
 
 use super::{SharedAtom, SharedReadGuard, SharedSignal};
@@ -38,12 +38,12 @@ impl SharedWakeInner {
 
     #[inline]
     pub(crate) fn mark_dirty(&self) {
-        self.dirty.store(true, Ordering::Release);
+        self.dirty.store(true, Ordering::SeqCst);
     }
 
     #[inline]
     pub(crate) fn mark_dirty_and_fire(&self) {
-        self.dirty.store(true, Ordering::Release);
+        self.dirty.store(true, Ordering::SeqCst);
         self.fire_wake_only();
     }
 
@@ -138,11 +138,14 @@ impl SharedAtomBridge {
     }
 
     /// Owner-thread fast-path sync:
-    /// - Clean tick: 1 atomic `swap`, **0 borrows, 0 locks, 0 heap allocations**!
+    /// - Clean tick: re-arms `WakeBridge` + 1 atomic `swap`, **0 borrows, 0 locks, 0 heap allocs**!
     /// - Dirty tick: updates `last_seen_gen`, collects changed [`Trigger`]s, **releases `RefCell`
     ///   borrow**, then calls `trigger.notify()`!
     pub fn sync_dirty(&self) -> bool {
-        if !self.wake.dirty.swap(false, Ordering::AcqRel) {
+        // Re-arm `WakeBridge::pending` BEFORE clearing `dirty` so subsequent background FFI/cdylib
+        // writes fire the wake sink again with zero lost wakes.
+        let _ = self.wake.wake_bridge.take_pending();
+        if !self.wake.dirty.swap(false, Ordering::SeqCst) {
             return false;
         }
         let mut inline_triggers: [Option<Trigger>; INLINE_TRIGGER_CAP] =
@@ -191,7 +194,7 @@ impl SharedAtomBridge {
             }
         }
         let initial_gen = atom.generation();
-        let trigger = Trigger::new_in_scope(ScopeId::ROOT);
+        let trigger = Trigger::new_detached();
         let pending_gen = Arc::new(AtomicU64::new(initial_gen));
         let sub_id = atom.inner().subscribe(&self.wake, Arc::clone(&pending_gen));
         let latest = pending_gen.load(Ordering::Acquire);
@@ -219,7 +222,7 @@ impl SharedAtomBridge {
             }
         }
         let initial_gen = sig.generation();
-        let trigger = Trigger::new_in_scope(ScopeId::ROOT);
+        let trigger = Trigger::new_detached();
         let pending_gen = Arc::new(AtomicU64::new(initial_gen));
         let sub_id = sig.inner.subscribe(&self.wake, Arc::clone(&pending_gen));
         let latest = pending_gen.load(Ordering::Acquire);
@@ -256,19 +259,32 @@ impl SharedAtomBridge {
                 None
             }
         };
-        if let Some(mut slot) = removed
-            && let Some(unsub) = slot.unsub.take()
-        {
-            unsub();
+        if let Some(mut slot) = removed {
+            slot.trigger.dispose();
+            if let Some(unsub) = slot.unsub.take() {
+                unsub();
+            }
         }
     }
 
-    /// Clears wake targets and unsubscribes all remaining slots before surface drop.
+    /// Advances `last_seen_gen` for `atom_key` on an owner-thread write so the next `sync_dirty()`
+    /// does not double-notify the same trigger (while still catching newer background writes).
+    fn mark_owner_write_seen(&self, atom_key: usize, written_gen: u64) {
+        let mut slots = self.slots.borrow_mut();
+        if let Some(slot) = slots.iter_mut().find(|s| s.atom_key == atom_key)
+            && written_gen > slot.last_seen_gen
+        {
+            slot.last_seen_gen = written_gen;
+        }
+    }
+
+    /// Clears wake targets, disposes triggers, and unsubscribes all slots before surface drop.
     pub fn clear_for_drop(&self) {
         self.set_surface_waker(None);
         self.clear_wake_sink();
         let drained = core::mem::take(&mut *self.slots.borrow_mut());
         for mut slot in drained {
+            slot.trigger.dispose();
             if let Some(unsub) = slot.unsub.take() {
                 unsub();
             }
@@ -276,10 +292,37 @@ impl SharedAtomBridge {
     }
 }
 
+fn find_bridge_in_scope(scope: Option<ScopeId>) -> Option<SharedAtomBridge> {
+    let sid = scope?;
+    try_with_runtime(|rt| {
+        let core = rt.core.borrow();
+        core.scopes
+            .find_context::<SharedAtomBridge>(sid)
+            .map(|rc| (*rc).clone())
+    })
+    .ok()
+    .flatten()
+}
+
+fn find_current_bridge_with_scope() -> Option<(ScopeId, SharedAtomBridge)> {
+    try_with_runtime(|rt| {
+        let sid = rt.current_scope.get();
+        let core = rt.core.borrow();
+        core.scopes
+            .find_context_matching::<SharedAtomBridge, (ScopeId, SharedAtomBridge)>(
+                sid,
+                |found_scope, bridge| Some((found_scope, bridge.clone())),
+            )
+    })
+    .ok()
+    .flatten()
+}
+
 /// `Copy` reactive component handle bound to a `static` [`SharedAtom<T>`].
 pub struct SharedAtomHandle<T: Send + Sync + 'static> {
     atom: &'static SharedAtom<T>,
     trigger: Trigger,
+    bridge_scope: Option<ScopeId>,
 }
 
 impl<T: Send + Sync + 'static> Clone for SharedAtomHandle<T> {
@@ -318,13 +361,19 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
     #[inline]
     pub fn set(&self, value: T) -> u64 {
         let next_gen = self.atom.set(value);
+        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+            bridge.mark_owner_write_seen(core::ptr::from_ref(self.atom) as usize, next_gen);
+        }
         self.trigger.notify();
         next_gen
     }
 
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let out = self.atom.with_mut(f);
+        let (out, next_gen) = self.atom.inner().with_mut_gen(f);
+        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+            bridge.mark_owner_write_seen(core::ptr::from_ref(self.atom) as usize, next_gen);
+        }
         self.trigger.notify();
         out
     }
@@ -342,6 +391,7 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
 pub struct SharedSignalHandle<T: Send + Sync + 'static> {
     signal: SharedSignal<T>,
     trigger: Trigger,
+    bridge_scope: Option<ScopeId>,
 }
 
 impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
@@ -372,13 +422,19 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
     #[inline]
     pub fn set(&self, value: T) -> u64 {
         let next_gen = self.signal.set(value);
+        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+            bridge.mark_owner_write_seen(Arc::as_ptr(&self.signal.inner) as usize, next_gen);
+        }
         self.trigger.notify();
         next_gen
     }
 
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let out = self.signal.with_mut(f);
+        let (out, next_gen) = self.signal.inner.with_mut_gen(f);
+        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+            bridge.mark_owner_write_seen(Arc::as_ptr(&self.signal.inner) as usize, next_gen);
+        }
         self.trigger.notify();
         out
     }
@@ -396,14 +452,18 @@ pub fn use_shared_atom<T: Send + Sync + 'static>(
     atom: &'static SharedAtom<T>,
 ) -> SharedAtomHandle<T> {
     let atom_key = core::ptr::from_ref(atom) as usize;
-    let trigger = if let Some(bridge) = try_use_context::<SharedAtomBridge>() {
+    let (trigger, bridge_scope) = if let Some((scope, bridge)) = find_current_bridge_with_scope() {
         let trig = bridge.acquire_static(atom);
         on_cleanup(move || bridge.release_slot(atom_key));
-        trig
+        (trig, Some(scope))
     } else {
-        Trigger::new()
+        (Trigger::new(), None)
     };
-    SharedAtomHandle { atom, trigger }
+    SharedAtomHandle {
+        atom,
+        trigger,
+        bridge_scope,
+    }
 }
 
 /// Subscribes the current scope to an owned [`SharedSignal<T>`].
@@ -411,15 +471,16 @@ pub fn use_shared_signal<T: Send + Sync + 'static>(
     signal: &SharedSignal<T>,
 ) -> SharedSignalHandle<T> {
     let atom_key = Arc::as_ptr(&signal.inner) as usize;
-    let trigger = if let Some(bridge) = try_use_context::<SharedAtomBridge>() {
+    let (trigger, bridge_scope) = if let Some((scope, bridge)) = find_current_bridge_with_scope() {
         let trig = bridge.acquire_owned(signal);
         on_cleanup(move || bridge.release_slot(atom_key));
-        trig
+        (trig, Some(scope))
     } else {
-        Trigger::new()
+        (Trigger::new(), None)
     };
     SharedSignalHandle {
         signal: signal.clone(),
         trigger,
+        bridge_scope,
     }
 }

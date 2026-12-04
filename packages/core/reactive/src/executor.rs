@@ -5,7 +5,6 @@ use core::fmt;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
-use std::any::Any;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::task::Wake;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
-use crate::ids::{next_gen, DrainHookId, ScopeId, TaskId};
+use crate::ids::{next_gen, DrainHookId, InlineVec, ScopeId, TaskId};
 use crate::runtime::{try_with_runtime, with_runtime, RuntimeInner, ScopeGuard};
 
 pub(crate) type BoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
@@ -216,7 +215,6 @@ impl TaskExecutor {
         slot.waker = Some(waker);
 
         surface.push_ready(id);
-        surface.wake();
         id
     }
 
@@ -276,7 +274,7 @@ impl TaskExecutor {
         }
     }
 
-    pub(crate) fn remove_drain_hook(&mut self, id: DrainHookId) -> Option<Rc<dyn Any>> {
+    pub(crate) fn remove_drain_hook(&mut self, id: DrainHookId) -> Option<Rc<dyn Fn()>> {
         let slot = self.drain_hooks.get_mut(id.index as usize)?;
         if !slot.live || slot.generation != id.generation {
             return None;
@@ -284,7 +282,7 @@ impl TaskExecutor {
         slot.live = false;
         slot.generation = next_gen(slot.generation);
         self.free_drain_hooks.push_back(id.index);
-        slot.func.take().map(|rc| Rc::new(rc) as Rc<dyn Any>)
+        slot.func.take()
     }
 }
 
@@ -342,14 +340,20 @@ where
     F: Future<Output = ()> + 'static,
 {
     with_runtime(|rt| {
-        let mut core = rt.core.borrow_mut();
-        if !core.scopes.is_alive(scope) {
-            return None;
-        }
-        let id = core
-            .executor
-            .spawn(scope, &rt.surface_wake, Box::pin(future));
-        core.scopes.nodes[scope.index as usize].owned_tasks.push(id);
+        let id = {
+            let mut core = rt.core.borrow_mut();
+            if !core.scopes.is_alive(scope) {
+                return None;
+            }
+            let id = core
+                .executor
+                .spawn(scope, &rt.surface_wake, Box::pin(future));
+            core.scopes.nodes[scope.index as usize].owned_tasks.push(id);
+            id
+        };
+        // Invoke `host_waker.wake()` strictly AFTER dropping `rt.core.borrow_mut()` so
+        // synchronous same-thread wakers calling `rt.has_dirty_work()` never hit a BorrowError!
+        rt.surface_wake.wake();
         Some(Task { id })
     })
 }
@@ -370,27 +374,30 @@ pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<
     })
 }
 
-/// Runs all live pre-poll drain hooks if `wake_pending` was latched.
+/// Runs all live pre-poll drain hooks if `wake_pending` was latched (0 heap allocs for `<= 8` hooks).
 pub(crate) fn run_drain_hooks_if_woken(rt: &Rc<RuntimeInner>) {
     if !rt.surface_wake.take_wake_pending() {
         return;
     }
-    let hooks: Vec<(ScopeId, Rc<dyn Fn()>)> = {
+    let mut hooks: InlineVec<(ScopeId, Rc<dyn Fn()>), 8> = InlineVec::new();
+    {
         let core = rt.core.borrow();
-        core.executor
-            .drain_hooks
-            .iter()
-            .filter(|h| h.live && core.scopes.is_alive(h.owner_scope))
-            .filter_map(|h| h.func.as_ref().map(|f| (h.owner_scope, Rc::clone(f))))
-            .collect()
-    };
-    for (owner_scope, hook) in hooks {
+        for h in &core.executor.drain_hooks {
+            if h.live
+                && core.scopes.is_alive(h.owner_scope)
+                && let Some(ref f) = h.func
+            {
+                hooks.push((h.owner_scope, Rc::clone(f)));
+            }
+        }
+    }
+    hooks.drain_fifo(|(owner_scope, hook)| {
         let _guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
         let outcome = catch_boundary_panic(move || hook());
         if let Err(err) = outcome {
             report_error_in_scope(rt, owner_scope, err);
         }
-    }
+    });
 }
 
 /// Strict `poll_work(&Waker) -> bool` implementation (§3.3):
@@ -545,16 +552,21 @@ pub(crate) fn poll_work_inner(rt: &Rc<RuntimeInner>, host_waker: &Waker) -> bool
         return true;
     }
 
-    // Arm `host_waker` and double-check under lock so zero wakes can be lost!
-    let mut guard = rt
-        .surface_wake
-        .host_waker
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    *guard = Some(host_waker.clone());
-    rt.surface_wake.wake_pending.load(Ordering::SeqCst)
-        || rt.surface_wake.has_ready_tasks()
-        || rt.has_dirty_work()
+    // Arm `host_waker` and double-check cross-thread wake state under lock; drop replaced waker
+    // and check UI-thread `has_dirty_work()` strictly outside the mutex.
+    let (woken, old_waker) = {
+        let mut guard = rt
+            .surface_wake
+            .host_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let old = guard.replace(host_waker.clone());
+        let woken = rt.surface_wake.wake_pending.load(Ordering::SeqCst)
+            || rt.surface_wake.has_ready_tasks();
+        (woken, old)
+    };
+    drop(old_waker);
+    woken || rt.has_dirty_work()
 }
 
 /// Strictly arm-only, 100% cancellation-safe future returned by
@@ -582,19 +594,22 @@ impl Future for WaitForWork {
         {
             return Poll::Ready(());
         }
-        // Arm host_waker and double-check strictly under lock.
-        let mut guard = self
-            .rt
-            .surface_wake
-            .host_waker
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        *guard = Some(cx.waker().clone());
-        let ready = self.rt.surface_wake.wake_pending.load(Ordering::SeqCst)
-            || self.rt.surface_wake.has_ready_tasks()
-            || self.rt.has_dirty_work();
-        drop(guard);
-        if ready {
+        // Arm host_waker and double-check cross-thread wake state under lock; drop replaced waker
+        // and check UI-thread `has_dirty_work()` strictly outside the mutex.
+        let (woken, old_waker) = {
+            let mut guard = self
+                .rt
+                .surface_wake
+                .host_waker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let old = guard.replace(cx.waker().clone());
+            let woken = self.rt.surface_wake.wake_pending.load(Ordering::SeqCst)
+                || self.rt.surface_wake.has_ready_tasks();
+            (woken, old)
+        };
+        drop(old_waker);
+        if woken || self.rt.has_dirty_work() {
             Poll::Ready(())
         } else {
             Poll::Pending

@@ -69,14 +69,18 @@ impl<T: Send + Sync + 'static> AtomInner<T> {
         next_gen
     }
 
-    pub(crate) fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(crate) fn with_mut_gen<R>(&self, f: impl FnOnce(&mut T) -> R) -> (R, u64) {
         let out = {
             let mut val = self.value.write().unwrap_or_else(PoisonError::into_inner);
             f(&mut val)
         };
         let next_gen = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.notify_subscribers(next_gen);
-        out
+        (out, next_gen)
+    }
+
+    pub(crate) fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.with_mut_gen(f).0
     }
 
     pub(crate) fn update_if(&self, f: impl FnOnce(&mut T) -> bool) -> bool {

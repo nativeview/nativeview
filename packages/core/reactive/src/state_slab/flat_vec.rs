@@ -6,6 +6,10 @@ use nativeview_store::{FlatResource, ValidatedWords};
 
 use super::flat_state::{combine_type_tag, FlatState, FlatStateOwned, SlabData};
 
+/// Hard cap on zero-sized `Vec<T>` (`FIXED_WORDS == Some(0)`) element counts in untrusted
+/// snapshots to prevent OOM/DoS via crafted `count = u32::MAX` payloads.
+pub const MAX_ZST_VEC_LEN: usize = 65_536;
+
 /// Zero-copy read-only view over a flat `Vec<T: FlatState>` stored in `StateSlab`'s `SpanPool<u32>`.
 pub struct FlatSlice<'a, T: FlatState> {
     words: &'a [u32],
@@ -180,6 +184,15 @@ impl<T: FlatState> FlatState for Vec<T> {
     fn validate_words(words: &[u32]) -> Option<usize> {
         let count = *words.first()? as usize;
         if let Some(w) = T::FIXED_WORDS {
+            if w == 0 {
+                if count > MAX_ZST_VEC_LEN {
+                    return None;
+                }
+                if count > 0 && T::validate_words(&[])? != 0 {
+                    return None;
+                }
+                return Some(1);
+            }
             let total = 1usize.checked_add(count.checked_mul(w)?)?;
             if words.len() < total {
                 return None;
@@ -196,22 +209,20 @@ impl<T: FlatState> FlatState for Vec<T> {
             if words.len() < header_end {
                 return None;
             }
-            let mut max_end = header_end;
+            let mut cursor = header_end;
             for i in 0..count {
                 let off = words[1 + i * 2] as usize;
                 let len = words[1 + i * 2 + 1] as usize;
-                if off < header_end {
+                if off != cursor {
                     return None;
                 }
                 let end = off.checked_add(len)?;
                 if end > words.len() || T::validate_words(&words[off..end])? != len {
                     return None;
                 }
-                if end > max_end {
-                    max_end = end;
-                }
+                cursor = end;
             }
-            Some(max_end)
+            Some(cursor)
         }
     }
 
@@ -264,7 +275,15 @@ impl<R: FlatResource> FlatState for FlatRes<R> {
 
     #[inline]
     fn write_to_slab(&self, words_out: &mut Vec<u32>, _bytes_out: &mut Vec<u8>) {
-        let _ = self.0.write_words(words_out);
+        let start = words_out.len();
+        let ok = self.0.write_words(words_out);
+        if !ok {
+            words_out.truncate(start);
+        }
+        assert!(
+            ok,
+            "FlatRes::write_to_slab failed: FlatResource::write_words returned false"
+        );
     }
     #[inline]
     fn validate_slab_bytes(data: SlabData<'_>) -> bool {
@@ -285,7 +304,14 @@ impl<R: FlatResource> FlatState for FlatRes<R> {
         let len_idx = out.len();
         out.push(0);
         let start = out.len();
-        let _ = self.0.write_words(out);
+        let ok = self.0.write_words(out);
+        if !ok {
+            out.truncate(len_idx);
+        }
+        assert!(
+            ok,
+            "FlatRes::encode_words failed: FlatResource::write_words returned false"
+        );
         out[len_idx] = u32::try_from(out.len() - start).expect("FlatRes word length overflow");
     }
     #[inline]

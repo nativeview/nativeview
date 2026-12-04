@@ -5,9 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, dispose_scope, has_current_runtime, in_scope, on_cleanup,
-    Callback, FlushMode, LocalSignal, ReactiveError, ReactiveRuntime, ScopeId, Signal, StoredValue,
-    CHUNK,
+    create_child_scope, create_effect_in_scope, current_scope_id, dispose_scope,
+    has_current_runtime, in_scope, on_cleanup, Callback, FlatState, FlatStateOwned, FlushMode,
+    LocalSignal, ReactiveError, ReactiveRuntime, ScopeId, Signal, SlabData, StoredValue, CHUNK,
 };
 
 struct DropTracker {
@@ -260,4 +260,135 @@ fn runtime_drop_keeps_runtime_entered_during_root_cleanups() {
     }
     assert!(saw_runtime.get());
     assert!(saw_disposed.get());
+}
+
+#[test]
+fn signal_with_view_allows_reading_signals_writing_local_and_creating_scopes_and_effects() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let text = Signal::new(String::from("hello"));
+        let num = Signal::new(10i32);
+        let local = LocalSignal::new(1i32);
+        let effect_seen = Rc::new(Cell::new(0usize));
+
+        let seen_c = Rc::clone(&effect_seen);
+        let len = text.with_view(|s: &str| {
+            // 1. Read a second flat Signal inside `with_view`.
+            assert_eq!(num.get(), 10);
+            // 2. Write a LocalSignal inside `with_view`.
+            local.set(42);
+            // 3. Create a child scope AND an Effect that reads `text` (subscribing via RuntimeCore
+            //    while `state_slab` is borrowed read-only!).
+            let child = create_child_scope(ScopeId::ROOT).expect("child");
+            create_effect_in_scope(child, move || {
+                let n = text.with_view(str::len) + local.get() as usize;
+                seen_c.set(n);
+            });
+            // 4. Attempting to mutate a flat Signal while `state_slab` is read-borrowed returns
+            //    `Err(ReactiveError::BorrowConflict)` cleanly instead of panicking.
+            assert_eq!(num.try_set(99), Err(ReactiveError::BorrowConflict));
+            s.len()
+        });
+
+        assert_eq!(len, 5);
+        assert_eq!(effect_seen.get(), 5 + 42);
+        text.set_str("world!!");
+        assert_eq!(effect_seen.get(), 7 + 42);
+    });
+}
+
+struct ReentrantDropFlat {
+    val: u32,
+    probe_sig: Signal<i32>,
+    observed: Rc<Cell<i32>>,
+}
+
+impl Drop for ReentrantDropFlat {
+    fn drop(&mut self) {
+        // Reading a flat signal inside Drop proves StateSlab::borrow_mut() was already released!
+        if let Ok(v) = self.probe_sig.try_peek() {
+            self.observed.set(v);
+        }
+    }
+}
+
+impl FlatState for ReentrantDropFlat {
+    const TYPE_TAG: u64 = 0x1122_3344_5566_7788;
+    const FIXED_WORDS: Option<usize> = Some(1);
+    type View<'a> = u32;
+
+    fn write_to_slab(&self, words_out: &mut Vec<u32>, _bytes_out: &mut Vec<u8>) {
+        words_out.push(self.val);
+    }
+    fn validate_slab_bytes(data: SlabData<'_>) -> bool {
+        matches!(data, SlabData::Words([_]))
+    }
+    fn view_from_slab<'a>(data: SlabData<'a>) -> Self::View<'a> {
+        match data {
+            SlabData::Words([w, ..]) => *w,
+            _ => 0,
+        }
+    }
+    fn encode_words(&self, out: &mut Vec<u32>) {
+        out.push(self.val);
+    }
+    fn validate_words(words: &[u32]) -> Option<usize> {
+        (!words.is_empty()).then_some(1)
+    }
+    fn view_from_words<'a>(words: &'a [u32]) -> (Self::View<'a>, usize) {
+        (words.first().copied().unwrap_or(0), 1)
+    }
+}
+
+impl FlatStateOwned for ReentrantDropFlat {
+    fn from_slab(data: SlabData<'_>) -> Self {
+        Self {
+            val: Self::view_from_slab(data),
+            probe_sig: Signal::new(0i32),
+            observed: Rc::new(Cell::new(0)),
+        }
+    }
+    fn decode_words(words: &[u32]) -> Option<(Self, usize)> {
+        Some((
+            Self {
+                val: *words.first()?,
+                probe_sig: Signal::new(0i32),
+                observed: Rc::new(Cell::new(0)),
+            },
+            1,
+        ))
+    }
+}
+
+#[test]
+fn write_signal_try_set_on_disposed_drops_payload_outside_slab_borrow() {
+    let rt = ReactiveRuntime::new();
+    rt.run(|| {
+        let probe = Signal::new(123i32);
+        let observed = Rc::new(Cell::new(0i32));
+        let child = create_child_scope(ScopeId::ROOT).expect("child");
+        let sig = Signal::new_in_scope(
+            child,
+            ReentrantDropFlat {
+                val: 1,
+                probe_sig: probe,
+                observed: Rc::clone(&observed),
+            },
+        );
+        let ws = sig.write_only();
+        dispose_scope(child);
+
+        observed.set(0);
+        let res = ws.try_set(ReentrantDropFlat {
+            val: 2,
+            probe_sig: probe,
+            observed: Rc::clone(&observed),
+        });
+        assert_eq!(res, Err(ReactiveError::Disposed));
+        assert_eq!(
+            observed.get(),
+            123,
+            "rejected WriteSignal::try_set value must drop strictly outside StateSlab borrow_mut"
+        );
+    });
 }

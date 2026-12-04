@@ -1,19 +1,22 @@
 //! Scope ownership tree, typed context lookup, `on_cleanup` / `on_node_cleanup`, and
 //! stack-local 3-phase panic-isolated `dispose_scope`.
 
+mod dispose;
+
 use std::any::{Any, TypeId};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
 use nativeview_abi::xxh64;
 
-use crate::boundary::catch_boundary_panic;
+use crate::boundary::ErrorContext;
 use crate::ids::{
-    next_gen, CallbackId, DerivedPropId, DrainHookId, EffectId, FieldId, InlineVec, LocalId,
-    MemoId, ScopeId, SlotId, StoredId, TaskId, TriggerId,
+    CallbackId, DerivedPropId, DrainHookId, EffectId, FieldId, InlineVec, LocalId, MemoId, ScopeId,
+    SlotId, StoredId, TaskId, TriggerId,
 };
-use crate::local_slab::DeferredSlotDrop;
-use crate::runtime::{with_runtime, RuntimeCore, RuntimeInner};
+use crate::runtime::{with_runtime, RuntimeCore};
+
+pub(crate) use dispose::dispose_scope_inner;
 
 /// Lifecycle state of a scope node.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -44,6 +47,7 @@ pub(crate) struct ScopeNode {
     pub(crate) children: Vec<ScopeId>,
     pub(crate) state: ScopeState,
     pub(crate) faulted: bool,
+    pub(crate) has_error_boundary: bool,
     pub(crate) contexts: Vec<(TypeId, Rc<dyn Any>)>,
     pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
     pub(crate) node_cleanups: Vec<NodeCleanupEntry>,
@@ -72,6 +76,7 @@ impl ScopeNode {
             children: Vec::new(),
             state: ScopeState::Alive,
             faulted: false,
+            has_error_boundary: false,
             contexts: Vec::new(),
             cleanups: Vec::new(),
             node_cleanups: Vec::new(),
@@ -98,6 +103,7 @@ impl ScopeNode {
         self.children.clear();
         self.state = ScopeState::Alive;
         self.faulted = false;
+        self.has_error_boundary = false;
         self.contexts.clear();
         self.cleanups.clear();
         self.node_cleanups.clear();
@@ -140,11 +146,51 @@ impl ScopeTree {
         !self.is_alive(id)
     }
 
+    /// Walks `id` and its `parent` chain up to (and stopping at) the nearest `ErrorContext`
+    /// boundary scope, returning `true` if `id` or any ancestor inside the same boundary faulted.
     #[inline]
-    pub(crate) fn is_faulted(&self, id: ScopeId) -> bool {
-        self.nodes
-            .get(id.index as usize)
-            .is_some_and(|n| n.generation == id.generation && n.faulted)
+    pub(crate) fn is_faulted(&self, mut id: ScopeId) -> bool {
+        loop {
+            let Some(node) = self.nodes.get(id.index as usize) else {
+                return false;
+            };
+            if node.generation != id.generation || node.state == ScopeState::Dead {
+                return false;
+            }
+            if node.has_error_boundary {
+                return node.faulted;
+            }
+            if node.faulted {
+                return true;
+            }
+            match node.parent {
+                Some(parent) => id = parent,
+                None => return false,
+            }
+        }
+    }
+
+    /// Clears `faulted` across `root` and all live descendant scopes (used on `ErrorContext::clear_errors`).
+    pub(crate) fn clear_subtree_faults(&mut self, root: ScopeId) {
+        if !self.is_alive(root) {
+            return;
+        }
+        let mut stack: InlineVec<ScopeId, 16> = InlineVec::new();
+        stack.push(root);
+        while let Some(sid) = stack.pop() {
+            if !self.is_alive(sid) {
+                continue;
+            }
+            let node = &mut self.nodes[sid.index as usize];
+            node.faulted = false;
+            let child_count = node.children.len();
+            for i in 0..child_count {
+                let child = self.nodes[sid.index as usize].children[i];
+                if self.is_alive(child) {
+                    stack.push(child);
+                }
+            }
+        }
     }
 
     #[inline]
@@ -200,7 +246,11 @@ impl ScopeTree {
         }
         let tid = TypeId::of::<T>();
         let rc: Rc<dyn Any> = Rc::new(value);
-        let ctxs = &mut self.nodes[scope.index as usize].contexts;
+        let node = &mut self.nodes[scope.index as usize];
+        if tid == TypeId::of::<ErrorContext>() {
+            node.has_error_boundary = true;
+        }
+        let ctxs = &mut node.contexts;
         if let Some(entry) = ctxs.iter_mut().find(|(t, _)| *t == tid) {
             entry.1 = rc;
         } else {
@@ -251,250 +301,6 @@ impl ScopeTree {
     }
 }
 
-/// Stack-local 3-phase panic-isolated scope disposal (`dispose_scope_with_payload`).
-///
-/// Uses strictly stack-local [`InlineVec`] buffers (zero shared runtime scratch `RefCell`
-/// borrows), so nested / re-entrant `dispose_scope` calls inside `on_cleanup` or `T::drop` are
-/// 100% sound.
-pub(crate) fn dispose_scope_inner(
-    rt: &RuntimeInner,
-    target: ScopeId,
-    mut node_payload: Option<&mut dyn Any>,
-) {
-    // Stack-local stolen resources (zero shared runtime scratch!).
-    let mut scopes_postorder: InlineVec<ScopeId, 16> = InlineVec::new();
-    let mut stolen_tasks: InlineVec<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'static>>, 8> =
-        InlineVec::new();
-    let mut stolen_cleanups: InlineVec<Box<dyn FnOnce()>, 16> = InlineVec::new();
-    let mut stolen_node_cleanups: InlineVec<NodeCleanupEntry, 16> = InlineVec::new();
-    let mut stolen_flat: InlineVec<SlotId, 16> = InlineVec::new();
-    let mut stolen_local: InlineVec<LocalId, 16> = InlineVec::new();
-    let mut stolen_stored: InlineVec<StoredId, 16> = InlineVec::new();
-    let mut stolen_triggers: InlineVec<TriggerId, 16> = InlineVec::new();
-    let mut stolen_memos: InlineVec<MemoId, 16> = InlineVec::new();
-    let mut stolen_effects: InlineVec<EffectId, 16> = InlineVec::new();
-    let mut stolen_callbacks: InlineVec<CallbackId, 8> = InlineVec::new();
-    let mut stolen_drain_hooks: InlineVec<DrainHookId, 4> = InlineVec::new();
-    let mut stolen_derived_props: InlineVec<DerivedPropId, 8> = InlineVec::new();
-    let mut stolen_fields: InlineVec<FieldId, 8> = InlineVec::new();
-    let mut stolen_contexts: InlineVec<Rc<dyn Any>, 8> = InlineVec::new();
-
-    // -----------------------------------------------------------------------
-    // Phase 1: Mark & Steal (brief mutable borrow of RuntimeCore)
-    // -----------------------------------------------------------------------
-    {
-        let mut core = rt.core.borrow_mut();
-        if !core.scopes.is_alive(target) {
-            return;
-        }
-
-        // Collect subtree in post-order (deepest descendants first) without recursion overflow.
-        let mut stack: InlineVec<(ScopeId, bool), 16> = InlineVec::new();
-        stack.push((target, false));
-        while let Some((sid, visited)) = stack.pop() {
-            if visited {
-                scopes_postorder.push(sid);
-                continue;
-            }
-            if !core.scopes.is_alive(sid) {
-                continue;
-            }
-            // Mark Disposing immediately so any subsequent checks see `is_alive == false`.
-            core.scopes.nodes[sid.index as usize].state = ScopeState::Disposing;
-            stack.push((sid, true));
-            let child_count = core.scopes.nodes[sid.index as usize].children.len();
-            for i in 0..child_count {
-                let child = core.scopes.nodes[sid.index as usize].children[i];
-                if core.scopes.is_alive(child) {
-                    stack.push((child, false));
-                }
-            }
-        }
-
-        // Detach target from its parent's children list.
-        if let Some(parent_id) = core.scopes.nodes[target.index as usize].parent
-            && core.scopes.is_alive(parent_id)
-        {
-            core.scopes.nodes[parent_id.index as usize]
-                .children
-                .retain(|&c| c != target);
-        }
-
-        // Steal all owned handles, tasks, cleanups, and contexts from collected scopes.
-        // We iterate post-order (children before parents) and push cleanups so LIFO drain runs
-        // parents' cleanups after children's (or within each scope LIFO).
-        // Specifically: push parent-to-child? Wait: `scopes_postorder` is [child, ..., target].
-        // Pushing cleanups in FIFO order within each scope from target -> child means `drain_lifo`
-        // runs child cleanups LIFO first, then parent cleanups LIFO!
-        // Let's collect scopes into a small list and iterate in reverse (parent -> child) for
-        // cleanups, or drain each scope's cleanups LIFO in post-order directly!
-        let mut scope_list: InlineVec<ScopeId, 16> = InlineVec::new();
-        scopes_postorder.drain_fifo(|sid| scope_list.push(sid));
-
-        // Walk post-order (children first, then parents) to steal tasks/handles.
-        let mut post_copy: InlineVec<ScopeId, 16> = InlineVec::new();
-        scope_list.drain_fifo(|sid| {
-            post_copy.push(sid);
-            let core = &mut *core;
-            let node = &mut core.scopes.nodes[sid.index as usize];
-            node.children.clear();
-            for tid in node.owned_tasks.drain(..) {
-                if let Some(fut) = core.executor.cancel_and_take_task(tid) {
-                    stolen_tasks.push(fut);
-                }
-            }
-            // Reverse each scope's cleanups onto `stolen_cleanups`? Better: push in reverse so
-            // FIFO drain executes child cleanups in LIFO order before parent cleanups in LIFO order!
-            while let Some(cb) = node.cleanups.pop() {
-                stolen_cleanups.push(cb);
-            }
-            while let Some(ncb) = node.node_cleanups.pop() {
-                stolen_node_cleanups.push(ncb);
-            }
-            for id in node.owned_flat.drain(..) {
-                stolen_flat.push(id);
-            }
-            for id in node.owned_local.drain(..) {
-                stolen_local.push(id);
-            }
-            for id in node.owned_stored.drain(..) {
-                stolen_stored.push(id);
-            }
-            for id in node.owned_triggers.drain(..) {
-                stolen_triggers.push(id);
-            }
-            for id in node.owned_memos.drain(..) {
-                stolen_memos.push(id);
-            }
-            for id in node.owned_effects.drain(..) {
-                stolen_effects.push(id);
-            }
-            for id in node.owned_callbacks.drain(..) {
-                stolen_callbacks.push(id);
-            }
-            for id in node.owned_drain_hooks.drain(..) {
-                stolen_drain_hooks.push(id);
-            }
-            for id in node.owned_derived_props.drain(..) {
-                stolen_derived_props.push(id);
-            }
-            for id in node.owned_fields.drain(..) {
-                stolen_fields.push(id);
-            }
-            for (_, ctx) in node.contexts.drain(..) {
-                stolen_contexts.push(ctx);
-            }
-        });
-        scopes_postorder = post_copy;
-    }
-    // `core` borrow is RELEASED here!
-
-    // -----------------------------------------------------------------------
-    // Phase 2: Panic-Isolated User Teardown (outside ALL runtime borrows!)
-    // -----------------------------------------------------------------------
-    stolen_tasks.drain_fifo(|fut| {
-        let _ = catch_boundary_panic(move || drop(fut));
-    });
-
-    stolen_cleanups.drain_fifo(|cb| {
-        let _ = catch_boundary_panic(cb);
-    });
-
-    let mut fallback_unit: () = ();
-    stolen_node_cleanups.drain_fifo(|entry| {
-        let node_scope_disposing = rt.core.borrow().scopes.is_disposing_or_dead(entry.node_scope);
-        let payload_ref: &mut dyn Any = match node_payload.as_deref_mut() {
-            Some(p) => p,
-            None => &mut fallback_unit,
-        };
-        let _ = catch_boundary_panic(move || (entry.func)(payload_ref, node_scope_disposing));
-    });
-
-    // Drop stolen contexts outside borrows (in case a context holds a custom `Drop` like SuspendGuard).
-    stolen_contexts.drain_lifo(|ctx| {
-        let _ = catch_boundary_panic(move || drop(ctx));
-    });
-
-    // -----------------------------------------------------------------------
-    // Phase 3: Unlink & Recycle (brief borrow to unlink & extract deferred drops,
-    // then drop payloads strictly outside borrows!)
-    // -----------------------------------------------------------------------
-    let mut deferred_drops: InlineVec<DeferredSlotDrop, 16> = InlineVec::new();
-    let mut deferred_anys: InlineVec<Rc<dyn Any>, 16> = InlineVec::new();
-
-    {
-        let mut core = rt.core.borrow_mut();
-
-        stolen_effects.drain_fifo(|eid| {
-            if let Some(rc) = core.dispose_effect_slot(eid) {
-                deferred_anys.push(rc);
-            }
-        });
-        stolen_memos.drain_fifo(|mid| {
-            if let Some(rc) = core.dispose_memo_slot(mid) {
-                deferred_anys.push(rc);
-            }
-        });
-        stolen_flat.drain_fifo(|sid| {
-            let _ = core.state_slab.free_slot(sid);
-        });
-        stolen_local.drain_fifo(|lid| {
-            if let Some(dd) = core.dispose_local_entry(lid) {
-                deferred_drops.push(dd);
-            }
-        });
-        stolen_stored.drain_fifo(|sid| {
-            if let Some(dd) = core.dispose_stored_entry(sid) {
-                deferred_drops.push(dd);
-            }
-        });
-        stolen_triggers.drain_fifo(|tid| {
-            core.dispose_trigger_slot(tid);
-        });
-        stolen_callbacks.drain_fifo(|cid| {
-            if let Some(rc) = core.dispose_callback_slot(cid) {
-                deferred_anys.push(rc);
-            }
-        });
-        stolen_drain_hooks.drain_fifo(|dhid| {
-            if let Some(rc) = core.executor.remove_drain_hook(dhid) {
-                deferred_anys.push(rc);
-            }
-        });
-        stolen_derived_props.drain_fifo(|dpid| {
-            if let Some(rc) = core.dispose_derived_prop(dpid) {
-                deferred_anys.push(rc);
-            }
-        });
-        stolen_fields.drain_fifo(|fid| {
-            if let Some(rc) = core.dispose_field_entry(fid) {
-                deferred_anys.push(rc);
-            }
-        });
-
-        // Bump generation and recycle scope indices (never recycle ROOT index 0 into free_list).
-        scopes_postorder.drain_fifo(|sid| {
-            let node = &mut core.scopes.nodes[sid.index as usize];
-            if node.generation == sid.generation {
-                node.generation = next_gen(node.generation);
-                node.state = ScopeState::Dead;
-                node.parent = None;
-                if sid.index != 0 {
-                    core.scopes.free_list.push_back(sid.index);
-                }
-            }
-        });
-    }
-
-    // Drop extracted user payloads strictly outside all runtime borrows (panic-isolated!).
-    deferred_drops.drain_fifo(|dd| {
-        let _ = catch_boundary_panic(move || dd.run());
-    });
-    deferred_anys.drain_fifo(|rc| {
-        let _ = catch_boundary_panic(move || drop(rc));
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Public Scope & Context APIs
 // ---------------------------------------------------------------------------
@@ -509,6 +315,12 @@ pub fn current_scope_id() -> ScopeId {
 #[inline]
 pub fn is_scope_alive(scope: ScopeId) -> bool {
     with_runtime(|rt| rt.core.borrow().scopes.is_alive(scope))
+}
+
+/// Returns `true` if `scope` (or any ancestor up to the nearest `ErrorContext` boundary) is faulted.
+#[inline]
+pub fn is_scope_faulted(scope: ScopeId) -> bool {
+    with_runtime(|rt| rt.core.borrow().scopes.is_faulted(scope))
 }
 
 /// Returns `true` if the active scope (or any ancestor up to the nearest boundary) is faulted.
@@ -577,6 +389,19 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
     });
 }
 
+/// Registers a cleanup closure to run LIFO when an explicit `scope` is disposed.
+#[inline]
+pub fn on_cleanup_in_scope(scope: ScopeId, f: impl FnOnce() + 'static) {
+    with_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        if core.scopes.is_alive(scope) {
+            core.scopes.nodes[scope.index as usize]
+                .cleanups
+                .push(Box::new(f));
+        }
+    });
+}
+
 /// Registers a type-erased node cleanup callback on the current scope, receiving `&mut dyn Any`
 /// (e.g. `&mut Transaction` passed by `core/view`) and `node_scope_disposing: bool`.
 #[inline]
@@ -586,6 +411,26 @@ pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) +
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(sid) {
             core.scopes.nodes[sid.index as usize]
+                .node_cleanups
+                .push(NodeCleanupEntry {
+                    node_scope,
+                    func: Box::new(f),
+                });
+        }
+    });
+}
+
+/// Registers a type-erased node cleanup callback on an explicit `scope`.
+#[inline]
+pub fn on_node_cleanup_in_scope(
+    scope: ScopeId,
+    node_scope: ScopeId,
+    f: impl FnOnce(&mut dyn Any, bool) + 'static,
+) {
+    with_runtime(|rt| {
+        let mut core = rt.core.borrow_mut();
+        if core.scopes.is_alive(scope) {
+            core.scopes.nodes[scope.index as usize]
                 .node_cleanups
                 .push(NodeCleanupEntry {
                     node_scope,

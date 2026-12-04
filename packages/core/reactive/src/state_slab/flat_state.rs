@@ -289,7 +289,16 @@ impl FlatState for String {
     }
     #[inline]
     fn encode_words(&self, out: &mut Vec<u32>) {
-        let _ = write_str_words(out, self.as_str(), MAX_NESTED_STR_BYTES);
+        let start = out.len();
+        let ok = write_str_words(out, self.as_str(), MAX_NESTED_STR_BYTES);
+        if !ok {
+            out.truncate(start);
+        }
+        assert!(
+            ok,
+            "String::encode_words failed: length {} exceeds MAX_NESTED_STR_BYTES ({MAX_NESTED_STR_BYTES})",
+            self.len()
+        );
     }
     #[inline]
     fn validate_words(words: &[u32]) -> Option<usize> {

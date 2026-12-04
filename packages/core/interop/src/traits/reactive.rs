@@ -16,8 +16,8 @@ use nativeview_abi::{
     NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 use nativeview_reactive::{
-    current_scope_id, provide_context, provide_context_in_scope, try_use_context, LocalSignal,
-    ScopeId, Trigger,
+    batch, current_scope_id, has_current_runtime, provide_context, provide_context_in_scope,
+    try_use_context, LocalSignal, ScopeId, Trigger,
 };
 
 use super::{
@@ -163,12 +163,20 @@ impl ReactiveTraitStore {
             };
             (target, guard.any_trigger)
         };
-        // Notify strictly outside RefCell borrow!
-        if let Some(t) = target_trig {
-            t.notify();
-        }
-        if let Some(t) = any_trig {
-            t.notify();
+        // Notify strictly outside RefCell borrow, batched so observers reading both `K` and
+        // `use_environment()` run once in `FlushMode::Auto`.
+        let notify = || {
+            if let Some(t) = target_trig {
+                t.notify();
+            }
+            if let Some(t) = any_trig {
+                t.notify();
+            }
+        };
+        if has_current_runtime() {
+            batch(notify);
+        } else {
+            notify();
         }
         true
     }
@@ -198,8 +206,15 @@ impl ReactiveTraitStore {
             ];
             (mask, trigs)
         };
-        for t in triggers.into_iter().flatten() {
-            t.notify();
+        let notify = || {
+            for t in triggers.into_iter().flatten() {
+                t.notify();
+            }
+        };
+        if has_current_runtime() {
+            batch(notify);
+        } else {
+            notify();
         }
         mask
     }
@@ -238,15 +253,22 @@ impl ReactiveTraitStore {
             }
         }
 
-        for t in &mut stack_trigs[..stack_len] {
-            if let Some(trig) = t.take() {
-                trig.notify();
+        let notify = || {
+            for t in &mut stack_trigs[..stack_len] {
+                if let Some(trig) = t.take() {
+                    trig.notify();
+                }
             }
-        }
-        if let Some(extra) = custom_trigs {
-            for trig in extra {
-                trig.notify();
+            if let Some(extra) = custom_trigs {
+                for trig in extra {
+                    trig.notify();
+                }
             }
+        };
+        if has_current_runtime() {
+            batch(notify);
+        } else {
+            notify();
         }
     }
 }

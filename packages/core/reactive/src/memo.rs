@@ -63,6 +63,7 @@ pub(crate) struct MemoSlot {
     pub(crate) owner_scope: ScopeId,
     pub(crate) state: MemoState,
     pub(crate) version: u64,
+    pub(crate) visit_epoch: u64,
     pub(crate) subs: InlineSubSet,
     pub(crate) deps: Vec<(DepId, u64)>,
     pub(crate) evaluator: Option<Rc<dyn MemoEvaluator>>,
@@ -78,6 +79,7 @@ impl RuntimeCore {
             m.live = false;
             m.generation = next_gen(m.generation);
             m.state = MemoState::Dirty;
+            m.visit_epoch = 0;
             m.subs.clear();
             let deps = core::mem::take(&mut m.deps);
             let eval = m.evaluator.take();
@@ -85,9 +87,10 @@ impl RuntimeCore {
             (deps, eval)
         };
         let obs = ObserverId::Memo(id);
-        for (dep, _) in old_deps {
+        for &(dep, _) in &old_deps {
             self.unsubscribe_dep(dep, obs);
         }
+        self.return_dep_scratch(old_deps);
         eval_rc.map(|rc| rc as Rc<dyn Any>)
     }
 }
@@ -340,6 +343,7 @@ impl<T: 'static> Memo<T> {
                 m.owner_scope = scope;
                 m.state = MemoState::Dirty;
                 m.version = 0;
+                m.visit_epoch = 0;
                 m.subs.clear();
                 m.deps.clear();
                 m.evaluator = Some(eval);
@@ -352,6 +356,7 @@ impl<T: 'static> Memo<T> {
                     owner_scope: scope,
                     state: MemoState::Dirty,
                     version: 0,
+                    visit_epoch: 0,
                     subs: InlineSubSet::new(),
                     deps: Vec::new(),
                     evaluator: Some(eval),

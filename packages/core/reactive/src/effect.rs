@@ -8,6 +8,7 @@
 //!    `next_wave`, guaranteeing termination in `<= MAX_FLUSH_PASSES = 16` purely synchronous waves.
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::rc::Rc;
 
@@ -30,6 +31,15 @@ pub(crate) struct WaveKey {
     pub(crate) effect_id: EffectId,
 }
 
+pub(crate) type PayloadEffectCallback = Rc<RefCell<dyn FnMut(&mut dyn Any)>>;
+
+/// Stored effect closure representation (0 extra heap wrapper allocations on create or teardown).
+#[derive(Clone)]
+pub(crate) enum EffectFn {
+    Plain(Rc<dyn Fn()>),
+    WithPayload(PayloadEffectCallback),
+}
+
 pub(crate) struct EffectSlot {
     pub(crate) generation: u32,
     pub(crate) live: bool,
@@ -40,7 +50,7 @@ pub(crate) struct EffectSlot {
     pub(crate) queued: bool,
     pub(crate) has_run: bool,
     pub(crate) deps: Vec<(DepId, u64)>,
-    pub(crate) run_fn: Option<Rc<dyn Fn()>>,
+    pub(crate) run_fn: Option<EffectFn>,
 }
 
 /// Summary returned by [`flush`] / [`crate::ReactiveRuntime::flush`].
@@ -55,8 +65,8 @@ pub struct FlushResult {
 }
 
 impl RuntimeCore {
-    pub(crate) fn dispose_effect_slot(&mut self, id: EffectId) -> Option<Rc<dyn Any>> {
-        let (old_deps, run_rc) = {
+    pub(crate) fn dispose_effect_slot(&mut self, id: EffectId) -> Option<EffectFn> {
+        let (old_deps, run_fn) = {
             let e = self.effects.get_mut(id.index as usize)?;
             if !e.live || e.generation != id.generation {
                 return None;
@@ -71,10 +81,11 @@ impl RuntimeCore {
             (deps, run)
         };
         let obs = ObserverId::Effect(id);
-        for (dep, _) in old_deps {
+        for &(dep, _) in &old_deps {
             self.unsubscribe_dep(dep, obs);
         }
-        run_rc.map(|rc| Rc::new(rc) as Rc<dyn Any>)
+        self.return_dep_scratch(old_deps);
+        run_fn
     }
 }
 
@@ -161,6 +172,27 @@ pub fn create_effect(f: impl Fn() + 'static) -> EffectId {
 
 /// Creates a reactive effect owned by an explicit `scope`.
 pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectId {
+    create_effect_raw(scope, EffectFn::Plain(Rc::new(f)))
+}
+
+/// Creates a payload-receiving reactive effect owned by the current scope.
+///
+/// When driven by [`flush_with_payload`] / [`crate::ReactiveRuntime::flush_with_payload`], the
+/// closure receives that `&mut dyn Any` payload directly (e.g. `&mut Transaction` in `core/view`).
+/// When driven by plain [`flush`], it receives `&mut () as &mut dyn Any`.
+pub fn create_effect_with_payload(f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
+    with_runtime(|rt| create_effect_with_payload_in_scope(rt.current_scope.get(), f))
+}
+
+/// Creates a payload-receiving reactive effect owned by an explicit `scope`.
+pub fn create_effect_with_payload_in_scope(
+    scope: ScopeId,
+    f: impl FnMut(&mut dyn Any) + 'static,
+) -> EffectId {
+    create_effect_raw(scope, EffectFn::WithPayload(Rc::new(RefCell::new(f))))
+}
+
+fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
     with_runtime(|rt| {
         let id = {
             let mut core = rt.core.borrow_mut();
@@ -171,7 +203,6 @@ pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectI
             let depth = core.scopes.depth(scope);
             let order = core.next_creation_order;
             core.next_creation_order = order.wrapping_add(1);
-            let run_fn: Rc<dyn Fn()> = Rc::new(f);
             let id = if let Some(idx) = core.free_effects.pop_front() {
                 let e = &mut core.effects[idx as usize];
                 let generation = e.generation;
@@ -256,19 +287,20 @@ fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
     false
 }
 
-/// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
-/// and Frame-0 hot-reload finalization.
-pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
+/// Runs reactive waves under `is_flushing = true` up to `MAX_FLUSH_PASSES`.
+fn flush_waves(
+    rt: &Rc<RuntimeInner>,
+    payload: &mut Option<&mut dyn Any>,
+    result: &mut FlushResult,
+) {
     {
         let mut core = rt.core.borrow_mut();
         if core.is_flushing {
-            return FlushResult::default();
+            return;
         }
         core.is_flushing = true;
     }
     let _flush_guard = FlushFlagGuard { rt: Rc::clone(rt) };
-
-    let mut result = FlushResult::default();
 
     while result.passes < MAX_FLUSH_PASSES {
         let wave_empty = rt.core.borrow().current_wave.is_empty();
@@ -319,16 +351,38 @@ pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
                 continue;
             };
 
-            // Glitch-free early cutoff: pull Memo deps before running.
-            if has_run && !effect_deps_changed(rt, eid) {
-                let mut core = rt.core.borrow_mut();
-                if let Some(e) = core.effects.get_mut(eid.index as usize)
-                    && e.live
-                    && e.generation == eid.generation
-                {
-                    e.dirty = false;
+            // Glitch-free early cutoff: pull Memo deps inside panic boundary before running.
+            if has_run {
+                let dep_check = {
+                    let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+                    catch_boundary_panic(|| effect_deps_changed(rt, eid))
+                };
+                match dep_check {
+                    Ok(false) => {
+                        let mut core = rt.core.borrow_mut();
+                        if let Some(e) = core.effects.get_mut(eid.index as usize)
+                            && e.live
+                            && e.generation == eid.generation
+                        {
+                            e.dirty = false;
+                        }
+                        continue;
+                    }
+                    Ok(true) => {}
+                    Err(captured) => {
+                        {
+                            let mut core = rt.core.borrow_mut();
+                            if let Some(e) = core.effects.get_mut(eid.index as usize)
+                                && e.live
+                                && e.generation == eid.generation
+                            {
+                                e.dirty = false;
+                            }
+                        }
+                        report_error_in_scope(rt, owner_scope, captured);
+                        continue;
+                    }
                 }
-                continue;
             }
 
             // Re-verify alive & clone `run_fn` before releasing borrow.
@@ -343,10 +397,11 @@ pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
                     || core.scopes.is_disposing_or_dead(owner_scope)
                     || core.scopes.is_faulted(owner_scope)
                 {
+                    e.dirty = false;
                     continue;
                 }
                 e.dirty = false;
-                e.run_fn.as_ref().map(Rc::clone)
+                e.run_fn.clone()
             };
             let Some(run_fn) = run_fn else {
                 continue;
@@ -355,7 +410,17 @@ pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
             let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
             let obs_guard = EffectObserverGuard::enter(Rc::clone(rt), eid);
 
-            let outcome = catch_boundary_panic(move || (run_fn)());
+            let mut fallback_unit: () = ();
+            let outcome = match run_fn {
+                EffectFn::Plain(f) => catch_boundary_panic(move || (f)()),
+                EffectFn::WithPayload(f) => {
+                    let payload_ref: &mut dyn Any = match payload.as_deref_mut() {
+                        Some(p) => p,
+                        None => &mut fallback_unit,
+                    };
+                    catch_boundary_panic(move || (f.borrow_mut())(payload_ref))
+                }
+            };
             result.effects_run += 1;
 
             match outcome {
@@ -416,8 +481,25 @@ pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
             }
         }
     }
+}
 
-    // Run `on_post_mount` hooks FIFO outside runtime borrows.
+/// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
+/// and Frame-0 hot-reload finalization.
+pub(crate) fn flush_inner(
+    rt: &Rc<RuntimeInner>,
+    mut payload: Option<&mut dyn Any>,
+) -> FlushResult {
+    if rt.core.borrow().is_flushing {
+        return FlushResult::default();
+    }
+
+    let mut result = FlushResult::default();
+    flush_waves(rt, &mut payload, &mut result);
+
+    // `is_flushing` is now `false`! Run `on_post_mount` hooks FIFO outside runtime borrows,
+    // routing any panics to `report_error_in_scope` and looping back to flush any effects queued
+    // by post-mount hooks.
+    let mut hook_rounds = 0usize;
     loop {
         let hooks = {
             let mut core = rt.core.borrow_mut();
@@ -426,13 +508,49 @@ pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
             }
             core::mem::take(&mut core.post_mount_hooks)
         };
-        for hook in hooks {
-            let _ = catch_boundary_panic(hook);
+        for (owner_scope, hook) in hooks {
+            let should_run = {
+                let core = rt.core.borrow();
+                core.scopes.is_alive(owner_scope) && !core.scopes.is_faulted(owner_scope)
+            };
+            if !should_run {
+                continue;
+            }
+            let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+            if let Err(captured) = catch_boundary_panic(hook) {
+                report_error_in_scope(rt, owner_scope, captured);
+            }
+        }
+
+        let has_more_effects = {
+            let core = rt.core.borrow();
+            !core.current_wave.is_empty() || !core.next_wave.is_empty()
+        };
+        if has_more_effects {
+            flush_waves(rt, &mut payload, &mut result);
+        }
+
+        hook_rounds += 1;
+        if hook_rounds >= MAX_FLUSH_PASSES {
+            let mut core = rt.core.borrow_mut();
+            if !core.post_mount_hooks.is_empty() {
+                result.cycle_detected = true;
+                core.post_mount_hooks.clear();
+            }
+            break;
         }
     }
 
-    // Strictly clear staged Frame-0 hot-reload state after Frame-0 flush completes!
-    rt.core.borrow_mut().state_slab.finish_frame_zero();
+    // Strictly clear staged Frame-0 hydration state after Frame-0 flush completes outside mounts!
+    if rt.component_mount_depth.get() == 0
+        && rt
+            .state_slab
+            .try_borrow()
+            .is_ok_and(|s| s.has_pending_hydration())
+        && let Ok(mut slab) = rt.state_slab.try_borrow_mut()
+    {
+        slab.finish_frame_zero();
+    }
 
     result
 }
@@ -455,5 +573,12 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`].
 #[inline]
 pub fn flush() -> FlushResult {
-    with_runtime(flush_inner)
+    with_runtime(|rt| flush_inner(rt, None))
+}
+
+/// Flushes pending effects on the active [`crate::ReactiveRuntime`], forwarding `payload` to
+/// [`create_effect_with_payload`] closures.
+#[inline]
+pub fn flush_with_payload(payload: &mut dyn Any) -> FlushResult {
+    with_runtime(|rt| flush_inner(rt, Some(payload)))
 }

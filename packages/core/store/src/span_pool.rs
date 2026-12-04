@@ -140,6 +140,7 @@ pub struct SpanPool<T: Copy + Default> {
     data: Vec<T>,
     free: [Vec<u32>; CLASSES],
     live: usize,
+    live_cap: usize,
 }
 
 impl<T: Copy + Default> Default for SpanPool<T> {
@@ -148,6 +149,7 @@ impl<T: Copy + Default> Default for SpanPool<T> {
             data: Vec::new(),
             free: Default::default(),
             live: 0,
+            live_cap: 0,
         }
     }
 }
@@ -183,6 +185,12 @@ impl<T: Copy + Default> SpanPool<T> {
         self.live
     }
 
+    /// Total backing-slab slots occupied by live spans (including power-of-two size-class rounding).
+    #[inline]
+    pub fn live_capacity(&self) -> usize {
+        self.live_cap
+    }
+
     /// Pre-sizes the contiguous backing slab fallibly so bulk loads (such as Frame-0 boot) avoid
     /// repeated geometric reallocations without aborting on untrusted hints.
     #[inline]
@@ -200,10 +208,11 @@ impl<T: Copy + Default> SpanPool<T> {
     fn alloc(&mut self, len: u32) -> u32 {
         assert!(len <= MAX_SPAN_LEN, "SpanPool: span length {len} exceeds MAX_SPAN_LEN");
         let class = class_of(len) as usize;
+        let cap = 1usize << class;
         if let Some(off) = self.free[class].pop() {
+            self.live_cap += cap;
             return off;
         }
-        let cap = 1usize << class;
         let off = u32::try_from(self.data.len()).expect("SpanPool: backing offset exceeds u32::MAX");
         let new_total = self
             .data
@@ -215,6 +224,7 @@ impl<T: Copy + Default> SpanPool<T> {
             "SpanPool: backing slab exceeds u32::MAX elements"
         );
         self.data.resize(new_total, T::default());
+        self.live_cap += cap;
         off
     }
 
@@ -222,9 +232,11 @@ impl<T: Copy + Default> SpanPool<T> {
     #[inline]
     pub fn free(&mut self, span: Span<T>) {
         if span.len != 0 {
+            let class = class_of(span.len) as usize;
             self.live = self.live.saturating_sub(span.len as usize);
+            self.live_cap = self.live_cap.saturating_sub(1usize << class);
             self.reset(span.off as usize, span.len as usize);
-            self.free[class_of(span.len) as usize].push(span.off);
+            self.free[class].push(span.off);
         }
     }
 
@@ -425,6 +437,10 @@ mod tests {
         let b = p.replace(Span::EMPTY, &[9, 8]);
         assert_eq!(b.off(), a2.off(), "freed 4-slot span must be recycled");
         assert_eq!(p.live(), 7);
+        assert_eq!(p.live_capacity(), 12);
+        p.free(b);
+        assert_eq!(p.live_capacity(), 8);
+        assert_eq!(p.data().len(), 12);
     }
 
     #[test]
