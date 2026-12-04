@@ -5,6 +5,7 @@ require "open-uri"
 
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"
+NV_SEMVER_RE = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?\z/
 
 def nv_sdk_cache_dir(version)
   if ENV["XDG_CACHE_HOME"] && !ENV["XDG_CACHE_HOME"].empty?
@@ -17,6 +18,10 @@ def nv_sdk_cache_dir(version)
 end
 
 def ensure_nv_runtime_xcframework(version)
+  unless version.is_a?(String) && NV_SEMVER_RE.match?(version)
+    raise "Invalid @nativeview/rn package version #{version.inspect}; expected strict SemVer (X.Y.Z)."
+  end
+
   target = File.join(__dir__, "ios", "NvRuntime.xcframework")
   return if File.directory?(target)
 
@@ -36,9 +41,15 @@ def ensure_nv_runtime_xcframework(version)
     return
   end
 
-  expected_sha = NV_XCFRAMEWORK_SHA256.downcase
   return if ENV["NV_SKIP_XCFRAMEWORK_FETCH"] == "1"
-  return unless expected_sha.match?(/\A[0-9a-f]{64}\z/) && expected_sha != ("0" * 64)
+
+  expected_sha = NV_XCFRAMEWORK_SHA256.downcase
+  unless expected_sha.match?(/\A[0-9a-f]{64}\z/) && expected_sha != ("0" * 64)
+    raise "NativeViewReactNative.podspec has an unstamped or invalid NV_XCFRAMEWORK_SHA256 " \
+          "(#{NV_XCFRAMEWORK_SHA256.inspect}). Install a published @nativeview/rn release, " \
+          "point NV_SDK_ROOT to a local SDK containing NvRuntime.xcframework, or set " \
+          "NV_SKIP_XCFRAMEWORK_FETCH=1 to bypass auto-download."
+  end
 
   FileUtils.mkdir_p(cache_dir)
   zip_path = File.join(cache_dir, "NvRuntime.xcframework.zip")
@@ -57,14 +68,30 @@ def ensure_nv_runtime_xcframework(version)
     FileUtils.mv(tmp_path, zip_path)
   end
 
-  ok = system("unzip", "-q", "-o", zip_path, "-d", cache_dir)
-  raise "Failed to extract #{zip_path}" unless ok
+  cached_xcf = File.join(cache_dir, "NvRuntime.xcframework")
+  unless File.directory?(cached_xcf)
+    extract_dir = File.join(cache_dir, ".extract.#{Process.pid}")
+    FileUtils.rm_rf(extract_dir)
+    FileUtils.mkdir_p(extract_dir)
+    begin
+      ok = system("unzip", "-q", "-o", zip_path, "-d", extract_dir)
+      raise "Failed to extract #{zip_path}" unless ok
 
-  extracted = File.join(cache_dir, "NvRuntime.xcframework")
-  raise "Extracted archive missing NvRuntime.xcframework at #{extracted}" unless File.directory?(extracted)
+      staged_xcf = File.join(extract_dir, "NvRuntime.xcframework")
+      raise "Extracted archive missing NvRuntime.xcframework at #{staged_xcf}" unless File.directory?(staged_xcf)
+
+      begin
+        File.rename(staged_xcf, cached_xcf)
+      rescue Errno::EEXIST, Errno::ENOTEMPTY
+        raise unless File.directory?(cached_xcf)
+      end
+    ensure
+      FileUtils.rm_rf(extract_dir)
+    end
+  end
 
   FileUtils.mkdir_p(File.dirname(target))
-  FileUtils.cp_r(extracted, target)
+  FileUtils.cp_r(cached_xcf, target)
 end
 
 ensure_nv_runtime_xcframework(package["version"])

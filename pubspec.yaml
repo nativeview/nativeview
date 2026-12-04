@@ -38,12 +38,12 @@ workspace:
   - packages/modules/text-input/flutter
   - packages/modules/toggle/flutter
 
-  # Wave 1 Standard Pack
+  # Wave 1 Standard Pack & Test Support
   - packages/packs/standard-flutter
+  - packages/tools/test-support/flutter
 
-  # Unpublished L1 Modules & Dev Test Support (publish_to: none)
+  # Unpublished L1 Modules (publish_to: none)
   - packages/modules/blur/dart
   - packages/modules/blur/flutter
   - packages/modules/canvas/dart
   - packages/modules/canvas/flutter
-  - packages/tools/test-support/flutter

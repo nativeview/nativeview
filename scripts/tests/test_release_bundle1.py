@@ -242,6 +242,7 @@ class HomebrewFormulaUpdaterTest(unittest.TestCase):
 
         self.assertIn("class Nativeview < Formula", content1)
         self.assertIn('version "0.1.0"', content1)
+        self.assertIn('license any_of: ["MIT", "Apache-2.0"]', content1)
         for triple, ch in (
             ("aarch64-apple-darwin", "a"),
             ("x86_64-apple-darwin", "b"),
@@ -501,7 +502,7 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
             self.assertEqual(manifest["schema_version"], 1)
             self.assertEqual(manifest["version"], "0.1.0")
             self.assertTrue(manifest["prebuilt_codegen"])
-            self.assertEqual(manifest["cmake_config"], "cxx/cmake/nativeviewConfig.cmake")
+            self.assertEqual(manifest["cmake_config"], "CMakeLists.txt")
             self.assertEqual(manifest["generated_sha256_file"], "generated-files.sha256")
             self.assertEqual(manifest["generated_files_manifest"], "generated-files.sha256")
 

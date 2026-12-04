@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     id("com.android.library")
 }
@@ -84,6 +86,52 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+val requiredWidgetsAbis = listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+gradle.taskGraph.whenReady {
+    val publishingCentral = allTasks.any { it.name.lowercase().contains("mavencentral") }
+    if (publishingCentral) {
+        if (!nvHasGeneratedAbiHeaders) {
+            throw GradleException(
+                "nativeview-widgets-android requires materialized generated headers " +
+                    "(packages/core/host-cxx/include/nv/generated/nv_abi.generated.h and " +
+                    "packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridSpec.generated.hpp) " +
+                    "when publishing to Maven Central.",
+            )
+        }
+        if (!nvEnableWidgetsNativeBuild) {
+            throw GradleException(
+                "nativeview-widgets-android cannot skip native CMake build (-PnvSkipWidgetsNativeBuild=true) " +
+                    "when publishing to Maven Central.",
+            )
+        }
+    }
+}
+
+tasks.matching { it.name == "bundleReleaseAar" }.configureEach {
+    doLast {
+        val publishingCentral = gradle.taskGraph.allTasks.any { it.name.lowercase().contains("mavencentral") }
+        if (publishingCentral) {
+            val aars = outputs.files.files.filter { it.isFile && it.extension == "aar" }
+            if (aars.isEmpty()) {
+                throw GradleException("nativeview-widgets-android: bundleReleaseAar produced no .aar file.")
+            }
+            for (aar in aars) {
+                ZipFile(aar).use { zip ->
+                    val missing = requiredWidgetsAbis.filter { abi ->
+                        zip.getEntry("jni/$abi/libnv_widgets_jni.so") == null
+                    }
+                    if (missing.isNotEmpty()) {
+                        throw GradleException(
+                            "nativeview-widgets-android: ${aar.name} is missing jni/<abi>/libnv_widgets_jni.so " +
+                                "for ABI(s) $missing. Refusing to publish a native-less AAR to Maven Central.",
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 tasks.withType<JavaCompile>().configureEach {

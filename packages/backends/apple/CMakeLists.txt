@@ -54,6 +54,7 @@ if(NOT TARGET nv_backend_apple)
   target_compile_options(nv_backend_apple PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 
   target_link_libraries(nv_backend_apple PUBLIC
+    nv::host_cxx
     nv::runtime
     "-framework Foundation"
     "-framework QuartzCore"

@@ -902,13 +902,22 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zstd
+          sudo apt-get install -y --no-install-recommends zstd cmake ninja-build
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
+            sdkmanager --install "ndk;27.2.12479018"
+            NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+          fi
+          export ANDROID_NDK_HOME="$NDK_HOME"
+          sdkmanager --install "cmake;3.22.1"
+          test -d "$ANDROID_NDK_HOME"
+          test -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake"
           cargo xtask codegen abi
           mkdir -p dist/android-unpacked
           tar --zstd -xf "dist/android-runtime/libnv_runtime-v${VERSION}-android-all.tar.zst" -C dist/android-unpacked
           export NV_ANDROID_RUNTIME_DIR
           NV_ANDROID_RUNTIME_DIR="${PWD}/dist/android-unpacked/libnv_runtime-v${VERSION}-android-all"
-          ./gradlew -c gradle/publish-settings.gradle.kts publishAndReleaseToMavenCentral --no-daemon
+          ./gradlew -c gradle/publish-settings.gradle.kts -PnativeviewVersion="$VERSION" publishAndReleaseToMavenCentral --no-daemon
 
       - name: Poll repo1.maven.org for HTTP 200 propagation (up to 35 min)
         shell: bash
@@ -1061,7 +1070,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Materialize generated Dart files & publish 28 packages
+      - name: Materialize generated Dart files & publish 29 packages
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}

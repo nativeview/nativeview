@@ -359,10 +359,9 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps({"name": "@nativeview/test", "version": version}), encoding="utf-8")
 
-        (root / "gradle.properties").write_text(f"version={version}\n", encoding="utf-8")
-        pub_gradle = root / "gradle/publish-settings.gradle.kts"
-        pub_gradle.parent.mkdir(parents=True, exist_ok=True)
-        pub_gradle.write_text(f'val releaseVersion = "{version}"\n', encoding="utf-8")
+        gradle_props = root / "gradle/gradle.properties"
+        gradle_props.parent.mkdir(parents=True, exist_ok=True)
+        gradle_props.write_text(f"nativeviewVersion={version}\n", encoding="utf-8")
 
         pub_paths = (
             "packages/core/host-dart/pubspec.yaml",
@@ -392,12 +391,17 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             "packages/modules/svg/flutter/pubspec.yaml",
             "packages/modules/text-input/flutter/pubspec.yaml",
             "packages/modules/toggle/flutter/pubspec.yaml",
+            "packages/tools/test-support/flutter/pubspec.yaml",
             "packages/packs/standard-flutter/pubspec.yaml",
         )
         for rel in pub_paths:
             p = root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"name: nativeview_test\nversion: {version}\n", encoding="utf-8")
+
+        cam_pod = root / "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec"
+        cam_pod.parent.mkdir(parents=True, exist_ok=True)
+        cam_pod.write_text(f"Pod::Spec.new do |s|\n  s.version = '{version}'\nend\n", encoding="utf-8")
 
     def test_passes_on_matching_synthetic_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,9 +424,12 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             (root / "hosts/web-kit/package.json").write_text(
                 json.dumps({"name": "@nativeview/web", "version": "0.0.9"}), encoding="utf-8"
             )
-            (root / "gradle.properties").write_text("version=0.2.0\n", encoding="utf-8")
+            (root / "gradle/gradle.properties").write_text("nativeviewVersion=0.2.0\n", encoding="utf-8")
             (root / "packages/core/host-dart/pubspec.yaml").write_text(
                 "name: nativeview_host\nversion: 0.1.1\n", encoding="utf-8"
+            )
+            (root / "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec").write_text(
+                "Pod::Spec.new do |s|\n  s.version = '0.9.9'\nend\n", encoding="utf-8"
             )
             res = subprocess.run(
                 ["python3", str(CHECK_VERSIONS), "--version", "0.1.0", "--repo-root", str(root)],
@@ -433,8 +440,9 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("MISMATCH", res.stderr)
             self.assertIn("hosts/web-kit/package.json", res.stderr)
-            self.assertIn("gradle.properties", res.stderr)
+            self.assertIn("gradle/gradle.properties", res.stderr)
             self.assertIn("packages/core/host-dart/pubspec.yaml", res.stderr)
+            self.assertIn("packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec", res.stderr)
 
     def test_rejects_invalid_semver(self) -> None:
         for bad in ("v0.1.0", "0.1", "01.2.3", "not-a-version"):
@@ -791,17 +799,35 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertIn("../../", bad_else.stderr)
 
     def test_npm_stamps_xcframework_sha_in_temp_staging_copy_only(self) -> None:
-        # P0-2 & P0-6: verify Package.swift / podspec checksum stamping without mutating source tree,
-        # and verify tsc fallback uses `npx --yes -p typescript tsc`.
+        # P0-1, P0-2 & P2-4: verify Package.swift / podspec checksum stamping + ios/nv-host staging
+        # without mutating source tree, and verify tsc fallback uses `npx --yes -p typescript@5.8 tsc`.
         npm_script_text = PUBLISH_NPM.read_text(encoding="utf-8")
-        self.assertIn("npx --yes -p typescript tsc", npm_script_text)
+        self.assertIn("npx --yes -p typescript@5.8 tsc", npm_script_text)
 
         sha = "a1b2c3d4" * 8
         with tempfile.TemporaryDirectory() as tmp:
+            mock_repo = Path(tmp) / "repo"
+            for rel, body in (
+                ("packages/backends/apple/NvUiKitSurfaceView.h", "#pragma once\n"),
+                ("packages/backends/apple/NvAppleComponentViewBase.h", "#pragma once\n"),
+                ("packages/backends/apple/Sources/NativeViewAppleCore/nv_apple_text_core.m", "// ok\n"),
+                ("hosts/ios-shell/RCTNvComponentView.h", "#pragma once\n"),
+                ("hosts/ios-shell/RCTNvComponentView.mm", "// ok\n"),
+                ("packages/core/host-cxx/include/nv/host/api.h", "#pragma once\n"),
+                ("packages/core/host-cxx/include/nv/generated/nv_abi.generated.h", "#pragma once\n"),
+                ("packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h", "#pragma once\n"),
+                ("packages/core/host-swift/Sources/NativeViewHost/SceneReader.swift", "public enum SceneReader {}\n"),
+                ("packages/modules/canvas/cxx/include/nv/canvas/excluded.h", "// L1 excluded\n"),
+            ):
+                f = mock_repo / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(body, encoding="utf-8")
+
             nitro_src = Path(tmp) / "nitro-src"
             nitro_src.mkdir()
             orig_pkg_swift = (
                 '// swift-tools-version: 6.0\n'
+                '// Comment mentioning .binaryTarget(name: "NvRuntime", url:checksum:) must NOT match.\n'
                 'var targets: [Target] = [\n'
                 '  .binaryTarget(name: "NvRuntime", path: "ios/NvRuntime.xcframework"),\n'
                 ']\n'
@@ -813,6 +839,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", sha,
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{nitro_dst}",
                 ],
@@ -822,13 +849,17 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             # Working tree must remain untouched.
             self.assertEqual((nitro_src / "Package.swift").read_text(encoding="utf-8"), orig_pkg_swift)
             staged_swift = (nitro_dst / "Package.swift").read_text(encoding="utf-8")
+            self.assertNotIn('path: "ios/NvRuntime.xcframework"', staged_swift)
             self.assertIn(
                 'url: "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip"',
                 staged_swift,
             )
             self.assertIn(f'checksum: "{sha}"', staged_swift)
+            self.assertTrue((nitro_dst / "ios/nv-host/public-headers/RCTNvComponentView.h").is_file())
+            self.assertTrue((nitro_dst / "ios/nv-host/host-swift/SceneReader.swift").is_file())
+            self.assertFalse((nitro_dst / "ios/nv-host/include/nv/canvas/excluded.h").exists())
 
-            # @nativeview/rn podspec checksum stamping.
+            # @nativeview/rn podspec checksum stamping + ios/nv-host staging.
             rn_src = Path(tmp) / "rn-src"
             rn_src.mkdir()
             orig_podspec = 'NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"\n'
@@ -838,6 +869,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", sha,
                     "--stage-package", f"@nativeview/rn:{rn_src}:{rn_dst}",
                 ],
@@ -852,6 +884,9 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 (rn_dst / "NativeViewReactNative.podspec").read_text(encoding="utf-8"),
                 f'NV_XCFRAMEWORK_SHA256 = "{sha}"\n',
             )
+            self.assertTrue((rn_dst / "ios/nv-host/ios-shell/RCTNvComponentView.h").is_file())
+            self.assertTrue((rn_dst / "ios/nv-host/include/nv/generated/nv_abi.generated.h").is_file())
+            self.assertFalse((rn_dst / "ios/nv-host/include/nv/canvas/excluded.h").exists())
 
             # Malformed NV_XCFRAMEWORK_SHA256 (e.g. with trailing filename) must fail even in --dry-run.
             bad_sha = subprocess.run(
@@ -859,6 +894,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
                     "--dry-run",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", f"{sha}  NvRuntime.xcframework.zip",
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'bad-dst'}",
                 ],
@@ -872,6 +908,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'missing-dst'}",
                 ],
                 capture_output=True, text=True, check=False,
@@ -880,7 +917,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertNotEqual(missing_live.returncode, 0)
             self.assertIn("NV_XCFRAMEWORK_SHA256", missing_live.stderr)
 
-    def test_pub_tool_selection_and_28_wave1_packages(self) -> None:
+    def test_pub_tool_selection_and_29_wave1_packages(self) -> None:
         # P0-5: flutter pub publish for sdk: flutter packages vs dart pub publish for pure-Dart packages.
         with tempfile.TemporaryDirectory() as tmp:
             dart_pkg = Path(tmp) / "pure_dart"
@@ -907,9 +944,10 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertEqual(r_flutter.stdout.strip(), "flutter")
 
         pub_text = PUBLISH_PUB.read_text(encoding="utf-8")
-        self.assertIn("28 packages across 4 layers", pub_text)
+        self.assertIn("29 packages across 5 layers", pub_text)
         for pkg in (
             "nativeview_media_fit_dart",
+            "nativeview_flutter_test_support",
             "nativeview_charts_dart",
             "nativeview_date_text_dart",
             "nativeview_gauge_dart",

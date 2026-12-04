@@ -1,7 +1,9 @@
 # Pub publish ignore rules (replaces package .gitignore during `dart/flutter pub publish`).
-# Explicitly un-ignore generated Dart bindings under lib/ (root .gitignore ignores `*.generated.*`).
+# Explicitly un-ignore generated Dart bindings under lib/ and vendored Darwin camera sources/headers
+# (root .gitignore ignores `*.generated.*` and `darwin/nv_camera_vendor/`).
 !lib/**/*.generated.dart
 !lib/*.generated.dart
+!darwin/nv_camera_vendor/**
 build/
 .dart_tool/
 pubspec.lock

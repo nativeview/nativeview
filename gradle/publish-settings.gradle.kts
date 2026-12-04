@@ -4,7 +4,6 @@
 // Usage:
 //   ./gradlew -c gradle/publish-settings.gradle.kts publishToMavenLocal --no-daemon
 //   ./gradlew -c gradle/publish-settings.gradle.kts publishAndReleaseToMavenCentral --no-daemon
-val releaseVersion = "0.1.0"
 
 pluginManagement {
     includeBuild(settingsDir.parentFile.resolve("build-logic"))

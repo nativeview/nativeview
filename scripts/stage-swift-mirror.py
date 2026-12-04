@@ -654,7 +654,7 @@ def write_mirror_docs(repo_root: Path, stage_dir: Path, version: str) -> None:
         "## Requirements\n\n- Swift 6.0+\n- iOS 16.0+ / macOS 13.0+\n\n"
         "## Installation\n\n```swift\ndependencies: [\n"
         f'    .package(url: "https://github.com/nativeview/nativeview-swift.git", exact: "{version}")\n'
-        "]\n```\n\n## License\n\nMIT — see [LICENSE](LICENSE).\n"
+        "]\n```\n\n## License\n\nMIT OR Apache-2.0 — see [LICENSE](LICENSE).\n"
     )
     (stage_dir / "README.md").write_text(readme, encoding="utf-8")
 
@@ -663,7 +663,10 @@ def write_mirror_docs(repo_root: Path, stage_dir: Path, version: str) -> None:
         if src.is_file():
             shutil.copy2(src, stage_dir / "LICENSE")
             return
-    (stage_dir / "LICENSE").write_text("MIT License\n\nCopyright (c) 2026 NativeView Contributors\n", encoding="utf-8")
+    (stage_dir / "LICENSE").write_text(
+        "Dual-licensed under MIT OR Apache-2.0\n\nCopyright (c) 2026 NativeView Contributors\n",
+        encoding="utf-8",
+    )
 
 
 def _has_legacy_token(text: str) -> list[str]:

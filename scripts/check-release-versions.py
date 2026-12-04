@@ -4,8 +4,9 @@
 Checks:
   - Root Cargo.toml [workspace.package].version
   - Wave 1 @nativeview/* package.json manifests (when present; required with --strict)
-  - Gradle release version (gradle.properties / gradle/gradle.properties / gradle/publish-settings.gradle.kts)
+  - Gradle release version (gradle/gradle.properties / gradle.properties)
   - Wave 1 nativeview_* pubspec.yaml manifests (when present; required with --strict)
+  - Native podspec version manifests (packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec)
 """
 
 from __future__ import annotations
@@ -71,13 +72,19 @@ WAVE1_PUB_MANIFESTS: tuple[str, ...] = (
     "packages/modules/svg/flutter/pubspec.yaml",
     "packages/modules/text-input/flutter/pubspec.yaml",
     "packages/modules/toggle/flutter/pubspec.yaml",
-    # Layer 3 (1)
+    # Layer 2 (1)
+    "packages/tools/test-support/flutter/pubspec.yaml",
+    # Layer 4 (1)
     "packages/packs/standard-flutter/pubspec.yaml",
 )
 
+PODSPEC_MANIFESTS: tuple[str, ...] = (
+    "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec",
+)
+
 GRADLE_PROPERTY_FILES: tuple[str, ...] = (
-    "gradle.properties",
     "gradle/gradle.properties",
+    "gradle.properties",
 )
 
 GRADLE_PUBLISH_FILES: tuple[str, ...] = (
@@ -91,6 +98,7 @@ GRADLE_KTS_VERSION_RE = re.compile(
     r'^\s*(?:val\s+releaseVersion\s*=|version\s*=)\s*"([^"]+)"'
 )
 PUBSPEC_VERSION_RE = re.compile(r"^version:\s*([^\s#]+)\s*$")
+PODSPEC_VERSION_RE = re.compile(r"""^\s*s\.version\s*=\s*['"]([^'"]+)['"]""")
 
 
 @dataclass(frozen=True)
@@ -165,6 +173,17 @@ def parse_pubspec_version(pubspec_path: Path) -> str | None:
     return None
 
 
+def parse_podspec_version(podspec_path: Path) -> str | None:
+    for raw in podspec_path.read_text(encoding="utf-8").splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        m = PODSPEC_VERSION_RE.match(raw)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
 def check_versions(repo_root: Path, expected: str, strict: bool = False) -> list[CheckResult]:
     results: list[CheckResult] = []
 
@@ -231,6 +250,17 @@ def check_versions(repo_root: Path, expected: str, strict: bool = False) -> list
         actual = parse_pubspec_version(path)
         status = "OK" if actual == expected else "MISMATCH"
         results.append(CheckResult("pub", rel, expected, actual, status))
+
+    # 5. Native podspec version declarations
+    for rel in PODSPEC_MANIFESTS:
+        path = repo_root / rel
+        if not path.is_file():
+            if strict:
+                results.append(CheckResult("podspec", rel, expected, None, "MISSING"))
+            continue
+        actual = parse_podspec_version(path)
+        status = "OK" if actual == expected else "MISMATCH"
+        results.append(CheckResult("podspec", rel, expected, actual, status))
 
     return results
 

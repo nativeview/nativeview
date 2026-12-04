@@ -86,7 +86,7 @@ class Nativeview < Formula
   desc "NativeView CLI — build, preview, and package native cross-platform UI apps from Rust"
   homepage "https://github.com/nativeview/nativeview"
   version "{version}"
-  license "MIT"
+  license any_of: ["MIT", "Apache-2.0"]
 
   on_macos do
     on_arm do

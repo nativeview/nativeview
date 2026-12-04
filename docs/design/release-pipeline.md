@@ -19,7 +19,7 @@ This specification defines the complete, single-phase `v0.1.0` release architect
 | 3 | **npm** | `@nativeview/*` | **16 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
 | 4 | **SwiftPM** | `github.com/nativeview/nativeview-swift` (tag `0.1.0`) | **32 library products** + 1 `.binaryTarget` (`NvRuntime`) | GitHub App push + SHA-256 pinned `.xcframework.zip` |
 | 5 | **Maven Central** | `io.github.nativeview:*` | **33 artifacts** (1 JAR + 32 AARs incl. runtime) | Sonatype Central Portal (`com.vanniktech.maven.publish`) + GPG signing |
-| 6 | **pub.dev** | `nativeview_*` | **28 packages** (4 topological layers) | Tag-triggered OIDC Automated Publishing (`nativeview.dev` publisher) |
+| 6 | **pub.dev** | `nativeview_*` | **29 packages** (5 topological layers) | Tag-triggered OIDC Automated Publishing (`nativeview.dev` publisher) |
 | 7 | **C / C++** | `FetchContent` (`nativeview-sdk-vX.Y.Z.tar.{gz,zst}`) + `nativeviewConfig.cmake` | Dual SDK archives + 16 `nativeview::*` targets | SHA-256 + SLSA provenance on GitHub Release |
 
 ### 1.1 Canonical Naming Contract
@@ -31,7 +31,7 @@ Every public identifier, package coordinate, binary, environment variable, heade
 - **Explicit cross-ecosystem mappings:**
   - **Java / Kotlin namespaces & Maven `groupId`:** Both Java/Kotlin source package namespaces and Maven Central `groupId` are unified under `io.github.nativeview` (e.g., `io.github.nativeview.host`, `io.github.nativeview.host.generated`, `io.github.nativeview.android`, `io.github.nativeview.compose`, `io.github.nativeview.modules.widgets`, matching `scripts/rename-to-nativeview.py` and `docs/design/rename-spec.md`).
   - **Crate name vs executable binary name:** Rust executable crates use the full `nativeview-*` crate name and the short `nv*` binary name — `nativeview-cli` → binary `nv`, and `nativeview-skia-shell` → binary `nv-skia-shell`.
-  - **Nitro UI kit metadata (`hosts/nitro-ui-kit/nitro.json`):** `cxxNamespace: ["nv", "kit"]`, `ios.iosModuleName: "NativeViewNitroUi"`, `android.androidNamespace: ["nv", "kit"]`, `android.androidCxxLibName: "NativeViewNitroUi"`, `moduleName: "NativeViewNitroUi"`.
+  - **Nitro UI kit metadata (`hosts/nitro-ui-kit/nitro.json`):** `environment: "bare"`, `cxxNamespace: ["nv", "kit"]`, `apple.moduleName: "NativeViewHost"`, `android.namespace: ["nv", "kit"]`, `android.cxxLibName: "NativeViewHost"`.
 
 ### 1.2 Explicit Non-Goals & Architectural Guardrails
 
@@ -56,7 +56,7 @@ flowchart TD
     GH --> CRATES["Stage 4a: crates.io\n57 crates across 13 layers\n(OIDC Trusted Publishing)"]
     GH --> MAVEN["Stage 4b: Maven Central\n33 io.github.nativeview:* artifacts\n+ repo1.maven.org 200 OK poll"]
     GH --> SWIFT["Stage 4c: SwiftPM Mirror\nnativeview/nativeview-swift tag X.Y.Z\n(.binaryTarget URL + SHA256)"]
-    GH --> PUB["Stage 4d: pub.dev\n28 nativeview_* packages\n(Tag-triggered OIDC)"]
+    GH --> PUB["Stage 4d: pub.dev\n29 nativeview_* packages\n(Tag-triggered OIDC)"]
     MAVEN --> NPM["Stage 4f: npm (@nativeview/*)\n16 packages (kits depend on Maven AARs)\n(OIDC + Sigstore Provenance)"]
     CRATES --> BREW["Stage 4e: Homebrew Tap\nnativeview/homebrew-tap Formula/nativeview.rb\n(runs ONLY after 4a–4f succeed)"]
     MAVEN --> BREW
@@ -186,7 +186,7 @@ subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36
   "git_sha": "4254a8eb4...",
   "prebuilt_codegen": true,
   "generated_files_manifest": "generated-files.sha256",
-  "cmake_config": "cxx/cmake/nativeviewConfig.cmake",
+  "cmake_config": "CMakeLists.txt",
   "artifacts": {
     "xcframework": {
       "url": "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip",
@@ -380,7 +380,7 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 | **Core & Kits (4)** | `@nativeview/host` | `packages/core/host-ts` | `.`, `./codecs`, `./draw-list` (`dist/` ESM `.js` + `.d.ts` + materialized `dist/generated/`) | *(zero deps)* |
 | | `@nativeview/web` | `hosts/web-kit` | `.` (`dist/` ESM `.js` + `.d.ts`; browser runtime helpers + codecs) | `@nativeview/host` |
 | | `@nativeview/rn` | `hosts/rn-kit` | `.` (`dist/`) + `react-native.config.js` + `NativeViewReactNative.podspec` (iOS 16+, Ruby cache/fetch helper) + `android/build.gradle` (Maven AARs) | `@nativeview/host`; peers: `react >= 19`, `react-native >= 0.87` |
-| | `@nativeview/nitro-ui` | `hosts/nitro-ui-kit` | `.` (`dist/`) + `nitro.json` (`cxxNamespace: ["nv", "kit"]`, `NativeViewNitroUi`) + `Package.swift` (Swift 6.0, `.binaryTarget` URL+SHA256) + `android/build.gradle` (`apply from:` Maven injection) | `@nativeview/host`; peers: `nitro-core >= 1.0.0-alpha.0`, `nitro-ui-renderer >= 0.3.0` |
+| | `@nativeview/nitro-ui` | `hosts/nitro-ui-kit` | `.` (`dist/`) + `nitro.json` (`environment: "bare"`, `cxxNamespace: ["nv", "kit"]`, `NativeViewHost`) + `Package.swift` (Swift 6.0, `.binaryTarget` URL+SHA256) + `android/build.gradle` (`apply from:` Maven injection) | `@nativeview/host`; peers: `nitro-core >= 1.0.0-alpha.0`, `nitro-ui-renderer >= 0.3.0` |
 | **CLI Binaries (6)** | `@nativeview/cli` | `packages/tools/cli-npm` *(new)* | `bin: { "nv": "./bin/nv.js" }` thin launcher dispatching to platform binary | `optionalDependencies`: 5 platform packages below |
 | | `@nativeview/cli-darwin-arm64` | staged in CI | `bin/nv` (`os: ["darwin"]`, `cpu: ["arm64"]`) | *(none)* |
 | | `@nativeview/cli-darwin-x64` | staged in CI | `bin/nv` (`os: ["darwin"]`, `cpu: ["x64"]`) | *(none)* |
@@ -486,8 +486,8 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
    - Unify both Maven `groupId` and Java/Kotlin source package namespaces under **`io.github.nativeview`** across all Gradle modules (per §1.1 and `docs/design/rename-spec.md`).
    - Standardize `packages/modules/camera/android` artifact to **`nativeview-camera-android`** (removing the inconsistent `-module-` infix).
    - Add missing `group = "io.github.nativeview"` to `packages/modules/tv/android/build.gradle.kts`.
-3. **Unified multi-project Gradle publish build (`com.vanniktech.maven.publish` 0.37.0):**
-   - Add `gradle/publish-settings.gradle.kts` + `build-logic/` convention plugin using the current non-deprecated Vanniktech 0.37.0 Central Portal DSL:
+3. **Unified multi-project Gradle publish build (`com.vanniktech.maven.publish` 0.35.0):**
+   - Add `gradle/publish-settings.gradle.kts` + `build-logic/` convention plugin using the current non-deprecated Vanniktech 0.35.0 Central Portal DSL (pinned at 0.35.0 for Gradle 8.13 `-c` compatibility):
      ```kotlin
      mavenPublishing {
          publishToMavenCentral(automaticRelease = true)
@@ -567,7 +567,7 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
    - `packages/modules/camera/flutter/` currently has `darwin/` and `android/` with **no `ios/` directory**. W5 creates `packages/modules/camera/flutter/ios/` (or wires `sharedDarwinSource: true` with the required Flutter iOS plugin podspec manifest in `ios/`) so `flutter pub publish --dry-run` and iOS plugin registration pass cleanly.
 5. **Audit fix in `packages/packs/standard-flutter/pubspec.yaml`:** Remove L1 `blur_flutter` and `canvas_flutter` from `nativeview_standard_flutter` for Wave 1 while keeping the 15 M5/M6 Wave 1 Dart/Flutter packages (`media-fit` + `{charts,date-text,gauge,image,progress,text-input,toggle}` `{dart,flutter}`).
 
-### 9.2 Exact Wave 1 pub.dev Packages (28 Packages, 4 Topological Layers)
+### 9.2 Exact Wave 1 pub.dev Packages (29 Packages, 5 Topological Layers)
 
 | Layer | Package Name | Tool | Source Path | Internal Deps (`^0.1.0`) |
 |---|---|---|---|---|
@@ -589,7 +589,8 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
 | | `nativeview_system_env_dart` | `dart` | `packages/modules/system-env/dart` | `nativeview_host` |
 | | `nativeview_text_input_dart` | `dart` | `packages/modules/text-input/dart` | `nativeview_host` |
 | | `nativeview_toggle_dart` | `dart` | `packages/modules/toggle/dart` | `nativeview_host` |
-| **Layer 2 (9)** | `nativeview_camera_flutter` | `flutter` | `packages/modules/camera/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_camera_dart` |
+| **Layer 2 (1)** | `nativeview_flutter_test_support` | `flutter` | `packages/tools/test-support/flutter` | `nativeview_host`, `nativeview_flutter` |
+| **Layer 3 (9)** | `nativeview_camera_flutter` | `flutter` | `packages/modules/camera/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_camera_dart` |
 | | `nativeview_charts_flutter` | `flutter` | `packages/modules/charts/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_charts_dart` |
 | | `nativeview_date_text_flutter` | `flutter` | `packages/modules/date-text/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_date_text_dart` |
 | | `nativeview_gauge_flutter` | `flutter` | `packages/modules/gauge/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_gauge_dart` |
@@ -598,14 +599,14 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
 | | `nativeview_svg_flutter` | `flutter` | `packages/modules/svg/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_svg_dart` |
 | | `nativeview_text_input_flutter` | `flutter` | `packages/modules/text-input/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_text_input_dart` |
 | | `nativeview_toggle_flutter` | `flutter` | `packages/modules/toggle/flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_toggle_dart` |
-| **Layer 3 (1)** | `nativeview_standard_flutter` | `flutter` | `packages/packs/standard-flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_{charts,date_text,gauge,image,progress,svg,text_input,toggle}_flutter`, `nativeview_{clipboard,filesystem,haptics,linking,secure_store,system_env}_dart` |
+| **Layer 4 (1)** | `nativeview_standard_flutter` | `flutter` | `packages/packs/standard-flutter` | `nativeview_host`, `nativeview_flutter`, `nativeview_{charts,date_text,gauge,image,progress,svg,text_input,toggle}_flutter`, `nativeview_{clipboard,filesystem,haptics,linking,secure_store,system_env}_dart` |
 
 **Staying `publish_to: none` (3 L1 packages, Wave 2):** `nativeview_blur_flutter` (`packages/modules/blur/flutter`), `nativeview_canvas_dart` (`packages/modules/canvas/dart`), `nativeview_canvas_flutter` (`packages/modules/canvas/flutter`).
 
 ### 9.3 pub.dev Tag-Triggered OIDC Constraints
 
 - pub.dev OIDC automated publishing **strictly requires** a Git tag ref (`refType: tag`) and job-scoped `permissions: { contents: read, id-token: write }`.
-- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 3 sequentially via `scripts/publish-pub.sh` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading) after `cargo xtask codegen abi` materializes all generated Dart files.
+- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 4 sequentially via `scripts/publish-pub.sh` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading) after `cargo xtask codegen abi` materializes all generated Dart files.
 
 ---
 
@@ -638,7 +639,7 @@ target_link_libraries(my_app PRIVATE
 
 1. **Prebuilt codegen auto-detection (`cxx/cmake/NativeViewCodegen.cmake`):** When `${NV_SDK_ROOT}/sdk-manifest.json` exists with `"prebuilt_codegen": true`, CMake automatically sets `NV_SKIP_CODEGEN=ON` and validates the presence of the pre-materialized `packages/core/host-cxx/include/nv/generated/*.generated.h` headers instead of invoking `cargo` or `nv`.
 2. **Prebuilt runtime auto-detection (`cxx/cmake/NativeViewRuntime.cmake`):** When `NV_RUNTIME_PREBUILT_LIB` is set OR `${NV_SDK_ROOT}/lib/<target-triple>/libnv_runtime.{a,lib}` exists, CMake creates an `IMPORTED` `nativeview::runtime` target directly and sets `NV_RUNTIME_SKIP_CARGO=ON`.
-3. **Standard `install()` & `find_package(nativeview 0.1.0 REQUIRED)`:** A new top-level `CMakeLists.txt` (at the root of `nativeview-sdk-vX.Y.Z.tar.{gz,zst}`) uses `GNUInstallDirs` + `CMakePackageConfigHelpers` to configure `cxx/cmake/nativeviewConfig.cmake` (matching `sdk-manifest.json`'s `"cmake_config": "cxx/cmake/nativeviewConfig.cmake"`) and install `nativeviewConfig.cmake`, `nativeviewConfigVersion.cmake` (`SameMinorVersion` for `0.x`), and `nativeviewTargets.cmake` into `${CMAKE_INSTALL_LIBDIR}/cmake/nativeview/`.
+3. **Standard `install()` & `find_package(nativeview 0.1.0 REQUIRED)`:** A new top-level `CMakeLists.txt` (at the root of `nativeview-sdk-vX.Y.Z.tar.{gz,zst}`, matching `sdk-manifest.json`'s `"cmake_config": "CMakeLists.txt"`) uses `GNUInstallDirs` + `CMakePackageConfigHelpers` to configure `cxx/cmake/nativeviewConfig.cmake.in` and install `nativeviewConfig.cmake`, `nativeviewConfigVersion.cmake` (`SameMinorVersion` for `0.x`), and `nativeviewTargets.cmake` into `${CMAKE_INSTALL_LIBDIR}/cmake/nativeview/`.
 
 **Exported Wave 1 CMake Targets (16 real targets + 1 opt-in experimental):**
 - **Core (2):** `nativeview::host_cxx` (C11/C++20 `INTERFACE`), `nativeview::runtime` (`STATIC`/`SHARED` imported `libnv_runtime`)
@@ -696,7 +697,7 @@ flowchart LR
 ### Workstream W2 — GitHub Releases, Dual SDK Tarballs (`.tar.{gz,zst}`), Prebuilt Binaries, Installers, Homebrew & C/C++ CMake
 
 - **Scope & Files:**
-  - `CMakeLists.txt` (top-level SDK CMake entry), `cxx/cmake/nativeviewConfig.cmake.in`, `cxx/cmake/NativeViewCodegen.cmake`, `cxx/cmake/NativeViewRuntime.cmake`: add `sdk-manifest.json` (`prebuilt_codegen: true`, `"cmake_config": "cxx/cmake/nativeviewConfig.cmake"`) auto-detection, prebuilt `libnv_runtime` imported target path, and standard `install()` / `CMakePackageConfigHelpers` exporting the 16 real Wave 1 targets (§10.2).
+  - `CMakeLists.txt` (top-level SDK CMake entry), `cxx/cmake/nativeviewConfig.cmake.in`, `cxx/cmake/NativeViewCodegen.cmake`, `cxx/cmake/NativeViewRuntime.cmake`: add `sdk-manifest.json` (`prebuilt_codegen: true`, `"cmake_config": "CMakeLists.txt"`) auto-detection, prebuilt `libnv_runtime` imported target path, and standard `install()` / `CMakePackageConfigHelpers` exporting the 16 real Wave 1 targets (§10.2).
   - `scripts/package-sdk.sh`: runs `cargo xtask codegen abi`, builds `generated-files.sha256`, writes `sdk-manifest.json`, packs `hosts/{android,gtk,ios,macos,qt,windows}-shell/` + `cxx/` + `packages/core/host-cxx/` + backends + Wave 1 module leaves into both `nativeview-sdk-vX.Y.Z.tar.gz` and `nativeview-sdk-vX.Y.Z.tar.zst` deterministically.
   - `scripts/installers/nativeview-installer.sh` & `scripts/installers/nativeview-installer.ps1`: checksum-verified CLI installers.
   - `scripts/update-homebrew-formula.py`: idempotent `Formula/nativeview.rb` renderer from `SHA256SUMS.txt`.
@@ -717,7 +718,7 @@ flowchart LR
   - `packages/core/host-ts/{package.json,tsconfig.build.json}`: remove `private: true`, enable `"rewriteRelativeImportExtensions": true`, emit ESM `.js` + `.d.ts` + materialized `dist/generated/` into `dist/`.
   - `hosts/web-kit/{package.json,src/index.ts,tsconfig.build.json}`: rename to `@nativeview/web`, depend on `"@nativeview/host": "0.1.0"`, emit `dist/`.
   - `hosts/rn-kit/{package.json,tsconfig.build.json,react-native.config.js,NativeViewReactNative.podspec,android/build.gradle}`: rename to `@nativeview/rn`, emit `dist/`, bump iOS min version to `16.0`, rewrite `HEADER_SEARCH_PATHS` to `$(PODS_TARGET_SRCROOT)/ios/...`, fetch/verify `NvRuntime.xcframework.zip` via Ruby helper during podspec evaluation (checking `$NV_SDK_ROOT` cache first — never `prepare_command`), and depend on `io.github.nativeview:nativeview-{host-java,backend-android,android-runtime}:0.1.0` in Gradle.
-  - `hosts/nitro-ui-kit/{package.json,tsconfig.build.json,Package.swift,nitro.json,android/build.gradle}`: rename to `@nativeview/nitro-ui`, emit `dist/`, downgrade `Package.swift` from `6.4` → `6.0` with pack-time `.binaryTarget(url:checksum:)` stamping, update `nitro.json` (`cxxNamespace: ["nv", "kit"]`, `NativeViewNitroUi`), and update `apply from:` `android/build.gradle` to inject Maven Central coordinates by default (§6.1).
+  - `hosts/nitro-ui-kit/{package.json,tsconfig.build.json,Package.swift,nitro.json,android/build.gradle}`: rename to `@nativeview/nitro-ui`, emit `dist/`, downgrade `Package.swift` from `6.4` → `6.0` with pack-time `.binaryTarget(url:checksum:)` stamping, align `nitro.json` (`environment: "bare"`, `cxxNamespace: ["nv", "kit"]`, `NativeViewHost`), and update `apply from:` `android/build.gradle` to inject Maven Central coordinates by default (§6.1).
   - `packages/tools/cli-npm/` *(new)*: `@nativeview/cli` launcher (`bin/nv.js`) + CI staging script generating the 5 `@nativeview/cli-<os>-<arch>` packages.
   - `packages/modules/{app-scene,camera,clipboard,haptics,linking,system-env}/js/` *(new)*: 6 Wave 1 browser/WASM `@nativeview/<module>` packages wrapping codegen-emitted `<stem>_hybrid.generated.ts` (`[INV:single-source-generated-abi]`, `.` and `./web` exports only).
   - `scripts/publish-npm.sh`: stages builds, verifies zero `../../` imports inside packed tarballs, checks `npm view <pkg>@<ver>` before publishing via OIDC.
@@ -737,7 +738,7 @@ flowchart LR
     1. `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_internal.h`: remove the `#include "../../../..."` relative fallback and include `<nv/camera/nv_camera_policy.generated.h>` unconditionally (staged by `CameraHybridAbi` in `stage-swift-mirror.py`).
     2. `packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple/*.swift`: add `@available(iOS 17, macOS 14, *)` guards on iOS 17 / macOS 14 WidgetKit APIs so the unified SwiftPM mirror builds cleanly under `platforms: [.iOS(.v16), .macOS(.v13)]`.
   - `scripts/stage-swift-mirror.py`: generates the unified root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`, 32 library products + 1 `.binaryTarget`), places all 5 materialized ABI headers + single `module.modulemap` in `Sources/CNvAbi/include/`, fails loudly if any required Wave 1 target or dependency is missing, and copies Wave 1 Apple/SwiftUI/module sources + materialized `*.generated.{swift,h}` into a clean staging directory.
-  - `build-logic/` *(new)* & `gradle/publish-settings.gradle.kts` *(new)*: unified Gradle multi-project publish root applying `com.vanniktech.maven.publish` (`0.37.0`) with `publishToMavenCentral(automaticRelease = true)` and `signAllPublications()`.
+  - `build-logic/` *(new)* & `gradle/publish-settings.gradle.kts` *(new)*: unified Gradle multi-project publish root applying `com.vanniktech.maven.publish` (`0.35.0`, Gradle 8.13 `-c` compatible) with `publishToMavenCentral(automaticRelease = true)` and `signAllPublications()`.
   - All 33 publishable `build.gradle.kts` files (including `packages/packs/standard-android/build.gradle.kts` trimming L1 `canvas-{android,compose}` while retaining M5/M6 `media-fit`, `image`, `text-input`, and Compose leaves): migrate `group = "io.github.nativeview"`, rename `camera` artifact to `nativeview-camera-android`, add `group` to `tv`, add `nativeview-android-runtime` AAR packaging 4-ABI `libnv_android_shell.so`, and configure `nativeview-widgets-android` to build/bundle its own 4-ABI `libnv_widgets_jni.so` via `externalNativeBuild`.
 - **Verification:**
   ```bash
@@ -752,11 +753,11 @@ flowchart LR
 - **Scope & Files:**
   - Root `pubspec.yaml` *(new)*: `environment: sdk: ^3.6.0`, `workspace:` listing all 31 Dart/Flutter package paths (28 Wave 1 + 3 L1).
   - All 31 `pubspec.yaml` files: bump `sdk: ^3.6.0`, add `resolution: workspace`, standardize names (`nativeview_camera_dart`, `nativeview_media_fit_dart`, `nativeview_blur_flutter`).
-  - 28 Wave 1 `pubspec.yaml` files: remove `publish_to: none`, replace relative `path:` deps with `^0.1.0` constraints, add `repository`, `homepage`, `issue_tracker`, `topics`, `LICENSE`, `CHANGELOG.md`.
-  - `packages/modules/camera/flutter/ios/` *(new)*: create Flutter iOS plugin manifest/podspec (`sharedDarwinSource` shim) so Flutter iOS consumers resolve cleanly.
+  - 29 Wave 1 `pubspec.yaml` files (including `nativeview_flutter_test_support`): remove `publish_to: none`, replace relative `path:` deps with `^0.1.0` constraints, add `repository`, `homepage`, `issue_tracker`, `topics`, `LICENSE`, `CHANGELOG.md`.
+  - `packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec`: self-contained Darwin podspec (`sharedDarwinSource: true`) with vendored `NativeViewCameraAppleCore` sources + materialized camera headers staged at publish time by `scripts/publish-pub.sh`.
   - `packages/packs/standard-flutter/pubspec.yaml` & `lib/`: remove L1 `blur_flutter` and `canvas_flutter` from Wave 1 `nativeview_standard_flutter`.
-  - 28 `.pubignore` files: omit `*.generated.*` (so all 3 generated Dart locations ship automatically) while excluding `test/**/*.generated.dart`, `build/`, `.dart_tool/`, `test/goldens/`.
-  - `scripts/publish-pub.sh`: runs `cargo xtask codegen abi`, validates `flutter pub publish --dry-run` / `dart pub publish --dry-run` on all 28 packages, checks pub.dev API for idempotency, and publishes Layers 0 → 3 via tag-triggered OIDC.
+  - 29 `.pubignore` files: omit `*.generated.*` (so all 3 generated Dart locations ship automatically) while excluding `test/**/*.generated.dart`, `build/`, `.dart_tool/`, `test/goldens/`.
+  - `scripts/publish-pub.sh`: runs `cargo xtask codegen abi`, validates `flutter pub publish --dry-run` / `dart pub publish --dry-run` on all 29 packages, checks pub.dev API for idempotency, and publishes Layers 0 → 4 via tag-triggered OIDC.
 - **Verification:**
   ```bash
   cargo xtask codegen abi

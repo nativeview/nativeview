@@ -32,6 +32,7 @@ Options:
   --cli-artifacts-dir <dir>        Directory containing <triple>/nv(.exe) binaries for @nativeview/cli-*
   --xcframework-sha256 <64-hex>    SHA-256 of NvRuntime.xcframework.zip (defaults to NV_XCFRAMEWORK_SHA256)
   --out-dir <dir>                  Optional directory to retain packed .tgz tarballs
+  --repo-root <dir>                Override repository root (default: parent of scripts/)
   --verify-tarball <tgz>           Internal/test helper: inspect one .tgz for relative-import/dist hygiene
   --stage-package <pkg:src:dst>    Internal/test helper: stage & stamp a package copy without mutating src
   -h, --help                       Show this help
@@ -62,6 +63,10 @@ while [ $# -gt 0 ]; do
       ;;
     --xcframework-sha256)
       XCFRAMEWORK_SHA256="${2:-}"
+      shift 2
+      ;;
+    --repo-root)
+      REPO_ROOT="$(cd "${2:-}" && pwd)"
       shift 2
       ;;
     --verify-tarball)
@@ -224,6 +229,12 @@ with tarfile.open(tgz_path, "r:gz") as tf:
             if line_guarded:
                 continue
 
+            # Allow scoped npm sibling peer lookup `"../../nitro-core"` in Package.swift
+            # (resolves `node_modules/@nativeview/nitro-ui` -> `node_modules/nitro-core`).
+            if name == "package/Package.swift" and "../../nitro-core" in line:
+                if not re.search(r"\.\./\.\./(?!nitro-core\b)", line):
+                    continue
+
             if ESCAPE_RE.search(line) or (
                 RAW_PARENT_ESCAPE_RE.search(line)
                 and any(tok in line for tok in ("import", "export", "require", "packages/", "hosts/", "new File(", "file("))
@@ -277,27 +288,171 @@ stage_native_kit_copy() {
   local src_dir="$2"
   local dst_dir="$3"
 
-  python3 - "$pkg_name" "$src_dir" "$dst_dir" "$VERSION" "$XCFRAMEWORK_SHA256" <<'PY'
+  python3 - "$pkg_name" "$src_dir" "$dst_dir" "$VERSION" "$XCFRAMEWORK_SHA256" "$REPO_ROOT" <<'PY'
 import re
 import shutil
 import sys
 from pathlib import Path
 
-pkg_name, src_s, dst_s, version, sha256 = sys.argv[1:6]
+pkg_name, src_s, dst_s, version, sha256, repo_root_s = sys.argv[1:7]
 src = Path(src_s)
 dst = Path(dst_s)
+repo_root = Path(repo_root_s)
 
 if dst.exists():
     shutil.rmtree(dst)
 
-EXCLUDED_DIRS = frozenset({"node_modules", ".git", ".nv-cache", "build", ".build", ".swiftpm"})
+EXCLUDED_DIRS = frozenset({
+    "node_modules",
+    ".git",
+    ".nv-cache",
+    "build",
+    ".build",
+    ".swiftpm",
+    "nitrogen",
+    "nv-host",
+    "NvRuntime.xcframework",
+    "jniLibs",
+})
+EXCLUDED_ROOT_FILES = frozenset({".gitignore"})
 
 
-def ignore(_dir: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in EXCLUDED_DIRS}
+def ignore(cur_dir: str, names: list[str]) -> set[str]:
+    skipped = {n for n in names if n in EXCLUDED_DIRS}
+    if Path(cur_dir).resolve() == src.resolve():
+        skipped |= {n for n in names if n in EXCLUDED_ROOT_FILES}
+    return skipped
 
 
 shutil.copytree(src, dst, ignore=ignore, symlinks=True)
+
+
+def copy_file_checked(src_file: Path, dst_file: Path) -> None:
+    if not src_file.is_file():
+        sys.stderr.write(
+            f"error: required Apple host staging file missing: {src_file} "
+            "(run `cargo xtask codegen abi` / `cargo run --locked -p nativeview-cli -- codegen abi` first)\n"
+        )
+        sys.exit(1)
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_file, dst_file)
+
+
+def copy_tree_filtered(src_root: Path, dst_root: Path, keep_file, skip_dirs: frozenset[str] = frozenset()) -> None:
+    if not src_root.is_dir():
+        sys.stderr.write(f"error: required Apple host staging directory missing: {src_root}\n")
+        sys.exit(1)
+    for item in sorted(src_root.rglob("*")):
+        rel = item.relative_to(src_root)
+        if any(part in skip_dirs for part in rel.parts):
+            continue
+        if item.is_dir():
+            continue
+        if keep_file(item):
+            out = dst_root / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, out)
+
+
+def stage_kit_apple_host(kit_dst: Path, nitro_swiftpm: bool) -> None:
+    """Mirror stage_kit_apple_host from kit_runtime.rs (excluding L1 canvas headers)."""
+    ios_host = kit_dst / "ios" / "nv-host"
+    if ios_host.exists():
+        shutil.rmtree(ios_host)
+
+    apple_skip_dirs = frozenset({"Tests", "tests", ".build", "build"})
+
+    def keep_apple_file(p: Path) -> bool:
+        name = p.name
+        if name.startswith(("NvAppKitSurfaceView", "NvMacInputField", "NvMacLabelField")):
+            return False
+        if nitro_swiftpm and name in ("NvAppleComponentViewBase.h", "NvUiKitSurfaceView.h"):
+            return False
+        return p.suffix in (".h", ".hpp", ".m", ".mm")
+
+    copy_tree_filtered(
+        repo_root / "packages/backends/apple",
+        ios_host / "apple",
+        keep_apple_file,
+        skip_dirs=apple_skip_dirs,
+    )
+
+    if nitro_swiftpm:
+        pub_headers = ios_host / "public-headers"
+        copy_file_checked(
+            repo_root / "hosts/ios-shell/RCTNvComponentView.h",
+            pub_headers / "RCTNvComponentView.h",
+        )
+        copy_file_checked(
+            repo_root / "packages/backends/apple/NvUiKitSurfaceView.h",
+            pub_headers / "NvUiKitSurfaceView.h",
+        )
+        copy_file_checked(
+            repo_root / "packages/backends/apple/NvAppleComponentViewBase.h",
+            pub_headers / "NvAppleComponentViewBase.h",
+        )
+        copy_file_checked(
+            repo_root / "hosts/ios-shell/RCTNvComponentView.mm",
+            ios_host / "ios-shell/RCTNvComponentView.mm",
+        )
+        for rel_hdr in (
+            "nv/host/api.h",
+            "nv/generated/nv_abi.generated.h",
+            "nv/generated/nv_runtime_abi.generated.h",
+        ):
+            copy_file_checked(
+                repo_root / "packages/core/host-cxx/include" / rel_hdr,
+                pub_headers / rel_hdr,
+            )
+        (pub_headers / "NativeViewAppleHost.h").write_text(
+            '#pragma once\n\n#import "RCTNvComponentView.h"\n',
+            encoding="utf-8",
+        )
+        (pub_headers / "module.modulemap").write_text(
+            'module NativeViewAppleHost {\n  umbrella header "NativeViewAppleHost.h"\n  export *\n}\n',
+            encoding="utf-8",
+        )
+        copy_tree_filtered(
+            repo_root / "packages/core/host-swift/Sources/NativeViewHost",
+            ios_host / "host-swift",
+            lambda p: p.suffix == ".swift",
+        )
+    else:
+        for fname in ("RCTNvComponentView.h", "RCTNvComponentView.mm"):
+            copy_file_checked(
+                repo_root / "hosts/ios-shell" / fname,
+                ios_host / "ios-shell" / fname,
+            )
+
+    # Copy core host-cxx + Wave 1 svg headers (explicitly excluding L1 canvas/cxx/include).
+    include_dst = ios_host / "include"
+    copy_tree_filtered(
+        repo_root / "packages/core/host-cxx/include",
+        include_dst,
+        lambda p: p.suffix in (".h", ".hpp"),
+    )
+    svg_include = repo_root / "packages/modules/svg/cxx/include"
+    if svg_include.is_dir():
+        copy_tree_filtered(
+            svg_include,
+            include_dst,
+            lambda p: p.suffix in (".h", ".hpp"),
+        )
+
+    # Assert materialized generated headers exist in ios/nv-host/include.
+    for req in (
+        "nv/generated/nv_abi.generated.h",
+        "nv/generated/nv_runtime_abi.generated.h",
+    ):
+        if not (include_dst / req).is_file():
+            sys.stderr.write(
+                f"error: staged {pkg_name} missing materialized header ios/nv-host/include/{req} "
+                "(run `cargo xtask codegen abi` first)\n"
+            )
+            sys.exit(1)
+
+
+stage_kit_apple_host(dst, nitro_swiftpm=(pkg_name == "@nativeview/nitro-ui"))
 
 xcf_url = f"https://github.com/nativeview/nativeview/releases/download/v{version}/NvRuntime.xcframework.zip"
 
@@ -306,20 +461,30 @@ if pkg_name == "@nativeview/nitro-ui":
     if pkg_swift.is_file():
         text = pkg_swift.read_text(encoding="utf-8")
         pattern = re.compile(
-            r'\.binaryTarget\(\s*name:\s*"NvRuntime"\s*,[^)]*\)',
-            re.DOTALL,
+            r'(?m)^(\s*)\.binaryTarget\(\s*name:\s*"NvRuntime"\s*,\s*path:\s*"[^"]+"\s*\)'
         )
-        replacement = (
-            '.binaryTarget(\n'
-            '    name: "NvRuntime",\n'
-            f'    url: "{xcf_url}",\n'
-            f'    checksum: "{sha256}"\n'
-            '  )'
-        )
-        new_text, count = pattern.subn(replacement, text, count=1)
+
+        def _replace_binary_target(match: re.Match[str]) -> str:
+            indent = match.group(1)
+            return (
+                f"{indent}.binaryTarget(\n"
+                f'{indent}  name: "NvRuntime",\n'
+                f'{indent}  url: "{xcf_url}",\n'
+                f'{indent}  checksum: "{sha256}"\n'
+                f"{indent})"
+            )
+
+        new_text, count = pattern.subn(_replace_binary_target, text)
         if count != 1:
             sys.stderr.write(
-                f"error: failed to locate .binaryTarget(name: \"NvRuntime\", ...) in {pkg_swift}\n"
+                f'error: expected exactly 1 .binaryTarget(name: "NvRuntime", path: ...) in {pkg_swift}, found {count}\n'
+            )
+            sys.exit(1)
+        if 'path: "ios/NvRuntime.xcframework"' in new_text or re.search(
+            r'\.binaryTarget\(\s*name:\s*"NvRuntime"\s*,\s*path:', new_text
+        ):
+            sys.stderr.write(
+                f"error: local NvRuntime path binaryTarget still remains in {pkg_swift} after stamping\n"
             )
             sys.exit(1)
         pkg_swift.write_text(new_text, encoding="utf-8")
@@ -480,7 +645,7 @@ manifest = {
     "name": name,
     "version": version,
     "description": f"Prebuilt NativeView CLI binary for {os_name}-{cpu_name}",
-    "license": "MIT",
+    "license": "MIT OR Apache-2.0",
     "repository": {
         "type": "git",
         "url": "https://github.com/nativeview/nativeview.git",
@@ -513,7 +678,7 @@ build_pack_and_publish() {
   if [ "$kind" = "js" ]; then
     if [ -f "${pkg_dir}/tsconfig.build.json" ]; then
       if ! (cd "$pkg_dir" && npx --no-install tsc -p tsconfig.build.json 2>/dev/null); then
-        (cd "$pkg_dir" && npx --yes -p typescript tsc -p tsconfig.build.json)
+        (cd "$pkg_dir" && npx --yes -p typescript@5.8 tsc -p tsconfig.build.json)
       fi
     elif python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "build" in d.get("scripts", {}) else 1)' "${pkg_dir}/package.json"; then
       (cd "$pkg_dir" && npm run build)
