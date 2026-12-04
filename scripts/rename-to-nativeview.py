@@ -47,7 +47,8 @@ BINARY_EXTS = frozenset({
 # Static fallback sets so tests, docs, templates, and post-rename runs remain
 # 100% deterministic even after manifests have been renamed.
 STATIC_CARGO_PACKAGES_WITHOUT_PREFIX = frozenset({
-    "abi", "abi-macros", "accessibility", "accessibility-windows",
+    "abi", "abi-macros", "accessibility", "accessibility-web", "accessibility-windows",
+    "adaptive-paint",
     "app-scene", "app-scene-web", "arch-invariants",
     "backend-headless", "backend-skia", "backend-skia-desktop",
     "backend-web", "backend-web-runtime",
@@ -70,20 +71,22 @@ STATIC_CARGO_PACKAGES_WITHOUT_PREFIX = frozenset({
     "host-fixtures", "host-services",
     "http-hyper", "http-wasip2", "http-web",
     "hybrid-macros", "hybrid-spec",
-    "i18n", "inspector", "inspector-skia", "inspector-web",
+    "i18n", "image", "image-skia", "image-web",
+    "inspector", "inspector-skia", "inspector-web",
     "interop", "island", "island-web",
     "layout", "layout-yoga", "linking", "linking-web",
-    "mdx", "module-build", "motion", "motion-skia", "motion-web",
+    "mdx", "media-fit", "module-build", "motion", "motion-skia", "motion-web",
     "probe-cap", "probe-cap-skia", "probe-cap-web",
     "progress", "progress-schema", "progress-skia", "progress-web",
     "query", "query-dioxus",
     "resources", "router", "rpc", "rpc-wire", "runtime",
-    "scaffold", "secure-store", "server", "skia-shell", "ssr",
+    "scaffold", "secure-store", "server", "shortcuts", "shortcuts-web",
+    "skia-shell", "ssr",
     "storage", "store", "studio-sync-server", "studio-workspace",
     "svg", "svg-macros", "svg-skia", "svg-web",
     "sync", "sync-dioxus", "sync-server", "sync-web",
     "system-env", "system-env-web",
-    "tables", "test-support", "timer",
+    "tables", "test-support", "text-input", "text-input-skia", "text-input-web", "timer",
     "toggle", "toggle-skia", "toggle-web",
     "tv", "tv-web", "ui",
     "video", "video-skia", "video-web",
@@ -109,21 +112,35 @@ STATIC_GRADLE_ARTIFACTS = frozenset({
     "host-java",
     "backend-android",
     "backend-compose",
+    "adaptive-paint-android",
     "app-scene-android",
     "module-camera-android",
+    "canvas-android",
+    "canvas-compose",
     "charts-android",
+    "charts-compose",
     "clipboard-android",
     "date-text-android",
+    "date-text-compose",
     "filesystem-android",
     "gauge-android",
+    "gauge-compose",
     "haptics-android",
+    "image-android",
+    "image-compose",
     "linking-android",
+    "media-fit-android",
     "nitro-android",
     "progress-android",
+    "progress-compose",
     "secure-store-android",
     "svg-android",
+    "svg-compose",
     "system-env-android",
+    "text-input-android",
+    "text-input-compose",
     "toggle-android",
+    "toggle-compose",
     "tv-android",
     "widgets-android",
     "widgets-demo-android",
@@ -141,49 +158,71 @@ STATIC_NPM_DASH_PKGS = frozenset({
 STATIC_DART_PACKAGES_WITHOUT_PREFIX = frozenset({
     "host",
     "flutter",
+    "flutter_test_support",
     "blur",
+    "blur_dart",
+    "blur_flutter",
     "camera",
     "camera_flutter",
     "canvas_dart",
     "canvas_flutter",
+    "charts_dart",
+    "charts_flutter",
     "clipboard_dart",
+    "date_text_dart",
+    "date_text_flutter",
     "filesystem_dart",
+    "gauge_dart",
+    "gauge_flutter",
     "haptics_dart",
+    "image_dart",
+    "image_flutter",
     "linking_dart",
+    "media_fit",
     "probe_cap_dart",
     "probe_cap_flutter",
+    "progress_dart",
+    "progress_flutter",
     "secure_store_dart",
     "standard_flutter",
     "svg_dart",
     "svg_flutter",
     "system_env_dart",
+    "text_input_dart",
+    "text_input_flutter",
+    "toggle_dart",
+    "toggle_flutter",
 })
 
 # SwiftPM package, product, and target names (`<L_CAP><Suffix>` -> `NativeView<Suffix>`).
 # C ABI targets (`CNvAbi`, `CNvHostTestABI`, `CNvWidgetsScene`) and `NvRuntime` use `Nv`.
 STATIC_SWIFTPM_SUFFIXES = frozenset({
-    "Host", "HostAbi", "HostTests",
-    "Apple", "AppleCore", "AppleCoreTests", "AppleHost",
-    "SwiftUI", "SwiftUITests",
+    "Host", "HostAbi", "HostAutolinking", "HostCxx", "HostTests",
+    "Apple", "AppleCore", "AppleCoreTests", "AppleHost", "AppleImageCore",
+    "SwiftUI", "SwiftUITests", "SwiftUITestSupport",
     "NitroUi", "ReactNative",
     "StandardSwift", "StandardSwiftTests",
+    "AdaptivePaintApple", "AdaptivePaintAppleTests",
     "AppSceneApple", "AppSceneAppleCore", "AppSceneAppleTests", "AppSceneUiKitCore",
     "BlurApple", "BlurAppleCore",
     "CameraApple", "CameraAppleCore", "CameraAppleTests",
-    "CanvasApple", "CanvasAppleCore", "CanvasSwiftUI", "CanvasSwiftUITests",
-    "ChartsApple", "ChartsAppleTests",
+    "CanvasApple", "CanvasAppleCore", "CanvasAppleTests", "CanvasSwiftUI", "CanvasSwiftUITests",
+    "ChartsApple", "ChartsAppleTests", "ChartsSwiftUI", "ChartsSwiftUITests",
     "ClipboardApple", "ClipboardAppleCore", "ClipboardAppleTests",
-    "DateTextApple", "DateTextAppleTests",
+    "DateTextApple", "DateTextAppleTests", "DateTextSwiftUI", "DateTextSwiftUITests",
     "DesktopMenuApple", "DesktopMenuAppleCore", "DesktopMenuAppleTests",
     "FilesystemApple", "FilesystemAppleCore", "FilesystemAppleTests",
-    "GaugeApple", "GaugeAppleTests",
+    "GaugeApple", "GaugeAppleTests", "GaugeSwiftUI", "GaugeSwiftUITests",
     "HapticsApple", "HapticsAppleCore", "HapticsAppleTests",
+    "ImageApple", "ImageAppleTests", "ImageSwiftUI", "ImageSwiftUITests",
     "LinkingApple", "LinkingAppleCore", "LinkingAppleTests",
-    "ProgressApple", "ProgressAppleTests",
+    "MediaFit", "MediaFitTests",
+    "ProgressApple", "ProgressAppleTests", "ProgressSwiftUI", "ProgressSwiftUITests",
     "SecureStoreApple", "SecureStoreAppleCore", "SecureStoreAppleTests",
     "SvgApple", "SvgAppleCore", "SvgAppleTests", "SvgSwiftUI", "SvgSwiftUITests",
     "SystemEnvApple", "SystemEnvAppleCore", "SystemEnvAppleTests",
-    "ToggleApple", "ToggleAppleTests",
+    "TextInputApple", "TextInputAppleTests", "TextInputSwiftUI", "TextInputSwiftUITests",
+    "ToggleApple", "ToggleAppleTests", "ToggleSwiftUI", "ToggleSwiftUITests",
     "VideoApple", "VideoAppleCore", "VideoAppleTests",
     "WebViewApple", "WebViewAppleCore", "WebViewAppleTests",
     "WidgetsApple", "WidgetsAppleTests", "WidgetsHostApple", "WidgetsProviderApple",
@@ -398,7 +437,7 @@ class Renamer:
 
     def __init__(self, ds: DiscoverySets) -> None:
         self.ds = ds
-        # Single literal-anchored regex matching only exact `nve`, `Nve`, or `NVE`.
+        # Single literal-anchored regex matching only exact `nv`, `Nv`, or `NV`.
         self.re_token = re.compile(f"{re.escape(L)}|{re.escape(L_CAP)}|{re.escape(L_UP)}")
         self.re_any_fast = re.compile(
             f"{re.escape(L)}|{re.escape(L_CAP)}|{re.escape(L_UP)}"
@@ -408,6 +447,7 @@ class Renamer:
         self.re_npm_scope = re.compile(r"@" + re.escape(L) + r"/")
         self.re_rn_gradle_proj = re.compile(r":" + re.escape(L) + r"_react-native(?![A-Za-z0-9_-])")
         self.re_java_pkg = re.compile(r"dev\." + re.escape(L) + r"(?![A-Za-z0-9_])")
+        self.re_java_pkg_escaped = re.compile(r"dev\\\." + re.escape(L) + r"(?![A-Za-z0-9_])")
         self.re_java_path = re.compile(r"dev/" + re.escape(L) + r"(?![A-Za-z0-9_])")
         self.re_java_json_ns = re.compile(r'"dev"\s*,\s*"' + re.escape(L) + r'"')
         self.re_jni_sym = re.compile(r"Java_dev_" + re.escape(L) + r"_")
@@ -430,7 +470,7 @@ class Renamer:
         nxt = text[end] if end < len(text) else ""
         esc_ws = _is_escaped_ws_before(text, start)
 
-        # ---- CASE 1: ALL CAPS (`NVE`) ----
+        # ---- CASE 1: ALL CAPS (`NV`) ----
         if tok == L_UP:
             # Check left boundary
             left_ok = (
@@ -451,13 +491,13 @@ class Renamer:
                     if not _is_alnum(after_ch):
                         return (after_idx, repl)
 
-            # Ordinary ALL-CAPS `NVE` must NOT be followed by any ASCII letter
+            # Ordinary ALL-CAPS `NV` must NOT be followed by any ASCII letter
             # (protects `ENVELOPE`, `CONVERSION`, `INVENTORY`, etc.).
             if _is_alpha(nxt):
                 return None
             return (end, "NV")
 
-        # ---- CASE 2: TitleCase (`Nve`) ----
+        # ---- CASE 2: TitleCase (`Nv`) ----
         if tok == L_CAP:
             # Check left boundary: non-alpha, escaped ws, lowercase (camelCase),
             # or known ObjC/C prefixes `C`, `RCT`, `Wm`.
@@ -473,22 +513,22 @@ class Renamer:
             if not left_ok:
                 return None
 
-            # Special TitleCase magic compounds: `Nve2*` -> `Nv02*`, `Nvev*` -> `Nv0v*`
+            # Special TitleCase magic compounds: `Nv02*` -> `Nv02*`, `Nv0v*` -> `Nv0v*`
             if nxt in ("2", "v"):
                 after2 = text[end + 1] if end + 1 < len(text) else ""
                 if not _is_lower(after2):
                     return (end + 1, "Nv0" + nxt)
 
-            # Ordinary `Nve` must NOT be followed by a lowercase letter.
+            # Ordinary `Nv` must NOT be followed by a lowercase letter.
             if _is_lower(nxt):
                 return None
 
             # Check if this is a SwiftPM package/product/target name (`NativeView*`),
             # allowing `-l` linker flags (`-lNativeViewHost`, `-lNativeViewHostAbi`)
-            # while keeping `CNveAbi` / `RCTNve*` as `CNv*` / `RCTNv*`.
+            # while keeping `CNvAbi` / `RCTNv*` as `CNv*` / `RCTNv*`.
             left_link_flag = start >= 2 and text[start - 2:start] == "-l" and (start == 2 or not _is_alnum(text[start - 3]))
             if not prev or not _is_ident_char(prev) or esc_ws or left_link_flag:
-                # Template/format dynamic SwiftPM target (`Nve{{pascal}}Apple`, `Nve{...}Apple`)
+                # Template/format dynamic SwiftPM target (`NativeView{{pascal}}Apple`, `NativeView{...}Apple`)
                 tail_str = text[end:end + 40]
                 if re.match(r"^(?:\{\{pascal\}\}|\{[^}]*\})(?:Apple|SwiftUI)", tail_str):
                     return (end, "NativeView")
@@ -507,7 +547,7 @@ class Renamer:
 
             return (end, "Nv")
 
-        # ---- CASE 3: Lowercase (`nve`) ----
+        # ---- CASE 3: Lowercase (`nv`) ----
         # Protect `\nversion`, `\nvelope` where `\` directly precedes `n`!
         if prev == "\\":
             return None
@@ -525,7 +565,7 @@ class Renamer:
         if not left_ok:
             return None
 
-        # Check non-English lowercase compounds (`nve2`, `nveq`, `nvev`, `nvestate`, ...)
+        # Check non-English lowercase compounds (`nv02`, `nv0q`, `nv0v`, `nvstate`, ...)
         if nxt and (_is_lower(nxt) or nxt == "2"):
             tail = text[end:end + 12]
             for suf, repl in LOWER_COMPOUND_SUFFIXES.items():
@@ -540,19 +580,19 @@ class Renamer:
 
         # Now `tok == L` at valid boundaries (followed by `_`, `-`, `.`, `/`, Upper, digit, punctuation, EOF).
 
-        # 3a. Dash package (`nve-<pkg>` -> `nativeview-<pkg>`)
+        # 3a. Dash package (`nv-<pkg>` -> `nativeview-<pkg>`)
         if nxt == "-":
-            # Do not promote CSS/HTML attributes (`data-nve-*`, `--nve-*`, `.nve-*`),
-            # except Cargo profile package tables like `[profile.dev.package.nve-backend-skia]`.
+            # Do not promote CSS/HTML attributes (`data-nv-*`, `--nv-*`, `.nv-*`),
+            # except Cargo profile package tables like `[profile.dev.package.nv-backend-skia]`.
             is_cargo_profile_pkg = prev == "." and rel_path.endswith("Cargo.toml")
             prev_is_css_or_attr = (prev == "-") or (prev == "." and not is_cargo_profile_pkg)
             if not prev_is_css_or_attr and not left_lib and not left_flag:
                 tail_after_dash = text[end + 1:end + 64]
-                # Scaffold template `nve-{{cap}}`, `nve-{{backend}}`
-                if re.match(r"^\{\{(?:cap|backend)\}\}", tail_after_dash):
+                # Scaffold template `<L>-{{cap}}`, `<L>-module-{{cap}}`, `<L>-{{backend}}`
+                if re.match(r"^(?:module-)?\{\{(?:cap|backend)\}\}", tail_after_dash):
                     return (end, "nativeview")
-                # Rust `format!("nve-{cap}...")`
-                if prev == '"' and re.match(r"^\{[^}]*(?:cap|pkg|crate|module|backend)", tail_after_dash):
+                # Rust `format!("<L>-{cap}...")` / `format!("<L>-module-{cap}...")`
+                if prev == '"' and re.match(r"^(?:module-)?\{[^}]*(?:cap|pkg|crate|module|backend)", tail_after_dash):
                     return (end, "nativeview")
                 m_dash = DASH_IDENT_RE.match(tail_after_dash)
                 if m_dash:
@@ -563,13 +603,13 @@ class Renamer:
                         if not (_is_ident_char(after_ch) or after_ch == "-") and not text[after_idx:].startswith(".generated."):
                             return (end, "nativeview")
 
-        # 3b. Snake package (`nve_<pkg>` -> `nativeview_<pkg>`, including `libnve_<pkg>`)
+        # 3b. Snake package (`nv_<pkg>` -> `nativeview_<pkg>`, including `libnv_<pkg>`)
         if nxt == "_":
             tail_after_us = text[end + 1:end + 80]
-            # Generated or C/ObjC filenames (`nve_abi.generated.h`, `nve_foo.h`, etc.) stay `nv_`!
+            # Generated or C/ObjC filenames (`nv_abi.generated.h`, `nv_foo.h`, etc.) stay `nv_`!
             if GEN_OR_C_EXT_RE.match(tail_after_us):
                 return (end, "nv")
-            # Scaffold templates: `nve_{{snake}}::`, `nve_{{snake}}_dart`, `nve_{{snake}}_flutter`, `nve_backend_{{leaf}}`
+            # Scaffold templates: `nativeview_{{snake}}::`, `nativeview_{{snake}}_dart`, `nativeview_{{snake}}_flutter`, `nativeview_backend_{{leaf}}`
             if re.match(r"^(?:\{\{snake\}\}(?:_\{\{leaf\}\})?(?:::|_dart\b|_flutter\b)|backend_\{\{leaf\}\})", tail_after_us):
                 return (end, "nativeview")
             if not prev or not _is_ident_char(prev) or esc_ws or left_lib:
@@ -616,6 +656,20 @@ class Renamer:
                 'starts_with("' + L + '-module-")',
                 'starts_with("nativeview-module-")',
             )
+        if rel_path == "packages/tools/arch-invariants/src/manifest_boundaries/packs.rs":
+            text = text.replace('prod.starts_with("' + L_CAP + '")', 'prod.starts_with("NativeView")')
+            text = text.replace('strip_prefix("' + L_CAP + '")', 'strip_prefix("NativeView")')
+            text = text.replace("(" + L_CAP + r"\w+SwiftUI)", r"(NativeView\w+SwiftUI)")
+            text = text.replace('strip_prefix("' + L + '-")', 'strip_prefix("nativeview-")')
+            text = text.replace("`" + L + "-{cap}-", "`nativeview-{cap}-")
+            text = text.replace("`" + L + "-*-", "`nativeview-*-")
+            text = text.replace("package:(" + L + "_", "package:(nativeview_")
+            text = text.replace('strip_prefix("' + L + '_")', 'strip_prefix("nativeview_")')
+            text = text.replace("`" + L + "_*_flutter`", "`nativeview_*_flutter`")
+        if rel_path == "packages/tools/arch-invariants/src/manifest_boundaries/packs_tests.rs":
+            text = text.replace('"' + L + '-*-android"', '"nativeview-*-android"')
+            text = text.replace(L + "-*-android", "nativeview-*-android")
+            text = text.replace(L_CAP + "*Apple", "NativeView*Apple")
         if rel_path == "packages/tools/cli/src/manifest/tests.rs":
             text = text.replace(
                 '"dev.' + L + '.' + L + '.camera.demo"',
@@ -727,6 +781,11 @@ class Renamer:
                 lambda m: "io.github.nativeview" if (m.start() == 0 or not _is_ident_char(text[m.start() - 1])) else m.group(0),
                 text,
             )
+        if ("dev\\." + L) in text:
+            text = self.re_java_pkg_escaped.sub(
+                lambda m: r"io\.github\.nativeview" if (m.start() == 0 or not _is_ident_char(text[m.start() - 1])) else m.group(0),
+                text,
+            )
         if ("dev/" + L) in text:
             text = self.re_java_path.sub(
                 lambda m: "io/github/nativeview" if (m.start() == 0 or not _is_ident_char(text[m.start() - 1])) else m.group(0),
@@ -759,7 +818,7 @@ class Renamer:
         if (L_UP + "CameraDemo") in text:
             text = self.re_nvecamerademo.sub("NVCameraDemo", text)
 
-        # Single-pass literal-anchored rewrite over every remaining `nve` / `Nve` / `NVE`
+        # Single-pass literal-anchored rewrite over every remaining `nv` / `Nv` / `NV`
         out: list[str] = []
         cursor = 0
         for m in self.re_token.finditer(text):
@@ -801,7 +860,7 @@ class Renamer:
         if re.match(r"^" + re.escape(L) + r"_[a-z0-9_]+\.(?:generated\.|h$|hpp$|c$|cpp$|m$|mm$)", seg):
             return "nv_" + seg[len(L) + 1:]
 
-        # Dart package entrypoints (`lib/nve_<pkg>.dart` -> `lib/nativeview_<pkg>.dart`)
+        # Dart package entrypoints (`lib/nv_<pkg>.dart` -> `lib/nativeview_<pkg>.dart`)
         m_dart = re.match(r"^" + re.escape(L) + r"_([a-z0-9_]+)\.dart$", seg)
         if m_dart and m_dart.group(1) in self.ds.snake_nativeview:
             return f"nativeview_{m_dart.group(1)}.dart"
@@ -879,6 +938,8 @@ def apply_renames(repo_root: Path, renamer: Renamer, dry_run: bool, skip_cargo_l
     # 2. Plan content rewrites
     content_edits: list[tuple[str, str, str]] = []
     for rel in tracked:
+        if rel == "scripts/rename-to-nativeview.py":
+            continue
         if rel == "Cargo.lock" and not skip_cargo_lock:
             continue
         p = repo_root / rel
