@@ -3,8 +3,8 @@
 //!
 //! Emits WAI-ARIA table/grid metadata (`aria-rowcount`, `aria-colcount`, `aria-rowindex`,
 //! `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) identically in SSR
-//! (`write_ssr_attrs`) and live DOM (`commit_node` / `remove_node`) with dirty-word gating
-//! and stack-formatted integers (zero heap allocations on SSR).
+//! (`write_ssr_attrs`) and live DOM (`commit_node`) with dirty-word gating and stack-formatted
+//! integers (zero heap allocations on SSR).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -63,7 +63,7 @@ impl WebTableSystem for TableSemanticsWebSystem {
 
     #[inline]
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+        WebTableCaps::SSR_ATTRS
     }
 
     fn write_ssr_attrs(
@@ -128,12 +128,6 @@ impl WebTableSystem for TableSemanticsWebSystem {
             } else {
                 ctx.remove_attr(node, "aria-sort");
             }
-        }
-    }
-
-    fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        for attr in ALL_TABLE_SEMANTICS_ATTRS {
-            ctx.remove_attr(node, attr);
         }
     }
 }

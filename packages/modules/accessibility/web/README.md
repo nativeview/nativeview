@@ -4,7 +4,7 @@ Web DOM & SSR `WebTableSystem` leaf adapter for `nve.table_semantics` (`TableSem
 
 ## Key Public API
 
-- `TableSemanticsWebSystem` — implements `WebTableSystem` for `nve_accessibility::TableSemantics`, emitting `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, and `aria-sort` in both SSR (`write_ssr_attrs`) and live DOM (`commit_node` / `remove_node`) with dirty-word gating and zero-alloc stack integer formatting.
+- `TableSemanticsWebSystem` — implements `WebTableSystem` for `nve_accessibility::TableSemantics`, emitting `aria-rowcount`, `aria-colcount`, `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, and `aria-sort` in both SSR (`write_ssr_attrs`) and live DOM (`commit_node`) with dirty-word gating and zero-alloc stack integer formatting.
 - `register_accessibility_web_tables(&mut WebTableRegistry)` / `install_accessibility_web(&mut WebBackend)` — convenience installers.
 
 ## Dependency Invariants

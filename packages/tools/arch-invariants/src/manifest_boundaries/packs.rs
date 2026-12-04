@@ -4,7 +4,8 @@
 //! flutter}`) stay strictly consistent between their manifests (`Package.swift`,
 //! `settings.gradle.kts` + `build.gradle.kts`, `pubspec.yaml`), on-disk module leaf paths, and
 //! component registration / export entrypoints (`NveStandardComponents.swift`,
-//! `NveStandardAndroidComponents.kt`, `nve_standard_flutter.dart` + `standard_painters.dart`).
+//! `NveStandardAndroidComponents.kt`, `nve_standard_flutter.dart` + `standard_painters.dart`),
+//! and that no unguarded pack directory exists under `packages/packs/`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -13,6 +14,9 @@ use regex::Regex;
 
 use crate::source_lexer::{strip_path, Strip};
 use crate::{RepoIndex, Violation};
+
+/// Pack directories under `packages/packs/` covered by `[INV:pack-manifest-sync]`.
+pub const GUARDED_PACK_DIRS: &[&str] = &["standard-swift", "standard-android", "standard-flutter"];
 
 const SWIFT_PKG: &str = "packages/packs/standard-swift/Package.swift";
 const SWIFT_REG: &str =
@@ -27,19 +31,41 @@ const FLUTTER_PUBSPEC: &str = "packages/packs/standard-flutter/pubspec.yaml";
 const FLUTTER_LIB: &str = "packages/packs/standard-flutter/lib/nve_standard_flutter.dart";
 const FLUTTER_PAINTERS: &str = "packages/packs/standard-flutter/lib/src/standard_painters.dart";
 
-/// Enforces `[INV:pack-manifest-sync]` across `packages/packs/standard-{swift,android,flutter}`.
+fn push_sync(out: &mut Vec<Violation>, path: &str, snippet: &str, msg: impl Into<String>) {
+    out.push(Violation::new(path, 0, snippet, format!("{} ([INV:pack-manifest-sync])", msg.into())));
+}
+
+fn require_non_empty(empty: bool, path: &str, section: &str, out: &mut Vec<Violation>) {
+    if empty {
+        push_sync(out, path, section, format!("Parsed empty `{section}` section in `{path}` — check manifest formatting/parser"));
+    }
+}
+
+/// Validates that every directory under `packages/packs/` is listed in [`GUARDED_PACK_DIRS`].
+pub fn validate_guarded_pack_dirs(dirs: &[String], out: &mut Vec<Violation>) {
+    require_non_empty(dirs.is_empty(), "packages/packs", "packages/packs", out);
+    for dir in dirs {
+        if !GUARDED_PACK_DIRS.contains(&dir.as_str()) {
+            push_sync(
+                out,
+                &format!("packages/packs/{dir}"),
+                dir,
+                format!("Unguarded pack directory `packages/packs/{dir}` must be validated by check_pack_manifest_sync"),
+            );
+        }
+    }
+}
+
+/// Enforces `[INV:pack-manifest-sync]` across `packages/packs/*`.
 pub fn check_pack_manifest_sync(idx: &RepoIndex) -> Vec<Violation> {
     let tracked: BTreeSet<&str> = idx.tracked.iter().map(String::as_str).collect();
     let mut violations = Vec::new();
+    validate_guarded_pack_dirs(&idx.dirs_in("packages/packs"), &mut violations);
+
     let read = |rel: &str, out: &mut Vec<Violation>| -> Option<String> {
         let text = idx.read_text(rel);
         if text.is_none() {
-            out.push(Violation::new(
-                rel,
-                0,
-                rel,
-                "Missing required standard-pack manifest/entrypoint ([INV:pack-manifest-sync])",
-            ));
+            push_sync(out, rel, rel, "Missing required standard-pack manifest/entrypoint");
         }
         text
     };
@@ -119,38 +145,39 @@ pub fn validate_swift_pack(
     let reg_code = strip_path(SWIFT_REG, reg_swift, Strip::Comments)
         .unwrap_or_else(|| reg_swift.to_string());
 
-    let mut declared_modules = BTreeSet::new();
-    for marker in ["let osModules =", "let visualModules ="] {
-        if let Some(block) = extract_bracket_block(&pkg_code, marker) {
-            declared_modules.extend(quoted_strings(block));
+    let os_modules: BTreeSet<String> = extract_bracket_block(&pkg_code, "let osModules")
+        .map(|b| quoted_strings(b).into_iter().collect())
+        .unwrap_or_default();
+    let visual_modules: BTreeSet<String> = extract_bracket_block(&pkg_code, "let visualModules")
+        .map(|b| quoted_strings(b).into_iter().collect())
+        .unwrap_or_default();
+    require_non_empty(os_modules.is_empty(), SWIFT_PKG, "os_modules", out);
+    require_non_empty(visual_modules.is_empty(), SWIFT_PKG, "visual_modules", out);
+
+    let mut declared_modules: BTreeSet<String> =
+        os_modules.iter().chain(visual_modules.iter()).cloned().collect();
+    let mut non_module_pkgs = BTreeSet::new();
+
+    static ANY_PKG_RE: OnceLock<Regex> = OnceLock::new();
+    let any_pkg_re = ANY_PKG_RE
+        .get_or_init(|| Regex::new(r#"\.package\(\s*path:\s*"([^"]+)""#).expect("pkg path re"));
+    for cap in any_pkg_re.captures_iter(&pkg_code) {
+        let path = &cap[1];
+        if path.contains("\\(") {
+            continue;
         }
-    }
-    static DIRECT_PKG_RE: OnceLock<Regex> = OnceLock::new();
-    let direct_re = DIRECT_PKG_RE
-        .get_or_init(|| Regex::new(r#"\.package\(\s*path:\s*"\.\./\.\./modules/([^"/]+)""#).expect("re"));
-    for cap in direct_re.captures_iter(&pkg_code) {
-        let name = &cap[1];
-        if !name.contains("\\(") {
-            declared_modules.insert(name.to_string());
+        if let Some(rest) = path.strip_prefix("../../modules/") {
+            if let Some(name) = rest.split('/').next().filter(|s| !s.is_empty()) {
+                declared_modules.insert(name.to_string());
+            }
+        } else if let Some(pkg) = path.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty()) {
+            non_module_pkgs.insert(pkg.to_string());
         }
-    }
-    if declared_modules.is_empty() {
-        out.push(Violation::new(
-            SWIFT_PKG,
-            0,
-            SWIFT_PKG,
-            "No module dependencies found in standard-swift Package.swift ([INV:pack-manifest-sync])",
-        ));
     }
     for cap in &declared_modules {
         let expected = format!("packages/modules/{cap}/Package.swift");
         if !tracked.contains(expected.as_str()) {
-            out.push(Violation::new(
-                SWIFT_PKG,
-                0,
-                cap,
-                format!("Declared Swift module `{cap}` missing `{expected}` ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, SWIFT_PKG, cap, format!("Declared Swift module `{cap}` missing `{expected}`"));
         }
     }
 
@@ -160,33 +187,52 @@ pub fn validate_swift_pack(
             .expect("product regex")
     });
     let mut swiftui_products: BTreeMap<String, String> = BTreeMap::new();
+    let mut shared_dep_pkgs = BTreeSet::new();
     if let Some(block) = extract_bracket_block(&pkg_code, "let sharedTargetDeps") {
         for cap in prod_re.captures_iter(block) {
-            let prod = cap[1].to_string();
-            let pkg = cap[2].to_string();
+            let (prod, pkg) = (cap[1].to_string(), cap[2].to_string());
+            if !declared_modules.contains(&pkg) && !non_module_pkgs.contains(&pkg) {
+                push_sync(out, SWIFT_PKG, &prod, format!("sharedTargetDeps product `{prod}` references undeclared package `{pkg}`"));
+            }
+            shared_dep_pkgs.insert(pkg.clone());
             if prod.starts_with("Nve") && prod.ends_with("SwiftUI") && pkg != "swiftui" {
-                if !declared_modules.contains(&pkg) {
-                    out.push(Violation::new(
-                        SWIFT_PKG,
-                        0,
-                        &prod,
-                        format!("sharedTargetDeps product `{prod}` references undeclared package `{pkg}` ([INV:pack-manifest-sync])"),
-                    ));
-                }
                 swiftui_products.insert(prod, pkg);
             }
         }
     }
+    require_non_empty(swiftui_products.is_empty(), SWIFT_PKG, "swiftui_products", out);
 
-    static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
-    let import_re = IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(Nve\w+SwiftUI)\b").expect("re"));
-    let mut imported_swiftui = BTreeSet::new();
-    for cap in import_re.captures_iter(&reg_code) {
-        let name = cap[1].to_string();
-        if name != "NveSwiftUI" {
-            imported_swiftui.insert(name);
+    let mut test_visual_pkgs = BTreeSet::new();
+    if let Some(block) = extract_bracket_block(&pkg_code, "let testOnlyVisualAppleDeps") {
+        for cap in prod_re.captures_iter(block) {
+            let (prod, pkg) = (cap[1].to_string(), cap[2].to_string());
+            if !declared_modules.contains(&pkg) && !non_module_pkgs.contains(&pkg) {
+                push_sync(out, SWIFT_PKG, &prod, format!("testOnlyVisualAppleDeps product `{prod}` references undeclared package `{pkg}`"));
+            }
+            test_visual_pkgs.insert(pkg);
         }
     }
+    require_non_empty(test_visual_pkgs.is_empty(), SWIFT_PKG, "testOnlyVisualAppleDeps", out);
+
+    for cap in &os_modules {
+        if !shared_dep_pkgs.contains(cap) {
+            push_sync(out, SWIFT_PKG, cap, format!("Declared osModules entry `{cap}` has no .product(..., package: \"{cap}\") in sharedTargetDeps"));
+        }
+    }
+    for cap in &visual_modules {
+        if !test_visual_pkgs.contains(cap) {
+            push_sync(out, SWIFT_PKG, cap, format!("Declared visualModules entry `{cap}` has no .product(..., package: \"{cap}\") in testOnlyVisualAppleDeps"));
+        }
+    }
+
+    static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
+    let import_re =
+        IMPORT_RE.get_or_init(|| Regex::new(r"(?m)^\s*import\s+(Nve\w+SwiftUI)\b").expect("re"));
+    let imported_swiftui: BTreeSet<String> = import_re
+        .captures_iter(&reg_code)
+        .map(|c| c[1].to_string())
+        .filter(|n| n != "NveSwiftUI")
+        .collect();
 
     static COMP_RE: OnceLock<Regex> = OnceLock::new();
     let comp_re = COMP_RE
@@ -198,54 +244,25 @@ pub fn validate_swift_pack(
 
     for prod in swiftui_products.keys() {
         if !imported_swiftui.contains(prod) {
-            out.push(Violation::new(
-                SWIFT_REG,
-                0,
-                prod,
-                format!("Declared SwiftUI component dependency `{prod}` is not imported in NveStandardComponents.swift ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in NveStandardComponents.swift"));
         }
-        let stem = prod
-            .strip_prefix("Nve")
-            .and_then(|s| s.strip_suffix("SwiftUI"))
-            .unwrap_or(prod);
+        let stem = prod.strip_prefix("Nve").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(prod);
         if !registered_stems.contains(&normalize_stem(stem)) {
-            out.push(Violation::new(
-                SWIFT_REG,
-                0,
-                prod,
-                format!("Declared SwiftUI component dependency `{prod}` is not registered in NveStandardComponents.register(on:) ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not registered in NveStandardComponents.register(on:)"));
         }
     }
     for imp in &imported_swiftui {
         if !swiftui_products.contains_key(imp) {
-            out.push(Violation::new(
-                SWIFT_REG,
-                0,
-                imp,
-                format!("Imported `{imp}` in NveStandardComponents.swift is missing from Package.swift sharedTargetDeps ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in NveStandardComponents.swift is missing from Package.swift sharedTargetDeps"));
         }
     }
     let declared_stems: BTreeSet<String> = swiftui_products
         .keys()
-        .map(|p| {
-            normalize_stem(
-                p.strip_prefix("Nve")
-                    .and_then(|s| s.strip_suffix("SwiftUI"))
-                    .unwrap_or(p),
-            )
-        })
+        .map(|p| normalize_stem(p.strip_prefix("Nve").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(p)))
         .collect();
     for stem in &registered_stems {
         if !declared_stems.contains(stem) {
-            out.push(Violation::new(
-                SWIFT_REG,
-                0,
-                stem,
-                format!("Registered SwiftUI component stem `{stem}` has no matching product in Package.swift ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, SWIFT_REG, stem, format!("Registered SwiftUI component stem `{stem}` has no matching product in Package.swift"));
         }
     }
 }
@@ -273,50 +290,33 @@ pub fn validate_android_pack(
     });
     let mut included_modules: BTreeMap<String, String> = BTreeMap::new();
     for cap in inc_re.captures_iter(&settings_code) {
-        let rel_mod = cap[1].to_string();
-        let artifact = cap[2].to_string();
+        let (rel_mod, artifact) = (cap[1].to_string(), cap[2].to_string());
         let kts = format!("packages/modules/{rel_mod}/build.gradle.kts");
         let groovy = format!("packages/modules/{rel_mod}/build.gradle");
         if !tracked.contains(kts.as_str()) && !tracked.contains(groovy.as_str()) {
-            out.push(Violation::new(
-                ANDROID_SETTINGS,
-                0,
-                &artifact,
-                format!("includeBuild module `{rel_mod}` missing `{kts}` ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, ANDROID_SETTINGS, &artifact, format!("includeBuild module `{rel_mod}` missing `{kts}`"));
         }
         included_modules.insert(artifact, rel_mod);
     }
+    require_non_empty(included_modules.is_empty(), ANDROID_SETTINGS, "included_modules", out);
 
     static API_RE: OnceLock<Regex> = OnceLock::new();
     let api_re = API_RE.get_or_init(|| Regex::new(r#"api\("dev\.nve:([^"]+)"\)"#).expect("api re"));
-    let mut api_modules = BTreeSet::new();
-    for cap in api_re.captures_iter(&build_code) {
-        let art = cap[1].to_string();
-        if matches!(art.as_str(), "nve-host-java" | "nve-backend-android" | "nve-backend-compose") {
-            continue;
-        }
-        api_modules.insert(art);
-    }
+    let api_modules: BTreeSet<String> = api_re
+        .captures_iter(&build_code)
+        .map(|c| c[1].to_string())
+        .filter(|art| !matches!(art.as_str(), "nve-host-java" | "nve-backend-android" | "nve-backend-compose"))
+        .collect();
+    require_non_empty(api_modules.is_empty(), ANDROID_BUILD, "api_modules", out);
 
     for art in &api_modules {
         if !included_modules.contains_key(art) {
-            out.push(Violation::new(
-                ANDROID_BUILD,
-                0,
-                art,
-                format!("Declared `api(\"dev.nve:{art}\")` missing matching `includeBuild` in settings.gradle.kts ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, ANDROID_BUILD, art, format!("Declared `api(\"dev.nve:{art}\")` missing matching `includeBuild` in settings.gradle.kts"));
         }
     }
     for art in included_modules.keys() {
         if !api_modules.contains(art) {
-            out.push(Violation::new(
-                ANDROID_SETTINGS,
-                0,
-                art,
-                format!("Included module `{art}` in settings.gradle.kts is not declared via `api(...)` in build.gradle.kts ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, ANDROID_SETTINGS, art, format!("Included module `{art}` in settings.gradle.kts is not declared via `api(...)` in build.gradle.kts"));
         }
     }
 
@@ -325,15 +325,18 @@ pub fn validate_android_pack(
         .filter_map(|a| a.strip_prefix("nve-").and_then(|s| s.strip_suffix("-compose")))
         .map(str::to_string)
         .collect();
+    let android_caps: BTreeSet<String> = api_modules
+        .iter()
+        .filter_map(|a| a.strip_prefix("nve-").and_then(|s| s.strip_suffix("-android")))
+        .map(str::to_string)
+        .collect();
+    require_non_empty(compose_caps.is_empty(), ANDROID_BUILD, "compose_caps", out);
+    require_non_empty(android_caps.is_empty(), ANDROID_BUILD, "android_caps", out);
+
     for cap in &compose_caps {
-        let android_art = format!("nve-{cap}-android");
-        if !api_modules.contains(&android_art) {
-            out.push(Violation::new(
-                ANDROID_BUILD,
-                0,
-                &android_art,
-                format!("Compose component `nve-{cap}-compose` is missing paired `{android_art}` in build.gradle.kts ([INV:pack-manifest-sync])"),
-            ));
+        if !android_caps.contains(cap) {
+            let android_art = format!("nve-{cap}-android");
+            push_sync(out, ANDROID_BUILD, &android_art, format!("Compose component `nve-{cap}-compose` is missing paired `{android_art}` in build.gradle.kts"));
         }
     }
 
@@ -344,53 +347,30 @@ pub fn validate_android_pack(
     let android_re = ANDROID_COMP_RE
         .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+)AndroidComponent\(").expect("re"));
 
-    let reg_compose: BTreeSet<String> = compose_re
-        .captures_iter(&reg_code)
-        .map(|c| normalize_stem(&c[1]))
-        .collect();
-    let reg_android: BTreeSet<String> = android_re
-        .captures_iter(&reg_code)
-        .map(|c| normalize_stem(&c[1]))
-        .collect();
-    let declared_stems: BTreeSet<String> = compose_caps.iter().map(|c| normalize_stem(c)).collect();
+    let reg_compose: BTreeSet<String> =
+        compose_re.captures_iter(&reg_code).map(|c| normalize_stem(&c[1])).collect();
+    let reg_android: BTreeSet<String> =
+        android_re.captures_iter(&reg_code).map(|c| normalize_stem(&c[1])).collect();
+    let declared_compose_stems: BTreeSet<String> = compose_caps.iter().map(|c| normalize_stem(c)).collect();
+    let declared_android_stems: BTreeSet<String> = android_caps.iter().map(|c| normalize_stem(c)).collect();
 
     for cap in &compose_caps {
         let stem = normalize_stem(cap);
         if !reg_compose.contains(&stem) {
-            out.push(Violation::new(
-                ANDROID_REG,
-                0,
-                cap,
-                format!("Declared `nve-{cap}-compose` is not registered in NveStandardAndroidComponents.composeRegistry() ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, ANDROID_REG, cap, format!("Declared `nve-{cap}-compose` is not registered in NveStandardAndroidComponents.composeRegistry()"));
         }
         if !reg_android.contains(&stem) {
-            out.push(Violation::new(
-                ANDROID_REG,
-                0,
-                cap,
-                format!("Declared `nve-{cap}-android` is not registered in NveStandardAndroidComponents.androidRegistry() ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, ANDROID_REG, cap, format!("Declared `nve-{cap}-android` is not registered in NveStandardAndroidComponents.androidRegistry()"));
         }
     }
     for stem in &reg_compose {
-        if !declared_stems.contains(stem) {
-            out.push(Violation::new(
-                ANDROID_REG,
-                0,
-                stem,
-                format!("Registered Compose component `{stem}` has no `nve-*-compose` dependency in build.gradle.kts ([INV:pack-manifest-sync])"),
-            ));
+        if !declared_compose_stems.contains(stem) {
+            push_sync(out, ANDROID_REG, stem, format!("Registered Compose component `{stem}` has no `nve-*-compose` dependency in build.gradle.kts"));
         }
     }
     for stem in &reg_android {
-        if !declared_stems.contains(stem) {
-            out.push(Violation::new(
-                ANDROID_REG,
-                0,
-                stem,
-                format!("Registered Android component `{stem}` has no matching `nve-*-compose`/`nve-*-android` dependency in build.gradle.kts ([INV:pack-manifest-sync])"),
-            ));
+        if !declared_android_stems.contains(stem) {
+            push_sync(out, ANDROID_REG, stem, format!("Registered Android component `{stem}` has no matching `nve-*-android` dependency in build.gradle.kts"));
         }
     }
 }
@@ -432,17 +412,13 @@ pub fn validate_flutter_pack(
             if let Some(rest) = path.strip_prefix("../../modules/") {
                 let target = format!("packages/modules/{rest}/pubspec.yaml");
                 if !tracked.contains(target.as_str()) {
-                    out.push(Violation::new(
-                        FLUTTER_PUBSPEC,
-                        0,
-                        pkg,
-                        format!("Declared Flutter module dependency `{pkg}` missing `{target}` ([INV:pack-manifest-sync])"),
-                    ));
+                    push_sync(out, FLUTTER_PUBSPEC, pkg, format!("Declared Flutter module dependency `{pkg}` missing `{target}`"));
                 }
                 deps.insert(pkg.clone(), rest.to_string());
             }
         }
     }
+    require_non_empty(deps.is_empty(), FLUTTER_PUBSPEC, "deps", out);
 
     let lib_code = strip_path(FLUTTER_LIB, lib_dart, Strip::Comments)
         .unwrap_or_else(|| lib_dart.to_string());
@@ -460,22 +436,12 @@ pub fn validate_flutter_pack(
 
     for pkg in deps.keys() {
         if !exported.contains(pkg) {
-            out.push(Violation::new(
-                FLUTTER_LIB,
-                0,
-                pkg,
-                format!("Declared pubspec.yaml module `{pkg}` is not re-exported by nve_standard_flutter.dart ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, FLUTTER_LIB, pkg, format!("Declared pubspec.yaml module `{pkg}` is not re-exported by nve_standard_flutter.dart"));
         }
     }
     for pkg in &exported {
         if !deps.contains_key(pkg) {
-            out.push(Violation::new(
-                FLUTTER_LIB,
-                0,
-                pkg,
-                format!("Re-exported `{pkg}` in nve_standard_flutter.dart is missing from pubspec.yaml dependencies ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, FLUTTER_LIB, pkg, format!("Re-exported `{pkg}` in nve_standard_flutter.dart is missing from pubspec.yaml dependencies"));
         }
     }
 
@@ -489,69 +455,57 @@ pub fn validate_flutter_pack(
         .collect();
 
     static PAINTER_REG_RE: OnceLock<Regex> = OnceLock::new();
-    let reg_re = PAINTER_REG_RE.get_or_init(|| {
-        Regex::new(r"\bNve([A-Za-z0-9]+?)(?:TablePainter|TableLayerPainter|FlutterOverlay)\(")
-            .expect("re")
+    static OVERLAY_REG_RE: OnceLock<Regex> = OnceLock::new();
+    let painter_re = PAINTER_REG_RE.get_or_init(|| {
+        Regex::new(r"\bNve([A-Za-z0-9]+?)(?:TablePainter|TableLayerPainter)\(").expect("re")
     });
-    let registered_stems: BTreeSet<String> = reg_re
-        .captures_iter(&painters_code)
-        .map(|c| normalize_stem(&c[1]))
-        .collect();
+    let overlay_re = OVERLAY_REG_RE
+        .get_or_init(|| Regex::new(r"\bNve([A-Za-z0-9]+?)FlutterOverlay\(").expect("re"));
+    let registered_painters: BTreeSet<String> =
+        painter_re.captures_iter(&painters_code).map(|c| normalize_stem(&c[1])).collect();
+    let registered_overlays: BTreeSet<String> =
+        overlay_re.captures_iter(&painters_code).map(|c| normalize_stem(&c[1])).collect();
 
-    let component_pkgs: BTreeSet<&String> = deps
-        .keys()
-        .filter(|p| p.ends_with("_flutter"))
-        .collect();
+    let component_pkgs: BTreeSet<&String> = deps.keys().filter(|p| p.ends_with("_flutter")).collect();
+    require_non_empty(component_pkgs.is_empty(), FLUTTER_PUBSPEC, "component_pkgs", out);
+    require_non_empty(registered_painters.is_empty(), FLUTTER_PAINTERS, "registered_painters", out);
+    require_non_empty(registered_overlays.is_empty(), FLUTTER_PAINTERS, "registered_overlays", out);
+
     for pkg in &component_pkgs {
         if !imported_painters.contains(*pkg) {
-            out.push(Violation::new(
-                FLUTTER_PAINTERS,
-                0,
-                *pkg,
-                format!("Declared component `{pkg}` is not imported in standard_painters.dart ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not imported in standard_painters.dart"));
         }
-        let stem = pkg
-            .strip_prefix("nve_")
-            .and_then(|s| s.strip_suffix("_flutter"))
-            .unwrap_or(pkg);
-        if !registered_stems.contains(&normalize_stem(stem)) {
-            out.push(Violation::new(
-                FLUTTER_PAINTERS,
-                0,
-                *pkg,
-                format!("Declared component `{pkg}` is not registered in standard_painters.dart ([INV:pack-manifest-sync])"),
-            ));
+        let stem = normalize_stem(pkg.strip_prefix("nve_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(pkg));
+        if !registered_painters.contains(&stem) {
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter in standard_painters.dart"));
+        }
+        if let Some(mod_path) = deps.get(*pkg) {
+            let lib_prefix = format!("packages/modules/{mod_path}/lib/");
+            let ships_overlay = tracked
+                .iter()
+                .any(|p| p.starts_with(&lib_prefix) && p.ends_with("_flutter_overlay.dart"));
+            if ships_overlay && !registered_overlays.contains(&stem) {
+                push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` ships a FlutterOverlay under `{lib_prefix}` that is not registered in standard_painters.dart"));
+            }
         }
     }
     for pkg in &imported_painters {
         if !deps.contains_key(pkg) {
-            out.push(Violation::new(
-                FLUTTER_PAINTERS,
-                0,
-                pkg,
-                format!("Imported `{pkg}` in standard_painters.dart is missing from pubspec.yaml ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Imported `{pkg}` in standard_painters.dart is missing from pubspec.yaml"));
         }
     }
     let declared_stems: BTreeSet<String> = component_pkgs
         .iter()
-        .map(|p| {
-            normalize_stem(
-                p.strip_prefix("nve_")
-                    .and_then(|s| s.strip_suffix("_flutter"))
-                    .unwrap_or(p),
-            )
-        })
+        .map(|p| normalize_stem(p.strip_prefix("nve_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(p)))
         .collect();
-    for stem in &registered_stems {
+    for stem in &registered_painters {
         if !declared_stems.contains(stem) {
-            out.push(Violation::new(
-                FLUTTER_PAINTERS,
-                0,
-                stem,
-                format!("Registered Flutter painter/overlay stem `{stem}` has no `nve_*_flutter` dependency in pubspec.yaml ([INV:pack-manifest-sync])"),
-            ));
+            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter painter stem `{stem}` has no `nve_*_flutter` dependency in pubspec.yaml"));
+        }
+    }
+    for stem in &registered_overlays {
+        if !declared_stems.contains(stem) {
+            push_sync(out, FLUTTER_PAINTERS, stem, format!("Registered Flutter overlay stem `{stem}` has no `nve_*_flutter` dependency in pubspec.yaml"));
         }
     }
 }

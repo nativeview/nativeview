@@ -1,4 +1,5 @@
-//! Criterion micro-benchmark for `nve-accessibility-web` SSR attribute emission.
+//! Criterion micro-benchmarks for `nve-accessibility-web` SSR attribute emission and dirty-word
+//! live-DOM `commit` dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -9,8 +10,9 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_accessibility::{AriaSortDirection, TableSemantics};
-    use nve_accessibility_web::TableSemanticsWebSystem;
-    use nve_backend_web::WebTableSystem;
+    use nve_accessibility_web::{install_accessibility_web, TableSemanticsWebSystem};
+    use nve_backend_web::{WebBackend, WebTableSystem};
+    use nve_engine::StoreBackend;
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
     fn bench_table_semantics_web(c: &mut Criterion) {
@@ -52,6 +54,39 @@ mod native {
                     total += buf.len();
                 }
                 black_box(total)
+            });
+        });
+
+        let mut web = WebBackend::new();
+        install_accessibility_web(&mut web);
+        web.commit(&store, &changes).expect("initial commit");
+
+        let target = nodes[0];
+        // Prime steady-state String capacity on `aria-sort` ("descending" len 10 >= "ascending" len 9).
+        {
+            let mut tx = store.tx();
+            tx.edit::<TableSemantics>(target)
+                .sort(Some(AriaSortDirection::Descending));
+            tx.commit_into(&mut changes);
+        }
+        web.commit(&store, &changes).expect("prime sort commit");
+
+        let mut asc = false;
+        c.bench_function("table_semantics_web_commit_dirty_sort", |b| {
+            b.iter(|| {
+                asc = !asc;
+                let dir = if asc {
+                    AriaSortDirection::Ascending
+                } else {
+                    AriaSortDirection::Descending
+                };
+                {
+                    let mut tx = store.tx();
+                    tx.edit::<TableSemantics>(target).sort(Some(dir));
+                    tx.commit_into(&mut changes);
+                }
+                let applied = web.commit(&store, &changes).expect("dirty sort commit");
+                black_box(applied)
             });
         });
     }

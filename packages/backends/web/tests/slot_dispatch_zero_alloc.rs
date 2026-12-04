@@ -442,3 +442,55 @@ fn is_safe_web_url_is_zero_alloc_on_normal_urls() {
     assert!(!nve_backend_web::is_safe_web_url("java\tscript:alert(1)"));
     assert!(!nve_backend_web::is_safe_web_url("java\nscript:alert(1)"));
 }
+
+#[test]
+fn web_registry_tracked_events_mask_registers_replaces_and_updates_dynamically() {
+    struct EventTrackedSys(TableSlot, u8);
+    impl WebTableSystem for EventTrackedSys {
+        fn slot(&self) -> TableSlot { self.0 }
+        fn capabilities(&self) -> WebTableCaps { WebTableCaps::NONE }
+        fn tracked_events_word(&self) -> Option<u8> { Some(self.1) }
+    }
+
+    let mut reg = nve_backend_web::WebTableRegistry::new();
+    let bit3 = WPlug3::slot().bit();
+    let bit4 = WPlug4::slot().bit();
+    assert_eq!(reg.tracked_events_mask(), 0);
+
+    // Registering a system with tracked_events_word() sets its slot bit.
+    reg.register(EventTrackedSys(WPlug3::slot(), 0));
+    assert_eq!(reg.tracked_events_mask() & bit3, bit3);
+
+    // Replacing the slot with a non-event system clears its bit.
+    reg.register(SimpleWebSys(WPlug3::slot()));
+    assert_eq!(reg.tracked_events_mask() & bit3, 0);
+
+    // Dynamic post-init registration on a live WebBackend updates tracked_events_mask().
+    let mut backend = WebBackend::new();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<WPlug4>(n).val(1);
+        tx.commit_into(&mut changes);
+        n
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+    assert_eq!(backend.table_registry().tracked_events_mask(), 0);
+
+    backend.register_table_system(EventTrackedSys(WPlug4::slot(), 0));
+    assert_eq!(backend.table_registry().tracked_events_mask() & bit4, bit4);
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<WPlug4>(n).val(2);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("post-registration commit");
+    assert_eq!(backend.table_registry().tracked_events_mask() & bit4, bit4);
+
+    backend.register_table_system(SimpleWebSys(WPlug4::slot()));
+    assert_eq!(backend.table_registry().tracked_events_mask() & bit4, 0);
+}

@@ -12,7 +12,8 @@ use crate::node_build::hash_u32;
 /// WAI-ARIA `aria-sort` / AccessKit `SortDirection`; wrap in `Option<AriaSortDirection>` for unset.
 ///
 /// Named `AriaSortDirection` (not `Table*`) so generated `NVE_ARIA_SORT_DIRECTION_*` constants
-/// stay outside the `NVE_TABLE_*` key namespace; aliased as [`TableSortDirection`] in Rust.
+/// stay outside the `NVE_TABLE_*` key namespace if codegen is ever enabled for
+/// `nve-accessibility`; aliased as [`TableSortDirection`] in Rust.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum AriaSortDirection {

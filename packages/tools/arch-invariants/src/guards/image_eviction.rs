@@ -133,7 +133,7 @@ mod tests {
     #[test]
     fn catches_image_definitions_symbols_keys_and_node_kinds() {
         assert!(
-            !scan("packages/core/tables/src/tables/media.rs", "pub struct Image { pub src: u32 }")
+            !scan("packages/core/tables/src/tables/scroll.rs", "pub struct Image { pub src: u32 }")
                 .is_empty(),
             "defining `struct Image` in core must fail"
         );

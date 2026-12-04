@@ -20,6 +20,7 @@ const SPEC: EvictionSpec = EvictionSpec {
         "TableSemantics",
         "TableSemanticsRef",
         "TableSemanticsMut",
+        "TableSemanticsTable",
         "AriaSortDirection",
         "TableSortDirection",
         "ALL_TABLE_SEMANTICS_ATTRS",
@@ -27,6 +28,9 @@ const SPEC: EvictionSpec = EvictionSpec {
         "NVE_TABLE_TABLE_SEMANTICS",
         "NveTableSemantics",
         "NveAriaSortDirection",
+        "NveAccessibilityTables",
+        "nveAccessibilityTables",
+        "NVE_ACCESSIBILITY_TABLES",
         "table_semantics",
         "table_semantics_nodes",
         "nve_accessibility",
@@ -40,7 +44,11 @@ const SPEC: EvictionSpec = EvictionSpec {
         "NveTables.TableSemantics",
         "NveTables.Values.AriaSortDirection",
     ],
-    string_keys: &["\"nve.table_semantics\"", "'nve.table_semantics'"],
+    string_keys: &[
+        "\"nve.table_semantics\"",
+        "'nve.table_semantics'",
+        "nve/accessibility/",
+    ],
     rust_item_names: &["TableSemantics", "AriaSortDirection", "TableSortDirection"],
     rust_mod_names: &["table_semantics"],
     non_rust_type_names: &["TableSemantics", "AriaSortDirection"],
@@ -115,6 +123,26 @@ mod tests {
             (
                 "packages/backends/flutter/lib/src/a11y.dart",
                 "const key = 'nve.table_semantics';",
+            ),
+            (
+                "packages/backends/flutter/lib/src/a11y.dart",
+                "final key = TableSemanticsTable.key;",
+            ),
+            (
+                "packages/core/host-dart/lib/src/tables.dart",
+                "final t = nveAccessibilityTables;",
+            ),
+            (
+                "packages/core/host-ts/src/tables.ts",
+                "export const t = NVE_ACCESSIBILITY_TABLES;",
+            ),
+            (
+                "packages/backends/android/src/main/java/dev/nve/android/A11y.java",
+                "long k = NveAccessibilityTables.TABLE_SEMANTICS;",
+            ),
+            (
+                "packages/backends/gtk/src/a11y.cpp",
+                "#include <nve/accessibility/nve_accessibility_tables.generated.h>",
             ),
         ] {
             assert!(

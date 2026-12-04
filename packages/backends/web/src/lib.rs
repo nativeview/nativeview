@@ -448,7 +448,7 @@ impl WebBackend {
             }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
-            if store.is_live(id) && fx != nve_abi::table::effect::COMPOSITE {
+            if store.is_live(id) && (fx & !(nve_abi::table::effect::COMPOSITE | nve_abi::table::effect::SEMANTICS)) != 0 {
                 let _ = self.stylesheet.resolve_node(store, id, self.renderer.registry());
             }
         }

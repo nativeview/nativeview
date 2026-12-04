@@ -82,8 +82,8 @@ mod tests {
     #[test]
     fn catches_link_definitions_symbols_keys_flags_and_node_kinds() {
         let bad_cases = [
-            ("packages/core/tables/src/tables/media.rs", "pub struct Link { pub href: u32 }"),
-            ("packages/core/tables/src/tables/media.rs", "pub enum LinkTarget { Default, Blank }"),
+            ("packages/core/tables/src/tables/scroll.rs", "pub struct Link { pub href: u32 }"),
+            ("packages/core/tables/src/tables/scroll.rs", "pub enum LinkTarget { Default, Blank }"),
             ("packages/core/tables/src/lib.rs", "pub mod link;"),
             (
                 "packages/core/abi/src/runtime/mod.rs",

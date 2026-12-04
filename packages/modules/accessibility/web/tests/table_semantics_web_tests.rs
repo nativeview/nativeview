@@ -4,18 +4,21 @@
 
 use std::collections::BTreeMap;
 use std::hint::black_box;
+use std::sync::Mutex;
 
 use nve_accessibility::{ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics};
 use nve_accessibility_web::{
     install_accessibility_web, register_accessibility_web_tables, TableSemanticsWebSystem,
 };
-use nve_backend_web::{WebBackend, WebTableSystem};
+use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
 use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{register_core_tables, Accessibility, AriaRole, TextContent};
 use nve_test_support::count_allocs;
 
 nve_test_support::install_counting_allocator!();
+
+static ALLOC_SERIAL: Mutex<()> = Mutex::new(());
 
 fn plugin_attr(web: &WebBackend, id: NodeId, name: &str) -> Option<String> {
     web.renderer()
@@ -263,6 +266,7 @@ fn web_backend_without_table_semantics_web_system_degrades_gracefully() {
 
 #[test]
 fn table_semantics_web_system_write_ssr_attrs_is_zero_alloc_on_preallocated_buffer() {
+    let _guard = ALLOC_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     // Positive control: CountingAlloc must detect a real heap allocation.
     let (_, probe) = count_allocs(|| {
         let v = black_box(vec![1u8; 64]);
@@ -317,4 +321,152 @@ fn table_semantics_web_system_write_ssr_attrs_is_zero_alloc_on_preallocated_buff
     ] {
         assert!(buf.contains(needle), "missing {needle} in buf={buf}");
     }
+}
+
+#[test]
+fn table_semantics_dirty_word_gating_skipped_changeset_and_sync_all_masks() {
+    assert_eq!(
+        TableSemanticsWebSystem::new().capabilities(),
+        WebTableCaps::SSR_ATTRS,
+        "stateless TableSemanticsWebSystem must not opt into REMOVE_NODE"
+    );
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut init = ChangeSet::default();
+    let cell = {
+        let mut tx = store.tx();
+        let cell = tx.create();
+        tx.set_children(NodeId::ROOT, &[cell]);
+        tx.edit::<TableSemantics>(cell)
+            .row_count(10)
+            .col_count(4)
+            .row_index(2)
+            .col_index(3)
+            .row_span(2)
+            .col_span(3)
+            .sort(Some(AriaSortDirection::Ascending));
+        tx.commit_into(&mut init);
+        cell
+    };
+
+    let mut web = WebBackend::new();
+    install_accessibility_web(&mut web);
+    web.commit(&store, &init).expect("initial commit");
+    assert_eq!(plugin_attr(&web, cell, "aria-rowcount").as_deref(), Some("10"));
+    assert_eq!(plugin_attr(&web, cell, "aria-colspan").as_deref(), Some("3"));
+    assert_eq!(plugin_attr(&web, cell, "aria-sort").as_deref(), Some("ascending"));
+
+    // Mutate `row_count` and `col_span` in the store WITHOUT committing that ChangeSet to `web`.
+    // A subsequent `sort`-only commit must only rewrite `aria-sort` (proving dirty-word gating).
+    let mut skipped = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TableSemantics>(cell).row_count(99).col_span(5);
+        tx.commit_into(&mut skipped);
+    }
+
+    let mut sort_cs = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<TableSemantics>(cell)
+            .sort(Some(AriaSortDirection::Descending));
+        tx.commit_into(&mut sort_cs);
+    }
+    web.commit(&store, &sort_cs).expect("sort-only commit");
+    assert_eq!(plugin_attr(&web, cell, "aria-sort").as_deref(), Some("descending"));
+    assert_eq!(
+        plugin_attr(&web, cell, "aria-rowcount").as_deref(),
+        Some("10"),
+        "sort-only commit must not rewrite unrelated aria-rowcount word"
+    );
+    assert_eq!(
+        plugin_attr(&web, cell, "aria-colspan").as_deref(),
+        Some("3"),
+        "sort-only commit must not rewrite unrelated aria-colspan word"
+    );
+
+    // `dirty_words == 0` triggers sync_all, flushing the previously skipped words.
+    let mut zero_mask_cs = sort_cs.clone();
+    let ts_slot = TableSemantics::slot();
+    let tc = zero_mask_cs
+        .tables
+        .iter_mut()
+        .find(|t| t.slot == ts_slot)
+        .expect("TableSemantics TableChanges");
+    tc.masks.fill(0);
+    web.commit(&store, &zero_mask_cs).expect("dirty_words == 0 full sync");
+    assert_eq!(plugin_attr(&web, cell, "aria-rowcount").as_deref(), Some("99"));
+    assert_eq!(plugin_attr(&web, cell, "aria-colspan").as_deref(), Some("5"));
+
+    // Mutate `col_count` and `row_span` in another skipped ChangeSet, then verify `u32::MAX` syncs all.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TableSemantics>(cell).col_count(12).row_span(4);
+        tx.commit_into(&mut skipped);
+    }
+    let mut max_mask_cs = sort_cs;
+    let tc_max = max_mask_cs
+        .tables
+        .iter_mut()
+        .find(|t| t.slot == ts_slot)
+        .expect("TableSemantics TableChanges");
+    tc_max.masks.fill(u32::MAX);
+    web.commit(&store, &max_mask_cs).expect("dirty_words == u32::MAX full sync");
+    assert_eq!(plugin_attr(&web, cell, "aria-colcount").as_deref(), Some("12"));
+    assert_eq!(plugin_attr(&web, cell, "aria-rowspan").as_deref(), Some("4"));
+}
+
+#[test]
+fn table_semantics_web_system_warm_dirty_commit_is_zero_alloc() {
+    let _guard = ALLOC_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let cell = {
+        let mut tx = store.tx();
+        let cell = tx.create();
+        tx.set_children(NodeId::ROOT, &[cell]);
+        tx.edit::<TableSemantics>(cell)
+            .row_count(64)
+            .col_count(6)
+            .row_index(1)
+            .col_index(1)
+            .sort(Some(AriaSortDirection::Descending));
+        tx.commit_into(&mut changes);
+        cell
+    };
+
+    let mut web = WebBackend::new();
+    install_accessibility_web(&mut web);
+    web.commit(&store, &changes).expect("initial commit");
+
+    // Prime steady-state buffers (ChangeSet + mirror String capacity on `aria-sort`).
+    for dir in [AriaSortDirection::Ascending, AriaSortDirection::Descending] {
+        let mut tx = store.tx();
+        tx.edit::<TableSemantics>(cell).sort(Some(dir));
+        tx.commit_into(&mut changes);
+        web.commit(&store, &changes).expect("prime commit");
+    }
+
+    let (_, allocs) = count_allocs(|| {
+        for i in 0..8u32 {
+            let dir = if i % 2 == 0 {
+                AriaSortDirection::Ascending
+            } else {
+                AriaSortDirection::Descending
+            };
+            {
+                let mut tx = store.tx();
+                tx.edit::<TableSemantics>(cell).sort(Some(dir));
+                tx.commit_into(&mut changes);
+            }
+            let applied = web.commit(&store, &changes).expect("warm dirty commit");
+            black_box(applied);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "warm dirty-word TableSemanticsWebSystem commit must perform 0 heap allocations"
+    );
 }
