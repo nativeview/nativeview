@@ -114,16 +114,34 @@ public final class SceneSemantics {
             NveTables.Typography.FONT_WEIGHT.extract(TYPO_DEFAULTS[NveTables.Typography.FONT_WEIGHT.word]);
     private static final int COLOR_BIT = NveTables.Typography.COLOR.explicitMask();
     private static final int FONT_SIZE_BIT = NveTables.Typography.FONT_SIZE.explicitMask();
+    private static final int LETTER_SPACING_BIT = NveTables.Typography.LETTER_SPACING.explicitMask();
     private static final int FONT_WEIGHT_BIT = NveTables.Typography.FONT_WEIGHT.explicitMask();
     private static final int FONT_STYLE_BIT = NveTables.Typography.FONT_STYLE.explicitMask();
     private static final int TEXT_ALIGN_BIT = NveTables.Typography.TEXT_ALIGN.explicitMask();
     private static final int USER_SELECT_BIT = NveTables.Typography.USER_SELECT.explicitMask();
-    private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT;
+    private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | LETTER_SPACING_BIT
+            | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT;
+
+    /** Resolves inherited {@code nve.typography.color} using pre-resolved {@code typo} (or {@link #DEFAULT_COLOR}). */
+    public static int resolveInheritedColor(SceneReader scene, TableReader typo, int nodeIndex) {
+        if (scene == null || typo == null || nodeIndex <= 0) return DEFAULT_COLOR;
+        for (int i = nodeIndex, steps = 0; i > 0 && steps < scene.nodeCapacity(); steps++) {
+            final int row = scene.rowOf(typo, i);
+            if (row >= 0 && (typo.explicitMask(row) & COLOR_BIT) != 0) {
+                return typo.color(row, NveTables.Typography.COLOR);
+            }
+            final int parent = scene.parent(i);
+            i = parent == 0 ? 0 : scene.resolve(parent);
+        }
+        return DEFAULT_COLOR;
+    }
 
     /** Inherited text style: explicit fields (hidden word 0 mask) win, ancestors fill the rest. */
     public static final class TextStyle {
         public int color;
         public float fontSize;
+        public boolean hasFontSize;
+        public float letterSpacing;
         public int fontWeight;
         public boolean italic;
         public int align;
@@ -134,13 +152,20 @@ public final class SceneSemantics {
          * corrupt parent cycle cannot hang); returns {@code this}.
          */
         public TextStyle resolve(SceneReader s, Tables t, int index) {
+            return resolve(s, t != null ? t.typography : null, index);
+        }
+
+        /** Resolves node {@code index}'s style using a pre-resolved {@code nve.typography} table. */
+        public TextStyle resolve(SceneReader s, TableReader ty, int index) {
             color = DEFAULT_COLOR;
             fontSize = DEFAULT_FONT_SIZE;
+            hasFontSize = false;
+            letterSpacing = 0f;
             fontWeight = DEFAULT_FONT_WEIGHT;
             italic = false;
             align = NveTables.Values.TextAlign.START;
             userSelect = NveTables.Values.UserSelect.AUTO;
-            final TableReader ty = t.typography;
+            if (s == null || index <= 0) return this;
             int pending = STYLE_FIELDS;
             for (int i = index, steps = 0; ty != null && i > 0 && pending != 0 && steps < s.nodeCapacity(); steps++) {
                 final int r = s.rowOf(ty, i);
@@ -149,11 +174,20 @@ public final class SceneSemantics {
                     if ((set & COLOR_BIT) != 0) color = ty.color(r, NveTables.Typography.COLOR);
                     if ((set & FONT_SIZE_BIT) != 0) {
                         final float size = ty.f32(r, NveTables.Typography.FONT_SIZE);
-                        fontSize = size > 0f && Float.isFinite(size) ? size : DEFAULT_FONT_SIZE;
+                        if (size > 0f && Float.isFinite(size)) {
+                            fontSize = size;
+                            hasFontSize = true;
+                        } else {
+                            fontSize = DEFAULT_FONT_SIZE;
+                        }
+                    }
+                    if ((set & LETTER_SPACING_BIT) != 0) {
+                        final float ls = ty.f32(r, NveTables.Typography.LETTER_SPACING);
+                        letterSpacing = Float.isFinite(ls) ? ls : 0f;
                     }
                     if ((set & FONT_WEIGHT_BIT) != 0) fontWeight = ty.u32(r, NveTables.Typography.FONT_WEIGHT);
                     if ((set & FONT_STYLE_BIT) != 0) {
-                        italic = ty.u32(r, NveTables.Typography.FONT_STYLE) == NveTables.Values.FontStyle.ITALIC;
+                        italic = ty.u32(r, NveTables.Typography.FONT_STYLE) != NveTables.Values.FontStyle.NORMAL;
                     }
                     if ((set & TEXT_ALIGN_BIT) != 0) align = ty.u32(r, NveTables.Typography.TEXT_ALIGN);
                     if ((set & USER_SELECT_BIT) != 0) userSelect = ty.u32(r, NveTables.Typography.USER_SELECT);

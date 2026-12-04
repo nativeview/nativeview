@@ -14,7 +14,7 @@ import dev.nve.compose.NveComposeComponentRegistry
 import dev.nve.compose.NveResource
 import dev.nve.compose.NveSceneCapture
 import dev.nve.compose.NveSceneState
-import dev.nve.host.ImageSource
+import dev.nve.host.Key64
 import dev.nve.modules.canvas.DrawList
 import dev.nve.modules.canvas.generated.NveCanvasTables
 import org.junit.Assert.assertEquals
@@ -180,7 +180,7 @@ class NveCanvasComposeComponentTest {
         assertEquals(Color.Blue, img.toPixelMap()[8, 8])
 
         // Frame 4: foreign resource kind rejected.
-        currentKind = ImageSource.KIND
+        currentKind = Key64.of("nve.res.foreign")
         NveSceneCapture.capture(scene(4).also { it.dirty = intArrayOf(); it.dirtyResources.add(4) }.reader(), lookup, state, registry)
         assertNull((state[0x1000002]?.component as NveCanvasSnapshot).drawList)
     }

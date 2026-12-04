@@ -1,28 +1,30 @@
 package dev.nve.modules.progress;
 
 import android.graphics.Canvas;
+import android.os.Handler;
+import android.os.Looper;
 import dev.nve.android.NveAndroidPaintComponent;
 import dev.nve.android.NvePaintLayer;
+import dev.nve.android.TablePaintCache;
 import dev.nve.host.FrameHost;
 import dev.nve.host.Key64;
 import dev.nve.host.SceneReader;
+import dev.nve.host.SceneSemantics;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveTables;
 import dev.nve.modules.progress.generated.NveProgressTables;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
 
 /**
  * Pluggable Android Views {@link NveAndroidPaintComponent} for {@code nve.progress}: prepares
- * {@code nve.progress} rows table-major and paints determinate, {@code countsDown}, indeterminate,
- * and timer-interval progress bars through {@link ProgressCanvasPainter}.
+ * {@code nve.progress} rows table-major, drives a single coalesced 1 Hz main-looper repaint when
+ * live timer-interval bars are active, and paints through {@link ProgressCanvasPainter}.
  */
 public final class NveProgressAndroidComponent implements NveAndroidPaintComponent {
-    private static final class Entry {
+    private static final class Entry extends TablePaintCache.Entry {
         float value;
         float total;
         boolean indeterminate;
@@ -32,27 +34,57 @@ public final class NveProgressAndroidComponent implements NveAndroidPaintCompone
         boolean hasTint;
         int tintRgba;
         int inheritedColorRgba;
-        int boundPass;
     }
 
-    private final LongSupplier nowEpochSeconds;
+    private final LongSupplier nowEpochMillis;
+    private final boolean liveClock;
     private final ProgressCanvasPainter painter = new ProgressCanvasPainter();
-    private final Map<Integer, Entry> entries = new HashMap<>();
-    private int pass;
+    private final HashSet<Integer> liveNodes = new HashSet<>();
+    private final TablePaintCache<Entry> cache =
+            new TablePaintCache<>(Entry::new, this::bindRow, true, false, this::onDrop);
+    private final Runnable tickRunnable = this::onTick;
 
-    /** Creates a component reading the system wall clock for timer-interval progress bars. */
+    private TableReader currentTypo;
+    private IntConsumer lastInvalidate;
+    private Handler mainHandler;
+    private boolean tickScheduled;
+
+    /** Creates a component reading the system wall clock with a coalesced 1 Hz live repaint driver. */
     public NveProgressAndroidComponent() {
-        this(() -> Math.floorDiv(System.currentTimeMillis(), 1000L));
+        this(System::currentTimeMillis, true);
     }
 
     /** Creates a component using an injectable epoch-seconds clock for deterministic rendering. */
     public NveProgressAndroidComponent(LongSupplier nowEpochSeconds) {
-        this.nowEpochSeconds = Objects.requireNonNull(nowEpochSeconds, "nowEpochSeconds");
+        this(toMillis(nowEpochSeconds), false);
+    }
+
+    private NveProgressAndroidComponent(LongSupplier nowEpochMillis, boolean liveClock) {
+        this.nowEpochMillis = Objects.requireNonNull(nowEpochMillis, "nowEpochMillis");
+        this.liveClock = liveClock;
     }
 
     /** Creates a component pinned to {@code epochSeconds} for deterministic tests and snapshots. */
     public static NveProgressAndroidComponent withFixedNow(long epochSeconds) {
         return new NveProgressAndroidComponent(() -> epochSeconds);
+    }
+
+    /** Test hook: live 1 Hz repaint driver driven by an injectable epoch-milliseconds clock. */
+    static NveProgressAndroidComponent withLiveMillisClockForTest(LongSupplier nowEpochMillis) {
+        return new NveProgressAndroidComponent(nowEpochMillis, true);
+    }
+
+    private static LongSupplier toMillis(LongSupplier nowEpochSeconds) {
+        Objects.requireNonNull(nowEpochSeconds, "nowEpochSeconds");
+        return () -> nowEpochSeconds.getAsLong() * 1000L;
+    }
+
+    boolean isTickScheduledForTest() {
+        return tickScheduled;
+    }
+
+    int liveNodeCountForTest() {
+        return liveNodes.size();
     }
 
     @Override
@@ -67,8 +99,10 @@ public final class NveProgressAndroidComponent implements NveAndroidPaintCompone
 
     @Override
     public void clear() {
-        entries.clear();
-        pass = 0;
+        cache.clear();
+        liveNodes.clear();
+        cancelTick();
+        lastInvalidate = null;
     }
 
     @Override
@@ -79,76 +113,32 @@ public final class NveProgressAndroidComponent implements NveAndroidPaintCompone
             float density,
             boolean fullSync,
             IntConsumer invalidateNode) {
-        if (++pass == 0) {
-            pass = 1;
-            for (Entry e : entries.values()) e.boundPass = 0;
+        lastInvalidate = invalidateNode;
+        currentTypo = scene.findTable(NveTables.Typography.KEY);
+        try {
+            cache.prepareBatch(scene, table, fullSync, invalidateNode);
+        } finally {
+            currentTypo = null;
         }
-        if (fullSync) {
-            final Map<Integer, Entry> prev = new HashMap<>(entries);
-            entries.clear();
-            for (int r = 0; r < table.rowCount(); r++) {
-                final int nodeId = table.isSparse() ? table.owner(r) : scene.nodeId(r);
-                if (nodeId == 0) continue;
-                final int idx = table.isSparse() ? scene.resolve(nodeId) : r;
-                if (idx <= 0 || scene.isInline(idx)) continue;
-                final Entry reused = prev.get(nodeId);
-                final Entry entry = reused != null ? reused : new Entry();
-                entry.boundPass = pass;
-                entries.put(nodeId, entry);
-                if (bindRow(entry, table, r, scene, idx, reused == null)) {
-                    invalidateNode.accept(nodeId);
-                }
-            }
-            return;
-        }
-
-        for (int k = 0; k < scene.removedCount(); k++) {
-            entries.remove(scene.removedId(k));
-        }
-        for (int k = 0; k < table.detachedCount(); k++) {
-            final int nodeId = table.detachedOwner(k);
-            if (entries.remove(nodeId) != null) invalidateNode.accept(nodeId);
-        }
-        for (int k = 0; k < table.dirtyCount(); k++) {
-            syncNode(table.dirtyOwner(k), table, scene, invalidateNode);
-        }
-        final int slot = table.slot();
-        for (int k = 0; k < scene.dirtyCount(); k++) {
-            final int idx = scene.dirtyIndex(k);
-            if (scene.hasTable(idx, slot)) {
-                syncNode(scene.nodeId(idx), table, scene, invalidateNode);
-            }
-        }
-        final TableReader typo = scene.findTable(NveTables.Typography.KEY);
-        if (typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)) {
-            for (Integer nodeId : new ArrayList<>(entries.keySet())) {
-                syncNode(nodeId, table, scene, invalidateNode);
-            }
+        if (liveClock && !liveNodes.isEmpty()) {
+            ensureTickScheduled();
+        } else {
+            cancelTick();
         }
     }
 
-    private void syncNode(int nodeId, TableReader table, SceneReader scene, IntConsumer invalidateNode) {
-        final int idx = scene.resolve(nodeId);
-        final int row = (idx > 0 && !scene.isInline(idx)) ? scene.rowOf(table, idx) : -1;
-        if (row < 0) {
-            if (entries.remove(nodeId) != null) invalidateNode.accept(nodeId);
-            return;
-        }
-        Entry entry = entries.get(nodeId);
-        if (entry != null && entry.boundPass == pass) return;
-        final boolean created = entry == null;
-        if (created) {
-            entry = new Entry();
-            entries.put(nodeId, entry);
-        }
-        entry.boundPass = pass;
-        if (bindRow(entry, table, row, scene, idx, created)) {
-            invalidateNode.accept(nodeId);
-        }
+    private void onDrop(int nodeId, Entry entry) {
+        liveNodes.remove(nodeId);
     }
 
-    private static boolean bindRow(
-            Entry entry, TableReader table, int row, SceneReader scene, int nodeIndex, boolean force) {
+    private boolean bindRow(
+            Entry entry,
+            int nodeId,
+            TableReader table,
+            int row,
+            SceneReader scene,
+            int nodeIndex,
+            boolean force) {
         final float value = table.f32(row, NveProgressTables.Progress.VALUE);
         final float total = table.f32(row, NveProgressTables.Progress.TOTAL);
         final boolean indeterminate = table.bool(row, NveProgressTables.Progress.INDETERMINATE);
@@ -157,7 +147,15 @@ public final class NveProgressAndroidComponent implements NveAndroidPaintCompone
         final long endS = table.i64(row, NveProgressTables.Progress.TIMER_END_S);
         final boolean hasTint = table.isPresent(row, NveProgressTables.Progress.TINT);
         final int tintRgba = hasTint ? table.color(row, NveProgressTables.Progress.TINT) : 0;
-        final int inheritedColor = ProgressCanvasPainter.resolveInheritedColor(scene, nodeIndex);
+        final int inheritedColor = SceneSemantics.resolveInheritedColor(scene, currentTypo, nodeIndex);
+
+        if (liveClock) {
+            if (ProgressModel.isTimeVarying(indeterminate, startS, endS)) {
+                liveNodes.add(nodeId);
+            } else {
+                liveNodes.remove(nodeId);
+            }
+        }
 
         final boolean changed = force
                 || Float.floatToRawIntBits(entry.value) != Float.floatToRawIntBits(value)
@@ -183,18 +181,49 @@ public final class NveProgressAndroidComponent implements NveAndroidPaintCompone
         return changed;
     }
 
+    private void ensureTickScheduled() {
+        if (tickScheduled || !liveClock || liveNodes.isEmpty() || lastInvalidate == null) return;
+        if (mainHandler == null) {
+            final Looper main = Looper.getMainLooper();
+            if (main == null) return;
+            mainHandler = new Handler(main);
+        }
+        final long nowMs = nowEpochMillis.getAsLong();
+        long delayMs = 1000L - Math.floorMod(nowMs, 1000L);
+        if (delayMs <= 0L || delayMs > 1000L) delayMs = 1000L;
+        tickScheduled = true;
+        mainHandler.postDelayed(tickRunnable, delayMs);
+    }
+
+    private void onTick() {
+        tickScheduled = false;
+        final IntConsumer invalidate = lastInvalidate;
+        if (!liveClock || liveNodes.isEmpty() || invalidate == null) return;
+        for (Integer nodeId : liveNodes) {
+            invalidate.accept(nodeId);
+        }
+        ensureTickScheduled();
+    }
+
+    private void cancelTick() {
+        if (tickScheduled && mainHandler != null) {
+            mainHandler.removeCallbacks(tickRunnable);
+        }
+        tickScheduled = false;
+    }
+
     @Override
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
-        final Entry entry = entries.get(nodeId);
+        final Entry entry = cache.get(nodeId);
         if (entry == null) return;
-        final Float frac = ProgressModel.computeFraction(
+        final float frac = ProgressModel.computeFractionOrNaN(
                 entry.value,
                 entry.total,
                 entry.indeterminate,
                 entry.countsDown,
                 entry.timerStartS,
                 entry.timerEndS,
-                nowEpochSeconds.getAsLong());
+                Math.floorDiv(nowEpochMillis.getAsLong(), 1000L));
         painter.draw(
                 canvas,
                 widthPx,

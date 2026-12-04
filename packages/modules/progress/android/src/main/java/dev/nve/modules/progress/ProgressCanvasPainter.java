@@ -5,10 +5,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import dev.nve.host.Rgba;
-import dev.nve.host.SceneReader;
-import dev.nve.host.SceneSemantics;
-import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveTables;
 
 /**
  * Reusable zero-steady-state-allocation Android {@link Canvas} painter for {@code nve.progress}
@@ -19,8 +15,6 @@ import dev.nve.host.generated.NveTables;
  * {@code NveProgressComposeComponent} (Jetpack Compose).
  */
 public final class ProgressCanvasPainter {
-    private static final int COLOR_BIT = NveTables.Typography.COLOR.explicitMask();
-
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF trackRect = new RectF();
     private final RectF segRect = new RectF();
@@ -30,33 +24,17 @@ public final class ProgressCanvasPainter {
         fillPaint.setStyle(Paint.Style.FILL);
     }
 
-    /** Resolves inherited {@code nve.typography.color} (falling back to {@link SceneSemantics#DEFAULT_COLOR}). */
-    public static int resolveInheritedColor(SceneReader scene, int nodeIndex) {
-        if (scene == null || nodeIndex <= 0) return SceneSemantics.DEFAULT_COLOR;
-        final TableReader typo = scene.findTable(NveTables.Typography.KEY);
-        if (typo == null) return SceneSemantics.DEFAULT_COLOR;
-        for (int i = nodeIndex, steps = 0; i > 0 && steps < scene.nodeCapacity(); steps++) {
-            final int row = scene.rowOf(typo, i);
-            if (row >= 0 && (typo.explicitMask(row) & COLOR_BIT) != 0) {
-                return typo.color(row, NveTables.Typography.COLOR);
-            }
-            final int parent = scene.parent(i);
-            i = parent == 0 ? 0 : scene.resolve(parent);
-        }
-        return SceneSemantics.DEFAULT_COLOR;
-    }
-
     /**
      * Paints a rounded progress bar into {@code (0, 0, widthPx, heightPx)} at {@code density}.
      *
-     * @param fraction resolved fraction in {@code [0, 1]}, or {@code null} for indeterminate mode.
+     * @param fractionOrNaN resolved fraction in {@code [0, 1]}, or {@link Float#NaN} for indeterminate mode.
      */
     public boolean draw(
             Canvas canvas,
             float widthPx,
             float heightPx,
             float density,
-            Float fraction,
+            float fractionOrNaN,
             boolean hasTint,
             int tintRgba,
             int inheritedColorRgba) {
@@ -87,13 +65,13 @@ public final class ProgressCanvasPainter {
             final float segX;
             final float segW;
             final boolean hasSegment;
-            if (fraction == null) {
+            if (Float.isNaN(fractionOrNaN)) {
                 segX = widthPx * 0.325f;
                 segW = widthPx * 0.35f;
                 hasSegment = true;
-            } else if (fraction > 0f) {
+            } else if (fractionOrNaN > 0f) {
                 segX = 0f;
-                segW = widthPx * Math.min(1f, fraction);
+                segW = widthPx * Math.min(1f, fractionOrNaN);
                 hasSegment = true;
             } else {
                 segX = 0f;

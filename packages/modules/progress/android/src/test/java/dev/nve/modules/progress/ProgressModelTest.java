@@ -54,6 +54,12 @@ final class ProgressModelTest {
         final Float mid = ProgressModel.computeFraction(0f, 1f, false, false, Long.MIN_VALUE, Long.MAX_VALUE, 0L);
         assertNotNull(mid);
         assertEquals(0.5f, mid, 1e-6f);
+
+        // Primitive zero-boxing computeFractionOrNaN parity.
+        assertTrue(Float.isNaN(ProgressModel.computeFractionOrNaN(50f, 100f, true, false, 100, 200, 150)));
+        assertEquals(0.25f, ProgressModel.computeFractionOrNaN(25f, 100f, false, false, 0, 0, 0), 1e-6f);
+        assertEquals(0.75f, ProgressModel.computeFractionOrNaN(25f, 100f, false, true, 0, 0, 0), 1e-6f);
+        assertEquals(0.5f, ProgressModel.computeFractionOrNaN(0f, 1f, false, false, Long.MIN_VALUE, Long.MAX_VALUE, 0L), 1e-6f);
     }
 
     @Test

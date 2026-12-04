@@ -11,7 +11,9 @@ import dev.nve.compose.NveComposePaintLayer
 import dev.nve.compose.NveResourceLookup
 import dev.nve.host.Key64
 import dev.nve.host.SceneReader
+import dev.nve.host.SceneSemantics
 import dev.nve.host.TableReader
+import dev.nve.host.generated.NveTables
 import dev.nve.modules.gauge.GaugeCanvasPainter
 import dev.nve.modules.gauge.GaugeModel
 import dev.nve.modules.gauge.generated.NveGaugeTables
@@ -33,6 +35,8 @@ class NveGaugeComposeComponent : NveComposePaintComponent {
 
     override val paintLayer: NveComposePaintLayer = NveComposePaintLayer.BEFORE_BORDERS
 
+    override val watchesTypography: Boolean = true
+
     override fun capture(
         scene: SceneReader,
         table: TableReader,
@@ -42,7 +46,11 @@ class NveGaugeComposeComponent : NveComposePaintComponent {
         reusable: (Int) -> Boolean,
     ): NveComponentSnapshot? {
         val model = GaugeModel.decode(scene, table, nodeIndex) ?: return null
-        val inheritedColor = GaugeCanvasPainter.resolveInheritedColor(scene, nodeIndex)
+        val inheritedColor = SceneSemantics.resolveInheritedColor(
+            scene,
+            scene.findTable(NveTables.Typography.KEY),
+            nodeIndex,
+        )
         return NveGaugeSnapshot(
             fraction = model.normalizedFraction(),
             circular = model.style().isCircular(),

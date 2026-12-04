@@ -21,27 +21,27 @@ import java.util.function.IntConsumer;
 /**
  * Pluggable Android Views {@link NveAndroidPaintComponent} for {@code nve.chart}: prepares
  * {@code nve.res.chart_spec} and {@code nve.res.chart_palette} resources table-major through
- * {@link ResourcePaintTableCache} (with secondary palette reverse index for dirty palette
- * re-binds) and renders all 7 {@link ChartModel.Kind}s via {@link ChartCanvasView#render} with
- * zero steady-state allocations.
+ * {@link ResourcePaintTableCache} (with a pruned, pass-deduplicated secondary palette reverse
+ * index) and renders all 7 {@link ChartModel.Kind}s via the shared {@link ChartPainter}.
  */
 public final class NveChartsAndroidComponent implements NveAndroidPaintComponent {
     private static final class Entry extends ResourcePaintTableCache.Entry {
         byte[] specBytes;
         ChartModel.Spec spec;
         int paletteResourceId;
+        long paletteBoundPass;
         byte[] paletteBytes;
         ChartModel.Palette palette = ChartModel.Palette.DEFAULT_DARK;
         String title = "";
         String ariaLabel = "";
         ChartModel model;
-        ChartRenderCache layoutCache;
+        final ChartPainter painter = new ChartPainter();
     }
 
-    private final ChartRenderCache.DrawScratch scratch = new ChartRenderCache.DrawScratch();
     private final Map<Integer, List<Integer>> byPaletteResource = new HashMap<>();
     private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
     private boolean inFullSync;
+    private long palettePass;
 
     @Override
     public Key64 tableKey() {
@@ -57,6 +57,12 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
     public void clear() {
         cache.clear();
         byPaletteResource.clear();
+        palettePass = 0L;
+    }
+
+    int paletteIndexSizeForTest(int paletteResId) {
+        final List<Integer> users = byPaletteResource.get(paletteResId);
+        return users == null ? 0 : users.size();
     }
 
     @Override
@@ -67,6 +73,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
             float density,
             boolean fullSync,
             IntConsumer invalidateNode) {
+        palettePass++;
         if (fullSync) {
             byPaletteResource.clear();
             inFullSync = true;
@@ -91,7 +98,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
 
         cache.prepareBatch(scene, table, host, false, invalidateNode);
 
-        // Secondary reverse index: a dirty palette resource whose spec resource stayed clean.
+        // Secondary reverse index: dirty palette whose spec stayed clean (prune dead entries & skip already-bound).
         for (int k = 0; k < scene.dirtyResourceCount(); k++) {
             final int resId = scene.dirtyResource(k);
             final List<Integer> users = byPaletteResource.get(resId);
@@ -100,12 +107,18 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
                 if (u >= users.size()) continue;
                 final int nodeId = users.get(u);
                 final Entry entry = cache.get(nodeId);
-                if (entry == null) continue;
+                if (entry == null) {
+                    users.remove(u);
+                    continue;
+                }
+                if (entry.paletteBoundPass == palettePass) continue;
+                entry.paletteBoundPass = palettePass;
                 if (reloadPalette(entry, resId, host)) {
                     rebuildModel(entry);
                     invalidateNode.accept(nodeId);
                 }
             }
+            if (users.isEmpty()) byPaletteResource.remove(resId);
         }
     }
 
@@ -137,6 +150,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
         final boolean paletteChangedId = paletteId != entry.paletteResourceId;
         indexPalette(entry, nodeId, paletteId);
         if (paletteChangedId || force || (paletteId != 0 && scene.isResourceDirty(paletteId))) {
+            entry.paletteBoundPass = palettePass;
             if (reloadPalette(entry, paletteId, host)) {
                 changed = true;
             }
@@ -168,7 +182,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
     }
 
     private static void rebuildModel(Entry entry) {
-        entry.layoutCache = null;
+        entry.painter.clear();
         entry.model = entry.spec == null
                 ? null
                 : new ChartModel(entry.spec, entry.palette, entry.title, entry.ariaLabel);
@@ -200,21 +214,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
     @Override
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
         final Entry entry = cache.get(nodeId);
-        if (entry == null || entry.model == null || widthPx <= 0 || heightPx <= 0) return;
-        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
-        if (entry.layoutCache == null
-                || entry.layoutCache.model != entry.model
-                || entry.layoutCache.width != widthPx
-                || entry.layoutCache.height != heightPx
-                || entry.layoutCache.density != d) {
-            entry.layoutCache = ChartRenderCache.compute(entry.model, widthPx, heightPx, d);
-        }
-        final int saved = canvas.save();
-        try {
-            canvas.clipRect(0f, 0f, widthPx, heightPx);
-            ChartCanvasView.render(canvas, entry.layoutCache, scratch);
-        } finally {
-            canvas.restoreToCount(saved);
-        }
+        if (entry == null || entry.model == null) return;
+        entry.painter.draw(canvas, entry.model, widthPx, heightPx, density);
     }
 }

@@ -38,6 +38,9 @@ class NveImmutableBytes(val bytes: ByteArray) {
 interface NveComponentSnapshot {
     /** Resource id tracked by [NveSceneState] for `dirty_resources` re-capture (`0`: none). */
     val resourceId: Int get() = 0
+
+    /** Secondary resource id tracked by [NveSceneState] for `dirty_resources` re-capture (`0`: none). */
+    val secondaryResourceId: Int get() = 0
 }
 
 /** Paint layer of an [NveComposePaintComponent] inside a node's `Box`. */
@@ -53,6 +56,12 @@ enum class NveComposePaintLayer {
 sealed interface NveComposeComponent {
     /** Published word-table key this component owns (e.g. `NveSvgTables.Svg.KEY`). */
     val tableKey: Key64
+
+    /** True when captured snapshots depend on inherited `nve.typography` and must re-capture on `Typography` deltas. */
+    val watchesTypography: Boolean get() = false
+
+    /** True when captured snapshots depend on direct children and must re-capture on child deltas. */
+    val watchesChildren: Boolean get() = false
 
     /**
      * Captures an immutable [NveComponentSnapshot] for node [nodeIndex] while [scene] is acquired.

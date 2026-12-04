@@ -17,16 +17,17 @@ import dev.nve.android.NveSceneRenderer
 import dev.nve.android.TestResourceHost
 import dev.nve.android.TestScene
 import dev.nve.android.imageSourceBytes
-import dev.nve.host.Xxh64
+import dev.nve.host.Rgba
 import dev.nve.host.generated.NveTables
 import dev.nve.modules.canvas.DrawList
 import dev.nve.modules.canvas.NveCanvasAndroidComponent
 import dev.nve.modules.canvas.compose.NveCanvasComposeComponent
 import dev.nve.modules.canvas.generated.NveCanvasTables
+import dev.nve.modules.charts.ChartLayout
 import dev.nve.modules.charts.ChartModel
+import dev.nve.modules.charts.ChartTestFixtures
 import dev.nve.modules.charts.NveChartsAndroidComponent
 import dev.nve.modules.charts.compose.NveChartsComposeComponent
-import dev.nve.modules.charts.generated.NveChartSpec
 import dev.nve.modules.charts.generated.NveChartsTables
 import dev.nve.modules.datetext.NveDateTextAndroidComponent
 import dev.nve.modules.datetext.compose.NveDateTextComposeComponent
@@ -62,7 +63,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -80,36 +80,19 @@ class NveStandardAndroidComponentsTest {
         return b.array()
     }
 
-    private fun buildBarChartBytes(): ByteArray {
-        val ops = ArrayList<Int>()
-        fun appendStr(s: String) {
-            val utf8 = s.toByteArray(StandardCharsets.UTF_8)
-            ops.add(utf8.size)
-            val padded = ((utf8.size + 3) shr 2) * 4
-            var i = 0
-            while (i < padded) {
-                var w = 0
-                for (b in 0 until 4) {
-                    if (i + b < utf8.size) w = w or ((utf8[i + b].toInt() and 0xFF) shl (b * 8))
-                }
-                ops.add(w)
-                i += 4
+    private fun countNonBgComposePlot(img: ImageBitmap, plot: ChartLayout.Rect, bgArgb: Int): Int {
+        val pm = img.toPixelMap()
+        val x0 = plot.x.toInt().coerceAtLeast(0)
+        val y0 = plot.y.toInt().coerceAtLeast(0)
+        val x1 = kotlin.math.ceil(plot.right().toDouble()).toInt().coerceAtMost(img.width)
+        val y1 = kotlin.math.ceil(plot.bottom().toDouble()).toInt().coerceAtMost(img.height)
+        var count = 0
+        for (y in y0 until y1) {
+            for (x in x0 until x1) {
+                if (pm[x, y].toArgb() != bgArgb) count++
             }
         }
-        ops.addAll(listOf(NveChartSpec.OP_SERIES_META, 0, 0, 0)); appendStr("S0")
-        ops.addAll(listOf(NveChartSpec.OP_DATA_POINT, 0, java.lang.Float.floatToRawIntBits(0f), java.lang.Float.floatToRawIntBits(60f))); appendStr("")
-        ops.addAll(listOf(NveChartSpec.OP_DATA_POINT, 0, java.lang.Float.floatToRawIntBits(1f), java.lang.Float.floatToRawIntBits(90f))); appendStr("")
-        val buf = ByteBuffer.allocate((10 + ops.size) * 4).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(0, 3)
-        buf.putInt(12, ChartModel.Kind.BAR.wireValue)
-        buf.putInt(16, ChartModel.FLAG_SHOW_AXES or ChartModel.FLAG_SHOW_GRID)
-        buf.putInt(28, ChartModel.TreemapWeighting.SQRT.wireValue)
-        for (i in ops.indices) buf.putInt(40 + i * 4, ops[i])
-        val bytes = buf.array()
-        val hash = Xxh64.hash(bytes, 12, bytes.size - 12, 0L)
-        buf.putInt(4, hash.toInt())
-        buf.putInt(8, (hash ushr 32).toInt())
-        return bytes
+        return count
     }
 
     private fun drawAndroidBitmap(v: View, w: Int, h: Int): Bitmap {
@@ -153,7 +136,10 @@ class NveStandardAndroidComponentsTest {
 
         val svgBytes = SvgFixture.picture
         val drawListBytes = buildDrawListBytes()
-        val chartSpecBytes = buildBarChartBytes()
+        val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
+        val chartSpecDecoded = ChartModel.Spec.decode(chartSpecBytes)!!
+        val chartPlot = ChartLayout.computePlotRect(chartSpecDecoded, 200f, 90f, 1f)
+        val defaultBgArgb = Rgba.toArgb(ChartModel.Palette.DEFAULT_DARK.bg)
 
         val scene = TestScene(capacity = 16, frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 100f, 100f) // svg
@@ -245,8 +231,13 @@ class NveStandardAndroidComponentsTest {
             ) {
                 painter.draw(this, snap!!)
             }
-            val px = countNonZeroCompose(img)
-            assertTrue("Compose node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
+            if (idx == 8) {
+                val nonBg = countNonBgComposePlot(img, chartPlot, defaultBgArgb)
+                assertTrue("Compose chart node painted non-background plot pixels ($nonBg)", nonBg > 40)
+            } else {
+                val px = countNonZeroCompose(img)
+                assertTrue("Compose node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
+            }
         }
 
         val imgNode = state[scene.id(9)]!!
@@ -279,10 +270,80 @@ class NveStandardAndroidComponentsTest {
             val pv = renderer.viewOf(scene.id(idx)) as NveAndroidPaintView
             assertTrue("Android class for node $idx", klass.isInstance(pv.component()))
             val bmp = drawAndroidBitmap(pv, dims.first, dims.second)
-            val px = countNonZeroAndroid(bmp)
-            assertTrue("Android Views node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
+            if (idx == 8) {
+                val nonBg = ChartTestFixtures.countPlotPixels(bmp, chartPlot, defaultBgArgb, 0)
+                assertTrue("Android Views chart node painted non-background plot pixels ($nonBg)", nonBg > 40)
+            } else {
+                val px = countNonZeroAndroid(bmp)
+                assertTrue("Android Views node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
+            }
         }
         val iv = renderer.viewOf(scene.id(9)) as ImageView
         assertEquals("Pack image", iv.contentDescription)
+    }
+
+    @Test
+    fun standardPackPaintsNonBackgroundPlotPixelsForAllSevenChartKinds() {
+        val kinds = ChartModel.Kind.values()
+        val bgRgba = ChartTestFixtures.packRgba(18, 18, 22, 255)
+        val s0Rgba = ChartTestFixtures.packRgba(56, 189, 248, 255)
+        val s1Rgba = ChartTestFixtures.packRgba(249, 115, 22, 255)
+        val bgArgb = Rgba.toArgb(bgRgba)
+        val s0Argb = Rgba.toArgb(s0Rgba)
+        val palBytes = ChartTestFixtures.palette(bgRgba, s0Rgba, s1Rgba)
+        val rawSpecs = kinds.map { ChartTestFixtures.sampleSpec(it) }
+        val decoded = rawSpecs.map { ChartModel.Spec.decode(it)!! }
+
+        val scene = TestScene(capacity = 16, frameId = 1L, epoch = 1)
+        val chartsTbl = scene.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
+        val host = TestResourceHost()
+        host.put(99, NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(palBytes))
+        kinds.forEachIndexed { i, kind ->
+            val node = 2 + i
+            scene.node(node, 1, 0f, i * 100f, 200f, 90f)
+            chartsTbl.set(node, NveChartsTables.Chart.SPEC, 10 + i)
+                .set(node, NveChartsTables.Chart.PALETTE, 99)
+                .set(node, NveChartsTables.Chart.TITLE, kind.name)
+            scene.primary(node, 0)
+            host.put(10 + i, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(rawSpecs[i]))
+        }
+
+        val compose = NveStandardAndroidComponents.composeRegistry()
+        val state = NveSceneState()
+        NveSceneCapture.capture(scene.reader(), { id ->
+            when {
+                id == 99 -> NveResource(NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(palBytes))
+                id - 10 in kinds.indices -> NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(rawSpecs[id - 10]))
+                else -> null
+            }
+        }, state, compose)
+
+        val context = RuntimeEnvironment.getApplication()
+        val renderer = NveSceneRenderer(context, FrameLayout(context), 1f, NveStandardAndroidComponents.androidRegistry())
+        renderer.apply(scene.reader(), host)
+
+        kinds.forEachIndexed { i, kind ->
+            val plot = ChartLayout.computePlotRect(decoded[i], 200f, 90f, 1f)
+            // Android Views
+            val pv = renderer.viewOf(scene.id(2 + i)) as NveAndroidPaintView
+            val bmp = drawAndroidBitmap(pv, 200, 90)
+            assertEquals(bgArgb, bmp.getPixel(1, 1))
+            val androidNonBg = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, 0)
+            val androidS0 = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s0Argb)
+            assertTrue("Android $kind non-bg plot pixels ($androidNonBg)", androidNonBg > 40)
+            assertTrue("Android $kind series0 pixels ($androidS0)", androidS0 > 20)
+
+            // Jetpack Compose
+            val node = state[scene.id(2 + i)]!!
+            val comp = compose.componentAtSlot(node.componentSlot) as NveComposePaintComponent
+            val img = ImageBitmap(200, 90)
+            val painter = comp.createPainter()
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(200f, 90f)) {
+                painter.draw(this, node.component!!)
+            }
+            assertEquals(bgArgb, img.toPixelMap()[1, 1].toArgb())
+            val composeNonBg = countNonBgComposePlot(img, plot, bgArgb)
+            assertTrue("Compose $kind non-bg plot pixels ($composeNonBg)", composeNonBg > 40)
+        }
     }
 }

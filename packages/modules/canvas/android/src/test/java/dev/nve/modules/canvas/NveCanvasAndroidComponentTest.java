@@ -14,7 +14,7 @@ import dev.nve.android.NveAndroidPaintView;
 import dev.nve.android.NveSceneRenderer;
 import dev.nve.android.TestResourceHost;
 import dev.nve.android.TestScene;
-import dev.nve.host.ImageSource;
+import dev.nve.host.Key64;
 import dev.nve.host.PackedTable;
 import dev.nve.modules.canvas.generated.NveCanvasTables;
 import java.nio.ByteBuffer;
@@ -85,7 +85,7 @@ public class NveCanvasAndroidComponentTest {
         renderer.apply(f2.reader(), host);
         assertEquals("dirty draw-list resource rebinds canvas", Color.BLUE, sample(view));
 
-        host.kinds.put(12, ImageSource.KIND);
+        host.kinds.put(12, Key64.of("nve.res.foreign"));
         final TestScene f3 = canvasScene(3L);
         f3.setDirty(new int[0]);
         f3.getDirtyResources().add(12);

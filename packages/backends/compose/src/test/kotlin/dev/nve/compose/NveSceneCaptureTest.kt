@@ -334,4 +334,90 @@ class NveSceneCaptureTest {
     fun customResourceKindIsNotAnImage() {
         assertFalse(customResKind == Key64.ZERO)
     }
+
+    @Immutable
+    private data class DualResSnapshot(
+        val primaryByte: Byte,
+        val secondaryByte: Byte,
+        override val resourceId: Int,
+        override val secondaryResourceId: Int,
+        val inheritedColor: Int,
+        val childCount: Int,
+    ) : NveComponentSnapshot
+
+    @Test
+    fun secondaryResourceWatchesTypographyAndWatchesChildrenInvalidateCleanOwners() {
+        val dualKey = Key64.of("nve.test.dual_watcher")
+        val f1 = FieldSpec(0, 0, 32, FieldKind.U32, OptEncoding.REQUIRED, FieldSpec.NO_WORD, FieldSpec.NO_WORD, false)
+        val f2 = FieldSpec(1, 0, 32, FieldKind.U32, OptEncoding.REQUIRED, FieldSpec.NO_WORD, FieldSpec.NO_WORD, false)
+        val comp = object : NveComposePaintComponent {
+            override val tableKey: Key64 = dualKey
+            override val watchesTypography: Boolean = true
+            override val watchesChildren: Boolean = true
+            override fun capture(
+                scene: SceneReader,
+                table: TableReader,
+                nodeIndex: Int,
+                resources: NveResourceLookup,
+                prev: NveComponentSnapshot?,
+                reusable: (Int) -> Boolean,
+            ): NveComponentSnapshot {
+                val r = scene.rowOf(table, nodeIndex)
+                val r1 = table.u32(r, f1)
+                val r2 = table.u32(r, f2)
+                val b1 = resources.resource(r1)?.bytes?.duplicate()?.get() ?: 0
+                val b2 = resources.resource(r2)?.bytes?.duplicate()?.get() ?: 0
+                val color = SceneSemantics.resolveInheritedColor(scene, scene.findTable(NveTables.Typography.KEY), nodeIndex)
+                return DualResSnapshot(b1, b2, r1, r2, color, scene.childCount(nodeIndex))
+            }
+            override fun createPainter(): NveComposeComponentPainter = object : NveComposeComponentPainter {
+                override fun draw(scope: DrawScope, snapshot: NveComponentSnapshot) = Unit
+            }
+        }
+        val reg = NveComposeComponentRegistry().register(comp)
+        var resA: Byte = 1
+        var resB: Byte = 10
+        val lookup = NveResourceLookup { id ->
+            when (id) {
+                10 -> NveResource(customResKind, ByteBuffer.wrap(byteArrayOf(resA)))
+                20 -> NveResource(customResKind, ByteBuffer.wrap(byteArrayOf(resB)))
+                else -> null
+            }
+        }
+
+        fun frame(frameId: Long, color: Int, dirtyTypo: Boolean = false, childDirty: Boolean = false): TestScene {
+            val s = TestScene(frameId = frameId, epoch = 1)
+                .node(2, 1, 0f, 0f, 40f, 40f)
+                .node(3, 2, 0f, 0f, 10f, 10f)
+            val typo = s.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+                .set(1, NveTables.Typography.COLOR, color)
+            if (dirtyTypo) typo.dirtyOwners(s.id(1))
+            val dt = s.table(dualKey, 2)
+                .set(2, f1, 10)
+                .set(2, f2, 20)
+            s.primary(2, dt.let { 1 })
+            if (frameId > 1) s.dirty = if (childDirty) intArrayOf(3) else intArrayOf()
+            return s
+        }
+
+        val state = capture(frame(1, 0xFF112233.toInt()), lookup, components = reg)
+        val snap1 = state.at(0x1000002).component as DualResSnapshot
+        assertEquals(1.toByte(), snap1.primaryByte)
+        assertEquals(10.toByte(), snap1.secondaryByte)
+        assertEquals(0xFF112233.toInt(), snap1.inheritedColor)
+
+        // Dirty secondary resource 20 alone re-captures clean node 2.
+        resB = 25
+        capture(frame(2, 0xFF112233.toInt()).also { it.dirtyResources.add(20) }, lookup, state, reg)
+        assertEquals(25.toByte(), (state.at(0x1000002).component as DualResSnapshot).secondaryByte)
+
+        // Ancestor Typography dirty alone re-captures clean node 2.
+        capture(frame(3, 0xFF445566.toInt(), dirtyTypo = true), lookup, state, reg)
+        assertEquals(0xFF445566.toInt(), (state.at(0x1000002).component as DualResSnapshot).inheritedColor)
+
+        // Child-only dirty = {3} re-captures parent node 2.
+        resA = 9
+        capture(frame(4, 0xFF445566.toInt(), childDirty = true), lookup, state, reg)
+        assertEquals(9.toByte(), (state.at(0x1000002).component as DualResSnapshot).primaryByte)
+    }
 }

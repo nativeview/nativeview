@@ -22,9 +22,9 @@ pub const LOC_SLACK: usize = 250;
 pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
-    ("packages/backends/android", 2_932),
+    ("packages/backends/android", 3_071),
     ("packages/backends/apple", 8_097),
-    ("packages/backends/compose", 2_161),
+    ("packages/backends/compose", 2_217),
     ("packages/backends/flutter", 1_943),
     ("packages/backends/gtk", 3_498),
     ("packages/backends/headless", 501),
@@ -51,7 +51,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/windows-shell", 678),
     ("packages/core/host-cxx", 9_902),
     ("packages/core/host-dart", 5_249),
-    ("packages/core/host-java", 4_605),
+    ("packages/core/host-java", 4_635),
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_135),
     ("packages/core/host-ts", 3_629),

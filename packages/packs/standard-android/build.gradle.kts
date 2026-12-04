@@ -82,6 +82,7 @@ dependencies {
 
     testImplementation(testFixtures("dev.nve:nve-host-java"))
     testImplementation(testFixtures("dev.nve:nve-backend-android"))
+    testImplementation(testFixtures("dev.nve:nve-charts-android"))
     testImplementation(testFixtures("dev.nve:nve-svg-android"))
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")

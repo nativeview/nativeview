@@ -101,7 +101,7 @@ final class ChartRenderCache {
         int[] xTicks = EMPTY_INTS;
         int[] hmXTicks = EMPTY_INTS;
         int hmRows = 0, hmCols = 0;
-        float hmCellW = 0f, hmCellH = 0f, hmGap = 2f;
+        float hmCellW = 0f, hmCellH = 0f, hmGap = 2f * d;
         String[] horizBarLabels = EMPTY_STRINGS;
         String[] tmGroupLabels = EMPTY_STRINGS, tmTileLabels = EMPTY_STRINGS, tmTileDetails = EMPTY_STRINGS;
         String[] hmXLabels = EMPTY_STRINGS, hmYLabels = EMPTY_STRINGS, hmCellLabels = EMPTY_STRINGS;
@@ -129,10 +129,10 @@ final class ChartRenderCache {
                 hmRows = Math.max(hmRows, c.row + 1);
                 hmCols = Math.max(hmCols, c.col + 1);
             }
-            heatmap = ChartLayout.computeHeatmap(spec, plot);
+            heatmap = ChartLayout.computeHeatmap(spec, plot, d);
             if (hmRows > 0 && hmCols > 0) {
-                hmCellW = Math.max(2f, (plot.w - hmGap * (hmCols - 1)) / hmCols);
-                hmCellH = Math.max(2f, (plot.h - hmGap * (hmRows - 1)) / hmRows);
+                hmCellW = Math.max(2f * d, (plot.w - hmGap * (hmCols - 1)) / hmCols);
+                hmCellH = Math.max(2f * d, (plot.h - hmGap * (hmRows - 1)) / hmRows);
                 final int yCount = Math.min(hmRows, spec.yLabels.size());
                 hmYLabels = new String[yCount];
                 for (int ri = 0; ri < yCount; ri++) {
@@ -158,7 +158,7 @@ final class ChartRenderCache {
         } else {
             axis = ChartLayout.computeValueAxis(spec, 5);
             if (spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR) {
-                bars = ChartLayout.computeBars(spec, plot, axis);
+                bars = ChartLayout.computeBars(spec, plot, axis, d);
             }
             if (horizBars && !spec.xLabels.isEmpty()) {
                 final int n = Math.min(cats, spec.xLabels.size());

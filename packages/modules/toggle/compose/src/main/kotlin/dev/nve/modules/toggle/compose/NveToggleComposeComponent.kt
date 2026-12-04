@@ -33,6 +33,8 @@ class NveToggleComposeComponent : NveComposePaintComponent {
 
     override val paintLayer: NveComposePaintLayer = NveComposePaintLayer.BEFORE_BORDERS
 
+    override val watchesChildren: Boolean = true
+
     override fun capture(
         scene: SceneReader,
         table: TableReader,

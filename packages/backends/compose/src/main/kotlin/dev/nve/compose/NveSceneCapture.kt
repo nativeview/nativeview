@@ -74,8 +74,31 @@ object NveSceneCapture {
                 val parentId = s.parent(i)
                 if (parentId != 0 && into[parentId]?.kind == NveNodeKind.SCROLL) scrollParents.add(parentId)
             }
+            var hasTypoWatchers = false
+            var hasChildWatchers = false
+            for (k in 0 until components.activeCount()) {
+                val comp = components.componentAtSlot(components.activeSlot(k)) ?: continue
+                if (comp.watchesTypography) hasTypoWatchers = true
+                if (comp.watchesChildren) hasChildWatchers = true
+            }
+            fun rebuildIfChildWatcherParent(childIdx: Int) {
+                if (!hasChildWatchers || childIdx <= root) return
+                val parentId = s.parent(childIdx)
+                if (parentId == 0) return
+                val pIdx = s.resolve(parentId)
+                if (pIdx <= root || s.isInline(pIdx)) return
+                val pSlot = components.resolveSlot(s, pIdx)
+                if (pSlot < 0 || components.componentAtSlot(pSlot)?.watchesChildren != true) return
+                if (!rebuilt.add(parentId)) return
+                into.put(node(s, t, pIdx, resources, components, into[parentId], reusable, style))
+                markScrollParent(pIdx)
+            }
+            val typo = if (hasTypoWatchers) t.typography else null
+            var typoChanged = typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)
+            val typoSlot = typo?.slot() ?: -1
             for (d in 0 until s.dirtyCount()) {
                 val i = s.dirtyIndex(d)
+                if (hasTypoWatchers && !typoChanged && typoSlot >= 0 && s.hasTable(i, typoSlot)) typoChanged = true
                 if (i == root) {
                     rootDirty = true
                     continue
@@ -84,15 +107,26 @@ object NveSceneCapture {
                 if (s.isInline(i)) {
                     into.remove(id)
                     markScrollParent(i)
+                    rebuildIfChildWatcherParent(i)
                     continue
                 }
                 into.put(node(s, t, i, resources, components, into[id], reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
+                rebuildIfChildWatcherParent(i)
+            }
+            if (hasChildWatchers) {
+                for (watched in arrayOf(t.layout, t.input)) {
+                    if (watched == null) continue
+                    for (d in 0 until watched.dirtyCount()) rebuildIfChildWatcherParent(s.resolve(watched.dirtyOwner(d)))
+                    for (d in 0 until watched.detachedCount()) rebuildIfChildWatcherParent(s.resolve(watched.detachedOwner(d)))
+                }
             }
             // Table-major dirty/detached owners for active component tables not already rebuilt above.
             for (k in 0 until components.activeCount()) {
-                val tr = s.tableAtSlot(components.activeSlot(k)) ?: continue
+                val slot = components.activeSlot(k)
+                val comp = components.componentAtSlot(slot)
+                val tr = s.tableAtSlot(slot) ?: continue
                 for (d in 0 until tr.dirtyCount()) {
                     val id = tr.dirtyOwner(d)
                     val i = s.resolve(id)
@@ -106,6 +140,16 @@ object NveSceneCapture {
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
                     into.put(node(s, t, i, resources, components, into[id], reusable, style))
                     markScrollParent(i)
+                }
+                if (typoChanged && comp?.watchesTypography == true) {
+                    for (r in 0 until tr.rowCount()) {
+                        val id = if (tr.isSparse()) tr.owner(r) else s.nodeId(r)
+                        if (id == 0) continue
+                        val i = if (tr.isSparse()) s.resolve(id) else r
+                        if (i <= root || s.isInline(i) || components.resolveSlot(s, i) != slot || !rebuilt.add(id)) continue
+                        into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                        markScrollParent(i)
+                    }
                 }
             }
             for (m in 0 until s.movedCount()) {

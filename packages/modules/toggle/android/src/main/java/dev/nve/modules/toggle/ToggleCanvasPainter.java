@@ -50,6 +50,7 @@ public final class ToggleCanvasPainter {
 
     private static boolean isNonVisualChild(
             SceneReader scene, int childIdx, TableReader layoutTable, TableReader textInputTable) {
+        if (scene.isInline(childIdx) || SceneSemantics.isHoisted(scene, childIdx)) return true;
         if (SceneSemantics.displayNone(scene, childIdx)) return true;
         if (layoutTable != null) {
             final int layoutRow = scene.rowOf(layoutTable, childIdx);

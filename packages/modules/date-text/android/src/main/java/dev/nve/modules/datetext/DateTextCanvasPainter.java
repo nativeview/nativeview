@@ -3,88 +3,58 @@ package dev.nve.modules.datetext;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.os.Build;
 import dev.nve.host.Rgba;
-import dev.nve.host.SceneReader;
-import dev.nve.host.SceneSemantics;
-import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveTables;
 
 /**
  * Reusable zero-steady-state-allocation Android {@link Canvas} painter for {@code nve.date_text}
  * matching {@code nve-date-text-skia}: formats all 6 {@link DateTextModel.Mode}s via
- * {@link DateTextModel#formatInto} and renders with inherited {@code Typography}.
+ * {@link DateTextModel#formatInto} and renders with inherited {@code Typography} (including
+ * {@code letterSpacing} and full API 28+ {@code fontWeight}).
  *
  * <p>Shared by {@link NveDateTextAndroidComponent} (Android Views) and
  * {@code NveDateTextComposeComponent} (Jetpack Compose).
  */
 public final class DateTextCanvasPainter {
-    private static final int COLOR_BIT = NveTables.Typography.COLOR.explicitMask();
-    private static final int FONT_SIZE_BIT = NveTables.Typography.FONT_SIZE.explicitMask();
-    private static final int FONT_WEIGHT_BIT = NveTables.Typography.FONT_WEIGHT.explicitMask();
-    private static final int FONT_STYLE_BIT = NveTables.Typography.FONT_STYLE.explicitMask();
-    private static final int TEXT_ALIGN_BIT = NveTables.Typography.TEXT_ALIGN.explicitMask();
-    private static final int STYLE_FIELDS =
-            COLOR_BIT | FONT_SIZE_BIT | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT;
-
     private static final Typeface TF_NORMAL = Typeface.DEFAULT;
     private static final Typeface TF_BOLD = Typeface.DEFAULT_BOLD;
     private static final Typeface TF_ITALIC = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC);
     private static final Typeface TF_BOLD_ITALIC = Typeface.create(Typeface.DEFAULT, Typeface.BOLD_ITALIC);
 
-    /** Resolved inherited typography values for {@code nve.date_text} rendering. */
-    public static final class ResolvedTypography {
-        public final int colorRgba;
-        /** Explicit font size in dp, or {@code 0f} when unset (falls back to box-height scaling). */
-        public final float fontSizeDp;
-        public final int fontWeight;
-        public final boolean italic;
-        public final int textAlign;
-
-        public ResolvedTypography(int colorRgba, float fontSizeDp, int fontWeight, boolean italic, int textAlign) {
-            this.colorRgba = colorRgba;
-            this.fontSizeDp = fontSizeDp;
-            this.fontWeight = fontWeight;
-            this.italic = italic;
-            this.textAlign = textAlign;
-        }
-    }
+    // Bounded cache for standard 100..900 weights x {normal, italic} on API 28+ (index 0..17).
+    private static final Typeface[] STD_WEIGHT_CACHE = new Typeface[18];
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint.FontMetrics fontMetrics = new Paint.FontMetrics();
     private final StringBuilder scratchBuf = new StringBuilder(32);
 
-    /** Resolves inherited {@code nve.typography} for {@code nodeIndex}. */
-    public static ResolvedTypography resolveTypography(SceneReader scene, int nodeIndex) {
-        int color = SceneSemantics.DEFAULT_COLOR;
-        float fontSizeDp = 0f;
-        int fontWeight = SceneSemantics.DEFAULT_FONT_WEIGHT;
-        boolean italic = false;
-        int align = NveTables.Values.TextAlign.START;
-        if (scene == null || nodeIndex <= 0) {
-            return new ResolvedTypography(color, fontSizeDp, fontWeight, italic, align);
+    private int cachedWeight = Integer.MIN_VALUE;
+    private boolean cachedItalic;
+    private Typeface cachedTypeface;
+
+    private Typeface resolveTypeface(int fontWeight, boolean italic) {
+        final int w = Math.max(1, Math.min(1000, fontWeight));
+        if (Build.VERSION.SDK_INT < 28) {
+            final boolean bold = w >= 600;
+            return bold ? (italic ? TF_BOLD_ITALIC : TF_BOLD) : (italic ? TF_ITALIC : TF_NORMAL);
         }
-        final TableReader typo = scene.findTable(NveTables.Typography.KEY);
-        int pending = STYLE_FIELDS;
-        for (int i = nodeIndex, steps = 0; typo != null && i > 0 && pending != 0 && steps < scene.nodeCapacity(); steps++) {
-            final int row = scene.rowOf(typo, i);
-            if (row >= 0) {
-                final int set = typo.explicitMask(row) & pending;
-                if ((set & COLOR_BIT) != 0) color = typo.color(row, NveTables.Typography.COLOR);
-                if ((set & FONT_SIZE_BIT) != 0) {
-                    final float fs = typo.f32(row, NveTables.Typography.FONT_SIZE);
-                    if (Float.isFinite(fs) && fs > 0f) fontSizeDp = fs;
-                }
-                if ((set & FONT_WEIGHT_BIT) != 0) fontWeight = typo.u32(row, NveTables.Typography.FONT_WEIGHT);
-                if ((set & FONT_STYLE_BIT) != 0) {
-                    italic = typo.u32(row, NveTables.Typography.FONT_STYLE) != NveTables.Values.FontStyle.NORMAL;
-                }
-                if ((set & TEXT_ALIGN_BIT) != 0) align = typo.u32(row, NveTables.Typography.TEXT_ALIGN);
-                pending &= ~set;
+        if (w >= 100 && w <= 900 && (w % 100) == 0) {
+            final int slot = ((w / 100) - 1) * 2 + (italic ? 1 : 0);
+            Typeface tf = STD_WEIGHT_CACHE[slot];
+            if (tf == null) {
+                tf = Typeface.create(Typeface.DEFAULT, w, italic);
+                STD_WEIGHT_CACHE[slot] = tf;
             }
-            final int parent = scene.parent(i);
-            i = parent == 0 ? 0 : scene.resolve(parent);
+            return tf;
         }
-        return new ResolvedTypography(color, fontSizeDp, fontWeight, italic, align);
+        if (cachedTypeface != null && cachedWeight == w && cachedItalic == italic) {
+            return cachedTypeface;
+        }
+        cachedWeight = w;
+        cachedItalic = italic;
+        cachedTypeface = Typeface.create(Typeface.DEFAULT, w, italic);
+        return cachedTypeface;
     }
 
     /** Formats and paints an {@code nve.date_text} node into {@code (0, 0, widthPx, heightPx)} at {@code density}. */
@@ -102,7 +72,8 @@ public final class DateTextCanvasPainter {
             float fontSizeDp,
             int fontWeight,
             boolean italic,
-            int textAlign) {
+            int textAlign,
+            float letterSpacingDp) {
         if (canvas == null
                 || mode == null
                 || !Float.isFinite(widthPx)
@@ -123,9 +94,12 @@ public final class DateTextCanvasPainter {
                 : clamp(heightPx * 0.65f, 10.0f * d, 28.0f * d);
         if (textSizePx <= 0f) return false;
 
-        final boolean bold = fontWeight >= 600;
-        textPaint.setTypeface(bold ? (italic ? TF_BOLD_ITALIC : TF_BOLD) : (italic ? TF_ITALIC : TF_NORMAL));
+        textPaint.setTypeface(resolveTypeface(fontWeight, italic));
         textPaint.setTextSize(textSizePx);
+        textPaint.setLetterSpacing(
+                (Float.isFinite(letterSpacingDp) && letterSpacingDp != 0f)
+                        ? (letterSpacingDp * d) / textSizePx
+                        : 0f);
         textPaint.setColor(Rgba.toArgb(colorRgba));
 
         final float x;

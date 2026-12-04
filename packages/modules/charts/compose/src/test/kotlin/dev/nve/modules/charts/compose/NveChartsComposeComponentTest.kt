@@ -13,12 +13,15 @@ import dev.nve.compose.NveComposeComponentRegistry
 import dev.nve.compose.NveResource
 import dev.nve.compose.NveSceneCapture
 import dev.nve.compose.NveSceneState
-import dev.nve.host.Xxh64
+import dev.nve.host.Rgba
+import dev.nve.modules.charts.ChartLayout
 import dev.nve.modules.charts.ChartModel
-import dev.nve.modules.charts.generated.NveChartSpec
+import dev.nve.modules.charts.ChartTestFixtures
 import dev.nve.modules.charts.generated.NveChartsTables
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,129 +30,146 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NveChartsComposeComponentTest {
-    private fun f(v: Float): Int = java.lang.Float.floatToRawIntBits(v)
-
-    private fun appendStr(out: MutableList<Int>, s: String) {
-        val utf8 = s.toByteArray(StandardCharsets.UTF_8)
-        out.add(utf8.size)
-        val padded = ((utf8.size + 3) shr 2) * 4
-        var i = 0
-        while (i < padded) {
-            var w = 0
-            for (b in 0 until 4) {
-                if (i + b < utf8.size) w = w or ((utf8[i + b].toInt() and 0xFF) shl (b * 8))
-            }
-            out.add(w)
-            i += 4
-        }
-    }
-
-    private fun buildSpec(kind: ChartModel.Kind): ByteArray {
-        val ops = ArrayList<Int>()
+    private fun countPlotPixels(img: ImageBitmap, plot: ChartLayout.Rect, bgArgb: Int, exactArgb: Int = 0): Int {
+        val pm = img.toPixelMap()
+        val x0 = plot.x.toInt().coerceAtLeast(0)
+        val y0 = plot.y.toInt().coerceAtLeast(0)
+        val x1 = kotlin.math.ceil(plot.right().toDouble()).toInt().coerceAtMost(img.width)
+        val y1 = kotlin.math.ceil(plot.bottom().toDouble()).toInt().coerceAtMost(img.height)
         var count = 0
-        when (kind) {
-            ChartModel.Kind.TREEMAP -> {
-                ops.addAll(listOf(NveChartSpec.OP_TREEMAP_GROUP, 0, 0, 0)); appendStr(ops, "Core"); count++
-                ops.addAll(listOf(NveChartSpec.OP_TREEMAP_TILE, 0, f(25f), 1, 0))
-                appendStr(ops, "charts"); appendStr(ops, "L2"); count++
-            }
-            ChartModel.Kind.HEATMAP -> {
-                ops.addAll(listOf(NveChartSpec.OP_HEATMAP_CELL, 0, 0, f(2f), 1, 0))
-                appendStr(ops, "L2"); count++
-            }
-            else -> {
-                ops.addAll(listOf(NveChartSpec.OP_AXIS_LABEL, ChartModel.AXIS_X, 0)); appendStr(ops, "Q1"); count++
-                ops.addAll(listOf(NveChartSpec.OP_AXIS_LABEL, ChartModel.AXIS_X, 1)); appendStr(ops, "Q2"); count++
-                ops.addAll(listOf(NveChartSpec.OP_SERIES_META, 0, 0, ChartModel.SERIES_FLAG_AREA_FILL))
-                appendStr(ops, "S0"); count++
-                ops.addAll(listOf(NveChartSpec.OP_DATA_POINT, 0, f(0f), f(30f))); appendStr(ops, ""); count++
-                ops.addAll(listOf(NveChartSpec.OP_DATA_POINT, 0, f(1f), f(80f))); appendStr(ops, ""); count++
+        for (y in y0 until y1) {
+            for (x in x0 until x1) {
+                val px = pm[x, y].toArgb()
+                if (if (exactArgb != 0) px == exactArgb else px != bgArgb) count++
             }
         }
-        val flags = ChartModel.FLAG_SHOW_AXES or ChartModel.FLAG_SHOW_GRID
-        val buf = ByteBuffer.allocate((10 + ops.size) * 4).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(0, count)
-        buf.putInt(12, kind.wireValue)
-        buf.putInt(16, flags)
-        buf.putInt(28, ChartModel.TreemapWeighting.SQRT.wireValue)
-        for (i in ops.indices) buf.putInt(40 + i * 4, ops[i])
-        val bytes = buf.array()
-        val hash = Xxh64.hash(bytes, 12, bytes.size - 12, 0L)
-        buf.putInt(4, hash.toInt())
-        buf.putInt(8, (hash ushr 32).toInt())
-        return bytes
+        return count
     }
 
     @Test
-    fun capturesAndRendersAllSevenChartKindsAndReusesSpecBytes() {
+    fun capturesAndRendersAllSevenChartKindsInvalidatesDirtyPaletteAndPrunesDetach() {
         val comp = NveChartsComposeComponent()
         val registry = NveComposeComponentRegistry().register(comp)
         val state = NveSceneState()
         val kinds = ChartModel.Kind.values()
-        val specs = kinds.associateWith { buildSpec(it) }
+        val specs = kinds.associateWith { ChartTestFixtures.sampleSpec(it) }
+        val decodedSpecs = specs.mapValues { ChartModel.Spec.decode(it.value)!! }
+
+        val bg1 = ChartTestFixtures.packRgba(18, 18, 22, 255)
+        val s0 = ChartTestFixtures.packRgba(56, 189, 248, 255)
+        val s1 = ChartTestFixtures.packRgba(249, 115, 22, 255)
+        var paletteBytes = ChartTestFixtures.palette(bg1, s0, s1)
+        val palResId = 99
         var specReads = 0
+        var paletteReads = 0
 
         val lookup = { id: Int ->
-            val idx = id - 10
-            if (idx in kinds.indices) {
-                specReads++
-                NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(specs[kinds[idx]]!!))
-            } else {
-                null
+            when {
+                id == palResId -> {
+                    paletteReads++
+                    NveResource(NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(paletteBytes))
+                }
+                id - 10 in kinds.indices -> {
+                    specReads++
+                    NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(specs[kinds[id - 10]]!!))
+                }
+                else -> null
             }
         }
 
-        fun makeScene(frameId: Long, titleSuffix: String): TestScene {
+        fun makeScene(frameId: Long, titleSuffix: String, skipFirst: Boolean = false): TestScene {
             val s = TestScene(capacity = 16, frameId = frameId, epoch = 1)
             val tbl = s.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
             kinds.forEachIndexed { i, kind ->
                 val node = 2 + i
                 s.node(node, 1, 0f, i * 100f, 200f, 90f)
-                tbl.set(node, NveChartsTables.Chart.SPEC, 10 + i)
-                    .set(node, NveChartsTables.Chart.TITLE, kind.name + titleSuffix)
-                s.primary(node, 0)
+                if (!skipFirst || i > 0) {
+                    tbl.set(node, NveChartsTables.Chart.SPEC, 10 + i)
+                        .set(node, NveChartsTables.Chart.PALETTE, palResId)
+                        .set(node, NveChartsTables.Chart.TITLE, kind.name + titleSuffix)
+                    s.primary(node, 0)
+                }
             }
             return s
         }
 
-        val s1 = makeScene(1L, "")
-        NveSceneCapture.capture(s1.reader(), lookup, state, registry)
+        val f1 = makeScene(1L, "")
+        NveSceneCapture.capture(f1.reader(), lookup, state, registry)
         assertEquals(kinds.size, specReads)
+        assertEquals(kinds.size, paletteReads)
 
         val painter = comp.createPainter()
         kinds.forEachIndexed { i, kind ->
-            val snap = state[s1.id(2 + i)]?.component as? NveChartsSnapshot
+            val snap = state[f1.id(2 + i)]?.component as? NveChartsSnapshot
             assertNotNull("snapshot present for $kind", snap)
+            assertEquals(palResId, snap!!.secondaryResourceId)
             val img = ImageBitmap(200, 90)
             CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(200f, 90f)) {
-                painter.draw(this, snap!!)
+                painter.draw(this, snap)
             }
-            val pm = img.toPixelMap()
-            var nonBg = 0
-            val bg = pm[1, 1].toArgb()
-            assertTrue("non-transparent background for $kind", (bg ushr 24) == 0xFF)
-            for (y in 0 until 90) {
-                for (x in 0 until 200) {
-                    if (pm[x, y].toArgb() != bg) nonBg++
-                }
+            val plot = ChartLayout.computePlotRect(decodedSpecs[kind]!!, 200f, 90f, 1f)
+            assertEquals("bg pixel matches palette for $kind", Rgba.toArgb(bg1), img.toPixelMap()[1, 1].toArgb())
+            val s0Px = countPlotPixels(img, plot, Rgba.toArgb(bg1), Rgba.toArgb(s0))
+            assertTrue("chart $kind painted series0 pixels ($s0Px)", s0Px > 20)
+            if (kind == ChartModel.Kind.STACKED_BAR || kind == ChartModel.Kind.TREEMAP) {
+                val s1Px = countPlotPixels(img, plot, Rgba.toArgb(bg1), Rgba.toArgb(s1))
+                assertTrue("chart $kind painted series1 pixels ($s1Px)", s1Px > 20)
             }
-            assertTrue("chart $kind painted non-background geometry ($nonBg px)", nonBg > 100)
         }
 
-        // Frame 2: only title changes on node 2 -> specBytes reused without re-reading resource.
-        val snapBefore = state[s1.id(2)]?.component as NveChartsSnapshot
-        val s2 = makeScene(2L, "-v2").also { it.dirty = intArrayOf(2) }
-        NveSceneCapture.capture(s2.reader(), lookup, state, registry)
-        val snapAfter = state[s2.id(2)]?.component as NveChartsSnapshot
+        // Frame 2: only title changes on node 2 -> specBytes AND paletteBytes reused without re-reading.
+        val snapBefore = state[f1.id(2)]?.component as NveChartsSnapshot
+        val f2 = makeScene(2L, "-v2").also { it.dirty = intArrayOf(2) }
+        NveSceneCapture.capture(f2.reader(), lookup, state, registry)
+        val snapAfter = state[f2.id(2)]?.component as NveChartsSnapshot
         assertEquals(kinds.size, specReads)
+        assertEquals(kinds.size, paletteReads)
         assertSame(snapBefore.specBytes, snapAfter.specBytes)
+        assertSame(snapBefore.paletteBytes, snapAfter.paletteBytes)
         assertEquals("BAR-v2", snapAfter.title)
+
+        // Frame 3 (High #1): ONLY dirty_resources=[palResId], zero dirty nodes -> palette re-captured, spec reused!
+        val bg2 = ChartTestFixtures.packRgba(248, 250, 252, 255)
+        val s0Alt = ChartTestFixtures.packRgba(16, 185, 129, 255)
+        paletteBytes = ChartTestFixtures.palette(bg2, s0Alt, s1)
+        val f3 = makeScene(3L, "-v2").also {
+            it.dirty = intArrayOf()
+            it.dirtyResources.add(palResId)
+        }
+        NveSceneCapture.capture(f3.reader(), lookup, state, registry)
+        assertEquals("specBytes never re-read on palette-only dirty", kinds.size, specReads)
+        assertEquals("every chart re-read dirty palette", kinds.size * 2, paletteReads)
+        val snapPal = state[f3.id(2)]?.component as NveChartsSnapshot
+        assertSame(snapAfter.specBytes, snapPal.specBytes)
+        assertNotEquals(snapAfter.paletteBytes, snapPal.paletteBytes)
+
+        val imgPal = ImageBitmap(200, 90)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(imgPal), Size(200f, 90f)) {
+            painter.draw(this, snapPal)
+        }
+        assertEquals(Rgba.toArgb(bg2), imgPal.toPixelMap()[1, 1].toArgb())
+        val barPlot = ChartLayout.computePlotRect(decodedSpecs[ChartModel.Kind.BAR]!!, 200f, 90f, 1f)
+        assertTrue(countPlotPixels(imgPal, barPlot, Rgba.toArgb(bg2), Rgba.toArgb(s0Alt)) > 20)
+
+        // Frame 4: detach node 2 -> secondary resource index drops node 2; next dirty palette only reloads remaining 6.
+        val f4 = makeScene(4L, "-v2", skipFirst = true).also {
+            it.dirty = intArrayOf()
+            it.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS).detachedOwners(it.id(2))
+        }
+        NveSceneCapture.capture(f4.reader(), lookup, state, registry)
+        assertNull(state[f4.id(2)]?.component)
+
+        val readsBefore = paletteReads
+        val f5 = makeScene(5L, "-v2", skipFirst = true).also {
+            it.dirty = intArrayOf()
+            it.dirtyResources.add(palResId)
+        }
+        NveSceneCapture.capture(f5.reader(), lookup, state, registry)
+        assertEquals(kinds.size - 1, paletteReads - readsBefore)
     }
 }

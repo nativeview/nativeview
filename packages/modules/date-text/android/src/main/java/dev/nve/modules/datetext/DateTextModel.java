@@ -29,9 +29,6 @@ public final class DateTextModel {
             BigInteger.valueOf(MAX_LIVE_CHRONOMETER_SPAN_S).multiply(BIG_THOUSAND);
     private static final BigInteger BIG_LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
     private static final BigInteger BIG_LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
-    private static final BigInteger BIG_60 = BigInteger.valueOf(60L);
-    private static final BigInteger BIG_3600 = BigInteger.valueOf(3600L);
-    private static final BigInteger BIG_86400 = BigInteger.valueOf(86400L);
 
     /** Formatting mode matching {@code nve_date_text::DateTextMode}. */
     public enum Mode {
@@ -149,6 +146,27 @@ public final class DateTextModel {
         return fallback;
     }
 
+    /** True when formatting depends on the live wall clock (matches {@code nve_date_text::DateTextRef::is_time_varying}). */
+    public static boolean isTimeVarying(long startEpochS, long targetEpochS, Mode mode, String fallback) {
+        if (mode == null) return false;
+        switch (mode) {
+            case TIMER:
+            case BOUNDED_COUNTDOWN:
+                return targetEpochS != 0L || startEpochS != 0L;
+            case RELATIVE:
+            case OFFSET:
+                return targetEpochS != 0L || fallback == null || fallback.isEmpty();
+            case TIME:
+            case DATE:
+            default:
+                return false;
+        }
+    }
+
+    public boolean isTimeVarying() {
+        return isTimeVarying(startEpochS, targetEpochS, mode, fallback);
+    }
+
     /**
      * Converts a wall-clock Unix epoch second into Android's {@code SystemClock.elapsedRealtime()}
      * domain: {@code nowElapsedMs + (targetEpochS * 1000 - nowWallMs)}, clamping cleanly to
@@ -207,7 +225,7 @@ public final class DateTextModel {
         return out.toString();
     }
 
-    /** Formats a {@code nve.date_text} specification into {@code out} matching Rust {@code nve-date-text}. */
+    /** Formats a {@code nve.date_text} specification into {@code out} matching Rust {@code nve-date-text} with zero heap allocations. */
     public static void formatInto(
             long startEpochS,
             long targetEpochS,
@@ -219,9 +237,9 @@ public final class DateTextModel {
         switch (mode) {
             case TIMER:
                 if (targetEpochS != 0L) {
-                    writeHms(absDiff(targetEpochS, nowEpochS), out);
+                    writeHmsUnsigned(absDiffUnsigned(targetEpochS, nowEpochS), out);
                 } else if (startEpochS != 0L) {
-                    writeHms(positiveDiff(nowEpochS, startEpochS), out);
+                    writeHmsUnsigned(positiveDiffUnsigned(nowEpochS, startEpochS), out);
                 } else {
                     out.append(fb.isEmpty() ? "0:00" : fb);
                 }
@@ -232,14 +250,14 @@ public final class DateTextModel {
                     return;
                 }
                 final long effectiveNow = (startEpochS != 0L && nowEpochS < startEpochS) ? startEpochS : nowEpochS;
-                writeHms(positiveDiff(targetEpochS, effectiveNow), out);
+                writeHmsUnsigned(positiveDiffUnsigned(targetEpochS, effectiveNow), out);
                 break;
             case RELATIVE:
                 if (targetEpochS == 0L && !fb.isEmpty()) {
                     out.append(fb);
                     return;
                 }
-                writeCompactDuration(absDiff(targetEpochS, nowEpochS), out);
+                writeCompactDurationUnsigned(absDiffUnsigned(targetEpochS, nowEpochS), out);
                 break;
             case OFFSET:
                 if (targetEpochS == 0L && !fb.isEmpty()) {
@@ -250,7 +268,7 @@ public final class DateTextModel {
                     out.append("now");
                 } else {
                     out.append(targetEpochS > nowEpochS ? '+' : '-');
-                    writeCompactDuration(absDiff(targetEpochS, nowEpochS), out);
+                    writeCompactDurationUnsigned(absDiffUnsigned(targetEpochS, nowEpochS), out);
                 }
                 break;
             case TIME:
@@ -258,24 +276,38 @@ public final class DateTextModel {
                     out.append(fb);
                     return;
                 }
-                final long[] tc = utcComponents(targetEpochS);
-                appendTwoDigits((int) tc[3], out);
+                final int secsOfDay = (int) Math.floorMod(targetEpochS, 86_400L);
+                appendTwoDigits(secsOfDay / 3_600, out);
                 out.append(':');
-                appendTwoDigits((int) tc[4], out);
+                appendTwoDigits((secsOfDay % 3_600) / 60, out);
                 break;
             case DATE:
                 if (targetEpochS == 0L && !fb.isEmpty()) {
                     out.append(fb);
                     return;
                 }
-                final long[] dc = utcComponents(targetEpochS);
-                appendYear(dc[0], out);
-                out.append('-');
-                appendTwoDigits((int) dc[1], out);
-                out.append('-');
-                appendTwoDigits((int) dc[2], out);
+                writeUtcDate(targetEpochS, out);
                 break;
         }
+    }
+
+    private static void writeUtcDate(long epochS, StringBuilder out) {
+        final long days = Math.floorDiv(epochS, 86_400L);
+        final long z = days + 719_468L;
+        final long era = Math.floorDiv(z, 146_097L);
+        final long doe = z - era * 146_097L;
+        final long yoe = (doe - doe / 1_460L + doe / 36_524L - doe / 146_096L) / 365L;
+        final long y = yoe + era * 400L;
+        final long doy = doe - (365L * yoe + yoe / 4L - yoe / 100L);
+        final long mp = (5L * doy + 2L) / 153L;
+        final int day = (int) (doy - (153L * mp + 2L) / 5L + 1L);
+        final int month = (int) (mp < 10L ? mp + 3L : mp - 9L);
+        final long year = y + (month <= 2 ? 1L : 0L);
+        appendYear(year, out);
+        out.append('-');
+        appendTwoDigits(month, out);
+        out.append('-');
+        appendTwoDigits(day, out);
     }
 
     /**
@@ -339,21 +371,22 @@ public final class DateTextModel {
         return Presentation.chronometer(base.longValue(), countDown, true);
     }
 
-    private static BigInteger absDiff(long a, long b) {
-        return BigInteger.valueOf(a).subtract(BigInteger.valueOf(b)).abs();
+    private static long absDiffUnsigned(long a, long b) {
+        final long ua = a ^ Long.MIN_VALUE;
+        final long ub = b ^ Long.MIN_VALUE;
+        return a >= b ? (ua - ub) : (ub - ua);
     }
 
-    private static BigInteger positiveDiff(long a, long b) {
-        return a <= b ? BigInteger.ZERO : BigInteger.valueOf(a).subtract(BigInteger.valueOf(b));
+    private static long positiveDiffUnsigned(long a, long b) {
+        return a <= b ? 0L : (a ^ Long.MIN_VALUE) - (b ^ Long.MIN_VALUE);
     }
 
-    private static void writeHms(BigInteger totalSecs, StringBuilder out) {
-        final BigInteger[] hrRem = totalSecs.divideAndRemainder(BIG_3600);
-        final BigInteger hours = hrRem[0];
-        final int rem = hrRem[1].intValue();
+    private static void writeHmsUnsigned(long totalSecsU, StringBuilder out) {
+        final long hours = Long.divideUnsigned(totalSecsU, 3_600L);
+        final int rem = (int) Long.remainderUnsigned(totalSecsU, 3_600L);
         final int mins = rem / 60;
         final int secs = rem % 60;
-        if (hours.signum() > 0) {
+        if (hours > 0L) {
             out.append(hours);
             out.append(':');
             appendTwoDigits(mins, out);
@@ -366,27 +399,27 @@ public final class DateTextModel {
         }
     }
 
-    private static void writeCompactDuration(BigInteger totalSecs, StringBuilder out) {
-        if (totalSecs.signum() == 0) {
+    private static void writeCompactDurationUnsigned(long totalSecsU, StringBuilder out) {
+        if (totalSecsU == 0L) {
             out.append("0s");
-        } else if (totalSecs.compareTo(BIG_60) < 0) {
-            out.append(totalSecs.intValue()).append('s');
-        } else if (totalSecs.compareTo(BIG_3600) < 0) {
-            final int total = totalSecs.intValue();
+        } else if (Long.compareUnsigned(totalSecsU, 60L) < 0) {
+            out.append((int) totalSecsU).append('s');
+        } else if (Long.compareUnsigned(totalSecsU, 3_600L) < 0) {
+            final int total = (int) totalSecsU;
             final int mins = total / 60;
             final int secs = total % 60;
             out.append(mins).append('m');
             if (secs > 0) out.append(' ').append(secs).append('s');
-        } else if (totalSecs.compareTo(BIG_86400) < 0) {
-            final int total = totalSecs.intValue();
-            final int hours = total / 3600;
-            final int mins = (total % 3600) / 60;
+        } else if (Long.compareUnsigned(totalSecsU, 86_400L) < 0) {
+            final int total = (int) totalSecsU;
+            final int hours = total / 3_600;
+            final int mins = (total % 3_600) / 60;
             out.append(hours).append('h');
             if (mins > 0) out.append(' ').append(mins).append('m');
         } else {
-            final BigInteger[] dRem = totalSecs.divideAndRemainder(BIG_86400);
-            final int hours = dRem[1].intValue() / 3600;
-            out.append(dRem[0]).append('d');
+            final long days = Long.divideUnsigned(totalSecsU, 86_400L);
+            final int hours = (int) Long.remainderUnsigned(totalSecsU, 86_400L) / 3_600;
+            out.append(days).append('d');
             if (hours > 0) out.append(' ').append(hours).append('h');
         }
     }

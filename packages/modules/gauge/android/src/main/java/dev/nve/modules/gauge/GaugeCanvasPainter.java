@@ -6,10 +6,6 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import dev.nve.host.Rgba;
-import dev.nve.host.SceneReader;
-import dev.nve.host.SceneSemantics;
-import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveTables;
 
 /**
  * Reusable zero-steady-state-allocation Android {@link Canvas} painter for {@code nve.gauge}
@@ -20,8 +16,6 @@ import dev.nve.host.generated.NveTables;
  * {@code NveGaugeComposeComponent} (Jetpack Compose).
  */
 public final class GaugeCanvasPainter {
-    private static final int COLOR_BIT = NveTables.Typography.COLOR.explicitMask();
-
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -37,22 +31,6 @@ public final class GaugeCanvasPainter {
         strokePaint.setStrokeCap(Paint.Cap.ROUND);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTypeface(Typeface.DEFAULT_BOLD);
-    }
-
-    /** Resolves inherited {@code nve.typography.color} (falling back to {@link SceneSemantics#DEFAULT_COLOR}). */
-    public static int resolveInheritedColor(SceneReader scene, int nodeIndex) {
-        if (scene == null || nodeIndex <= 0) return SceneSemantics.DEFAULT_COLOR;
-        final TableReader typo = scene.findTable(NveTables.Typography.KEY);
-        if (typo == null) return SceneSemantics.DEFAULT_COLOR;
-        for (int i = nodeIndex, steps = 0; i > 0 && steps < scene.nodeCapacity(); steps++) {
-            final int row = scene.rowOf(typo, i);
-            if (row >= 0 && (typo.explicitMask(row) & COLOR_BIT) != 0) {
-                return typo.color(row, NveTables.Typography.COLOR);
-            }
-            final int parent = scene.parent(i);
-            i = parent == 0 ? 0 : scene.resolve(parent);
-        }
-        return SceneSemantics.DEFAULT_COLOR;
     }
 
     /** Paints a circular or linear gauge into {@code (0, 0, widthPx, heightPx)} at {@code density}. */

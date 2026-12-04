@@ -26,7 +26,9 @@ data class NveChartsSnapshot(
     val paletteResourceId: Int,
     val title: String,
     val ariaLabel: String,
-) : NveComponentSnapshot
+) : NveComponentSnapshot {
+    override val secondaryResourceId: Int get() = paletteResourceId
+}
 
 /**
  * Pluggable Jetpack Compose [NveComposePaintComponent] for `nve.chart` supporting all 7

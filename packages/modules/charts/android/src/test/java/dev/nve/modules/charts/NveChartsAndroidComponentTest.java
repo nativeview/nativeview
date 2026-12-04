@@ -15,14 +15,9 @@ import dev.nve.android.TestResourceHost;
 import dev.nve.android.TestScene;
 import dev.nve.host.Key64;
 import dev.nve.host.PackedTable;
-import dev.nve.host.Xxh64;
-import dev.nve.modules.charts.generated.NveChartSpec;
+import dev.nve.host.Rgba;
 import dev.nve.modules.charts.generated.NveChartsTables;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -36,61 +31,6 @@ import org.robolectric.annotation.GraphicsMode;
 public final class NveChartsAndroidComponentTest {
     private static final Key64 FOREIGN_KIND = Key64.of("nve.res.foreign");
 
-    private static int f(float v) {
-        return Float.floatToRawIntBits(v);
-    }
-
-    private static void appendStr(List<Integer> out, String s) {
-        final byte[] utf8 = s.getBytes(StandardCharsets.UTF_8);
-        out.add(utf8.length);
-        final int padded = ((utf8.length + 3) >> 2) * 4;
-        for (int i = 0; i < padded; i += 4) {
-            int w = 0;
-            for (int b = 0; b < 4; b++) {
-                if (i + b < utf8.length) w |= (utf8[i + b] & 0xFF) << (b * 8);
-            }
-            out.add(w);
-        }
-    }
-
-    private static byte[] buildSpec(ChartModel.Kind kind) {
-        final List<Integer> ops = new ArrayList<>();
-        int count = 0;
-        if (kind == ChartModel.Kind.TREEMAP) {
-            ops.add(NveChartSpec.OP_TREEMAP_GROUP); ops.add(0); ops.add(0); ops.add(0); appendStr(ops, "Core"); count++;
-            ops.add(NveChartSpec.OP_TREEMAP_TILE); ops.add(0); ops.add(f(25f)); ops.add(1); ops.add(0); appendStr(ops, "charts"); appendStr(ops, "L2"); count++;
-        } else if (kind == ChartModel.Kind.HEATMAP) {
-            ops.add(NveChartSpec.OP_HEATMAP_CELL); ops.add(0); ops.add(0); ops.add(f(2f)); ops.add(1); ops.add(0); appendStr(ops, "L2"); count++;
-        } else {
-            ops.add(NveChartSpec.OP_AXIS_LABEL); ops.add(ChartModel.AXIS_X); ops.add(0); appendStr(ops, "Q1"); count++;
-            ops.add(NveChartSpec.OP_AXIS_LABEL); ops.add(ChartModel.AXIS_X); ops.add(1); appendStr(ops, "Q2"); count++;
-            ops.add(NveChartSpec.OP_SERIES_META); ops.add(0); ops.add(0); ops.add(ChartModel.SERIES_FLAG_AREA_FILL); appendStr(ops, "S0"); count++;
-            ops.add(NveChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(0f)); ops.add(f(30f)); appendStr(ops, ""); count++;
-            ops.add(NveChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(1f)); ops.add(f(80f)); appendStr(ops, ""); count++;
-        }
-        final int flags = ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_SHOW_GRID;
-        final ByteBuffer buf = ByteBuffer.allocate((10 + ops.size()) * 4).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putInt(0, count);
-        buf.putInt(12, kind.wireValue);
-        buf.putInt(16, flags);
-        buf.putInt(28, ChartModel.TreemapWeighting.SQRT.wireValue);
-        for (int i = 0; i < ops.size(); i++) buf.putInt(40 + i * 4, ops.get(i));
-        final byte[] bytes = buf.array();
-        final long hash = Xxh64.hash(bytes, 12, bytes.length - 12, 0L);
-        buf.putInt(4, (int) hash);
-        buf.putInt(8, (int) (hash >>> 32));
-        return bytes;
-    }
-
-    private static byte[] buildPalette(int bgRgba) {
-        final ByteBuffer buf = ByteBuffer.allocate(ChartModel.Palette.BYTE_COUNT).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putInt(0, bgRgba);
-        for (int i = 1; i < ChartModel.Palette.WORD_COUNT; i++) {
-            buf.putInt(i * 4, 0xFF38BDF8);
-        }
-        return buf.array();
-    }
-
     private static Bitmap drawBitmap(View v, int w, int h) {
         v.measure(
                 View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
@@ -102,23 +42,34 @@ public final class NveChartsAndroidComponentTest {
     }
 
     @Test
-    public void rendererDispatchesAllSevenKindsAndHandlesDirtySpecPaletteAndForeignKind() {
+    public void rendererDispatchesAllSevenKindsWithPlotPixelsAndHandlesDirtyPaletteDetachAndFullSync() {
         final Context context = RuntimeEnvironment.getApplication();
-        final NveAndroidComponentRegistry registry =
-                new NveAndroidComponentRegistry().register(new NveChartsAndroidComponent());
+        final NveChartsAndroidComponent comp = new NveChartsAndroidComponent();
+        final NveAndroidComponentRegistry registry = new NveAndroidComponentRegistry().register(comp);
         final NveSceneRenderer renderer = new NveSceneRenderer(context, new FrameLayout(context), 1f, registry);
         final TestResourceHost host = new TestResourceHost();
 
         final ChartModel.Kind[] kinds = ChartModel.Kind.values();
+        final int bgRgba = ChartTestFixtures.packRgba(18, 18, 22, 255);
+        final int s0Rgba = ChartTestFixtures.packRgba(56, 189, 248, 255);
+        final int s1Rgba = ChartTestFixtures.packRgba(249, 115, 22, 255);
+        final int bgArgb = Rgba.toArgb(bgRgba);
+        final int s0Argb = Rgba.toArgb(s0Rgba);
+        final int s1Argb = Rgba.toArgb(s1Rgba);
+
         final TestScene s1 = new TestScene(16, 1L, 1);
         final PackedTable chartTbl = s1.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
         final int palResId = 99;
-        // Little-endian RGBA (18, 18, 22, 255) -> ARGB 0xFF121216
-        host.put(palResId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(buildPalette(0xFF161212)));
+        host.put(palResId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND,
+                ByteBuffer.wrap(ChartTestFixtures.palette(bgRgba, s0Rgba, s1Rgba)));
+
+        final ChartModel.Spec[] decodedSpecs = new ChartModel.Spec[kinds.length];
         for (int i = 0; i < kinds.length; i++) {
             final int node = 2 + i;
             final int specId = 10 + i;
-            host.put(specId, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(buildSpec(kinds[i])));
+            final byte[] raw = ChartTestFixtures.sampleSpec(kinds[i]);
+            decodedSpecs[i] = ChartModel.Spec.decode(raw);
+            host.put(specId, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(raw));
             s1.node(node, 1, 0f, i * 100f, 200f, 90f);
             chartTbl.set(node, NveChartsTables.Chart.SPEC, specId)
                     .set(node, NveChartsTables.Chart.PALETTE, palResId)
@@ -126,17 +77,29 @@ public final class NveChartsAndroidComponentTest {
             s1.primary(node, 0);
         }
         renderer.apply(s1.reader(), host);
+        assertEquals(kinds.length, comp.paletteIndexSizeForTest(palResId));
 
         for (int i = 0; i < kinds.length; i++) {
             final View v = renderer.viewOf(s1.id(2 + i));
             assertTrue("kind " + kinds[i] + " uses NveAndroidPaintView", v instanceof NveAndroidPaintView);
             final Bitmap bmp = drawBitmap(v, 200, 90);
-            assertEquals("bg pixel matches palette for " + kinds[i], 0xFF121216, bmp.getPixel(1, 1));
+            assertEquals("bg pixel matches palette for " + kinds[i], bgArgb, bmp.getPixel(1, 1));
+            final ChartLayout.Rect plot = ChartLayout.computePlotRect(decodedSpecs[i], 200f, 90f, 1f);
+            final int nonBg = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, 0);
+            final int s0Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s0Argb);
+            assertTrue("kind " + kinds[i] + " non-bg plot pixels (" + nonBg + ")", nonBg > 40);
+            assertTrue("kind " + kinds[i] + " painted series0/tile/cell pixels (" + s0Px + ")", s0Px > 20);
+            if (kinds[i] == ChartModel.Kind.STACKED_BAR || kinds[i] == ChartModel.Kind.TREEMAP) {
+                final int s1Px = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, s1Argb);
+                assertTrue("kind " + kinds[i] + " painted series1 pixels (" + s1Px + ")", s1Px > 20);
+            }
         }
 
-        // Dirty palette resource alone updates background without dirtying the node row.
-        // Little-endian RGBA (250, 250, 250, 255) -> ARGB 0xFFFAFAFA
-        host.put(palResId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(buildPalette(0xFFFAFAFA)));
+        // Dirty palette resource alone updates background & series color without dirtying the node row.
+        final int bg2Rgba = ChartTestFixtures.packRgba(250, 250, 250, 255);
+        final int s0AltRgba = ChartTestFixtures.packRgba(16, 185, 129, 255);
+        final byte[] pal2 = ChartTestFixtures.palette(bg2Rgba, s0AltRgba, s1Rgba);
+        host.put(palResId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(pal2));
         final TestScene s2 = new TestScene(16, 2L, 1);
         final PackedTable t2 = s2.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
         for (int i = 0; i < kinds.length; i++) {
@@ -150,22 +113,148 @@ public final class NveChartsAndroidComponentTest {
         s2.getDirtyResources().add(palResId);
         renderer.apply(s2.reader(), host);
         final Bitmap updated = drawBitmap(renderer.viewOf(s2.id(2)), 200, 90);
-        assertEquals(0xFFFAFAFA, updated.getPixel(1, 1));
+        assertEquals(Rgba.toArgb(bg2Rgba), updated.getPixel(1, 1));
+        final ChartLayout.Rect barPlot = ChartLayout.computePlotRect(decodedSpecs[0], 200f, 90f, 1f);
+        assertTrue(ChartTestFixtures.countPlotPixels(updated, barPlot, Rgba.toArgb(bg2Rgba), Rgba.toArgb(s0AltRgba)) > 20);
 
-        // Foreign spec kind clears rendering safely.
-        host.put(10, FOREIGN_KIND, ByteBuffer.wrap(buildSpec(ChartModel.Kind.BAR)));
+        // Same frame: BOTH row dirty AND dirty palette resource -> palette read only ONCE for node 2 (paletteBoundPass).
+        final int bg3Rgba = ChartTestFixtures.packRgba(30, 30, 40, 255);
+        final byte[] pal3 = ChartTestFixtures.palette(bg3Rgba, s0Rgba, s1Rgba);
+        host.put(palResId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(pal3));
+        host.calls.clear();
         final TestScene s3 = new TestScene(16, 3L, 1);
         final PackedTable t3 = s3.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
         for (int i = 0; i < kinds.length; i++) {
             final int node = 2 + i;
             s3.node(node, 1, 0f, i * 100f, 200f, 90f);
             t3.set(node, NveChartsTables.Chart.SPEC, 10 + i)
-                    .set(node, NveChartsTables.Chart.PALETTE, palResId);
+                    .set(node, NveChartsTables.Chart.PALETTE, palResId)
+                    .set(node, NveChartsTables.Chart.TITLE, "updated-" + i);
             s3.primary(node, 0);
         }
-        s3.setDirty(new int[0]);
-        s3.getDirtyResources().add(10);
+        s3.setDirty(new int[] {2});
+        s3.getDirtyResources().add(palResId);
         renderer.apply(s3.reader(), host);
-        assertEquals(0, drawBitmap(renderer.viewOf(s3.id(2)), 200, 90).getPixel(1, 1));
+        long palReads = host.calls.stream().filter(id -> id == palResId).count();
+        // Exactly 1 read per active chart node (7 total: 1 in bindRow for node 2, 6 in secondary pass — never 8!).
+        assertEquals(kinds.length, palReads);
+
+        // Detach node 2 -> pruned from palette index; foreign spec clears rendering on node 3.
+        final TestScene s4 = new TestScene(16, 4L, 1);
+        final PackedTable t4 = s4.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        s4.node(2, 1, 0f, 0f, 200f, 90f);
+        for (int i = 1; i < kinds.length; i++) {
+            final int node = 2 + i;
+            s4.node(node, 1, 0f, i * 100f, 200f, 90f);
+            t4.set(node, NveChartsTables.Chart.SPEC, 10 + i)
+                    .set(node, NveChartsTables.Chart.PALETTE, palResId);
+            s4.primary(node, 0);
+        }
+        t4.detachedOwners(s4.id(2));
+        s4.setDirty(new int[0]);
+        host.put(11, FOREIGN_KIND, ByteBuffer.wrap(ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)));
+        s4.getDirtyResources().add(11);
+        renderer.apply(s4.reader(), host);
+        assertEquals(kinds.length - 1, comp.paletteIndexSizeForTest(palResId));
+        assertEquals(0, drawBitmap(renderer.viewOf(s4.id(3)), 200, 90).getPixel(1, 1));
+
+        // Frame gap (fullSync) drops all removed charts and prunes secondary palette index completely.
+        final TestScene s5 = new TestScene(16, 10L, 1);
+        s5.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        renderer.apply(s5.reader(), host);
+        assertEquals(0, comp.paletteIndexSizeForTest(palResId));
+    }
+
+    @Test
+    public void rendersHorizontalLog10AndReversedAxisChartsAndScalesDprLayout() {
+        final Context context = RuntimeEnvironment.getApplication();
+        final NveAndroidComponentRegistry registry =
+                new NveAndroidComponentRegistry().register(new NveChartsAndroidComponent());
+        final NveSceneRenderer renderer = new NveSceneRenderer(context, new FrameLayout(context), 2f, registry);
+        final TestResourceHost host = new TestResourceHost();
+
+        final int bgRgba = ChartTestFixtures.packRgba(15, 23, 42, 255);
+        final int s0Rgba = ChartTestFixtures.packRgba(56, 189, 248, 255);
+        final int s1Rgba = ChartTestFixtures.packRgba(244, 63, 94, 255);
+        host.put(1, NveChartsTables.Chart.PALETTE_RESOURCE_KIND,
+                ByteBuffer.wrap(ChartTestFixtures.palette(bgRgba, s0Rgba, s1Rgba)));
+
+        final byte[] logBytes = ChartTestFixtures.barSpec(
+                ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_SHOW_GRID,
+                ChartModel.AxisScale.LOG10,
+                0f, 0f,
+                -10f, 0f, 10f, 100f);
+        final byte[] horizBytes = ChartTestFixtures.barSpec(
+                ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_HORIZONTAL,
+                ChartModel.AxisScale.LINEAR,
+                0f, 0f,
+                25f, 75f);
+        final byte[] reversedBytes = ChartTestFixtures.barSpec(
+                ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_HAS_Y_MIN | ChartModel.FLAG_HAS_Y_MAX,
+                ChartModel.AxisScale.LINEAR,
+                100f, 20f,
+                50f, 80f);
+        final byte[] equalBoundsBytes = ChartTestFixtures.barSpec(
+                ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_HAS_Y_MIN | ChartModel.FLAG_HAS_Y_MAX,
+                ChartModel.AxisScale.LINEAR,
+                40f, 40f,
+                40f, 40f);
+
+        // Layout invariants: Log10 skips y <= 0, reversed yMin/yMax swaps cleanly, equal bounds expand without NaN, DPR scales.
+        final ChartModel.Spec logSpec = ChartModel.Spec.decode(logBytes);
+        final ChartLayout.Rect plot1x = ChartLayout.computePlotRect(logSpec, 300f, 150f, 1f);
+        final ChartLayout.Axis logAxis = ChartLayout.computeValueAxis(logSpec, 5);
+        final var logBars = ChartLayout.computeBars(logSpec, plot1x, logAxis, 1f);
+        assertEquals("Log10 must skip y <= 0 bars (-10, 0)", 2, logBars.size());
+        assertTrue(logBars.get(0).value > 0f && logBars.get(1).value > 0f);
+
+        final ChartLayout.Axis revAxis = ChartLayout.computeValueAxis(ChartModel.Spec.decode(reversedBytes), 5);
+        assertEquals(20f, revAxis.min, 1e-4f);
+        assertEquals(100f, revAxis.max, 1e-4f);
+
+        final ChartLayout.Axis eqAxis = ChartLayout.computeValueAxis(ChartModel.Spec.decode(equalBoundsBytes), 5);
+        assertTrue("equal forced bounds expand cleanly: " + eqAxis.min + ".." + eqAxis.max,
+                Float.isFinite(eqAxis.min) && Float.isFinite(eqAxis.max) && eqAxis.max > eqAxis.min);
+
+        // Forced yMax < data_min without forced yMin swaps BEFORE clamping lo > 0 -> 0 (Rust axes.rs parity).
+        final byte[] maxBelowData = ChartTestFixtures.barSpec(
+                ChartModel.FLAG_SHOW_AXES | ChartModel.FLAG_HAS_Y_MAX,
+                ChartModel.AxisScale.LINEAR,
+                0f, 20f,
+                50f, 80f);
+        final ChartLayout.Axis swappedAxis = ChartLayout.computeValueAxis(ChartModel.Spec.decode(maxBelowData), 5);
+        assertEquals(0f, swappedAxis.min, 1e-4f);
+        assertTrue(swappedAxis.max >= 50f);
+
+        // DPR scaling: at 3x DPR, bar padding and heatmap gaps scale proportionally.
+        final ChartLayout.Rect plot3x = ChartLayout.computePlotRect(logSpec, 900f, 450f, 3f);
+        final var bars3x = ChartLayout.computeBars(logSpec, plot3x, logAxis, 3f);
+        assertEquals(2, bars3x.size());
+        assertTrue("3x DPR bar width scales with density", bars3x.get(0).rect.w > logBars.get(0).rect.w * 2.5f);
+
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP));
+        final var hm1 = ChartLayout.computeHeatmap(hmSpec, new ChartLayout.Rect(0f, 0f, 100f, 100f), 1f);
+        final var hm3 = ChartLayout.computeHeatmap(hmSpec, new ChartLayout.Rect(0f, 0f, 300f, 300f), 3f);
+        assertEquals(hm1.get(0).rect.w * 3f, hm3.get(0).rect.w, 1e-3f);
+
+        // End-to-end render of horizontal + log10 charts at 2x DPR produces series0 pixels in plot rect.
+        host.put(10, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(logBytes));
+        host.put(11, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(horizBytes));
+        final TestScene s = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 1, 0f, 110f, 200f, 100f);
+        final PackedTable tbl = s.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        tbl.set(2, NveChartsTables.Chart.SPEC, 10).set(2, NveChartsTables.Chart.PALETTE, 1);
+        tbl.set(3, NveChartsTables.Chart.SPEC, 11).set(3, NveChartsTables.Chart.PALETTE, 1);
+        s.primary(2, 0).primary(3, 0);
+        renderer.apply(s.reader(), host);
+
+        final Bitmap logBmp = drawBitmap(renderer.viewOf(s.id(2)), 400, 200);
+        final ChartLayout.Rect logPlot2x = ChartLayout.computePlotRect(logSpec, 400f, 200f, 2f);
+        assertTrue(ChartTestFixtures.countPlotPixels(logBmp, logPlot2x, Rgba.toArgb(bgRgba), Rgba.toArgb(s0Rgba)) > 40);
+
+        final Bitmap horizBmp = drawBitmap(renderer.viewOf(s.id(3)), 400, 200);
+        final ChartLayout.Rect horizPlot2x = ChartLayout.computePlotRect(ChartModel.Spec.decode(horizBytes), 400f, 200f, 2f);
+        assertTrue(ChartTestFixtures.countPlotPixels(horizBmp, horizPlot2x, Rgba.toArgb(bgRgba), Rgba.toArgb(s0Rgba)) > 40);
     }
 }

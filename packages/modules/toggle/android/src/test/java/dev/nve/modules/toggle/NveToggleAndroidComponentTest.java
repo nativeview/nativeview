@@ -58,70 +58,100 @@ public final class NveToggleAndroidComponentTest {
     public void paintsCheckedUncheckedTintAndDisabledAlpha() {
         final ToggleCanvasPainter painter = new ToggleCanvasPainter();
 
-        // Checked with custom green tint: track on left, white thumb on right.
         final Bitmap checkedBmp = Bitmap.createBitmap(60, 32, Bitmap.Config.ARGB_8888);
         final int green = packRgba(34, 197, 94, 255);
         assertTrue(painter.draw(new Canvas(checkedBmp), 60f, 32f, 1f, true, false, true, green));
-        final int trackPx = checkedBmp.getPixel(12, 16);
-        final int thumbPx = checkedBmp.getPixel(44, 16);
-        assertEquals(Color.argb(255, 34, 197, 94), trackPx);
-        assertEquals(Color.WHITE, thumbPx);
+        assertEquals(Color.argb(255, 34, 197, 94), checkedBmp.getPixel(12, 16));
+        assertEquals(Color.WHITE, checkedBmp.getPixel(44, 16));
 
-        // Unchecked: thumb on left, muted grey track on right.
         final Bitmap uncheckedBmp = Bitmap.createBitmap(60, 32, Bitmap.Config.ARGB_8888);
         assertTrue(painter.draw(new Canvas(uncheckedBmp), 60f, 32f, 1f, false, false, true, green));
         assertEquals(Color.WHITE, uncheckedBmp.getPixel(16, 16));
-        final int uncheckedTrack = uncheckedBmp.getPixel(46, 16);
-        assertEquals(96, Color.alpha(uncheckedTrack));
+        assertEquals(96, Color.alpha(uncheckedBmp.getPixel(46, 16)));
 
-        // Disabled checked: track alpha halved, thumb alpha reduced to 180.
         final Bitmap disabledBmp = Bitmap.createBitmap(60, 32, Bitmap.Config.ARGB_8888);
         assertTrue(painter.draw(new Canvas(disabledBmp), 60f, 32f, 1f, true, true, true, green));
-        final int disabledTrack = disabledBmp.getPixel(12, 16);
-        assertEquals(127, Color.alpha(disabledTrack));
+        assertEquals(127, Color.alpha(disabledBmp.getPixel(12, 16)));
         assertNotEquals(Color.WHITE, disabledBmp.getPixel(44, 16));
     }
 
     @Test
-    public void rendererDispatchesToggleAndRespectsVisualChildDeferral() {
+    public void handlesChildOnlyDeltaTableOnlyMutationsInlineAndHoistedChildren() {
         final Context context = RuntimeEnvironment.getApplication();
         final NveAndroidComponentRegistry registry =
                 new NveAndroidComponentRegistry().register(new NveToggleAndroidComponent());
         final NveSceneRenderer renderer = new NveSceneRenderer(context, new FrameLayout(context), 1f, registry);
         final TestResourceHost host = new TestResourceHost();
 
-        // Frame 1: standalone toggle with a display:none child and a hidden input child -> STILL paints.
+        // Frame 1: non-visual children only (display:none, hidden input, inline, hoisted overlay) -> STILL paints!
         final TestScene s1 = new TestScene(16, 1L, 1)
                 .node(2, 1, 0f, 0f, 60f, 32f)
                 .node(3, 2, 0f, 0f, 10f, 10f)
                 .node(4, 2, 0f, 0f, 10f, 10f)
-                .boxKind(3, NveRuntimeAbi.BOX_KIND_NONE);
-        final PackedTable toggleTbl1 = s1.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false);
-        toggleTbl1.set(2, NveToggleTables.Toggle.CHECKED, true);
+                .node(5, 2, 0f, 0f, 10f, 10f)
+                .node(6, 2, 0f, 0f, 10f, 10f)
+                .boxKind(3, NveRuntimeAbi.BOX_KIND_NONE)
+                .inline(5)
+                .overlay(6, 0f, 0f, 10f, 10f, 0, 1, 0);
+        s1.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
+                .set(2, NveToggleTables.Toggle.CHECKED, true);
         s1.primary(2, 0);
-        final PackedTable inputTbl1 = s1.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false);
-        inputTbl1.set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        s1.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
+                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
         renderer.apply(s1.reader(), host);
 
         final View view = renderer.viewOf(s1.id(2));
         assertTrue("nve.toggle realizes NveAndroidPaintView", view instanceof NveAndroidPaintView);
-        final Bitmap b1 = drawBitmap(view, 60, 32);
-        assertTrue("toggle paints when only non-visual children exist", countNonZeroPixels(b1) > 400);
+        assertTrue("toggle paints when only non-visual/inline/hoisted children exist",
+                countNonZeroPixels(drawBitmap(view, 60, 32)) > 400);
 
-        // Frame 2: child 3 becomes visible -> toggle defers painting to visual child.
+        // Frame 2: child-only dirty = {3} (NOT parent 2!) makes child 3 visible -> toggle defers!
         final TestScene s2 = new TestScene(16, 2L, 1)
                 .node(2, 1, 0f, 0f, 60f, 32f)
                 .node(3, 2, 0f, 0f, 10f, 10f)
                 .node(4, 2, 0f, 0f, 10f, 10f);
-        final PackedTable toggleTbl2 = s2.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false);
-        toggleTbl2.set(2, NveToggleTables.Toggle.CHECKED, true);
+        s2.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
+                .set(2, NveToggleTables.Toggle.CHECKED, true);
         s2.primary(2, 0);
-        final PackedTable inputTbl2 = s2.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false);
-        inputTbl2.set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
-        s2.setDirty(new int[] {2, 3});
+        s2.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
+                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        s2.setDirty(new int[] {3});
         renderer.apply(s2.reader(), host);
+        assertEquals("child-only dirty={3} defers parent toggle", 0, countNonZeroPixels(drawBitmap(view, 60, 32)));
 
-        final Bitmap b2 = drawBitmap(view, 60, 32);
-        assertEquals("toggle defers painting when visual child exists", 0, countNonZeroPixels(b2));
+        // Frame 3: table-only Layout.DISPLAY=NONE on child 3 (dirty = empty, ONLY layoutTbl.dirtyOwners) -> resumes painting!
+        final TestScene s3 = new TestScene(16, 3L, 1)
+                .node(2, 1, 0f, 0f, 60f, 32f)
+                .node(3, 2, 0f, 0f, 10f, 10f)
+                .node(4, 2, 0f, 0f, 10f, 10f);
+        s3.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
+                .set(2, NveToggleTables.Toggle.CHECKED, true);
+        s3.primary(2, 0);
+        s3.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
+                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        final PackedTable layout3 = s3.table(NveTables.Layout.KEY, NveTables.Layout.WORDS, false);
+        layout3.set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE).dirtyOwners(s3.id(3));
+        s3.setDirty(new int[0]);
+        renderer.apply(s3.reader(), host);
+        assertTrue("Layout table-only dirty owner re-syncs parent toggle",
+                countNonZeroPixels(drawBitmap(view, 60, 32)) > 400);
+
+        // Frame 4: table-only TextInput.INPUT_KIND change on child 4 (HIDDEN -> TEXT, dirty = empty) -> defers again!
+        final TestScene s4 = new TestScene(16, 4L, 1)
+                .node(2, 1, 0f, 0f, 60f, 32f)
+                .node(3, 2, 0f, 0f, 10f, 10f)
+                .node(4, 2, 0f, 0f, 10f, 10f);
+        s4.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
+                .set(2, NveToggleTables.Toggle.CHECKED, true);
+        s4.primary(2, 0);
+        s4.table(NveTables.Layout.KEY, NveTables.Layout.WORDS, false)
+                .set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE);
+        s4.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
+                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.TEXT)
+                .dirtyOwners(s4.id(4));
+        s4.setDirty(new int[0]);
+        renderer.apply(s4.reader(), host);
+        assertEquals("TextInput table-only dirty owner re-syncs parent toggle",
+                0, countNonZeroPixels(drawBitmap(view, 60, 32)));
     }
 }
