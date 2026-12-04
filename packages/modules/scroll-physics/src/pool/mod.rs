@@ -10,7 +10,7 @@ use nativeview_layout::{
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 
-use crate::axis::{ActiveScrollAxis, AxisPhase, MAX_VELOCITY_PX_S};
+use crate::axis::{ActiveScrollAxis, AxisPhase};
 use crate::behavior::ScrollBehavior;
 use crate::resolve::{
     push_unique, resolve_bounce, resolve_decay, resolve_smooth_wheel, resolve_spring,
@@ -21,7 +21,7 @@ use crate::table::ScrollPhysics;
 pub const MAX_ACTIVE_SCROLL_ENTRIES: usize = 16;
 
 /// Active scroll physics record for one animated/stretched `Scroll` container (`Copy`, 0 heap).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ActiveScrollEntry {
     pub node: NodeId,
     pub x: ActiveScrollAxis,
@@ -82,7 +82,8 @@ pub(super) struct GestureLatch {
 #[derive(Debug, Clone)]
 pub struct PooledScrollPhysics<B: ScrollBehavior> {
     pub(super) behavior: B,
-    pub(super) entries: Vec<ActiveScrollEntry>,
+    pub(super) entries: [ActiveScrollEntry; MAX_ACTIVE_SCROLL_ENTRIES],
+    pub(super) entry_len: usize,
     pub(super) latch: GestureLatch,
     pub(super) reduced_motion: bool,
     pub(super) synthetic_momentum: bool,
@@ -101,7 +102,8 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         let _ = ScrollPhysics::slot();
         Self {
             behavior,
-            entries: Vec::new(),
+            entries: [ActiveScrollEntry::default(); MAX_ACTIVE_SCROLL_ENTRIES],
+            entry_len: 0,
             latch: GestureLatch::default(),
             reduced_motion: false,
             // CRITICAL macOS rule: AppKit already delivers native OS momentum via winit PixelDelta
@@ -133,17 +135,32 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
 
     #[inline]
     pub fn active_count(&self) -> usize {
-        self.entries.len()
+        self.entry_len
+    }
+
+    #[inline]
+    pub(super) fn active_entries(&self) -> &[ActiveScrollEntry] {
+        &self.entries[..self.entry_len]
+    }
+
+    #[inline]
+    pub(super) fn swap_remove_entry(&mut self, idx: usize) {
+        debug_assert!(idx < self.entry_len);
+        self.entry_len -= 1;
+        if idx < self.entry_len {
+            self.entries[idx] = self.entries[self.entry_len];
+        }
+        self.entries[self.entry_len] = ActiveScrollEntry::default();
     }
 
     #[inline]
     pub fn entry(&self, id: NodeId) -> Option<&ActiveScrollEntry> {
-        self.entries.iter().find(|e| e.node == id)
+        self.active_entries().iter().find(|e| e.node == id)
     }
 
     #[inline]
     pub(super) fn entry_idx(&self, id: NodeId) -> Option<usize> {
-        self.entries.iter().position(|e| e.node == id)
+        self.active_entries().iter().position(|e| e.node == id)
     }
 
     pub(super) fn get_or_insert_idx(
@@ -156,9 +173,10 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         if let Some(idx) = self.entry_idx(id) {
             return idx;
         }
-        if self.entries.len() >= MAX_ACTIVE_SCROLL_ENTRIES {
+        if self.entry_len >= MAX_ACTIVE_SCROLL_ENTRIES {
             let mut evict_idx = 0usize;
-            for (i, e) in self.entries.iter().enumerate().skip(1) {
+            for i in 1..self.entry_len {
+                let e = &self.entries[i];
                 let best = &self.entries[evict_idx];
                 let prefer = (!e.is_animating() && best.is_animating())
                     || (e.is_animating() == best.is_animating()
@@ -167,20 +185,21 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
                     evict_idx = i;
                 }
             }
-            self.entries.swap_remove(evict_idx);
+            self.entries[evict_idx] = ActiveScrollEntry::new(id, x_pos, y_pos, now_ms);
+            return evict_idx;
         }
-        let idx = self.entries.len();
-        self.entries
-            .push(ActiveScrollEntry::new(id, x_pos, y_pos, now_ms));
+        let idx = self.entry_len;
+        self.entries[idx] = ActiveScrollEntry::new(id, x_pos, y_pos, now_ms);
+        self.entry_len += 1;
         idx
     }
 
     #[inline]
     pub(super) fn prune_idle(&mut self) {
         let mut i = 0;
-        while i < self.entries.len() {
+        while i < self.entry_len {
             if self.entries[i].is_idle() {
-                self.entries.swap_remove(i);
+                self.swap_remove_entry(i);
             } else {
                 i += 1;
             }
@@ -214,6 +233,10 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         clamped_changed: &mut bool,
         auto_overscroll: &mut bool,
     ) {
+        if !rem.is_finite() {
+            *rem = 0.0;
+            return;
+        }
         if rem.abs() <= 1e-4 {
             return;
         }
@@ -370,6 +393,9 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         is_y: bool,
         vel: f32,
     ) -> Option<NodeId> {
+        if bounds.is_top_layer_boundary(start) {
+            return None;
+        }
         let mut cur = store.parent(start).filter(|&p| p != start);
         for _ in 0..MAX_TREE_DEPTH {
             let id = cur?;
@@ -401,6 +427,9 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
                     }
                 }
             }
+            if bounds.is_top_layer_boundary(id) {
+                return None;
+            }
             cur = store.parent(id).filter(|&p| p != id);
         }
         None
@@ -425,6 +454,9 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         let Some(sc) = store.try_row::<Scroll>(anc) else {
             return;
         };
+        let Some(decay) = resolve_decay(&self.behavior, store, anc) else {
+            return;
+        };
         let (cx, cy) = scroll.get(anc);
         let idx = self.get_or_insert_idx(anc, cx, cy, ScrollTimestampMs::new(0));
         let ob = if is_y {
@@ -433,11 +465,10 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
             sc.overscroll_behavior_x()
         };
         let bounce = resolve_bounce(&self.behavior, store, anc, sc.bounce(), ob);
-        let decay = resolve_decay(&self.behavior, store, anc);
         let spring = resolve_spring(&self.behavior, store, anc);
         let wheel = resolve_smooth_wheel(&self.behavior, store, anc, self.reduced_motion);
         let min_fling = self.behavior.min_fling_velocity();
-        let max_vel = decay.map_or(MAX_VELOCITY_PX_S, |d| d.max_velocity);
+        let max_vel = decay.max_velocity;
         let (pos, max, vp) = if is_y {
             (cy, max_y, vh)
         } else {
@@ -446,7 +477,7 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         let ax = self.entries[idx].axis_mut(is_y);
         ax.sync_bounds(pos, max, vp, bounce, ob);
         ax.start_momentum(pos, vel, min_fling, max_vel);
-        let (visual, clamped, _) = ax.step(t_rem, decay, min_fling, spring, wheel, false);
+        let (visual, clamped, _) = ax.step(t_rem, Some(decay), min_fling, spring, wheel, false);
         let nx = self.entries[idx].x.pos;
         let ny = self.entries[idx].y.pos;
         if clamped {

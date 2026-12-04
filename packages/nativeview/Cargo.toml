@@ -39,6 +39,7 @@ ui = [
     "dep:nativeview-media-fit",
     "dep:nativeview-motion",
     "dep:nativeview-progress",
+    "dep:nativeview-scroll-physics",
     "dep:nativeview-shortcuts",
     "dep:nativeview-text-input",
     "dep:nativeview-toggle",

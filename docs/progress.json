@@ -1457,7 +1457,7 @@
                 "id": "scroll-physics-anchoring",
                 "name": "Platform-Idiomatic Scroll Physics & Input Handling",
                 "status": "done",
-                "evidence": "OverscrollBehavior and OverflowAnchor packed in Scroll Word 2, Shift+Wheel normalization, closed-form ScrollPhysicsPool (0-idle-CPU settle), nested apply_scroll_chain, CSS Scroll Anchoring Level 1, and native host mappings across Apple, GTK4, Qt6, Windows, Android, and Compose.",
+                "evidence": "OverscrollBehavior and OverflowAnchor packed in Scroll Word 2, Shift+Wheel normalization, pluggable ScrollPhysicsEngine + closed-form PooledScrollPhysics<B> (0-idle-CPU settle), nested apply_scroll_chain, CSS Scroll Anchoring Level 1, and native host mappings across Apple, GTK4, Qt6, Windows, Android, and Compose.",
                 "edge_cases": "Scroll chaining across nested carousels/modals; preserving scroll anchor on chat history prepend."
               },
               {

@@ -133,11 +133,19 @@ pub struct ScrollDeltaResult {
     pub auto_overscroll_y: bool,
 }
 
-/// Read-only scroll container bounds lookup passed to [`ScrollPhysicsEngine::step`] so engines
-/// can resolve ancestor bounds for momentum boundary chaining without allocating.
+/// Read-only scroll container bounds lookup passed to [`ScrollPhysicsEngine::on_gesture_start`]
+/// and [`ScrollPhysicsEngine::step`] so engines can resolve ancestor bounds and top-layer overlay
+/// boundaries without allocating.
 pub trait ScrollBoundsLookup {
     /// Returns `(viewport_w, viewport_h, max_x, max_y)` for `node`, or `None` if unlaid-out.
     fn scroll_bounds(&self, store: &NodeStore, node: NodeId) -> Option<(f32, f32, f32, f32)>;
+
+    /// Returns `true` when `node` is an open top-layer overlay root whose scroll chain must not
+    /// cross into DOM ancestors behind it.
+    #[inline]
+    fn is_top_layer_boundary(&self, _node: NodeId) -> bool {
+        false
+    }
 }
 
 /// Pluggable per-surface scroll physics engine (Tier 3 surface-level engine trait).
@@ -160,10 +168,12 @@ pub trait ScrollPhysicsEngine: Send {
     );
 
     /// Called on `ScrollTouchPhase::Started` to latch `start`, catch in-flight animations on its
-    /// ancestor chain, and finalize abandoned drags on other containers.
+    /// ancestor chain (stopping at top-layer overlay boundaries), and finalize abandoned drags on
+    /// other containers.
     fn on_gesture_start(
         &mut self,
         _store: &NodeStore,
+        _bounds: &dyn ScrollBoundsLookup,
         _start: NodeId,
         _now_ms: ScrollTimestampMs,
     ) {
@@ -190,7 +200,8 @@ pub trait ScrollPhysicsEngine: Send {
     }
 
     /// Called when a phased trackpad/touch gesture ends or is cancelled, transitioning active
-    /// drags into fling momentum, snap animations, or boundary return springs.
+    /// drags into fling momentum, snap animations, or boundary return springs. Any immediate
+    /// clamped offset changes must push affected node IDs into both `out_visual` and `out_clamped`.
     fn on_gesture_end(
         &mut self,
         _store: &NodeStore,
@@ -198,6 +209,7 @@ pub trait ScrollPhysicsEngine: Send {
         _now_ms: ScrollTimestampMs,
         _cancelled: bool,
         _out_visual: &mut Vec<NodeId>,
+        _out_clamped: &mut Vec<NodeId>,
     ) {
     }
 
@@ -290,6 +302,9 @@ impl InstantScrollPhysics {
         max: f32,
         mut rem: f32,
     ) -> (f32, f32, bool) {
+        if !rem.is_finite() {
+            return (cur, 0.0, false);
+        }
         if rem.abs() <= 1e-4 {
             return (cur, rem, false);
         }

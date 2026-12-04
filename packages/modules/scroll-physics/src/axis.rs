@@ -4,8 +4,8 @@
 
 use nativeview_layout::ScrollTimestampMs;
 use nativeview_physics::{
-    DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec, SpringState, VelocityTracker,
-    VelocityTrackerConfig,
+    DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, DecayState, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+    SpringState, VelocityTracker, VelocityTrackerConfig,
 };
 use nativeview_tables::tables::OverscrollBehavior;
 
@@ -13,11 +13,9 @@ use crate::behavior::SnapQuery;
 
 pub(crate) const MAX_VELOCITY_PX_S: f32 = VelocityTrackerConfig::SCROLL.max_velocity;
 pub(crate) const MIN_FLING_VELOCITY_PX_S: f32 = 40.0;
-pub(crate) const VELOCITY_STOP_EPS_PX_S: f32 = 10.0;
 pub(crate) const VELOCITY_PAUSE_RESET_MS: u64 = VelocityTrackerConfig::SCROLL.pause_reset_ms;
 pub(crate) const SPRING_POS_EPS_PX: f32 = 0.25;
 pub(crate) const SPRING_VEL_EPS_PX_S: f32 = 5.0;
-pub(crate) const SMOOTH_WHEEL_EPS_PX: f32 = 0.25;
 const IMPACT_VEL_DAMPING: f32 = 0.35;
 
 /// Lifecycle phase of one scroll container axis inside [`crate::PooledScrollPhysics`].
@@ -197,12 +195,12 @@ impl ActiveScrollAxis {
             self.pos
         };
         let next_target = (base_target + delta).clamp(0.0, self.max);
-        let changed = (next_target - self.pos).abs() > SMOOTH_WHEEL_EPS_PX
+        let changed = (next_target - self.pos).abs() > DEFAULT_SMOOTH_WHEEL_EPS
             || (next_target - base_target).abs() > 1e-4;
         self.target = next_target;
         self.overscroll = 0.0;
         self.vel = 0.0;
-        if (self.target - self.pos).abs() > SMOOTH_WHEEL_EPS_PX {
+        if (self.target - self.pos).abs() > DEFAULT_SMOOTH_WHEEL_EPS {
             self.phase = AxisPhase::SmoothWheel;
         } else {
             self.pos = self.target;
@@ -267,7 +265,9 @@ impl ActiveScrollAxis {
             projected_position,
             viewport: self.viewport,
             max_offset: self.max,
-        }) {
+        })
+        .filter(|t| t.is_finite())
+        {
             let target = raw_target.clamp(0.0, self.max);
             let dist = target - self.pos;
             if dist.abs() <= SPRING_POS_EPS_PX {
@@ -325,7 +325,7 @@ impl ActiveScrollAxis {
 
     /// Starts free-flight momentum explicitly (used for boundary chaining).
     pub(crate) fn start_momentum(&mut self, pos: f32, vel: f32, min_fling_vel: f32, max_vel: f32) {
-        if vel.abs() < min_fling_vel || self.max <= 0.0 {
+        if !vel.is_finite() || vel.abs() < min_fling_vel || self.max <= 0.0 {
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
             return;
@@ -349,7 +349,11 @@ impl ActiveScrollAxis {
         self.elapsed_s += dt_s;
         let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, 0.0);
         let settled = state.step(&spring, self.elapsed_s);
-        if settled || (self.start_pos != 0.0 && state.value * self.start_pos < 0.0) {
+        let crossed_zero = (self.start_pos != 0.0 && state.value * self.start_pos < 0.0)
+            || (self.start_pos == 0.0
+                && self.start_vel != 0.0
+                && state.value * self.start_vel < 0.0);
+        if settled || crossed_zero {
             self.overscroll = 0.0;
             self.vel = 0.0;
             self.phase = AxisPhase::Idle;
@@ -454,14 +458,7 @@ impl ActiveScrollAxis {
                 } else {
                     self.pos = cur_x.clamp(0.0, self.max);
                     self.vel = cur_v;
-                    let stop_eps = if decay.stop_velocity_eps.is_finite()
-                        && decay.stop_velocity_eps > 0.0
-                    {
-                        decay.stop_velocity_eps
-                    } else {
-                        VELOCITY_STOP_EPS_PX_S
-                    };
-                    if self.vel.abs() < stop_eps {
+                    if DecayState::new(self.pos, self.vel).is_settled(&decay) {
                         self.vel = 0.0;
                         self.phase = AxisPhase::Idle;
                     }

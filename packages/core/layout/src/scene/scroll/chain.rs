@@ -52,6 +52,7 @@ impl AutoOverscrollTarget {
 pub(crate) struct SceneScrollBounds<'a, L: StoreLayoutEngine> {
     pub(crate) layout: &'a L,
     pub(crate) interaction: &'a nativeview_engine::InteractionTracker,
+    pub(crate) overlays: &'a super::super::OverlayState,
 }
 
 impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
@@ -77,6 +78,11 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
             0.0
         };
         Some((rect.width.max(1.0), rect.height.max(1.0), max_x, max_y))
+    }
+
+    #[inline]
+    fn is_top_layer_boundary(&self, node: NodeId) -> bool {
+        self.overlays.get(node).is_some()
     }
 }
 
@@ -110,7 +116,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if is_smooth_px {
             match touch_phase {
                 ScrollTouchPhase::Started => {
-                    self.scroll_physics.on_gesture_start(store, start, now_ms);
+                    let bounds = SceneScrollBounds {
+                        layout: &self.layout,
+                        interaction: &self.interaction,
+                        overlays: &self.overlays,
+                    };
+                    self.scroll_physics
+                        .on_gesture_start(store, &bounds, start, now_ms);
                 }
                 ScrollTouchPhase::Moved | ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
                     if let Some(latched) = self.scroll_physics.latched_target()
@@ -235,20 +247,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             match touch_phase {
                 ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
                     let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
-                    let prev_len = out_visual.len();
+                    let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
                     self.scroll_physics.on_gesture_end(
                         store,
                         &mut self.scroll,
                         now_ms,
                         touch_phase == ScrollTouchPhase::Cancelled,
                         &mut out_visual,
+                        &mut out_clamped,
                     );
-                    for &nid in &out_visual[prev_len..] {
-                        if self.scroll_physics.overscroll(nid) == (0.0, 0.0) {
-                            push_unique(&mut self.scroll.chain_clamped_scratch, nid);
-                        }
-                    }
                     self.scroll.chain_changed_scratch = out_visual;
+                    self.scroll.chain_clamped_scratch = out_clamped;
                 }
                 ScrollTouchPhase::Moved => {
                     self.scroll_physics.on_gesture_move(now_ms);
@@ -279,6 +288,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let bounds = SceneScrollBounds {
             layout: &self.layout,
             interaction: &self.interaction,
+            overlays: &self.overlays,
         };
         let still_active = self.scroll_physics.step(
             store,

@@ -13,6 +13,7 @@ use nativeview_physics::{DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec}
 
 use crate::axis::{MIN_FLING_VELOCITY_PX_S, SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S};
 use crate::pool::PooledScrollPhysics;
+use crate::profile::ScrollPhysicsProfile;
 
 /// Maximum inline snap detents supported by [`DetentSnap`] with zero heap allocation.
 pub const MAX_DETENT_STOPS: usize = 8;
@@ -148,13 +149,13 @@ impl SpringReturn {
     /// Apple UIScrollView-tuned return spring (`omega = 18.0 rad/s`).
     #[inline]
     pub fn apple() -> Self {
-        Self::from_omega(18.0)
+        Self::from_omega(ScrollPhysicsProfile::Apple.spring_omega())
     }
 
     /// Android/Windows/Linux-tuned return spring (`omega = 20.0 rad/s`).
     #[inline]
     pub fn standard() -> Self {
-        Self::from_omega(20.0)
+        Self::from_omega(ScrollPhysicsProfile::Android.spring_omega())
     }
 }
 
@@ -173,6 +174,17 @@ pub struct SnapQuery {
     pub projected_position: f32,
     pub viewport: f32,
     pub max_offset: f32,
+}
+
+#[inline]
+fn sanitize_projected_position(query: SnapQuery) -> Option<f32> {
+    if query.projected_position.is_finite() {
+        Some(query.projected_position.clamp(0.0, query.max_offset))
+    } else if query.position.is_finite() {
+        Some(query.position.clamp(0.0, query.max_offset))
+    } else {
+        None
+    }
 }
 
 /// Post-release snap-point targeting policy.
@@ -206,7 +218,7 @@ impl SnapPhysics for PageSnap {
         {
             return None;
         }
-        let projected = query.projected_position.clamp(0.0, query.max_offset);
+        let projected = sanitize_projected_position(query)?;
         let page = (projected / query.viewport).round().max(0.0);
         Some((page * query.viewport).clamp(0.0, query.max_offset))
     }
@@ -244,7 +256,7 @@ impl SnapPhysics for FixedExtentSnap {
         } else {
             0.0
         };
-        let projected = query.projected_position.clamp(0.0, query.max_offset);
+        let projected = sanitize_projected_position(query)?;
         let idx = ((projected - lead) / self.item_extent).round().max(0.0);
         Some((lead + idx * self.item_extent).clamp(0.0, query.max_offset))
     }
@@ -320,7 +332,7 @@ impl SnapPhysics for DetentSnap {
         if self.len == 0 || !query.max_offset.is_finite() || query.max_offset <= 0.0 {
             return None;
         }
-        let projected = query.projected_position.clamp(0.0, query.max_offset);
+        let projected = sanitize_projected_position(query)?;
         let mut best = self.stops[0].clamp(0.0, query.max_offset);
         let mut best_dist = (best - projected).abs();
         for &stop in &self.stops[1..usize::from(self.len)] {

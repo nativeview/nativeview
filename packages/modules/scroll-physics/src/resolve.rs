@@ -1,13 +1,17 @@
 //! O(1) per-container [`ScrollPhysics`] override resolution, `Scroll::paging` fallback, and
 //! ancestor-walk helpers shared by [`crate::pool`].
 
-use nativeview_layout::MAX_TREE_DEPTH;
-use nativeview_physics::{DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec};
+use nativeview_layout::{MAX_TREE_DEPTH, ScrollBoundsLookup};
+use nativeview_physics::{
+    DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 
-use crate::axis::{ActiveScrollAxis, SMOOTH_WHEEL_EPS_PX, SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S};
-use crate::behavior::{FixedExtentSnap, PageSnap, ScrollBehavior, SnapPhysics, SnapQuery};
+use crate::axis::{ActiveScrollAxis, AxisPhase};
+use crate::behavior::{
+    FixedExtentSnap, PageSnap, ScrollBehavior, SnapPhysics, SnapQuery, SpringReturn,
+};
 use crate::table::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
 
 #[inline]
@@ -18,7 +22,12 @@ pub(crate) fn push_unique(buf: &mut Vec<NodeId>, id: NodeId) {
 }
 
 #[inline]
-pub(crate) fn is_in_ancestor_chain(store: &NodeStore, start: NodeId, target: NodeId) -> bool {
+pub(crate) fn is_in_ancestor_chain(
+    store: &NodeStore,
+    bounds: &dyn ScrollBoundsLookup,
+    start: NodeId,
+    target: NodeId,
+) -> bool {
     let mut cur = Some(start);
     for _ in 0..MAX_TREE_DEPTH {
         let Some(id) = cur else {
@@ -26,6 +35,9 @@ pub(crate) fn is_in_ancestor_chain(store: &NodeStore, start: NodeId, target: Nod
         };
         if id == target {
             return true;
+        }
+        if bounds.is_top_layer_boundary(id) {
+            return false;
         }
         cur = store.parent(id).filter(|&p| p != id);
     }
@@ -92,7 +104,7 @@ pub(crate) fn resolve_spring(
         .map(|p| p.spring_omega())
         .filter(|&w| w.is_finite() && w > 0.0)
     {
-        SpringSpec::from_omega(omega).with_rest_thresholds(SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S)
+        SpringReturn::from_omega(omega).0
     } else {
         behavior.return_spring()
     }
@@ -116,7 +128,7 @@ pub(crate) fn resolve_smooth_wheel(
         if tau == 0.0 {
             None
         } else {
-            Some(SmoothWheelSpec::new(tau, SMOOTH_WHEEL_EPS_PX))
+            Some(SmoothWheelSpec::new(tau, DEFAULT_SMOOTH_WHEEL_EPS))
         }
     } else {
         behavior.smooth_wheel_spec()
@@ -161,12 +173,18 @@ pub(crate) fn reconcile_axis(
     anchor_delta: f32,
 ) {
     axis.max = max.max(0.0);
+    let start_pos_is_content_offset = matches!(axis.phase, AxisPhase::Momentum | AxisPhase::Snap);
     if anchor_delta.abs() > 1e-4 {
         axis.pos = (axis.pos + anchor_delta).clamp(0.0, axis.max);
-        axis.start_pos = (axis.start_pos + anchor_delta).clamp(0.0, axis.max);
+        if start_pos_is_content_offset {
+            axis.start_pos = (axis.start_pos + anchor_delta).clamp(0.0, axis.max);
+        }
         axis.target = (axis.target + anchor_delta).clamp(0.0, axis.max);
     } else {
         axis.pos = new_pos.clamp(0.0, axis.max);
+        if start_pos_is_content_offset {
+            axis.start_pos = axis.start_pos.clamp(0.0, axis.max);
+        }
         axis.target = axis.target.clamp(0.0, axis.max);
     }
 }

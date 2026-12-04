@@ -274,6 +274,7 @@ fn custom_scroll_physics_engine_contract_hooks_work_on_laid_out_scene() {
             _now_ms: ScrollTimestampMs,
             cancelled: bool,
             _out_visual: &mut Vec<NodeId>,
+            _out_clamped: &mut Vec<NodeId>,
         ) {
             if cancelled {
                 self.active_node = None;

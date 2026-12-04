@@ -3,11 +3,7 @@
 
 use nativeview_physics::{DecaySpec, RubberBandSpec, SmoothWheelSpec, SpringSpec};
 
-use crate::axis::{
-    MAX_VELOCITY_PX_S, SMOOTH_WHEEL_EPS_PX, SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S,
-    VELOCITY_STOP_EPS_PX_S,
-};
-use crate::behavior::{ScrollBehavior, SnapQuery};
+use crate::behavior::{ScrollBehavior, SnapQuery, SpringReturn};
 use crate::pool::PooledScrollPhysics;
 
 /// Apple asymptote rubber-band drag resistance: `sign(raw) * c*|raw|*D / (D + c*|raw|)`.
@@ -68,11 +64,7 @@ impl ScrollPhysicsProfile {
 
     #[inline]
     pub const fn deceleration_per_ms(self) -> f32 {
-        match self {
-            Self::Apple => 0.998,
-            Self::Android => 0.997,
-            Self::Windows | Self::Linux => 0.996,
-        }
+        self.decay_spec().deceleration_per_ms
     }
 
     #[inline]
@@ -85,11 +77,7 @@ impl ScrollPhysicsProfile {
 
     #[inline]
     pub const fn wheel_smooth_tau(self) -> f32 {
-        match self {
-            Self::Apple => 0.045,
-            Self::Windows => 0.060,
-            Self::Android | Self::Linux => 0.050,
-        }
+        self.smooth_wheel_spec().tau_s
     }
 
     #[inline]
@@ -107,22 +95,25 @@ impl ScrollPhysicsProfile {
 
     #[inline]
     pub const fn decay_spec(self) -> DecaySpec {
-        DecaySpec {
-            deceleration_per_ms: self.deceleration_per_ms(),
-            stop_velocity_eps: VELOCITY_STOP_EPS_PX_S,
-            max_velocity: MAX_VELOCITY_PX_S,
+        match self {
+            Self::Apple => DecaySpec::apple(),
+            Self::Android => DecaySpec::android(),
+            Self::Windows | Self::Linux => DecaySpec::desktop(),
         }
     }
 
     #[inline]
     pub fn spring_spec(self) -> SpringSpec {
-        SpringSpec::from_omega(self.spring_omega())
-            .with_rest_thresholds(SPRING_POS_EPS_PX, SPRING_VEL_EPS_PX_S)
+        SpringReturn::from_omega(self.spring_omega()).0
     }
 
     #[inline]
     pub const fn smooth_wheel_spec(self) -> SmoothWheelSpec {
-        SmoothWheelSpec::new(self.wheel_smooth_tau(), SMOOTH_WHEEL_EPS_PX)
+        match self {
+            Self::Apple => SmoothWheelSpec::apple(),
+            Self::Windows => SmoothWheelSpec::windows(),
+            Self::Android | Self::Linux => SmoothWheelSpec::default_smooth(),
+        }
     }
 }
 

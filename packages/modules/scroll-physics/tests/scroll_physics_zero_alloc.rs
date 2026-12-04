@@ -79,28 +79,56 @@ fn scroll_chain_and_physics_120hz_are_zero_alloc_steady_state() {
 
     let (store, mut scene, [outer, mid, inner]) = build_nested_3_scrollers();
 
-    // Warm up hash map slots, active pool, momentum scratch, and rubber-band spring once.
-    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 200.0);
-    let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 200.0);
-    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 200.0);
+    // Warm up ScrollOffsets map slots & scratch buffers across all 3 nested containers once.
+    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 60.0);
+    let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 60.0);
+    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 60.0);
+    for i in 0..16u64 {
+        let phase = match i {
+            0 => ScrollTouchPhase::Started,
+            15 => ScrollTouchPhase::Ended,
+            _ => ScrollTouchPhase::Moved,
+        };
+        let dy = if i == 15 { 0.0 } else { -20.0 };
+        let _ = scene.apply_scroll_chain(
+            &store,
+            inner,
+            0.0,
+            dy,
+            ScrollInputKind::SmoothPixels {
+                phase,
+                timestamp_ms: 10 + i * 8,
+            },
+        );
+    }
+    for _ in 0..300 {
+        let (active, _) = scene.step_scroll_physics(&store, 1.0 / 120.0);
+        if !active {
+            break;
+        }
+    }
+    // Warm up momentum boundary chaining across all 3 levels as well.
+    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 80.0);
+    let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 20.0);
+    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 20.0);
     let _ = scene.apply_scroll_chain(
         &store,
         inner,
         0.0,
-        -25.0,
+        -10.0,
         ScrollInputKind::SmoothPixels {
             phase: ScrollTouchPhase::Started,
-            timestamp_ms: 10,
+            timestamp_ms: 500,
         },
     );
     let _ = scene.apply_scroll_chain(
         &store,
         inner,
         0.0,
-        -40.0,
+        -9.0,
         ScrollInputKind::SmoothPixels {
             phase: ScrollTouchPhase::Moved,
-            timestamp_ms: 26,
+            timestamp_ms: 508,
         },
     );
     let _ = scene.apply_scroll_chain(
@@ -110,28 +138,29 @@ fn scroll_chain_and_physics_120hz_are_zero_alloc_steady_state() {
         0.0,
         ScrollInputKind::SmoothPixels {
             phase: ScrollTouchPhase::Ended,
-            timestamp_ms: 30,
+            timestamp_ms: 512,
         },
     );
-    for _ in 0..300 {
+    for _ in 0..400 {
         let (active, _) = scene.step_scroll_physics(&store, 1.0 / 120.0);
         if !active {
             break;
         }
     }
-    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 200.0);
-    let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 200.0);
-    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 200.0);
 
-    // Guard 1: Steady-state 3-nested `apply_scroll_chain` -> 0 allocs.
+    // Guard 1: Steady-state 3-level chaining (`inner -> mid -> outer -> on_outermost_overscroll`) -> 0 allocs.
+    let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 60.0);
+    let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 60.0);
+    let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 60.0);
+    let mut peak_outer_overscroll = 0.0f32;
     let (_, chain_allocs) = count_allocs(|| {
-        for i in 0..64u64 {
+        for i in 0..20u64 {
             let phase = match i {
                 0 => ScrollTouchPhase::Started,
-                63 => ScrollTouchPhase::Ended,
+                19 => ScrollTouchPhase::Ended,
                 _ => ScrollTouchPhase::Moved,
             };
-            let dy = if i < 32 { 18.0 } else { -24.0 };
+            let dy = if i == 19 { 0.0 } else { -16.0 };
             let out = scene.apply_scroll_chain(
                 &store,
                 inner,
@@ -142,12 +171,20 @@ fn scroll_chain_and_physics_120hz_are_zero_alloc_steady_state() {
                     timestamp_ms: 1000 + i * 8,
                 },
             );
+            peak_outer_overscroll = peak_outer_overscroll.min(scene.scroll_overscroll(outer).1);
             black_box(out);
         }
     });
     assert_eq!(chain_allocs, 0);
+    assert_eq!(scene.scroll_offset(inner).1, 0.0);
+    assert_eq!(scene.scroll_offset(mid).1, 0.0);
+    assert_eq!(scene.scroll_offset(outer).1, 0.0);
+    assert!(
+        peak_outer_overscroll < -5.0,
+        "Guard 1 must drive past inner & mid into outer's on_outermost_overscroll, got {peak_outer_overscroll}"
+    );
 
-    // Guard 2: Steady-state 120 Hz momentum + boundary impact + spring settle -> 0 allocs.
+    // Guard 2: Steady-state 120 Hz rubber-band settle + momentum boundary chaining -> 0 allocs.
     assert!(scene.has_active_scroll_physics());
     let (_, step_allocs) = count_allocs(|| {
         for _ in 0..300 {
@@ -157,9 +194,101 @@ fn scroll_chain_and_physics_120hz_are_zero_alloc_steady_state() {
                 break;
             }
         }
+        let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 80.0);
+        let _ = scene.set_scroll_offset_clamped(&store, mid, 0.0, 20.0);
+        let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 20.0);
+        let _ = scene.apply_scroll_chain(
+            &store,
+            inner,
+            0.0,
+            -10.0,
+            ScrollInputKind::SmoothPixels {
+                phase: ScrollTouchPhase::Started,
+                timestamp_ms: 2000,
+            },
+        );
+        let _ = scene.apply_scroll_chain(
+            &store,
+            inner,
+            0.0,
+            -9.0,
+            ScrollInputKind::SmoothPixels {
+                phase: ScrollTouchPhase::Moved,
+                timestamp_ms: 2008,
+            },
+        );
+        let _ = scene.apply_scroll_chain(
+            &store,
+            inner,
+            0.0,
+            0.0,
+            ScrollInputKind::SmoothPixels {
+                phase: ScrollTouchPhase::Ended,
+                timestamp_ms: 2012,
+            },
+        );
+        for _ in 0..400 {
+            let (active, changed) = scene.step_scroll_physics(&store, 1.0 / 120.0);
+            black_box((active, changed));
+            if !active {
+                break;
+            }
+        }
     });
     assert_eq!(step_allocs, 0);
     assert!(!scene.has_active_scroll_physics());
+}
+
+#[test]
+fn cold_inline_pool_activation_up_to_cap_performs_zero_allocs() {
+    use nativeview_layout::{ScrollContainerCtx, ScrollDeltaResult, ScrollPhysicsEngine};
+    use nativeview_scroll_physics::MAX_ACTIVE_SCROLL_ENTRIES;
+
+    assert_counts_only_this_thread();
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let nodes: Vec<NodeId> = {
+        let mut tx = store.tx();
+        let mut out = Vec::with_capacity(MAX_ACTIVE_SCROLL_ENTRIES + 4);
+        for _ in 0..(MAX_ACTIVE_SCROLL_ENTRIES + 4) {
+            let n = tx.create();
+            tx.edit::<Scroll>(n).axes(ScrollAxes::Vertical).bounce(true);
+            out.push(n);
+        }
+        tx.set_children(NodeId::ROOT, &out);
+        tx.commit_into(&mut changes);
+        out
+    };
+
+    // Brand-new engine (cold, zero warm-up): activating #1..#16 + evicting must allocate 0 bytes.
+    let mut engine = PlatformScrollPhysics::apple();
+    let (_, allocs) = count_allocs(|| {
+        for &n in &nodes {
+            let ctx = ScrollContainerCtx {
+                store: &store,
+                node: n,
+                viewport: (200.0, 200.0),
+                offset: (0.0, 0.0),
+                max_offset: (0.0, 500.0),
+                allow_axes: (false, true),
+                overscroll_behavior: (OverscrollBehavior::Auto, OverscrollBehavior::Auto),
+                bounce_requested: true,
+            };
+            let mut res = ScrollDeltaResult {
+                next_offset: (0.0, 0.0),
+                remaining: (0.0, 40.0),
+                ..Default::default()
+            };
+            engine.on_scroll_delta(&ctx, 0.0, 40.0, ScrollInputKind::DiscreteLines, &mut res);
+            black_box(res);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "cold inline pool activation up to MAX_ACTIVE_SCROLL_ENTRIES + eviction must allocate 0 bytes, saw {allocs}"
+    );
+    assert_eq!(engine.active_count(), MAX_ACTIVE_SCROLL_ENTRIES);
 }
 
 #[test]

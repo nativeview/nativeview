@@ -128,7 +128,7 @@ pub mod modules {
     pub use nativeview_motion as motion;
     #[cfg(feature = "ui")]
     pub use nativeview_progress as progress;
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
     #[cfg(feature = "ui")]
     pub use nativeview_shortcuts as shortcuts;
