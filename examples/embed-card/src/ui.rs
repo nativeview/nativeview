@@ -1,16 +1,24 @@
-//! Interactive Dioxus UI for `EmbedCard`: `TypedStyle` + `:hover`/`:active` state rules,
-//! inline `nativeview-svg` vector icon, structured `CardBadge`, tag chips, and binary event emission.
+//! Interactive fine-grained reactive UI for `EmbedCard`: `TypedStyle` + `:hover`/`:active` state
+//! rules, direct `nativeview-svg` table effect on `LeafNode`, structured `CardBadge`, keyed tag
+//! chips, and binary outbound event emission.
 
-use nativeview_abi::{NodeId, SurfaceId, TimestampUs};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{HostEventEmitter, HostProps};
-use nativeview_svg::{FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape, parse_svg_path_data};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, NodeId, SurfaceId, TimestampUs};
+use nativeview_app::{HostEventEmitter, HostProps};
+use nativeview_reactive::{LocalSignal, Memo, Signal, StoredValue, try_use_context};
+use nativeview_style::TypedStyle;
+use nativeview_svg::{FillRule, Paint, Svg, SvgPicture, VectorShape, parse_svg_path_data};
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::interaction::CursorKind;
+use nativeview_tables::tables::FlexWrap;
+use nativeview_view::prelude::*;
 
 use crate::EmbedCardState;
 use crate::spec::{
-    EmbedCardProps, ThemeTone, emit_embed_card_on_increment, emit_embed_card_on_tag_select,
+    CardBadge, EmbedCardProps, ThemeTone, emit_embed_card_on_increment,
+    emit_embed_card_on_tag_select,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct TonePalette {
     surface_bg: ColorRgba,
     border: ColorRgba,
@@ -66,219 +74,238 @@ fn palette_for(tone: ThemeTone) -> TonePalette {
 }
 
 fn spark_icon_picture() -> SvgPicture {
-    let cmds = parse_svg_path_data("M12 2 L14.8 9.2 L22 12 L14.8 14.8 L12 22 L9.2 14.8 L2 12 L9.2 9.2 Z");
+    let cmds =
+        parse_svg_path_data("M12 2 L14.8 9.2 L22 12 L14.8 14.8 L12 22 L9.2 14.8 L2 12 L9.2 9.2 Z");
     let shape = VectorShape::filled(cmds, Paint::CURRENT_COLOR).with_fill_rule(FillRule::NonZero);
     SvgPicture::new((0.0, 0.0, 24.0, 24.0), vec![shape])
 }
 
-#[allow(non_snake_case)]
-pub fn EmbedCardView() -> Element {
-    let host_props = try_consume_context::<HostProps>();
-    let emitter = try_consume_context::<HostEventEmitter>();
-    let fallback_count = use_signal(|| 0i32);
-    let mut count = try_consume_context::<EmbedCardState>()
+#[component]
+pub fn EmbedCardView() -> impl View {
+    let host_props = try_use_context::<HostProps>();
+    let emitter = StoredValue::new(try_use_context::<HostEventEmitter>());
+    let count = try_use_context::<EmbedCardState>()
         .map(|s| s.count)
-        .unwrap_or(fallback_count);
+        .unwrap_or_else(|| Signal::new(0i32));
+    let selected_tag = LocalSignal::new(Option::<String>::None);
 
-    let props = host_props
-        .as_ref()
-        .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
-        .unwrap_or_default();
+    let props = Memo::new(move || {
+        host_props
+            .as_ref()
+            .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
+            .unwrap_or_default()
+    });
+    let title = Memo::new(move || props.with(|p| p.title.clone()));
+    let palette = Memo::new(move || palette_for(props.with(|p| p.tone)));
+    let badge = Memo::new(move || props.with(|p| p.badge.clone()));
+    let has_tags = Memo::new(move || props.with(|p| !p.tags.is_empty()));
+    let indexed_tags = Memo::new(move || {
+        props.with(|p| p.tags.iter().cloned().enumerate().collect::<Vec<(usize, String)>>())
+    });
+    let status_text = Memo::new(move || {
+        selected_tag.with(|sel| {
+            sel.as_deref()
+                .map(|t| format!("Selected: {t}"))
+                .unwrap_or_else(|| "Tap a tag or increment".to_owned())
+        })
+    });
 
-    let mut selected_tag = use_signal(|| Option::<String>::None);
-    let pal = palette_for(props.tone);
-    let current_count = *count.read();
-    let active_tag_text = selected_tag
-        .read()
-        .as_deref()
-        .map(|t| format!("Selected: {t}"))
-        .unwrap_or_else(|| "Tap a tag or increment".to_owned());
+    let icon_picture = spark_icon_picture();
 
-    let card_style = TypedStyle::new()
-        .flex_col()
-        .gap(12.0)
-        .padding(16.0)
-        .bg(pal.surface_bg)
-        .border(1.0, pal.border)
-        .border_radius(14.0);
-
-    let header_style = TypedStyle::new()
-        .flex_row()
-        .align(FlexAlign::Center)
-        .justify(FlexJustify::SpaceBetween)
-        .gap(10.0);
-
-    let title_row_style = TypedStyle::new().flex_row().align(FlexAlign::Center).gap(8.0);
-    let icon_style = TypedStyle::new().width_px(20.0).height_px(20.0);
-    let title_style = TypedStyle::new()
-        .text_color(pal.text_primary)
-        .font_size(16.0)
-        .font_weight(600);
-
-    let counter_row_style = TypedStyle::new()
-        .flex_row()
-        .align(FlexAlign::Center)
-        .justify(FlexJustify::SpaceBetween)
-        .gap(12.0);
-
-    let counter_label_style = TypedStyle::new()
-        .text_color(pal.text_primary)
-        .font_size(22.0)
-        .font_weight(700);
-
-    let subtitle_style = TypedStyle::new()
-        .text_color(pal.text_muted)
-        .font_size(12.0);
-
-    let button_style = TypedStyle::new()
-        .padding_xy(14.0, 8.0)
-        .bg(pal.accent)
-        .border(1.0, ColorRgba::TRANSPARENT)
-        .border_radius(8.0)
-        .cursor(CursorKind::Pointer)
-        .on_hover_with(|p| p.bg(pal.accent_hover))
-        .on_active_with(|p| p.bg(pal.accent_active));
-
-    let button_text_style = TypedStyle::new()
-        .text_color(ColorRgba::rgb(15, 23, 42))
-        .font_size(13.0)
-        .font_weight(700);
-
-    let tags_row_style = TypedStyle::new()
-        .flex_row()
-        .flex_wrap(FlexWrap::Wrap)
-        .gap(8.0);
-
-    let svg_row = SvgRow {
-        picture: spark_icon_picture(),
-        tint: Some(pal.accent.into()),
-        mirror_directional: false,
-    };
-
-    let emitter_inc = emitter.clone();
-
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "embed-card-root",
-            nv_style: card_style,
-            view {
-                nv_style: header_style,
-                view {
-                    nv_style: title_row_style,
-                    view {
+            style: move || {
+                let pal = palette.get();
+                TypedStyle::new()
+                    .flex_col()
+                    .gap(12.0)
+                    .padding(16.0)
+                    .bg(pal.surface_bg)
+                    .border(1.0, pal.border)
+                    .border_radius(14.0)
+            },
+        ) {
+            Node(
+                style: TypedStyle::new()
+                    .flex_row()
+                    .align(FlexAlign::Center)
+                    .justify(FlexJustify::SpaceBetween)
+                    .gap(10.0),
+            ) {
+                Node(
+                    style: TypedStyle::new()
+                        .flex_row()
+                        .align(FlexAlign::Center)
+                        .gap(8.0),
+                ) {
+                    LeafNode(
                         test_id: "embed-card-icon",
-                        nv_style: icon_style,
-                        nv_table: table_attr::<Svg, _>(svg_row, SvgRow::write),
-                    }
-                    text {
+                        style: TypedStyle::new().width_px(20.0).height_px(20.0),
+                        with: table_effect(palette, move |tx, node, pal: &TonePalette| {
+                            tx.edit::<Svg>(node)
+                                .picture(Some(&icon_picture))
+                                .tint(Some(pal.accent.into()))
+                                .mirror_directional(false);
+                        }),
+                    )
+                    Text(
+                        title,
                         test_id: "embed-card-title",
-                        nv_style: title_style,
-                        "{props.title}"
-                    }
+                        style: move || {
+                            TypedStyle::new()
+                                .text_color(palette.get().text_primary)
+                                .font_size(16.0)
+                                .font_weight(600)
+                        },
+                    )
                 }
-                if let Some(badge) = props.badge.as_ref() {
-                    view {
+                if let Some(CardBadge { label, highlighted }) = badge.get() {
+                    Node(
                         test_id: "embed-card-badge",
-                        nv_style: TypedStyle::new()
-                            .padding_xy(8.0, 4.0)
-                            .bg(if badge.highlighted { pal.accent } else { pal.chip_bg })
-                            .border_radius(999.0),
-                        text {
-                            nv_style: TypedStyle::new()
-                                .text_color(if badge.highlighted { ColorRgba::rgb(15, 23, 42) } else { pal.text_primary })
-                                .font_size(11.0)
-                                .font_weight(600),
-                            "{badge.label}"
-                        }
-                    }
-                }
-            }
-            view {
-                nv_style: counter_row_style,
-                view {
-                    nv_style: TypedStyle::new().flex_col().gap(2.0),
-                    text {
-                        test_id: "embed-card-count",
-                        nv_style: counter_label_style,
-                        "Count: {current_count}"
-                    }
-                    text {
-                        test_id: "embed-card-status",
-                        nv_style: subtitle_style,
-                        "{active_tag_text}"
-                    }
-                }
-                view {
-                    test_id: "embed-card-increment",
-                    nv_style: button_style,
-                    onpress: move |_| {
-                        let next = *count.read() + 1;
-                        count.set(next);
-                        if let Some(em) = &emitter_inc {
-                            em.with_batch(|buf| {
-                                let _ = emit_embed_card_on_increment(
-                                    SurfaceId::ROOT,
-                                    NodeId::ROOT,
-                                    TimestampUs(0),
-                                    next,
-                                    "button".to_owned(),
-                                    buf,
-                                );
-                            });
-                        }
-                    },
-                    text {
-                        nv_style: button_text_style,
-                        "+1 Increment"
-                    }
-                }
-            }
-            if !props.tags.is_empty() {
-                view {
-                    test_id: "embed-card-tags",
-                    nv_style: tags_row_style,
-                    for (idx, tag) in props.tags.iter().enumerate() {
-                        {
-                            let tag_val = tag.clone();
-                            let tag_label = tag.clone();
-                            let em_tag = emitter.clone();
-                            let chip_style = TypedStyle::new()
-                                .padding_xy(10.0, 4.0)
-                                .bg(pal.chip_bg)
-                                .border(1.0, pal.border)
+                        style: move || {
+                            let pal = palette.get();
+                            TypedStyle::new()
+                                .padding_xy(8.0, 4.0)
+                                .bg(if highlighted { pal.accent } else { pal.chip_bg })
                                 .border_radius(999.0)
-                                .cursor(CursorKind::Pointer)
-                                .on_hover_with(|p| p.bg(pal.chip_hover))
-                                .on_active_with(|p| p.bg(pal.chip_active));
-                            let chip_text_style = TypedStyle::new()
-                                .text_color(pal.text_primary)
-                                .font_size(12.0);
-                            rsx! {
-                                view {
-                                    key: "{idx}-{tag_label}",
-                                    test_id: "embed-card-tag-{idx}",
-                                    nv_style: chip_style,
-                                    onpress: move |_| {
-                                        selected_tag.set(Some(tag_val.clone()));
-                                        if let Some(em) = &em_tag {
-                                            em.with_batch(|buf| {
-                                                let _ = emit_embed_card_on_tag_select(
-                                                    SurfaceId::ROOT,
-                                                    NodeId::ROOT,
-                                                    TimestampUs(0),
-                                                    idx as i32,
-                                                    tag_val.clone(),
-                                                    buf,
-                                                );
-                                            });
-                                        }
-                                    },
-                                    text {
-                                        nv_style: chip_text_style,
-                                        "#{tag_label}"
-                                    }
-                                }
+                        },
+                    ) {
+                        Text(
+                            label,
+                            style: move || {
+                                let pal = palette.get();
+                                TypedStyle::new()
+                                    .text_color(if highlighted {
+                                        ColorRgba::rgb(15, 23, 42)
+                                    } else {
+                                        pal.text_primary
+                                    })
+                                    .font_size(11.0)
+                                    .font_weight(600)
+                            },
+                        )
+                    }
+                }
+            }
+            Node(
+                style: TypedStyle::new()
+                    .flex_row()
+                    .align(FlexAlign::Center)
+                    .justify(FlexJustify::SpaceBetween)
+                    .gap(12.0),
+            ) {
+                Node(style: TypedStyle::new().flex_col().gap(2.0)) {
+                    Text(
+                        "Count: {count}",
+                        test_id: "embed-card-count",
+                        style: move || {
+                            TypedStyle::new()
+                                .text_color(palette.get().text_primary)
+                                .font_size(22.0)
+                                .font_weight(700)
+                        },
+                    )
+                    Text(
+                        status_text,
+                        test_id: "embed-card-status",
+                        style: move || {
+                            TypedStyle::new()
+                                .text_color(palette.get().text_muted)
+                                .font_size(12.0)
+                        },
+                    )
+                }
+                Node(
+                    test_id: "embed-card-increment",
+                    style: move || {
+                        let pal = palette.get();
+                        TypedStyle::new()
+                            .padding_xy(14.0, 8.0)
+                            .bg(pal.accent)
+                            .border(1.0, ColorRgba::TRANSPARENT)
+                            .border_radius(8.0)
+                            .cursor(CursorKind::Pointer)
+                            .on_hover_with(|p| p.bg(pal.accent_hover))
+                            .on_active_with(|p| p.bg(pal.accent_active))
+                    },
+                    on_press: move |_| {
+                        let next = count.get() + 1;
+                        count.set(next);
+                        emitter.with(|em| {
+                            if let Some(em) = em {
+                                em.with_batch(|buf| {
+                                    let _ = emit_embed_card_on_increment(
+                                        SurfaceId::ROOT,
+                                        NodeId::ROOT,
+                                        TimestampUs(0),
+                                        next,
+                                        "button".to_owned(),
+                                        buf,
+                                    );
+                                });
                             }
+                        });
+                    },
+                ) {
+                    Text(
+                        "+1 Increment",
+                        style: TypedStyle::new()
+                            .text_color(ColorRgba::rgb(15, 23, 42))
+                            .font_size(13.0)
+                            .font_weight(700),
+                    )
+                }
+            }
+            if has_tags.get() {
+                Node(
+                    test_id: "embed-card-tags",
+                    style: TypedStyle::new()
+                        .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0),
+                ) {
+                    for entry in indexed_tags key (entry.0, entry.1.clone()) {
+                        Node(
+                            test_id: move || format!("embed-card-tag-{}", entry.with(|(idx, _)| *idx)),
+                            style: move || {
+                                let pal = palette.get();
+                                TypedStyle::new()
+                                    .padding_xy(10.0, 4.0)
+                                    .bg(pal.chip_bg)
+                                    .border(1.0, pal.border)
+                                    .border_radius(999.0)
+                                    .cursor(CursorKind::Pointer)
+                                    .on_hover_with(|p| p.bg(pal.chip_hover))
+                                    .on_active_with(|p| p.bg(pal.chip_active))
+                            },
+                            on_press: move |_| {
+                                let (idx, tag_val) = entry.get();
+                                selected_tag.set(Some(tag_val.clone()));
+                                emitter.with(|em| {
+                                    if let Some(em) = em {
+                                        em.with_batch(|buf| {
+                                            let _ = emit_embed_card_on_tag_select(
+                                                SurfaceId::ROOT,
+                                                NodeId::ROOT,
+                                                TimestampUs(0),
+                                                idx as i32,
+                                                tag_val.clone(),
+                                                buf,
+                                            );
+                                        });
+                                    }
+                                });
+                            },
+                        ) {
+                            Text(
+                                move || entry.with(|(_, tag)| format!("#{tag}")),
+                                style: move || {
+                                    TypedStyle::new()
+                                        .text_color(palette.get().text_primary)
+                                        .font_size(12.0)
+                                },
+                            )
                         }
                     }
                 }

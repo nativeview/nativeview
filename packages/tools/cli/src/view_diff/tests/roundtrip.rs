@@ -295,3 +295,38 @@ fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn embed_card_canary_ui_parses_and_emits_tier1_patch() {
+    register_core_tables();
+    let rel_file = "examples/embed-card/src/ui.rs";
+    let base = include_str!("../../../../../../examples/embed-card/src/ui.rs");
+    assert!(has_view_macro(base), "embed-card/src/ui.rs must use view!");
+
+    let edited = base
+        .replace("\"+1 Increment\"", "\"+1 Boost\"")
+        .replace(".font_size(13.0)", ".font_size(15.0)");
+    assert_ne!(base, edited, "expected canary text/style tokens in embed-card/src/ui.rs");
+
+    let msgs = expect_tier1(diff_view_source(rel_file, base, &edited, 1));
+    assert_eq!(msgs.len(), 1, "text + style edit on same node merges into 1 atomic TemplatePatch");
+
+    let HotPatchMsg::TemplatePatch {
+        template_key,
+        node_path,
+        row_patch_words,
+        text_replacements,
+        ..
+    } = &msgs[0]
+    else {
+        unreachable!("expected TemplatePatch");
+    };
+    assert_ne!(*template_key, 0);
+    assert!(node_path.is_empty());
+    assert_eq!(
+        text_replacements.as_slice(),
+        &[("+1 Increment".to_owned(), "+1 Boost".to_owned())]
+    );
+    let view = RowPatchView::from_words(row_patch_words).expect("valid RowPatch");
+    assert_eq!(view.get_prop(Typography::FONT_SIZE), Some(15.0));
+}

@@ -12,6 +12,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 [features]
 default = ["cdylib-export"]
 cdylib-export = []
+hot-reload = ["nativeview-app/hot-reload", "nativeview-view/hot-reload"]
 web = [
     "dep:nativeview-backend-web",
     "dep:nativeview-svg-web",
@@ -22,14 +23,14 @@ web = [
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-dioxus = { workspace = true }
+nativeview-app = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-tables = { workspace = true }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
 
 nativeview-backend-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }
@@ -38,8 +39,12 @@ js-sys = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = ["DomRect", "Element", "ResizeObserver", "Window"] }
 
 [dev-dependencies]
+nativeview-app = { workspace = true, features = ["hot-reload"] }
 nativeview-backend-headless = { workspace = true }
+nativeview-hot-reload = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
+nativeview-view-syntax = { workspace = true }
 
 [lints]
 workspace = true

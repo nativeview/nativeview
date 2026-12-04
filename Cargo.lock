@@ -3541,20 +3541,22 @@ dependencies = [
 name = "nativeview-embed-card"
 version = "0.1.0"
 dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "js-sys",
  "nativeview-abi",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-web",
- "nativeview-dioxus",
  "nativeview-engine",
+ "nativeview-hot-reload",
  "nativeview-hybrid-macros",
+ "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-svg",
  "nativeview-svg-web",
  "nativeview-tables",
+ "nativeview-view",
+ "nativeview-view-syntax",
  "wasm-bindgen",
  "web-sys",
 ]

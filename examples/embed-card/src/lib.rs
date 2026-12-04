@@ -11,11 +11,11 @@ pub mod web_mount;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use dioxus_core::ScopeId;
-use dioxus_signals::{Signal, WritableExt};
 use nativeview_abi::{NodeId, NvIntrinsicSize, NvSizeConstraints, SurfaceId, TimestampUs};
-use nativeview_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp, HostEventEmitter, HostProps};
+use nativeview_app::{HostEventEmitter, HostProps, ReactiveAppSpec, ReactiveSurfaceApp};
 use nativeview_engine::NvApp;
+use nativeview_reactive::{ScopeId, Signal, in_scope, provide_context, try_use_context};
+use nativeview_view::ReactiveSurface;
 
 pub use spec::{
     CardBadge, EmbedCardOnIncrementEvent, EmbedCardOnTagSelectEvent, EmbedCardProps, ThemeTone,
@@ -40,65 +40,79 @@ fn clamp_axis(preferred: f32, min: f32, max: f32) -> f32 {
     preferred.clamp(lo, hi)
 }
 
-/// [`DioxusAppSpec`] wiring [`EmbedCardView`] with intrinsic card measurement.
+/// [`ReactiveAppSpec`] wiring [`EmbedCardView`] with intrinsic card measurement.
 pub struct EmbedCardAppSpec;
 
-impl DioxusAppSpec for EmbedCardAppSpec {
-    fn create_surface(surface_id: SurfaceId) -> DioxusSurface {
-        let mut surface = DioxusSurface::new(surface_id, EmbedCardView);
-        surface.in_root_scope(|| {
-            dioxus_core::provide_context(EmbedCardState {
-                count: Signal::new_in_scope(0, ScopeId::ROOT),
-                last_host_count: Arc::new(AtomicI32::new(0)),
+impl ReactiveAppSpec for EmbedCardAppSpec {
+    fn create_surface(surface_id: SurfaceId) -> ReactiveSurface {
+        let surface = ReactiveSurface::new(surface_id, EmbedCardView::new);
+        surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                provide_context(EmbedCardState {
+                    count: Signal::new(0),
+                    last_host_count: Arc::new(AtomicI32::new(0)),
+                });
             });
         });
         surface
     }
 
-    fn on_props_changed(surface: &mut DioxusSurface, host_props: &HostProps) {
+    fn on_props_changed(surface: &mut ReactiveSurface, host_props: &HostProps) {
         let next_count = host_props
             .decode_bin(EmbedCardProps::decode_props_bin)
             .map(|p| p.count)
             .unwrap_or(0);
-        surface.in_root_scope(|| {
-            if let Some(mut state) = dioxus_core::try_consume_context::<EmbedCardState>()
-                && state.last_host_count.swap(next_count, Ordering::AcqRel) != next_count
-            {
-                state.count.set(next_count);
-            }
+        surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                if let Some(state) = try_use_context::<EmbedCardState>()
+                    && state.last_host_count.swap(next_count, Ordering::AcqRel) != next_count
+                {
+                    state.count.set(next_count);
+                }
+            });
         });
     }
 
-    fn on_command(surface: &mut DioxusSurface, name: &str, _payload: &[u8]) -> bool {
+    fn on_command(surface: &mut ReactiveSurface, name: &str, _payload: &[u8]) -> bool {
         if name != "reset_count" && name != "resetCount" {
             return false;
         }
-        surface.in_root_scope(|| {
-            if let Some(mut state) = dioxus_core::try_consume_context::<EmbedCardState>() {
-                state.count.set(0);
-            }
-            if let Some(em) = dioxus_core::try_consume_context::<HostEventEmitter>() {
-                em.with_batch(|buf| {
-                    let _ = emit_embed_card_on_increment(
-                        SurfaceId::ROOT,
-                        NodeId::ROOT,
-                        TimestampUs(0),
-                        0,
-                        "reset".to_owned(),
-                        buf,
-                    );
-                });
-            }
+        surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                if let Some(state) = try_use_context::<EmbedCardState>() {
+                    state.count.set(0);
+                }
+                if let Some(em) = try_use_context::<HostEventEmitter>() {
+                    em.with_batch(|buf| {
+                        let _ = emit_embed_card_on_increment(
+                            SurfaceId::ROOT,
+                            NodeId::ROOT,
+                            TimestampUs(0),
+                            0,
+                            "reset".to_owned(),
+                            buf,
+                        );
+                    });
+                }
+            });
         });
         true
     }
 
-    fn measure(surface: &mut DioxusSurface, constraints: NvSizeConstraints) -> NvIntrinsicSize {
+    fn measure(surface: &mut ReactiveSurface, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let props = surface
-            .in_root_scope(dioxus_core::try_consume_context::<HostProps>)
-            .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
+            .run_in_runtime(|| {
+                in_scope(ScopeId::ROOT, || {
+                    try_use_context::<HostProps>()
+                        .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
+                })
+            })
             .unwrap_or_default();
-        let rows = if props.tags.is_empty() { 0.0 } else { 1.0 + ((props.tags.len() - 1) / 3) as f32 };
+        let rows = if props.tags.is_empty() {
+            0.0
+        } else {
+            1.0 + ((props.tags.len() - 1) / 3) as f32
+        };
         let pref_h = BASE_CARD_HEIGHT + rows * TAGS_ROW_HEIGHT;
         NvIntrinsicSize {
             width: clamp_axis(INTRINSIC_CARD_WIDTH, constraints.min_w, constraints.max_w),
@@ -108,7 +122,7 @@ impl DioxusAppSpec for EmbedCardAppSpec {
 }
 
 /// Host-agnostic `NvApp` implementation exported by `libembed_card.{dylib,so,dll,a}`.
-pub type EmbedCardNvApp = DioxusSurfaceApp<EmbedCardAppSpec>;
+pub type EmbedCardNvApp = ReactiveSurfaceApp<EmbedCardAppSpec>;
 
 /// Constructs a standalone [`EmbedCardNvApp`] for static hosts and headless integration tests.
 #[must_use]
