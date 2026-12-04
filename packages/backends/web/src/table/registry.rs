@@ -30,8 +30,8 @@ impl WebTableCaps {
     pub const SSR_SLOT: Self = Self(1 << 7);
     pub const SSR_TEXT: Self = Self(1 << 8);
     pub const VALUE_CONTROL: Self = Self(1 << 9);
-    /// Conservative mask enabling every capability flag.
-    pub const ALL: Self = Self(0x03FF);
+    /// Conservative mask enabling every non-control capability flag (`VALUE_CONTROL` is opt-in).
+    pub const ALL: Self = Self(0x01FF);
 
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }

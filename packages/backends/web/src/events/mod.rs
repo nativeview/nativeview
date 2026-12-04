@@ -4,6 +4,7 @@
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag_targets;
 pub mod keys;
+pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(test)] mod keys_tests;
 #[cfg(target_arch = "wasm32")] pub mod native;
 #[cfg(all(not(target_arch = "wasm32"), test))] pub(crate) mod native;

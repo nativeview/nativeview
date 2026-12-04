@@ -130,7 +130,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     );
 
     // Rich tree at 1.5x HiDPI (390x300 physical): scroll container (with sticky header + cards +
-    // scrolled TextInput) + nested typography parent + bottom TextInput.
+    // scrolled focusable box) + nested typography parent + bottom focusable box.
     let (scroll_id, scrolled_input_id, input_id, typo_parent, mut cards) = {
         let mut tx = store.tx();
         tx.edit::<Layout>(NodeId::ROOT)
@@ -285,7 +285,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
         .expect("typo_parent laid out");
     assert!(
         ((input_rect.y + input_rect.height) * scale) <= ph as f32 + 1.0,
-        "bottom TextInput must be fully inside physical buffer ({ph}px)"
+        "bottom focusable box must be fully inside physical buffer ({ph}px)"
     );
 
     let mut buf_a = PixelBuffer::new(pw, ph);
@@ -296,7 +296,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     assert_ne!(
         slice_rect_pixels(&buf_a, input_rect, scale),
         slice_rect_pixels(&buf_b, input_rect, scale),
-        "bottom TextInput pixels must change between unfocused and focused at 1.5x"
+        "bottom focusable box pixels must change between unfocused and focused at 1.5x"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness focus bottom");
 
@@ -316,11 +316,11 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     assert_ne!(
         slice_rect_pixels(&buf_b, input_rect, scale),
         slice_rect_pixels(&buf_a, input_rect, scale),
-        "bottom TextInput pixels must change on value edit"
+        "bottom focusable box pixels must change on background edit"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness edit bottom");
 
-    // Verify scrolled TextInput focus + scroll shifts pixels cleanly.
+    // Verify scrolled focusable box focus + scroll shifts pixels cleanly.
     backend.set_focused_node(&store, Some(scrolled_input_id));
     backend.rasterize_with_store(&store, &mut buf_a, clear);
     backend.set_scroll_offset(&store, scroll_id, 0.0, 12.5);
@@ -328,7 +328,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
     assert_ne!(
         slice_rect_pixels(&buf_a, scrolled_rect, scale),
         slice_rect_pixels(&buf_b, scrolled_rect, scale),
-        "scrolled TextInput pixels must change on scroll"
+        "scrolled focusable box pixels must change on scroll"
     );
     assert_scene_matches_fresh_display_list(&mut backend, &store, w, h, "liveness scrolled input");
 

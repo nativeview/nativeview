@@ -105,8 +105,8 @@ pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
     retained_picture_bytes, DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode,
     ExternalTextureBinding, ExternalTextureQuery, FramePaintLayers, PaintLayer, PluginCanvas,
-    PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem, TextureFilter,
-    TextureRects,
+    PluginTextStyle, RemovedNodeCursor, RemovedNodeLog, SkiaPaintPhase, SkiaTableRegistry,
+    SkiaTableSystem, TextureFilter, TextureRects,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{

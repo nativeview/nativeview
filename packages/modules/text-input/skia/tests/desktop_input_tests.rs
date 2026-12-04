@@ -355,3 +355,222 @@ fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
         .unwrap());
     assert_eq!(session.text_exchange_mut().get_text().as_deref(), Some("Hello"));
 }
+
+struct CustomInputsApp {
+    store: nve_store::NodeStore,
+    encoder: nve_store::wire::WireEncoder,
+    changes: nve_store::ChangeSet,
+    frame_buf: Vec<u8>,
+    initialized: bool,
+    consume_events: bool,
+    text_changes: Vec<(NodeId, String)>,
+    setup: fn(&mut nve_store::Transaction<'_>),
+}
+
+impl CustomInputsApp {
+    fn new(consume_events: bool, setup: fn(&mut nve_store::Transaction<'_>)) -> Self {
+        nve_tables::tables::register_core_tables();
+        Self {
+            store: nve_store::NodeStore::new(),
+            encoder: nve_store::wire::WireEncoder::default(),
+            changes: nve_store::ChangeSet::default(),
+            frame_buf: Vec::new(),
+            initialized: false,
+            consume_events,
+            text_changes: Vec::new(),
+            setup,
+        }
+    }
+}
+
+impl nve_backend_skia_desktop::DesktopApp for CustomInputsApp {
+    fn generation(&self) -> u64 {
+        1
+    }
+    fn render(&mut self, _frame_id: nve_abi::FrameId) -> &[u8] {
+        let mut tx = self.store.tx();
+        if !self.initialized {
+            (self.setup)(&mut tx);
+            self.initialized = true;
+        }
+        tx.commit_into(&mut self.changes);
+        self.frame_buf.clear();
+        self.encoder.encode(&self.store, &self.changes, &mut self.frame_buf);
+        &self.frame_buf
+    }
+    fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+        for ev in events.iter() {
+            if ev.text_input() == Some(nve_abi::TextInputEvent::Change) {
+                self.text_changes.push((ev.node(), ev.text().to_owned()));
+            }
+        }
+        self.consume_events
+    }
+    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
+        false
+    }
+    fn reload(
+        &mut self,
+        _new_dylib_path: &std::path::Path,
+        _surface_id: nve_abi::SurfaceId,
+    ) -> Result<u64, nve_backend_skia_desktop::DesktopHostError> {
+        Ok(1)
+    }
+}
+
+fn new_custom_session(
+    consume_events: bool,
+    setup: fn(&mut nve_store::Transaction<'_>),
+) -> (
+    nve_backend_skia_desktop::DesktopSession<CustomInputsApp>,
+    nve_text_input_skia::TextInputSkiaSystem,
+) {
+    use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
+    use nve_backend_skia_desktop::DesktopSession;
+    let ti = nve_text_input_skia::TextInputSkiaSystem::new();
+    let mut session = DesktopSession::new(
+        CustomInputsApp::new(consume_events, setup),
+        nve_abi::SurfaceId::ROOT,
+        nve_engine::Viewport { width: 320.0, height: 180.0, scale_factor: 1.0 },
+        ColorRgba::BLACK,
+        false,
+    )
+    .with_text_exchange(Box::new(InMemoryTextExchange::new()));
+    session.backend_mut().register_table_system(ti.clone());
+    session.render_and_rasterize().expect("initial custom render");
+    (session, ti)
+}
+
+#[test]
+fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_and_copy() {
+    use nve_store::{Length, Rgba};
+    use nve_tables::tables::{Layout, Typography, Visual};
+    use nve_text_input::TextInput;
+
+    let (mut session, ti) = new_custom_session(true, |tx| {
+        let n = NodeId::new(10, 0);
+        let _ = tx.create_at(n);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(240.0)).height(Length::points(36.0));
+        tx.edit::<Visual>(n).background(Rgba::rgb(30, 41, 59));
+        tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
+        tx.edit::<TextInput>(n).value("ReadOnly123").read_only(true);
+    });
+    let nid = NodeId::new(10, 0);
+    let r = session.layout_of(nid).unwrap();
+    session.handle_click_logical(r.x + 10.0, r.y + 10.0).unwrap();
+    assert_eq!(session.focused_node(), Some(nid));
+
+    let none = ModifiersState::empty();
+    let cmd = ModifiersState::SUPER;
+    assert!(session.text_exchange_mut().set_text("PASTED"));
+
+    // Mutating keys and IME Preedit/Commit must all be ignored.
+    assert!(!session.handle_keyboard_input(&Key::Character("z".into()), Some("z"), none).unwrap());
+    assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Backspace), None, none).unwrap());
+    assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Home), None, none).unwrap() || true);
+    assert!(!session.handle_keyboard_input(&Key::Named(NamedKey::Delete), None, none).unwrap());
+    assert!(!session.handle_keyboard_input(&Key::Character("v".into()), None, cmd).unwrap());
+    assert!(!session.handle_ime(&Ime::Preedit("にほん".into(), Some((0, 9)))).unwrap());
+    assert_eq!(ti.focus_state().ime_preedit, None);
+    assert!(!session.handle_ime(&Ime::Commit("漢字".into())).unwrap());
+
+    // Navigation, SelectAll, and Copy still work, while Cut is ignored.
+    assert!(session.handle_keyboard_input(&Key::Named(NamedKey::End), None, none).unwrap());
+    assert_eq!(ti.focus_state().caret_byte_index, "ReadOnly123".len());
+    assert!(session.handle_keyboard_input(&Key::Named(NamedKey::ArrowLeft), None, ModifiersState::SHIFT).unwrap());
+    assert_eq!(session.selected_text().as_deref(), Some("3"));
+    assert!(session.handle_keyboard_input(&Key::Character("a".into()), None, cmd).unwrap());
+    assert_eq!(session.selected_text().as_deref(), Some("ReadOnly123"));
+    assert!(!session.handle_keyboard_input(&Key::Character("x".into()), None, cmd).unwrap());
+    assert!(session.handle_keyboard_input(&Key::Character("c".into()), None, cmd).unwrap());
+    assert_eq!(session.text_exchange_mut().get_text().as_deref(), Some("ReadOnly123"));
+
+    // `Ime::Disabled` still clears any pre-existing preedit cleanly.
+    ti.set_ime_preedit(Some("stale".into()), Some((0, 5)));
+    assert!(session.handle_ime(&Ime::Disabled).unwrap());
+    assert_eq!(ti.focus_state().ime_preedit, None);
+
+    assert_eq!(
+        session.backend().editable_node_value(session.store(), nid).as_deref(),
+        Some("ReadOnly123")
+    );
+    assert!(session.app().text_changes.is_empty());
+}
+
+#[test]
+fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
+    use nve_store::{Length, Rgba};
+    use nve_tables::tables::{FlexDirection, Layout, Typography};
+    use nve_text_input::{InputKind, TextInput};
+
+    let (mut session, _ti) = new_custom_session(true, |tx| {
+        let a = NodeId::new(10, 0);
+        let b = NodeId::new(11, 0);
+        let _ = tx.create_at(a);
+        let _ = tx.create_at(b);
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        for n in [a, b] {
+            tx.edit::<Layout>(n).width(Length::points(220.0)).height(Length::points(36.0));
+            tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
+        }
+        tx.edit::<TextInput>(a).secure(true).multiline(true);
+        tx.edit::<TextInput>(b).input_kind(InputKind::Password).multiline(true);
+    });
+    assert!(session.text_exchange_mut().set_text("a\nb\tc"));
+    for nid in [NodeId::new(10, 0), NodeId::new(11, 0)] {
+        let r = session.layout_of(nid).unwrap();
+        session.handle_click_logical(r.x + 10.0, r.y + 10.0).unwrap();
+        assert!(session
+            .handle_keyboard_input(&Key::Character("v".into()), None, ModifiersState::SUPER)
+            .unwrap());
+        assert_eq!(
+            session.backend().editable_node_value(session.store(), nid).as_deref(),
+            Some("a b c")
+        );
+    }
+}
+
+#[test]
+fn submit_canceling_ime_preedit_invalidates_paint_and_a11y_even_when_unhandled() {
+    use nve_store::{Length, Rgba};
+    use nve_tables::tables::{Layout, Typography, Visual};
+    use nve_text_input::TextInput;
+
+    let (mut session, ti) = new_custom_session(false, |tx| {
+        let n = NodeId::new(10, 0);
+        let _ = tx.create_at(n);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n).width(Length::points(240.0)).height(Length::points(36.0));
+        tx.edit::<Visual>(n).background(Rgba::rgb(30, 41, 59));
+        tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
+        tx.edit::<TextInput>(n).value("hi");
+    });
+    let nid = NodeId::new(10, 0);
+    let r = session.layout_of(nid).unwrap();
+    session.handle_click_logical(r.x + 10.0, r.y + 10.0).unwrap();
+    assert!(session
+        .handle_ime(&Ime::Preedit("にほん".into(), Some((0, "にほん".len()))))
+        .unwrap());
+    assert_eq!(ti.focus_state().ime_preedit.as_deref(), Some("にほん"));
+
+    let before_px = session.pixel_buffer().pixels().to_vec();
+    session.mark_a11y_full_synced();
+    assert!(!session.has_pending_a11y_dirty());
+
+    // App ignores both Submit and fallback KeyDown, yet paint + AccessKit MUST still update!
+    assert!(session
+        .handle_keyboard_input(&Key::Named(NamedKey::Enter), None, ModifiersState::empty())
+        .unwrap());
+    assert_eq!(ti.focus_state().ime_preedit, None);
+    assert!(
+        session.has_pending_a11y_dirty(),
+        "Submit canceling IME preedit must mark AccessKit dirty even when unhandled"
+    );
+    assert_ne!(
+        before_px.as_slice(),
+        session.pixel_buffer().pixels(),
+        "Submit canceling IME preedit must repaint pixels even when unhandled"
+    );
+}

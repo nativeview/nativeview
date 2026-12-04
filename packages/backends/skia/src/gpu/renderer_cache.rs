@@ -229,6 +229,11 @@ impl SkiaRendererCaches {
         super::memory_pressure::trim_renderer_caches(self, level);
     }
 
+    pub(crate) fn forget_removed_nodes(&mut self, log: &crate::table_system::RemovedNodeLog) {
+        self.plugins.forget_removed_nodes(log);
+        for (_, _, c) in &mut self.direct_caches { c.forget_removed_nodes(log); }
+    }
+
     pub(crate) fn clear_all(&mut self) {
         self.base_typefaces.clear();
         self.text_blobs.clear();

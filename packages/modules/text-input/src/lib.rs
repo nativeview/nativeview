@@ -70,6 +70,14 @@ pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
     ti.secure() || ti.input_kind() == InputKind::Password
 }
 
+/// The single multiline rule: a [`TextInput`] is effectively multiline only when `multiline` is
+/// set **and** it is not a password input (so `secure && multiline` or `Password && multiline`
+/// never degrades to plaintext `<textarea>` or accepts pasted `\n`/`\t`).
+#[inline]
+pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
+    ti.multiline() && !is_password_input(ti)
+}
+
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nve.text_input").0);
 const _: () = assert!(TextInput::DESC.words() == 12);
 const _: () = assert!(TextInput::DESC.events_word == 0);

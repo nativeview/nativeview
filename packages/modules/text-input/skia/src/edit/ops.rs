@@ -2,7 +2,7 @@
 //! classification, and geometry/value helpers for [`crate::TextInputSkiaSystem`].
 
 use nve_abi::{EventFlags, NodeId, TextInputEvent};
-use nve_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx, DEFAULT_FONT_WEIGHT};
+use nve_backend_skia::{CosmicTextEngine, EditKeyInput, SkiaEditCtx};
 use nve_engine::editing::{
     clamp_grapheme_boundary, next_grapheme_boundary, normalize_line_endings,
     prev_grapheme_boundary,
@@ -12,7 +12,7 @@ use nve_store::NodeStore;
 
 use crate::geometry::{
     compute_text_input_inner_rect, compute_text_input_scroll_x, cursor_byte_index_at_local_x,
-    is_secure_node, is_text_input_node, raw_text_input_value, resolved_font_size,
+    is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
 };
 use crate::TextInputSkiaState;
 
@@ -261,8 +261,10 @@ pub(crate) fn move_caret_visual(
     text: &str,
     caret: usize,
     delta: i32,
+    font_size: f32,
+    font_weight: u16,
 ) -> usize {
-    let shaped = text_engine.shape_single_line(text, 14.0, DEFAULT_FONT_WEIGHT);
+    let shaped = text_engine.shape_single_line(text, font_size, font_weight);
     shaped.move_caret_visual(text, caret, delta)
 }
 
@@ -319,7 +321,7 @@ pub(crate) fn cursor_index_at_x_inner(
     logical_x: f32,
 ) -> Option<usize> {
     let committed = effective_value(state, store, node)?;
-    let font_size = resolved_font_size(store, node, 13.0);
+    let (font_size, font_weight) = resolved_typography(store, node);
     let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
     let is_secure = is_secure_node(store, node);
     let scroll_x = if state.focus.focused_node == Some(node) {
@@ -328,7 +330,7 @@ pub(crate) fn cursor_index_at_x_inner(
             &committed,
             state.focus.caret_byte_index,
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure,
             text_rect.width,
         )
@@ -340,7 +342,7 @@ pub(crate) fn cursor_index_at_x_inner(
         text_engine,
         &committed,
         font_size,
-        DEFAULT_FONT_WEIGHT,
+        font_weight,
         is_secure,
         local_x,
     ))

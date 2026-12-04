@@ -306,6 +306,19 @@ impl<T, V> Clone for Prop<T, V> {
 }
 impl<T, V> Copy for Prop<T, V> {}
 
+impl<T, V> Prop<T, V> {
+    /// Bitmask in word `0` (`__explicit`) for an `#[nve_table(inherited)]` field, or `0` on
+    /// non-inherited tables.
+    #[inline(always)]
+    pub const fn explicit_mask(self) -> u32 {
+        if self.explicit_bit < 32 {
+            1u32 << self.explicit_bit
+        } else {
+            0
+        }
+    }
+}
+
 impl<T: NveTable, V: ScalarField> Prop<T, V> {
     /// Constructs a scalar property handle for `T`.
     ///

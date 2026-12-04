@@ -18,6 +18,9 @@ use nve_store::NodeId;
 
 use crate::events::EventSinks;
 
+/// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
+pub const IME_PROCESS_KEY_CODE: u32 = 229;
+
 /// Arrow-key axes a focused composite widget consumes itself (WAI-ARIA keyboard models), so
 /// spatial navigation must let them through.
 #[repr(transparent)]
@@ -403,9 +406,6 @@ mod wasm {
     use crate::events_dom::{EventSinks, WebKeyBeforeAppCtx, WebRootEventSinks};
     use crate::table_system::WebTableSystem;
 
-    /// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
-    const IME_PROCESS_KEY_CODE: u32 = 229;
-
     /// `(in_text_input, is_multiline_input)` for a keydown target.
     fn editable_control_kind(el: &web_sys::Element) -> (bool, bool) {
         if el.dyn_ref::<web_sys::HtmlTextAreaElement>().is_some() {
@@ -463,7 +463,7 @@ mod wasm {
         el: Option<web_sys::Element>,
     ) -> u8 {
         if ke.is_composing()
-            || ke.key_code() == IME_PROCESS_KEY_CODE
+            || ke.key_code() == super::IME_PROCESS_KEY_CODE
             || controls.borrow().iter().any(|s| s.is_composing())
         {
             return crate::document_host::KEY_CONSUMED;

@@ -3,7 +3,6 @@
 //! - Heap-backed `Binary` typefaces enforce `MAX_COPIED_TYPEFACE_BYTES` while mmap faces charge `0`
 //! - Dynamic-table (`table_desc == None`) resource-word invalidation + hash-set path (`> 4` resources)
 //! - Oversized transient plugin draw shrinks `plugin_buf` / `plugin_rgba` scratch buffers
-//! - Focused `TextInput` caret snapping clamps inside `text_rect` clip at right edge & extreme scale
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;

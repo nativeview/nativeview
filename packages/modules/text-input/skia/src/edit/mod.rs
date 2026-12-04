@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TextInputEvent, TimestampUs};
 use nve_backend_skia::{
     A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
-    EditOutcome, SkiaEditCtx, SkiaEditHandler, DEFAULT_FONT_WEIGHT,
+    EditOutcome, SkiaEditCtx, SkiaEditHandler,
 };
 use nve_engine::editing::{
     clamp_grapheme_boundary, paragraph_bounds_at, word_bounds_at, TextFocusState,
@@ -19,7 +19,7 @@ use nve_tables::a11y_action::char_index_to_byte_offset;
 
 use crate::geometry::{
     compute_ime_cursor_rect, compute_text_input_inner_rect, is_multiline_node, is_read_only_node,
-    is_secure_node, is_text_input_node, raw_text_input_value, resolved_font_size,
+    is_secure_node, is_text_input_node, raw_text_input_value, resolved_typography,
 };
 use crate::{TextInputSkiaState, TextInputSkiaSystem};
 
@@ -169,7 +169,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return None;
         }
         let committed = effective_value(&st, store, node)?;
-        let font_size = resolved_font_size(store, node, 13.0);
+        let (font_size, font_weight) = resolved_typography(store, node);
         let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
         Some(compute_ime_cursor_rect(
             text_engine,
@@ -177,7 +177,7 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             st.focus.caret_byte_index,
             st.focus.ime_preedit.as_deref(),
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure_node(store, node),
             text_rect,
             scale_factor,
@@ -193,10 +193,14 @@ impl SkiaEditHandler for TextInputSkiaSystem {
         if !is_text_input_node(ctx.store, node) {
             return EditOutcome::default();
         }
+        let read_only = is_read_only_node(ctx.store, node);
         let mut st = self.lock_state();
         match event {
             EditImeEvent::Enabled => EditOutcome::default(),
             EditImeEvent::Preedit { text, cursor } => {
+                if read_only {
+                    return EditOutcome::default();
+                }
                 let was_composing = st.focus.ime_preedit.is_some();
                 if text.is_empty() {
                     if !was_composing {
@@ -234,6 +238,9 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                 }
             }
             EditImeEvent::Commit(committed) => {
+                if read_only {
+                    return EditOutcome::default();
+                }
                 let had_preedit = st.focus.ime_preedit.is_some();
                 if committed.is_empty() {
                     if !had_preedit {

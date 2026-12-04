@@ -354,11 +354,10 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 phase,
             } => {
                 if let Some(plugins) = self.plugins {
-                    let (font_size, font_weight) = scene
-                        .chunk_for_node(node_id)
-                        .map_or((14.0, crate::text::DEFAULT_FONT_WEIGHT), |m| {
-                            (m.resolved_text.font_size, m.resolved_text.font_weight)
-                        });
+                    let (font_size, font_weight) = scene.chunk_for_node(node_id).map_or_else(
+                        || nve_tables::tables::resolve_inherited_font(plugins.0, node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT),
+                        |m| (nve_tables::tables::resolve_inherited_font_or_override(plugins.0, node_id, m.resolved_text.font_size, 14.0), m.resolved_text.font_weight),
+                    );
                     crate::gpu::plugin::direct::draw_plugin_op(
                         self.canvas,
                         self.font_mgr,
@@ -419,7 +418,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     let context_tag = 0u32;
     if let Some((_, registry)) = plugins {
         registry.begin_frame();
-        caches.plugins.forget_removed_nodes(registry.removed_nodes());
+        caches.forget_removed_nodes(registry.removed_nodes());
     }
     caches.external_textures.begin_frame();
 

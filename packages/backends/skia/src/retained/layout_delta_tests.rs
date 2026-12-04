@@ -504,7 +504,7 @@ fn focus_recovery_double_layout_and_noop_relayout_commits_match_oracle() {
 }
 
 #[test]
-fn text_content_and_text_input_attach_detach_rebuild_stacking_plan_and_match_oracle() {
+fn text_content_attach_detach_rebuilds_stacking_plan_and_matches_oracle() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let box_node = {

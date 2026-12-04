@@ -205,7 +205,7 @@ impl SkiaCanvasRenderer {
         let context_tag = 0u32;
         if let Some((_, registry)) = plugins {
             registry.begin_frame();
-            caches.plugins.forget_removed_nodes(registry.removed_nodes());
+            caches.forget_removed_nodes(registry.removed_nodes());
         }
         caches.external_textures.begin_frame();
 
@@ -386,15 +386,7 @@ impl SkiaCanvasRenderer {
                         } else {
                             crate::table_system::SkiaPaintPhase::Foreground
                         };
-                        let (font_size, font_weight) = plugins
-                            .0
-                            .try_row::<nve_tables::tables::Typography>(*node_id)
-                            .map_or((14.0, crate::text::DEFAULT_FONT_WEIGHT), |t| {
-                                (
-                                    if t.font_size() > 0.0 { t.font_size() } else { 14.0 },
-                                    if t.font_weight() > 0 { t.font_weight() } else { crate::text::DEFAULT_FONT_WEIGHT },
-                                )
-                            });
+                        let (font_size, font_weight) = nve_tables::tables::resolve_inherited_font(plugins.0, *node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT);
                         crate::gpu::plugin::direct::draw_plugin_op(
                             canvas,
                             &self.font_mgr,

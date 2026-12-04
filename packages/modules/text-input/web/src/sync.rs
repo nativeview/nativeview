@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 
-/// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
-pub const IME_PROCESS_KEY_CODE: u32 = 229;
+pub use nve_backend_web::IME_PROCESS_KEY_CODE;
+#[cfg(target_arch = "wasm32")]
+pub use nve_backend_web::{read_dom_control_value, write_dom_control_value};
 
 /// Tracks active CJK/dead-key IME composition state so `input` / `keydown` Enter commits do not
 /// prematurely trigger search/submit callbacks.
@@ -70,8 +71,10 @@ impl InputSyncTracker {
     #[inline]
     pub fn on_backend_value_sync(&mut self, node_id: NodeId, value: &str) {
         if let Some(prev) = self.last_values.get_mut(&node_id) {
-            prev.clear();
-            prev.push_str(value);
+            if prev != value {
+                prev.clear();
+                prev.push_str(value);
+            }
         } else {
             self.last_values.insert(node_id, value.to_owned());
         }
@@ -80,13 +83,12 @@ impl InputSyncTracker {
     /// Commits a backend-driven control value. Adopted SSR controls still awaiting 3-way
     /// hydration reconciliation (`deferred`) keep the user's pre-hydration DOM value, so neither
     /// the DOM nor this echo baseline may take `value` yet (else typing the server value back
-    /// would be swallowed as an echo). Returns whether the caller should write `value` to the DOM.
+    /// would be swallowed as an echo). Always returns `true` when `!deferred` so the caller checks
+    /// live `el.value() != val` (preserving caret on unchanged DOM values while repopulating
+    /// freshly retagged `<input>`↔`<textarea>` elements and fixing diverged DOM values).
     #[inline]
     pub fn on_backend_value_commit(&mut self, node_id: NodeId, value: &str, deferred: bool) -> bool {
         if deferred {
-            return false;
-        }
-        if self.last_values.get(&node_id).is_some_and(|p| p == value) {
             return false;
         }
         self.on_backend_value_sync(node_id, value);
@@ -217,36 +219,3 @@ pub fn web_composition_cancel_on_blur(
     true
 }
 
-/// Live `.value` of an `<input>`, `<textarea>`, or `<select>` (`None` for any other element).
-#[cfg(target_arch = "wasm32")]
-pub fn read_dom_control_value(el: &web_sys::Element) -> Option<String> {
-    use wasm_bindgen::JsCast;
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        Some(inp.value())
-    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        Some(ta.value())
-    } else {
-        el.dyn_ref::<web_sys::HtmlSelectElement>()
-            .map(web_sys::HtmlSelectElement::value)
-    }
-}
-
-/// Writes `.value` on a live `<input>`, `<textarea>`, or `<select>` only when it differs, so an
-/// unchanged value never resets the caret or selection.
-#[cfg(target_arch = "wasm32")]
-pub fn write_dom_control_value(el: &web_sys::Element, val: &str) {
-    use wasm_bindgen::JsCast;
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val {
-            inp.set_value(val);
-        }
-    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        if ta.value() != val {
-            ta.set_value(val);
-        }
-    } else if let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>()
-        && sel.value() != val
-    {
-        sel.set_value(val);
-    }
-}

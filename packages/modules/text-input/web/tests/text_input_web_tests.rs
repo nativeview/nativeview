@@ -12,7 +12,9 @@ use nve_backend_web::{
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
-use nve_text_input::{AutofillHint, InputKind, InputMode, TextInput, TextInputEvent};
+use nve_text_input::{
+    effective_multiline, AutofillHint, InputKind, InputMode, TextInput, TextInputEvent,
+};
 use nve_text_input_web::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, ImeCompositionGuard, InputSyncTracker, TextInputWebSystem,
@@ -140,34 +142,115 @@ fn core_and_module_text_input_rows_co_register_transparently() {
 }
 
 #[test]
+fn password_inputs_with_multiline_always_render_password_input_never_textarea() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (mut web, _) = new_web_with_text_input();
+
+    let (sec_multi, kind_multi, plain_multi) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+        tx.edit::<TextInput>(a)
+            .secure(true)
+            .multiline(true)
+            .value("top-secret-1");
+        tx.edit::<TextInput>(b)
+            .input_kind(InputKind::Password)
+            .multiline(true)
+            .value("top-secret-2");
+        tx.edit::<TextInput>(c)
+            .multiline(true)
+            .value("visible-notes");
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+
+    assert!(!effective_multiline(store.try_row::<TextInput>(sec_multi).unwrap()));
+    assert!(!effective_multiline(store.try_row::<TextInput>(kind_multi).unwrap()));
+    assert!(effective_multiline(store.try_row::<TextInput>(plain_multi).unwrap()));
+
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    assert_eq!(ssr.html.matches("type=\"password\"").count(), 2, "{}", ssr.html);
+    assert_eq!(ssr.html.matches("<input ").count(), 2, "{}", ssr.html);
+    assert_eq!(ssr.html.matches("<textarea ").count(), 1, "{}", ssr.html);
+    assert!(ssr.html.contains("value=\"top-secret-1\""), "{}", ssr.html);
+    assert!(ssr.html.contains("value=\"top-secret-2\""), "{}", ssr.html);
+    assert!(ssr.html.contains(">visible-notes</textarea>"), "{}", ssr.html);
+}
+
+#[test]
 fn input_sync_tracker_suppresses_echoes_and_respects_hydration_deferral() {
     let mut tracker = InputSyncTracker::new();
     let id = NodeId::new(2, 0);
 
     // Deferred hydration commit must NOT write DOM or overwrite baseline.
     assert!(!tracker.on_backend_value_commit(id, "server", true));
-    // Non-deferred commit writes DOM when value differs, then suppresses identical echo.
+    // Non-deferred commit always returns `true` so callers check live `el.value() != val`
+    // (preserving caret when DOM already matches while fixing retagged/diverged DOM elements).
     assert!(tracker.on_backend_value_commit(id, "hello", false));
-    assert!(!tracker.on_backend_value_commit(id, "hello", false));
+    assert!(tracker.on_backend_value_commit(id, "hello", false));
     assert_eq!(tracker.on_input_event(id, "hello".into(), false), None);
 
-    // Real user edit emits change and updates baseline so server echo does not rewrite DOM.
+    // Real user edit emits change and updates baseline; subsequent backend commit still allows
+    // live DOM check without echoing back through `on_input_event`.
     assert_eq!(
         tracker.on_input_event(id, "hello!".into(), false),
         Some("hello!".into())
     );
-    assert!(!tracker.on_backend_value_commit(id, "hello!", false));
+    assert!(tracker.on_backend_value_commit(id, "hello!", false));
+    assert_eq!(tracker.on_input_event(id, "hello!".into(), false), None);
 
-    // Composition input updates baseline without emitting TextChange.
+    // Composition input does not emit TextChange.
     assert_eq!(tracker.on_input_event(id, "に".into(), true), None);
-    // Committing another value while composing updates baseline on non-composing end.
     assert_eq!(
         tracker.on_input_event(id, "日".into(), false),
         Some("日".into())
     );
 
     tracker.remove(id);
-    assert!(tracker.on_backend_value_commit(id, "日", false));
+    assert_eq!(
+        tracker.on_input_event(id, "日".into(), false),
+        Some("日".into())
+    );
+}
+
+#[test]
+fn retag_with_unchanged_value_still_repopulates_dom_and_updates_tag() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (mut web, sys) = new_web_with_text_input();
+
+    let inp = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n).value("keep-me").multiline(false);
+        tx.commit_into(&mut changes);
+        n
+    };
+    web.commit(&store, &changes).unwrap();
+    assert!(web.render_ssr(&store).html.contains("<input "));
+
+    // Retag `<input>` -> `<textarea>` with the exact same value: tracker must still request DOM
+    // sync (`on_backend_value_commit == true`) so the freshly created `<textarea>` is populated.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TextInput>(inp).multiline(true);
+        tx.commit_into(&mut changes);
+    }
+    assert!(sys.lock_sync_tracker().on_backend_value_commit(inp, "keep-me", false));
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    assert!(ssr.html.contains("<textarea "), "{}", ssr.html);
+    assert!(ssr.html.contains(">keep-me</textarea>"), "{}", ssr.html);
+    assert_eq!(
+        sys.lock_sync_tracker().on_input_event(inp, "keep-me".into(), false),
+        None
+    );
 }
 
 #[test]
@@ -441,5 +524,9 @@ fn commit_updates_and_removes_text_input_node_cleanly() {
         tx.commit_into(&mut changes);
     }
     web.commit(&store, &changes).unwrap();
-    assert!(sys.lock_sync_tracker().on_backend_value_commit(inp, "updated", false));
+    assert_eq!(
+        sys.lock_sync_tracker().on_input_event(inp, "updated".into(), false),
+        Some("updated".into()),
+        "removing node must forget its echo-suppression baseline"
+    );
 }

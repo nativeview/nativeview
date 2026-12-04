@@ -287,11 +287,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.event_batch_scratch = batch;
         match outcome {
             EditKeyOutcome::Consumed { visual_changed } => {
-                if visual_changed
-                    && let Some(fid) = focused_id
-                {
-                    self.mark_a11y_dirty(fid);
-                }
+                if visual_changed && let Some(fid) = focused_id { self.mark_a11y_dirty(fid); }
                 if !edit_events.is_empty() {
                     self.dispatch_and_redraw(&edit_events)?;
                 } else if visual_changed {
@@ -299,41 +295,21 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
                 Ok(true)
             }
-            EditKeyOutcome::EmitOrFallbackKeydown { key: fallback_key } => {
+            EditKeyOutcome::EmitOrFallbackKeydown { key: fallback_key, visual_changed } => {
+                if visual_changed && let Some(fid) = focused_id { self.mark_a11y_dirty(fid); }
                 if self.dispatch_app_events(edit_events.as_validated()) {
                     self.render_and_rasterize()?;
                     Ok(true)
                 } else {
-                    self.handle_keydown_ex(
-                        fallback_key,
-                        if code.is_empty() { fallback_key } else { code },
-                        meta,
-                        ctrl,
-                        shift,
-                        alt,
-                        is_repeat,
-                        false,
-                        true,
-                    )
+                    let fb = if code.is_empty() { fallback_key } else { code };
+                    let handled = self.handle_keydown_ex(fallback_key, fb, meta, ctrl, shift, alt, is_repeat, false, true)?;
+                    if !handled && visual_changed { self.rasterize_current(); }
+                    Ok(handled || visual_changed)
                 }
             }
             EditKeyOutcome::ForwardKeydown => {
-                let fallback_code = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE {
-                    "Escape"
-                } else {
-                    code
-                };
-                self.handle_keydown_ex(
-                    key_str,
-                    fallback_code,
-                    meta,
-                    ctrl,
-                    shift,
-                    alt,
-                    is_repeat,
-                    ime_composing,
-                    true,
-                )
+                let fb = if code.is_empty() && key_str == nve_abi::CLOSE_KEY_ESCAPE { "Escape" } else { code };
+                self.handle_keydown_ex(key_str, fb, meta, ctrl, shift, alt, is_repeat, ime_composing, true)
             }
             EditKeyOutcome::Ignored => Ok(false),
         }

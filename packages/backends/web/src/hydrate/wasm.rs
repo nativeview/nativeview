@@ -11,33 +11,6 @@ use crate::hydrate::{
 };
 use crate::{StyleSheetCache, WebBackend};
 
-fn read_hydrated_form_value(el: &web_sys::Element) -> Option<String> {
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        Some(inp.value())
-    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        Some(ta.value())
-    } else {
-        el.dyn_ref::<web_sys::HtmlSelectElement>()
-            .map(web_sys::HtmlSelectElement::value)
-    }
-}
-
-fn write_hydrated_form_value(el: &web_sys::Element, val: &str) {
-    if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-        if inp.value() != val {
-            inp.set_value(val);
-        }
-    } else if let Some(ta) = el.dyn_ref::<web_sys::HtmlTextAreaElement>() {
-        if ta.value() != val {
-            ta.set_value(val);
-        }
-    } else if let Some(sel) = el.dyn_ref::<web_sys::HtmlSelectElement>()
-        && sel.value() != val
-    {
-        sel.set_value(val);
-    }
-}
-
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
 export function nve_promote_dsd_stream_host(container) {
   const host = container && container.querySelector('[data-nve-dsd-host]');
@@ -359,7 +332,7 @@ impl SsrDomTree for LiveDom {
             "select" => select_markup_value(el),
             _ => el.get_attribute("value").unwrap_or_default(),
         };
-        let local = read_hydrated_form_value(el).unwrap_or_else(|| base.clone());
+        let local = crate::read_dom_control_value(el).unwrap_or_else(|| base.clone());
         HydratedControlState { base, local }
     }
 }
@@ -418,7 +391,7 @@ impl WebBackend {
     pub(crate) fn write_hydrated_control(&mut self, node: NodeId, value: &str) {
         self.renderer.deferred_controls.remove(&node);
         if let Some(el) = self.live_elements.get(&node) {
-            write_hydrated_form_value(el, value);
+            crate::write_dom_control_value(el, value);
         }
     }
 }

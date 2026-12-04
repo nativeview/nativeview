@@ -1,7 +1,6 @@
 //! Pass-2 dual-review regression guards for Commit 2 (`packages/backends/skia`):
 //! - Zero-copy `Data::from_filename` mmap vs `Binary` copied typeface backing & macOS emoji RSS cap
 //! - Inline variable-font variant drop on base typeface eviction (zero pinned `SkData` / false hits)
-//! - Device-pixel snapped focused-`TextInput` caret parity across fractional scales (`1.0..=2.0`)
 //! - Real rendered Software vs CPU Skia text-box parity (centroid, bbox, MAE) across RTL, emoji,
 //!   ligatures, wrapped Center/Right text, and fractional scales (`1.0, 1.25, 1.5, 1.75, 2.0`)
 //! - Multi-table late registration (`register_table_system`) & direct `table_registry_mut` invalidation

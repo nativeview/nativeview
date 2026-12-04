@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use nve_backend_skia::{
     CosmicTextEngine, DirectPaintCtx, PluginCanvas, SkiaEditHandler, SkiaPaintPhase,
-    SkiaTableSystem, DEFAULT_FONT_WEIGHT,
+    SkiaTableSystem,
 };
 use nve_engine::editing::{clamp_grapheme_boundary, TextFocusState};
 use nve_engine::LayoutRect;
@@ -28,7 +28,7 @@ use crate::edit::effective_value;
 use crate::geometry::{
     compute_ime_cursor_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
     cursor_byte_index_at_local_x, is_multiline_node, is_secure_node, is_text_input_node,
-    raw_text_input_value, resolved_font_size, selection_rects_for_range,
+    raw_text_input_value, resolved_typography, selection_rects_for_range,
 };
 
 #[derive(Debug, Default)]
@@ -113,7 +113,7 @@ impl TextInputSkiaSystem {
     ) -> Option<usize> {
         let st = self.lock_state();
         let committed = effective_value(&st, store, node)?;
-        let font_size = resolved_font_size(store, node, 13.0);
+        let (font_size, font_weight) = resolved_typography(store, node);
         let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
         let is_secure = is_secure_node(store, node);
         let scroll_x = if st.focus.focused_node == Some(node) {
@@ -122,7 +122,7 @@ impl TextInputSkiaSystem {
                 &committed,
                 st.focus.caret_byte_index,
                 font_size,
-                DEFAULT_FONT_WEIGHT,
+                font_weight,
                 is_secure,
                 text_rect.width,
             )
@@ -134,7 +134,7 @@ impl TextInputSkiaSystem {
             text_engine,
             &committed,
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure,
             local_x,
         ))
@@ -154,7 +154,7 @@ impl TextInputSkiaSystem {
         let Some(committed) = effective_value(&st, store, node) else {
             return Vec::new();
         };
-        let font_size = resolved_font_size(store, node, 13.0);
+        let (font_size, font_weight) = resolved_typography(store, node);
         let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
         let is_secure = is_secure_node(store, node);
         let scroll_x = compute_text_input_scroll_x(
@@ -162,7 +162,7 @@ impl TextInputSkiaSystem {
             &committed,
             st.focus.caret_byte_index,
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure,
             text_rect.width,
         );
@@ -172,7 +172,7 @@ impl TextInputSkiaSystem {
             start,
             end,
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure,
             text_rect,
             scroll_x,
@@ -193,7 +193,7 @@ impl TextInputSkiaSystem {
             return None;
         }
         let committed = effective_value(&st, store, node)?;
-        let font_size = resolved_font_size(store, node, 13.0);
+        let (font_size, font_weight) = resolved_typography(store, node);
         let text_rect = compute_text_input_inner_rect(store, node, visual_rect, font_size);
         Some(compute_ime_cursor_rect(
             text_engine,
@@ -201,7 +201,7 @@ impl TextInputSkiaSystem {
             st.focus.caret_byte_index,
             st.focus.ime_preedit.as_deref(),
             font_size,
-            DEFAULT_FONT_WEIGHT,
+            font_weight,
             is_secure_node(store, node),
             text_rect,
             scale_factor,

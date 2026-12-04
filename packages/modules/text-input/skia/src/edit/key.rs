@@ -9,7 +9,7 @@ use super::ops::{
     insert_text_at, move_caret_visual, sanitize_pasted_multiline, sanitize_pasted_single_line,
     FocusedKeyAction,
 };
-use crate::geometry::{is_multiline_node, is_secure_node};
+use crate::geometry::{is_multiline_node, is_read_only_node, is_secure_node, resolved_typography};
 use crate::TextInputSkiaState;
 
 pub(crate) fn handle_key_inner(
@@ -27,9 +27,14 @@ pub(crate) fn handle_key_inner(
         .and_then(|(s, e)| current.get(s..e))
         .map(str::to_owned);
     let composing = st.focus.ime_preedit.is_some();
+    let read_only = is_read_only_node(ctx.store, node);
+    let (font_size, font_weight) = resolved_typography(ctx.store, node);
 
     match classify_edit_key(key) {
         FocusedKeyAction::Insert(inserted) => {
+            if read_only {
+                return EditKeyOutcome::Ignored;
+            }
             let (next_val, next_caret) = insert_text_at(&current, caret, selection, &inserted);
             apply_text_change(st, ctx, node, next_val, next_caret, composing.then_some(""));
             EditKeyOutcome::Consumed {
@@ -37,6 +42,9 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Backspace => {
+            if read_only {
+                return EditKeyOutcome::Ignored;
+            }
             if composing {
                 st.focus.ime_preedit = None;
                 st.focus.ime_preedit_cursor = None;
@@ -61,6 +69,9 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Delete => {
+            if read_only {
+                return EditKeyOutcome::Ignored;
+            }
             let Some((next_val, next_caret)) = delete_forward(&current, caret, selection) else {
                 return EditKeyOutcome::Ignored;
             };
@@ -75,7 +86,14 @@ pub(crate) fn handle_key_inner(
             }
             let next_caret = match selection {
                 Some((s, _)) => s,
-                None => move_caret_visual(ctx.text_engine, &current, caret, -1),
+                None => move_caret_visual(
+                    ctx.text_engine,
+                    &current,
+                    caret,
+                    -1,
+                    font_size,
+                    font_weight,
+                ),
             };
             let changed = next_caret != caret || selection.is_some();
             let clamped = clamp_grapheme_boundary(&current, next_caret);
@@ -96,7 +114,14 @@ pub(crate) fn handle_key_inner(
             }
             let next_caret = match selection {
                 Some((_, e)) => e,
-                None => move_caret_visual(ctx.text_engine, &current, caret, 1),
+                None => move_caret_visual(
+                    ctx.text_engine,
+                    &current,
+                    caret,
+                    1,
+                    font_size,
+                    font_weight,
+                ),
             };
             let changed = next_caret != caret || selection.is_some();
             let clamped = clamp_grapheme_boundary(&current, next_caret);
@@ -142,7 +167,14 @@ pub(crate) fn handle_key_inner(
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let next_caret = move_caret_visual(ctx.text_engine, &current, caret, -1);
+            let next_caret = move_caret_visual(
+                ctx.text_engine,
+                &current,
+                caret,
+                -1,
+                font_size,
+                font_weight,
+            );
             if next_caret == caret {
                 return EditKeyOutcome::Ignored;
             }
@@ -157,7 +189,14 @@ pub(crate) fn handle_key_inner(
             if composing {
                 return EditKeyOutcome::Ignored;
             }
-            let next_caret = move_caret_visual(ctx.text_engine, &current, caret, 1);
+            let next_caret = move_caret_visual(
+                ctx.text_engine,
+                &current,
+                caret,
+                1,
+                font_size,
+                font_weight,
+            );
             if next_caret == caret {
                 return EditKeyOutcome::Ignored;
             }
@@ -213,6 +252,9 @@ pub(crate) fn handle_key_inner(
             EditKeyOutcome::Ignored
         }
         FocusedKeyAction::Cut => {
+            if read_only {
+                return EditKeyOutcome::Ignored;
+            }
             let Some((s, e)) = selection else {
                 return EditKeyOutcome::Ignored;
             };
@@ -231,6 +273,9 @@ pub(crate) fn handle_key_inner(
             }
         }
         FocusedKeyAction::Paste => {
+            if read_only {
+                return EditKeyOutcome::Ignored;
+            }
             let Some(raw_clip) = clipboard.get_text() else {
                 return EditKeyOutcome::Ignored;
             };
@@ -263,7 +308,10 @@ pub(crate) fn handle_key_inner(
             }
             ctx.events
                 .push_submit(ctx.surface_id, node, ctx.timestamp, &current);
-            EditKeyOutcome::EmitOrFallbackKeydown { key: "Enter" }
+            EditKeyOutcome::EmitOrFallbackKeydown {
+                key: "Enter",
+                visual_changed: composing,
+            }
         }
         FocusedKeyAction::Escape => {
             if composing {

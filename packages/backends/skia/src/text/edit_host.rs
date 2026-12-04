@@ -59,7 +59,7 @@ pub enum EditKeyOutcome {
     Consumed { visual_changed: bool },
     /// Control pushed a primary action event (e.g. submit) into `ctx.events`; if the app does not
     /// consume those events, the host falls back to forwarding a regular `KeyDown` for `key`.
-    EmitOrFallbackKeydown { key: &'static str },
+    EmitOrFallbackKeydown { key: &'static str, visual_changed: bool },
     /// Control did not handle the key itself; host should forward a regular `KeyDown` with
     /// `in_text_input = true`.
     ForwardKeydown,

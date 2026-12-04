@@ -10,13 +10,16 @@ pub mod sync;
 use core::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use nve_abi::hash::HashSet;
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::html::{push_text_escaped, write_attr};
 use nve_backend_web::{
     WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
 use nve_store::{NodeStore, NveTable, TableSlot};
-use nve_text_input::{is_password_input, InputKind, InputMode, TextInput, TextInputEvent};
+use nve_text_input::{
+    effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
+};
 
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -32,6 +35,7 @@ pub use sync::{read_dom_control_value, write_dom_control_value};
 #[derive(Debug, Clone, Default)]
 pub struct TextInputWebSystem {
     sync_tracker: Arc<Mutex<InputSyncTracker>>,
+    mounted_nodes: Arc<Mutex<HashSet<NodeId>>>,
     ime: Arc<ImeCompositionGuard>,
 }
 
@@ -49,6 +53,35 @@ impl TextInputWebSystem {
     #[inline]
     pub fn lock_sync_tracker(&self) -> MutexGuard<'_, InputSyncTracker> {
         self.sync_tracker.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lock_mounted(&self) -> MutexGuard<'_, HashSet<NodeId>> {
+        self.mounted_nodes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[inline]
+    pub fn mounted_node_count(&self) -> usize {
+        self.lock_mounted().len()
+    }
+
+    #[inline]
+    pub fn has_mounted_node(&self, node: NodeId) -> bool {
+        self.lock_mounted().contains(&node)
+    }
+
+    /// Whether this plugin needs root DOM listeners attached (`input`/`composition*`/`submit`),
+    /// scoped strictly to its own mounted `TextInput` nodes or `TextInput` event subscribers.
+    #[inline]
+    pub fn wants_root_listeners(&self, state: &WebEventState) -> bool {
+        self.mounted_node_count() > 0 || state.has_active_slot(TextInput::slot())
+    }
+
+    /// Whether an `input` event target `node` belongs to this `TextInput` plugin (and not to
+    /// another `VALUE_CONTROL` plugin such as `<select>`).
+    #[inline]
+    pub fn handles_input_target(&self, state: &WebEventState, node: NodeId) -> bool {
+        self.has_mounted_node(node)
+            || state.listens_slot(TextInput::slot(), node, TextInputEvent::Change.event_id())
     }
 }
 
@@ -101,7 +134,7 @@ impl WebTableSystem for TextInputWebSystem {
     #[inline]
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let ti = store.try_row::<TextInput>(node)?;
-        Some(if ti.multiline() { "textarea" } else { "input" })
+        Some(if effective_multiline(ti) { "textarea" } else { "input" })
     }
 
     fn write_ssr_attrs(
@@ -114,7 +147,8 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return;
         };
-        if !ti.multiline() {
+        let multiline = effective_multiline(ti);
+        if !multiline {
             if is_password_input(ti) {
                 write_attr("type", "password", out);
             } else {
@@ -133,7 +167,7 @@ impl WebTableSystem for TextInputWebSystem {
             write_attr("placeholder", ph, out);
         }
         let pat = ti.pattern();
-        if !pat.is_empty() && !ti.multiline() {
+        if !pat.is_empty() && !multiline {
             write_attr("pattern", pat, out);
         }
         if let Some(ac) = ti.autofill() {
@@ -160,7 +194,7 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return false;
         };
-        if !ti.multiline() {
+        if !effective_multiline(ti) {
             return false;
         }
         let v = ti.value();
@@ -183,6 +217,7 @@ impl WebTableSystem for TextInputWebSystem {
         surface_id: SurfaceId,
         events: &mut EventBatchBuf,
     ) {
+        self.lock_mounted().insert(node);
         self.lock_sync_tracker().on_backend_value_sync(node, resolved);
         if emit_upstream {
             events.push_text_change(surface_id, node, TimestampUs(0), resolved);
@@ -224,30 +259,21 @@ impl WebTableSystem for TextInputWebSystem {
         let Some(ti) = store.try_row::<TextInput>(node) else {
             return;
         };
+        self.lock_mounted().insert(node);
         let val = ti.value();
         let write_value = self
             .lock_sync_tracker()
             .on_backend_value_commit(node, val, ctx.is_hydration_deferred());
         #[cfg(target_arch = "wasm32")]
-        if let Some(el) = ctx.live_element {
-            use wasm_bindgen::JsCast;
-            if write_value {
-                write_dom_control_value(el, val);
-            }
-            if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-                if is_password_input(ti) {
-                    inp.set_type("password");
-                } else if ti.input_kind() == InputKind::Text {
-                    let _ = el.remove_attribute("type");
-                } else {
-                    inp.set_type(ti.input_kind().keyword());
-                }
-            }
+        if write_value
+            && let Some(el) = ctx.live_element
+        {
+            write_dom_control_value(el, val);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let _ = write_value;
 
-        if !ti.multiline() {
+        if !effective_multiline(ti) {
             if is_password_input(ti) {
                 ctx.set_attr(node, "type", "password");
             } else if ti.input_kind() == InputKind::Text {
@@ -302,10 +328,12 @@ impl WebTableSystem for TextInputWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        self.lock_mounted().remove(&node);
         self.lock_sync_tracker().remove(node);
     }
 
     fn reset(&self) {
+        self.lock_mounted().clear();
         self.lock_sync_tracker().clear();
         self.ime.on_composition_end();
     }
@@ -315,8 +343,7 @@ impl WebTableSystem for TextInputWebSystem {
         use wasm_bindgen::JsCast;
 
         let slot = TextInput::slot();
-        let want = ctx.state.value_control_count > 0 || ctx.state.has_active_slot(slot);
-        if !want {
+        if !self.wants_root_listeners(ctx.state) {
             ctx.detach();
             return;
         }
@@ -325,12 +352,16 @@ impl WebTableSystem for TextInputWebSystem {
         }
         let change_ev = TextInputEvent::Change.event_id();
         let submit_ev = TextInputEvent::Submit.event_id();
+        let comp_start_ev = TextInputEvent::CompositionStart.event_id();
+        let comp_update_ev = TextInputEvent::CompositionUpdate.event_id();
+        let comp_end_ev = TextInputEvent::CompositionEnd.event_id();
 
         // 1. `input` listener
         {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
             let sync = Arc::clone(&self.sync_tracker);
+            let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("input", false, move |ev| {
                 if ime.should_suppress_input() {
@@ -341,7 +372,8 @@ impl WebTableSystem for TextInputWebSystem {
                 };
                 let chain = nve_backend_web::collect_ancestors(&el, &r);
                 let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                    st.is_value_control(id) || st.listens_slot(slot, id, change_ev)
+                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                        || st.listens_slot(slot, id, change_ev)
                 }) else {
                     return;
                 };
@@ -360,12 +392,17 @@ impl WebTableSystem for TextInputWebSystem {
         {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
+            let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionstart", false, move |ev| {
                 let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                if let Some(&(id, _)) = nve_backend_web::collect_ancestors(&el, &r).first() {
+                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
+                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                        || st.listens_slot(slot, id, comp_start_ev)
+                }) {
                     sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, id, ts, q));
                 }
             });
@@ -375,12 +412,17 @@ impl WebTableSystem for TextInputWebSystem {
         {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
+            let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionupdate", false, move |ev| {
                 let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                if let Some(&(id, _)) = nve_backend_web::collect_ancestors(&el, &r).first() {
+                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
+                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                        || st.listens_slot(slot, id, comp_update_ev)
+                }) {
                     let data = ev
                         .dyn_ref::<web_sys::CompositionEvent>()
                         .and_then(web_sys::CompositionEvent::data)
@@ -395,12 +437,17 @@ impl WebTableSystem for TextInputWebSystem {
             let r = ctx.root.clone();
             let sinks = ctx.sinks.clone();
             let sync = Arc::clone(&self.sync_tracker);
+            let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
             ctx.on_root("compositionend", false, move |ev| {
                 let Some(el) = nve_backend_web::target_to_element(ev.target()) else {
                     return;
                 };
-                if let Some((id, target_el)) = nve_backend_web::collect_ancestors(&el, &r).first() {
+                let chain = nve_backend_web::collect_ancestors(&el, &r);
+                if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
+                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                        || st.listens_slot(slot, id, comp_end_ev)
+                }) {
                     let committed = ev
                         .dyn_ref::<web_sys::CompositionEvent>()
                         .and_then(web_sys::CompositionEvent::data)

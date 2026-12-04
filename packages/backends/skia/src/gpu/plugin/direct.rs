@@ -24,7 +24,7 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_primitives::apply_clip;
 use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
 use crate::table_system::{
-    draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, SkiaPaintPhase,
+    draw_shaped_or_bitmap, PluginTextCtx, PluginTextStyle, RemovedNodeLog, SkiaPaintPhase,
 };
 use crate::text::CosmicTextEngine;
 
@@ -157,6 +157,8 @@ pub trait DirectPluginCache: Any {
     fn trim_memory(&mut self, level: MemoryPressureLevel);
     /// Clears all cached entries.
     fn clear(&mut self);
+    /// Drops cached per-node entries for nodes removed since the last frame.
+    fn forget_removed_nodes(&mut self, _log: &RemovedNodeLog) {}
     /// Downcast handle for immutable inspection (e.g. telemetry/tests).
     fn as_any(&self) -> &dyn Any;
     /// Downcast handle for mutable access inside [`DirectPaintCtx::with_cache`].

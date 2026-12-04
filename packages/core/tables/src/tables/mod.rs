@@ -54,7 +54,8 @@ pub use visual::{
     ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
     TextDecoration, Transform, TransformMut, TransformRef, Typography, TypographyMut,
     TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace,
-    WordBreak, is_translucent_opacity,
+    WordBreak, is_translucent_opacity, resolve_inherited_font, resolve_inherited_font_explicit,
+    resolve_inherited_font_or_override,
 };
 
 pub use nve_abi::{

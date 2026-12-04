@@ -160,7 +160,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             events,
         };
         let outcome = handler.handle_key(&mut ctx, id, key, clipboard);
-        if matches!(outcome, EditKeyOutcome::Consumed { visual_changed: true }) {
+        if matches!(outcome, EditKeyOutcome::Consumed { visual_changed: true } | EditKeyOutcome::EmitOrFallbackKeydown { visual_changed: true, .. }) {
             self.invalidate_node_paint(store, id);
         }
         Some(outcome)

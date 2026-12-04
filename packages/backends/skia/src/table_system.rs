@@ -343,7 +343,7 @@ pub(crate) const REMOVED_NODE_LOG_CAP: usize = 4096;
 /// Position of a presenter in a [`RemovedNodeLog`]: which log (a registry and backend reset start a
 /// new one) and how many removals it has already applied.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct RemovedNodeCursor {
+pub struct RemovedNodeCursor {
     log: u64,
     seq: u64,
 }
@@ -352,7 +352,7 @@ pub(crate) struct RemovedNodeCursor {
 /// drops the pictures of removed nodes on its next frame instead of keeping them until LRU
 /// eviction or slot reuse.
 #[derive(Debug)]
-pub(crate) struct RemovedNodeLog {
+pub struct RemovedNodeLog {
     id: u64,
     /// Sequence number of `nodes[0]`.
     start: u64,
@@ -379,7 +379,7 @@ impl RemovedNodeLog {
 
     /// The cursor after every logged removal.
     #[inline]
-    pub(crate) fn end(&self) -> RemovedNodeCursor {
+    pub fn end(&self) -> RemovedNodeCursor {
         RemovedNodeCursor {
             log: self.id,
             seq: self.start + self.nodes.len() as u64,
@@ -389,7 +389,7 @@ impl RemovedNodeLog {
     /// Nodes removed after `cursor`, or `None` when `cursor` belongs to another log or the log
     /// already dropped part of the range (the caller must then forget everything).
     #[inline]
-    pub(crate) fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
+    pub fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
         if cursor.log != self.id || cursor.seq < self.start {
             return None;
         }

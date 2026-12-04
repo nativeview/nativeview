@@ -7,8 +7,8 @@ use std::any::Any;
 use nve_abi::hash::HashMap;
 use nve_abi::ColorRgba;
 use nve_backend_skia::{
-    DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle, FOCUS_RING_COLOR,
-    FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
+    DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle, RemovedNodeCursor,
+    RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
 };
 use nve_engine::editing::{clamp_grapheme_boundary, grapheme_count, TextFocusState};
 use nve_engine::LayoutRect;
@@ -99,6 +99,7 @@ struct InputPicKey {
 #[derive(Default)]
 struct TextInputPictureCache {
     entries: HashMap<NodeId, (InputPicKey, Picture)>,
+    removed_cursor: RemovedNodeCursor,
 }
 
 impl DirectPluginCache for TextInputPictureCache {
@@ -108,6 +109,21 @@ impl DirectPluginCache for TextInputPictureCache {
     }
     fn clear(&mut self) {
         self.entries.clear();
+    }
+    fn forget_removed_nodes(&mut self, log: &RemovedNodeLog) {
+        let end = log.end();
+        if end == self.removed_cursor {
+            return;
+        }
+        match log.since(self.removed_cursor) {
+            Some(removed) => {
+                for &node in removed {
+                    self.entries.remove(&node);
+                }
+            }
+            None => self.entries.clear(),
+        }
+        self.removed_cursor = end;
     }
     fn as_any(&self) -> &dyn Any {
         self

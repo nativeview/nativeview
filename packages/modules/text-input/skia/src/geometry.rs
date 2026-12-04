@@ -4,12 +4,13 @@
 use nve_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Layout, TextContent, Typography};
-use nve_text_input::{is_password_input, InputKind, TextInput};
+use nve_tables::tables::{resolve_inherited_font, Layout, TextContent};
+use nve_text_input::{effective_multiline, is_password_input, InputKind, TextInput};
 
-use nve_backend_skia::CosmicTextEngine;
+use nve_backend_skia::{CosmicTextEngine, DEFAULT_FONT_WEIGHT};
 
 pub(crate) const CARET_WIDTH: f32 = 2.0;
+pub const DEFAULT_TEXT_INPUT_FONT_SIZE: f32 = 14.0;
 
 #[inline]
 pub fn is_text_input_node(store: &NodeStore, id: NodeId) -> bool {
@@ -44,7 +45,7 @@ pub fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
 pub fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
     store
         .try_row::<TextInput>(id)
-        .is_some_and(|t| t.multiline())
+        .is_some_and(effective_multiline)
 }
 
 #[inline]
@@ -55,12 +56,13 @@ pub fn is_read_only_node(store: &NodeStore, id: NodeId) -> bool {
 }
 
 #[inline]
+pub fn resolved_typography(store: &NodeStore, id: NodeId) -> (f32, u16) {
+    resolve_inherited_font(store, id, DEFAULT_TEXT_INPUT_FONT_SIZE, DEFAULT_FONT_WEIGHT)
+}
+
+#[inline]
 pub fn resolved_font_size(store: &NodeStore, id: NodeId, fallback: f32) -> f32 {
-    store
-        .try_row::<Typography>(id)
-        .map(|t| t.font_size())
-        .filter(|&s| s > 0.0)
-        .unwrap_or(fallback)
+    resolve_inherited_font(store, id, fallback, DEFAULT_FONT_WEIGHT).0
 }
 
 #[inline]
