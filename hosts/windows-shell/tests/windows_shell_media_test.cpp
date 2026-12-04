@@ -181,7 +181,7 @@ void test_scene_inputs_and_pointer() {
 
   // Kinds and interaction.
   NVE_CHECK(node(host, kHeading).kind == h::NodeKind::Text && node(host, kHeading).text == "Settings");
-  NVE_CHECK(node(host, kLink).kind == h::NodeKind::Link && node(host, kImgUrl).kind == h::NodeKind::Image);
+  NVE_CHECK(node(host, kLink).kind == h::NodeKind::Link && node(host, kImgUrl).kind == h::NodeKind::Container);
   NVE_CHECK(node(host, kDisabled).interaction.disabled && !node(host, kDisabled).wants(NVE_INTERACTION_EVENT_PRESS));
 
   // Inherited typography reaches every text-bearing descendant; explicit values win.

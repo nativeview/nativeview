@@ -12,6 +12,7 @@ nve_define_apple_view_module(
     NveAppleImagePlugin.mm
   PUBLIC_INCLUDES
     Sources/NveAppleImageCore/include
+    ../cxx/include
     ../../media-fit/cxx/include
   FRAMEWORKS CoreGraphics ImageIO QuartzCore
 )

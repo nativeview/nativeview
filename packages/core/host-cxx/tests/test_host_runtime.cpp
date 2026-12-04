@@ -33,7 +33,7 @@ void test_writer_round_trip_and_retained_tree() {
   Nve2Writer& w = h.w;
   w.create(1u);
   for (uint32_t id = 2u; id <= 6u; ++id) w.create(id);
-  // 2: column with inherited typography; 3: text; 4: image; 5: text input; 6: scroll.
+  // 2: column with inherited typography; 3: text; 4: link+relations; 5: text input; 6: scroll.
   w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
   w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
   // overflow_x / overflow_y share word 6: both must survive.
@@ -44,10 +44,10 @@ void test_writer_round_trip_and_retained_tree() {
   w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "héllo");
   w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
   w.set(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
-  const std::vector<uint8_t> src = encode_image_url("file:///tmp/a.png");
-  w.define_resource(7u, kImageSrcKind, src);
-  w.set(4u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 7u);
-  w.set(4u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, NVE_IMAGE_FIT_CONTAIN);
+  const std::vector<uint8_t> rel = encode_aria_relations(AriaRelations{"panel-a", {}, {}, {}});
+  w.define_resource(7u, kAriaRelationsKind, rel);
+  w.set_str(4u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com");
+  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
   w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(40.0f));
   w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "typed");
   w.set_str(5u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Name");
@@ -74,7 +74,7 @@ void test_writer_round_trip_and_retained_tree() {
   CHECK(r.views[3].style.font_size == 20.0f && r.views[3].style.color == rgba(9, 9, 9));  // inherited
   CHECK(r.views[3].style.font_weight == 700u);                                             // own
   CHECK(r.views[3].local.x == 0.0f && r.views[3].local.width == 200.0f);
-  CHECK(r.views[4].kind == NodeKind::Image && r.views[4].image_src == 7u);
+  CHECK(r.views[4].kind == NodeKind::Link && r.views[4].relations == 7u);
   CHECK(r.views[4].local.y == 30.0f);  // parent-relative
   CHECK(r.views[5].kind == NodeKind::TextInput && r.views[5].value == "typed" && r.views[5].label == "Name");
   CHECK(r.views[6].kind == NodeKind::Scroll);
@@ -85,14 +85,14 @@ void test_writer_round_trip_and_retained_tree() {
       const NodeData col = read_node(guard->reader(), h.tables, 2u, TextStyle{});
       CHECK(col.visual.overflow_x == NVE_OVERFLOW_HIDDEN && col.visual.overflow_y == NVE_OVERFLOW_SCROLL);
       CHECK(col.scrollable() && !col.wants(NVE_INTERACTION_EVENT_PRESS));
-      const NodeData img = read_node(guard->reader(), h.tables, 4u, TextStyle{});
-      CHECK(img.image.fit == NVE_IMAGE_FIT_CONTAIN);
-      const auto res = guard->resource(img.image.src);
-      CHECK(res && res->kind == kImageSrcKind);
-      const auto decoded = res ? decode_image_src(res->bytes) : std::nullopt;
-      CHECK(decoded && decoded->is_url() && decoded->url == "file:///tmp/a.png");
-      CHECK(img.content.x == 0.0f && img.content.y == 0.0f && img.content.width == img.rect.width &&
-            img.content.height == img.rect.height);  // no border, no padding
+      const NodeData lnk = read_node(guard->reader(), h.tables, 4u, TextStyle{});
+      CHECK(lnk.href == "https://example.com");
+      const auto res = guard->resource(lnk.a11y.relations);
+      CHECK(res && res->kind == kAriaRelationsKind);
+      const auto decoded = res ? decode_aria_relations(res->bytes) : std::nullopt;
+      CHECK(decoded && decoded->controls == "panel-a");
+      CHECK(lnk.content.x == 0.0f && lnk.content.y == 0.0f && lnk.content.width == lnk.rect.width &&
+            lnk.content.height == lnk.rect.height);  // no border, no padding
       const NodeData input = read_node(guard->reader(), h.tables, 5u, TextStyle{});
       CHECK(input.rect.width == 200.0f && input.rect.height >= 54.0f);  // padding + border are in the rect
       CHECK(input.content.x == 12.0f && input.content.y == 52.0f && input.content.width == 182.0f);
@@ -110,31 +110,30 @@ void test_writer_round_trip_and_retained_tree() {
 
   // Parent typography change cascades to the (untouched) text child only.
   const int text_updates = r.views[3].updates;
-  const int image_updates = r.views[4].updates;
+  const int link_updates = r.views[4].updates;
   w.set_f32(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 24.0f);
   CHECK(h.submit());
   CHECK(h.sync() >= 2u);
   CHECK(r.views[3].style.font_size == 24.0f && r.views[3].updates == text_updates + 1);
   CHECK(r.views[4].style.font_size == 24.0f);  // every descendant inherits
 
-  // Relayout moves the untouched image when the text above grows.
+  // Relayout moves the untouched link when the text above grows.
   w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(50.0f));
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(r.views[4].local.y == 50.0f && r.views[4].updates > image_updates);
+  CHECK(r.views[4].local.y == 50.0f && r.views[4].updates > link_updates);
 
-  // Reorder + remove + kind change (text -> image recreates the view).
+  // Reorder + remove + kind change (text -> text_input recreates the view).
   w.remove(6u);
   const uint32_t reordered[] = {5u, 3u, 4u};
   w.set_children(2u, reordered);
-  w.define_resource(8u, kImageSrcKind, encode_image_url("data:image/png;base64,AA=="));
-  w.set(3u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 8u);
+  w.set_str(3u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "switched");
   CHECK(h.submit());
   const int destroys = r.destroys;
   (void)h.sync();
   CHECK(r.views.count(6u) == 0u);
-  CHECK(r.destroys == destroys + 2);  // removed scroll + recreated text->image
-  CHECK(r.views[3].kind == NodeKind::Image);
+  CHECK(r.destroys == destroys + 2);  // removed scroll + recreated text->text_input
+  CHECK(r.views[3].kind == NodeKind::TextInput);
   CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u}));
 
   // A recycled slot (new generation) recreates its view.
@@ -148,21 +147,20 @@ void test_writer_round_trip_and_retained_tree() {
     CHECK(h.tree.find(6u) == nullptr && h.tree.find(make_node_id(6u, 1u)) != nullptr);
   }
 
-  // Kind change under a CLEAN parent: the recreated view is relinked into it.
-  w.define_resource(9u, kImageSrcKind, encode_image_url("file:///tmp/b.png"));
-  w.set(5u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 9u);
-  CHECK(h.submit());
-  (void)h.sync();
-  CHECK(r.views[5].kind == NodeKind::Image && r.views[5].image_src == 9u);
-  CHECK(r.views[5].attached_to == 2u);  // the NEW view object was linked
-  CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u, make_node_id(6u, 1u)}));
-  w.detach(5u, NVE_TABLE_IMAGE_DESC);
-
-  // Detach a table row: the text input loses its value.
+  // Kind change under a CLEAN parent: detaching TextInput drops to Link, relinking the new view.
+  w.set_str(5u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.org");
   w.detach(5u, NVE_TABLE_TEXT_INPUT_DESC);
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(r.views[5].kind == NodeKind::View && r.views[5].value.empty());
+  CHECK(r.views[5].kind == NodeKind::Link && r.views[5].value.empty());
+  CHECK(r.views[5].attached_to == 2u);  // the NEW view object was linked
+  CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u, make_node_id(6u, 1u)}));
+
+  // Detach Link: falls back to View.
+  w.detach(5u, NVE_TABLE_LINK_DESC);
+  CHECK(h.submit());
+  (void)h.sync();
+  CHECK(r.views[5].kind == NodeKind::View);
 
   h.tree.clear(h.rec);
   CHECK(r.views.empty() && h.tree.size() == 0u);
@@ -543,44 +541,16 @@ void test_host_session_counter() {
 }
 
 void test_resource_codecs() {
-  const std::vector<uint8_t> url = encode_image_url("https://x/y.png");
-  const auto dec_url = decode_image_src(url);
-  CHECK(dec_url && dec_url->is_url() && !dec_url->is_encoded_bytes() && dec_url->url == "https://x/y.png");
-  const uint8_t png[] = {0x89, 'P', 'N', 'G'};
-  const std::vector<uint8_t> bytes = encode_image_bytes(png);
-  const auto img = decode_image_src(bytes);
-  CHECK(img && !img->is_url() && img->is_encoded_bytes() && img->encoded.size() == 4u && img->encoded[1] == 'P');
-  // Empty EncodedBytes `[1, 0]` vs empty Url `[0, 0]`: distinct kinds and non-colliding cache keys.
-  const auto empty_url = decode_image_src(encode_image_url(""));
-  const auto empty_enc = decode_image_src(encode_image_bytes({}));
-  CHECK(empty_url && empty_url->is_url() && !empty_url->is_encoded_bytes() && empty_url->url.empty());
-  CHECK(empty_enc && !empty_enc->is_url() && empty_enc->is_encoded_bytes() && empty_enc->encoded.empty());
-  CHECK(image_cache_key(*empty_url).empty() && image_cache_key(*empty_enc).rfind("bytes:", 0) == 0u);
-  CHECK(image_cache_key(*empty_url) != image_cache_key(*empty_enc));
-  // Every trailing alignment padding byte must be zero (both Url and EncodedBytes).
-  for (size_t i = 0u; i < 3u; ++i) {
-    std::vector<uint8_t> bad_pad_url = encode_image_url("a");
-    bad_pad_url[9u + i] = 1u;
-    CHECK(!decode_image_src(bad_pad_url));
+  const AriaRelations rel{"ctrl", "lbl", "desc", "act"};
+  const std::vector<uint8_t> enc_rel = encode_aria_relations(rel);
+  const auto dec_rel = decode_aria_relations(enc_rel);
+  CHECK(dec_rel && *dec_rel == rel);
+  for (size_t cut = 0; cut < enc_rel.size(); ++cut) {
+    CHECK(!decode_aria_relations(std::span<const uint8_t>(enc_rel.data(), cut)));
   }
-  const uint8_t two[] = {0x89, 'P'};
-  for (size_t i = 0u; i < 2u; ++i) {
-    std::vector<uint8_t> bad_pad_bytes = encode_image_bytes(two);
-    bad_pad_bytes[10u + i] = 0xFFu;
-    CHECK(!decode_image_src(bad_pad_bytes));
-  }
-  for (size_t cut = 0; cut < url.size(); ++cut) {
-    CHECK(!decode_image_src(std::span<const uint8_t>(url.data(), cut)));  // every truncation
-  }
-  std::vector<uint8_t> trailing = url;
-  trailing.push_back(0u);
-  CHECK(!decode_image_src(trailing));
-  std::vector<uint8_t> bad_tag = url;
-  bad_tag[0] = 2u;
-  CHECK(!decode_image_src(bad_tag));
-  std::vector<uint8_t> bad_utf8 = encode_image_url("abcd");
+  std::vector<uint8_t> bad_utf8 = encode_aria_relations(AriaRelations{"abcd", {}, {}, {}});
   bad_utf8.back() = 0xFFu;
-  CHECK(!decode_image_src(bad_utf8));
+  CHECK(!decode_aria_relations(bad_utf8));
 
   const BoxShadow shadows[] = {{1.0f, 2.0f, 3.0f, 4.0f, rgba(1, 2, 3, 4), false}, {-1.0f, 0.0f, 8.0f, 0.0f, 7u, true}};
   const std::vector<uint8_t> enc = encode_box_shadows(shadows);
@@ -715,24 +685,23 @@ void test_scroll_and_link_priority_zero_modifiers() {
 }
 
 void test_aria_role_precedence_all_combinations() {
-  // Exhaustive 2^5 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
-  // TextInput > Link > Image > Scroll > TextContent > Press(Button) > None.
+  // Exhaustive 2^4 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
+  // TextInput > Link > Scroll > TextContent > Press(Button) > None.
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
   Nve2Writer& w = h.w;
   w.create(1u);
   std::vector<uint32_t> kids;
-  // Nodes 2..33 cover all 32 bitmasks of (bit0=TextInput, bit1=Link, bit2=Image, bit3=Scroll, bit4=TextContent).
-  for (uint32_t mask = 0u; mask < 32u; ++mask) {
+  // Nodes 2..17 cover all 16 bitmasks of (bit0=TextInput, bit1=Link, bit2=Scroll, bit3=TextContent).
+  for (uint32_t mask = 0u; mask < 16u; ++mask) {
     const uint32_t id = 2u + mask;
     w.create(id);
     kids.push_back(id);
     if ((mask & 1u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "v"));
     if ((mask & 2u) != 0u) CHECK(w.set_str(id, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev"));
-    if ((mask & 4u) != 0u) w.attach(id, NVE_TABLE_IMAGE_DESC);
-    if ((mask & 8u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
-    if ((mask & 16u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+    if ((mask & 4u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
+    if ((mask & 8u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
   }
   // Node 34: Link + Search TextInput -> SEARCH_BOX.
   w.create(34u);
@@ -755,14 +724,13 @@ void test_aria_role_precedence_all_combinations() {
   SceneTables t;
   t.bind(scene);
 
-  for (uint32_t mask = 0u; mask < 32u; ++mask) {
+  for (uint32_t mask = 0u; mask < 16u; ++mask) {
     const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
     std::optional<uint8_t> expected;
     if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT_BOX);
     else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
-    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
-    else if ((mask & 8u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-    else if ((mask & 16u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
+    else if ((mask & 8u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
     CHECK(aria_role(n) == expected);
   }
   CHECK(aria_role(read_node(scene, t, 34u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX));

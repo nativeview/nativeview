@@ -20,7 +20,7 @@ use crate::semantics::{
     resolve_node_role, resolve_semantic_role, topmost_open_modal,
 };
 use crate::tables::{
-    Accessibility, AriaRelations, AriaRole, DebugId, Image, TextContent, TextInput,
+    Accessibility, AriaRelations, AriaRole, DebugId, TextContent, TextInput,
 };
 
 const FLAG_VIS_HIDDEN: u8 = 1 << 0;
@@ -207,12 +207,6 @@ fn is_label_query_candidate(store: &NodeStore, id: NodeId) -> bool {
         {
             return true;
         }
-    }
-    if store
-        .try_row::<Image>(id)
-        .is_some_and(|img| has_non_ascii_whitespace(img.alt()))
-    {
-        return true;
     }
     store
         .try_row::<TextInput>(id)

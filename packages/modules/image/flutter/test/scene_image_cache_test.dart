@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart' hide ImageTable, NveImageFit, NveImageSampling;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
 import 'package:nve_image_flutter/nve_image_flutter.dart';
 

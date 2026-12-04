@@ -157,10 +157,6 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .overscroll_behavior_y(OverscrollBehavior::None)
         .overflow_anchor(OverflowAnchor::None)
         .virtual_total_height(Some(4000.0));
-    tx.edit::<Image>(n)
-        .src(Some(ImageSrc::Url("https://cdn.example.com/a.png".into())))
-        .fit(ImageFit::Contain)
-        .alt("logo");
     tx.edit::<TextInput>(n)
         .value("abc")
         .placeholder("Type...")
@@ -287,16 +283,6 @@ fn core_tables_roundtrip_through_nve2_wire() {
         }
     );
 
-    // 8. ImageSrc exact field equality
-    let img = dst.try_row::<Image>(n).unwrap();
-    assert_eq!(img.fit(), ImageFit::Contain);
-    assert_eq!(img.alt(), "logo");
-    let img_src = dst.resource::<ImageSrc>(img.src()).unwrap();
-    assert_eq!(
-        img_src.to_owned(),
-        ImageSrc::Url("https://cdn.example.com/a.png".into())
-    );
-
     let sc = dst.try_row::<Scroll>(n).unwrap();
     assert_eq!(sc.axes(), ScrollAxes::Vertical);
     assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
@@ -309,8 +295,8 @@ fn core_tables_roundtrip_through_nve2_wire() {
     assert_eq!(ti.autofill(), Some(crate::AutofillHint::Email));
     assert_eq!(ti.max_length(), Some(128));
 
-    // Primary slot derived uniformly from RealizationOrder (Image beats TextInput/Scroll/Link/TextContent).
-    assert_eq!(dst.primary_slot(n), Image::slot());
+    // Primary slot derived uniformly from RealizationOrder (TextInput beats Scroll/Link/TextContent).
+    assert_eq!(dst.primary_slot(n), TextInput::slot());
 }
 
 #[test]
@@ -322,7 +308,6 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     assert!(!ResponsiveRules::validate(empty));
     assert!(!StateRules::validate(empty));
     assert!(!AriaRelations::validate(empty));
-    assert!(!ImageSrc::validate(empty));
 
     // Oversized length prefix & bad discriminants
     let huge = [0x7FFF_FFFFu32];
@@ -331,18 +316,8 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     assert!(!ResponsiveRules::validate(&huge));
     assert!(!StateRules::validate(&huge));
     assert!(!BackgroundFillRes::validate(&[99, 0]));
-    assert!(!ImageSrc::validate(&[2, 0]));
-    // Non-zero padding byte in UTF-8 string word
-    assert!(!ImageSrc::validate(&[0, 1, 0x00FF_0061]));
     // Invalid UTF-8 in AriaRelations
     assert!(!AriaRelations::validate(&[1, 0, 0, 0, 0x0000_00FF]));
-
-    // EncodedBytes roundtrip
-    let img = ImageSrc::EncodedBytes(Arc::from([1u8, 2, 3, 4]));
-    let mut buf = Vec::new();
-    assert!(img.write_words(&mut buf));
-    let vw = ValidatedWords::<ImageSrc>::try_new(&buf).unwrap();
-    assert_eq!(ImageSrc::view(vw), ImageSrcView::EncodedBytes(&[1, 2, 3, 4]));
 
     // Hostile valid StateRules with two 20-table HOVER rules (40 distinct synthetic TableKeys)
     // must validate AND merge via `resolve_patch_from_view` without panicking!

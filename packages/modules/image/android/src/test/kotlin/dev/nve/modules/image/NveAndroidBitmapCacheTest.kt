@@ -4,8 +4,8 @@ import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.widget.ImageView
 import dev.nve.android.ManualExecutor
-import dev.nve.host.generated.NveImageCachePolicy
 import dev.nve.mediafit.generated.NveMediaFitValues
+import dev.nve.modules.image.generated.NveImageCachePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull

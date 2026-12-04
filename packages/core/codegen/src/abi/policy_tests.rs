@@ -26,6 +26,7 @@ fn spec() -> ModuleLayout {
         cap_dir: "sample".into(),
         stem: "sample".into(),
         swift_target: Some("NveSampleApple".into()),
+        java_package: None,
         has_direct_spec: true,
     }
 }
@@ -137,7 +138,7 @@ fn rejects_what_a_target_cannot_hold() {
         let constants = Box::leak(Box::new([nve_abi::policy::PolicyConstant { name: "X", doc: "", value }]));
         Policy { constants, ..SAMPLE }
     }
-    reject(&Policy { consumers: consumer(PolicyLang::Java), ..SAMPLE }, &[spec()], "a module has no Java runtime");
+    reject(&Policy { consumers: consumer(PolicyLang::Java), ..SAMPLE }, &[spec()], "has no `[package.metadata.nve] java_package`");
     reject(&Policy { consumers: &[], ..SAMPLE }, &[spec()], "needs constants and consumers");
     reject(&Policy { family: "Sample_Cache", ..SAMPLE }, &[spec()], "kebab-case");
     let err = generate_policy_files(&[&SAMPLE, &SAMPLE], &[spec()]).expect_err("duplicate").to_string();
@@ -215,7 +216,7 @@ fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
     std::fs::create_dir_all(&mod_dir).expect("mkdir");
     std::fs::write(
         mod_dir.join("Cargo.toml"),
-        "[package]\nname = \"nve-image\"\n\n[package.metadata.nve]\nswift_target = \"NveImageApple\"\ntables = [\"Image\"]\n",
+        "[package]\nname = \"nve-image\"\n\n[package.metadata.nve]\nswift_target = \"NveImageApple\"\njava_package = \"dev.nve.modules.image\"\ntables = [\"Image\"]\n",
     )
     .expect("manifest");
 
@@ -228,7 +229,7 @@ fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
         pub policy TABLE_ONLY = "image-cache" in PolicyHome::Module("image"), consumers [
             PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/image/cxx/" },
             PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/apple/" },
-            PolicyConsumer { lang: PolicyLang::Kotlin, path: "packages/modules/image/android/" },
+            PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/image/android/src/main/java/" },
             PolicyConsumer { lang: PolicyLang::TypeScript, path: "packages/modules/image/ts/" },
             PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/image/dart/" },
         ];
@@ -243,7 +244,7 @@ fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
         [
             "packages/modules/image/cxx/include/nve/image/nve_image_cache_policy.generated.h",
             "packages/modules/image/apple/Sources/NveImageApple/NveImageCachePolicy.generated.swift",
-            "packages/modules/image/android/src/main/kotlin/dev/nve/hybrid/NveImageCachePolicy.generated.kt",
+            "packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java",
             "packages/modules/image/ts/nve_image_cache_policy.generated.ts",
             "packages/modules/image/dart/lib/src/nve_image_cache_policy.generated.dart",
         ]

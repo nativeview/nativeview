@@ -1,9 +1,9 @@
-//! Themed cross-platform data & live-time display primitives: [`Gauge`], [`Progress`], and
-//! [`DateText`].
+//! Themed cross-platform media, data & live-time display primitives: [`Image`], [`Gauge`],
+//! [`Progress`], [`DateText`], and [`ChartView`].
 //!
-//! Each component writes its standalone capability table (`nve.gauge`, `nve.progress`,
-//! `nve.date_text`) via value-keyed [`table_attr`] and composes caller [`TableAttr`]s via
-//! [`TableAttr::chain_opt`] with zero extra wrapper nodes.
+//! Each component writes its standalone capability table (`nve.image`, `nve.gauge`, `nve.progress`,
+//! `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes caller [`TableAttr`]s
+//! via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
 
 use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
@@ -18,11 +18,52 @@ pub use nve_date_text::DateTextMode;
 use nve_dioxus::prelude::*;
 use nve_gauge::GaugeRow;
 pub use nve_gauge::GaugeStyle;
+use nve_image::ImageRow;
+pub use nve_image::{ImageFit, ImageSampling, ImageSrc};
 use nve_progress::ProgressRow;
 use nve_store::Rgba;
 
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Cross-platform raster image (`nve.image`) backed by `nve-image`.
+#[component]
+pub fn Image(
+    #[props(into)] src: String,
+    #[props(default)] alt: Option<String>,
+    #[props(default = ImageFit::Cover)] fit: ImageFit,
+    #[props(default = ImageSampling::Auto)] sampling: ImageSampling,
+    #[props(default)] tint: Option<ColorRgba>,
+    #[props(default)] intrinsic_width: Option<u16>,
+    #[props(default)] intrinsic_height: Option<u16>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let label = accessibility_label.or_else(|| alt.clone().filter(|s| !s.is_empty()));
+    let row = ImageRow {
+        src: (!src.is_empty()).then_some(ImageSrc::Url(src)),
+        alt: alt.unwrap_or_default(),
+        fit,
+        sampling,
+        tint: tint.map(Rgba::from),
+        intrinsic_width,
+        intrinsic_height,
+    };
+    let image_table = table_attr::<nve_image::Image, _>(row, ImageRow::write);
+    let combined_table = TableAttr::chain_opt(Some(image_table), nve_table);
+
+    rsx! {
+        view {
+            test_id: test_id,
+            accessibility_role: "img",
+            accessibility_label: label,
+            nve_table: combined_table,
+            nve_style: nve_style.unwrap_or_default(),
+        }
+    }
+}
 
 /// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
 /// (`nve.gauge`).

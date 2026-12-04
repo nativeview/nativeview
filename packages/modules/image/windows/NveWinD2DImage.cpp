@@ -54,10 +54,10 @@ bool drive_path(const std::wstring& p) noexcept {
   return p.size() >= 3u && ::PathGetDriveNumberW(p.c_str()) >= 0 && p[1] == L':' && p[2] == L'\\';
 }
 
-/// Local filesystem path of an image URL (`host::local_image_path`; `file:` URLs decoded by
+/// Local filesystem path of an image URL (`host::local_file_path`; `file:` URLs decoded by
 /// `PathCreateFromUrlW`), only ever a local drive path (never UNC / NTLM leak).
 std::wstring local_file(std::string_view url) {
-  const auto local = host::local_image_path(url);
+  const auto local = host::local_file_path(url);
   if (!local) return {};
   std::wstring path;
   if (ascii_starts_with_ci(url, "file:")) {

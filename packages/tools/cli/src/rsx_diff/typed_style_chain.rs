@@ -53,7 +53,6 @@ fn classify_opaque_method(method: &str) -> OpaqueEffect {
         | "scale"
         | "scale_xy"
         | "rotate"
-        | "object_fit"
         | "show_on"
         | "at"
         | "at_with"

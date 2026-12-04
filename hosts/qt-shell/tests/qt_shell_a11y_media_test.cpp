@@ -275,7 +275,7 @@ void test_a11y_images_and_visuals() {
   widget.hide();
 }
 
-/// Local image and link policy (`host::local_image_path` / `openable_link`): a readable local file
+/// Local image and link policy (`host::local_file_path` / `openable_link`): a readable local file
 /// decodes by path or `file:` URL (percent-encoded too); remote, UNC, and percent-encoded UNC
 /// `file:` URLs never reach the filesystem; links open only for http(s) / mailto.
 void test_url_policy() {

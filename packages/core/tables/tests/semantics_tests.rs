@@ -10,7 +10,7 @@ use nve_tables::semantics::{
 };
 use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 use nve_tables::tables::{
-    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Image, Interaction,
+    Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Interaction,
     Layout, Link, Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent, TextInput, Visibility,
     Visual, register_core_tables,
 };
@@ -85,9 +85,11 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<TextContent>(save_b).text("Draft");
         tx.set_children(whitespace_label_btn, &[save_a, save_b]);
 
-        // Image alt text.
+        // Image ARIA role + explicit accessible label.
         let img_node = tx.create();
-        tx.edit::<Image>(img_node).alt("Company Logo");
+        tx.edit::<Accessibility>(img_node)
+            .role(Some(AriaRole::Image))
+            .label("Company Logo");
 
         // Placeholder fallback on TextInput when no labelledby/label exists.
         let placeholder_input = tx.create();

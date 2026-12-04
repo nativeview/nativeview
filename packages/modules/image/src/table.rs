@@ -6,8 +6,8 @@ use nve_abi::Key64;
 use nve_media_fit::{ImageFit, ImageSampling};
 use nve_store::{
     read_bytes_words, read_str_words_unchecked, validate_bytes_words, validate_str_words,
-    write_bytes_words, write_str_words, FlatResource, NodeStore, NveTable, Res, ResourceId, Rgba,
-    Str, ValidatedWords,
+    write_bytes_words, write_str_words, FlatResource, NodeId, NodeStore, NveTable, Res, ResourceId,
+    Rgba, Str, Transaction, ValidatedWords,
 };
 
 const MAX_STRING_BYTES: usize = 256 * 1024;
@@ -114,23 +114,53 @@ pub struct Image {
 
 const _: () = assert!(Image::DESC.words() == 7);
 
-/// Reads an `nve.res.image_src` flat resource by [`ImageSrc::KIND`], succeeding both for native
-/// [`ImageSrc`] entries and for binary-identical `nve.res.image_src` entries written by another
-/// Rust type with the same wire layout (`0`-alloc).
+/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nve_dioxus::table_attr`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageRow {
+    pub src: Option<ImageSrc>,
+    pub alt: String,
+    pub fit: ImageFit,
+    pub sampling: ImageSampling,
+    pub tint: Option<Rgba>,
+    pub intrinsic_width: Option<u16>,
+    pub intrinsic_height: Option<u16>,
+}
+
+impl Default for ImageRow {
+    fn default() -> Self {
+        Self {
+            src: None,
+            alt: String::new(),
+            fit: ImageFit::Cover,
+            sampling: ImageSampling::Auto,
+            tint: None,
+            intrinsic_width: None,
+            intrinsic_height: None,
+        }
+    }
+}
+
+impl ImageRow {
+    /// Writes all fields of `self` onto `node`'s [`Image`] row inside `tx`.
+    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
+        tx.edit::<Image>(node)
+            .src(row.src.clone())
+            .alt(&row.alt)
+            .fit(row.fit)
+            .sampling(row.sampling)
+            .tint(row.tint)
+            .intrinsic_width(row.intrinsic_width)
+            .intrinsic_height(row.intrinsic_height);
+    }
+}
+
+/// Reads an `nve.res.image_src` flat resource from `store` (`0`-alloc).
 #[inline]
 pub fn read_image_src(store: &NodeStore, id: ResourceId) -> Option<ImageSrcView<'_>> {
     if id.is_none() {
         return None;
     }
-    if let Some(view) = store.resource::<ImageSrc>(id) {
-        return Some(view);
-    }
-    if store.resources().kind(id) != Some(ImageSrc::KIND) {
-        return None;
-    }
-    let words = store.resources().raw_words(id)?;
-    let validated = ValidatedWords::<ImageSrc>::try_new(words)?;
-    Some(ImageSrc::view(validated))
+    store.resource::<ImageSrc>(id)
 }
 
 #[cfg(test)]

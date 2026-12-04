@@ -115,7 +115,7 @@ void test_image_source_codec() {
   std::vector<uint8_t> over_img_hdr = {1, 0, 0, 0, 0x01u, 0x00u, 0x00u, 0x02u};
   assert(!decode_image_src(over_img_hdr).has_value());
 
-  std::string huge_url(kMaxImageUrlBytes + 1u, 'a');
+  std::string huge_url(kMaxStringBytes + 1u, 'a');
   assert(encode_image_url(huge_url).empty());
 }
 
@@ -160,10 +160,9 @@ struct FakeScene {
   std::array<uint8_t, kCap> box_kinds{};
   std::array<uint8_t, kCap> top_layer{};
   std::array<uint8_t, kCap> focusable{};
-  std::array<uint8_t, kCap * 16u> image_dest{};
   std::array<uint8_t, kCap * 4u> value_gen{};
   std::array<uint8_t, 4u> zero_scalar{};
-  std::array<NveSceneFact, 7u> facts{};
+  std::array<NveSceneFact, 6u> facts{};
   std::array<uint32_t, 1u> dir{0u};
   std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
   std::vector<uint32_t> owners;
@@ -234,7 +233,6 @@ struct FakeScene {
         {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
         {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, kCap, box_kinds.data()},
         {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, kCap, focusable.data()},
-        {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, kCap, image_dest.data()},
         {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, kCap, value_gen.data()},
     }};
     view = {};

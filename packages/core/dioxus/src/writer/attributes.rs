@@ -8,9 +8,8 @@ use dioxus_core::{AttributeValue, ElementId};
 use nve_tables::input_hints::{AutofillHint, InputMode};
 use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
-    Image, ImageFit, ImageSampling, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget,
-    Responsive,
-    Scroll, TextInput, Typography, UserSelect, Visual,
+    InputKind, Interaction, Link, LinkRel, LinkTarget, Responsive, Scroll, TextInput, Typography,
+    UserSelect, Visual,
 };
 use nve_store::{NodeId, TableSet};
 
@@ -209,24 +208,6 @@ impl StoreMutationTx<'_, '_> {
             return;
         }
         match name {
-            "src" => {
-                self.tx
-                    .edit::<Image>(node)
-                    .src(Some(ImageSrc::Url(value.to_owned())));
-            }
-            "alt" => {
-                self.tx.edit::<Image>(node).alt(value);
-            }
-            "resizeMode" | "resize_mode" | "object-fit" | "objectFit" => {
-                let fit = ImageFit::parse(value).unwrap_or(ImageFit::Cover);
-                self.tx.edit::<Image>(node).fit(fit);
-            }
-            "image-sampling" | "imageSampling" | "image_sampling"
-            | "image-rendering" | "imageRendering" | "image_rendering" => {
-                if let Some(sampling) = ImageSampling::parse(value) {
-                    self.tx.edit::<Image>(node).sampling(sampling);
-                }
-            }
             "user-select" | "userSelect" | "user_select" => {
                 if let Some(mode) = UserSelect::parse(value) {
                     self.tx.edit::<Typography>(node).user_select(mode);
@@ -384,12 +365,6 @@ impl StoreMutationTx<'_, '_> {
                 if self.tx.store().has::<Typography>(node) =>
             {
                 self.tx.edit::<Typography>(node).clear_user_select();
-            }
-            "src" if self.tx.store().has::<Image>(node) => {
-                self.tx.edit::<Image>(node).src(None);
-            }
-            "alt" if self.tx.store().has::<Image>(node) => {
-                self.tx.edit::<Image>(node).alt("");
             }
             "value" if self.tx.store().has::<TextInput>(node) => {
                 self.tx.edit::<TextInput>(node).value("");

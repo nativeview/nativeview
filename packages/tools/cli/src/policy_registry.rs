@@ -8,7 +8,7 @@ use nve_abi::policy::Policy;
 
 /// The registered policy families.
 pub const POLICIES: &[&Policy] = &[
-    &nve_abi::image::IMAGE_CACHE_POLICY,
+    &nve_image::policy::IMAGE_CACHE_POLICY,
     &nve_linking::contract::DEEP_LINK_POLICY,
     &nve_app_scene::policy::APP_SCENE_POLICY,
     &nve_app_scene::policy::APP_SCENE_SURFACE_POLICY,

@@ -13,6 +13,7 @@
 
 #include <nve/host/api.h>
 #include <nve/host/ascii.hpp>
+#include <nve/host/core_resources.hpp>
 #include <nve/host/utf8.h>
 #include <nve/host/xxh64.hpp>
 
@@ -21,7 +22,7 @@
 namespace nve::image {
 
 inline constexpr nve::host::Key64 kImageSrcKind{NVE_TABLE_IMAGE_SRC_RESOURCE_KIND};
-inline constexpr uint32_t kMaxImageUrlBytes = 256u * 1024u;
+inline constexpr uint32_t kMaxStringBytes = 256u * 1024u;
 inline constexpr uint32_t kMaxImagePayloadBytes = 32u * 1024u * 1024u;
 
 /// Decoded `ImageSrc`: `Kind::Url` (`url`) or `Kind::EncodedBytes` (`encoded`).
@@ -82,7 +83,7 @@ struct ImageSource {
   const uint32_t tag = nve_load_u32_le(bytes.data());
   if (tag > 1u) return std::nullopt;
   const uint32_t len = nve_load_u32_le(bytes.data() + 4u);
-  const uint32_t max_len = (tag == 0u) ? kMaxImageUrlBytes : kMaxImagePayloadBytes;
+  const uint32_t max_len = (tag == 0u) ? kMaxStringBytes : kMaxImagePayloadBytes;
   if (len > max_len) return std::nullopt;
   const size_t padded = (static_cast<size_t>(len) + 3u) & ~size_t{3u};
   if (bytes.size() != 8u + padded) return std::nullopt;
@@ -97,24 +98,15 @@ struct ImageSource {
       std::string_view(reinterpret_cast<const char*>(body.data()), body.size()));
 }
 
-namespace detail {
-inline void put_u32(std::vector<uint8_t>& out, uint32_t v) {
-  for (uint32_t s = 0; s < 32u; s += 8u) out.push_back(static_cast<uint8_t>(v >> s));
-}
-inline void pad4(std::vector<uint8_t>& out) {
-  while ((out.size() & 3u) != 0u) out.push_back(0u);
-}
-}  // namespace detail
-
 [[nodiscard]] inline std::vector<uint8_t> encode_image_url(std::string_view url) {
-  if (url.size() > kMaxImageUrlBytes) return {};
+  if (url.size() > kMaxStringBytes) return {};
   const size_t padded = (url.size() + 3u) & ~size_t{3u};
   std::vector<uint8_t> out;
   out.reserve(8u + padded);
-  detail::put_u32(out, 0u);
-  detail::put_u32(out, static_cast<uint32_t>(url.size()));
+  nve::host::detail::put_u32(out, 0u);
+  nve::host::detail::put_u32(out, static_cast<uint32_t>(url.size()));
   out.insert(out.end(), url.begin(), url.end());
-  detail::pad4(out);
+  nve::host::detail::pad4(out);
   return out;
 }
 
@@ -123,10 +115,10 @@ inline void pad4(std::vector<uint8_t>& out) {
   const size_t padded = (encoded.size() + 3u) & ~size_t{3u};
   std::vector<uint8_t> out;
   out.reserve(8u + padded);
-  detail::put_u32(out, 1u);
-  detail::put_u32(out, static_cast<uint32_t>(encoded.size()));
+  nve::host::detail::put_u32(out, 1u);
+  nve::host::detail::put_u32(out, static_cast<uint32_t>(encoded.size()));
   out.insert(out.end(), encoded.begin(), encoded.end());
-  detail::pad4(out);
+  nve::host::detail::pad4(out);
   return out;
 }
 

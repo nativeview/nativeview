@@ -4,7 +4,7 @@
 use nve_abi::table::effect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
-    Accessibility, DebugId, Image, Interaction, Link, Overlay, Scroll, TableSemantics, TextContent,
+    Accessibility, DebugId, Interaction, Link, Overlay, Scroll, TableSemantics, TextContent,
     TextInput, Transform,
 };
 
@@ -31,14 +31,13 @@ impl MarkEpoch {
 
 /// Single source of truth for non-structural tables eligible for O(dirty) targeted AccessKit sync.
 #[inline]
-fn a11y_targeted_slots() -> [TableSlot; 9] {
+fn a11y_targeted_slots() -> [TableSlot; 8] {
     [
         Accessibility::slot(),
         TableSemantics::slot(),
         TextContent::slot(),
         TextInput::slot(),
         Interaction::slot(),
-        Image::slot(),
         Link::slot(),
         Scroll::slot(),
         Transform::slot(),

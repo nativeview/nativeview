@@ -18,8 +18,8 @@ pub mod host;
 pub mod hybrid;
 pub mod id;
 pub mod key_names;
-pub mod image;
 mod layout_asserts;
+pub mod memory_pressure;
 pub mod num;
 pub mod policy;
 pub mod runtime;
@@ -45,7 +45,7 @@ pub use event::{
     NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
     NVE_TABLE_TEXT_INPUT, target_local_norm,
 };
-pub use image::MemoryPressureLevel;
+pub use memory_pressure::MemoryPressureLevel;
 pub use nve_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NveAbi, NveCodec, ReprEnum};
 pub use num::finite_non_neg_f32;
 pub use nve_codec as codec;
@@ -137,7 +137,7 @@ pub use sink::{
     direct_call_opt_string_err_bytes_sink, direct_call_string_err_bytes_sink,
     direct_call_string_err_status, direct_check_opt_status, direct_check_status,
     direct_opt_bytes_arg, direct_opt_str_arg, direct_static_async_done, direct_str_arg,
-    direct_wire_arg, drop_boxed_arc, drop_boxed_async_ctx, emit_encoded_event, emit_event,
+    destroy_boxed_handle, direct_wire_arg, drop_boxed_arc, drop_boxed_async_ctx, emit_encoded_event, emit_event,
     emit_opt_raw_event, finish_direct_batch_replies, get_direct_host_ops, into_async_bytes_done,
     into_boxed_async_ctx, into_boxed_sync_ctx, invoke_async_bytes_done, invoke_bytes_sink,
     is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,

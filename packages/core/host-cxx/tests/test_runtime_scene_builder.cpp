@@ -20,22 +20,22 @@ using nve::host::set_field;
 
 namespace {
 
-constexpr std::string_view kUrl = "https://cdn.example.com/a.png";
+std::vector<uint8_t> sample_aria_relations() {
+  return nve::host::encode_aria_relations(nve::host::AriaRelations{"panel-1", {}, {}, {}});
+}
 
-std::vector<uint8_t> image_src_url(std::string_view url) { return nve::host::encode_image_url(url); }
-
-/// ROOT(1) -> [card(2): visual bg + text "Hi", image(3): src resource 7].
+/// ROOT(1) -> [card(2): visual bg + text "Hi", region(3): a11y relations resource 7].
 std::vector<uint8_t> build_scene() {
   const uint8_t visual = Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY});
   const uint8_t text = Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_TEXT_KEY});
-  const uint8_t image = Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_IMAGE_KEY});
+  const uint8_t a11y = Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_ACCESSIBILITY_KEY});
   const uint8_t layout = Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_LAYOUT_KEY});
-  CHECK(visual != 0xFFu && text != 0xFFu && image != 0xFFu && layout != 0xFFu);
+  CHECK(visual != 0xFFu && text != 0xFFu && a11y != 0xFFu && layout != 0xFFu);
 
   Nve2FrameBuilder b;
   b.declare_core_tables().create_nodes({1u, 2u, 3u});
-  const std::vector<uint8_t> src = image_src_url(kUrl);
-  b.define_resource(7u, Key64::of("nve.res.image_src"), src);
+  const std::vector<uint8_t> rel = sample_aria_relations();
+  b.define_resource(7u, nve::host::kAriaRelationsKind, rel);
 
   std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay{};
   std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay.begin());
@@ -49,10 +49,11 @@ std::vector<uint8_t> build_scene() {
   b.patch(visual, 2u, vis_mask, vis);
   b.set_string(text, 2u, NVE_TABLE_TEXT_TEXT.word, "Hi");
 
-  std::array<uint32_t, NVE_TABLE_IMAGE_WORDS> img{};
-  std::copy(std::begin(NVE_TABLE_IMAGE_DEFAULTS), std::end(NVE_TABLE_IMAGE_DEFAULTS), img.begin());
-  const uint32_t img_mask = set_field(img, NVE_TABLE_IMAGE_SRC, 7u) | set_field(img, NVE_TABLE_IMAGE_FIT, NVE_IMAGE_FIT_CONTAIN);
-  b.patch(image, 3u, img_mask, img);
+  std::array<uint32_t, NVE_TABLE_ACCESSIBILITY_WORDS> acc{};
+  std::copy(std::begin(NVE_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NVE_TABLE_ACCESSIBILITY_DEFAULTS), acc.begin());
+  const uint32_t acc_mask = set_field(acc, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u) |
+                            set_field(acc, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_REGION);
+  b.patch(a11y, 3u, acc_mask, acc);
   b.set_children(1u, {2u, 3u});
   return b.finish();
 }
@@ -65,9 +66,9 @@ void check_scene(const RuntimeSession& s) {
   CHECK(scene.is_live(2u) && scene.is_live(3u));
   const auto vis = scene.find_table(Key64{NVE_TABLE_VISUAL_KEY});
   const auto text = scene.find_table(Key64{NVE_TABLE_TEXT_KEY});
-  const auto image = scene.find_table(Key64{NVE_TABLE_IMAGE_KEY});
-  CHECK(vis.has_value() && text.has_value() && image.has_value());
-  if (!vis || !text || !image) return;
+  const auto a11y = scene.find_table(Key64{NVE_TABLE_ACCESSIBILITY_KEY});
+  CHECK(vis.has_value() && text.has_value() && a11y.has_value());
+  if (!vis || !text || !a11y) return;
   CHECK(vis->color(2u, NVE_TABLE_VISUAL_BACKGROUND).has_value());
   CHECK(vis->color(2u, NVE_TABLE_VISUAL_BACKGROUND)->packed == 0xFF0000FFu);
   CHECK(vis->f32(2u, NVE_TABLE_VISUAL_BORDER_RADIUS) == 8.0f);
@@ -81,11 +82,11 @@ void check_scene(const RuntimeSession& s) {
     const auto span = text->str(*text_row, NVE_TABLE_TEXT_TEXT);
     CHECK(span.has_value() && scene.text(span->offset, span->len) == "Hi");
   }
-  const auto img_row = image->row_of(3u | (uint32_t{scene.row(3u)->generation} << 24u));
-  CHECK(img_row.has_value());
-  if (img_row) {
-    CHECK(image->u32(*img_row, NVE_TABLE_IMAGE_SRC) == 7u);
-    CHECK(image->u32(*img_row, NVE_TABLE_IMAGE_FIT) == NVE_IMAGE_FIT_CONTAIN);
+  const auto a11y_row = a11y->row_of(3u | (uint32_t{scene.row(3u)->generation} << 24u));
+  CHECK(a11y_row.has_value());
+  if (a11y_row) {
+    CHECK(a11y->u32(*a11y_row, NVE_TABLE_ACCESSIBILITY_RELATIONS) == 7u);
+    CHECK(a11y->enum_value(*a11y_row, NVE_TABLE_ACCESSIBILITY_ROLE) == std::optional<uint32_t>(NVE_ARIA_ROLE_REGION));
   }
   const NveLayoutRect* r = scene.rect(3u);
   CHECK(r != nullptr && r->width == 100.0f && r->height == 50.0f);
@@ -95,8 +96,8 @@ void check_scene(const RuntimeSession& s) {
   const auto res = guard->resource(7u, &st);
   CHECK(st == NVE_RUNTIME_OK && res.has_value());
   if (res) {
-    CHECK(res->kind == Key64::of("nve.res.image_src"));
-    const std::vector<uint8_t> want = image_src_url(kUrl);
+    CHECK(res->kind == nve::host::kAriaRelationsKind);
+    const std::vector<uint8_t> want = sample_aria_relations();
     CHECK(std::equal(res->bytes.begin(), res->bytes.end(), want.begin(), want.end()));
   }
   CHECK(!guard->resource(8u, &st).has_value() && st == NVE_RUNTIME_NOT_FOUND);

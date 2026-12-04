@@ -325,24 +325,24 @@ void test_container_move_leaves_its_subtree_alone() {
 }
 
 /// A resource republished under the same id re-runs `update` on exactly the clean views that read
-/// it (image source, box shadows, a module-attached id), tracking re-pointed and destroyed users.
+/// it (aria relations, box shadows, a module-attached id), tracking re-pointed and destroyed users.
 void test_dirty_resource_updates_its_clean_users() {
   Harness<testing::ModuleRecorder> h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
   h.rec.module[5u] = 7u;  // node 5 also draws resource 7 (as a canvas would its draw list)
   Nve2Writer& w = h.w;
-  const auto url = [](const char* u) { return encode_image_url(u); };
-  w.define_resource(7u, kImageSrcKind, url("file:///tmp/a.png"));
+  const auto rel = [](const char* c) { return encode_aria_relations(AriaRelations{c, {}, {}, {}}); };
+  w.define_resource(7u, kAriaRelationsKind, rel("panel-a"));
   w.define_resource(8u, kBoxShadowsKind, encode_box_shadows(std::vector<BoxShadow>{BoxShadow{}}));
-  w.set(3u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 7u);
-  w.set(4u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 7u);
+  w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
+  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
   w.set(5u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 8u);
   mount_column(h);
   auto& v = h.rec.views;
   const auto updates = [&] { return std::vector<int>{v[2].updates, v[3].updates, v[4].updates, v[5].updates}; };
 
-  w.define_resource(7u, kImageSrcKind, url("file:///tmp/b.png"));  // same id, new bytes
+  w.define_resource(7u, kAriaRelationsKind, rel("panel-b"));  // same id, new bytes
   CHECK(h.submit());
   std::vector<int> before = updates();
   CHECK(h.sync() == 3u);
@@ -377,16 +377,16 @@ void test_dirty_resource_updates_its_clean_users() {
   CHECK((updates() == std::vector<int>{before[0] + 1, before[1], before[2], before[3]}));
 
   // Node 3 re-points to 9: a later republish of 7 reaches only nodes 4 and 5; one of 9 only 3.
-  w.define_resource(9u, kImageSrcKind, url("file:///tmp/c.png"));
-  w.set(3u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 9u);
+  w.define_resource(9u, kAriaRelationsKind, rel("panel-c"));
+  w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 9u);
   CHECK(h.submit());
   (void)h.sync();
-  w.define_resource(7u, kImageSrcKind, url("file:///tmp/d.png"));
+  w.define_resource(7u, kAriaRelationsKind, rel("panel-d"));
   CHECK(h.submit());
   before = updates();
   CHECK(h.sync() == 2u);
   CHECK((updates() == std::vector<int>{before[0], before[1], before[2] + 1, before[3] + 1}));
-  w.define_resource(9u, kImageSrcKind, url("file:///tmp/e.png"));
+  w.define_resource(9u, kAriaRelationsKind, rel("panel-e"));
   CHECK(h.submit());
   before = updates();
   CHECK(h.sync() == 1u && v[3].updates == before[1] + 1);
@@ -394,10 +394,10 @@ void test_dirty_resource_updates_its_clean_users() {
   // Destroyed users are forgotten: with node 3 gone, a republish of 9 updates nothing.
   w.remove(3u);
   w.set_children(2u, std::vector<uint32_t>{4u, 5u});
-  w.define_resource(9u, kImageSrcKind, url("file:///tmp/f.png"));
+  w.define_resource(9u, kAriaRelationsKind, rel("panel-f"));
   CHECK(h.submit());
   (void)h.sync();
-  w.define_resource(9u, kImageSrcKind, url("file:///tmp/g.png"));
+  w.define_resource(9u, kAriaRelationsKind, rel("panel-g"));
   CHECK(h.submit());
   CHECK(h.sync() == 0u);
 }
@@ -464,10 +464,11 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
   w.set_children(2u, rows);
   w.set_children(3u, leaves);
   w.set_children(1u, std::vector<uint32_t>{3u, 2u});  // the list last: shifting it moves nothing else
-  // 100 leaves read one image resource (republished below).
-  constexpr uint32_t kImage = 77u, kImageUsers = 100u;
-  w.define_resource(kImage, kImageSrcKind, encode_image_url("file:///tmp/0.png"));
-  for (uint32_t i = 0u; i < kImageUsers; ++i) w.set(kFirstLeaf + 100u + i, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, kImage);
+  // 100 leaves read one shared resource (republished below).
+  constexpr uint32_t kSharedRes = 77u, kResUsers = 100u;
+  w.define_resource(kSharedRes, kAriaRelationsKind, encode_aria_relations(AriaRelations{"rel-0", {}, {}, {}}));
+  for (uint32_t i = 0u; i < kResUsers; ++i)
+    w.set(kFirstLeaf + 100u + i, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, kSharedRes);
   CHECK(h.submit());
   using Clock = std::chrono::steady_clock;
   const auto us = [](Clock::duration d) { return std::chrono::duration<double, std::micro>(d).count(); };
@@ -517,12 +518,12 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
   CHECK(shift_moves == kRows);  // 999 shifted rows + the auto-height list
   CHECK(shift_allocs == 0u);
 
-  // Republishing the image under its id: exactly its 100 users update, zero allocations.
+  // Republishing the resource under its id: exactly its 100 users update, zero allocations.
   double resource_us = 0.0;
   size_t resource_allocs = 0u;
   for (uint32_t round = 0u; round < 6u; ++round) {
-    const std::string url = "file:///tmp/" + std::to_string(round + 1u) + ".png";
-    w.define_resource(kImage, kImageSrcKind, encode_image_url(url));
+    const std::string id = "rel-" + std::to_string(round + 1u);
+    w.define_resource(kSharedRes, kAriaRelationsKind, encode_aria_relations(AriaRelations{id, {}, {}, {}}));
     CHECK(h.submit());
     auto guard = h.host->runtime().acquire_scene();
     CHECK(guard.has_value());
@@ -533,14 +534,14 @@ void test_ten_thousand_nodes_sync_is_o_changed() {
     const size_t updated = h.tree.sync(guard->reader(), h.tables, h.rec);
     resource_us = us(Clock::now() - t0);
     resource_allocs = g_allocs.load() - before;
-    CHECK(updated == kImageUsers && h.rec.updates == updates + kImageUsers && h.tree.moved() == 0u);
+    CHECK(updated == kResUsers && h.rec.updates == updates + kResUsers && h.tree.moved() == 0u);
   }
   CHECK(resource_allocs == 0u);
   printf("retained_tree 10k nodes: full sync %.0f us; 1 paint edit %.1f us (%zu allocs); "
          "1000-row shift %.1f us (%zu updates, %zu moves, %zu allocs); "
          "resource republish %.1f us (%u updates, %zu allocs)\n",
          full_us, paint_us, paint_allocs, shift_us, shift_updates, shift_moves, shift_allocs, resource_us,
-         kImageUsers, resource_allocs);
+         kResUsers, resource_allocs);
 }
 
 /// Adapter with `SyncHooksAdapter` (`begin_sync` / `finish_sync`) that can throw in any hook.

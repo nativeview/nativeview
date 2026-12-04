@@ -20,6 +20,7 @@ nve-charts = { workspace = true }
 nve-codec = { workspace = true }
 nve-date-text = { workspace = true }
 nve-gauge = { workspace = true }
+nve-image = { workspace = true }
 nve-layout = { workspace = true, optional = true }
 nve-progress = { workspace = true }
 nve-shortcuts = { workspace = true }
@@ -47,6 +48,7 @@ web-sys = { workspace = true, features = ["Navigator", "Performance", "Storage",
 nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
+nve-image = { workspace = true }
 nve-tables = { workspace = true }
 nve-rpc = { workspace = true }
 nve-store = { workspace = true }

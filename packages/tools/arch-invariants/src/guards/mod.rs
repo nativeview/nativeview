@@ -13,6 +13,7 @@ pub mod core_controls;
 pub mod drag_drop;
 pub mod dynamic_type;
 pub mod effective_display;
+pub mod image_eviction;
 pub mod persistence;
 pub mod progress;
 pub mod state_border;
@@ -117,6 +118,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx dup_functions::check_duplicate_functions,
     idx guards::dynamic_type::check_dynamic_type_no_fixed_text_height,
     idx guards::effective_display::check_host_raw_display_reads,
+    idx guards::image_eviction::check_no_image_in_core_or_backends,
     idx hygiene::extension_points::check_repo_extension_points,
     idx native::gpu_drop_order::check_gpu_context_loss_drop_order,
     idx host_runtimes::check_host_runtime_mirrors,

@@ -27,9 +27,8 @@ use nve_tables::layout_ext::LayoutExt;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{
-    BoxShadow, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect,
-    WhiteSpace,
+    BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::transform::Transform2D;
 use nve_tables::{LayoutSnapshot, VisualSnapshot};
@@ -69,7 +68,7 @@ impl IntoAttributeValue for ShowOn {
 /// Direct binary layout + visual style payload forwarded via Dioxus `AttributeValue::Any`.
 ///
 /// Writes directly into `NodeStore` word tables (`Layout`, `Visual`, `Typography`, `Transform`,
-/// `Interaction`, `Responsive`, `GridLayout`, `GridItem`, `Image`) without formatting or parsing
+/// `Interaction`, `Responsive`, `GridLayout`, `GridItem`) without formatting or parsing
 /// any CSS strings. Capability-module tables (e.g. `nve_motion::Motion`) attach via `nve_table`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypedStyle {
@@ -95,8 +94,6 @@ pub struct TypedStyle {
     pub overscroll_behavior_x: Option<OverscrollBehavior>,
     pub overscroll_behavior_y: Option<OverscrollBehavior>,
     pub overflow_anchor: Option<OverflowAnchor>,
-    pub object_fit: Option<ImageFit>,
-    pub image_sampling: Option<ImageSampling>,
     pub(crate) layout_ext: Option<Box<LayoutExt>>,
     pub(crate) extension: Option<ext::StyleExtensionBox>,
     pub transform: Option<Transform2D>,
@@ -146,8 +143,6 @@ impl TypedStyle {
             overscroll_behavior_x: None,
             overscroll_behavior_y: None,
             overflow_anchor: None,
-            object_fit: None,
-            image_sampling: None,
             layout_ext: None,
             extension: None,
             transform: None,

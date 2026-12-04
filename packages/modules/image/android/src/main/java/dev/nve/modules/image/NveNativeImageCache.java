@@ -1,7 +1,7 @@
 package dev.nve.modules.image;
 
 /**
- * Thin JNI bridge to {@code nve_image_cache_*} in {@code libnve_runtime} (via
+ * Thin JNI bridge to {@code nve_image_cache_*} in {@code libnve_image} (via
  * {@code libnve_android_shell}). Returns {@code 0} / {@code false} when the native library is not
  * loaded (e.g. pure-JVM unit tests).
  */

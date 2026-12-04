@@ -480,3 +480,16 @@ pub unsafe fn invoke_bytes_sink(
     unsafe { f(user_ctx, ptr, bytes.len()) };
     true
 }
+
+/// Drops a `Box`-allocated opaque C handle inside `catch_unwind`, ignoring null pointers.
+///
+/// # Safety
+/// `ptr` must be null or a pointer created by `Box::into_raw` not yet destroyed.
+pub unsafe fn destroy_boxed_handle<T>(ptr: *mut T) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            // SAFETY: caller transfers ownership of a live `Box::into_raw` allocation.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+    }));
+}

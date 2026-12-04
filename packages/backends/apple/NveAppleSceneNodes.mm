@@ -34,7 +34,6 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
 NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
     case nve::host::NodeKind::TextInput: return NodeKind::TextInput;
-    case nve::host::NodeKind::Image: return NodeKind::Container;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
     case nve::host::NodeKind::View: return NodeKind::Container;
@@ -87,8 +86,6 @@ NodeView node_view(const NodeData &n) {
       a.input_mode = n.input.input_mode;
       a.autofill = n.input.autofill;
       a.max_length = n.input.max_length;
-      break;
-    case nve::host::NodeKind::Image:
       break;
     case nve::host::NodeKind::Scroll:
       v.kind = NodeKind::Scroll;
@@ -186,7 +183,6 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
   NodeKind kind = NodeKind::Container;
   switch (tables.kind_of(*row, index)) {
     case nve::host::NodeKind::TextInput: kind = NodeKind::TextInput; break;
-    case nve::host::NodeKind::Image: kind = NodeKind::Container; break;
     case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
     case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
     case nve::host::NodeKind::Link:

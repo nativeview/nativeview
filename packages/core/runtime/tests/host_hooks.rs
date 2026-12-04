@@ -3,13 +3,12 @@
 //! both the Rust `SurfaceRuntime` API and the `NveRuntimeApi` C vtable.
 
 use std::ffi::c_void;
-use std::sync::Arc;
 
 use nve_abi::{
     EventBatchBuf, FrameId, InterfaceId, NveBufferSlice, NveEventBatch, NveMapEntry, NvePropsRef,
     NveValue, SurfaceId, TimestampUs, ValidatedEvents,
 };
-use nve_tables::tables::{Image, ImageSrc, ImageSrcView, Layout};
+use nve_tables::tables::{Accessibility, AriaRelations, Layout};
 use nve_engine::{HotPatchMsg, NveApp};
 use nve_runtime::{
     AppFrame, NveAppAdapter, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime,
@@ -27,12 +26,13 @@ fn resource_payload_borrows_published_bytes_only_under_scene_reader() {
     let mut enc = WireEncoder::default();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
-    let img = tx.create();
-    tx.edit::<Image>(img).src(Some(ImageSrc::Url("https://cdn.example/cat.png".into())));
-    tx.set_children(NodeId::ROOT, &[img]);
+    let node = tx.create();
+    let rel = AriaRelations { controls: "panel-1".into(), ..Default::default() };
+    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
     s.submit(&encode(&store, &changes, &mut enc));
-    let id = store.row::<Image>(img).src();
+    let id = store.row::<Accessibility>(node).relations();
     let expected = store.resources().payload_bytes(id).unwrap().to_vec();
 
     // No scene reader: the borrow would have no lifetime anchor.
@@ -41,13 +41,13 @@ fn resource_payload_borrows_published_bytes_only_under_scene_reader() {
     let _ = s.acquire();
     let (st, kind, bytes) = s.resource(id.0);
     assert_eq!(st, OK);
-    assert_eq!(kind, <ImageSrc as FlatResource>::KIND.0);
+    assert_eq!(kind, <AriaRelations as FlatResource>::KIND.0);
     assert_eq!(bytes, expected);
     let (chunks, rem) = bytes.as_chunks::<4>();
     assert!(rem.is_empty());
     let words: Vec<u32> = chunks.iter().map(|&c| u32::from_le_bytes(c)).collect();
-    let validated = ValidatedWords::<ImageSrc>::try_new(&words).expect("valid ImageSrc words");
-    assert_eq!(ImageSrc::view(validated), ImageSrcView::Url("https://cdn.example/cat.png"));
+    let validated = ValidatedWords::<AriaRelations>::try_new(&words).expect("valid AriaRelations words");
+    assert_eq!(AriaRelations::view(validated).controls(), "panel-1");
     assert_eq!(s.resource(0).0, NOT_FOUND, "ResourceId::NONE");
     assert_eq!(s.resource(id.0 + 1000).0, NOT_FOUND, "out of range");
     // SAFETY: Live handle; a null payload slot is rejected, a null kind slot is optional.
@@ -61,7 +61,7 @@ fn resource_payload_borrows_published_bytes_only_under_scene_reader() {
 
     // Released resources become stale once the next frame publishes.
     let mut tx = store.tx();
-    tx.edit::<Image>(img).src(None);
+    tx.edit::<Accessibility>(node).relations(None);
     tx.commit_into(&mut changes);
     s.submit(&encode(&store, &changes, &mut enc));
     s.tick();
@@ -76,16 +76,17 @@ fn rust_scene_guard_resource_payload_matches_store() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
-    let img = tx.create();
-    tx.edit::<Image>(img).src(Some(ImageSrc::EncodedBytes(Arc::from(&[1u8, 2, 3][..]))));
-    tx.set_children(NodeId::ROOT, &[img]);
+    let node = tx.create();
+    let rel = AriaRelations { described_by: "desc-1".into(), ..Default::default() };
+    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
     rt.submit_nve2(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
     rt.tick(0.0).unwrap();
-    let id = store.row::<Image>(img).src();
+    let id = store.row::<Accessibility>(node).relations();
     let g = rt.acquire_scene().unwrap();
     let (kind, bytes) = g.resource_payload(id).unwrap();
-    assert_eq!(kind, <ImageSrc as FlatResource>::KIND);
+    assert_eq!(kind, <AriaRelations as FlatResource>::KIND);
     assert_eq!(bytes, store.resources().payload_bytes(id).unwrap());
     assert!(g.resource_payload(ResourceId::NONE).is_none());
 }
@@ -97,11 +98,12 @@ fn resource_payload_survives_moving_the_runtime_after_publish() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
-    let img = tx.create();
-    tx.edit::<Image>(img).src(Some(ImageSrc::EncodedBytes(Arc::from(&[7u8, 8, 9, 10][..]))));
-    tx.set_children(NodeId::ROOT, &[img]);
+    let node = tx.create();
+    let rel = AriaRelations { active_descendant: "opt-7".into(), ..Default::default() };
+    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
-    let id = store.row::<Image>(img).src();
+    let id = store.row::<Accessibility>(node).relations();
     let want = store.resources().payload_bytes(id).unwrap().to_vec();
 
     let mut boxed = Box::new(RuntimeBuilder::new().build());
@@ -113,7 +115,7 @@ fn resource_payload_survives_moving_the_runtime_after_publish() {
     let junk = vec![0xA5u8; size_of::<SurfaceRuntime>()];
     let g = moved.acquire_scene().unwrap();
     let (kind, bytes) = g.resource_payload(id).expect("published resource after move");
-    assert_eq!(kind, <ImageSrc as FlatResource>::KIND);
+    assert_eq!(kind, <AriaRelations as FlatResource>::KIND);
     assert_eq!(bytes, want.as_slice());
     drop(g);
     drop(junk);

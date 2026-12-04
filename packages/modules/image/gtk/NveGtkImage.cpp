@@ -43,7 +43,7 @@ GdkTexture* decode_url(std::string_view uri) {
     GBytes* bytes = g_bytes_new_take(decoded, decoded_len);
     tex = gdk_texture_new_from_bytes(bytes, &err);
     g_bytes_unref(bytes);
-  } else if (const auto local = host::local_image_path(uri)) {  // never a remote / UNC file
+  } else if (const auto local = host::local_file_path(uri)) {  // never a remote / UNC file
     gchar* filename = nullptr;
     if (ascii_starts_with_ci(uri, "file:")) {  // percent-decoded by GLib
       const std::string uri_str(uri);

@@ -10,9 +10,10 @@ nve_ensure_abi_codegen()
 if(NOT TARGET nve::image_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_BINARY_DIR}/nve_image_cxx")
 endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cxx/NveImageCacheCAbi.cmake")
 
 nve_define_desktop_component_module(
   TARGET nve_image_windows ALIAS nve::image_windows TOOLKIT WINDOWS
-  SOURCES NveWinD2DImage.cpp LIBS nve::image_cxx
+  SOURCES NveWinD2DImage.cpp LIBS nve::image_cxx nve::image_cache_cabi
   WIN32_LIBS d2d1 windowscodecs ole32 shlwapi crypt32
 )

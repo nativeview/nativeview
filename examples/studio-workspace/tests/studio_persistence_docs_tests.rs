@@ -7,7 +7,8 @@ use nve_abi::{
     TextInputEvent, TimestampUs, ROOT_NODE_ID,
 };
 use nve_canvas::{Canvas, CanvasOpRef, DrawList};
-use nve_tables::tables::{Image, ImageFit, ImageSrc, ImageSrcView, TextInput};
+use nve_image::{Image, ImageFit, ImageSrc, ImageSrcView};
+use nve_tables::tables::TextInput;
 use nve_engine::NveApp;
 use nve_store::wire::WireDecoder;
 use nve_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import NveHost
+import NveImageApple
 import NveImageSwiftUI
 import NveMediaFit
 import UniformTypeIdentifiers

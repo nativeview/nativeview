@@ -1,7 +1,7 @@
 //! End-to-end integration tests for [`ImageSkiaSystem`]:
 //! - Zero-allocation warm fast path (`CountingAlloc` with positive control)
 //! - `BeforeBorders` paint order (image strictly behind node borders) + tint filter
-//! - Binary-compatible interop with `nve_tables::tables::Image` rows
+//! - In-place URI swap without pinning old decoded images
 //! - Same-URI swap in-place slot overwrite (zero `Arc<DecodedImage>` pinning, constant bytes)
 //! - Multi-image fast path surviving sibling inserts & `ImageCache::clear()` self-healing
 //! - Skia native `Codec` non-PNG (JPEG/WebP) decode via `nve_image::register_image_decoder`
@@ -210,11 +210,10 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
     let old_arc = cache.get_or_decode(key).expect("old decoded");
     let old_weak = Arc::downgrade(&old_arc);
 
-    // Write via legacy `nve_tables::tables::Image` to prove slot/layout binary compatibility!
     let (mut store, mut backend) = commit_single_image(Arc::clone(&cache), (32.0, 32.0), (32.0, 32.0), |tx, n| {
-        tx.edit::<nve_tables::tables::Image>(n)
-            .src(Some(nve_tables::tables::ImageSrc::Url(key.to_owned())))
-            .fit(nve_tables::tables::ImageFit::Fill);
+        tx.edit::<Image>(n)
+            .src(Some(ImageSrc::Url(key.to_owned())))
+            .fit(ImageFit::Fill);
     });
 
     let mut surface = CpuSkiaSurface::new(32, 32).expect("surface");

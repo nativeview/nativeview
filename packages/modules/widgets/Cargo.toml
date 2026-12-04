@@ -20,6 +20,7 @@ nve-widgets-macros = { workspace = true }
 
 [dev-dependencies]
 minicbor = { workspace = true }
+nve-image = { workspace = true }
 nve-svg = { workspace = true }
 nve-test-support = { workspace = true }
 nve-toggle = { workspace = true }

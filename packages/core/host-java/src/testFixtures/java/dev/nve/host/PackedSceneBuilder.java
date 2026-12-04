@@ -564,7 +564,6 @@ public final class PackedSceneBuilder {
         final ByteBuffer bkBuf = buf(capacity);
         for (int i = 0; i < capacity; i++) bkBuf.put(i, boxKinds[i]);
         s[S_FACT_BOX_KINDS] = bkBuf;
-        s[S_FACT_IMAGE_DEST_RECT] = buf(capacity * 16);
         final ByteBuffer vgBuf = buf(capacity * 4);
         for (int i = 0; i < capacity; i++) vgBuf.putInt(i * 4, valueGenerations[i]);
         s[S_FACT_VALUE_GENERATION] = vgBuf;

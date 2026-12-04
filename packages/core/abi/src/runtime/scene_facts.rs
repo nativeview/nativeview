@@ -155,14 +155,6 @@ scene_facts! {
         elem: U8 { max: 1 },
         doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
     },
-    /// Per node: `[dst_x, dst_y, dst_w, dst_h]` (4 little-endian finite `f32`s) computed by
-    /// `nve_layout::image_place` for image nodes, or `[0.0; 4]` for non-image nodes.
-    ImageDestRect {
-        name: "image_dest_rect",
-        shape: PerNode,
-        elem: F32x4,
-        doc: "Destination rect `[x, y, w, h]` (4 little-endian finite f32s) of an image node's ImageFit placement, or `[0, 0, 0, 0]`.",
-    },
     /// Per node: monotonic non-zero `u32` generation counter (`1..=u32::MAX`, wrapping past `0` to
     /// `1`) for live `nve.text_input` nodes, bumped only on `TextInput::value` mutation, attach,
     /// or scene epoch reset (`0` for non-`TextInput` / removed nodes), enabling native hosts to

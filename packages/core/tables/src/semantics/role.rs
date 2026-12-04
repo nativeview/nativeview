@@ -6,7 +6,7 @@ use nve_abi::{InteractionEvent, NodeId};
 use nve_store::NodeStore;
 
 use crate::tables::{
-    Accessibility, AriaRole, Image, InputKind, Interaction, Link, Scroll, TextContent, TextInput,
+    Accessibility, AriaRole, InputKind, Interaction, Link, Scroll, TextContent, TextInput,
     TextInputRef, is_node_display_none, is_password_input,
 };
 
@@ -279,9 +279,6 @@ fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> Resolv
     }
     if store.has::<Link>(id) {
         return ResolvedRole::aria(AriaRole::Link);
-    }
-    if store.has::<Image>(id) {
-        return ResolvedRole::aria(AriaRole::Image);
     }
     if store.has::<Scroll>(id) {
         return ResolvedRole::aria(AriaRole::ScrollArea);

@@ -1,7 +1,8 @@
 //! `extern "C"` FFI entrypoints for [`NveImageCache`].
 //!
-//! `#[unsafe(no_mangle)]` is enabled via the `c-api` feature so `nve-image` can coexist cleanly
-//! with `nve-resources` in workspace builds until `nve-resources` drops its copy in M6-1f.
+//! `#[unsafe(no_mangle)]` is gated behind the opt-in `c-api` feature so app cdylibs do not
+//! inadvertently export `nve_image_cache_*` symbols; native hosts link `nve-image` built with
+//! `--features c-api --crate-type cdylib` (`NveImageCacheCAbi.cmake`).
 
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -24,18 +25,7 @@ unsafe fn url_slice<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-/// Drops a `Box`-allocated opaque C handle inside `catch_unwind`, ignoring null pointers.
-///
-/// # Safety
-/// `ptr` must be null or a pointer created by `Box::into_raw` not yet destroyed.
-pub unsafe fn destroy_boxed_handle<T>(ptr: *mut T) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !ptr.is_null() {
-            // SAFETY: caller transfers ownership of a live `Box::into_raw` allocation.
-            drop(unsafe { Box::from_raw(ptr) });
-        }
-    }));
-}
+pub use nve_abi::destroy_boxed_handle;
 
 /// Creates a new [`NveImageCache`]. `0` uses the default cache limits.
 ///

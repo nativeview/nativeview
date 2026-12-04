@@ -44,6 +44,7 @@ pub struct DirectSpec {
 pub enum ModuleLeaf {
     CxxInclude,
     AppleSources,
+    JavaGenerated,
     KotlinSources,
     Jni,
     WebTs,
@@ -57,6 +58,7 @@ impl DirectSpec {
         match leaf {
             ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nve/{}", self.stem),
             ModuleLeaf::AppleSources => format!("{root}/apple/Sources/{}", self.swift_target),
+            ModuleLeaf::JavaGenerated => format!("{root}/android/src/main/java/dev/nve/modules/{}/generated", self.stem),
             ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
             ModuleLeaf::Jni => format!("{root}/android/jni"),
             ModuleLeaf::WebTs => format!("{root}/web/ts"),
@@ -70,6 +72,7 @@ impl DirectSpec {
             cap_dir: self.cap_dir.clone(),
             stem: self.stem.clone(),
             swift_target: Some(self.swift_target.clone()),
+            java_package: None,
             has_direct_spec: true,
         }
     }
@@ -85,13 +88,15 @@ pub struct ModuleLayout {
     pub stem: String,
     /// Optional `[package.metadata.nve]` `swift_target` / `swift_tables_target`.
     pub swift_target: Option<String>,
+    /// Optional `[package.metadata.nve]` `java_package` (e.g. `dev.nve.modules.image`).
+    pub java_package: Option<String>,
     /// `true` for Direct-FFI modules (`web/ts`), `false` for table/policy-only modules (`ts`).
     pub has_direct_spec: bool,
 }
 
 impl ModuleLayout {
-    /// `packages/modules/<cap>/<leaf dir>`, failing clearly if `AppleSources` is requested for a
-    /// module without `swift_target` metadata.
+    /// `packages/modules/<cap>/<leaf dir>`, failing clearly if `AppleSources` or `JavaGenerated`
+    /// is requested for a module without the required `[package.metadata.nve]` metadata.
     pub fn leaf_dir(&self, leaf: ModuleLeaf) -> Result<String, CodegenError> {
         let root = format!("{MODULES_DIR}/{}", self.cap_dir);
         Ok(match leaf {
@@ -104,6 +109,15 @@ impl ModuleLayout {
                     ))
                 })?;
                 format!("{root}/apple/Sources/{target}")
+            }
+            ModuleLeaf::JavaGenerated => {
+                let pkg = self.java_package.as_deref().ok_or_else(|| {
+                    CodegenError::validation(format!(
+                        "module `{}` has no `[package.metadata.nve] java_package` for Java output",
+                        self.cap_dir
+                    ))
+                })?;
+                format!("{root}/android/src/main/java/{}/generated", pkg.replace('.', "/"))
             }
             ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
             ModuleLeaf::Jni => format!("{root}/android/jni"),
@@ -214,12 +228,17 @@ pub fn discover_module_layouts_in(
                 Some(t) => Some(validate_swift_target(t, &manifest)?),
                 None => None,
             };
+            let java_package = nve
+                .get("java_package")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned);
             by_cap.insert(
                 cap_dir.to_owned(),
                 ModuleLayout {
                     cap_dir: cap_dir.to_owned(),
                     stem: cap_dir.replace('-', "_"),
                     swift_target,
+                    java_package,
                     has_direct_spec: false,
                 },
             );

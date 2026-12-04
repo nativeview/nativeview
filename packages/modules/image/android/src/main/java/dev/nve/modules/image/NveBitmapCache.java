@@ -9,8 +9,8 @@ import android.os.Looper;
 import android.util.LruCache;
 
 import dev.nve.host.generated.NveAbi;
-import dev.nve.host.generated.NveImageCachePolicy;
 import dev.nve.modules.image.generated.NveImageCacheAbi;
+import dev.nve.modules.image.generated.NveImageCachePolicy;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;

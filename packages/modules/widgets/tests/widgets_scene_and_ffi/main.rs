@@ -12,9 +12,10 @@ use nve_abi::{
 };
 use nve_adaptive_paint::{AdaptivePaint, SystemColor};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba};
+use nve_image::{Image, ImageSrc};
 use nve_svg::{Svg, SvgPicture};
 use nve_tables::tables::{
-    register_core_tables, Display, Image, ImageSrc, Layout, TextContent, Visual,
+    register_core_tables, Display, Layout, TextContent, Visual,
 };
 use nve_toggle::{Toggle, ToggleRow};
 use nve_widgets::{

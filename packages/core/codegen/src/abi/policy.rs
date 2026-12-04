@@ -162,10 +162,10 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
             let leaf = match lang {
                 PolicyLang::C => ModuleLeaf::CxxInclude,
                 PolicyLang::Swift => ModuleLeaf::AppleSources,
+                PolicyLang::Java => ModuleLeaf::JavaGenerated,
                 PolicyLang::Kotlin => ModuleLeaf::KotlinSources,
                 PolicyLang::TypeScript => ModuleLeaf::WebTs,
                 PolicyLang::Dart => ModuleLeaf::DartLib,
-                PolicyLang::Java => return Err(unsupported("a module")),
             };
             layout.leaf_dir(leaf)?
         }
@@ -248,9 +248,20 @@ fn render_swift(p: &Policy) -> String {
     o
 }
 
-fn render_java(p: &Policy) -> String {
+fn java_package_for(policy: &Policy, modules: &[ModuleLayout]) -> String {
+    match policy.home {
+        PolicyHome::Core => "dev.nve.host.generated".to_owned(),
+        PolicyHome::Module(cap) => modules
+            .iter()
+            .find(|m| m.cap_dir == cap)
+            .and_then(|m| m.java_package.as_deref())
+            .map_or_else(|| "dev.nve.host.generated".to_owned(), |pkg| format!("{pkg}.generated")),
+    }
+}
+
+fn render_java(p: &Policy, package_name: &str) -> String {
     let container = policy_container(p);
-    let mut o = format!("// {}\npackage dev.nve.host.generated;\n\n", header(p));
+    let mut o = format!("// {}\npackage {package_name};\n\n", header(p));
     javadoc(&mut o, "", p.doc);
     let _ = writeln!(o, "public final class {container} {{\n    private {container}() {{}}");
     for c in p.constants {
@@ -352,7 +363,7 @@ pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> 
             let content = match lang {
                 PolicyLang::C => render_c(p),
                 PolicyLang::Swift => render_swift(p),
-                PolicyLang::Java => render_java(p),
+                PolicyLang::Java => render_java(p, &java_package_for(p, modules)),
                 PolicyLang::Kotlin => render_kotlin(p),
                 PolicyLang::TypeScript => render_ts(p),
                 PolicyLang::Dart => render_dart(p),

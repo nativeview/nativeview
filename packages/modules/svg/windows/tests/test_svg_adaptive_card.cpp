@@ -488,16 +488,14 @@ void test_scene_table_decode_tint_and_ltr_vs_rtl_mirroring() {
   std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
   std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 2> focusable{0u, 0u};
-  std::array<uint8_t, 32> image_dest{};
   std::array<uint8_t, 8> value_gen{};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 7> facts{{
+  std::array<NveSceneFact, 6> facts{{
       {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
       {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
       {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
-      {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, 2u, image_dest.data()},
       {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 2u, value_gen.data()},
   }};
 

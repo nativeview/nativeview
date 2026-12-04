@@ -9,7 +9,7 @@ use nve_engine::Viewport;
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
-use nve_tables::tables::{Image, ImageFit, Layout, Overlay, OverlayFlags, OverlayLayer, TextInput, Visual};
+use nve_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer, TextInput, Visual};
 
 /// Asserts every registered fact reads back in its registered shape; returns the node capacity.
 fn assert_every_fact_readable(rt: &SurfaceRuntime) -> u32 {
@@ -94,16 +94,6 @@ fn read_value_gen(rt: &SurfaceRuntime, id: NodeId) -> u32 {
     u32::from_le_bytes([bytes[base], bytes[base + 1], bytes[base + 2], bytes[base + 3]])
 }
 
-fn read_image_dest_rect(rt: &SurfaceRuntime, id: NodeId) -> [f32; 4] {
-    let guard = rt.acquire_scene().expect("acquire");
-    let facts = guard.facts().expect("facts");
-    let bytes = facts.bytes(SceneFact::ImageDestRect);
-    let base = id.index() * 16;
-    core::array::from_fn(|i| {
-        let o = base + i * 4;
-        f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]])
-    })
-}
 
 #[test]
 fn value_generation_bumps_only_on_value_edit_attach_or_epoch_reset() {
@@ -186,41 +176,6 @@ fn value_generation_bumps_only_on_value_edit_attach_or_epoch_reset() {
         s.rt.submit_nve2(&s.buf).expect("frame 6");
     }
     assert_eq!(read_value_gen(&s.rt, input), 1, "re-attached TextInput bumps to 1");
-}
-
-#[test]
-fn image_dest_rect_fact_preserves_unclipped_cover_and_oversized_none() {
-    let mut s = Session {
-        rt: RuntimeBuilder::new().viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 }).build(),
-        store: NodeStore::new(),
-        changes: ChangeSet::default(),
-        enc: WireEncoder::default(),
-        buf: Vec::new(),
-        root_kids: Vec::new(),
-    };
-    let (cover, none_big) = {
-        let mut tx = s.store.tx();
-        let cover = tx.create();
-        let none_big = tx.create();
-        tx.edit::<Layout>(cover).width(Length::points(100.0)).height(Length::points(100.0));
-        tx.edit::<Image>(cover)
-            .fit(ImageFit::Cover)
-            .intrinsic_width(Some(200))
-            .intrinsic_height(Some(100));
-        tx.edit::<Layout>(none_big).width(Length::points(100.0)).height(Length::points(100.0));
-        tx.edit::<Image>(none_big)
-            .fit(ImageFit::None)
-            .intrinsic_width(Some(300))
-            .intrinsic_height(Some(200));
-        tx.set_children(NodeId::ROOT, &[cover, none_big]);
-        tx.commit_into(&mut s.changes);
-        s.buf.clear();
-        s.enc.encode(&s.store, &s.changes, &mut s.buf);
-        s.rt.submit_nve2(&s.buf).expect("submit");
-        (cover, none_big)
-    };
-    assert_eq!(read_image_dest_rect(&s.rt, cover), [-50.0, 0.0, 200.0, 100.0]);
-    assert_eq!(read_image_dest_rect(&s.rt, none_big), [-100.0, -50.0, 300.0, 200.0]);
 }
 
 #[test]

@@ -401,16 +401,14 @@ void test_typography_bucket_boundaries_and_scene_decode() {
   std::array<uint8_t, 4> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE,
                                           NVE_TOP_LAYER_STATE_NONE};
   std::array<uint8_t, 4> focusable{};
-  std::array<uint8_t, 64> image_dest{};
   std::array<uint8_t, 16> value_gen{};
   std::array<uint8_t, 4> zero_scalar{};
-  std::array<NveSceneFact, 7> facts{{
+  std::array<NveSceneFact, 6> facts{{
       {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 4u, top_layer_states.data()},
       {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
       {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
       {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 4u, box_kinds.data()},
       {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 4u, focusable.data()},
-      {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, 4u, image_dest.data()},
       {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 4u, value_gen.data()},
   }};
 

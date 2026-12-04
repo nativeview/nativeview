@@ -24,7 +24,7 @@ use dioxus_core::{AnyValue, ElementId, TemplateAttribute, TemplateNode};
 use nve_abi::SurfaceId;
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
-    self, AriaRole, FontStyle, Image, Interaction, Link, Scroll, TextContent, TextDecoration,
+    self, AriaRole, FontStyle, Interaction, Link, Scroll, TextContent, TextDecoration,
     TextInput, Typography, VerticalAlign,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
@@ -422,9 +422,6 @@ impl StoreMutationTx<'_, '_> {
             }
             "scrollview" => {
                 let _ = self.tx.edit::<Scroll>(node);
-            }
-            "image" => {
-                let _ = self.tx.edit::<Image>(node);
             }
             "textinput" | "input" => {
                 let _ = self.tx.edit::<TextInput>(node);

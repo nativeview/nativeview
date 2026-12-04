@@ -26,7 +26,7 @@ QImage decode_url(std::string_view url) {
     const QByteArray raw = QByteArray::fromBase64(
         QByteArray::fromRawData(b64->data(), static_cast<qsizetype>(b64->size())));
     if (raw.isEmpty() || !img.loadFromData(raw)) return {};
-  } else if (const auto local = host::local_image_path(url)) {  // never a remote / UNC file
+  } else if (const auto local = host::local_file_path(url)) {  // never a remote / UNC file
     const QByteArray raw(local->data(), static_cast<qsizetype>(local->size()));
     const QByteArray decoded =
         local->data() == url.data() ? raw : QByteArray::fromPercentEncoding(raw);

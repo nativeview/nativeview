@@ -9,7 +9,7 @@ use nve_engine::drag::{
     build_internal_drag_payload, DragPayloadContributor, DragPayloadRegistry,
 };
 use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{Image, ImageSrc, ImageSrcView, Link, TextContent};
+use nve_tables::tables::{Accessibility, Link, TextContent};
 use nve_test_support::count_allocs;
 
 struct LinkDragContributor;
@@ -20,19 +20,11 @@ impl DragPayloadContributor for LinkDragContributor {
     }
 }
 
-struct ImageDragContributor;
-impl DragPayloadContributor for ImageDragContributor {
+struct A11yDragContributor;
+impl DragPayloadContributor for A11yDragContributor {
     fn contribute(&self, store: &NodeStore, node: NodeId) -> Option<DragPayload> {
-        let src_res = store.try_row::<Image>(node)?.src();
-        if src_res.is_none() {
-            return None;
-        }
-        match store.resource::<ImageSrc>(src_res)? {
-            ImageSrcView::Url(url) if !url.is_empty() => {
-                Some(build_internal_drag_payload("text/uri-list", url))
-            }
-            _ => None,
-        }
+        let label = store.try_row::<Accessibility>(node)?.label();
+        (!label.is_empty()).then(|| build_internal_drag_payload("text/uri-list", label))
     }
 }
 
@@ -82,13 +74,12 @@ fn registered_contributors_supply_drag_payload_in_order_and_respect_explicit_dat
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let link_node = tx.create();
-    let img_node = tx.create();
+    let labeled_node = tx.create();
     let text_node = tx.create();
     let both_node = tx.create();
     let plain_node = tx.create();
     tx.edit::<Link>(link_node).href("https://example.test/docs");
-    tx.edit::<Image>(img_node)
-        .src(Some(ImageSrc::Url("https://example.test/hero.png".to_owned())));
+    tx.edit::<Accessibility>(labeled_node).label("https://example.test/hero.png");
     tx.edit::<TextContent>(text_node).text("Hello drag");
     tx.edit::<Link>(both_node).href(""); // empty -> falls through to TextContent
     tx.edit::<TextContent>(both_node).text("Fallback text");
@@ -96,7 +87,7 @@ fn registered_contributors_supply_drag_payload_in_order_and_respect_explicit_dat
 
     let mut reg = DragPayloadRegistry::new();
     assert!(!reg.register(Link::slot(), Arc::new(LinkDragContributor)));
-    assert!(!reg.register(Image::slot(), Arc::new(ImageDragContributor)));
+    assert!(!reg.register(Accessibility::slot(), Arc::new(A11yDragContributor)));
     assert!(!reg.register(TextContent::slot(), Arc::new(TextDragContributor)));
     assert_eq!(reg.len(), 3);
 
@@ -108,8 +99,8 @@ fn registered_contributors_supply_drag_payload_in_order_and_respect_explicit_dat
     assert_eq!(lp.uris, vec!["https://example.test/docs"]);
     assert_eq!(lp.text.as_deref(), Some("https://example.test/docs"));
 
-    // Image contributor supplies URI-list payload.
-    let ip = reg.contribute(&store, img_node).expect("image payload");
+    // Accessibility contributor supplies URI-list payload.
+    let ip = reg.contribute(&store, labeled_node).expect("labeled payload");
     assert_eq!(ip.uris, vec!["https://example.test/hero.png"]);
 
     // TextContent contributor supplies text/plain payload.

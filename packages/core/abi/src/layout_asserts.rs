@@ -16,7 +16,7 @@ use crate::external_frame::{
     NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_VIDEO_FRAME_SIZE,
 };
 use crate::ffi::{NveBufferSlice, NveGestureDisposition, NveIntrinsicSize, NveSizeConstraints};
-use crate::image::MemoryPressureLevel;
+use crate::memory_pressure::MemoryPressureLevel;
 use crate::host::{
     NveHostCallbacks, NveHostEventBatchHeader, NveHostEventRecordHeader, NveHostStatus,
 };

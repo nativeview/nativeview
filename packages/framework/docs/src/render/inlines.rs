@@ -4,7 +4,7 @@ use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_mdx::Inline;
-use nve_ui::with_subtle_nav_states;
+use nve_ui::{with_subtle_nav_states, Image, ImageFit};
 
 use nve_web_html::SemanticElement;
 
@@ -307,15 +307,17 @@ fn InlineNodeView(
                 title.unwrap_or_else(|| "Embedded image".to_string())
             };
             rsx! {
-                image {
-                    src: "{url}",
-                    alt: "{alt}",
-                    accessibility_label: "{label}",
-                    resize_mode: "contain",
-                    nve_style: TypedStyle::new()
-                        .max_width_pct(100.0)
-                        .radius(8.0)
-                        .border(1.0, theme.border.default),
+                Image {
+                    src: url,
+                    alt: Some(alt),
+                    fit: ImageFit::Contain,
+                    accessibility_label: Some(label),
+                    nve_style: Some(
+                        TypedStyle::new()
+                            .max_width_pct(100.0)
+                            .radius(8.0)
+                            .border(1.0, theme.border.default),
+                    ),
                 }
             }
         }

@@ -1,6 +1,6 @@
 #import "nve_apple_image_core.h"
 
-#include <nve/generated/nve_image_cache_policy.generated.h>
+#include <nve/image/nve_image_cache_policy.generated.h>
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>

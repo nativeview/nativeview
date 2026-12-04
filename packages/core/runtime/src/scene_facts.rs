@@ -77,7 +77,6 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
-        SceneFact::ImageDestRect => FactSource::Derived(fill_image_dest_rect),
         SceneFact::ValueGeneration => FactSource::Derived(fill_value_generation),
     }
 }
@@ -291,37 +290,3 @@ fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usiz
     }
 }
 
-/// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
-/// per slot): iterates only the sparse `nve.image` owners (`O(images)`) and writes the unclipped
-/// destination rect relative to the node box (hosts clip to the node box, so `Cover` / oversized
-/// `None` never stretch; `[0.0; 4]` for non-image nodes or unknown intrinsic dims).
-fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
-    out.clear();
-    out.resize(capacity.saturating_mul(16), 0);
-    let store = frame.store;
-    for &id in store.row_owners::<nve_tables::tables::Image>() {
-        let index = id.index();
-        if index >= capacity {
-            continue;
-        }
-        let Some(img) = store.try_row::<nve_tables::tables::Image>(id) else { continue };
-        let (Some(iw), Some(ih)) = (img.intrinsic_width(), img.intrinsic_height()) else { continue };
-        if iw == 0 || ih == 0 {
-            continue;
-        }
-        let Some(rect) = frame.scene.layout_of(id) else { continue };
-        let Some(vals) = nve_layout::image_place::unclipped_image_dest_rect(
-            rect.width,
-            rect.height,
-            f32::from(iw),
-            f32::from(ih),
-            img.fit(),
-        ) else {
-            continue;
-        };
-        let base = index * 16;
-        for (i, v) in vals.into_iter().enumerate() {
-            out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-}

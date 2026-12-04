@@ -5,37 +5,41 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nve_abi::{FrameId, ValidatedEvents};
-use nve_tables::tables::{Image, ImageSrc, ImageSrcView};
+use nve_tables::tables::{Accessibility, AriaRelations};
 use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId, ValidatedWords};
 
+fn rel(controls: &str) -> AriaRelations {
+    AriaRelations { controls: controls.to_owned(), ..Default::default() }
+}
+
 struct Session {
     store: NodeStore,
     encoder: WireEncoder,
-    image: NodeId,
+    target: NodeId,
 }
 
 impl Session {
     fn new() -> Self {
-        Self { store: NodeStore::new(), encoder: WireEncoder::default(), image: NodeId::ROOT }
+        Self { store: NodeStore::new(), encoder: WireEncoder::default(), target: NodeId::ROOT }
     }
 
     /// One wire frame of `edit`, as a host-submitted `NVE2` delta.
     fn frame(&mut self, edit: impl FnOnce(&mut nve_store::Transaction<'_>, &mut NodeId)) -> Vec<u8> {
         let mut changes = ChangeSet::default();
         let mut tx = self.store.tx();
-        edit(&mut tx, &mut self.image);
+        edit(&mut tx, &mut self.target);
         tx.commit_into(&mut changes);
         let mut out = Vec::new();
         self.encoder.encode(&self.store, &changes, &mut out);
         out
     }
 
-    fn set_src(&mut self, url: &str) -> Vec<u8> {
-        let url = url.to_owned();
-        self.frame(move |tx, image| {
-            tx.edit::<Image>(*image).src(Some(ImageSrc::Url(url)));
+    fn set_rel(&mut self, val: &str) -> Vec<u8> {
+        let val = val.to_owned();
+        self.frame(move |tx, target| {
+            tx.edit::<Accessibility>(*target).relations(Some(rel(&val)));
         })
     }
 }
@@ -71,11 +75,11 @@ fn published_any(rt: &SurfaceRuntime, id: Option<u32>) -> (Vec<u32>, Vec<u8>) {
 fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
     let mut rt = RuntimeBuilder::new().build();
     let mut s = Session::new();
-    let first = s.frame(|tx, image| {
+    let first = s.frame(|tx, target| {
         let n = tx.create();
-        tx.edit::<Image>(n).src(Some(ImageSrc::Url("asset://a.png".into())));
+        tx.edit::<Accessibility>(n).relations(Some(rel("panel-a")));
         tx.set_children(NodeId::ROOT, &[n]);
-        *image = n;
+        *target = n;
     });
     rt.submit_nve2(&first).expect("keyframe");
     let created = dirty_only(&rt);
@@ -92,16 +96,16 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
     rt.submit_nve2(&touch).expect("plain delta");
     assert_eq!(published(&rt, a).0, Vec::<u32>::new(), "untouched resources stay clean");
 
-    // Swapping the source releases `a` (freed at frame end) and defines a new id.
-    rt.submit_nve2(&s.set_src("asset://b.png")).expect("swap to b");
+    // Swapping the resource releases `a` (freed at frame end) and defines a new id.
+    rt.submit_nve2(&s.set_rel("panel-b")).expect("swap to b");
     let swapped = dirty_only(&rt);
     assert_eq!(swapped.len(), 1);
     let b = swapped[0];
     assert_ne!(a, b, "the released id is still pending free this frame");
     assert!(published(&rt, a).1.is_empty(), "the released id is no longer live");
 
-    // The next new source recycles `a`'s slot with bumped generation: dirty, new bytes, old gen stale.
-    rt.submit_nve2(&s.set_src("asset://c.png")).expect("swap to c");
+    // The next new resource recycles `a`'s slot with bumped generation: dirty, new bytes, old gen stale.
+    rt.submit_nve2(&s.set_rel("panel-c")).expect("swap to c");
     let a_id = ResourceId(a);
     let recycled = ResourceId::new(a_id.index() as u32, a_id.generation().wrapping_add(1)).raw();
     let (dirty, bytes_c) = published(&rt, recycled);
@@ -110,9 +114,9 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
     assert!(published(&rt, a).1.is_empty(), "stale generation stays dead after slot recycle");
 }
 
-/// Direct-store app rewriting one ephemeral `Image::src` in place on every render: the same id
-/// is (re)defined with new bytes. `pending` renders run as async work inside the NEXT tick, so
-/// several renders merge into one published frame.
+/// Direct-store app rewriting one ephemeral `Accessibility::relations` in place on every render:
+/// the same id is (re)defined with new bytes. `pending` renders run as async work inside the NEXT
+/// tick, so several renders merge into one published frame.
 struct EphemeralApp {
     store: NodeStore,
     changes: ChangeSet,
@@ -127,7 +131,7 @@ impl EphemeralApp {
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
         let node = tx.create();
-        tx.edit::<Image>(node).src_ephemeral(ImageSrc::Url("gen-0".into()));
+        tx.edit::<Accessibility>(node).relations_ephemeral(rel("gen-0"));
         tx.set_children(NodeId::ROOT, &[node]);
         tx.commit_into(&mut changes);
         Self { store, changes, node, generation: 0, pending }
@@ -138,7 +142,7 @@ impl RuntimeApp for EphemeralApp {
     fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
         if self.generation > 0 {
             let mut tx = self.store.tx();
-            tx.edit::<Image>(self.node).src_ephemeral(ImageSrc::Url(format!("gen-{}", self.generation)));
+            tx.edit::<Accessibility>(self.node).relations_ephemeral(rel(&format!("gen-{}", self.generation)));
             tx.commit_into(&mut self.changes);
         }
         self.generation += 1;
@@ -200,6 +204,6 @@ fn rewrites_merged_across_pumps_of_one_tick_are_listed_once() {
     let (chunks, rem) = bytes.as_chunks::<4>();
     assert!(rem.is_empty(), "FlatResource payload is 4-byte aligned: {bytes:?}");
     let words: Vec<u32> = chunks.iter().map(|&c| u32::from_le_bytes(c)).collect();
-    let validated = ValidatedWords::<ImageSrc>::try_new(&words).expect("valid ImageSrc words");
-    assert_eq!(ImageSrc::view(validated), ImageSrcView::Url("gen-3"), "the last rewrite wins");
+    let validated = ValidatedWords::<AriaRelations>::try_new(&words).expect("valid AriaRelations words");
+    assert_eq!(AriaRelations::view(validated).controls(), "gen-3", "the last rewrite wins");
 }

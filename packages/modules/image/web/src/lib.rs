@@ -240,16 +240,16 @@ mod tests {
     }
 
     #[test]
-    fn image_sampling_emits_pixelated_only_for_nearest_and_interops_with_legacy_table() {
+    fn image_sampling_emits_pixelated_only_for_nearest() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let node = {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<nve_tables::tables::Image>(n)
-                .src(Some(nve_tables::tables::ImageSrc::Url("/logo.png".to_owned())))
-                .fit(nve_tables::tables::ImageFit::Contain);
+            tx.edit::<Image>(n)
+                .src(Some(ImageSrc::Url("/logo.png".to_owned())))
+                .fit(ImageFit::Contain);
             tx.commit_into(&mut changes);
             n
         };

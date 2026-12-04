@@ -9,7 +9,7 @@ use nve_tables::interaction::StateStyleRule;
 use nve_tables::layout_ext::LayoutDirection;
 use nve_tables::media::ResponsiveRule;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Image, Interaction,
+    BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Interaction,
     Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes, StateRules, Transform,
     Typography, Visual,
 };
@@ -358,13 +358,6 @@ impl TypedStyle {
         if let Some(ref ext) = self.extension {
             ext.0
                 .apply_to_tx(prev.and_then(|p| p.extension.as_ref().map(|e| e.0.as_ref())), tx, node);
-        }
-
-        if let Some(fit) = self.object_fit {
-            tx.edit::<Image>(node).fit(fit);
-        }
-        if let Some(sampling) = self.image_sampling {
-            tx.edit::<Image>(node).sampling(sampling);
         }
 
         if let Some(tf) = self.transform {

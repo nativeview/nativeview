@@ -141,7 +141,6 @@ const _resourceKinds = {
   'nve.responsive': 'nve.res.responsive_rules',
   'nve.interaction': 'nve.res.state_rules',
   'nve.accessibility': 'nve.res.aria_relations',
-  'nve.image': 'nve.res.image_src',
 };
 
 /// Slice 2B-0 embedding-host hooks against the kitchen sink.

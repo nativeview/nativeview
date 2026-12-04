@@ -1,5 +1,5 @@
 //! Generic intrinsic leaf-measurement extension point ([`LeafMeasureHook`]) for capability tables
-//! (e.g. `TextInput`, `Image`, `Toggle`, `Gauge`, `Video`, `WebView`, `Camera`).
+//! (e.g. `TextInput`, `Toggle`, `Gauge`, `Video`, `WebView`, `Camera`, or other capability modules).
 //!
 //! Hooks are stored in a [`SlotRegistry`](nve_engine::ext::slot_registry::SlotRegistry) on the
 //! layout engine: an empty registry is 32 B inline and exits in 1 branch with zero heap

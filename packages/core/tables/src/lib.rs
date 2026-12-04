@@ -68,7 +68,7 @@ pub use snapshots::{
 pub use style_ext::StylePatchExt;
 pub use test_id::TestIdExt;
 pub use tables::{
-    Alignment, AriaSortDirection, ContainerType, Display, FlexWrap, ImageSampling, Isolation,
+    Alignment, AriaSortDirection, ContainerType, Display, FlexWrap, Isolation,
     OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, Side, TableSemantics,
     TableSortDirection, TextAlign, UserSelect, is_translucent_opacity,

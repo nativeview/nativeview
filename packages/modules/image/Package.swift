@@ -21,7 +21,10 @@ let package = Package(
             path: "apple/Sources/NveAppleImageCore",
             publicHeadersPath: "include",
             cSettings: [
-                .unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"]),
+                .unsafeFlags([
+                    "-I", "\(Context.packageDirectory)/../../core/host-cxx/include",
+                    "-I", "\(Context.packageDirectory)/cxx/include",
+                ]),
             ],
             linkerSettings: [
                 .linkedFramework("Foundation"),

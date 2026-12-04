@@ -10,7 +10,7 @@ use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
-    AriaRole, AriaTriState, DebugId, Display, Image, InputKind, Interaction, Layout, Link,
+    AriaRole, AriaTriState, DebugId, Display, InputKind, Interaction, Layout, Link,
     Position, Scroll, ScrollAxes, TextContent, TextInput, Transform, Visual,
 };
 
@@ -248,7 +248,9 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         cases.push((link, Role::Link, Some(AriaRole::Link)));
 
         let img = tx.create();
-        tx.edit::<Image>(img).alt("alt");
+        tx.edit::<Accessibility>(img)
+            .role(Some(AriaRole::Image))
+            .label("alt");
         cases.push((img, Role::Image, Some(AriaRole::Image)));
 
         let scroll = tx.create();
@@ -386,7 +388,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
 
         let link = tx.create();
         tx.edit::<Link>(link).href("https://example.com");
-        tx.edit::<Image>(link).alt("Docs icon");
+        tx.edit::<Accessibility>(link).label("Docs icon");
 
         tx.set_children(
             NodeId::ROOT,

@@ -84,11 +84,10 @@ struct NveWidgetBatch {
   std::array<uint8_t, 3> top_layer_states{};
   std::array<uint8_t, 3> box_kinds{};
   std::array<uint8_t, 3> focusable{};
-  std::array<float, 12> image_dest_rects{};
   std::array<uint32_t, 3> value_generations{};
   uint32_t close_target = 0u;
   uint32_t topmost_modal = 0u;
-  std::array<NveSceneFact, 7> facts{};
+  std::array<NveSceneFact, 6> facts{};
 
   // Sparse tables: slot 0 = nve.text (2w), slot 1 = nve.widget.style (1w), slot 2 = nve.widget.action (8w)
   std::array<uint32_t, 2> text_rows{};
@@ -162,14 +161,13 @@ struct NveWidgetBatch {
     // Borrowed canonical WidgetActionPayload: [5, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0, 0, 0]
     borrowed_action_payload = {5, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0, 0, 0};
 
-    // Exhaustive 7 SceneFacts
+    // Exhaustive 6 SceneFacts
     facts[0] = {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 3u, top_layer_states.data()};
     facts[1] = {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, reinterpret_cast<const uint8_t*>(&close_target)};
     facts[2] = {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, reinterpret_cast<const uint8_t*>(&topmost_modal)};
     facts[3] = {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 3u, box_kinds.data()};
     facts[4] = {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 3u, focusable.data()};
-    facts[5] = {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, 3u, reinterpret_cast<const uint8_t*>(image_dest_rects.data())};
-    facts[6] = {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 3u, reinterpret_cast<const uint8_t*>(value_generations.data())};
+    facts[5] = {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 3u, reinterpret_cast<const uint8_t*>(value_generations.data())};
 
     view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
     view.frame_id = 0u;

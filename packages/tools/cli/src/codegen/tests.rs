@@ -118,9 +118,12 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(tmp.join("packages/modules/widgets/apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift").exists());
     assert!(tmp.join("packages/modules/camera/android/src/main/java/dev/nve/camera/generated/NveCameraTables.java").exists());
     assert!(tmp.join("cxx/cmake/NveModuleCatalog.generated.cmake").exists());
-    assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
-    assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
-    assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
+    assert!(tmp.join("packages/modules/image/apple/Sources/NveImageApple/NveImageCachePolicy.generated.swift").exists());
+    assert!(tmp.join("packages/modules/image/cxx/include/nve/image/nve_image_cache_policy.generated.h").exists());
+    assert!(tmp.join("packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java").exists());
+    assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
+    assert!(!tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
     assert!(tmp.join("packages/modules/image/cxx/include/nve/image/nve_image_cache_abi.generated.h").exists());
     assert!(tmp.join("packages/modules/media-fit/apple/Sources/NveMediaFit/NveMediaFitValues.generated.swift").exists());
     let layouts = discovered_module_layouts(&tmp, &specs).expect("discover module layouts");

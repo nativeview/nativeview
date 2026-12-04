@@ -3827,6 +3827,7 @@ dependencies = [
  "nve-engine",
  "nve-filesystem",
  "nve-haptics",
+ "nve-image",
  "nve-linking",
  "nve-secure-store",
  "nve-store",
@@ -4242,15 +4243,9 @@ dependencies = [
 name = "nve-resources"
 version = "0.1.0"
 dependencies = [
- "base64",
  "criterion",
- "flate2",
  "nve-abi",
- "nve-codec",
- "nve-engine",
- "nve-layout",
  "nve-store",
- "nve-tables",
  "nve-test-support",
 ]
 
@@ -4319,7 +4314,6 @@ dependencies = [
  "nve-host-services",
  "nve-interop",
  "nve-layout",
- "nve-resources",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -4529,6 +4523,7 @@ dependencies = [
  "nve-filesystem",
  "nve-haptics",
  "nve-host-services",
+ "nve-image",
  "nve-image-skia",
  "nve-image-web",
  "nve-interop",
@@ -4830,6 +4825,7 @@ dependencies = [
  "nve-engine",
  "nve-gauge",
  "nve-i18n",
+ "nve-image",
  "nve-interop",
  "nve-layout",
  "nve-motion",
@@ -4977,6 +4973,7 @@ dependencies = [
  "nve-haptics-web",
  "nve-host-services",
  "nve-http-web",
+ "nve-image",
  "nve-image-web",
  "nve-inspector-web",
  "nve-interop",
@@ -5053,6 +5050,7 @@ dependencies = [
  "nve-hash",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-image",
  "nve-rpc",
  "nve-store",
  "nve-svg",

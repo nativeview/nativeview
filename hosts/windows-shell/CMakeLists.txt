@@ -157,6 +157,14 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nve_windows_shell>"
     COMMENT "Staging nve_accessibility_windows.dll next to nve_windows_shell"
   )
+  if(TARGET nve::image_cache_cabi)
+    add_custom_command(TARGET nve_windows_shell POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:nve::image_cache_cabi>"
+        "$<TARGET_FILE_DIR:nve_windows_shell>"
+      COMMENT "Staging nve_image.dll next to nve_windows_shell"
+    )
+  endif()
 endif()
 
 enable_testing()
@@ -187,6 +195,14 @@ if(WIN32)
       "$<TARGET_FILE_DIR:nve_windows_shell_test>"
     COMMENT "Staging nve_accessibility_windows.dll next to nve_windows_shell_test"
   )
+  if(TARGET nve::image_cache_cabi)
+    add_custom_command(TARGET nve_windows_shell_test POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:nve::image_cache_cabi>"
+        "$<TARGET_FILE_DIR:nve_windows_shell_test>"
+      COMMENT "Staging nve_image.dll next to nve_windows_shell_test"
+    )
+  endif()
 endif()
 nve_set_desktop_warnings(nve_windows_shell_test)
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)

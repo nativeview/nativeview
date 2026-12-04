@@ -7,7 +7,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.ImageDecoder;
 import android.os.Build;
 
-import dev.nve.host.generated.NveImageCachePolicy;
+import dev.nve.modules.image.generated.NveImageCachePolicy;
 import dev.nve.mediafit.generated.NveMediaFitValues;
 
 import java.io.File;

@@ -1,6 +1,6 @@
 //! Generic drag-start payload contribution registry (`[INV:zero-overhead-component-dispatch]`).
 //!
-//! Capability modules (`Link`, `Image`, `TextContent`, or custom draggable widgets) implement
+//! Capability modules (`Link`, `TextContent`, or custom draggable widgets) implement
 //! [`DragPayloadContributor`] and register by [`TableSlot`] on [`DragPayloadRegistry`] (backed by
 //! [`SlotRegistry`]). An empty registry occupies `<= 32 B` inline and exits in 1 branch with zero
 //! heap allocations.
@@ -15,7 +15,7 @@ use crate::ext::slot_registry::SlotRegistry;
 use super::build_internal_drag_payload;
 
 /// Capability-module hook supplying a [`DragPayload`] on drag start for nodes carrying its table
-/// (consumers: `Link`, `Image`, `TextContent`, custom draggable components).
+/// (consumers: `Link`, `TextContent`, custom draggable components).
 pub trait DragPayloadContributor: Send + Sync {
     /// Returns a [`DragPayload`] when this contributor handles `node`, or `None` to fall through
     /// to the next matching contributor / default `DragDrop` row.

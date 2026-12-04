@@ -14,7 +14,7 @@ use crate::tx::Transaction;
 
 /// `true` when `row` establishes an inline formatting context (carries an `INLINE_CONTEXT` table
 /// such as `TextContent` and does not carry a `NO_INLINE_CONTEXT` replaced-host table such as
-/// `TextInput` or `Image`). Independent of `primary_slot` so `Link` + `TextContent` boxes work.
+/// `TextInput` or a module leaf). Independent of `primary_slot` so `Link` + `TextContent` boxes work.
 #[inline(always)]
 pub(crate) fn row_establishes_inline_context(
     row: &NodeRow,

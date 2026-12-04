@@ -7,7 +7,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
-import 'package:nve_flutter/nve_flutter.dart' hide ImageTable, NveImageFit, NveImageSampling;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_image_dart/nve_image_dart.dart';
 
 import 'scene_image_cache.dart';

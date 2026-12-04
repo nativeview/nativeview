@@ -7,6 +7,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # `nve::runtime` (`libnve_runtime` staticlib) + `nve/host/*` headers (`RuntimeSession`, generated ABI).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveRuntime.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/image/cxx/NveImageCacheCAbi.cmake")
 
 get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(NVE_HOST_JAVA_SRC "${NVE_REPO_ROOT}/packages/core/host-java/src/main/java")
@@ -97,12 +98,20 @@ add_library(nve_android_shell SHARED
 )
 target_include_directories(nve_android_shell PRIVATE
   "${NVE_JAVA_CONTRACT_DIR}"
+  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
   ${_nve_direct_module_includes}
 )
 if(NOT MSVC)
   target_compile_options(nve_android_shell PRIVATE -Wall -Wextra -Werror)
 endif()
-target_link_libraries(nve_android_shell PRIVATE nve::runtime)
+target_link_libraries(nve_android_shell PRIVATE nve::runtime nve::image_cache_cabi)
+if(NOT NVE_RUNTIME_SKIP_CARGO)
+  add_custom_command(TARGET nve_android_shell POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+      "$<TARGET_FILE:nve::image_cache_cabi>"
+      "$<TARGET_FILE_DIR:nve_android_shell>/$<TARGET_FILE_NAME:nve::image_cache_cabi>"
+    COMMENT "Copying libnve_image alongside nve_android_shell")
+endif()
 
 if(NOT ANDROID)
   # Desktop build: the same JNI library runs under a real JVM for the end-to-end suites.
@@ -158,6 +167,7 @@ if(NOT ANDROID)
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/ImageSource.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/NveNativeImageCache.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCacheAbi.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCachePolicy.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(

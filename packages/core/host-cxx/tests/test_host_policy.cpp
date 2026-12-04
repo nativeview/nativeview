@@ -42,8 +42,8 @@ void test_openable_link() {
   CHECK(!openable_link(std::string(9000u, 'a').insert(0, "https://")));
 }
 
-void test_local_image_path() {
-  const auto path = [](const char* url) { return std::string(local_image_path(url).value_or("<none>")); };
+void test_local_file_path() {
+  const auto path = [](const char* url) { return std::string(local_file_path(url).value_or("<none>")); };
   CHECK(path("/tmp/a.png") == "/tmp/a.png");
   CHECK(path("C:\\img\\a.png") == "C:\\img\\a.png");
   CHECK(path("C:/img/a.png") == "C:/img/a.png");
@@ -84,10 +84,10 @@ void test_policies_are_locale_independent() {
     if (std::setlocale(LC_ALL, name) != nullptr) break;
   }
   CHECK(openable_link("HTTPS://EXAMPLE.COM") && openable_link("MAILTO:a@b.c") && openable_link("hTtP://x"));
-  CHECK(local_image_path("FILE://LOCALHOST/tmp/a.png").value_or("") == "/tmp/a.png");
+  CHECK(local_file_path("FILE://LOCALHOST/tmp/a.png").value_or("") == "/tmp/a.png");
   // Bytes >= 0x80 are never letters, whatever the locale says.
   CHECK(!openable_link("\xC4\xB1https://x") && !openable_link("h\xFDttp://x"));
-  CHECK(!local_image_path("\xC9:\\x.png") && !local_image_path("file://LOCALHOS\xDD/x.png"));
+  CHECK(!local_file_path("\xC9:\\x.png") && !local_file_path("file://LOCALHOS\xDD/x.png"));
   std::setlocale(LC_ALL, "C");
 }
 
@@ -327,7 +327,7 @@ void test_pair_transport_and_aria_relations() {
 
 int main() {
   test_openable_link();
-  test_local_image_path();
+  test_local_file_path();
   test_policies_are_locale_independent();
   test_launch_args();
   test_launch_state();

@@ -31,9 +31,8 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
-    Image, ImageFit, ImageMut, ImageRef, ImageSampling, InputKind, Link, LinkMut, LinkRef,
-    LinkRel, LinkTarget, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut,
-    ScrollRef, Scrollbars, TextInput, TextInputMut, TextInputRef,
+    InputKind, Link, LinkMut, LinkRef, LinkRel, LinkTarget, OverflowAnchor, OverscrollBehavior,
+    Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars, TextInput, TextInputMut, TextInputRef,
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
@@ -42,9 +41,9 @@ pub use overlay::{
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
     BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
-    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView, ImageSrc,
-    ImageSrcView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules,
-    StateRulesIter, StateRulesView,
+    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView,
+    ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
+    StateRulesView,
 };
 pub use table_semantics::{
     ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
@@ -100,7 +99,6 @@ define_core_tables!(
     DebugId,
     Link,
     Scroll,
-    Image,
     TextInput,
     Overlay,
 );
@@ -247,7 +245,7 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
     false
 }
 
-/// Default cross-platform core realization priority order (`Image > TextInput > TextContent`).
+/// Default cross-platform core realization priority order (`TextInput > TextContent`).
 /// Container modifiers (`Scroll`, `Link`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
 /// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
@@ -259,7 +257,6 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
 pub fn core_realization_order() -> RealizationOrder {
     register_core_tables();
     RealizationOrder::new()
-        .with::<Image>()
         .with::<TextInput>()
         .with::<TextContent>()
 }

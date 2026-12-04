@@ -88,11 +88,10 @@ concept TopLayerAdapter = requires(Adapter& a, std::span<const TopLayerEntry<typ
   a.set_top_layers(entries);
 };
 
-/// The 4 fixed core resource ids live node `n` reads: image source, box shadows, background fill,
-/// and aria relations (adapter/plugin resources live in `ResourceUsers`'s overflow pool).
+/// The core resource ids live node `n` reads (box shadows, background fill, aria relations; padded
+/// to `ResourceUsers::kCoreSlots` = 4; plugin resources live in `ResourceUsers`'s overflow pool).
 [[nodiscard]] inline ResourceUsers::Ids core_node_resources(const NodeData& n) noexcept {
-  return {n.kind == NodeKind::Image ? n.image.src : 0u, n.visual.box_shadows, n.visual.background_fill,
-          n.a11y.relations};
+  return {n.visual.box_shadows, n.visual.background_fill, n.a11y.relations, 0u};
 }
 
 template <class Adapter>

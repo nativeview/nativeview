@@ -9,7 +9,7 @@ use nve_abi::{
 use nve_adaptive_paint::{AdaptivePaint, SystemColor};
 use nve_hash::Key64;
 use nve_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
-use nve_tables::tables::{Display, Image, ImageSrc, ImageSrcView, Layout};
+use nve_tables::tables::{Display, Layout};
 
 use crate::producer::{BudgetKind, WidgetError};
 
@@ -29,6 +29,10 @@ pub const MAX_SVG_OP_BYTES: usize = 2_048;
 /// so `nve-widgets` stays zero-dependency on `nve-svg`).
 pub const SVG_PICTURE_RESOURCE_KIND: Key64 = Key64::of("nve.res.svg_picture");
 
+/// Canonical `FlatResource::KIND` key of `nve-image`'s `ImageSrc` resource (referenced by key
+/// so `nve-widgets` stays zero-dependency on `nve-image`).
+pub const IMAGE_SRC_RESOURCE_KIND: Key64 = Key64::of("nve.res.image_src");
+
 /// Canonical `TableKey` of `nve-toggle`'s `Toggle` table (referenced by key so `nve-widgets`
 /// stays zero-dependency on `nve-toggle`).
 pub const TOGGLE_TABLE_KEY: TableKey = Key64::of("nve.toggle");
@@ -45,7 +49,6 @@ pub struct WidgetScenePublisher {
     published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
     zero_u8_slab: Vec<u8>,
-    zero_f32x4_slab: Vec<[f32; 4]>,
     zero_u32_slab: Vec<u32>,
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
@@ -72,7 +75,6 @@ impl WidgetScenePublisher {
             published_dirty_buf: Vec::new(),
             box_kinds: Vec::new(),
             zero_u8_slab: Vec::new(),
-            zero_f32x4_slab: Vec::new(),
             zero_u32_slab: Vec::new(),
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
@@ -114,7 +116,6 @@ impl WidgetScenePublisher {
         ensure_zero_slab(&mut self.rects, cap, NveLayoutRect::default());
         ensure_zero_slab(&mut self.box_kinds, cap, NVE_BOX_KIND_BOX);
         ensure_zero_slab(&mut self.zero_u8_slab, cap, 0u8);
-        ensure_zero_slab(&mut self.zero_f32x4_slab, cap, [0.0f32; 4]);
         ensure_zero_slab(&mut self.zero_u32_slab, cap, 0u32);
 
         if cap > 0 {
@@ -147,9 +148,6 @@ impl WidgetScenePublisher {
                 }
                 SceneFact::BoxKinds => per_node_bytes_fact(fact, &self.box_kinds, cap),
                 SceneFact::Focusable => per_node_bytes_fact(fact, &self.zero_u8_slab, cap),
-                SceneFact::ImageDestRect => {
-                    per_node_typed_fact(fact, &self.zero_f32x4_slab, cap)
-                }
                 SceneFact::ValueGeneration => per_node_typed_fact(fact, &self.zero_u32_slab, cap),
             };
         }
@@ -253,34 +251,9 @@ impl WidgetScenePublisher {
                 });
             }
 
-            // Enforce inline raw raster bitmap ban on `nve.image`.
-            if let Some(img) = store.try_row::<Image>(node) {
-                let src_id = img.src();
-                if let Some(src) = store.resource::<ImageSrc>(src_id) {
-                    match src {
-                        ImageSrcView::EncodedBytes(_) => {
-                            return Err(WidgetError::InlineRasterForbidden);
-                        }
-                        ImageSrcView::Url(url) => {
-                            let trimmed = url.trim_start();
-                            if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
-                                if trimmed.len() > MAX_SVG_OP_BYTES {
-                                    return Err(WidgetError::BudgetExceeded {
-                                        kind: BudgetKind::SvgOpBytes,
-                                        actual: trimmed.len(),
-                                        limit: MAX_SVG_OP_BYTES,
-                                    });
-                                }
-                            } else if starts_with_ascii_ci(trimmed, "data:image/") {
-                                return Err(WidgetError::InlineRasterForbidden);
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Enforce `MAX_SVG_OP_BYTES` on any `SvgPicture` resource referenced by this node
-            // without depending on `nve-svg`.
+            // Enforce inline raw raster ban (`nve.res.image_src`) and `MAX_SVG_OP_BYTES`
+            // (`nve.res.svg_picture`) on any resource referenced by this node without depending
+            // on `nve-image` or `nve-svg`.
             for &(slot, word_idx) in &self.resource_fields {
                 if !store.has_slot(node, slot) {
                     continue;
@@ -295,7 +268,35 @@ impl WidgetScenePublisher {
                 if rid.is_none() {
                     continue;
                 }
-                if resources.is_live_with_kind(rid, SVG_PICTURE_RESOURCE_KIND) {
+                if resources.is_live_with_kind(rid, IMAGE_SRC_RESOURCE_KIND)
+                    && let Some(bytes) = resources.payload_bytes(rid)
+                    && bytes.len() >= 8
+                {
+                    let tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    if tag == 1 {
+                        return Err(WidgetError::InlineRasterForbidden);
+                    }
+                    if tag == 0 {
+                        let len =
+                            u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+                        if let Some(url_bytes) = bytes.get(8..8 + len)
+                            && let Ok(url) = core::str::from_utf8(url_bytes)
+                        {
+                            let trimmed = url.trim_start();
+                            if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
+                                if trimmed.len() > MAX_SVG_OP_BYTES {
+                                    return Err(WidgetError::BudgetExceeded {
+                                        kind: BudgetKind::SvgOpBytes,
+                                        actual: trimmed.len(),
+                                        limit: MAX_SVG_OP_BYTES,
+                                    });
+                                }
+                            } else if starts_with_ascii_ci(trimmed, "data:image/") {
+                                return Err(WidgetError::InlineRasterForbidden);
+                            }
+                        }
+                    }
+                } else if resources.is_live_with_kind(rid, SVG_PICTURE_RESOURCE_KIND) {
                     let byte_len = resources.payload_bytes(rid).map_or(0, <[u8]>::len);
                     if byte_len > MAX_SVG_OP_BYTES {
                         return Err(WidgetError::BudgetExceeded {

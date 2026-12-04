@@ -8,7 +8,7 @@ import 'package:nve_canvas_flutter/nve_canvas_flutter.dart';
 import 'package:nve_charts_flutter/nve_charts_flutter.dart';
 import 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
 import 'package:nve_flutter/nve_flutter.dart'
-    hide ImageTable, NveAutofillHint, NveImageFit, NveImageSampling, NveInputKind, NveInputMode, TextInputTable;
+    hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
 import 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
 import 'package:nve_image_flutter/nve_image_flutter.dart';
 import 'package:nve_progress_flutter/nve_progress_flutter.dart';

@@ -5,7 +5,7 @@
 //                           `http://`, `https://`, and `mailto:` (scheme parsed per RFC 3986,
 //                           ASCII case-insensitive); never `file:`, `javascript:`, custom
 //                           protocols, shell paths, or anything with control characters.
-//   local_image_path(url)   the local filesystem path an image URL names (absolute path or
+//   local_file_path(url)    the local filesystem path a URL names (absolute path or
 //                           `file:` URL whose host is empty or `localhost`), else `nullopt`:
 //                           UNC / device paths (`\\host`, `//host`, `\??\`, `\\?\`, `\\.\`) and
 //                           remote `file://host/...` URLs would make the OS authenticate to that
@@ -84,7 +84,7 @@ namespace url_detail {
   return ascii_iequals(s, "mailto") && !rest.empty();
 }
 
-[[nodiscard]] inline std::optional<std::string_view> local_image_path(std::string_view url) noexcept {
+[[nodiscard]] inline std::optional<std::string_view> local_file_path(std::string_view url) noexcept {
   if (url.empty() || ascii_has_control(url)) return std::nullopt;
   const std::string_view s = url_detail::scheme(url);
   if (ascii_iequals(s, "file")) {
@@ -111,7 +111,7 @@ namespace url_detail {
   return std::nullopt;
 }
 
-/// Re-verification of a path the platform decoded from a `local_image_path` URL: still rooted and
+/// Re-verification of a path the platform decoded from a `local_file_path` URL: still rooted and
 /// local (no UNC / NT / device prefix), no control characters.
 [[nodiscard]] inline bool local_decoded_path(std::string_view path) noexcept {
   return !ascii_has_control(path) && url_detail::rooted_local_path(path);

@@ -9,7 +9,6 @@ import {
   AccessibilityTable,
   GridItemTable,
   GridLineKind,
-  ImageTable,
   InteractionTable,
   Key64,
   LayoutTable,
@@ -117,9 +116,6 @@ test('generated field specs read generated default rows (optional, GridLine, Eve
   assert.equal(a11y.optU32(0, AccessibilityTable.fields.level), null);
   assert.equal(a11y.optF32(0, AccessibilityTable.fields.valueNow), null);
 
-  const image = defaultReader(ImageTable);
-  assert.equal(image.optColor(0, ImageTable.fields.tint), null);
-  assert.equal(image.optU32(0, ImageTable.fields.intrinsicWidth), null);
 });
 
 test('a generated two-word Str spec reads its span', () => {

@@ -1,6 +1,6 @@
 //! Native-first `dioxus_elements` schema for Dioxus 0.7 `rsx!{}` without `dioxus-html` bloat.
 //!
-//! Supports both native names (`view`, `text`, `pressable`, `scrollview`, `image`, `textinput`)
+//! Supports both native names (`view`, `text`, `pressable`, `scrollview`, `textinput`)
 //! and familiar HTML aliases (`div`, `span`, `p`, `button`, `a`, `input`, `form`, `dialog`,
 //! `details`, `summary`), plus uniform extensible `nve_table` attachment for capability modules.
 
@@ -390,11 +390,6 @@ pub mod elements {
         overscroll_behavior_x => "overscrollBehaviorX",
         overscroll_behavior_y => "overscrollBehaviorY",
         overflow_anchor => "overflowAnchor",
-    });
-    define_element!(image, "image", {
-        src => "src",
-        alt => "alt",
-        resize_mode => "resizeMode",
     });
     define_element!(textinput, "textinput", {
         name => "name",

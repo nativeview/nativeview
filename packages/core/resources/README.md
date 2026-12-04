@@ -1,7 +1,4 @@
 # `nve-resources`
 
-Shared resource caching, image-decode policy, and X9 C ABI for Native View Engine.
-
-Provides the byte-bounded quantized-LRU `ImageCache`, the thread-safe `NveImageCache`
-C ABI (`nve_image_cache_*`) consumed by desktop and mobile native hosts, and optional
-pure-Rust fallback image decoders (`feature = "decode"`).
+Zero-copy external-frame lease/hub primitives (`external_frame`), [`MemoryPressureLevel`], and
+[`next_nonzero_u64`] for Native View Engine.

@@ -3,25 +3,17 @@ name = "nve-resources"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared resource cache, bounded LRU image state machine, pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, and X9 inbound C ABI."
+description = "Zero-copy external-frame lease/hub primitives and OS memory-pressure types for Native View Engine."
 
 [dependencies]
-base64 = { workspace = true }
-flate2 = { workspace = true }
 nve-abi = { workspace = true }
-nve-codec = { workspace = true }
-nve-layout = { workspace = true }
 nve-store = { workspace = true }
-nve-tables = { workspace = true }
 
 [dev-dependencies]
-criterion = { workspace = true }
-nve-engine = { workspace = true }
 nve-test-support = { workspace = true }
 
-[[bench]]
-name = "image_cache_ffi_bench"
-harness = false
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 
 [[bench]]
 name = "external_frame_decode_bench"

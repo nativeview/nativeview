@@ -30,7 +30,7 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
-use crate::image::MemoryPressureLevel;
+use crate::memory_pressure::MemoryPressureLevel;
 use crate::sink::{
     DirectOpsHeader, NveDirectEventSink, NveDirectHostApi, NveDirectHostEnv, NveModStatus,
     SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,

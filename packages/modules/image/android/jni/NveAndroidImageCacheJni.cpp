@@ -1,4 +1,4 @@
-// JNI bridge for `dev.nve.modules.image.NveNativeImageCache` backed by `nve_image_cache_*` (`libnve_runtime`).
+// JNI bridge for `dev.nve.modules.image.NveNativeImageCache` backed by `nve_image_cache_*` (`libnve_image`).
 // Stored handles are JNI `jobject` global references (`NewGlobalRef` on deliver, `DeleteGlobalRef`
 // in `evict_cb`, `NewLocalRef` inside `nve_image_cache_lookup_retained` under the Rust mutex).
 #include <jni.h>

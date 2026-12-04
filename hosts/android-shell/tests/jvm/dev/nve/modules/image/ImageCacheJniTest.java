@@ -1,8 +1,8 @@
 package dev.nve.modules.image;
 
 import dev.nve.host.generated.NveAbi;
-import dev.nve.host.generated.NveImageCachePolicy;
 import dev.nve.modules.image.generated.NveImageCacheAbi;
+import dev.nve.modules.image.generated.NveImageCachePolicy;
 
 /**
  * Desktop JVM JNI test (`-Xcheck:jni`) exercising all 8 {@link NveNativeImageCache} native methods

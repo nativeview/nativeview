@@ -10,7 +10,7 @@ use crate::semantics::{
 };
 use super::role::resolve_node_role;
 use crate::tables::{
-    Accessibility, AriaRelations, DebugId, Image, TextContent, TextInput, is_password_input,
+    Accessibility, AriaRelations, DebugId, TextContent, TextInput, is_password_input,
 };
 
 const LABELLED_BY_VISITED_INLINE: usize = 16;
@@ -269,7 +269,7 @@ fn collect_name<O: SemanticStyleOracle>(
     }
 }
 
-/// Steps 2C/2D: explicit `aria-label`, then host-native `Image::alt`. Returns `true` if used.
+/// Step 2C: explicit `aria-label`. Returns `true` if used.
 #[inline]
 fn append_own_label(
     store: &NodeStore,
@@ -280,13 +280,7 @@ fn append_own_label(
     let label = store
         .try_row::<Accessibility>(id)
         .map(|a| a.label())
-        .filter(|l| has_non_ascii_whitespace(l))
-        .or_else(|| {
-            store
-                .try_row::<Image>(id)
-                .map(|img| img.alt())
-                .filter(|alt| has_non_ascii_whitespace(alt))
-        });
+        .filter(|l| has_non_ascii_whitespace(l));
     if let Some(label) = label {
         append_normalized(out, pending_space, label, true);
     }

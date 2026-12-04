@@ -13,7 +13,7 @@ use nve_hash::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
     is_password_input, node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup,
-    AriaLive, AriaOrientation, AriaRelations, AriaTriState, DebugId, Image, Interaction, Link,
+    AriaLive, AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Link,
     Scroll, ScrollAxes, TextInput,
 };
 
@@ -238,7 +238,7 @@ pub(crate) fn build_a11y_node(
         }
     }
 
-    // 3. Window root label, Accessibility attributes, DebugId, Link, Image, TextContent.
+    // 3. Window root label, Accessibility attributes, DebugId, Link, TextContent.
     let mut explicit_label: Option<&str> = None;
     let mut explicit_value_text: Option<&str> = None;
     if let Some(a11y) = store.try_row::<Accessibility>(id) {
@@ -465,13 +465,6 @@ pub(crate) fn build_a11y_node(
             hash_str(&mut h, 29, href);
         }
         node.add_action(Action::Click);
-    }
-
-    if let Some(img) = store.try_row::<Image>(id) {
-        let alt = img.alt();
-        if explicit_label.is_none() && !alt.is_empty() {
-            explicit_label = Some(alt);
-        }
     }
 
     if id == NodeId::ROOT && explicit_label.is_none() && !window_title.is_empty() {

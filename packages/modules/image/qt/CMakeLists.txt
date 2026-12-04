@@ -9,9 +9,10 @@ if(NOT TARGET nve_image_qt)
   if(NOT TARGET nve::image_cxx)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_BINARY_DIR}/nve_image_cxx")
   endif()
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../cxx/NveImageCacheCAbi.cmake")
 
   nve_define_desktop_component_module(
     TARGET nve_image_qt ALIAS nve::image_qt TOOLKIT QT
-    SOURCES NveQtImage.cpp LIBS nve::image_cxx
+    SOURCES NveQtImage.cpp LIBS nve::image_cxx nve::image_cache_cabi
   )
 endif()
