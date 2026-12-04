@@ -7,6 +7,7 @@ description = "Web DOM & SSR WebTableSystem leaf adapter for nv.image (<img>, sr
 publish = false
 
 [dependencies]
+nativeview-assets = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-store = { workspace = true }

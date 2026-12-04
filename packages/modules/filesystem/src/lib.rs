@@ -8,12 +8,15 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod asset_source;
 pub mod spec;
 #[cfg(feature = "native")]
 pub mod native;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+
+pub use asset_source::{register_standard_path_assets, StandardPathAssetSource, DEFAULT_ASSET_PATH_KINDS};
 
 pub use spec::{
     box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,

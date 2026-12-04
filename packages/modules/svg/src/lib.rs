@@ -10,6 +10,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod arc;
+mod decoder;
 mod desc;
 mod flat;
 #[cfg(feature = "markup")]
@@ -17,6 +18,9 @@ mod markup;
 pub mod path_parser;
 mod picture;
 
+#[cfg(feature = "markup")]
+pub use decoder::SvgMarkupResourceDecoder;
+pub use decoder::{svg_decoders, SvgFlatResourceDecoder};
 #[cfg(feature = "markup")]
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 

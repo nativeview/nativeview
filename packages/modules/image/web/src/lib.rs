@@ -1,9 +1,13 @@
 //! Web DOM & SSR [`WebTableSystem`] leaf adapter for `nv.image` ([`ImageWebSystem`]).
 //!
 //! Renders [`nativeview_image::Image`] nodes as void `<img>` elements with sanitized `src` / `alt`
-//! attributes and content-addressed `object-fit` / `image-rendering` CSS declarations.
+//! attributes and content-addressed `object-fit` / `image-rendering` CSS declarations. Bundled
+//! `asset://<rel>` sources map to document-base-relative `assets/<rel>` URLs
+//! ([`nativeview_assets::asset_web_url`]) under the same path policy as every native leaf.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+use std::borrow::Cow;
 
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
@@ -21,6 +25,15 @@ const _: () = {
     assert!(Image::SAMPLING.word() != Image::ALT.word());
 };
 
+/// The `src` attribute for `url`: `asset://` mapped (and dropped when its path is invalid), any
+/// other URL only when [`is_safe_web_url`].
+fn web_image_src(url: &str) -> Option<Cow<'_, str>> {
+    match nativeview_assets::asset_web_url(url) {
+        Some(mapped) => mapped.ok().map(Cow::Owned),
+        None => is_safe_web_url(url).then_some(Cow::Borrowed(url)),
+    }
+}
+
 #[inline]
 const fn image_fit_css(fit: ImageFit) -> &'static str {
     match fit {
@@ -36,7 +49,7 @@ const fn image_fit_css(fit: ImageFit) -> &'static str {
 ///
 /// - `tag_name`: `"img"` (void HTML element).
 /// - `write_ssr_attrs` & `commit_node`: syncs sanitized `src` (only safe URLs from
-///   [`ImageSrcView::Url`]) and non-empty `alt`.
+///   [`ImageSrcView::Url`], `asset://` mapped to `assets/<rel>`) and non-empty `alt`.
 /// - `write_structural_css`: emits `object-fit:<fit>;` and (only for [`ImageSampling::Nearest`])
 ///   `image-rendering:pixelated;` directly into the node's shared stylesheet rule.
 #[derive(Debug, Default, Clone, Copy)]
@@ -82,9 +95,9 @@ impl WebTableSystem for ImageWebSystem {
             return;
         };
         if let Some(ImageSrcView::Url(url)) = read_image_src(store, img.src())
-            && is_safe_web_url(url)
+            && let Some(src) = web_image_src(url)
         {
-            write_attr("src", url, out);
+            write_attr("src", &src, out);
         }
         let alt = img.alt();
         if !alt.is_empty() {
@@ -125,9 +138,9 @@ impl WebTableSystem for ImageWebSystem {
         let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
         if sync_all || (dirty_words & SRC_WORD_MASK) != 0 {
             if let Some(ImageSrcView::Url(url)) = read_image_src(store, img.src())
-                && is_safe_web_url(url)
+                && let Some(src) = web_image_src(url)
             {
-                ctx.set_attr(node, "src", url);
+                ctx.set_attr(node, "src", &src);
             } else {
                 ctx.remove_attr(node, "src");
             }
@@ -441,12 +454,22 @@ mod tests {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let cases = [
-            ("javascript:alert(1)", false),
-            ("data:image/svg+xml,<svg onload=alert(1)>", false),
-            ("data:image/svg+xml;base64,PHN2Zy8+", false),
-            ("//evil.com/steal.png", false),
-            ("data:image/png;base64,iVBORw0KGgo=", true),
-            ("https://cdn.nv.dev/safe.png", true),
+            ("javascript:alert(1)", None),
+            ("data:image/svg+xml,<svg onload=alert(1)>", None),
+            ("data:image/svg+xml;base64,PHN2Zy8+", None),
+            ("//evil.com/steal.png", None),
+            ("data:image/png;base64,iVBORw0KGgo=", Some("data:image/png;base64,iVBORw0KGgo=")),
+            ("https://cdn.nv.dev/safe.png", Some("https://cdn.nv.dev/safe.png")),
+            // Bundled assets: document-base-relative, re-encoded, same traversal policy as native.
+            ("asset://icons/logo.png", Some("assets/icons/logo.png")),
+            (" ASSET://a%20b.png", Some("assets/a%20b.png")),
+            ("asset://q%3Fx%23y.png", Some("assets/q%3Fx%23y.png")),
+            ("asset://../secret.png", None),
+            ("asset://%2e%2e/secret.png", None),
+            ("asset:///etc/passwd", None),
+            ("asset://a%00.png", None),
+            ("asset://a\\b.png", None),
+            ("asset://%ff.png", None),
         ];
         let mut nodes = Vec::new();
         {
@@ -470,18 +493,14 @@ mod tests {
         web.register_table_system(ImageWebSystem);
         web.commit(&store, &changes).expect("commit");
 
-        for ((url, expect_allowed), &nid) in cases.iter().zip(nodes.iter()) {
+        for ((url, expected), &nid) in cases.iter().zip(nodes.iter()) {
             let src = web
                 .renderer()
                 .plugin_attrs(nid)
                 .iter()
                 .find(|(k, _)| k == "src")
                 .map(|(_, v)| v.as_str());
-            if *expect_allowed {
-                assert_eq!(src, Some(*url), "safe URL must be accepted: {url}");
-            } else {
-                assert_eq!(src, None, "unsafe URL must be rejected: {url}");
-            }
+            assert_eq!(src, *expected, "src for {url}");
         }
 
         let ssr = web.render_ssr(&store);
@@ -503,5 +522,13 @@ mod tests {
         assert!(!ssr.html.contains("javascript:"), "javascript: leaked: {}", ssr.html);
         assert!(!ssr.html.contains("image/svg+xml"), "svg data URI leaked: {}", ssr.html);
         assert!(!ssr.html.contains("//evil.com"), "protocol-relative URL leaked: {}", ssr.html);
+        assert!(ssr.html.contains("src=\"assets/icons/logo.png\""), "asset:// must map in SSR: {}", ssr.html);
+        assert!(ssr.html.contains("src=\"assets/q%3Fx%23y.png\""), "asset:// must re-encode in SSR: {}", ssr.html);
+        assert!(
+            !ssr.html.contains("asset://") && !ssr.html.contains("ASSET://"),
+            "raw asset:// leaked: {}",
+            ssr.html
+        );
+        assert!(!ssr.html.contains("secret"), "traversing asset leaked: {}", ssr.html);
     }
 }

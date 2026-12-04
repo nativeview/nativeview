@@ -28,7 +28,7 @@ use skia_safe::{
 };
 
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
-pub use codec::register_skia_image_decoder;
+pub use codec::{register_skia_image_decoder, SkiaImageResourceDecoder};
 
 /// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nv.image`).
 ///

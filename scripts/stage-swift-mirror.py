@@ -342,7 +342,10 @@ def build_target_specs() -> list[TargetSpec]:
             dependencies=("CNvAbi",),
             public_headers_path="include",
             linker_frameworks=(("Foundation", None), ("CoreGraphics", None), ("ImageIO", None), ("UIKit", (".iOS",))),
-            extra_include_copy=(("packages/modules/image/cxx/include/nv", "include/nv"),),
+            extra_include_copy=(
+                ("packages/modules/image/cxx/include/nv", "include/nv"),
+                ("packages/modules/assets/cxx/include/nv", "include/nv"),
+            ),
             optional=False,
         ),
         TargetSpec(

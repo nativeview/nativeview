@@ -2958,6 +2958,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-assets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-assets",
+ "nativeview-module-build",
+ "nativeview-resources",
+ "nativeview-store",
+]
+
+[[package]]
 name = "nativeview-backend-headless"
 version = "0.1.0"
 dependencies = [
@@ -3720,6 +3731,8 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-hybrid-macros",
  "nativeview-module-build",
+ "nativeview-resources",
+ "nativeview-store",
  "nativeview-test-support",
 ]
 
@@ -3945,6 +3958,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-engine",
  "nativeview-image",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -3956,6 +3970,7 @@ name = "nativeview-image-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-assets",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-image",
@@ -4467,6 +4482,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-app",
  "nativeview-app-scene",
+ "nativeview-assets",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
  "nativeview-camera",
@@ -4661,6 +4677,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-hash",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-svg",
  "roxmltree",

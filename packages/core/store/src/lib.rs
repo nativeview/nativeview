@@ -19,6 +19,7 @@ extern crate self as nativeview_store;
 /// semantics, publication) descends before truncating; guards corrupt cyclic parent pointers.
 pub const MAX_TREE_DEPTH: usize = 512;
 
+mod ascii;
 mod changes;
 mod column;
 mod commit;
@@ -37,6 +38,7 @@ mod tx;
 mod value;
 pub mod wire;
 
+pub use ascii::strip_prefix_ascii_ci;
 pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
 pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};

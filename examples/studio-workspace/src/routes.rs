@@ -4,6 +4,7 @@
 //! URLs with a Back/Forward history stack synchronized with [`crate::state::WorkspaceState`].
 
 use nativeview_router::{define_routes, DeepLinkConfig, NavigationError, Routable, RouterState};
+use nativeview_store::strip_prefix_ascii_ci;
 
 use crate::state::{ActiveView, ChannelKind, WorkspaceSnapshot};
 
@@ -165,24 +166,19 @@ impl StudioRoute {
     }
 }
 
-fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = s.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
-}
-
 /// Normalizes `nv-studio://<host>[/<rest>]` and `/channel/<slug>` aliases into canonical paths
 /// accepted by [`StudioRoute::deep_link_config`], preserving strict host/scheme validation.
 fn normalize_studio_deep_link(uri: &str) -> Option<String> {
     // 1. `nv-studio://<route-path>` -> `/<route-path>`
     let path_owned: String;
-    let candidate = if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "nv-studio://") {
+    let candidate = if let Some(rest) = strip_prefix_ascii_ci(uri, "nv-studio://") {
         let cleaned = rest.trim_start_matches('/');
         if cleaned.is_empty() {
             return None;
         }
         path_owned = format!("/{cleaned}");
         path_owned.as_str()
-    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "aether://studio") {
+    } else if let Some(rest) = strip_prefix_ascii_ci(uri, "aether://studio") {
         if rest.is_empty() || rest == "/" {
             return Some("/board".to_owned());
         }
@@ -190,7 +186,7 @@ fn normalize_studio_deep_link(uri: &str) -> Option<String> {
             return None;
         }
         rest
-    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "https://studio.nv.dev") {
+    } else if let Some(rest) = strip_prefix_ascii_ci(uri, "https://studio.nv.dev") {
         if rest.is_empty() || rest == "/" {
             return Some("/board".to_owned());
         }

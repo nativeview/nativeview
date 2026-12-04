@@ -1,0 +1,36 @@
+# Shared `asset://` relative-path policy vectors: <percent-encoded rel> TAB <expected>.
+# expected = ok:<decoded> | invalid_uri | invalid_encoding | traversal. Replayed by the Rust
+# (nativeview_resources::decode_relative_asset_path + asset_web_url), C/Swift (nv_asset_path.h),
+# and Android Java (NvAssetPath) suites. Lines starting with # are comments.
+icons/logo.png	ok:icons/logo.png
+a	ok:a
+a%20b.png	ok:a b.png
+%E2%9C%93/x.bin	ok:✓/x.bin
+dir/..hidden	ok:dir/..hidden
+...	ok:...
+q%3Fx%23y.png	ok:q?x#y.png
+	invalid_uri
+a//b	invalid_uri
+a/	invalid_uri
+%zz	invalid_uri
+%4	invalid_uri
+a%	invalid_uri
+../secret	traversal
+a/../b	traversal
+./a	traversal
+a/.	traversal
+..	traversal
+/etc/passwd	traversal
+%2Fetc%2Fpasswd	traversal
+a\b	traversal
+a%5Cb	traversal
+%2e%2e/secret	traversal
+%2E%2E%2Fsecret	traversal
+a/%2e	traversal
+a%00b	traversal
+C:/windows	traversal
+a/c:x	traversal
+%ff	invalid_encoding
+%c0%af	invalid_encoding
+%ed%a0%80	invalid_encoding
+%f4%90%80%80	invalid_encoding

@@ -251,11 +251,11 @@ fn notify_report_saturates_overflowing_totals() {
 }
 
 #[test]
-fn dead_weaks_beyond_single_chunk_prune_with_zero_allocs_and_notify_live_tail() {
+fn dead_weaks_prune_with_one_snapshot_rebuild_then_notify_is_zero_alloc() {
     assert_counts_only_this_thread();
     let hub = MemoryPressureHub::new();
 
-    // Register 40 weak participants (> 32-slot stack chunk) and drop them all.
+    // Register 40 weak participants and drop them all.
     let mut dead_arcs = Vec::with_capacity(40);
     for _ in 0..40 {
         let p = CountingParticipant::new("dead", 16, 1);
@@ -275,16 +275,61 @@ fn dead_weaks_beyond_single_chunk_prune_with_zero_allocs_and_notify_live_tail() 
     }
     assert_eq!(hub.len(), 45);
 
+    // Pruning publishes one rebuilt copy-on-write snapshot (bounded allocations, only when
+    // entries died); every later broadcast allocates nothing.
     let (report, allocs) = count_allocs(|| hub.notify(MemoryPressureLevel::Background));
-    assert_eq!(
-        allocs, 0,
-        "pruning > 32 dead weaks allocated {allocs} times"
-    );
+    assert!(allocs <= 2, "pruning rebuilt the snapshot with {allocs} allocations");
+    let (_, steady_allocs) = count_allocs(|| hub.notify(MemoryPressureLevel::Background));
+    assert_eq!(steady_allocs, 0, "steady-state notify must not allocate");
     assert_eq!(report.participants_notified, 5);
     assert_eq!(report.bytes_freed, 5 * 128);
     assert_eq!(report.entries_evicted, 5 * 2);
     assert_eq!(hub.len(), 5, "all 40 dead weak entries must be pruned");
     for p in &live_arcs {
-        assert_eq!(p.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(p.calls.load(Ordering::Relaxed), 2);
     }
+}
+
+/// Registers and unregisters participants from inside `trim_memory` (re-entrancy) while other
+/// threads register concurrently: no deadlock, and each participant present at the start of a
+/// broadcast is called exactly once.
+#[test]
+fn reentrant_and_concurrent_registration_during_notify() {
+    struct Reentrant {
+        hub: Arc<MemoryPressureHub>,
+        calls: AtomicUsize,
+    }
+    impl MemoryTrimParticipant for Reentrant {
+        fn name(&self) -> &'static str {
+            "reentrant"
+        }
+        fn trim_memory(&self, _level: MemoryPressureLevel) -> MemoryTrimOutcome {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let id = self.hub.register(CountingParticipant::new("late", 1, 1));
+            assert!(self.hub.unregister(id));
+            MemoryTrimOutcome::default()
+        }
+    }
+    let hub = MemoryPressureHub::new();
+    let reentrant = Arc::new(Reentrant { hub: Arc::clone(&hub), calls: AtomicUsize::new(0) });
+    hub.register(reentrant.clone());
+    let report = hub.notify(MemoryPressureLevel::Moderate);
+    assert_eq!((report.participants_notified, reentrant.calls.load(Ordering::Relaxed)), (1, 1));
+
+    std::thread::scope(|scope| {
+        for t in 0..4 {
+            let hub = &hub;
+            scope.spawn(move || {
+                for _ in 0..100 {
+                    if t % 2 == 0 {
+                        let id = hub.register(CountingParticipant::new("churn", 1, 1));
+                        hub.unregister(id);
+                    } else {
+                        hub.notify(MemoryPressureLevel::Moderate);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(hub.len(), 1);
 }

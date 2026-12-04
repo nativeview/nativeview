@@ -1,18 +1,85 @@
-//! Skia native `skia_safe::Codec` decoder registration for `nativeview-image` (JPEG, WebP, GIF, etc.).
+//! Skia native `skia_safe::Codec` [`ResourceDecoder`] for `nativeview-image` (JPEG, WebP, GIF,
+//! BMP, ICO, etc. with native IDCT downscaling).
 
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use nativeview_image::cache::checked_rgba_len;
-use nativeview_image::{compute_scaled_dimensions, DecodedImage, ImageDecodeError};
+use nativeview_image::{
+    compute_scaled_dimensions, DecodedImage, ImageDecodeError,
+    ImageDecodeParams,
+};
+use nativeview_resources::{DecodedResource, ResourceDecodeError, ResourceDecoder};
+
+const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 static SKIA_CODEC_REGISTERED: Once = Once::new();
 
-/// Registers Skia's native `skia_safe::Codec` decoder (JPEG, WebP, GIF, etc.) with `nativeview-image`.
+/// Skia native `skia_safe::Codec` [`ResourceDecoder`] supporting JPEG, WebP, GIF, BMP, ICO, PNG,
+/// and ISO-BMFF containers with native IDCT downscaling.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SkiaImageResourceDecoder;
+
+impl ResourceDecoder<DecodedImage, ImageDecodeParams> for SkiaImageResourceDecoder {
+    fn name(&self) -> &'static str {
+        "skia-codec"
+    }
+
+    #[inline]
+    fn can_decode(&self, bytes: &[u8]) -> bool {
+        is_skia_codec_magic(bytes)
+    }
+
+    fn decode(
+        &self,
+        bytes: &[u8],
+        params: &ImageDecodeParams,
+    ) -> Option<Result<DecodedResource<DecodedImage>, ResourceDecodeError>> {
+        if !self.can_decode(bytes) {
+            return None;
+        }
+        decode_via_skia_codec(bytes, params.max_edge).map(|res| {
+            res.map(|img| {
+                let cost = img.byte_len();
+                DecodedResource::new(img, cost)
+            })
+            .map_err(ResourceDecodeError::from)
+        })
+    }
+}
+
+#[inline]
+fn is_skia_codec_magic(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&PNG_SIG) {
+        return true;
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return true;
+    }
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return true;
+    }
+    if bytes.len() >= 2 && &bytes[..2] == b"BM" {
+        return true;
+    }
+    if bytes.len() >= 4 && bytes[..4] == [0, 0, 1, 0] {
+        return true;
+    }
+    if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" {
+        return true;
+    }
+    false
+}
+
+/// Appends [`SkiaImageResourceDecoder`] to [`nativeview_image::image_decoders`] behind the pure-Rust
+/// PNG decoder (which keeps PNG), so Skia serves the formats nothing else recognizes.
 /// Idempotent and zero-allocation after the first call.
 #[inline]
 pub fn register_skia_image_decoder() {
     SKIA_CODEC_REGISTERED.call_once(|| {
-        nativeview_image::register_image_decoder(decode_via_skia_codec);
+        nativeview_image::image_decoders().push(Arc::new(SkiaImageResourceDecoder));
     });
 }
 

@@ -1,63 +1,233 @@
-//! Pluggable native/codec image decoder hook (`ImageDecodeHook`) so `nativeview-image` stays decoupled
-//! from platform/GPU decoders (`skia_safe::Codec`, Apple ImageIO, Android BitmapFactory).
+//! Image resource pipeline on the [`nativeview_resources`] seams: [`PngResourceDecoder`] and
+//! [`ImageDecodeParams`], the [`DataUriAssetSource`] / [`RegisteredBytesAssetSource`] sources, the
+//! process-wide image decoder chain ([`image_decoders`]), and [`ImagePipeline`] (per-cache chains
+//! consulted before the process-wide [`AssetSourceChain::global`] and [`image_decoders`]).
 
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::cache::{DecodedImage, ImageDecodeError};
+use nativeview_resources::{
+    AssetError, AssetPayload, AssetSource, AssetSourceChain, DecodedResource, DecoderChain,
+    ResourceDecodeError, ResourceDecoder, DEFAULT_MAX_ASSET_BYTES,
+};
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_store::strip_prefix_ascii_ci;
 
-/// Function-pointer image decoder for formats beyond the built-in pure-Rust PNG decoder (JPEG,
-/// WebP, GIF, AVIF, etc.). Returns `None` if the format is unrecognized.
-pub type ImageDecodeHook =
-    fn(bytes: &[u8], max_edge: Option<u32>) -> Option<Result<DecodedImage, ImageDecodeError>>;
+use crate::cache::cache_state::RegisteredSource;
+use crate::cache::data_uri::{decode_base64, parse_media_type};
+use crate::cache::{decode_png_scaled, image_src_hash, DecodedImage, ImageDecodeError};
 
-static DECODERS: RwLock<Vec<ImageDecodeHook>> = RwLock::new(Vec::new());
+const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-/// Registers a process-wide [`ImageDecodeHook`] (idempotent by function pointer identity).
-pub fn register_image_decoder(hook: ImageDecodeHook) {
-    if let Ok(mut guard) = DECODERS.write() {
-        let ptr = hook as usize;
-        if !guard.iter().any(|existing| (*existing as usize) == ptr) {
-            guard.push(hook);
+/// Parameters passed to [`ResourceDecoder<DecodedImage, ImageDecodeParams>`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImageDecodeParams {
+    /// Target maximum edge in pixels (`None` or `Some(0)` decodes at full natural resolution).
+    pub max_edge: Option<u32>,
+}
+
+/// Pure-Rust streaming-downscale PNG [`ResourceDecoder`] (the built-in fallback of
+/// [`image_decoders`]).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PngResourceDecoder;
+
+impl ResourceDecoder<DecodedImage, ImageDecodeParams> for PngResourceDecoder {
+    fn name(&self) -> &'static str {
+        "png"
+    }
+
+    #[inline]
+    fn can_decode(&self, bytes: &[u8]) -> bool {
+        bytes.starts_with(&PNG_SIG)
+    }
+
+    fn decode(&self, bytes: &[u8], params: &ImageDecodeParams) -> Option<Result<DecodedResource<DecodedImage>, ResourceDecodeError>> {
+        self.can_decode(bytes).then(|| {
+            decode_png_scaled(bytes, params.max_edge)
+                .map(|img| {
+                    let cost = img.byte_len();
+                    DecodedResource::new(img, cost)
+                })
+                .map_err(ResourceDecodeError::from)
+        })
+    }
+}
+
+/// The process-wide image decoder chain ([`DecoderChain::global`] for images) with
+/// [`PngResourceDecoder`] as its lowest-priority built-in. Codec modules register here (e.g.
+/// `nativeview-image-skia` adds JPEG/WebP/GIF).
+pub fn image_decoders() -> &'static DecoderChain<DecodedImage, ImageDecodeParams> {
+    static CHAIN: OnceLock<&'static DecoderChain<DecodedImage, ImageDecodeParams>> = OnceLock::new();
+    CHAIN.get_or_init(|| {
+        let chain = DecoderChain::global();
+        chain.push(Arc::new(PngResourceDecoder));
+        chain
+    })
+}
+
+/// [`AssetSource`] decoding `data:image/<type>;base64,...` and
+/// `data:image/rgba;width=W;height=H;base64,...` URIs. The payload's media type keeps the URI's
+/// header verbatim so the raw-RGBA dimensions are parsed once, by the same parser, at decode time.
+#[derive(Debug, Clone, Copy)]
+pub struct DataUriAssetSource {
+    max_bytes: usize,
+}
+
+impl Default for DataUriAssetSource {
+    fn default() -> Self {
+        Self::with_max_bytes(DEFAULT_MAX_ASSET_BYTES)
+    }
+}
+
+impl DataUriAssetSource {
+    /// A source refusing payloads whose decoded size could exceed `max_bytes`.
+    pub const fn with_max_bytes(max_bytes: usize) -> Self {
+        Self { max_bytes }
+    }
+
+    fn load_data(&self, rest: &str) -> Result<AssetPayload, AssetError> {
+        let (header, payload) = rest
+            .split_once(',')
+            .ok_or_else(|| AssetError::InvalidUri("data: URI without ','".into()))?;
+        let (meta, base64) = parse_media_type(header);
+        if !base64 {
+            return Err(AssetError::InvalidUri("data: URI must be base64-encoded".into()));
+        }
+        if strip_prefix_ascii_ci(meta.mime, "image/").is_none() {
+            return Err(AssetError::Unsupported);
+        }
+        if meta.mime.eq_ignore_ascii_case("image/rgba") && meta.raw_dims().is_none() {
+            return Err(AssetError::InvalidUri("data:image/rgba needs width and height".into()));
+        }
+        let max_decoded = payload.len() / 4 * 3 + 2;
+        if max_decoded > self.max_bytes {
+            return Err(AssetError::TooLarge { size: max_decoded, limit: self.max_bytes });
+        }
+        let bytes = decode_base64(payload).map_err(|_| AssetError::InvalidEncoding)?;
+        Ok(AssetPayload::with_media_type(bytes, header))
+    }
+}
+
+impl AssetSource for DataUriAssetSource {
+    fn name(&self) -> &'static str {
+        "data-uri"
+    }
+
+    #[inline]
+    fn can_load(&self, uri: &str) -> bool {
+        strip_prefix_ascii_ci(uri.trim(), "data:").is_some()
+    }
+
+    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
+        let rest = strip_prefix_ascii_ci(uri.trim(), "data:")?;
+        Some(self.load_data(rest))
+    }
+}
+
+/// Bounded table of encoded bytes registered via [`crate::ImageCache::register_png_bytes`].
+pub(crate) type RegisteredSources = Arc<Mutex<SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>>>;
+
+/// The registered encoded bytes for an `nv-mem://` `uri`, if any.
+pub(crate) fn registered_bytes(sources: &RegisteredSources, uri: &str) -> Option<Arc<[u8]>> {
+    if !uri.starts_with("nv-mem://") {
+        return None;
+    }
+    let mut guard = sources.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .get_mut(&image_src_hash(uri))
+        .filter(|r| r.key.as_ref() == uri)
+        .map(|r| Arc::clone(&r.bytes))
+}
+
+/// [`AssetSource`] serving bytes registered via [`crate::ImageCache::register_png_bytes`]
+/// (`nv-mem://...`).
+pub struct RegisteredBytesAssetSource {
+    sources: RegisteredSources,
+}
+
+impl std::fmt::Debug for RegisteredBytesAssetSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisteredBytesAssetSource").finish()
+    }
+}
+
+impl RegisteredBytesAssetSource {
+    pub(crate) fn new(sources: RegisteredSources) -> Self {
+        Self { sources }
+    }
+}
+
+impl AssetSource for RegisteredBytesAssetSource {
+    fn name(&self) -> &'static str {
+        "registered-bytes"
+    }
+
+    #[inline]
+    fn can_load(&self, uri: &str) -> bool {
+        uri.starts_with("nv-mem://")
+    }
+
+    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
+        self.can_load(uri)
+            .then(|| registered_bytes(&self.sources, uri).map(AssetPayload::new).ok_or(AssetError::NotFound))
+    }
+}
+
+/// The source and decoder chains one image consumer resolves through: its own chains first, then
+/// (unless isolated) the process-wide [`AssetSourceChain::global`] and [`image_decoders`].
+pub(crate) struct ImagePipeline {
+    pub(crate) sources: AssetSourceChain,
+    pub(crate) decoders: DecoderChain<DecodedImage, ImageDecodeParams>,
+    use_globals: bool,
+}
+
+impl ImagePipeline {
+    pub(crate) fn with_globals(sources: AssetSourceChain, decoders: DecoderChain<DecodedImage, ImageDecodeParams>) -> Self {
+        Self { sources, decoders, use_globals: true }
+    }
+
+    pub(crate) fn isolated(sources: AssetSourceChain, decoders: DecoderChain<DecodedImage, ImageDecodeParams>) -> Self {
+        Self { sources, decoders, use_globals: false }
+    }
+
+    /// `[DataUriAssetSource, FileAssetSource]` plus the globals: the pipeline of the standalone
+    /// `decode_image_uri*` functions.
+    pub(crate) fn standalone() -> &'static Self {
+        static STANDALONE: OnceLock<ImagePipeline> = OnceLock::new();
+        STANDALONE.get_or_init(|| Self::with_globals(builtin_sources([]), DecoderChain::new()))
+    }
+
+    pub(crate) fn load(&self, uri: &str) -> Result<AssetPayload, ImageDecodeError> {
+        let global = || self.use_globals.then(|| AssetSourceChain::global().load(uri)).flatten();
+        match first_ok(self.sources.load(uri), global) {
+            Some(result) => result.map_err(ImageDecodeError::from),
+            None => Err(ImageDecodeError::UnsupportedFormat(format!("no asset source handles '{}'", uri.trim()))),
+        }
+    }
+
+    pub(crate) fn decode(&self, bytes: &[u8], max_edge: Option<u32>) -> Result<DecodedImage, ImageDecodeError> {
+        let params = ImageDecodeParams { max_edge };
+        let global = || self.use_globals.then(|| image_decoders().decode(bytes, &params)).flatten();
+        match first_ok(self.decoders.decode(bytes, &params), global) {
+            Some(result) => result.map(|decoded| decoded.value).map_err(ImageDecodeError::from),
+            None => Err(ImageDecodeError::UnsupportedFormat("no registered decoder recognizes the payload".into())),
         }
     }
 }
 
-/// Tries every registered [`ImageDecodeHook`] in registration order without holding the lock
-/// across decoder execution (allocation-free up to 8 registered hooks).
-pub(crate) fn decode_via_registered_loaders(
-    bytes: &[u8],
-    max_edge: Option<u32>,
-) -> Option<Result<DecodedImage, ImageDecodeError>> {
-    const STACK_CAP: usize = 8;
-    let mut stack = [None::<ImageDecodeHook>; STACK_CAP];
-    let mut count = 0usize;
-    let mut overflow: Option<Vec<ImageDecodeHook>> = None;
-    {
-        let guard = DECODERS.read().ok()?;
-        if guard.is_empty() {
-            return None;
-        }
-        if guard.len() <= STACK_CAP {
-            for (slot, &hook) in stack.iter_mut().zip(guard.iter()) {
-                *slot = Some(hook);
-            }
-            count = guard.len();
-        } else {
-            overflow = Some(guard.clone());
-        }
+/// The built-in sources (`extra` first, then `data:` and, natively, `file://`).
+pub(crate) fn builtin_sources(extra: impl IntoIterator<Item = Arc<dyn AssetSource>>) -> AssetSourceChain {
+    let chain = AssetSourceChain::with_sources(extra);
+    chain.push(Arc::new(DataUriAssetSource::default()));
+    #[cfg(not(target_arch = "wasm32"))]
+    chain.push(Arc::new(nativeview_resources::FileAssetSource::new()));
+    chain
+}
+
+/// `local` if it succeeded, else `fallback` if that succeeded, else the first error.
+fn first_ok<R, E>(local: Option<Result<R, E>>, fallback: impl FnOnce() -> Option<Result<R, E>>) -> Option<Result<R, E>> {
+    match local {
+        Some(Ok(value)) => Some(Ok(value)),
+        Some(Err(err)) => Some(fallback().filter(Result::is_ok).unwrap_or(Err(err))),
+        None => fallback(),
     }
-    if let Some(hooks) = overflow {
-        for hook in hooks {
-            if let Some(res) = hook(bytes, max_edge) {
-                return Some(res);
-            }
-        }
-    } else {
-        for hook in stack[..count].iter().flatten() {
-            if let Some(res) = hook(bytes, max_edge) {
-                return Some(res);
-            }
-        }
-    }
-    None
 }

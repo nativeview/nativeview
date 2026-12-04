@@ -2,9 +2,8 @@
 //! eviction, lazy off-thread worker decoding, generation-fenced memory pressure trimming, and
 //! cross-backend `ImageFit` placement math.
 
-mod cache_state;
-mod clock;
-mod data_uri;
+pub(crate) mod cache_state;
+pub(crate) mod data_uri;
 mod lookup;
 mod lru;
 mod png;
@@ -17,12 +16,12 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use nativeview_abi::{xxh64, ColorRgba, Xxh64Hasher};
+use nativeview_resources::{AssetError, ResourceDecodeError};
 
 pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
     peek_image_dimensions,
 };
-pub use clock::{ManualClock, MonotonicClock};
 pub use lru::ImageCache;
 pub use crate::policy::{
     clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket,
@@ -64,12 +63,6 @@ pub(crate) const UNKNOWN_DIMENSIONS_BUCKET: u16 = u16::MAX;
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageKeyHash(pub u64);
-
-/// Monotonic cache generation bumped on `trim_memory(Critical)` / `clear()` to fence stale
-/// in-flight async worker completions.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DecodeGeneration(pub u64);
 
 /// Controls whether cold `draw_image_cached` misses decode off-thread or synchronously.
 #[repr(u8)]
@@ -444,10 +437,39 @@ pub enum ImageDecodeError {
     InvalidDataUri,
     InvalidBase64,
     UnsupportedFormat(String),
-    Io(String),
     InvalidPng(String),
     DimensionsOutOfBounds { width: u32, height: u32 },
     RawBufferLengthMismatch { expected: usize, actual: usize },
+    /// An [`nativeview_resources::AssetSource`] failed to load the source bytes.
+    Asset(AssetError),
+    /// A registered non-PNG [`nativeview_resources::ResourceDecoder`] failed.
+    Decode(ResourceDecodeError),
+}
+
+impl From<AssetError> for ImageDecodeError {
+    fn from(err: AssetError) -> Self {
+        Self::Asset(err)
+    }
+}
+
+impl From<ResourceDecodeError> for ImageDecodeError {
+    fn from(err: ResourceDecodeError) -> Self {
+        Self::Decode(err)
+    }
+}
+
+impl From<ImageDecodeError> for ResourceDecodeError {
+    fn from(err: ImageDecodeError) -> Self {
+        match err {
+            ImageDecodeError::Decode(inner) => inner,
+            ImageDecodeError::UnsupportedFormat(_) => Self::UnsupportedFormat,
+            ImageDecodeError::DimensionsOutOfBounds { width, height } => Self::TooLarge {
+                size: (width as usize).saturating_mul(height as usize).saturating_mul(4),
+                limit: MAX_DECODED_IMAGE_BYTES,
+            },
+            other => Self::Corrupt(other.to_string()),
+        }
+    }
 }
 
 impl fmt::Display for ImageDecodeError {
@@ -456,8 +478,9 @@ impl fmt::Display for ImageDecodeError {
             Self::InvalidDataUri => write!(f, "malformed data: URI"),
             Self::InvalidBase64 => write!(f, "invalid base64 payload"),
             Self::UnsupportedFormat(msg) => write!(f, "unsupported image format: {msg}"),
-            Self::Io(msg) => write!(f, "image I/O error: {msg}"),
             Self::InvalidPng(msg) => write!(f, "invalid PNG image: {msg}"),
+            Self::Asset(err) => write!(f, "image source: {err}"),
+            Self::Decode(err) => write!(f, "image decoder: {err}"),
             Self::DimensionsOutOfBounds { width, height } => {
                 write!(f, "image dimensions {width}x{height} out of bounds")
             }

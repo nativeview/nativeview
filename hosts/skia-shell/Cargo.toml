@@ -43,6 +43,7 @@ nativeview-inspector-skia = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client"] }
 nativeview-host-services = { workspace = true }
+nativeview-assets = { workspace = true, features = ["native"] }
 nativeview-clipboard = { workspace = true, features = ["native"] }
 nativeview-filesystem = { workspace = true, features = ["native"] }
 nativeview-secure-store = { workspace = true, features = ["native"] }

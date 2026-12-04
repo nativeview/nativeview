@@ -72,6 +72,7 @@ members = [
     "packages/modules/adaptive-paint",
     "packages/modules/app-scene",
     "packages/modules/app-scene/web",
+    "packages/modules/assets",
     "packages/modules/blur",
     "packages/modules/blur/web",
     "packages/modules/camera",
@@ -245,6 +246,7 @@ nativeview-accessibility-windows = { path = "packages/modules/accessibility/wind
 nativeview-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-app-scene = { path = "packages/modules/app-scene" }
 nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
+nativeview-assets = { path = "packages/modules/assets" }
 nativeview-blur = { path = "packages/modules/blur" }
 nativeview-blur-web = { path = "packages/modules/blur/web" }
 nativeview-camera = { path = "packages/modules/camera" }

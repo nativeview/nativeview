@@ -4,7 +4,7 @@
 //! - In-place URI swap without pinning old decoded images
 //! - Same-URI swap in-place slot overwrite (zero `Arc<DecodedImage>` pinning, constant bytes)
 //! - Multi-image fast path surviving sibling inserts & `ImageCache::clear()` self-healing
-//! - Skia native `Codec` non-PNG (JPEG/WebP) decode via `nativeview_image::register_image_decoder`
+//! - Skia native `Codec` non-PNG (JPEG/WebP) decode via `nativeview_image::image_decoders().register`
 //! - macOS Metal GPU upload, GPU↔CPU parity, and multi-round context-loss recovery + eviction
 
 use std::hint::black_box;

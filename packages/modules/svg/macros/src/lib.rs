@@ -1,5 +1,5 @@
 //! Compile-time SVG icon baking for `nv.svg`: [`svg_picture!`] parses an SVG file with
-//! `SvgPicture::from_markup` while the app compiles and embeds only the canonical flat picture
+//! `SvgPicture::decode` (the `svg_decoders` chain, markup decoder) while the app compiles and embeds only the canonical flat picture
 //! words, so app binaries and web bundles never link an XML parser.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -74,7 +74,7 @@ fn path_argument(input: TokenStream) -> Result<String, String> {
 fn bake(path: &Path) -> Result<String, String> {
     let shown = path.display();
     let markup = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
-    let picture = SvgPicture::from_markup(&markup).map_err(|e| format!("{shown}: {e}"))?;
+    let picture = SvgPicture::decode(markup.as_bytes()).map_err(|e| format!("{shown}: {e}"))?;
     let mut words = Vec::new();
     if !picture.write_words(&mut words) {
         return Err(format!("{shown}: the picture exceeds the nv.svg wire caps"));

@@ -31,7 +31,6 @@ const IMAGE_EVICTION_SPEC: EvictionSpec = EvictionSpec {
         "ImagePlacement",
         "ResolvedSampling",
         "ImageDecodeError",
-        "ImageDecodeHook",
         "ImageLookup",
         "ImageSlot",
         "ImageSlotHandle",

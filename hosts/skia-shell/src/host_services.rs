@@ -28,7 +28,9 @@ use nativeview_clipboard::{
     NativeDisplayHandle,
 };
 use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
-use nativeview_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NativeFilesystem};
+use nativeview_filesystem::{
+    box_filesystem_backend_host_ops, register_standard_path_assets, FilesystemBackend, NativeFilesystem,
+};
 use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
 use nativeview_image_skia::ImageSkiaSystem;
@@ -202,9 +204,14 @@ impl SkiaHostServices {
                 display_id: nativeview_app_scene::coordinator::DisplayId(anchor.display_id),
             })
         })));
+        let native_fs = Arc::new(NativeFilesystem::new());
+        // `nv-path://data|cache|temp/...` and bundled `asset://...` for every resource consumer
+        // (images, ...).
+        register_standard_path_assets(Arc::clone(&native_fs));
+        let _ = nativeview_assets::register_bundle_assets();
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
-            .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
+            .set::<dyn FilesystemBackend>(native_fs)
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)

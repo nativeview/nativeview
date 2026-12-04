@@ -3,23 +3,23 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
-use crate::policy::{bucket_bit_index, bucket_from_bit_index};
-use super::worker::ImageDecoderPool;
-use super::{
-    image_key_hash_from_src_hash, DecodeGeneration, DecodedImage, ImageKeyHash, ImageSlot,
-    ImageSlotHandle,
-};
+use nativeview_media_fit::ImageFit;
+use nativeview_resources::AsyncResourceState;
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
-/// Bounded source retention cap for legacy [`super::ImageCache::register_png_bytes`] (`16 MiB` / `64`).
+use crate::loader::{registered_bytes, ImagePipeline, RegisteredSources};
+use crate::policy::{bucket_bit_index, bucket_from_bit_index};
+use super::data_uri::{decode_bytes_with_fit, decode_uri_with_fit};
+use super::worker::ImageDecoderPool;
+use super::{
+    image_key_hash_from_src_hash, DecodedImage, ImageDecodeError, ImageKeyHash, ImageSlot,
+    ImageSlotHandle,
+};
+
+/// Bounded source retention cap for [`super::ImageCache::register_png_bytes`] (`16 MiB` / `64`).
 pub(crate) const REGISTERED_SOURCE_MAX_ENTRIES: usize = 64;
 pub(crate) const REGISTERED_SOURCE_MAX_BYTES: usize = 16 * 1024 * 1024;
-/// Bounded per-generation table of request keys whose decode failed (corrupt/unsupported source,
-/// or a buffer the cache cannot hold even at the clamped bucket): not re-decoded every repaint,
-/// only again after [`crate::policy::FAILED_DECODE_RETRY_MS`].
-pub(crate) const FAILED_MAX_ENTRIES: usize = 256;
 /// Bounded natural-dimension metadata cache (`src_hash -> (nat_w, nat_h)`).
 pub(crate) const META_MAX_ENTRIES: usize = 1024;
 pub(crate) const META_MAX_BYTES: usize = 1024 * 16;
@@ -48,27 +48,20 @@ pub(crate) struct RegisteredSource {
 }
 
 pub(crate) struct CacheState {
-    pub(crate) lru: SlabLru<ImageKeyHash, CacheEntry, IdentityU64BuildHasher>,
+    /// Decoded entries, the purge generation, and the failure backoff (request keys whose decode
+    /// failed: corrupt/unsupported source, or a buffer the cache cannot hold even at the clamped
+    /// bucket; retried after [`crate::policy::FAILED_DECODE_RETRY_MS`], forgotten by a purge).
+    pub(crate) res: AsyncResourceState<ImageKeyHash, CacheEntry, IdentityU64BuildHasher>,
     /// 14-bit bitmask per `src_hash`: bit 0 = natural (`bucket_px == 0`), bits 1..=13 =
     /// `IMAGE_DECODE_BUCKETS[0..13]`. Enables O(1) hysteresis/placeholder lookup without `Vec`s.
     pub(crate) by_src: HashMap<u64, u16, IdentityU64BuildHasher>,
     /// Off-thread populated `(nat_w, nat_h)` header metadata table (`src_hash -> (nat_w, nat_h)`).
     pub(crate) dimensions: SlabLru<u64, (u32, u32), IdentityU64BuildHasher>,
-    /// Request keys whose decode failed in the current generation, with the failure time
-    /// (cache clock time; cleared by every purge; retried [`FAILED_DECODE_RETRY`] later).
-    pub(crate) failed: SlabLru<ImageKeyHash, Duration, IdentityU64BuildHasher>,
-    /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration.
-    pub(crate) registered_sources: SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>,
-    pub(crate) generation: DecodeGeneration,
 }
 
 impl std::fmt::Debug for CacheState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CacheState")
-            .field("len", &self.lru.len())
-            .field("live_bytes", &self.lru.live_bytes())
-            .field("generation", &self.generation)
-            .finish()
+        f.debug_struct("CacheState").field("res", &self.res).finish()
     }
 }
 
@@ -91,20 +84,6 @@ impl CacheState {
     }
 
     #[inline]
-    pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash, now: Duration) {
-        self.failed.insert(request_key, now, 1);
-    }
-
-    /// While `request_key` is inside its failure backoff at `now`: the clock time it ends.
-    #[inline]
-    pub(crate) fn failure_retry_at(&self, request_key: &ImageKeyHash, now: Duration) -> Option<Duration> {
-        self.failed
-            .peek(request_key)
-            .map(|&at| at + FAILED_DECODE_RETRY)
-            .filter(|&retry_at| now < retry_at)
-    }
-
-    #[inline]
     pub(crate) fn record_dimensions(&mut self, src_hash: u64, nat_w: u32, nat_h: u32) {
         if nat_w > 0 && nat_h > 0 {
             self.dimensions.insert(src_hash, (nat_w, nat_h), 16);
@@ -112,13 +91,12 @@ impl CacheState {
     }
 }
 
-/// How long a failed decode is remembered before it is retried.
-pub(crate) const FAILED_DECODE_RETRY: Duration =
-    Duration::from_millis(crate::policy::FAILED_DECODE_RETRY_MS as u64);
-
-#[derive(Debug)]
 pub(crate) struct ImageCacheCore {
     pub(crate) state: Mutex<CacheState>,
+    /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration,
+    /// also exposed through [`crate::RegisteredBytesAssetSource`].
+    pub(crate) registered_sources: RegisteredSources,
+    pub(crate) pipeline: ImagePipeline,
     pub(crate) slot_decoded_ids: Box<[AtomicU64]>,
     pub(crate) slot_referenced: Box<[AtomicBool]>,
     pub(crate) pool: ImageDecoderPool,
@@ -126,6 +104,16 @@ pub(crate) struct ImageCacheCore {
     pub(crate) decode_count: AtomicU64,
     pub(crate) frame_epoch: AtomicU64,
     pub(crate) hub_registered: AtomicBool,
+}
+
+impl std::fmt::Debug for ImageCacheCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImageCacheCore")
+            .field("decode_count", &self.decode_count.load(Ordering::Relaxed))
+            .field("frame_epoch", &self.frame_epoch.load(Ordering::Relaxed))
+            .field("hub_registered", &self.hub_registered.load(Ordering::Relaxed))
+            .finish()
+    }
 }
 
 impl ImageCacheCore {
@@ -137,6 +125,32 @@ impl ImageCacheCore {
         if let Some(flag) = self.slot_referenced.get(slot as usize) {
             flag.store(false, Ordering::Release);
         }
+    }
+
+    pub(crate) fn lookup_registered_bytes(&self, src: &str) -> Option<Arc<[u8]>> {
+        registered_bytes(&self.registered_sources, src)
+    }
+
+    /// Decodes `inline` bytes (or else loads `src`) for `dst_w_px x dst_h_px` under `fit`;
+    /// returns the image and its effective bucket. Counts successful decodes.
+    pub(crate) fn decode_job(
+        &self,
+        inline: Option<&[u8]>,
+        src: &str,
+        dst_w_px: f32,
+        dst_h_px: f32,
+        fit: ImageFit,
+        explicit_bucket: Option<u16>,
+    ) -> Result<(DecodedImage, u16), ImageDecodeError> {
+        let edge = explicit_bucket.map(u32::from);
+        let decoded = match inline {
+            Some(bytes) => decode_bytes_with_fit(&self.pipeline, bytes, dst_w_px, dst_h_px, fit, edge),
+            None => decode_uri_with_fit(&self.pipeline, src, dst_w_px, dst_h_px, fit, edge),
+        };
+        if decoded.is_ok() {
+            self.record_decode();
+        }
+        decoded
     }
 
     #[inline]
@@ -161,7 +175,7 @@ impl ImageCacheCore {
         let mut evicted_inline = 0usize;
         let mut evicted_overflow: Vec<(u64, u16)> = Vec::new();
 
-        let (slot_opt, _) = guard.lru.insert_with_slot_and_second_chance_kv(
+        let (slot_opt, _) = guard.res.lru_mut().insert_with_slot_and_second_chance_kv(
             key_hash,
             CacheEntry {
                 src,
@@ -204,37 +218,42 @@ impl ImageCacheCore {
         })
     }
 
-    /// Inserts an off-thread decode result (`Err` = the decode failed) for `request_key`. Returns
-    /// whether the UI must repaint: `true` when the image became resident, and also when it was
-    /// rejected as over budget (its natural size is now known, so the repaint requests a bucket
-    /// clamped to the budget; the rejected key is recorded so it is never decoded again), and
-    /// when it failed (the placeholder repaints into `Failed`, scheduling the retry wake).
-    /// Generation-fenced results never wake: the purge that fenced them already woke once.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn complete_async_decode(
         &self,
         src: Arc<str>,
         src_hash: u64,
         request_key: ImageKeyHash,
-        expected_gen: DecodeGeneration,
-        decoded: Result<(Arc<DecodedImage>, u16), ()>,
+        generation: nativeview_resources::ResourceGeneration,
+        decoded: Result<(Arc<DecodedImage>, u16), ImageDecodeError>,
     ) -> bool {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.generation != expected_gen {
+        if !guard.res.is_current(generation) {
             return false;
         }
-        let Ok((image, effective_bucket)) = decoded else {
-            // Wake so a `Pending` placeholder repaints into `Failed`; that lookup schedules the
-            // wake that retries it once the backoff ends.
-            guard.record_failure(request_key, self.pool.now());
-            return true;
-        };
-        if self
-            .insert_locked(&mut guard, src, src_hash, effective_bucket, &image)
-            .is_none()
-        {
-            guard.record_failure(request_key, self.pool.now());
-        }
+        let _ = self.store_decoded_locked(&mut guard, request_key, src, src_hash, decoded);
         true
+    }
+
+    /// Inserts a finished decode, or starts `request_key`'s failure backoff when it failed or the
+    /// cache cannot hold it. Returns the image (and its slot handle when resident) on success.
+    pub(crate) fn store_decoded_locked(
+        &self,
+        guard: &mut CacheState,
+        request_key: ImageKeyHash,
+        src: Arc<str>,
+        src_hash: u64,
+        decoded: Result<(Arc<DecodedImage>, u16), ImageDecodeError>,
+    ) -> Option<(Option<ImageSlotHandle>, Arc<DecodedImage>)> {
+        let Ok((image, effective_bucket)) = decoded else {
+            guard.res.record_failure(request_key);
+            return None;
+        };
+        let handle = self.insert_locked(guard, src, src_hash, effective_bucket, &image);
+        if handle.is_none() {
+            guard.res.record_failure(request_key);
+        }
+        Some((handle, image))
     }
 
     pub(crate) fn lookup_exact_locked(
@@ -244,7 +263,7 @@ impl ImageCacheCore {
         bucket_px: u16,
     ) -> Option<(ImageSlotHandle, Arc<DecodedImage>)> {
         let key_hash = image_key_hash_from_src_hash(src_hash, bucket_px);
-        let (slot, entry) = guard.lru.get_slot_and_value_mut(&key_hash)?;
+        let (slot, entry) = guard.res.lru_mut().get_slot_and_value_mut(&key_hash)?;
         if entry.src.as_ref() != src || entry.bucket_px != bucket_px {
             return None;
         }
@@ -258,16 +277,6 @@ impl ImageCacheCore {
         Some((handle, Arc::clone(&entry.image)))
     }
 
-    /// Resolves any resident bucket for `src` against `needed_bucket` using the 14-bit per-source
-    /// bitmask:
-    /// - Exact or natural hit → `Hit { exact }`
-    /// - Hysteresis hit `cached ∈ [needed, needed * 2]` → `Hit { exact: false }`
-    /// - Oversized `cached > needed * 2` → marks `oversized = true` (first to go under
-    ///   `Moderate` trim) and returns `Miss(Some(..))`: the caller draws it as a placeholder AND
-    ///   enqueues a right-sized downscale, so warm frames converge back onto the lock-free
-    ///   handle fast path instead of taking the cache mutex every frame.
-    /// - Smaller placeholder `cached < needed` → `Miss(Some(..))` so caller draws placeholder
-    ///   immediately AND enqueues upgrade for `needed`.
     pub(crate) fn lookup_best_locked(
         guard: &mut CacheState,
         src: &str,
@@ -336,7 +345,7 @@ impl ImageCacheCore {
             && let Some(ph) = Self::lookup_exact_locked(guard, src, src_hash, b)
         {
             let key_hash = image_key_hash_from_src_hash(src_hash, b);
-            if let Some((_, entry)) = guard.lru.get_slot_and_value_mut(&key_hash) {
+            if let Some((_, entry)) = guard.res.lru_mut().get_slot_and_value_mut(&key_hash) {
                 entry.oversized = true;
             }
             return BestBucketLookup::Miss(Some(ph));

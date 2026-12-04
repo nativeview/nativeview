@@ -317,17 +317,20 @@ fn async_completion_wakes_only_for_resident_or_clampable_results() {
     let img = |w, h| Arc::new(DecodedImage::from_scaled_rgba(w, h, 1024, 768, vec![0; (w * h * 4) as usize]).unwrap());
     assert!(core.complete_async_decode(Arc::from("k"), image_src_hash("k"), key, current, Ok((img(128, 96), 128))));
     assert_eq!(cache.len(), 1);
-    // Stale generation: fenced, no wake, nothing recorded.
-    let stale = DecodeGeneration(current.0.wrapping_sub(1));
-    assert!(!core.complete_async_decode(Arc::from("k"), image_src_hash("k"), key, stale, Ok((img(64, 48), 64))));
+    // Stale generation (a purge happened since the job started): fenced, no wake, nothing recorded.
+    cache.trim_memory(nativeview_abi::MemoryPressureLevel::Critical);
+    assert!(!core.complete_async_decode(Arc::from("k"), image_src_hash("k"), key, current, Ok((img(64, 48), 64))));
+    assert!(cache.is_empty());
+    let current = cache.generation();
     // Over budget: rejected but wakes once (the repaint clamps); the key is recorded as failed.
     let big = image_key_hash("k", 512);
     assert!(core.complete_async_decode(Arc::from("k"), image_src_hash("k"), big, current, Ok((img(512, 384), 512))));
-    assert!(core.state.lock().unwrap().failure_retry_at(&big, core.pool.now()).is_some());
+    assert!(core.state.lock().unwrap().res.retry_at_ms(&big).is_some());
     // Decode error: recorded, wakes once (the placeholder repaints into `Failed`).
     let bad = image_key_hash("bad", 64);
-    assert!(core.complete_async_decode(Arc::from("bad"), image_src_hash("bad"), bad, current, Err(())));
-    assert!(core.state.lock().unwrap().failure_retry_at(&bad, core.pool.now()).is_some());
+    let err = Err(ImageDecodeError::InvalidPng("truncated".into()));
+    assert!(core.complete_async_decode(Arc::from("bad"), image_src_hash("bad"), bad, current, err));
+    assert!(core.state.lock().unwrap().res.retry_at_ms(&bad).is_some());
 }
 
 #[test]

@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use nativeview_backend_skia::MemoryPressureLevel;
 use nativeview_image::{
-    decode_png_scaled, DecodeMode, ImageCache, ImageFit, ImageLookup, ManualClock,
-    FAILED_DECODE_RETRY_MS,
+    decode_png_scaled, DecodeMode, ImageCache, ImageFit, ImageLookup, FAILED_DECODE_RETRY_MS,
 };
+use nativeview_resources::ResourceClock;
 
 #[path = "support/png_fixtures.rs"]
 mod png_fixtures;
@@ -45,15 +45,17 @@ fn box_filter_sums_beyond_u32_decode_exact_average_without_overflow() {
     }
 }
 
-const RETRY: std::time::Duration = std::time::Duration::from_millis(FAILED_DECODE_RETRY_MS as u64);
+const RETRY_MS: u64 = FAILED_DECODE_RETRY_MS as u64;
 
-fn counting_cache(
-    max_entries: usize,
-    max_bytes: usize,
-) -> (ImageCache, Arc<AtomicUsize>, Arc<ManualClock>) {
+fn advance(cache: &ImageCache, clock: &ResourceClock, ms: u64) {
+    clock.advance_ms(ms);
+    cache.notify_clock_advanced();
+}
+
+fn counting_cache(max_entries: usize, max_bytes: usize) -> (ImageCache, Arc<AtomicUsize>, ResourceClock) {
     let cache = ImageCache::new(max_entries, max_bytes);
-    let clock = Arc::new(ManualClock::default());
-    cache.set_manual_clock(clock.clone());
+    let clock = ResourceClock::manual(0);
+    cache.set_clock(clock.clone());
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     cache.set_wake_sink(Some(Arc::new(move || {
@@ -110,7 +112,7 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     for _ in 0..5 {
-        clock.advance(RETRY / 10);
+        advance(&cache, &clock, RETRY_MS / 10);
         assert!(matches!(
             cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
             ImageLookup::Failed
@@ -141,12 +143,12 @@ fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
         ImageLookup::Failed
     ));
     std::fs::write(&path, make_split_png(128, 128, false)).expect("finish file");
-    clock.advance(RETRY - std::time::Duration::from_nanos(1));
+    advance(&cache, &clock, RETRY_MS - 1);
     assert!(matches!(
         cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
         ImageLookup::Failed
     ));
-    clock.advance(std::time::Duration::from_nanos(1));
+    advance(&cache, &clock, 1);
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     assert!(matches!(
@@ -289,10 +291,10 @@ fn a_failed_decode_wakes_then_wakes_again_when_its_backoff_ends() {
         ImageLookup::Failed
     ));
     std::fs::write(&path, make_split_png(128, 128, false)).expect("finish file");
-    clock.advance(RETRY - std::time::Duration::from_nanos(1));
+    advance(&cache, &clock, RETRY_MS - 1);
     cache.drain_workers();
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
-    clock.advance(std::time::Duration::from_nanos(1));
+    advance(&cache, &clock, 1);
     cache.drain_workers();
     assert_eq!(wakes.load(Ordering::SeqCst), 2);
     cache.clear_wake_pending();

@@ -4,22 +4,20 @@
 //! Caches and capability modules register either strong ([`MemoryPressureHub::register`],
 //! [`MemoryPressureHub::register_scoped`]) or weak ([`MemoryPressureHub::register_weak`])
 //! participants. When a host receives an OS memory-pressure warning or transitions to background,
-//! [`MemoryPressureHub::notify`] chunks through participants using a fixed stack buffer, releases
-//! its internal mutex strictly before invoking [`MemoryTrimParticipant::trim_memory`], and prunes
-//! expired weak entries in place with zero steady-state heap allocations.
+//! [`MemoryPressureHub::notify`] iterates a copy-on-write snapshot of the participants with no
+//! lock held while [`MemoryTrimParticipant::trim_memory`] runs, and prunes expired weak entries,
+//! with zero steady-state heap allocations.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, OnceLock, Weak};
 
 use nativeview_abi::{MemoryPressureLevel, NvMemoryTrimReport};
 use nativeview_store::next_nonzero_u64;
 
-static NEXT_PARTICIPANT_ID: AtomicU64 = AtomicU64::new(1);
+use crate::chain::CowList;
 
-/// Fixed stack batch size used by [`MemoryPressureHub::notify`] to snapshot participants without
-/// heap allocation.
-const NOTIFY_CHUNK_SIZE: usize = 32;
+static NEXT_PARTICIPANT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Monotonic non-zero identifier for a registered [`MemoryTrimParticipant`].
 #[repr(transparent)]
@@ -86,6 +84,7 @@ pub trait MemoryTrimParticipant: Send + Sync {
     fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome;
 }
 
+#[derive(Clone)]
 enum ParticipantRef {
     Strong(Arc<dyn MemoryTrimParticipant>),
     Weak(Weak<dyn MemoryTrimParticipant>),
@@ -151,28 +150,19 @@ impl fmt::Debug for MemoryTrimRegistration {
 
 /// Thread-safe, zero-allocation broadcast hub coordinating [`MemoryTrimParticipant`]s.
 pub struct MemoryPressureHub {
-    entries: Mutex<Vec<(ParticipantId, ParticipantRef)>>,
-    count: AtomicUsize,
+    entries: CowList<(ParticipantId, ParticipantRef)>,
 }
 
 impl fmt::Debug for MemoryPressureHub {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemoryPressureHub")
-            .field("len", &self.len())
-            .finish()
+        f.debug_struct("MemoryPressureHub").field("len", &self.len()).finish()
     }
 }
 
 impl MemoryPressureHub {
-    /// Creates a new isolated [`MemoryPressureHub`] with pre-warmed storage and primed mutex.
+    /// Creates a new isolated [`MemoryPressureHub`].
     pub fn new() -> Arc<Self> {
-        let entries = Mutex::new(Vec::with_capacity(16));
-        // Eagerly prime OS mutex storage so steady-state `notify()` calls allocate zero bytes.
-        drop(entries.lock());
-        Arc::new(Self {
-            entries,
-            count: AtomicUsize::new(0),
-        })
+        Arc::new(Self { entries: CowList::new([]) })
     }
 
     /// Returns the process-wide shared [`MemoryPressureHub`].
@@ -204,126 +194,52 @@ impl MemoryPressureHub {
     }
 
     fn insert_entry(&self, pref: ParticipantRef) -> ParticipantId {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let id = ParticipantId(next_nonzero_u64(&NEXT_PARTICIPANT_ID));
-        if entries.last().is_some_and(|(last, _)| *last >= id) {
-            let pos = entries.partition_point(|(existing, _)| *existing < id);
-            entries.insert(pos, (id, pref));
-        } else {
-            entries.push((id, pref));
-        }
-        self.count.store(entries.len(), Ordering::Release);
+        self.entries.update(|entries| entries.push((id, pref)));
         id
     }
 
-    /// Unregisters a participant by `id`, returning `true` if it was present.
-    ///
-    /// Drops any removed strong `Arc` strictly outside the hub lock to prevent re-entrant
-    /// deadlocks if a participant's `Drop` interacts with the hub.
+    /// Unregisters a participant by `id`, returning `true` if it was present. A removed strong
+    /// participant is dropped after the hub lock is released (and after any in-progress
+    /// [`Self::notify`] finished with it), so its `Drop` may use the hub.
     pub fn unregister(&self, id: ParticipantId) -> bool {
-        let removed = {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            let Ok(idx) = entries.binary_search_by_key(&id, |(existing, _)| *existing) else {
-                return false;
-            };
-            let (_, pref) = entries.remove(idx);
-            self.count.store(entries.len(), Ordering::Release);
-            pref
-        };
-        drop(removed);
-        true
+        self.entries.update(|entries| {
+            let before = entries.len();
+            entries.retain(|(existing, _)| *existing != id);
+            entries.len() != before
+        })
     }
 
-    /// Returns the number of currently tracked entries (including unpruned expired weak entries).
+    /// Number of tracked entries (including not yet pruned expired weak entries).
     #[inline]
     pub fn len(&self) -> usize {
-        self.count.load(Ordering::Acquire)
+        self.entries.len()
     }
 
-    /// Returns `true` when no participants are registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Broadcasts `level` to all live registered participants with zero heap allocations and no
-    /// locks held during [`MemoryTrimParticipant::trim_memory`].
+    /// Broadcasts `level` to every live participant registered when the call starts, with zero
+    /// heap allocations and no lock held while [`MemoryTrimParticipant::trim_memory`] runs
+    /// (participants may register or unregister re-entrantly). Expired weak entries are pruned.
     pub fn notify(&self, level: MemoryPressureLevel) -> MemoryTrimReport {
-        if self.count.load(Ordering::Acquire) == 0 {
-            return MemoryTrimReport::default();
-        }
-
-        let mut after_id: u64 = 0;
-        let mut cutoff_id: Option<u64> = None;
-        let mut saw_dead = false;
         let mut report = MemoryTrimReport::default();
-
-        loop {
-            let mut batch: [Option<Arc<dyn MemoryTrimParticipant>>; NOTIFY_CHUNK_SIZE] =
-                [const { None }; NOTIFY_CHUNK_SIZE];
-            let mut filled = 0usize;
-            let mut has_more = false;
-
-            {
-                let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-                let max_id = match cutoff_id {
-                    Some(id) => id,
-                    None => {
-                        let Some((last_id, _)) = entries.last() else {
-                            self.count.store(0, Ordering::Release);
-                            return report;
-                        };
-                        let id = last_id.get();
-                        cutoff_id = Some(id);
-                        id
-                    }
-                };
-                let start = entries.partition_point(|(id, _)| id.get() <= after_id);
-                let mut idx = start;
-                while idx < entries.len() {
-                    let (id, pref) = &entries[idx];
-                    if id.get() > max_id {
-                        break;
-                    }
-                    if filled == NOTIFY_CHUNK_SIZE {
-                        has_more = true;
-                        break;
-                    }
-                    after_id = id.get();
-                    if let Some(arc) = pref.upgrade() {
-                        batch[filled] = Some(arc);
-                        filled += 1;
-                    } else {
-                        saw_dead = true;
-                    }
-                    idx += 1;
-                }
-            }
-
-            // Invoke and drop every participant Arc strictly outside the hub lock.
-            for slot in batch.iter_mut().take(filled) {
-                if let Some(participant) = slot.take() {
-                    let outcome = participant.trim_memory(level);
-                    report.participants_notified = report.participants_notified.saturating_add(1);
-                    report.bytes_freed = report.bytes_freed.saturating_add(outcome.bytes_freed);
-                    report.entries_evicted = report
-                        .entries_evicted
-                        .saturating_add(outcome.entries_evicted);
-                    drop(participant);
-                }
-            }
-
-            if !has_more {
-                break;
-            }
+        let mut saw_dead = false;
+        for (_, pref) in self.entries.snapshot().iter() {
+            let Some(participant) = pref.upgrade() else {
+                saw_dead = true;
+                continue;
+            };
+            let outcome = participant.trim_memory(level);
+            report.participants_notified = report.participants_notified.saturating_add(1);
+            report.bytes_freed = report.bytes_freed.saturating_add(outcome.bytes_freed);
+            report.entries_evicted = report.entries_evicted.saturating_add(outcome.entries_evicted);
         }
-
         if saw_dead {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            entries.retain(|(_, pref)| pref.is_alive());
-            self.count.store(entries.len(), Ordering::Release);
+            self.entries.update(|entries| entries.retain(|(_, pref)| pref.is_alive()));
         }
-
         report
     }
 }

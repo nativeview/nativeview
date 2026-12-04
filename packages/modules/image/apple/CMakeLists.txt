@@ -14,5 +14,6 @@ nv_define_apple_view_module(
     Sources/NativeViewAppleImageCore/include
     ../cxx/include
     ../../media-fit/cxx/include
+    ../../assets/cxx/include
   FRAMEWORKS CoreGraphics ImageIO QuartzCore
 )

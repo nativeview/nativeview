@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "NvAppleImageCache.h"
+#import "nv_apple_image_core.h"
 
 #include <algorithm>
 #include <atomic>
@@ -429,6 +430,58 @@ int main() {
       CHECK(std::lround(img.size.width) == 200 && std::lround(img.size.height) == 400);
       CGImageRef cg = [img CGImageForProposedRect:nullptr context:nil hints:nil];
       CHECK(cg != nullptr && CGImageGetWidth(cg) == 200u && CGImageGetHeight(cg) == 400u);
+    }
+
+    // 10. `asset://` resolves under the bundle root (`<exe dir>/assets` for this unbundled binary) with
+    //     the shared nativeview-assets policy: case-insensitive scheme, percent-decoding, no escapes.
+    {
+      const std::filesystem::path exeDir =
+          std::filesystem::path(NSBundle.mainBundle.executablePath.fileSystemRepresentation).parent_path();
+      const std::filesystem::path assets = exeDir / "assets";
+      const std::string name = "nv asset " + std::to_string(getpid()) + ".png";
+      std::filesystem::create_directories(assets / "icons");
+      CHECK([make_test_png(64, 32, 1, 2, 3) writeToFile:@((assets / "icons" / name).c_str()) atomically:YES]);
+      const std::filesystem::path outside = exeDir / ("nv_outside_" + std::to_string(getpid()) + ".png");
+      CHECK([make_test_png(8, 8, 1, 2, 3) writeToFile:@(outside.c_str()) atomically:YES]);
+      std::error_code ec;
+      std::filesystem::create_symlink(outside, assets / ("escape_" + std::to_string(getpid()) + ".png"), ec);
+      CHECK(!ec);
+
+      std::string encoded = name;
+      for (size_t at = 0; (at = encoded.find(' ', at)) != std::string::npos;) encoded.replace(at, 1, "%20");
+      auto decode = [](const std::string &uri, NvAppleDecodedImage *out) {
+        return nv_apple_image_decode_source(uri.data(), uri.size(), CGSizeZero, NV_APPLE_IMAGE_FIT_CONTAIN, -1, out);
+      };
+      for (const std::string &uri : std::vector<std::string>{" ASSET://icons/" + encoded, "asset://icons%2F" + encoded}) {
+        NvAppleDecodedImage img{};
+        CHECK(decode(uri, &img));
+        CHECK(img.image != nullptr && CGImageGetWidth(img.image) == 64u && CGImageGetHeight(img.image) == 32u);
+        if (img.image) CGImageRelease(img.image);
+      }
+      const std::string outsideName = outside.filename().string();
+      const std::vector<std::string> rejected = {
+          "asset://../" + outsideName, "asset://%2e%2e/" + outsideName,
+          "asset://escape_" + std::to_string(getpid()) + ".png", "asset:///" + outside.string(),
+          "asset://icons", "asset://missing.png", "asset://icons%00/" + encoded, "asset://icons\\" + encoded};
+      for (const std::string &uri : rejected) {
+        NvAppleDecodedImage img{};
+        CHECK(!decode(uri, &img));
+        CHECK(img.image == nullptr);
+      }
+
+      nv::image::apple::AppleImageCache cache(4u, 4u * 1024u * 1024u);
+      auto ready = std::make_shared<std::atomic<int>>(0);
+      (void)cache.lookup_or_load_source("asset://icons/" + encoded, CGSizeMake(64, 32), NV_IMAGE_FIT_CONTAIN, true,
+                                        ^(NvPlatformImage *img) {
+                                          if (img != nil) ready->fetch_add(1);
+                                        });
+      cache.drain();
+      for (int i = 0; i < 50 && ready->load() == 0; ++i) {
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+      }
+      CHECK(ready->load() == 1);
+      std::filesystem::remove_all(assets, ec);
+      std::filesystem::remove(outside, ec);
     }
   }
 
