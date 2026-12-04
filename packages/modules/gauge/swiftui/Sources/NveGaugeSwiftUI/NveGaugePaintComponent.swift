@@ -7,6 +7,7 @@ import SwiftUI
 
 /// SwiftUI `PaintComponent` leaf realizing `nve.gauge` nodes via `NveGaugeModel` (`NveGaugeApple`).
 public final class NveGaugePaintComponent: NveSwiftUIPaintComponent, Sendable {
+    public static let defaultTextColor = NveColor(Rgba(r: 0, g: 0, b: 0, a: 255))!
     public var tableKey: Key64 { NveGaugeTables.Gauge.key }
 
     public init() {}
@@ -17,8 +18,7 @@ public final class NveGaugePaintComponent: NveSwiftUIPaintComponent, Sendable {
             row: paintContext.rowIndex,
             resolveText: { paintContext.tables.scene.text($0) }
         ) else { return }
-        let inherited = paintContext.tables.textStyle(paintContext.nodeIndex).color
-            ?? NveColor(Rgba(r: 0, g: 0, b: 0, a: 255))!
+        let inherited = paintContext.tables.textStyle(paintContext.nodeIndex).color ?? Self.defaultTextColor
 
         if paintContext.cornerRadius > 0 {
             var clipped = context
@@ -33,7 +33,7 @@ public final class NveGaugePaintComponent: NveSwiftUIPaintComponent, Sendable {
     public static func draw(
         _ model: NveGaugeModel,
         in rect: CGRect,
-        inheritedTextColor: NveColor = NveColor(Rgba(r: 0, g: 122, b: 255, a: 255))!,
+        inheritedTextColor: NveColor = defaultTextColor,
         into context: inout GraphicsContext
     ) {
         let w = rect.width
@@ -83,7 +83,7 @@ public final class NveGaugePaintComponent: NveSwiftUIPaintComponent, Sendable {
         case .linear, .linearCapacity:
             let barH: CGFloat = h <= 12.0 ? h : 8.0
             let y = rect.minY + (h - barH) * 0.5
-            let r = barH * 0.5
+            let r = min(barH * 0.5, w * 0.5)
             let trackRect = CGRect(x: rect.minX, y: y, width: w, height: barH)
             let trackPath = Path(roundedRect: trackRect, cornerRadius: r)
             context.fill(trackPath, with: .color(trackColor))

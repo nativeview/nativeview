@@ -15,6 +15,8 @@ namespace nve::gauge::apple {
 [[nodiscard]] double normalize_gauge(float value, float min_v, float max_v) noexcept;
 
 /// Paints an `nve.gauge` ring or linear capacity bar into `bounds` of `ctx`.
+/// Precondition: `ctx` uses a flipped (top-left origin, Y-down) coordinate system (as provided by
+/// `UIView`, flipped `NSView`, and `NveApplePaintHostView`).
 bool render_gauge_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, float value, float min_v, float max_v,
                                uint32_t style, std::string_view value_text, std::optional<uint32_t> tint,
                                uint32_t inherited_text_rgba = 0xFF000000u, CGFloat corner_radius = 0.0) noexcept;

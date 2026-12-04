@@ -19,7 +19,7 @@ namespace nve::progress::apple {
 bool render_progress_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, float value, float total,
                                   bool indeterminate, bool counts_down, int64_t timer_start_s, int64_t timer_end_s,
                                   int64_t now_epoch_s, std::optional<uint32_t> tint,
-                                  uint32_t fallback_rgba = 0xFFFF7A00u, CGFloat corner_radius = 0.0) noexcept;
+                                  uint32_t fallback_rgba = 0xFF000000u, CGFloat corner_radius = 0.0) noexcept;
 
 /// Creates the opt-in Apple `PaintComponent` realizing `nve.progress` nodes through `NveApplePaintHostView`.
 std::shared_ptr<nve::apple::PaintComponent> make_progress_paint_component(

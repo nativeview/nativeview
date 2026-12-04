@@ -27,13 +27,13 @@ public enum NveChartCanvasRenderer {
 
         switch spec.kind {
         case .bar, .stackedBar:
-            drawBars(spec: spec, palette: palette, plot: plot, into: &context)
+            drawBars(spec: spec, palette: palette, bounds: rect, plot: plot, into: &context)
         case .line, .area, .sparkline:
-            drawLines(spec: spec, palette: palette, plot: plot, into: &context)
+            drawLines(spec: spec, palette: palette, bounds: rect, plot: plot, into: &context)
         case .treemap:
             drawTreemap(spec: spec, palette: palette, plot: plot, into: &context)
         case .heatmap:
-            drawHeatmap(spec: spec, palette: palette, plot: plot, into: &context)
+            drawHeatmap(spec: spec, palette: palette, bounds: rect, plot: plot, into: &context)
         }
     }
 
@@ -119,8 +119,24 @@ public enum NveChartCanvasRenderer {
         }
     }
 
+    private static func drawAxisTitles(
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, into ctx: inout GraphicsContext
+    ) {
+        if !spec.xTitle.isEmpty {
+            let lbl = ctx.resolve(Text(spec.xTitle).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+            ctx.draw(lbl, at: CGPoint(x: plot.midX, y: bounds.maxY - 2), anchor: .bottom)
+        }
+        if !spec.yTitle.isEmpty {
+            let lbl = ctx.resolve(Text(spec.yTitle).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+            var rotated = ctx
+            rotated.translateBy(x: bounds.minX + 8, y: plot.midY)
+            rotated.rotate(by: .degrees(-90))
+            rotated.draw(lbl, at: .zero, anchor: .center)
+        }
+    }
+
     private static func drawAxesAndGrid(
-        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, domain: ClosedRange<Double>, isBar: Bool, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, domain: ClosedRange<Double>, isBar: Bool, into ctx: inout GraphicsContext
     ) {
         let ticks = 4
         let gridStroke = StrokeStyle(lineWidth: 1)
@@ -155,20 +171,34 @@ public enum NveChartCanvasRenderer {
             }
         }
 
-        if spec.showAxes && !horizontalBar {
-            var axis = Path(); axis.move(to: CGPoint(x: plot.minX, y: plot.maxY)); axis.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
-            ctx.stroke(axis, with: .color(color(palette.axis)), style: gridStroke)
+        if spec.showAxes {
             let cats = categoryCount(spec)
-            if cats > 0 {
-                let step = max(1, Int(ceil(Double(cats) / max(1.0, Double(plot.width / 56.0)))))
-                for i in stride(from: 0, to: cats, by: step) where i < spec.xLabels.count && !spec.xLabels[i].isEmpty {
-                    let cx = isBar
-                        ? plot.minX + (CGFloat(i) + 0.5) * (plot.width / CGFloat(cats))
-                        : (cats > 1 ? plot.minX + CGFloat(i) / CGFloat(cats - 1) * plot.width : plot.midX)
-                    let lbl = ctx.resolve(Text(spec.xLabels[i]).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
-                    ctx.draw(lbl, at: CGPoint(x: cx, y: plot.maxY + 4), anchor: .top)
+            if horizontalBar {
+                if cats > 0 {
+                    let slotH = plot.height / CGFloat(cats)
+                    let step = max(1, Int(ceil(Double(cats) / max(1.0, Double(plot.height / 14.0)))))
+                    for i in stride(from: 0, to: cats, by: step) where i < spec.xLabels.count && !spec.xLabels[i].isEmpty {
+                        let cy = plot.minY + (CGFloat(i) + 0.5) * slotH
+                        let labelX = plot.minX - 6
+                        let lbl = ctx.resolve(Text(spec.xLabels[i]).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+                        ctx.draw(lbl, at: CGPoint(x: labelX, y: cy), anchor: .trailing)
+                    }
+                }
+            } else {
+                var axis = Path(); axis.move(to: CGPoint(x: plot.minX, y: plot.maxY)); axis.addLine(to: CGPoint(x: plot.maxX, y: plot.maxY))
+                ctx.stroke(axis, with: .color(color(palette.axis)), style: gridStroke)
+                if cats > 0 {
+                    let step = max(1, Int(ceil(Double(cats) / max(1.0, Double(plot.width / 56.0)))))
+                    for i in stride(from: 0, to: cats, by: step) where i < spec.xLabels.count && !spec.xLabels[i].isEmpty {
+                        let cx = isBar
+                            ? plot.minX + (CGFloat(i) + 0.5) * (plot.width / CGFloat(cats))
+                            : (cats > 1 ? plot.minX + CGFloat(i) / CGFloat(cats - 1) * plot.width : plot.midX)
+                        let lbl = ctx.resolve(Text(spec.xLabels[i]).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+                        ctx.draw(lbl, at: CGPoint(x: cx, y: plot.maxY + 4), anchor: .top)
+                    }
                 }
             }
+            drawAxisTitles(spec: spec, palette: palette, bounds: bounds, plot: plot, into: &ctx)
         }
     }
 
@@ -176,7 +206,7 @@ public enum NveChartCanvasRenderer {
         spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, domain: ClosedRange<Double>, into ctx: inout GraphicsContext
     ) {
         let horizontalBar = spec.horizontal && (spec.kind == .bar || spec.kind == .stackedBar)
-        for ref in spec.referenceLines where ref.axis == NveChartSpecModel.axisY && ref.value.isFinite {
+        for ref in spec.referenceLines where ref.axis == NveChartSpecModel.axisY && ref.value.isFinite && (spec.yScale != .log10 || ref.value > 0) {
             let frac = mapValue(Double(ref.value), domain: domain, scale: spec.yScale)
             let stroke = StrokeStyle(lineWidth: 1.5, dash: ref.dashed ? [5, 4] : [])
             var p = Path()
@@ -194,10 +224,10 @@ public enum NveChartCanvasRenderer {
     // MARK: - Bar & StackedBar
 
     private static func drawBars(
-        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, into ctx: inout GraphicsContext
     ) {
         let domain = NveChartLayout.valueDomain(for: spec)
-        drawAxesAndGrid(spec: spec, palette: palette, plot: plot, domain: domain, isBar: true, into: &ctx)
+        drawAxesAndGrid(spec: spec, palette: palette, bounds: bounds, plot: plot, domain: domain, isBar: true, into: &ctx)
 
         let cats = categoryCount(spec)
         let nSeries = spec.series.count
@@ -206,7 +236,8 @@ public enum NveChartCanvasRenderer {
             return
         }
         let stacked = spec.kind == .stackedBar
-        let zeroFrac = mapValue(0.0, domain: domain, scale: spec.yScale)
+        let isLog = spec.yScale == .log10
+        let zeroFrac: CGFloat = isLog ? 0 : mapValue(0.0, domain: domain, scale: spec.yScale)
 
         if spec.horizontal {
             let slotH = plot.height / CGFloat(cats)
@@ -219,25 +250,37 @@ public enum NveChartCanvasRenderer {
                     var posAcc = 0.0, negAcc = 0.0
                     for s in spec.series where ci < s.points.count {
                         let v = Double(s.points[ci].y)
-                        guard v.isFinite, v != 0 else { continue }
-                        let (v0, v1): (Double, Double) = v >= 0 ? (posAcc, { posAcc += v; return posAcc }()) : ({ negAcc += v; return negAcc }(), negAcc - v)
+                        guard v.isFinite, isLog ? (v > 0) : (v != 0) else { continue }
+                        let v0 = v >= 0 ? (isLog && posAcc == 0 ? domain.lowerBound : posAcc) : (negAcc + v)
+                        let v1 = v >= 0 ? (posAcc + v) : negAcc
+                        if v >= 0 { posAcc += v } else { negAcc += v }
                         let x0 = plot.minX + mapValue(v0, domain: domain, scale: spec.yScale) * plot.width
                         let x1 = plot.minX + mapValue(v1, domain: domain, scale: spec.yScale) * plot.width
-                        let r = CGRect(x: min(x0, x1), y: baseY, width: max(abs(x1 - x0), 1), height: availH)
-                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height), 3)), with: .color(color(palette.color(s.colorSlot))))
+                        let bx = min(max(min(x0, x1), plot.minX), plot.maxX)
+                        let bw = min(max(abs(x1 - x0), 1), plot.maxX - bx)
+                        guard bw > 0 else { continue }
+                        let r = CGRect(x: bx, y: baseY, width: bw, height: availH)
+                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height) * 0.5, 3)), with: .color(color(palette.color(s.colorSlot))))
                     }
                 } else {
                     let gap: CGFloat = nSeries > 1 ? 2 : 0
                     let barH = max((availH - gap * CGFloat(nSeries - 1)) / CGFloat(nSeries), 2)
                     for (si, s) in spec.series.enumerated() where ci < s.points.count {
                         let v = Double(s.points[ci].y)
-                        guard v.isFinite else { continue }
+                        guard v.isFinite, isLog ? (v > 0) : (v != 0) else { continue }
                         let vx = plot.minX + mapValue(v, domain: domain, scale: spec.yScale) * plot.width
-                        let bw = max(abs(vx - zeroX), v == 0 ? 0 : 2)
+                        let bx: CGFloat
+                        let bw: CGFloat
+                        if v >= 0 {
+                            bx = zeroX
+                            bw = min(max(vx - zeroX, 2), plot.maxX - zeroX)
+                        } else {
+                            bw = min(max(zeroX - vx, 2), zeroX - plot.minX)
+                            bx = zeroX - bw
+                        }
                         guard bw > 0 else { continue }
-                        let bx = v >= 0 ? zeroX : max(zeroX - bw, plot.minX)
                         let r = CGRect(x: bx, y: baseY + CGFloat(si) * (barH + gap), width: bw, height: barH)
-                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height), 3)), with: .color(color(palette.color(s.colorSlot))))
+                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height) * 0.5, 3)), with: .color(color(palette.color(s.colorSlot))))
                     }
                 }
             }
@@ -252,25 +295,37 @@ public enum NveChartCanvasRenderer {
                     var posAcc = 0.0, negAcc = 0.0
                     for s in spec.series where ci < s.points.count {
                         let v = Double(s.points[ci].y)
-                        guard v.isFinite, v != 0 else { continue }
-                        let (v0, v1): (Double, Double) = v >= 0 ? (posAcc, { posAcc += v; return posAcc }()) : ({ negAcc += v; return negAcc }(), negAcc - v)
+                        guard v.isFinite, isLog ? (v > 0) : (v != 0) else { continue }
+                        let v0 = v >= 0 ? (isLog && posAcc == 0 ? domain.lowerBound : posAcc) : (negAcc + v)
+                        let v1 = v >= 0 ? (posAcc + v) : negAcc
+                        if v >= 0 { posAcc += v } else { negAcc += v }
                         let y0 = plot.maxY - mapValue(v0, domain: domain, scale: spec.yScale) * plot.height
                         let y1 = plot.maxY - mapValue(v1, domain: domain, scale: spec.yScale) * plot.height
-                        let r = CGRect(x: baseX, y: min(y0, y1), width: availW, height: max(abs(y1 - y0), 1))
-                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height), 3)), with: .color(color(palette.color(s.colorSlot))))
+                        let yHi = min(max(max(y0, y1), plot.minY), plot.maxY)
+                        let bh = min(max(abs(y1 - y0), 1), yHi - plot.minY)
+                        guard bh > 0 else { continue }
+                        let r = CGRect(x: baseX, y: yHi - bh, width: availW, height: bh)
+                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height) * 0.5, 3)), with: .color(color(palette.color(s.colorSlot))))
                     }
                 } else {
                     let gap: CGFloat = nSeries > 1 ? 2 : 0
                     let barW = max((availW - gap * CGFloat(nSeries - 1)) / CGFloat(nSeries), 2)
                     for (si, s) in spec.series.enumerated() where ci < s.points.count {
                         let v = Double(s.points[ci].y)
-                        guard v.isFinite else { continue }
+                        guard v.isFinite, isLog ? (v > 0) : (v != 0) else { continue }
                         let vy = plot.maxY - mapValue(v, domain: domain, scale: spec.yScale) * plot.height
-                        let bh = max(abs(zeroY - vy), v == 0 ? 0 : 2)
+                        let by: CGFloat
+                        let bh: CGFloat
+                        if v >= 0 {
+                            bh = min(max(zeroY - vy, 2), zeroY - plot.minY)
+                            by = zeroY - bh
+                        } else {
+                            bh = min(max(vy - zeroY, 2), plot.maxY - zeroY)
+                            by = zeroY
+                        }
                         guard bh > 0 else { continue }
-                        let by = v >= 0 ? max(zeroY - bh, plot.minY) : zeroY
                         let r = CGRect(x: baseX + CGFloat(si) * (barW + gap), y: by, width: barW, height: bh)
-                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height), 3)), with: .color(color(palette.color(s.colorSlot))))
+                        ctx.fill(Path(roundedRect: r, cornerRadius: min(min(r.width, r.height) * 0.5, 3)), with: .color(color(palette.color(s.colorSlot))))
                     }
                 }
             }
@@ -281,11 +336,11 @@ public enum NveChartCanvasRenderer {
     // MARK: - Line, Area & Sparkline
 
     private static func drawLines(
-        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, into ctx: inout GraphicsContext
     ) {
         let domain = NveChartLayout.valueDomain(for: spec)
         if spec.kind != .sparkline {
-            drawAxesAndGrid(spec: spec, palette: palette, plot: plot, domain: domain, isBar: false, into: &ctx)
+            drawAxesAndGrid(spec: spec, palette: palette, bounds: bounds, plot: plot, domain: domain, isBar: false, into: &ctx)
         }
         let cats = categoryCount(spec)
         let lineW: CGFloat = spec.kind == .sparkline ? 1.75 : 2.0
@@ -363,7 +418,7 @@ public enum NveChartCanvasRenderer {
     }
 
     private static func drawHeatmap(
-        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, into ctx: inout GraphicsContext
     ) {
         let rows = max(spec.yLabels.count, spec.heatmapCells.map { Int($0.row) + 1 }.max() ?? 0)
         let cols = max(spec.xLabels.count, spec.heatmapCells.map { Int($0.col) + 1 }.max() ?? 0)
@@ -381,6 +436,20 @@ public enum NveChartCanvasRenderer {
             ctx.fill(path, with: .color(color(rgba, alphaScale: 0.75)))
             ctx.stroke(path, with: .color(color(rgba)), lineWidth: 1)
         }
+        let xStep = max(1, Int(ceil(Double(cols) / max(1.0, Double(plot.width / 44.0)))))
+        for c in stride(from: 0, to: min(cols, spec.xLabels.count), by: xStep) where !spec.xLabels[c].isEmpty {
+            let cx = plot.minX + CGFloat(c) * (cellW + gap) + cellW * 0.5
+            let lbl = ctx.resolve(Text(spec.xLabels[c]).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+            ctx.draw(lbl, at: CGPoint(x: cx, y: plot.maxY + 4), anchor: .top)
+        }
+        let yStep = max(1, Int(ceil(Double(rows) / max(1.0, Double(plot.height / 14.0)))))
+        for r in stride(from: 0, to: min(rows, spec.yLabels.count), by: yStep) where !spec.yLabels[r].isEmpty {
+            let cy = plot.minY + CGFloat(r) * (cellH + gap) + cellH * 0.5
+            let labelX = plot.minX - 6
+            let lbl = ctx.resolve(Text(spec.yLabels[r]).font(.system(size: 9)).foregroundColor(color(palette.textMuted)))
+            ctx.draw(lbl, at: CGPoint(x: labelX, y: cy), anchor: .trailing)
+        }
+        drawAxisTitles(spec: spec, palette: palette, bounds: bounds, plot: plot, into: &ctx)
     }
 
     private static func color(_ c: Rgba, alphaScale: Double = 1.0) -> Color {

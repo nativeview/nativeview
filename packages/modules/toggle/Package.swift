@@ -11,6 +11,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../core/host-swift"),
         .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
         .target(
@@ -43,6 +44,7 @@ let package = Package(
                 "NveToggleSwiftUI",
                 "NveToggleApple",
                 .product(name: "NveSwiftUI", package: "swiftui"),
+                .product(name: "NveSwiftUITestSupport", package: "swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "CNveAbi", package: "host-swift"),
             ],

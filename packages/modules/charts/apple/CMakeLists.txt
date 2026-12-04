@@ -7,5 +7,6 @@ nve_define_apple_view_module(
   NAME charts
   SOURCES
     NveAppleChartsPlugin.mm
+    NveAppleChartsRenderer.mm
   FRAMEWORKS CoreGraphics CoreText QuartzCore
 )

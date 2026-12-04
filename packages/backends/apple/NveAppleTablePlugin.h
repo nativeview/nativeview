@@ -94,6 +94,8 @@ class PaintComponent : public ComponentPlugin {
  public:
   [[nodiscard]] ComponentKind kind() const noexcept final { return ComponentKind::Paint; }
   [[nodiscard]] virtual PaintPhase phase() const noexcept { return PaintPhase::BeforeBorders; }
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
+  [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
   virtual void prepare_batch(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
                              const nve::host::TableReader &table, std::span<const uint32_t> dirty_owners,
                              std::span<const uint32_t> detached_owners, std::span<const uint32_t> resource_dirty_owners,

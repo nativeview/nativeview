@@ -75,6 +75,7 @@ struct NveAppleAdapter {
   NveAppleInvalidateNode invalidate_node;
   nve::host::RetainedTree<NveAppleAdapter> *tree = nullptr;
   const SceneReader *scene = nullptr;
+  const SceneTables *tables = nullptr;
   nve::apple::TablePluginRegistry plugins;
   uint32_t last_paint_epoch = 0u;
   bool has_paint_epoch = false;
@@ -91,8 +92,19 @@ struct NveAppleAdapter {
   std::vector<NvePlatformView *> stack;
   nve::apple::TopLayerHost top_layer;
   std::vector<NvePlatformView *> top_views;
+  std::vector<uint32_t> extra_paint_dirty;
+  std::unordered_set<uint32_t> prepared_paint_nodes;
+  host::ResourceUsers extra_paint_res_users;
 
   void ensure_containers() { top_layer.ensure([views nveHostRootView]); }
+  void note_parent_children_changed(uint32_t pid) {
+    if (pid == 0u || tree == nullptr) return;
+    if (AppleView *p = tree->find(pid); p && p->paint_plugin && p->paint_plugin->invalidates_on_children()) extra_paint_dirty.push_back(pid);
+  }
+  void note_superview_children_changed(NvePlatformView *v) {
+    if (v == nil || v.superview == nil) return;
+    if (const auto it = ids.find((__bridge const void *)v.superview); it != ids.end()) note_parent_children_changed(it->second);
+  }
 
   void register_plugin(std::shared_ptr<ComponentPlugin> plugin) {
     if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync();
@@ -102,6 +114,8 @@ struct NveAppleAdapter {
     ensure_containers();
     scene = &s;
     current_sync_full = !incremental;
+    extra_paint_dirty.clear();
+    prepared_paint_nodes.clear();
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
       plugins.clear_paint_state();
       last_paint_epoch = s.scene_epoch();
@@ -117,7 +131,10 @@ struct NveAppleAdapter {
 
   void finish_sync() {
     if (current_sync_full && scene != nullptr) plugins.prune_paint_state(*scene);
-    current_sync_full = false;
+    if (!extra_paint_dirty.empty() && scene != nullptr && tables != nullptr) {
+      plugins.resync_paint_nodes(*scene, *tables, extra_paint_dirty, prepared_paint_nodes, extra_paint_res_users, resources, invalidate_node);
+    }
+    extra_paint_dirty.clear(); prepared_paint_nodes.clear(); current_sync_full = false;
     for (NvePlatformView *container in restack) restack_managed(container);
     [restack removeAllObjects];
     for (const uint32_t id : scroll_queue) {
@@ -181,7 +198,7 @@ struct NveAppleAdapter {
         h.batch_mounted = true;
         ids[(__bridge const void *)hostView] = m.id;
         *m.handle = std::move(h);
-        sync_node_chrome(s, tables, *m.handle, m.index);
+        sync_node_chrome(s, tables, *m.handle, m.index, true);
       }
       return;
     }
@@ -216,6 +233,7 @@ struct NveAppleAdapter {
         }
         if (notifyDestroy) [adapter nveWillDestroyNativeView:h.view forNodeId:u.id];
       }
+      note_superview_children_changed(h.view);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
       h = AppleView{};
@@ -238,7 +256,8 @@ struct NveAppleAdapter {
     if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
   }
 
-  void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index) {
+  void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index,
+                        bool from_mount = false) {
     const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     if (h.native_plugin != nullptr) {
@@ -248,6 +267,8 @@ struct NveAppleAdapter {
       h.border_radius = chrome.view.style.border_radius;
     }
     apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
+    if (!from_mount && h.paint_plugin && (h.paint_plugin->watches_typography() || h.paint_plugin->invalidates_on_children())) extra_paint_dirty.push_back(h.node_id);
+    note_parent_children_changed(chrome.geometry.parent);
     if (radius_changed && [h.view isKindOfClass:[NveApplePaintHostView class]]) {
       NveApplePaintHostView *pv = (NveApplePaintHostView *)h.view;
       if (pv.hasPaintPayload) [pv nveScheduleRedraw];
@@ -263,6 +284,10 @@ struct NveAppleAdapter {
                      std::span<const uint32_t> resource_dirty_owners, ResourceBinder &binder) {
     const uint8_t slot = static_cast<uint8_t>(table.slot());
     if (PaintComponent *pc = plugins.paint_at(slot)) {
+      if (pc->watches_typography() || pc->invalidates_on_children()) {
+        prepared_paint_nodes.insert(dirty_owners.begin(), dirty_owners.end());
+        prepared_paint_nodes.insert(resource_dirty_owners.begin(), resource_dirty_owners.end());
+      }
       pc->prepare_batch(s, tables, table, dirty_owners, detached_owners, resource_dirty_owners,
                         binder, resources, invalidate_node, current_sync_full);
       return;
@@ -365,6 +390,7 @@ struct NveAppleAdapter {
     [views nveUpdateNativeView:h.view forNode:v image:h.image];
     h.border_radius = v.style.border_radius;
     apply_z_and_place(h, v.style.z_index, n);
+    note_parent_children_changed(n.parent);
   }
 
   void move(Handle &h, const NodeGeometry &g) { place(h, g); }
@@ -386,6 +412,7 @@ struct NveAppleAdapter {
         [adapter nveWillDestroyNativeView:h.view forNodeId:node_id];
       }
     }
+    note_superview_children_changed(h.view);
     h.image_request_seq += 1u;
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
@@ -414,6 +441,7 @@ struct NveAppleAdapter {
     }
     order(container, sorted);
     if (parent != nullptr) queue_scroll(*parent);
+    if (parent && parent->paint_plugin && parent->paint_plugin->invalidates_on_children()) extra_paint_dirty.push_back(parent->node_id);
   }
 
   void set_top_layers(std::span<const nve::host::TopLayerEntry<AppleView>> entries) {
@@ -545,6 +573,7 @@ struct NveAppleAdapter {
       else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf _invalidatePaintForNodeId:nodeId]; });
     };
     _adapter.tree = &_tree;
+    _adapter.tables = &_tables;
   }
   return self;
 }

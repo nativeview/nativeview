@@ -350,7 +350,11 @@ public struct NveSceneCanvasView: View {
             includeSelectableText: NveSelectableTextSupport.usesNativeOverlays
         )
         ZStack(alignment: .topLeading) {
-            interactiveCanvas(skipTextInputIds: layered.backgroundSkip.inputs, skipTextIds: layered.backgroundSkip.texts)
+            interactiveCanvas(
+                skipTextInputIds: layered.backgroundSkip.inputs,
+                skipTextIds: layered.backgroundSkip.texts,
+                hasTimeVarying: layered.hasTimeVaryingComponents
+            )
             if !layered.hasModalOverlay {
                 accessibilityLayer(layered.backgroundAccessibilityLayer)
                 if !layered.backgroundSelectableTexts.isEmpty {
@@ -364,7 +368,8 @@ public struct NveSceneCanvasView: View {
                 topLayerCanvas(
                     skipTextInputIds: layered.topLayerSkip.inputs,
                     skipTextIds: layered.topLayerSkip.texts,
-                    capturesHits: layered.capturesHits
+                    capturesHits: layered.capturesHits,
+                    hasTimeVarying: layered.hasTimeVaryingComponents
                 )
                 accessibilityLayer(layered.topLayerAccessibilityLayer)
                 if !layered.topLayerSelectableTexts.isEmpty {
@@ -413,58 +418,60 @@ public struct NveSceneCanvasView: View {
     }
 
     @ViewBuilder
-    private func topLayerCanvas(
-        skipTextInputIds: Set<NodeId>,
-        skipTextIds: Set<NodeId>,
-        capturesHits: Bool
+    private func optionallyTicked<Content: View>(
+        _ enabled: Bool, @ViewBuilder content: @escaping (Date?) -> Content
     ) -> some View {
-        let imageRev = store.imageRevision, compRev = store.componentRevision
-        let scale = displayScale
-        let canvas = Canvas { context, size in
-            _ = (imageRev, compRev)
-            NveSceneRenderer.drawTopLayers(
-                store: store, into: &context, viewportSize: size,
-                skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                displayScale: scale, asyncImages: true
-            )
-        }
-        .accessibilityHidden(true)
+        if enabled { TimelineView(.periodic(from: .now, by: 1.0)) { content($0.date) } } else { content(nil) }
+    }
 
-        if capturesHits {
-            #if os(tvOS)
-            canvas.contentShape(Rectangle())
-            #else
-            canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
-            #endif
-        } else {
-            canvas.allowsHitTesting(false)
+    @ViewBuilder
+    private func topLayerCanvas(
+        skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>, capturesHits: Bool, hasTimeVarying: Bool
+    ) -> some View {
+        let imageRev = store.imageRevision, compRev = store.componentRevision, scale = displayScale
+        optionallyTicked(hasTimeVarying) { tick in
+            let canvas = Canvas { context, size in
+                _ = (imageRev, compRev, tick)
+                NveSceneRenderer.drawTopLayers(
+                    store: store, into: &context, viewportSize: size,
+                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncImages: true
+                )
+            }.accessibilityHidden(true)
+            if capturesHits {
+                #if os(tvOS)
+                canvas.contentShape(Rectangle())
+                #else
+                canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
+                #endif
+            } else {
+                canvas.allowsHitTesting(false)
+            }
         }
     }
 
     @ViewBuilder
-    private func interactiveCanvas(skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>) -> some View {
-        let imageRev = store.imageRevision, compRev = store.componentRevision
-        let scale = displayScale
-        let canvas = Canvas { context, size in
-            _ = (imageRev, compRev)
-            if let backgroundColor {
-                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor))
+    private func interactiveCanvas(
+        skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>, hasTimeVarying: Bool
+    ) -> some View {
+        let imageRev = store.imageRevision, compRev = store.componentRevision, scale = displayScale
+        optionallyTicked(hasTimeVarying) { tick in
+            let canvas = Canvas { context, size in
+                _ = (imageRev, compRev, tick)
+                if let backgroundColor { context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor)) }
+                NveSceneRenderer.draw(
+                    store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncImages: true
+                )
+            }.accessibilityHidden(true).contentShape(Rectangle())
+            #if os(tvOS)
+            canvas.onTapGesture {
+                controller.dispatchEvent(NveTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
             }
-            NveSceneRenderer.draw(
-                store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                displayScale: scale, asyncImages: true
-            )
+            #else
+            canvas.gesture(sceneDragGesture())
+            #endif
         }
-        .accessibilityHidden(true)
-        .contentShape(Rectangle())
-
-        #if os(tvOS)
-        canvas.onTapGesture {
-            controller.dispatchEvent(NveTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
-        }
-        #else
-        canvas.gesture(sceneDragGesture())
-        #endif
     }
 
     #if !os(tvOS)

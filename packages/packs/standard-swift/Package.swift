@@ -39,6 +39,7 @@ let sharedTargetDeps: [Target.Dependency] = [
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     "NveStandardSwift",
+    .product(name: "NveSwiftUITestSupport", package: "swift"),
     .product(name: "NveSvgApple", package: "svg"),
     .product(name: "NveCanvasApple", package: "canvas"),
     .product(name: "NveToggleApple", package: "toggle"),
@@ -55,6 +56,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../core/host-swift"),
         .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
     ] + (osModules + visualModules).map { .package(path: "../../modules/\($0)") },
     targets: [
         .target(name: "NveStandardSwift", dependencies: sharedTargetDeps, path: "Sources/NveStandardSwift"),

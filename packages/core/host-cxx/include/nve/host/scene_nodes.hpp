@@ -24,6 +24,7 @@
 #include "../generated/nve_tables.generated.h"
 #include "bound_table.hpp"
 #include "runtime_session.hpp"
+#include "text_style.hpp"
 
 namespace nve::host {
 
@@ -61,56 +62,6 @@ enum class NodeKind : uint8_t { View, Text, Image, TextInput, Scroll, Link };
 [[nodiscard]] inline NveLayoutRect sealed_rect(NveLayoutRect r) noexcept {
   return NveLayoutRect{finite_or(r.x, 0.0f), finite_or(r.y, 0.0f), extent(r.width), extent(r.height)};
 }
-
-/// How a line breaker wraps text at the available width, from CSS `white-space`, `word-break`
-/// and `overflow-wrap` (matching CSS Text 3 and the runtime measurer's contract).
-enum class TextWrap : uint8_t {
-  None,       // `white-space: nowrap | pre`: lines break only at `\n`
-  Word,       // at word boundaries; an over-long word overflows (min-content = longest word)
-  BreakWord,  // `overflow-wrap: break-word`: emergency break on overflow (min-content = longest word)
-  Anywhere,   // `overflow-wrap: anywhere` / `word-break: break-word`: emergency break (min-content = 1 cluster)
-  BreakAll,   // `word-break: break-all`: between any two characters (paint & min-content)
-};
-
-[[nodiscard]] constexpr TextWrap text_wrap(uint32_t white_space, uint32_t word_break, uint32_t overflow_wrap) noexcept {
-  if (white_space == NVE_WHITE_SPACE_NO_WRAP || white_space == NVE_WHITE_SPACE_PRE) return TextWrap::None;
-  if (word_break == NVE_WORD_BREAK_BREAK_ALL) return TextWrap::BreakAll;
-  if (word_break == NVE_WORD_BREAK_BREAK_WORD || overflow_wrap == NVE_OVERFLOW_WRAP_ANYWHERE) {
-    return TextWrap::Anywhere;
-  }
-  if (overflow_wrap == NVE_OVERFLOW_WRAP_BREAK_WORD) return TextWrap::BreakWord;
-  return TextWrap::Word;
-}
-
-/// Effective wrap mode for a `max_width == 0` min-content probe (CSS Text 3 §5.5): soft wrap
-/// opportunities from `overflow-wrap: break-word` do not shrink min-content (longest word, like
-/// `Word`), whereas `Anywhere` and `BreakAll` allow breaking within words.
-[[nodiscard]] constexpr TextWrap min_content_wrap(TextWrap wrap) noexcept {
-  return wrap == TextWrap::BreakWord ? TextWrap::Word : wrap;
-}
-
-/// Fully resolved (inherited) text style.
-struct TextStyle {
-  uint32_t color = 0xFF000000u;
-  float font_size = 16.0f;
-  LengthValue line_height{NVE_LENGTH_AUTO, 0.0f};
-  float letter_spacing = 0.0f;
-  std::string_view font_family;
-  uint32_t max_lines = 0u;
-  uint16_t font_weight = 400u;
-  uint8_t font_style = NVE_FONT_STYLE_NORMAL;
-  uint8_t white_space = NVE_WHITE_SPACE_NORMAL;
-  uint8_t word_break = NVE_WORD_BREAK_NORMAL;
-  uint8_t overflow_wrap = NVE_OVERFLOW_WRAP_NORMAL;
-  uint8_t text_align = NVE_TEXT_ALIGN_START;
-  uint8_t text_decoration = 0u;
-  uint8_t vertical_align = NVE_VERTICAL_ALIGN_BASELINE;
-  uint8_t user_select = NVE_USER_SELECT_AUTO;
-
-  [[nodiscard]] constexpr TextWrap wrap() const noexcept { return text_wrap(white_space, word_break, overflow_wrap); }
-
-  friend bool operator==(const TextStyle&, const TextStyle&) noexcept = default;
-};
 
 struct VisualStyle {
   uint32_t background = 0u;
@@ -337,63 +288,16 @@ struct SceneTables {
   }
 };
 
-/// `parent` with node `index`'s explicit typography (word 0 `explicit_bit` on `nve.typography`,
-/// matching Rust `ResolvedRow<Typography>`) applied.
+/// `parent` with node `index`'s explicit `nve.typography` applied.
 [[nodiscard]] inline TextStyle inherit_text_style(const TextStyle& parent, const SceneTables& t,
                                                   const SceneReader& scene, uint32_t index) noexcept {
-  const RowRef r = t.typography.at(index);
-  if (!r.present()) return parent;
-  TextStyle s = parent;
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) s.color = r.bits(NVE_TABLE_TYPOGRAPHY_COLOR);
-  // Invalid values keep the inherited one (as the runtime's `resolve_inherited_text`: a `0`
-  // size is valid, an explicit `auto` line height resets to `normal`).
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) {
-    const float size = r.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
-    if (std::isfinite(size) && size >= 0.0f) s.font_size = size;
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT)) {
-    const LengthValue lh = r.length(NVE_TABLE_TYPOGRAPHY_LINE_HEIGHT);
-    if (lh.unit == NVE_LENGTH_AUTO) {
-      s.line_height = LengthValue{NVE_LENGTH_AUTO, 0.0f};
-    } else if (std::isfinite(lh.value) && lh.value >= 0.0f) {
-      s.line_height = lh;
-    }
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_LETTER_SPACING)) {
-    s.letter_spacing = finite_or(r.f32(NVE_TABLE_TYPOGRAPHY_LETTER_SPACING), s.letter_spacing);
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_FAMILY)) s.font_family = r.str(NVE_TABLE_TYPOGRAPHY_FONT_FAMILY, scene);
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_MAX_LINES)) {
-    s.max_lines = r.opt_u32(NVE_TABLE_TYPOGRAPHY_MAX_LINES).value_or(0u);
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
-    s.font_weight = static_cast<uint16_t>(r.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_STYLE)) {
-    s.font_style = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_FONT_STYLE));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE)) {
-    s.white_space = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_WORD_BREAK)) {
-    s.word_break = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_WORD_BREAK));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_OVERFLOW_WRAP)) {
-    s.overflow_wrap = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_OVERFLOW_WRAP));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) {
-    s.text_align = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_DECORATION)) {
-    s.text_decoration = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_TEXT_DECORATION));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN)) {
-    s.vertical_align = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_VERTICAL_ALIGN));
-  }
-  if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_USER_SELECT)) {
-    s.user_select = static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_USER_SELECT));
-  }
-  return s;
+  return inherit_text_style(parent, t.typography, scene, index);
+}
+
+/// Zero-allocation bottom-up resolution of all inherited `nve.typography` fields for node `idx`.
+[[nodiscard]] inline TextStyle resolve_inherited_text_style(const SceneReader& scene, const SceneTables& t,
+                                                            uint32_t idx) noexcept {
+  return resolve_inherited_text_style(scene, t.typography, idx);
 }
 
 /// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
@@ -623,14 +527,9 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
 }
 
 /// Zero-allocation lookup of the nearest inherited `nve.typography.color` along `idx`'s ancestors.
-[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t, uint32_t idx) noexcept {
-  for (uint32_t cur = idx, depth = 0u; depth < scene.node_capacity() && scene.is_live(cur); ++depth) {
-    if (const RowRef r = t.typography.at(cur); r.present() && r.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) return r.bits(NVE_TABLE_TYPOGRAPHY_COLOR);
-    const NveNodeRow* row = scene.row(cur);
-    if (row == nullptr || row->parent == 0u || node_index(row->parent) == cur) break;
-    cur = node_index(row->parent);
-  }
-  return 0xFF000000u;
+[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t,
+                                                           uint32_t idx) noexcept {
+  return resolve_inherited_text_color(scene, t.typography, idx);
 }
 
 }  // namespace nve::host

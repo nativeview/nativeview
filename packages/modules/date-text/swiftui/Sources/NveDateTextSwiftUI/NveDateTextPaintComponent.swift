@@ -17,6 +17,22 @@ public final class NveDateTextPaintComponent: NveSwiftUIPaintComponent, Sendable
         self.fixedNowEpochS = fixedNowEpochS
     }
 
+    public func isTimeVarying(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool {
+        guard fixedNowEpochS == nil,
+              let model = NveDateTextModel.decode(
+                  table: table, row: rowIndex, resolveText: { tables.scene.text($0) }
+              )
+        else { return false }
+        switch model.mode {
+        case .timer, .boundedCountdown:
+            return model.targetEpochS != 0 || model.startEpochS != 0
+        case .relative, .offset:
+            return model.targetEpochS != 0 || model.fallback.isEmpty
+        case .time, .date:
+            return false
+        }
+    }
+
     public func paint(_ paintContext: NveSwiftUIPaintContext, into context: inout GraphicsContext) {
         guard let model = NveDateTextModel.decode(
             table: paintContext.table,
@@ -47,9 +63,7 @@ public final class NveDateTextPaintComponent: NveSwiftUIPaintComponent, Sendable
         let text = model.formattedText(at: nowEpochS)
         guard !text.isEmpty else { return }
 
-        let fontSize: CGFloat = (style.fontSize.isFinite && style.fontSize > 0)
-            ? style.fontSize
-            : min(max(rect.height * 0.65, 10.0), 28.0)
+        let fontSize: CGFloat = (style.fontSize.isFinite && style.fontSize > 0) ? style.fontSize : 16.0
         var font = Font.system(size: fontSize, weight: NveSceneRenderer.swiftUIWeight(style.fontWeight)).monospacedDigit()
         if style.italic { font = font.italic() }
         let textColor = NveSceneRenderer.color(style.color) ?? Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 1)

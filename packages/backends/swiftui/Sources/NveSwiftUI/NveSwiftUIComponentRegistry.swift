@@ -38,10 +38,13 @@ public protocol NveSwiftUIPaintComponent: AnyObject, Sendable {
     var tableKey: Key64 { get }
     var phase: NveSwiftUIPaintPhase { get }
     func paint(_ paintContext: NveSwiftUIPaintContext, into context: inout GraphicsContext)
+    /// Returns `true` when `nodeIndex` renders live time-varying output requiring a 1 Hz redraw tick.
+    func isTimeVarying(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool
 }
 
 public extension NveSwiftUIPaintComponent {
     var phase: NveSwiftUIPaintPhase { .beforeBorders }
+    func isTimeVarying(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool { false }
 }
 
 /// Immutable per-scene snapshot of bound 128-slot `PaintComponent` entries and bitmasks, cached
@@ -63,6 +66,26 @@ public struct BoundComponentSlots: @unchecked Sendable {
     @inline(__always)
     public func entry(forSlot primarySlot: UInt8) -> (component: any NveSwiftUIPaintComponent, tableIndex: Int)? {
         let i = Int(primarySlot); return i < slots.count ? slots[i] : nil
+    }
+    /// `true` iff at least one active, non-`display: none` bound paint node is time-varying.
+    public func hasTimeVaryingNodes(in tables: NveRuntimeTables) -> Bool {
+        guard maskLo != 0 || maskHi != 0 else { return false }
+        let scene = tables.scene
+        for s in 0..<slots.count {
+            guard let entry = slots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
+            for r in 0..<table.rowCount {
+                let idx: Int
+                if table.isSparse {
+                    guard let raw = table.owner(r), let resolved = scene.index(of: NodeId(raw: raw)) else { continue }
+                    idx = resolved
+                } else {
+                    idx = r
+                }
+                guard let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
+                if entry.component.isTimeVarying(tables: tables, table: table, rowIndex: r, nodeIndex: idx) { return true }
+            }
+        }
+        return false
     }
 }
 

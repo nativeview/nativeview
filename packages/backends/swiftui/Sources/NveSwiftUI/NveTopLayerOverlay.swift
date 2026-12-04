@@ -25,6 +25,8 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
     /// The top-layer canvas takes pointer input: an overlay blocks input below it (modal / scrim)
     /// or light-dismisses on an outside press.
     public let capturesHits: Bool
+    /// `true` when at least one active paint component node requires a 1 Hz `TimelineView` redraw.
+    public let hasTimeVaryingComponents: Bool
     /// Ids the canvases skip because a native view draws them (inputs, selectable text) and the
     /// accessibility elements those native views already expose.
     public let backgroundSkip: Skip
@@ -43,12 +45,13 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
     }
 
     public static let empty = NveLayeredSceneOverlays(
-        background: ([], [], []), topLayer: ([], [], []), overlayCount: 0, hasModalOverlay: false, capturesHits: false)
+        background: ([], [], []), topLayer: ([], [], []), overlayCount: 0, hasModalOverlay: false,
+        capturesHits: false, hasTimeVaryingComponents: false)
 
     init(
         background: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
         topLayer: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
-        overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool
+        overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool, hasTimeVaryingComponents: Bool = false
     ) {
         let bgSkip = Skip(background.0, background.1)
         let topSkip = Skip(topLayer.0, topLayer.1)
@@ -65,6 +68,7 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
         self.overlayCount = overlayCount
         self.hasModalOverlay = hasModalOverlay
         self.capturesHits = capturesHits
+        self.hasTimeVaryingComponents = hasTimeVaryingComponents
     }
 }
 
@@ -148,9 +152,10 @@ public extension NveSceneStore {
                 includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
                 inputs: &top.0, selectable: &top.1, accessibility: &top.2)
         }
+        let hasTimeVarying = tables.boundComponents?.hasTimeVaryingNodes(in: tables) ?? false
         return NveLayeredSceneOverlays(
             background: background, topLayer: top, overlayCount: policy.overlays.count,
-            hasModalOverlay: hasModal, capturesHits: capturesHits)
+            hasModalOverlay: hasModal, capturesHits: capturesHits, hasTimeVaryingComponents: hasTimeVarying)
     }
 
     /// Resolves scroll targeting within active top-layer overlays (or blocks background scroll

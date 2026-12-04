@@ -7,15 +7,22 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <vector>
+#include <unordered_set>
 
 namespace nve::date_text::apple {
 
 namespace {
+
+inline CGColorSpaceRef srgb_space() noexcept {
+  static CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  return cs;
+}
 
 inline uint64_t abs_diff_i64(int64_t a, int64_t b) noexcept {
   const uint64_t ua = static_cast<uint64_t>(a) ^ (uint64_t{1} << 63u);
@@ -31,10 +38,7 @@ struct UtcDateTime {
 UtcDateTime utc_components(int64_t epoch_s) noexcept {
   int64_t days = epoch_s / 86400;
   int64_t rem = epoch_s % 86400;
-  if (rem < 0) {
-    rem += 86400;
-    --days;
-  }
+  if (rem < 0) { rem += 86400; --days; }
   const uint32_t secs_of_day = static_cast<uint32_t>(rem);
   const uint32_t hour = secs_of_day / 3600u;
   const uint32_t minute = (secs_of_day % 3600u) / 60u;
@@ -53,65 +57,246 @@ UtcDateTime utc_components(int64_t epoch_s) noexcept {
   return UtcDateTime{year, month, day, hour, minute, second};
 }
 
-std::string format_hms(uint64_t total_secs) {
+std::string_view format_hms_into(uint64_t total_secs, char *buf, size_t cap) noexcept {
   const uint64_t hours = total_secs / 3600u;
   const uint32_t mins = static_cast<uint32_t>((total_secs % 3600u) / 60u);
   const uint32_t secs = static_cast<uint32_t>(total_secs % 60u);
-  char buf[48];
-  if (hours > 0u) {
-    std::snprintf(buf, sizeof(buf), "%llu:%02u:%02u", static_cast<unsigned long long>(hours), mins, secs);
+  const int n = hours > 0u
+                    ? std::snprintf(buf, cap, "%llu:%02u:%02u", static_cast<unsigned long long>(hours), mins, secs)
+                    : std::snprintf(buf, cap, "%u:%02u", mins, secs);
+  return n > 0 ? std::string_view(buf, std::min(static_cast<size_t>(n), cap - 1u)) : std::string_view();
+}
+
+std::string_view format_compact_into(uint64_t total_secs, char *buf, size_t cap, char sign = '\0') noexcept {
+  size_t off = 0u;
+  if (sign != '\0' && cap > 1u) { buf[0] = sign; off = 1u; }
+  char *p = buf + off;
+  const size_t rem = cap - off;
+  int n = 0;
+  if (total_secs == 0u) {
+    n = std::snprintf(p, rem, "0s");
+  } else if (total_secs < 60u) {
+    n = std::snprintf(p, rem, "%llus", static_cast<unsigned long long>(total_secs));
+  } else if (total_secs < 3600u) {
+    const uint64_t m = total_secs / 60u, s = total_secs % 60u;
+    n = s == 0u ? std::snprintf(p, rem, "%llum", static_cast<unsigned long long>(m))
+                : std::snprintf(p, rem, "%llum %llus", static_cast<unsigned long long>(m), static_cast<unsigned long long>(s));
+  } else if (total_secs < 86400u) {
+    const uint64_t h = total_secs / 3600u, m = (total_secs % 3600u) / 60u;
+    n = m == 0u ? std::snprintf(p, rem, "%lluh", static_cast<unsigned long long>(h))
+                : std::snprintf(p, rem, "%lluh %llum", static_cast<unsigned long long>(h), static_cast<unsigned long long>(m));
   } else {
-    std::snprintf(buf, sizeof(buf), "%u:%02u", mins, secs);
+    const uint64_t d = total_secs / 86400u, h = (total_secs % 86400u) / 3600u;
+    n = h == 0u ? std::snprintf(p, rem, "%llud", static_cast<unsigned long long>(d))
+                : std::snprintf(p, rem, "%llud %lluh", static_cast<unsigned long long>(d), static_cast<unsigned long long>(h));
   }
-  return std::string(buf);
+  const size_t written = n > 0 ? std::min(static_cast<size_t>(n), rem - 1u) : 0u;
+  return std::string_view(buf, off + written);
 }
 
-std::string format_compact_duration(uint64_t total_secs) {
-  char buf[48];
-  if (total_secs == 0u) return "0s";
-  if (total_secs < 60u) {
-    std::snprintf(buf, sizeof(buf), "%llus", static_cast<unsigned long long>(total_secs));
-    return std::string(buf);
+std::string_view format_date_text_into(int64_t start_epoch_s, int64_t target_epoch_s, uint32_t mode,
+                                       std::string_view fallback, int64_t now_epoch_s, char *buf, size_t cap) noexcept {
+  switch (mode) {
+    case NVE_DATE_TEXT_MODE_TIMER:
+      if (target_epoch_s != 0) return format_hms_into(abs_diff_i64(target_epoch_s, now_epoch_s), buf, cap);
+      if (start_epoch_s != 0) {
+        return format_hms_into(now_epoch_s > start_epoch_s ? abs_diff_i64(now_epoch_s, start_epoch_s) : 0u, buf, cap);
+      }
+      return fallback.empty() ? std::string_view("0:00") : fallback;
+
+    case NVE_DATE_TEXT_MODE_BOUNDED_COUNTDOWN: {
+      if (target_epoch_s == 0 && start_epoch_s == 0) return fallback.empty() ? std::string_view("0:00") : fallback;
+      const int64_t eff_now = (start_epoch_s != 0 && now_epoch_s < start_epoch_s) ? start_epoch_s : now_epoch_s;
+      return format_hms_into(target_epoch_s > eff_now ? abs_diff_i64(target_epoch_s, eff_now) : 0u, buf, cap);
+    }
+
+    case NVE_DATE_TEXT_MODE_RELATIVE:
+      if (target_epoch_s == 0 && !fallback.empty()) return fallback;
+      return format_compact_into(abs_diff_i64(target_epoch_s, now_epoch_s), buf, cap);
+
+    case NVE_DATE_TEXT_MODE_OFFSET: {
+      if (target_epoch_s == 0 && !fallback.empty()) return fallback;
+      if (target_epoch_s == now_epoch_s) return std::string_view("now");
+      const char sign = target_epoch_s > now_epoch_s ? '+' : '-';
+      return format_compact_into(abs_diff_i64(target_epoch_s, now_epoch_s), buf, cap, sign);
+    }
+
+    case NVE_DATE_TEXT_MODE_TIME: {
+      if (target_epoch_s == 0 && !fallback.empty()) return fallback;
+      const UtcDateTime dt = utc_components(target_epoch_s);
+      const int n = std::snprintf(buf, cap, "%02u:%02u", dt.hour, dt.minute);
+      return n > 0 ? std::string_view(buf, std::min(static_cast<size_t>(n), cap - 1u)) : std::string_view();
+    }
+
+    case NVE_DATE_TEXT_MODE_DATE: {
+      if (target_epoch_s == 0 && !fallback.empty()) return fallback;
+      const UtcDateTime dt = utc_components(target_epoch_s);
+      int n = 0;
+      if (dt.year < 0) {
+        const uint64_t y_abs = uint64_t{0} - static_cast<uint64_t>(dt.year);
+        n = std::snprintf(buf, cap, "-%04llu-%02u-%02u", static_cast<unsigned long long>(y_abs), dt.month, dt.day);
+      } else {
+        n = std::snprintf(buf, cap, "%04llu-%02u-%02u", static_cast<unsigned long long>(dt.year), dt.month, dt.day);
+      }
+      return n > 0 ? std::string_view(buf, std::min(static_cast<size_t>(n), cap - 1u)) : std::string_view();
+    }
+
+    default:
+      return fallback.empty() ? std::string_view("0:00") : fallback;
   }
-  if (total_secs < 3600u) {
-    const uint64_t m = total_secs / 60u;
-    const uint64_t s = total_secs % 60u;
-    if (s == 0u) std::snprintf(buf, sizeof(buf), "%llum", static_cast<unsigned long long>(m));
-    else std::snprintf(buf, sizeof(buf), "%llum %llus", static_cast<unsigned long long>(m), static_cast<unsigned long long>(s));
-    return std::string(buf);
-  }
-  if (total_secs < 86400u) {
-    const uint64_t h = total_secs / 3600u;
-    const uint64_t m = (total_secs % 3600u) / 60u;
-    if (m == 0u) std::snprintf(buf, sizeof(buf), "%lluh", static_cast<unsigned long long>(h));
-    else std::snprintf(buf, sizeof(buf), "%lluh %llum", static_cast<unsigned long long>(h), static_cast<unsigned long long>(m));
-    return std::string(buf);
-  }
-  const uint64_t d = total_secs / 86400u;
-  const uint64_t h = (total_secs % 86400u) / 3600u;
-  if (h == 0u) std::snprintf(buf, sizeof(buf), "%llud", static_cast<unsigned long long>(d));
-  else std::snprintf(buf, sizeof(buf), "%llud %lluh", static_cast<unsigned long long>(d), static_cast<unsigned long long>(h));
-  return std::string(buf);
 }
 
-nve::host::TextStyle resolve_inherited_style(const nve::host::SceneReader &scene,
-                                             const nve::host::SceneTables &tables, uint32_t idx) noexcept {
-  std::vector<uint32_t> chain;
-  uint32_t cur = idx;
-  for (uint32_t depth = 0u; depth < scene.node_capacity() && scene.is_live(cur); ++depth) {
-    chain.push_back(cur);
-    const NveNodeRow *row = scene.row(cur);
-    if (row == nullptr || row->parent == 0u) break;
-    const uint32_t parent_idx = nve::host::node_index(row->parent);
-    if (parent_idx == cur) break;
-    cur = parent_idx;
+CTFontRef create_monospaced_digit_font(CGFloat fs, uint16_t weight, bool italic) noexcept {
+  @autoreleasepool {
+#if TARGET_OS_OSX
+    NSFontWeight w = NSFontWeightRegular;
+    if (weight < 150u) w = NSFontWeightUltraLight;
+    else if (weight < 250u) w = NSFontWeightThin;
+    else if (weight < 350u) w = NSFontWeightLight;
+    else if (weight < 450u) w = NSFontWeightRegular;
+    else if (weight < 550u) w = NSFontWeightMedium;
+    else if (weight < 650u) w = NSFontWeightSemibold;
+    else if (weight < 750u) w = NSFontWeightBold;
+    else if (weight < 850u) w = NSFontWeightHeavy;
+    else w = NSFontWeightBlack;
+    NSFont *font = [NSFont monospacedDigitSystemFontOfSize:fs weight:w];
+    if (italic && font != nil) {
+      NSFontDescriptor *desc = [font.fontDescriptor
+          fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits | NSFontDescriptorTraitItalic];
+      NSFont *oblique = desc != nil ? [NSFont fontWithDescriptor:desc size:fs] : nil;
+      if (oblique != nil) font = oblique;
+    }
+    if (font != nil) return static_cast<CTFontRef>(CFRetain((__bridge CTFontRef)font));
+#else
+    UIFontWeight w = UIFontWeightRegular;
+    if (weight < 150u) w = UIFontWeightUltraLight;
+    else if (weight < 250u) w = UIFontWeightThin;
+    else if (weight < 350u) w = UIFontWeightLight;
+    else if (weight < 450u) w = UIFontWeightRegular;
+    else if (weight < 550u) w = UIFontWeightMedium;
+    else if (weight < 650u) w = UIFontWeightSemibold;
+    else if (weight < 750u) w = UIFontWeightBold;
+    else if (weight < 850u) w = UIFontWeightHeavy;
+    else w = UIFontWeightBlack;
+    UIFont *font = [UIFont monospacedDigitSystemFontOfSize:fs weight:w];
+    if (italic && font != nil) {
+      UIFontDescriptor *desc = [font.fontDescriptor
+          fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits | UIFontDescriptorTraitItalic];
+      UIFont *oblique = desc != nil ? [UIFont fontWithDescriptor:desc size:fs] : nil;
+      if (oblique != nil) font = oblique;
+    }
+    if (font != nil) return static_cast<CTFontRef>(CFRetain((__bridge CTFontRef)font));
+#endif
+    return CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fs, nullptr);
   }
-  nve::host::TextStyle style{};
-  for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-    style = nve::host::inherit_text_style(style, tables, scene, *it);
-  }
-  return style;
 }
+
+struct CachedDateLine {
+  std::string text;
+  CGFloat font_size = 0.0;
+  uint16_t font_weight = 400u;
+  bool italic = false;
+  uint32_t color_rgba = 0u;
+  CTLineRef line = nullptr;
+  CGFloat width = 0.0, ascent = 0.0, descent = 0.0;
+
+  CachedDateLine() = default;
+  ~CachedDateLine() { reset(); }
+  CachedDateLine(const CachedDateLine &) = delete;
+  CachedDateLine &operator=(const CachedDateLine &) = delete;
+  CachedDateLine(CachedDateLine &&o) noexcept
+      : text(std::move(o.text)), font_size(o.font_size), font_weight(o.font_weight), italic(o.italic),
+        color_rgba(o.color_rgba), line(o.line), width(o.width), ascent(o.ascent), descent(o.descent) {
+    o.line = nullptr;
+  }
+  CachedDateLine &operator=(CachedDateLine &&o) noexcept {
+    if (this != &o) {
+      reset();
+      text = std::move(o.text); font_size = o.font_size; font_weight = o.font_weight; italic = o.italic;
+      color_rgba = o.color_rgba; line = o.line; width = o.width; ascent = o.ascent; descent = o.descent;
+      o.line = nullptr;
+    }
+    return *this;
+  }
+
+  void reset() noexcept {
+    if (line != nullptr) { CFRelease(line); line = nullptr; }
+    text.clear(); font_size = 0.0; font_weight = 400u; italic = false; color_rgba = 0u;
+    width = ascent = descent = 0.0;
+  }
+
+  bool ensure(std::string_view sv, CGFloat fs, uint16_t weight, bool it, uint32_t rgba) noexcept {
+    if (sv.empty()) { reset(); return false; }
+    if (line != nullptr && font_size == fs && font_weight == weight && italic == it &&
+        color_rgba == rgba && text == sv) {
+      return true;
+    }
+    reset();
+    CFStringRef str = CFStringCreateWithBytes(
+        kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(sv.data()),
+        static_cast<CFIndex>(sv.size()), kCFStringEncodingUTF8, false);
+    if (str == nullptr) return false;
+    CTFontRef font = create_monospaced_digit_font(fs, weight, it);
+    CGColorSpaceRef cs = srgb_space();
+    const CGFloat comps[4] = {
+        static_cast<CGFloat>(rgba & 0xFFu) / 255.0,
+        static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0,
+        static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0,
+        static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0,
+    };
+    CGColorRef color = cs != nullptr ? CGColorCreate(cs, comps) : nullptr;
+    CFDictionaryRef attrs = nullptr;
+    if (font != nullptr && color != nullptr) {
+      const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
+      const void *vals[2] = {font, color};
+      attrs = CFDictionaryCreate(
+          kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    }
+    CFAttributedStringRef attr_str = attrs != nullptr ? CFAttributedStringCreate(kCFAllocatorDefault, str, attrs) : nullptr;
+    CTLineRef created = attr_str != nullptr ? CTLineCreateWithAttributedString(attr_str) : nullptr;
+    if (attr_str != nullptr) CFRelease(attr_str);
+    if (attrs != nullptr) CFRelease(attrs);
+    if (color != nullptr) CGColorRelease(color);
+    if (font != nullptr) CFRelease(font);
+    CFRelease(str);
+    if (created == nullptr) return false;
+    CGFloat leading = 0.0;
+    width = static_cast<CGFloat>(CTLineGetTypographicBounds(created, &ascent, &descent, &leading));
+    line = created;
+    try { text.assign(sv); } catch (...) { reset(); return false; }
+    font_size = fs;
+    font_weight = weight;
+    italic = it;
+    color_rgba = rgba;
+    return true;
+  }
+
+  void draw(CGContextRef ctx, CGRect bounds, uint32_t text_align, CGFloat corner_radius) const noexcept {
+    if (line == nullptr) return;
+    const CGFloat w = bounds.size.width, h = bounds.size.height;
+    CGFloat dx = 0.0;
+    if (text_align == NVE_TEXT_ALIGN_CENTER) dx = std::fmax(0.0, (w - width) * 0.5);
+    else if (text_align == NVE_TEXT_ALIGN_RIGHT || text_align == NVE_TEXT_ALIGN_END) dx = std::fmax(0.0, w - width);
+    const CGFloat baseline_y = bounds.origin.y + (h + ascent - descent) * 0.5;
+
+    CGContextSaveGState(ctx);
+    if (std::isfinite(corner_radius) && corner_radius > 0.0) {
+      const CGFloat cr = std::fmin(corner_radius, std::fmin(w * 0.5, h * 0.5));
+      if (cr > 0.0) {
+        CGPathRef clip = CGPathCreateWithRoundedRect(bounds, cr, cr, nullptr);
+        if (clip != nullptr) { CGContextAddPath(ctx, clip); CGContextClip(ctx); CGPathRelease(clip); }
+      }
+    } else {
+      CGContextClipToRect(ctx, bounds);
+    }
+    CGContextTranslateCTM(ctx, bounds.origin.x + dx, baseline_y);
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
+    CGContextSetTextPosition(ctx, 0.0, 0.0);
+    CTLineDraw(line, ctx);
+    CGContextRestoreGState(ctx);
+  }
+};
 
 struct DateTextNodeState {
   int64_t start_epoch_s = 0;
@@ -120,22 +305,43 @@ struct DateTextNodeState {
   std::string fallback;
   float font_size = 16.0f;
   uint16_t font_weight = 400u;
+  bool italic = false;
   uint32_t text_align = NVE_TEXT_ALIGN_START;
   uint32_t color_rgba = 0xFF000000u;
+  mutable CachedDateLine cached_line;
 
-  bool operator==(const DateTextNodeState &o) const noexcept {
+  [[nodiscard]] bool is_time_varying() const noexcept {
+    switch (mode) {
+      case NVE_DATE_TEXT_MODE_TIMER:
+      case NVE_DATE_TEXT_MODE_BOUNDED_COUNTDOWN:
+        return target_epoch_s != 0 || start_epoch_s != 0;
+      case NVE_DATE_TEXT_MODE_RELATIVE:
+      case NVE_DATE_TEXT_MODE_OFFSET:
+        return target_epoch_s != 0 || fallback.empty();
+      default:
+        return false;
+    }
+  }
+
+  bool same_props(const DateTextNodeState &o) const noexcept {
     return start_epoch_s == o.start_epoch_s && target_epoch_s == o.target_epoch_s &&
            mode == o.mode && fallback == o.fallback &&
            std::memcmp(&font_size, &o.font_size, sizeof(float)) == 0 &&
-           font_weight == o.font_weight && text_align == o.text_align && color_rgba == o.color_rgba;
+           font_weight == o.font_weight && italic == o.italic &&
+           text_align == o.text_align && color_rgba == o.color_rgba;
   }
 };
 
 class DateTextPaintComponent final : public nve::apple::PaintComponent {
  public:
   explicit DateTextPaintComponent(std::optional<int64_t> fixed_now_s) noexcept : fixed_now_s_(fixed_now_s) {}
+  ~DateTextPaintComponent() override {
+    *alive_ = false;
+    cancel_timer();
+  }
 
   uint64_t table_key() const noexcept override { return NVE_TABLE_DATE_TEXT_KEY; }
+  bool watches_typography() const noexcept override { return true; }
 
   void bind(const nve::host::SceneReader &scene) noexcept override {
     table_.bind(scene, NVE_TABLE_DATE_TEXT_DESC);
@@ -143,6 +349,8 @@ class DateTextPaintComponent final : public nve::apple::PaintComponent {
 
   void prune_inactive(const nve::host::SceneReader &scene) noexcept override {
     nve::host::prune_inactive_primary_nodes(scene, table_, nodes_);
+    std::erase_if(live_nodes_, [&](uint32_t nid) { return nodes_.find(nid) == nodes_.end(); });
+    update_timer();
   }
 
   void prepare_batch(const nve::host::SceneReader &scene,
@@ -157,19 +365,24 @@ class DateTextPaintComponent final : public nve::apple::PaintComponent {
                      bool full) override {
     (void)binder;
     (void)resources;
+    if (invalidate_node != nil) invalidate_node_ = [invalidate_node copy];
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
     if (full) prune_inactive(scene);
-    for (const uint32_t nid : detached_owners) nodes_.erase(nid);
+    for (const uint32_t nid : detached_owners) {
+      nodes_.erase(nid);
+      live_nodes_.erase(nid);
+    }
 
     auto sync_node = [&](uint32_t nid, bool) {
       const uint32_t idx = nve::host::node_index(nid);
       const NveNodeRow *node_row = scene.row(idx);
       if (node_row == nullptr || node_row->primary_slot != my_slot || !table_.has(idx)) {
+        live_nodes_.erase(nid);
         if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
         return;
       }
       const nve::host::RowRef row = table_.at(idx);
-      const nve::host::TextStyle style = resolve_inherited_style(scene, tables, idx);
+      const nve::host::TextStyle style = nve::host::resolve_inherited_text_style(scene, tables, idx);
       DateTextNodeState next{};
       next.start_epoch_s = row.i64(NVE_TABLE_DATE_TEXT_START_EPOCH_S);
       next.target_epoch_s = row.i64(NVE_TABLE_DATE_TEXT_TARGET_EPOCH_S);
@@ -177,31 +390,58 @@ class DateTextPaintComponent final : public nve::apple::PaintComponent {
       next.fallback = std::string(row.str(NVE_TABLE_DATE_TEXT_FALLBACK, scene));
       next.font_size = style.font_size;
       next.font_weight = style.font_weight;
+      next.italic = style.font_style != NVE_FONT_STYLE_NORMAL;
       next.text_align = style.text_align;
       next.color_rgba = style.color;
 
-      auto [it, inserted] = nodes_.emplace(nid, next);
-      if (inserted || !(it->second == next)) {
-        it->second = std::move(next);
+      if (next.is_time_varying()) live_nodes_.insert(nid);
+      else live_nodes_.erase(nid);
+
+      auto it = nodes_.find(nid);
+      if (it == nodes_.end()) {
+        nodes_.emplace(nid, std::move(next));
+        if (invalidate_node) invalidate_node(nid);
+      } else if (!it->second.same_props(next)) {
+        it->second.start_epoch_s = next.start_epoch_s;
+        it->second.target_epoch_s = next.target_epoch_s;
+        it->second.mode = next.mode;
+        it->second.fallback = std::move(next.fallback);
+        it->second.font_size = next.font_size;
+        it->second.font_weight = next.font_weight;
+        it->second.italic = next.italic;
+        it->second.text_align = next.text_align;
+        it->second.color_rgba = next.color_rgba;
         if (invalidate_node) invalidate_node(nid);
       }
     };
 
     nve::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
+    update_timer();
   }
 
   void paint(const nve::apple::PaintContext &paint) const noexcept override {
-    if (paint.phase != nve::apple::PaintPhase::BeforeBorders) return;
+    if (paint.phase != nve::apple::PaintPhase::BeforeBorders || paint.ctx == nullptr) return;
+    const CGFloat w = paint.bounds.size.width, h = paint.bounds.size.height;
+    if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) return;
     const auto it = nodes_.find(paint.node_id);
     if (it == nodes_.end()) return;
     const auto &st = it->second;
     const int64_t now_s = fixed_now_s_.value_or(static_cast<int64_t>(std::time(nullptr)));
-    const std::string text = format_date_text(st.start_epoch_s, st.target_epoch_s, st.mode, st.fallback, now_s);
-    (void)render_date_text_to_cgcontext(
-        paint.ctx, paint.bounds, text, st.font_size, st.font_weight, st.text_align, st.color_rgba, paint.corner_radius);
+    char stack_buf[64];
+    const std::string_view text =
+        format_date_text_into(st.start_epoch_s, st.target_epoch_s, st.mode, st.fallback, now_s, stack_buf, sizeof(stack_buf));
+    if (text.empty()) return;
+    const CGFloat fs = (std::isfinite(st.font_size) && st.font_size > 0.0f) ? static_cast<CGFloat>(st.font_size) : 16.0;
+    if (st.cached_line.ensure(text, fs, st.font_weight, st.italic, st.color_rgba)) {
+      st.cached_line.draw(paint.ctx, paint.bounds, st.text_align, paint.corner_radius);
+    }
   }
 
-  void clear() noexcept override { nodes_.clear(); }
+  void clear() noexcept override {
+    nodes_.clear();
+    live_nodes_.clear();
+    cancel_timer();
+  }
 
   bool has_payload(uint32_t node_id) const noexcept override {
     return nodes_.find(node_id) != nodes_.end();
@@ -212,146 +452,68 @@ class DateTextPaintComponent final : public nve::apple::PaintComponent {
   }
 
  private:
+  void cancel_timer() noexcept {
+    if (timer_ != nil) {
+      dispatch_source_cancel(timer_);
+      timer_ = nil;
+    }
+  }
+
+  void update_timer() noexcept {
+    if (fixed_now_s_.has_value() || live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel_timer();
+      return;
+    }
+    if (timer_ != nil) return;
+    timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (timer_ == nil) return;
+    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
+    std::shared_ptr<bool> alive = alive_;
+    DateTextPaintComponent *self = this;
+    dispatch_source_set_event_handler(timer_, ^{
+      if (!*alive) return;
+      self->on_timer_tick();
+    });
+    dispatch_resume(timer_);
+  }
+
+  void on_timer_tick() noexcept {
+    if (live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel_timer();
+      return;
+    }
+    NveAppleInvalidateNode cb = invalidate_node_;
+    for (const uint32_t nid : live_nodes_) cb(nid);
+  }
+
   std::optional<int64_t> fixed_now_s_;
   nve::host::BoundTable table_;
   std::unordered_map<uint32_t, DateTextNodeState> nodes_;
+  std::unordered_set<uint32_t> live_nodes_;
+  NveAppleInvalidateNode invalidate_node_ = nil;
+  dispatch_source_t timer_ = nil;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 }  // namespace
 
 std::string format_date_text(int64_t start_epoch_s, int64_t target_epoch_s, uint32_t mode,
                              std::string_view fallback, int64_t now_epoch_s) {
-  switch (mode) {
-    case NVE_DATE_TEXT_MODE_TIMER:
-      if (target_epoch_s != 0) return format_hms(abs_diff_i64(target_epoch_s, now_epoch_s));
-      if (start_epoch_s != 0) {
-        return format_hms(now_epoch_s > start_epoch_s ? abs_diff_i64(now_epoch_s, start_epoch_s) : 0u);
-      }
-      return fallback.empty() ? std::string("0:00") : std::string(fallback);
-
-    case NVE_DATE_TEXT_MODE_BOUNDED_COUNTDOWN: {
-      if (target_epoch_s == 0 && start_epoch_s == 0) {
-        return fallback.empty() ? std::string("0:00") : std::string(fallback);
-      }
-      const int64_t eff_now = (start_epoch_s != 0 && now_epoch_s < start_epoch_s) ? start_epoch_s : now_epoch_s;
-      return format_hms(target_epoch_s > eff_now ? abs_diff_i64(target_epoch_s, eff_now) : 0u);
-    }
-
-    case NVE_DATE_TEXT_MODE_RELATIVE:
-      if (target_epoch_s == 0 && !fallback.empty()) return std::string(fallback);
-      return format_compact_duration(abs_diff_i64(target_epoch_s, now_epoch_s));
-
-    case NVE_DATE_TEXT_MODE_OFFSET: {
-      if (target_epoch_s == 0 && !fallback.empty()) return std::string(fallback);
-      if (target_epoch_s == now_epoch_s) return "now";
-      const char sign = target_epoch_s > now_epoch_s ? '+' : '-';
-      return std::string(1u, sign) + format_compact_duration(abs_diff_i64(target_epoch_s, now_epoch_s));
-    }
-
-    case NVE_DATE_TEXT_MODE_TIME: {
-      if (target_epoch_s == 0 && !fallback.empty()) return std::string(fallback);
-      const UtcDateTime dt = utc_components(target_epoch_s);
-      char buf[16];
-      std::snprintf(buf, sizeof(buf), "%02u:%02u", dt.hour, dt.minute);
-      return std::string(buf);
-    }
-
-    case NVE_DATE_TEXT_MODE_DATE: {
-      if (target_epoch_s == 0 && !fallback.empty()) return std::string(fallback);
-      const UtcDateTime dt = utc_components(target_epoch_s);
-      char buf[32];
-      if (dt.year < 0) {
-        const uint64_t y_abs = uint64_t{0} - static_cast<uint64_t>(dt.year);
-        std::snprintf(buf, sizeof(buf), "-%04llu-%02u-%02u",
-                      static_cast<unsigned long long>(y_abs), dt.month, dt.day);
-      } else {
-        std::snprintf(buf, sizeof(buf), "%04llu-%02u-%02u",
-                      static_cast<unsigned long long>(dt.year), dt.month, dt.day);
-      }
-      return std::string(buf);
-    }
-
-    default:
-      return fallback.empty() ? std::string("0:00") : std::string(fallback);
-  }
+  char buf[64];
+  return std::string(format_date_text_into(start_epoch_s, target_epoch_s, mode, fallback, now_epoch_s, buf, sizeof(buf)));
 }
 
 bool render_date_text_to_cgcontext(CGContextRef ctx, CGRect bounds, std::string_view text, float font_size,
                                    uint16_t font_weight, uint32_t text_align, uint32_t color_rgba,
-                                   CGFloat corner_radius) noexcept {
-  (void)font_weight;
+                                   CGFloat corner_radius, bool italic) noexcept {
   if (ctx == nullptr || text.empty()) return false;
-  const CGFloat w = bounds.size.width;
-  const CGFloat h = bounds.size.height;
+  const CGFloat w = bounds.size.width, h = bounds.size.height;
   if (!std::isfinite(w) || !std::isfinite(h) || w <= 0.0 || h <= 0.0) return false;
-
-  const CGFloat fs = (std::isfinite(font_size) && font_size > 0.0f)
-                         ? static_cast<CGFloat>(font_size)
-                         : std::clamp(h * 0.65, 10.0, 28.0);
-
-  CFStringRef str = CFStringCreateWithBytes(
-      kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(text.data()),
-      static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8, false);
-  if (str == nullptr) return false;
-  CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, fs, nullptr);
-  CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  const CGFloat comps[4] = {
-      static_cast<CGFloat>(color_rgba & 0xFFu) / 255.0,
-      static_cast<CGFloat>((color_rgba >> 8u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((color_rgba >> 16u) & 0xFFu) / 255.0,
-      static_cast<CGFloat>((color_rgba >> 24u) & 0xFFu) / 255.0,
-  };
-  CGColorRef color = cs != nullptr ? CGColorCreate(cs, comps) : nullptr;
-  const void *keys[2] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
-  const void *vals[2] = {font, color};
-  CFDictionaryRef attrs = CFDictionaryCreate(
-      kCFAllocatorDefault, keys, vals, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-  CFAttributedStringRef attr_str = attrs != nullptr ? CFAttributedStringCreate(kCFAllocatorDefault, str, attrs) : nullptr;
-  CTLineRef line = attr_str != nullptr ? CTLineCreateWithAttributedString(attr_str) : nullptr;
-
-  bool drew = false;
-  if (line != nullptr) {
-    CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
-    const CGFloat tw = static_cast<CGFloat>(CTLineGetTypographicBounds(line, &ascent, &descent, &leading));
-    CGFloat dx = 0.0;
-    if (text_align == NVE_TEXT_ALIGN_CENTER) {
-      dx = std::fmax(0.0, (w - tw) * 0.5);
-    } else if (text_align == NVE_TEXT_ALIGN_RIGHT || text_align == NVE_TEXT_ALIGN_END) {
-      dx = std::fmax(0.0, w - tw);
-    }
-    const CGFloat baseline_y = bounds.origin.y + (h + ascent - descent) * 0.5;
-
-    CGContextSaveGState(ctx);
-    if (std::isfinite(corner_radius) && corner_radius > 0.0) {
-      const CGFloat cr = std::fmin(corner_radius, std::fmin(w * 0.5, h * 0.5));
-      if (cr > 0.0) {
-        CGPathRef clip = CGPathCreateWithRoundedRect(bounds, cr, cr, nullptr);
-        if (clip != nullptr) {
-          CGContextAddPath(ctx, clip);
-          CGContextClip(ctx);
-          CGPathRelease(clip);
-        }
-      }
-    } else {
-      CGContextClipToRect(ctx, bounds);
-    }
-    CGContextTranslateCTM(ctx, bounds.origin.x + dx, baseline_y);
-    CGContextScaleCTM(ctx, 1.0, -1.0);
-    CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
-    CGContextSetTextPosition(ctx, 0.0, 0.0);
-    CTLineDraw(line, ctx);
-    CGContextRestoreGState(ctx);
-    drew = true;
-    CFRelease(line);
-  }
-
-  if (attr_str != nullptr) CFRelease(attr_str);
-  if (attrs != nullptr) CFRelease(attrs);
-  if (color != nullptr) CGColorRelease(color);
-  if (cs != nullptr) CGColorSpaceRelease(cs);
-  if (font != nullptr) CFRelease(font);
-  CFRelease(str);
-  return drew;
+  const CGFloat fs = (std::isfinite(font_size) && font_size > 0.0f) ? static_cast<CGFloat>(font_size) : 16.0;
+  CachedDateLine line;
+  if (!line.ensure(text, fs, font_weight, italic, color_rgba)) return false;
+  line.draw(ctx, bounds, text_align, corner_radius);
+  return true;
 }
 
 std::shared_ptr<nve::apple::PaintComponent> make_date_text_paint_component(std::optional<int64_t> fixed_now_s) {

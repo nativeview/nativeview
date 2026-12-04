@@ -344,6 +344,18 @@ jobs:
             NVE_TEST_STUDIO_DYLIB="$PWD/target/debug/libnve_studio_workspace.dylib" \
             ctest --test-dir build/macos-shell --output-on-failure
 
+      - name: Build and test macOS AppKit host shell with all paint modules + empty NVE_MODULES
+        run: |
+          cmake -S hosts/macos-shell -B build/macos-shell-paint-modules -G Ninja \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts"
+          cmake --build build/macos-shell-paint-modules --target nve_macos_shell nve_macos_paint_components_test
+          ctest --test-dir build/macos-shell-paint-modules -R macos_paint_components_test --output-on-failure
+          cmake -S hosts/macos-shell -B build/macos-shell-empty -G Ninja \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_MODULES=""
+          cmake --build build/macos-shell-empty --target nve_macos_shell
+
       - name: Build iOS Simulator host shell (base + all optional modules)
         run: |
           SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \

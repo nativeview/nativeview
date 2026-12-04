@@ -5,13 +5,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <ctime>
+#include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace nve::progress::apple {
 
 namespace {
+
+inline void set_rgba_fill(CGContextRef ctx, uint32_t rgba) noexcept {
+  CGContextSetRGBFillColor(
+      ctx,
+      static_cast<CGFloat>(rgba & 0xFFu) / 255.0,
+      static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0,
+      static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0,
+      static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0);
+}
 
 struct ProgressNodeState {
   float value = 0.0f;
@@ -22,6 +34,10 @@ struct ProgressNodeState {
   int64_t timer_end_s = 0;
   std::optional<uint32_t> tint;
   uint32_t fallback_rgba = 0xFF000000u;
+
+  [[nodiscard]] bool is_time_varying() const noexcept {
+    return !indeterminate && timer_end_s > timer_start_s;
+  }
 
   bool operator==(const ProgressNodeState &o) const noexcept {
     return std::memcmp(&value, &o.value, sizeof(float)) == 0 &&
@@ -35,8 +51,13 @@ struct ProgressNodeState {
 class ProgressPaintComponent final : public nve::apple::PaintComponent {
  public:
   explicit ProgressPaintComponent(std::optional<int64_t> fixed_now_s) noexcept : fixed_now_s_(fixed_now_s) {}
+  ~ProgressPaintComponent() override {
+    *alive_ = false;
+    cancel_timer();
+  }
 
   uint64_t table_key() const noexcept override { return NVE_TABLE_PROGRESS_KEY; }
+  bool watches_typography() const noexcept override { return true; }
 
   void bind(const nve::host::SceneReader &scene) noexcept override {
     table_.bind(scene, NVE_TABLE_PROGRESS_DESC);
@@ -44,6 +65,8 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
 
   void prune_inactive(const nve::host::SceneReader &scene) noexcept override {
     nve::host::prune_inactive_primary_nodes(scene, table_, nodes_);
+    std::erase_if(live_nodes_, [&](uint32_t nid) { return nodes_.find(nid) == nodes_.end(); });
+    update_timer();
   }
 
   void prepare_batch(const nve::host::SceneReader &scene,
@@ -58,14 +81,19 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
                      bool full) override {
     (void)binder;
     (void)resources;
+    if (invalidate_node != nil) invalidate_node_ = [invalidate_node copy];
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
     if (full) prune_inactive(scene);
-    for (const uint32_t nid : detached_owners) nodes_.erase(nid);
+    for (const uint32_t nid : detached_owners) {
+      nodes_.erase(nid);
+      live_nodes_.erase(nid);
+    }
 
     auto sync_node = [&](uint32_t nid, bool) {
       const uint32_t idx = nve::host::node_index(nid);
       const NveNodeRow *node_row = scene.row(idx);
       if (node_row == nullptr || node_row->primary_slot != my_slot || !table_.has(idx)) {
+        live_nodes_.erase(nid);
         if (nodes_.erase(nid) > 0u && invalidate_node) invalidate_node(nid);
         return;
       }
@@ -80,6 +108,9 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
       if (const auto c = row.opt_color(NVE_TABLE_PROGRESS_TINT)) next.tint = c->packed;
       next.fallback_rgba = nve::host::resolve_inherited_text_color(scene, tables, idx);
 
+      if (next.is_time_varying()) live_nodes_.insert(nid);
+      else live_nodes_.erase(nid);
+
       auto [it, inserted] = nodes_.emplace(nid, next);
       if (inserted || !(it->second == next)) {
         it->second = next;
@@ -88,6 +119,7 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
     };
 
     nve::apple::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_node);
+    update_timer();
   }
 
   void paint(const nve::apple::PaintContext &paint) const noexcept override {
@@ -101,7 +133,11 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
         st.timer_start_s, st.timer_end_s, now_s, st.tint, st.fallback_rgba, paint.corner_radius);
   }
 
-  void clear() noexcept override { nodes_.clear(); }
+  void clear() noexcept override {
+    nodes_.clear();
+    live_nodes_.clear();
+    cancel_timer();
+  }
 
   bool has_payload(uint32_t node_id) const noexcept override {
     return nodes_.find(node_id) != nodes_.end();
@@ -112,9 +148,47 @@ class ProgressPaintComponent final : public nve::apple::PaintComponent {
   }
 
  private:
+  void cancel_timer() noexcept {
+    if (timer_ != nil) {
+      dispatch_source_cancel(timer_);
+      timer_ = nil;
+    }
+  }
+
+  void update_timer() noexcept {
+    if (fixed_now_s_.has_value() || live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel_timer();
+      return;
+    }
+    if (timer_ != nil) return;
+    timer_ = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    if (timer_ == nil) return;
+    dispatch_source_set_timer(timer_, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 50u * NSEC_PER_MSEC);
+    std::shared_ptr<bool> alive = alive_;
+    ProgressPaintComponent *self = this;
+    dispatch_source_set_event_handler(timer_, ^{
+      if (!*alive) return;
+      self->on_timer_tick();
+    });
+    dispatch_resume(timer_);
+  }
+
+  void on_timer_tick() noexcept {
+    if (live_nodes_.empty() || invalidate_node_ == nil) {
+      cancel_timer();
+      return;
+    }
+    NveAppleInvalidateNode cb = invalidate_node_;
+    for (const uint32_t nid : live_nodes_) cb(nid);
+  }
+
   std::optional<int64_t> fixed_now_s_;
   nve::host::BoundTable table_;
   std::unordered_map<uint32_t, ProgressNodeState> nodes_;
+  std::unordered_set<uint32_t> live_nodes_;
+  NveAppleInvalidateNode invalidate_node_ = nil;
+  dispatch_source_t timer_ = nil;
+  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 
 }  // namespace
@@ -170,11 +244,11 @@ bool render_progress_to_cgcontext(CGContextRef ctx, CGRect bounds, float value, 
 
   const CGFloat bar_h = h <= 12.0 ? h : 8.0;
   const CGFloat top = bounds.origin.y + (h - bar_h) * 0.5;
-  const CGFloat rad = bar_h * 0.5;
+  const CGFloat rad = std::fmin(bar_h * 0.5, w * 0.5);
   const CGRect track_rect = CGRectMake(bounds.origin.x, top, w, bar_h);
   CGPathRef track_path = CGPathCreateWithRoundedRect(track_rect, rad, rad, nullptr);
   if (track_path != nullptr) {
-    CGContextSetFillColorWithColor(ctx, nve::apple::color_from_rgba(bg).CGColor);
+    set_rgba_fill(ctx, bg);
     CGContextAddPath(ctx, track_path);
     CGContextFillPath(ctx);
 
@@ -196,7 +270,7 @@ bool render_progress_to_cgcontext(CGContextRef ctx, CGRect bounds, float value, 
       const CGFloat seg_r = std::fmin(rad, seg_w * 0.5);
       CGPathRef seg_path = CGPathCreateWithRoundedRect(CGRectMake(seg_x, top, seg_w, bar_h), seg_r, seg_r, nullptr);
       if (seg_path != nullptr) {
-        CGContextSetFillColorWithColor(ctx, nve::apple::color_from_rgba(fg).CGColor);
+        set_rgba_fill(ctx, fg);
         CGContextAddPath(ctx, seg_path);
         CGContextFillPath(ctx);
         CGPathRelease(seg_path);
