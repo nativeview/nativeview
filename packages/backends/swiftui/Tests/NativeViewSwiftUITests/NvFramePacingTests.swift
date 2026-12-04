@@ -51,4 +51,37 @@ final class NvFramePacingTests: XCTestCase {
         XCTAssertEqual(m.tickExCalls.last?.0 ?? -1, 0, accuracy: 1e-6)
         XCTAssertEqual(schedules.last?.demand, UInt32(NV_TICK_DEMAND_IDLE))
     }
+
+    func testDispatchSourceTimerFiresAfterMsAndCancelsOnIdle() throws {
+        let m = MockRuntime.shared
+        let controller = try NvSurfaceController(
+            surfaceId: 43,
+            runtimeApi: MockRuntime.api,
+            textMeasurer: nil
+        )
+        let fired = expectation(description: "AFTER_MS DispatchSourceTimer fires follow-up pump")
+        var firedOnce = false
+        controller.onTickSchedule = { demand, _ in
+            if demand == UInt32(NV_TICK_DEMAND_IDLE), !firedOnce, m.tickExCalls.count >= 2 {
+                firedOnce = true
+                fired.fulfill()
+            }
+        }
+        // First pump schedules AFTER_MS(20); next pump transitions to IDLE so the chain stops.
+        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_AFTER_MS), next_tick_ms: 20, flags: 0)
+        controller.pump()
+        XCTAssertEqual(m.tickExCalls.count, 1)
+        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
+        wait(for: [fired], timeout: 1.0)
+        XCTAssertEqual(m.tickExCalls.count, 2)
+
+        // Arm AFTER_MS(30) then immediately cancel via IDLE; verify timer never fires.
+        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_AFTER_MS), next_tick_ms: 30, flags: 0)
+        controller.pump()
+        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
+        controller.pump()
+        let countAfterCancel = m.tickExCalls.count
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(m.tickExCalls.count, countAfterCancel)
+    }
 }

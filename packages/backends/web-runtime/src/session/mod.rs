@@ -379,27 +379,41 @@ impl WebAppSession {
         self.add_tick_hook_with_priority(TickPriority::NORMAL, hook)
     }
 
+    #[inline]
+    fn current_tick_now_ms(&self) -> u64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::wake::raf::browser_now_ms()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tick_hooks.last_now_ms().unwrap_or(0)
+        }
+    }
+
     /// Registers a [`FrameTickHook`] at explicit `priority`, returning `(id, slot_waker)`.
     pub fn add_tick_hook_with_priority(
         &mut self,
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, SlotWaker) {
-        let (id, slot, demand) = self.tick_hooks.push_with_priority(priority, hook);
+        let now_ms = self.current_tick_now_ms();
+        let (id, slot, demand) = self.tick_hooks.push_with_priority_at(priority, hook, now_ms);
+        let merged = self.tick_hooks.next_demand(now_ms);
+        self.pacer.apply_demand(merged);
         if demand != TickDemand::Idle {
-            self.pacer.apply_demand(demand);
-            if demand == TickDemand::NextFrame {
-                self.tick_wake_bridge.trigger();
-            }
+            self.tick_wake_bridge.trigger();
         }
         (id, self.tick_hooks.slot_waker(slot))
     }
 
-    /// Removes a previously registered [`FrameTickHook`] by `id`.
+    /// Removes a previously registered [`FrameTickHook`] by `id` and re-applies remaining demand.
     pub fn remove_tick_hook(&mut self, id: TickHookId) -> bool {
         let removed = self.tick_hooks.remove(id);
-        if removed && self.tick_hooks.is_empty() {
-            self.pacer.cancel_all();
+        if removed {
+            let now_ms = self.current_tick_now_ms();
+            let remaining = self.tick_hooks.next_demand(now_ms);
+            self.pacer.apply_demand(remaining);
         }
         removed
     }
@@ -575,5 +589,65 @@ mod tick_tests {
         assert_eq!(session.pacer().pending_timeout_ms(), None);
         assert!(session.remove_tick_hook(id));
         assert!(!events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn web_app_session_merges_coexisting_hooks_on_add_and_remove() {
+        let surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
+        let mut session = WebAppSession::new_reactive_surface(
+            SurfaceId::ROOT,
+            surface,
+            |_| {},
+            WebBackend::new(),
+            Viewport::default(),
+        );
+        session.set_pacer(RafVsyncPacer::with_hooks(RafDriverHooks {
+            on_raf: Box::new(|_| {}),
+            on_timeout: Box::new(|_| {}),
+        }));
+
+        // Add NextFrame hook -> rAF active.
+        let (nf_id, _) = session.add_tick_hook_with_priority(
+            TickPriority::MOTION,
+            Box::new(ScriptedWebHook {
+                demand: Arc::new(AtomicU32::new(1)),
+                ticks: Arc::new(AtomicU32::new(0)),
+            }),
+        );
+        assert!(session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), None);
+
+        // Adding an AfterMs(400) hook must NOT downgrade active rAF!
+        let (after_long_id, _) = session.add_tick_hook_with_priority(
+            TickPriority::TIMER,
+            Box::new(ScriptedWebHook {
+                demand: Arc::new(AtomicU32::new(400)),
+                ticks: Arc::new(AtomicU32::new(0)),
+            }),
+        );
+        assert!(session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), None);
+
+        // Removing the NextFrame hook re-applies the remaining AfterMs(400) demand.
+        assert!(session.remove_tick_hook(nf_id));
+        assert!(!session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), Some(400));
+
+        // Adding a later AfterMs(900) hook must NOT extend the earlier AfterMs(400) timeout.
+        let (after_later_id, _) = session.add_tick_hook_with_priority(
+            TickPriority::TIMER,
+            Box::new(ScriptedWebHook {
+                demand: Arc::new(AtomicU32::new(900)),
+                ticks: Arc::new(AtomicU32::new(0)),
+            }),
+        );
+        assert_eq!(session.pacer().pending_timeout_ms(), Some(400));
+
+        // Removing the earlier hook falls back to the remaining AfterMs(900), then Idle.
+        assert!(session.remove_tick_hook(after_long_id));
+        assert_eq!(session.pacer().pending_timeout_ms(), Some(900));
+        assert!(session.remove_tick_hook(after_later_id));
+        assert!(!session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), None);
     }
 }

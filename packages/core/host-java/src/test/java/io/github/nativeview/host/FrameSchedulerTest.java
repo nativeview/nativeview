@@ -55,5 +55,19 @@ final class FrameSchedulerTest {
         RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_IDLE, 0, recorder, noop);
         c.eq(cancels[0], 1L, "idle cancels scheduler");
         c.that(lastTask[0] == null, "task cleared on idle");
+
+        // Negative nanoTime origins and signed-long wraparound remain non-negative elapsed ms.
+        c.eq(RuntimeSurface.elapsedMs(-500_000_000L, -450_000_000L), 50L, "negative origin elapsed ms");
+        c.eq(RuntimeSurface.elapsedMs(Long.MAX_VALUE - 10_000_000L, Long.MIN_VALUE + 15_000_000L), 25L,
+                "wraparound elapsed ms");
+        c.eq(RuntimeSurface.elapsedMs(100_000_000L, 90_000_000L), 0L, "backward elapsed clamps to 0");
+
+        // Without a FrameScheduler, NEXT_FRAME falls back to waking the owner thread instead of dropping frames.
+        final int[] fallbackWakes = {0};
+        final Runnable wake = () -> fallbackWakes[0]++;
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0, null, noop, wake);
+        c.eq(fallbackWakes[0], 1L, "null scheduler wakes on NEXT_FRAME");
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_IDLE, 0, null, noop, wake);
+        c.eq(fallbackWakes[0], 1L, "null scheduler does not wake on IDLE");
     }
 }

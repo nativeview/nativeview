@@ -482,11 +482,9 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   __weak NvAppleComponentHost *weakSelf = self;
   dispatch_source_set_event_handler(timer, ^{
     NvAppleComponentHost *strongSelf = weakSelf;
-    if (strongSelf == nil || strongSelf->_tornDown) return;
-    if (strongSelf->_tickTimer == timer) {
-      dispatch_source_cancel(timer);
-      strongSelf->_tickTimer = nil;
-    }
+    if (strongSelf == nil || strongSelf->_tornDown || strongSelf->_tickTimer != timer) return;
+    dispatch_source_cancel(timer);
+    strongSelf->_tickTimer = nil;
     [strongSelf renderFrame];
   });
   _tickTimer = timer;
@@ -545,8 +543,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   if (_session.tick_ex(dt, nowMs, &outcome) == NV_RUNTIME_OK) {
     _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
     if (outcome.changed != 0u) [self syncNativeViewsFromHost];
-    [self drainEmittedEvents];
     [self _syncTickPacing:outcome];
+    [self drainEmittedEvents];
   } else {
     _lastTick = 0.0;
     [self _cancelTickPacing];

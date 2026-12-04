@@ -27,6 +27,10 @@ NvQtQuickItem::Impl::~Impl() {
   shutdown();
 }
 
+QScreen* NvQtQuickItem::Impl::host_screen() const noexcept {
+  return (owner_ != nullptr && owner_->window() != nullptr) ? owner_->window()->screen() : nullptr;
+}
+
 QuickNodeView* NvQtQuickItem::Impl::find(uint32_t id) noexcept {
   if (host::node_index(id) == host::kRootIndex) return &root_;
   QuickNodeView** v = tree_.find(id);

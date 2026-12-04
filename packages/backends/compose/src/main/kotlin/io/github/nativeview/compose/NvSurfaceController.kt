@@ -2,8 +2,8 @@ package io.github.nativeview.compose
 
 import android.os.Handler
 import android.os.Looper
-import android.view.Choreographer
 import android.view.KeyEvent
+import io.github.nativeview.android.NvAndroidFrameScheduler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -163,44 +163,6 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
     val lastError: String
 }
 
-/** Android [FrameScheduler] driving `NEXT_FRAME` via [Choreographer] and `AFTER_MS` via [Handler]. */
-internal fun createAndroidFrameScheduler(mainHandler: Handler): FrameScheduler = object : FrameScheduler {
-    private var pendingFrame: Runnable? = null
-    private var pendingDelayed: Runnable? = null
-    private val frameCb = Choreographer.FrameCallback {
-        val task = pendingFrame
-        pendingFrame = null
-        task?.run()
-    }
-
-    override fun postNextFrame(task: Runnable) {
-        cancel()
-        pendingFrame = task
-        Choreographer.getInstance().postFrameCallback(frameCb)
-    }
-
-    override fun postDelayed(task: Runnable, delayMs: Long) {
-        cancel()
-        val wrapped = Runnable {
-            pendingDelayed = null
-            task.run()
-        }
-        pendingDelayed = wrapped
-        mainHandler.postDelayed(wrapped, maxOf(1L, delayMs))
-    }
-
-    override fun cancel() {
-        if (pendingFrame != null) {
-            Choreographer.getInstance().removeFrameCallback(frameCb)
-            pendingFrame = null
-        }
-        pendingDelayed?.let {
-            mainHandler.removeCallbacks(it)
-            pendingDelayed = null
-        }
-    }
-}
-
 /** [NvRuntimeHost] over `libnv_android_shell` + `libnv_runtime` ([RuntimeSurface]). */
 class NativeRuntimeHost(
     surfaceId: Int,
@@ -331,7 +293,7 @@ fun rememberNvSurfaceController(
         val main = Handler(Looper.getMainLooper())
         val executor = Executor { main.post(it) }
         val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
-            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, createAndroidFrameScheduler(main))
+            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, NvAndroidFrameScheduler(main))
         NvSurfaceController(host, components)
     }
     DisposableEffect(controller) {

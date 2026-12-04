@@ -217,8 +217,8 @@ void NvGtkHost::cancel_tick_pacing() noexcept {
     g_source_remove(tick_timer_id_);
     tick_timer_id_ = 0u;
   }
-  if (tick_id_ != 0u) {
-    if (!in_frame_tick_ && overlay_wrapper_ != nullptr) {
+  if (tick_id_ != 0u && !in_frame_tick_) {
+    if (overlay_wrapper_ != nullptr) {
       gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
     }
     tick_id_ = 0u;
@@ -240,8 +240,8 @@ void NvGtkHost::sync_tick_pacing() noexcept {
       tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NvGtkHost::on_tick, this, nullptr);
     }
   } else if (out.demand == NV_TICK_DEMAND_AFTER_MS) {
-    if (tick_id_ != 0u) {
-      if (!in_frame_tick_ && overlay_wrapper_ != nullptr) {
+    if (tick_id_ != 0u && !in_frame_tick_) {
+      if (overlay_wrapper_ != nullptr) {
         gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
       }
       tick_id_ = 0u;
@@ -591,17 +591,17 @@ double NvGtkHost::query_widget_scale(GtkWidget* widget) noexcept {
 
 void NvGtkHost::attach_surface_scale() {
   detach_surface_scale();
-#if GTK_CHECK_VERSION(4, 12, 0)
   if (viewport_widget_ == nullptr) return;
   GtkNative* native = gtk_widget_get_native(viewport_widget_);
   if (native == nullptr) return;
   GdkSurface* surface = gtk_native_get_surface(native);
   if (surface == nullptr) return;
   observed_surface_ = GDK_SURFACE(g_object_ref(surface));
-  surface_scale_handler_ = g_signal_connect(
-      observed_surface_, "notify::scale", host::to_gcallback(&NvGtkHost::on_scale_notify), this);
   surface_layout_handler_ = g_signal_connect(
       observed_surface_, "layout", host::to_gcallback(&NvGtkHost::on_surface_layout), this);
+#if GTK_CHECK_VERSION(4, 12, 0)
+  surface_scale_handler_ = g_signal_connect(
+      observed_surface_, "notify::scale", host::to_gcallback(&NvGtkHost::on_scale_notify), this);
 #endif
 }
 
@@ -667,14 +667,16 @@ gboolean NvGtkHost::on_tick(GtkWidget*, GdkFrameClock*, gpointer user_data) {
     if (host != nullptr) host->tick_id_ = 0u;
     return G_SOURCE_REMOVE;
   }
+  const guint my_id = host->tick_id_;
+  if (my_id == 0u) return G_SOURCE_REMOVE;
   const auto alive = host->alive_;
   host->in_frame_tick_ = true;
   host->sync_surface_size_from_widget();
   if (alive->load(std::memory_order_acquire)) (void)host->pump();
   if (!alive->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
   host->in_frame_tick_ = false;
-  if (host->tick_id_ == 0u || host->hibernated_ ||
-      host->session_->last_tick_outcome().demand != NV_TICK_DEMAND_NEXT_FRAME) {
+  if (host->tick_id_ != my_id) return G_SOURCE_REMOVE;
+  if (host->hibernated_ || host->session_->last_tick_outcome().demand != NV_TICK_DEMAND_NEXT_FRAME) {
     host->tick_id_ = 0u;
     return G_SOURCE_REMOVE;
   }

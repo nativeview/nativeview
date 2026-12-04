@@ -158,7 +158,25 @@ QtHost::QtHost(QObject* ui, QtHostConfig config) : ui_(ui), config_(config) {
   create_session();
 }
 
-QtHost::~QtHost() { session_.reset(); }
+QtHost::~QtHost() {
+  alive_->store(false, std::memory_order_release);
+  if (tick_timer_ != nullptr) {
+    tick_timer_->stop();
+    delete tick_timer_;
+    tick_timer_ = nullptr;
+  }
+  if (live_paint_timer_ != nullptr) {
+    live_paint_timer_->stop();
+    delete live_paint_timer_;
+    live_paint_timer_ = nullptr;
+  }
+  if (session_) {
+    session_->set_wake_poster({});
+    session_->set_event_sink({});
+    (void)session_->runtime().clear_paragraph_measurer();
+  }
+  session_.reset();
+}
 
 void QtHost::create_session() {
   NvRuntimeConfig rc = host::RuntimeSession::default_config(config_.surface_id, config_.width, config_.height);
@@ -356,7 +374,9 @@ int QtHost::tick_timer_interval_ms() const noexcept {
 
 int QtHost::frame_interval_ms() const noexcept {
   double hz = 60.0;
-  if (QScreen* screen = QGuiApplication::primaryScreen(); screen != nullptr) {
+  QScreen* screen = host_screen();
+  if (screen == nullptr) screen = QGuiApplication::primaryScreen();
+  if (screen != nullptr) {
     const double r = screen->refreshRate();
     if (std::isfinite(r) && r >= 1.0 && r <= 1000.0) hz = r;
   }

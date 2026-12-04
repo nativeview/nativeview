@@ -68,15 +68,18 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       }
       return 0;
     }
-    case WM_APP_WAKE:
+    case WM_APP_WAKE: {
+      const auto alive = alive_;
       (void)host_->pump();
-      sync_tick_timer();
+      if (alive->load(std::memory_order_acquire)) sync_tick_timer();
       return 0;
+    }
     case WM_TIMER:
       if (wparam == kTickTimerId) {
+        const auto alive = alive_;
         kill_tick_timer();
         (void)host_->pump();
-        sync_tick_timer();
+        if (alive->load(std::memory_order_acquire)) sync_tick_timer();
         return 0;
       }
       if (wparam == kLivePaintTimerId) {
@@ -213,6 +216,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       wake_hwnd_.store(nullptr, std::memory_order_release);  // later wakes are dropped
       host_->set_on_change({});      // no repaint / overlay resync from here on
       host_->set_on_scene_sync({});  // no UIA sync during teardown
+      host_->set_on_post_sync({});
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
       message_hook_ = {};

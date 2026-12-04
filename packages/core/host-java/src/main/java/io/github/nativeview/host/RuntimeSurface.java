@@ -91,9 +91,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private String frameError;
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
     private boolean paired;
+    private final long clockOriginNanos = System.nanoTime();
     private long lastTickNanos;
+    private boolean hasLastTick;
     private FrameScheduler frameScheduler;
     private final Runnable scheduledTickTask = this::onScheduledTick;
+    private final Runnable wakeFallbackTask = this::onWake;
     // Scrolls made inside `onFrame`, replayed after release (typed: node ids are raw u32 bits).
     private int[] deferredScrollIds = new int[4];
     private float[] deferredScrollDeltas = new float[8];
@@ -125,6 +128,11 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public void setFrameScheduler(FrameScheduler scheduler) {
         if (this.frameScheduler != null) this.frameScheduler.cancel();
         this.frameScheduler = scheduler;
+    }
+
+    /** Cancels any pending scheduled frame or delayed tick (e.g. when a host view detaches). */
+    public void cancelPendingTicks() {
+        if (frameScheduler != null) frameScheduler.cancel();
     }
 
     public long handle() {
@@ -575,17 +583,16 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE;
         tickOut[2] = 0;
         final long nowNanos = System.nanoTime();
-        final int st = NativeRuntime.tickEx(handle, tickSeconds(nowNanos), nowNanos / 1_000_000L, tickOut);
+        final int st = NativeRuntime.tickEx(
+                handle, tickSeconds(nowNanos), elapsedMs(clockOriginNanos, nowNanos), tickOut);
         if (st != NvRuntimeAbi.STATUS_OK) {
-            lastTickNanos = 0L;
+            hasLastTick = false;
             if (frameScheduler != null) frameScheduler.cancel();
             return false;
         }
         final int demand = tickOut[1];
-        if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) lastTickNanos = 0L;
-        if (frameScheduler != null) {
-            dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask);
-        }
+        if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) hasLastTick = false;
+        dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask, wakeFallbackTask);
         if ((tickOut[0] == 0 && !needsFrame) || consumer == null) {
             drainEmittedIfListening();
             return false;
@@ -630,6 +637,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return ok;
     }
 
+    /** Non-negative milliseconds elapsed since {@code originNanos} (safe for negative/wrapped {@code System.nanoTime}). */
+    public static long elapsedMs(long originNanos, long nowNanos) {
+        final long diff = nowNanos - originNanos;
+        return diff <= 0L ? 0L : diff / 1_000_000L;
+    }
+
     /** Clamps elapsed nanoseconds to {@code [0, MAX_TICK_SECONDS]}. */
     public static float clampTickSeconds(long deltaNanos) {
         if (deltaNanos <= 0L) return 0f;
@@ -638,7 +651,18 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Applies one {@code tickEx} demand outcome to {@code scheduler}. */
     public static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task) {
-        if (scheduler == null) return;
+        dispatchTickDemand(demand, nextTickMs, scheduler, task, null);
+    }
+
+    /** Applies one {@code tickEx} demand outcome, falling back to {@code fallbackWake} when {@code scheduler} is null. */
+    public static void dispatchTickDemand(
+            int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
+        if (scheduler == null) {
+            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) {
+                fallbackWake.run();
+            }
+            return;
+        }
         if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) {
             scheduler.postNextFrame(task);
         } else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) {
@@ -650,9 +674,11 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Seconds since the previous tick, clamped to {@code [0, MAX_TICK_SECONDS]} (0 on the first). */
     private float tickSeconds(long now) {
+        final boolean hadPrev = hasLastTick;
         final long prev = lastTickNanos;
         lastTickNanos = now;
-        if (prev == 0L) return 0f;
+        hasLastTick = true;
+        if (!hadPrev) return 0f;
         return clampTickSeconds(now - prev);
     }
 

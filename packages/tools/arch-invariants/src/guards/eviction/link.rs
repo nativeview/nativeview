@@ -140,7 +140,7 @@ mod tests {
                 "pub enum AriaRole { Link = 3 }\n// mentions LinkTarget and openable_link only in a comment",
             ),
             (
-                "packages/backends/skia-desktop/src/surface/vsync.rs",
+                "packages/backends/skia-desktop/src/surface/vsync/macos.rs",
                 "fn CVDisplayLinkRelease(link: CVDisplayLinkRef);\nconst CLS: &[u8] = b\"NvSkiaShellDisplayLinkTarget\\0\";",
             ),
             (

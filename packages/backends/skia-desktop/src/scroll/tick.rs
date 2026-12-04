@@ -36,8 +36,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, SlotWaker) {
-        let (id, slot, demand) = self.tick_hooks.push_with_priority(priority, hook);
-        if demand == TickDemand::NextFrame {
+        let now_ms = self.monotonic_now_ms();
+        let (id, slot, demand) = self.tick_hooks.push_with_priority_at(priority, hook, now_ms);
+        if demand != TickDemand::Idle {
             self.tick_wake_bridge.trigger();
         }
         (id, self.tick_hooks.slot_waker(slot))
@@ -99,7 +100,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.frame_clock.reset();
             return self.tick_hooks.next_demand(now_ms);
         }
-        self.tick_animations_with_dt(dt_s, now_ms, track_a11y)
+        self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
 
     pub fn tick_animations_for_a11y(&mut self, track_a11y: bool) -> bool {
@@ -115,7 +116,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let Some(dt_s) = self.frame_clock.step(backend_due || hooks_due) else {
             return self.tick_hooks.next_demand(now_ms);
         };
-        self.tick_animations_with_dt(dt_s, now_ms, track_a11y)
+        self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
 
     fn tick_animations_with_dt(
@@ -123,6 +124,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         dt_s: f32,
         now_ms: u64,
         track_a11y: bool,
+        backend_due: bool,
     ) -> TickDemand {
         let mut hooks_changed = false;
         if self.tick_hooks.has_due(now_ms) {
@@ -204,7 +206,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 || scroll_visual
                 || needs_full
                 || overlay_flashing
-                || dt_s == 0.0)
+                || (backend_due && dt_s == 0.0))
         {
             self.rasterize_current();
         }
@@ -309,5 +311,38 @@ mod tests {
         // Remove hook -> back to Idle.
         assert!(session.remove_tick_hook(id));
         assert_eq!(session.tick_demand_dt(0.016, 366, false), TickDemand::Idle);
+    }
+
+    #[test]
+    fn desktop_session_initial_after_ms_wakes_and_non_mutating_after_ms_skips_rasterize() {
+        let mut session = DesktopSession::new(
+            DummyApp,
+            SurfaceId::ROOT,
+            Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
+            ColorRgba::rgb(0, 0, 0),
+            false,
+        );
+        let demand_code = Arc::new(AtomicU32::new(100));
+        let ticks = Arc::new(AtomicU32::new(0));
+        let (_id, _waker) = session.add_tick_hook_with_priority(
+            TickPriority::TIMER,
+            Box::new(ScriptedHook {
+                demand: Arc::clone(&demand_code),
+                ticks: Arc::clone(&ticks),
+            }),
+        );
+        // Initial AfterMs hook triggers wake bridge so the event loop arms its WaitUntil deadline.
+        assert!(session.take_tick_wake_pending());
+        // Deadline is anchored to monotonic now_ms (not 0), so immediate check reports AfterMs.
+        assert!(matches!(session.next_tick_demand(), TickDemand::AfterMs(_)));
+
+        // Non-mutating AfterMs hook tick with dt_s == 0.0 must not force a redundant rasterize.
+        let now_ms = session.monotonic_now_ms() + 150;
+        let frames_before = session.frame_counter;
+        let dirty_before = session.pixel_buffer_dirty;
+        assert_eq!(session.tick_demand_dt(0.0, now_ms, false), TickDemand::AfterMs(100));
+        assert_eq!(ticks.load(Ordering::Acquire), 1);
+        assert_eq!(session.frame_counter, frames_before);
+        assert_eq!(session.pixel_buffer_dirty, dirty_before);
     }
 }

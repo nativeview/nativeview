@@ -131,8 +131,10 @@ enum PacerBackend {
     },
 }
 
-// SAFETY: `MacOsDisplayLinkPacer` is owned on the AppKit main thread inside `SurfaceWindow`
-// (`VsyncPacer: Send` only requires ownership transferability; Drop invalidates/stops synchronously).
+// SAFETY: `MacOsDisplayLinkPacer` is constructed, mutated (`set_active` / `sync_display`), and
+// dropped exclusively on the AppKit main thread inside `SurfaceWindow` (winit enforces main-thread
+// window affinity on macOS). `VsyncPacer: Send` only allows the generic `WindowVsyncPacer` enum
+// to satisfy `Send`; callers MUST NOT move or drop a `MacOsDisplayLinkPacer` off the main thread.
 unsafe impl Send for MacOsDisplayLinkPacer {}
 
 /// Per-window macOS vsync pacer: prefers macOS 14+ `NSWindow.displayLinkWithTarget:selector:`

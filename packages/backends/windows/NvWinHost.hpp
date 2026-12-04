@@ -96,6 +96,8 @@ class NvWinHost {
   void set_on_change(ChangeCallback callback) { on_change_ = std::move(callback); }
   /// Called on the UI thread while `sync_views` holds a live `RuntimeSceneGuard` (UIA sync).
   void set_on_scene_sync(SceneSyncCallback callback) { on_scene_sync_ = std::move(callback); }
+  /// Called on the UI thread after every `sync_views` pass, even when the scene did not change.
+  void set_on_post_sync(ChangeCallback callback) { on_post_sync_ = std::move(callback); }
 
   /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
   bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
@@ -223,6 +225,7 @@ class NvWinHost {
   NvWinVisualTree tree_;
   ChangeCallback on_change_;
   SceneSyncCallback on_scene_sync_;
+  ChangeCallback on_post_sync_;
   uint32_t hovered_ = 0u;
   uint32_t pressed_ = 0u;  // `pointer_down` target
   uint32_t focused_ = 0u;  // logical keyboard / UIA focus target

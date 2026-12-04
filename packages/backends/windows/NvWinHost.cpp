@@ -59,6 +59,7 @@ NvWinHost::~NvWinHost() {
   session_->set_event_sink({});
   on_change_ = {};
   on_scene_sync_ = {};
+  on_post_sync_ = {};
   syncing_ = true;
   tree_.clear();
   (void)session_->runtime().clear_paragraph_measurer();
@@ -217,6 +218,7 @@ void NvWinHost::sync_views() {
   syncing_ = false;
   const auto alive = alive_;  // the change callback may destroy this host
   notify_if_changed(before);
+  if (alive->load(std::memory_order_acquire) && on_post_sync_) on_post_sync_();
   if (synced && alive->load(std::memory_order_acquire)) settle_overlay_focus();
 }
 

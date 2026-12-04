@@ -34,6 +34,8 @@ NvQtWidget::Impl::~Impl() {
   shutdown();
 }
 
+QScreen* NvQtWidget::Impl::host_screen() const noexcept { return owner_ != nullptr ? owner_->screen() : nullptr; }
+
 QtNodeView* NvQtWidget::Impl::find(uint32_t id) noexcept {
   QtNodeView** v = tree_.find(id);
   return v != nullptr ? *v : nullptr;

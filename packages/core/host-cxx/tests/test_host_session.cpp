@@ -465,6 +465,54 @@ void test_frame_clock_and_tick_ex_outcome() {
   CHECK(host->last_tick_outcome().demand == NV_TICK_DEMAND_IDLE);
   CHECK(!host->pump_at(0.5f, 12345u));
   CHECK(host->last_tick_outcome().demand == NV_TICK_DEMAND_IDLE);
+
+  // Exercise NEXT_FRAME continuous dt, explicit dt advancing FrameClock, and AFTER_MS reset
+  // through `HostSession::pump()` via a cloned `NvRuntimeApi` with a controlled `tick_ex`.
+  struct PacingMock {
+    NvTickOutcome next{};
+    std::vector<float> seen_dts;
+  };
+  static PacingMock* g_pacing = nullptr;
+  PacingMock pacing{};
+  g_pacing = &pacing;
+  const NvRuntimeApi* live_api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
+  CHECK(live_api != nullptr);
+  if (live_api != nullptr) {
+    NvRuntimeApi patched = *live_api;
+    patched.tick_ex = [](NvRuntimeHandle, float dt_s, uint64_t, NvTickOutcome* out) -> int32_t {
+      g_pacing->seen_dts.push_back(dt_s);
+      if (out != nullptr) *out = g_pacing->next;
+      return NV_RUNTIME_OK;
+    };
+    auto paced = HostSession::create_with_api(&patched, RuntimeSession::default_config());
+    CHECK(paced != nullptr);
+    if (paced) {
+      pacing.next = NvTickOutcome{1u, NV_TICK_DEMAND_NEXT_FRAME, 0u, 0u};
+      CHECK(paced->pump());
+      CHECK(paced->frame_clock().active());
+      CHECK(pacing.seen_dts.back() == 0.0f);
+
+      // Mixing an explicit dt pump advances FrameClock so the subsequent automatic pump never
+      // measures across the stale pre-explicit timestamp.
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      CHECK(paced->pump(0.008f));
+      CHECK(paced->frame_clock().active());
+      CHECK(pacing.seen_dts.back() > 0.007f && pacing.seen_dts.back() < 0.009f);
+
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      CHECK(paced->pump());
+      CHECK(paced->frame_clock().active());
+      CHECK(pacing.seen_dts.back() > 0.0f && pacing.seen_dts.back() <= kMaxFrameDtSeconds);
+
+      // AFTER_MS propagates `next_tick_ms` and resets FrameClock (no stale dt across sleep).
+      pacing.next = NvTickOutcome{0u, NV_TICK_DEMAND_AFTER_MS, 250u, 0u};
+      CHECK(!paced->pump());
+      CHECK(paced->last_tick_outcome().demand == NV_TICK_DEMAND_AFTER_MS);
+      CHECK(paced->last_tick_outcome().next_tick_ms == 250u);
+      CHECK(!paced->frame_clock().active());
+    }
+  }
+  g_pacing = nullptr;
 }
 
 }  // namespace

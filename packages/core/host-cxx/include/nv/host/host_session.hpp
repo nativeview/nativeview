@@ -125,8 +125,13 @@ class HostSession {
 
   /// Creates a runtime surface (`libnv_runtime` linked into the host).
   [[nodiscard]] static std::unique_ptr<HostSession> create(const NvRuntimeConfig& cfg, std::string* out_error = nullptr) {
-    std::optional<RuntimeSession> rt =
-        RuntimeSession::create(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION), cfg);
+    return create_with_api(nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION), cfg, out_error);
+  }
+
+  /// Creates a `HostSession` over an explicit `NvRuntimeApi` table (useful for mocked host tests).
+  [[nodiscard]] static std::unique_ptr<HostSession> create_with_api(const NvRuntimeApi* api, const NvRuntimeConfig& cfg,
+                                                                    std::string* out_error = nullptr) {
+    std::optional<RuntimeSession> rt = RuntimeSession::create(api, cfg);
     if (!rt) {
       if (out_error != nullptr) *out_error = "libnv_runtime rejected the ABI or surface config";
       return nullptr;
@@ -237,7 +242,8 @@ class HostSession {
   /// `dispatch` / `set_props` / `apply_hot_patch` that called it) then touches no member again.
   /// Steady state allocates nothing: the batch slabs are reused.
   bool pump(float dt_s = -1.0f) {
-    const float effective_dt = (dt_s >= 0.0f && std::isfinite(dt_s)) ? clamp_dt_s(dt_s) : frame_clock_.step(true);
+    const float stepped = frame_clock_.step(true);
+    const float effective_dt = (dt_s >= 0.0f && std::isfinite(dt_s)) ? clamp_dt_s(dt_s) : stepped;
     return pump_at(effective_dt, FrameClock::now_ms());
   }
 

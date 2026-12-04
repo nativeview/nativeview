@@ -122,7 +122,14 @@ impl WindowVsyncPacer {
                     p.set_refresh_rate_millihertz(mhz);
                 }
             }
-            Self::WindowsDwm(_) | Self::Custom(_) => {}
+            Self::WindowsDwm(p) => {
+                if let Some(mhz) = refresh_mhz {
+                    p.set_nominal_interval_us(Some(nativeview_engine::interval_us_from_millihertz(
+                        mhz,
+                    )));
+                }
+            }
+            Self::Custom(_) => {}
         }
     }
 
@@ -235,7 +242,10 @@ pub(crate) fn plan_window_pacing(
                 if deadline_us <= now_us {
                     PacingAction::RequestRedraw
                 } else {
-                    PacingAction::WaitUntil(now + Duration::from_micros(deadline_us - now_us))
+                    match now.checked_add(Duration::from_micros(deadline_us - now_us)) {
+                        Some(ts) => PacingAction::WaitUntil(ts),
+                        None => PacingAction::RequestRedraw,
+                    }
                 }
             } else if pacer.drives_winit_redraw() {
                 PacingAction::RequestRedraw
@@ -248,8 +258,10 @@ pub(crate) fn plan_window_pacing(
             if redraw_pending {
                 return PacingAction::Sleep;
             }
-            let deadline = *after_ms_deadline
-                .get_or_insert_with(|| now + Duration::from_millis(u64::from(ms.max(1))));
+            let deadline = *after_ms_deadline.get_or_insert_with(|| {
+                now.checked_add(Duration::from_millis(u64::from(ms.max(1))))
+                    .unwrap_or(now)
+            });
             if deadline <= now {
                 *after_ms_deadline = None;
                 PacingAction::RequestRedraw
@@ -267,7 +279,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         let norm = demand.normalize();
         self.tick_demand = norm;
         self.next_tick_deadline = match norm {
-            TickDemand::AfterMs(ms) => Some(now + Duration::from_millis(u64::from(ms.max(1)))),
+            TickDemand::AfterMs(ms) => now.checked_add(Duration::from_millis(u64::from(ms.max(1)))),
             TickDemand::Idle | TickDemand::NextFrame => None,
         };
     }

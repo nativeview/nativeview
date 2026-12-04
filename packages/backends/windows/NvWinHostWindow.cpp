@@ -195,6 +195,7 @@ NvWinHostWindow::~NvWinHostWindow() {
     host_->set_wake_poster({});  // drains in-flight wakes
     host_->set_on_change({});
     host_->set_on_scene_sync({});
+    host_->set_on_post_sync({});
   }
   revoke_drop_target();
   destroy_a11y();
@@ -288,6 +289,7 @@ bool NvWinHostWindow::create(HINSTANCE instance, std::string* error) {
   });
   host_->set_on_change([this] { on_change(); });
   host_->set_on_scene_sync([this](const host::RuntimeSceneGuard& g) { sync_a11y_with_guard(g); });
+  host_->set_on_post_sync([this] { sync_tick_timer(); });
   host_->visual_tree().set_native_context(WinNativeSyncContext{
       hwnd_, host_.get(), effective_dpi_scale(), &NvWinHostWindow::on_native_tab, &NvWinHostWindow::on_native_focus, this});
   const HRESULT ole_hr = ::OleInitialize(nullptr);
@@ -309,6 +311,8 @@ void NvWinHostWindow::show(int cmd_show) {
   if (hwnd_ == nullptr) return;
   ::ShowWindow(hwnd_, cmd_show);
   ::UpdateWindow(hwnd_);
+  sync_tick_timer();
+  sync_live_paint_timer();
 }
 
 int NvWinHostWindow::run_message_loop(WinMessageTranslator translator) {
@@ -416,7 +420,7 @@ void NvWinHostWindow::sync_tick_timer() noexcept {
       if (ms >= 1u && ms <= 1000u) delay_ms = static_cast<UINT>(ms);
     }
   } else if (out.demand == NV_TICK_DEMAND_AFTER_MS) {
-    delay_ms = std::max<UINT>(1u, static_cast<UINT>(out.next_tick_ms));
+    delay_ms = std::clamp<UINT>(static_cast<UINT>(out.next_tick_ms), 1u, USER_TIMER_MAXIMUM);
   } else {
     kill_tick_timer();
     return;
@@ -443,7 +447,6 @@ void NvWinHostWindow::on_change() {
     ::InvalidateRect(hwnd_, &r, FALSE);
   }
   sync_live_paint_timer();
-  sync_tick_timer();
   schedule_native_sync();
 }
 

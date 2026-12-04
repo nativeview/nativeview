@@ -18,22 +18,30 @@ pub const DEFAULT_REFRESH_RATE_MILLIHERTZ: u32 = 60_000;
 /// [`DEFAULT_REFRESH_RATE_MILLIHERTZ`].
 pub const MIN_REFRESH_RATE_MILLIHERTZ: u32 = 1_000;
 
-/// Clamps `millihertz` into a valid refresh rate (`< 1_000` -> `60_000`).
+/// Maximum accepted refresh rate in millihertz (1000 Hz); higher values clamp here so
+/// [`interval_us_from_millihertz`] is strictly `>= 1` microsecond.
+pub const MAX_REFRESH_RATE_MILLIHERTZ: u32 = 1_000_000;
+
+/// Clamps `millihertz` into a valid refresh rate (`< 1_000` -> `60_000`, `> 1_000_000` -> `1_000_000`).
 #[inline]
 pub const fn sanitize_refresh_rate_millihertz(millihertz: u32) -> u32 {
-    if millihertz >= MIN_REFRESH_RATE_MILLIHERTZ {
-        millihertz
-    } else {
+    if millihertz < MIN_REFRESH_RATE_MILLIHERTZ {
         DEFAULT_REFRESH_RATE_MILLIHERTZ
+    } else if millihertz > MAX_REFRESH_RATE_MILLIHERTZ {
+        MAX_REFRESH_RATE_MILLIHERTZ
+    } else {
+        millihertz
     }
 }
 
 /// Converts a refresh rate in millihertz (e.g. `60_000` for 60 Hz, `120_000` for 120 Hz) into a
-/// nominal frame interval in microseconds (`16_666` us for 60 Hz, `8_333` us for 120 Hz).
+/// nominal frame interval in microseconds (`16_666` us for 60 Hz, `8_333` us for 120 Hz),
+/// guaranteed strictly `>= 1`.
 #[inline]
 pub const fn interval_us_from_millihertz(millihertz: u32) -> u32 {
     let mhz = sanitize_refresh_rate_millihertz(millihertz);
-    (1_000_000_000u64 / (mhz as u64)) as u32
+    let us = (1_000_000_000u64 / (mhz as u64)) as u32;
+    if us == 0 { 1 } else { us }
 }
 
 /// Platform-pluggable vsync / frame pacing strategy.
@@ -130,7 +138,9 @@ impl VsyncPacer for TimerVsyncPacer {
         let interval = u64::from(interval_us_from_millihertz(self.millihertz));
         let target = match last_frame_us {
             Some(prev) => {
-                let next = prev.saturating_add(interval);
+                // Clamp skewed/future `prev > now_us` back to `now_us` to avoid multi-second stalls.
+                let anchor = if prev > now_us { now_us } else { prev };
+                let next = anchor.saturating_add(interval);
                 if next > now_us { next } else { now_us }
             }
             None => now_us.saturating_add(interval),
@@ -311,9 +321,7 @@ impl VsyncPacer for ManualVsyncPacer {
         let prev = self.state.active.swap(active, Ordering::AcqRel);
         if prev != active {
             self.state.active_transitions.fetch_add(1, Ordering::AcqRel);
-            if !active {
-                self.state.tick_pending.store(false, Ordering::Release);
-            }
+            self.state.tick_pending.store(false, Ordering::Release);
         }
     }
 
@@ -348,6 +356,10 @@ mod tests {
 
         pacer.set_refresh_rate_millihertz(0);
         assert_eq!(pacer.refresh_rate_millihertz(), 60_000);
+        pacer.set_refresh_rate_millihertz(u32::MAX);
+        assert_eq!(pacer.refresh_rate_millihertz(), MAX_REFRESH_RATE_MILLIHERTZ);
+        assert!(interval_us_from_millihertz(u32::MAX) >= 1);
+        assert_eq!(pacer.nominal_interval_us(), Some(1_000));
         pacer.set_refresh_rate_millihertz(999);
         assert_eq!(pacer.refresh_rate_millihertz(), 60_000);
         pacer.set_refresh_rate_millihertz(120_000);
@@ -361,8 +373,29 @@ mod tests {
         // Overdue frame clamps to `now_us`.
         assert_eq!(pacer.next_deadline_us(Some(10_000), 25_000), Some(25_000));
 
+        // Backward / skewed `last_frame_us > now_us` anchors to `now_us` cleanly.
+        assert_eq!(pacer.next_deadline_us(Some(999_999), 100_000), Some(108_333));
+        // Saturated `now_us == u64::MAX` never overflows or panics.
+        assert_eq!(pacer.next_deadline_us(None, u64::MAX), Some(u64::MAX));
+        assert_eq!(pacer.next_deadline_us(Some(u64::MAX), u64::MAX), Some(u64::MAX));
+
         pacer.set_active(false);
         assert_eq!(pacer.next_deadline_us(Some(10_000), 12_000), None);
+    }
+
+    #[test]
+    fn manual_pacer_set_active_clears_stale_tick_pending_on_both_transitions() {
+        let (mut pacer, handle) = ManualVsyncPacer::new();
+        pacer.set_active(true);
+        assert!(handle.trigger_tick());
+        assert!(handle.is_tick_pending());
+        pacer.set_active(false);
+        assert!(!handle.is_tick_pending());
+        // Simulate a stale pending latch before re-activating -> `set_active(true)` clears it.
+        pacer.state.tick_pending.store(true, Ordering::Release);
+        pacer.set_active(true);
+        assert!(!handle.is_tick_pending());
+        assert!(handle.trigger_tick());
     }
 
     #[test]

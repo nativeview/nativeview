@@ -5,7 +5,7 @@
 //! vblank-wait hook so macOS and Linux CI test the exact idle-park, wake, coalescing, and clean
 //! shutdown lifecycle without Windows APIs.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -23,6 +23,7 @@ struct SharedWorker {
     active_fast: AtomicBool,
     shutdown_fast: AtomicBool,
     tick_pending: AtomicBool,
+    nominal_us: AtomicU32,
 }
 
 /// Parkable `Condvar`-gated vblank worker thread implementing [`VsyncPacer`].
@@ -33,7 +34,6 @@ pub(crate) struct VblankWorkerPacer {
     shared: Arc<SharedWorker>,
     handle: Option<JoinHandle<()>>,
     running: bool,
-    nominal_us: Option<u32>,
 }
 
 impl VblankWorkerPacer {
@@ -57,6 +57,7 @@ impl VblankWorkerPacer {
             active_fast: AtomicBool::new(false),
             shutdown_fast: AtomicBool::new(false),
             tick_pending: AtomicBool::new(false),
+            nominal_us: AtomicU32::new(nominal_us.unwrap_or(0)),
         });
         let worker_shared = Arc::clone(&shared);
         let handle = thread::Builder::new()
@@ -87,8 +88,15 @@ impl VblankWorkerPacer {
                         continue;
                     }
                     if !vblank_ok {
-                        thread::sleep(std::time::Duration::from_millis(16));
-                        continue;
+                        let stored = worker_shared.nominal_us.load(Ordering::Acquire);
+                        let sleep_us = if stored == 0 { 16_666 } else { stored };
+                        thread::sleep(std::time::Duration::from_micros(u64::from(sleep_us)));
+                        if worker_shared.shutdown_fast.load(Ordering::Acquire) {
+                            break;
+                        }
+                        if !worker_shared.active_fast.load(Ordering::Acquire) {
+                            continue;
+                        }
                     }
                     if worker_shared
                         .tick_pending
@@ -106,8 +114,15 @@ impl VblankWorkerPacer {
             shared,
             handle: Some(handle),
             running: false,
-            nominal_us,
         })
+    }
+
+    /// Updates the reported / fallback nominal frame interval in microseconds (`None` or `0` clears).
+    #[inline]
+    pub(crate) fn set_nominal_interval_us(&self, interval_us: Option<u32>) {
+        self.shared
+            .nominal_us
+            .store(interval_us.unwrap_or(0), Ordering::Release);
     }
 }
 
@@ -138,7 +153,8 @@ impl VsyncPacer for VblankWorkerPacer {
 
     #[inline]
     fn nominal_interval_us(&self) -> Option<u32> {
-        self.nominal_us
+        let v = self.shared.nominal_us.load(Ordering::Acquire);
+        (v != 0).then_some(v)
     }
 }
 
@@ -221,13 +237,17 @@ mod dwm {
         proxy: EventLoopProxy<HostWakeEvent>,
         fallback_nominal_us: Option<u32>,
     ) -> Option<VblankWorkerPacer> {
-        // Probe `DwmFlush` once; if DWM composition is unavailable (e.g. headless CI), fall back
+        // Non-blocking DWM availability probe via `DwmGetCompositionTimingInfo` so window spawn
+        // never stalls the UI thread for up to one full vblank; headless/non-DWM sessions fall back
         // to `TimerVsyncPacer`.
-        // SAFETY: `DwmFlush` takes no pointers and returns an `HRESULT`.
-        if unsafe { DwmFlush() } != 0 {
-            return None;
-        }
-        let nominal_us = query_nominal_interval_us().or(fallback_nominal_us);
+        let nominal_us = query_nominal_interval_us().or_else(|| {
+            // Confirm composition is queryable even if `rateRefresh` was zero.
+            let mut info: DwmTimingInfo = unsafe { std::mem::zeroed() };
+            info.cb_size = size_of::<DwmTimingInfo>() as u32;
+            (unsafe { DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut info) } == 0)
+                .then_some(fallback_nominal_us)
+                .flatten()
+        })?;
         VblankWorkerPacer::spawn(
             "nv-dwm-vsync",
             || {
@@ -308,5 +328,32 @@ mod tests {
         let _ = gate_tx.send(true);
         drop(gate_tx);
         drop(pacer); // Must join cleanly without hanging.
+    }
+
+    #[test]
+    fn vblank_worker_degrades_to_fallback_timer_when_wait_vblank_fails() {
+        let (tick_tx, tick_rx) = mpsc::channel::<()>();
+        let mut pacer = VblankWorkerPacer::spawn(
+            "nv-test-vblank-fallback",
+            || false,
+            move || {
+                let _ = tick_tx.send(());
+                true
+            },
+            Some(2_000),
+        )
+        .expect("worker spawns");
+        pacer.set_active(true);
+        assert_eq!(
+            tick_rx.recv_timeout(Duration::from_secs(1)),
+            Ok(()),
+            "failing wait_vblank must fall back to timer-paced tick emission"
+        );
+        pacer.on_tick_received();
+        pacer.set_nominal_interval_us(Some(1_500));
+        assert_eq!(pacer.nominal_interval_us(), Some(1_500));
+        assert_eq!(tick_rx.recv_timeout(Duration::from_secs(1)), Ok(()));
+        pacer.set_active(false);
+        drop(pacer);
     }
 }

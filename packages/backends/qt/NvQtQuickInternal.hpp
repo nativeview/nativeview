@@ -240,6 +240,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   void after_sync() override;
   void on_frame0_booted() override;
   void force_resync() noexcept override { tree_.force_resync(); }
+  [[nodiscard]] QScreen* host_screen() const noexcept override;
 
  private:
   void move_record(QuickNodeView& v, const host::NodeGeometry& node);

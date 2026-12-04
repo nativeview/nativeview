@@ -44,5 +44,13 @@ void main() {
     expect(SchedulerBinding.instance.hasScheduledFrame, isTrue);
     await tester.pump(const Duration(milliseconds: 16));
     expect(controller.lastFrameDelta, lessThanOrEqualTo(NvCanvasController.maxFrameDelta));
+
+    // Disposing while both a scheduled frame callback and deferred timer are armed cancels both cleanly.
+    controller.applyTickDemand(nvTickDemandAfterMs, 50);
+    expect(controller.hasDeferredTickTimer, isTrue);
+    controller.scheduleTick();
+    controller.dispose();
+    expect(controller.hasDeferredTickTimer, isFalse);
+    await tester.pump(const Duration(milliseconds: 80));
   });
 }

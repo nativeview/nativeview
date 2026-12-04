@@ -5,7 +5,6 @@ import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
-import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -80,6 +79,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         int setIntrinsicSizeInvalidatedListener(Runnable listener);
         int pushHostEvent(int serviceId, int eventId, byte[] payload);
         boolean render();
+        default void cancelPendingTicks() {}
         String lastError();
         RuntimeSurface runtimeSurface();
 
@@ -176,51 +176,8 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
         final Executor ownerThread = mainHandler::post;
         final int id = surfaceId > 0 ? surfaceId : 1;
-        final FrameScheduler scheduler = createAndroidFrameScheduler(mainHandler);
+        final FrameScheduler scheduler = new NvAndroidFrameScheduler(mainHandler);
         return new RuntimeBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler));
-    }
-
-    /** Android {@link FrameScheduler} pacing {@code NEXT_FRAME} via {@link Choreographer} and {@code AFTER_MS} via {@link Handler}. */
-    static FrameScheduler createAndroidFrameScheduler(Handler mainHandler) {
-        return new FrameScheduler() {
-            private Runnable pendingFrame;
-            private Runnable pendingDelayed;
-            private final Choreographer.FrameCallback frameCb = frameTimeNanos -> {
-                final Runnable task = pendingFrame;
-                pendingFrame = null;
-                if (task != null) task.run();
-            };
-
-            @Override
-            public void postNextFrame(Runnable task) {
-                cancel();
-                pendingFrame = task;
-                Choreographer.getInstance().postFrameCallback(frameCb);
-            }
-
-            @Override
-            public void postDelayed(Runnable task, long delayMs) {
-                cancel();
-                final Runnable wrapped = () -> {
-                    pendingDelayed = null;
-                    task.run();
-                };
-                pendingDelayed = wrapped;
-                mainHandler.postDelayed(wrapped, Math.max(1L, delayMs));
-            }
-
-            @Override
-            public void cancel() {
-                if (pendingFrame != null) {
-                    Choreographer.getInstance().removeFrameCallback(frameCb);
-                    pendingFrame = null;
-                }
-                if (pendingDelayed != null) {
-                    mainHandler.removeCallbacks(pendingDelayed);
-                    pendingDelayed = null;
-                }
-            }
-        };
     }
 
     private static void ensureNativeLoaded() {
@@ -541,6 +498,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     protected void onDetachedFromWindow() {
         insetsBridge.detach();
         back.close();
+        backend.cancelPendingTicks();
         main.removeCallbacksAndMessages(null);
         intrinsicLayoutPosted.set(false);
         super.onDetachedFromWindow();
@@ -668,6 +626,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         @Override public int setIntrinsicSizeInvalidatedListener(Runnable l) { return surface.setIntrinsicSizeInvalidatedListener(l); }
         @Override public int pushHostEvent(int sid, int eid, byte[] pay) { return surface.hostIngress().pushHostEvent(sid, eid, pay); }
         @Override public boolean render() { return surface.render(); }
+        @Override public void cancelPendingTicks() { surface.cancelPendingTicks(); }
         @Override public String lastError() { return surface.lastError(); }
         @Override public RuntimeSurface runtimeSurface() { return surface; }
         @Override public int send(EventWriter writer) { return surface.send(writer); }

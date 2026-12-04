@@ -83,6 +83,7 @@ class NvCanvasController extends ChangeNotifier {
   final NvTreeWalk _walk = NvTreeWalk();
 
   bool _tickScheduled = false;
+  int? _frameCallbackId;
   Timer? _deferredTickTimer;
   final Stopwatch _clock = Stopwatch()..start();
   int _lastTickDemand = nvTickDemandIdle;
@@ -444,9 +445,8 @@ class NvCanvasController extends ChangeNotifier {
     }
     _cancelDeferredTick();
     _tickScheduled = true;
-    SchedulerBinding.instance
-      ..scheduleFrameCallback(_onFrame)
-      ..scheduleFrame();
+    _frameCallbackId = SchedulerBinding.instance.scheduleFrameCallback(_onFrame);
+    SchedulerBinding.instance.scheduleFrame();
   }
 
   /// Ticks the runtime now via `tickEx`; `true` when a new frame was published.
@@ -463,6 +463,7 @@ class NvCanvasController extends ChangeNotifier {
       _report(e, st);
       return false;
     }
+    applyTickDemand(outcome.demand, outcome.nextTickMs);
     // A failed drain must not hide the frame that was just published.
     var emitted = const <RuntimeEvent>[];
     try {
@@ -490,16 +491,14 @@ class NvCanvasController extends ChangeNotifier {
         notifyListeners();
       }
     }
-    if (!isDisposed) {
-      applyTickDemand(outcome.demand, outcome.nextTickMs);
-    }
     return outcome.changed && !isDisposed;
   }
 
   void _onFrame(Duration timestamp) {
+    _frameCallbackId = null;
     _tickScheduled = false;
     final last = _lastFrame;
-    _lastDelta = last == null ? 0 : math.min((timestamp - last).inMicroseconds / 1e6, maxFrameDelta);
+    _lastDelta = last == null ? 0 : ((timestamp - last).inMicroseconds / 1e6).clamp(0.0, maxFrameDelta);
     tick(_lastDelta);
     // Only continuous NEXT_FRAME chains carry frame-to-frame dt; IDLE / AFTER_MS reset dt to 0.
     _lastFrame = _lastTickDemand == nvTickDemandNextFrame ? timestamp : null;
@@ -514,6 +513,11 @@ class NvCanvasController extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_frameCallbackId case final id?) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(id);
+      _frameCallbackId = null;
+    }
+    _tickScheduled = false;
     _cancelDeferredTick();
     session.dispose();
     _closeRequestTarget.dispose();

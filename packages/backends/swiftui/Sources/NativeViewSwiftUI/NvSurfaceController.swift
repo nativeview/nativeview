@@ -6,6 +6,8 @@ import QuartzCore
 import SwiftUI
 #if os(macOS)
 import AppKit
+#elseif canImport(UIKit) && !os(watchOS)
+import UIKit
 #endif
 
 /// Weak controller reference handed to runtime callbacks (`wake`, `intrinsic_size_invalidated`);
@@ -491,7 +493,10 @@ public final class NvSurfaceController: ObservableObject {
         cancelTickTimer()
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + .milliseconds(Int(max(1, delayMs))), leeway: .milliseconds(1))
-        timer.setEventHandler { [weak self] in self?.cancelTickTimer(); self?.pump() }
+        timer.setEventHandler { [weak self] in
+            guard let self, self.tickTimer === timer else { return }
+            self.cancelTickTimer(); self.pump()
+        }
         tickTimer = timer
         timer.resume()
     }
@@ -499,8 +504,9 @@ public final class NvSurfaceController: ObservableObject {
     private func syncTickPacing(demand: UInt32, nextTickMs: UInt32) {
         if demand == UInt32(NV_TICK_DEMAND_NEXT_FRAME) {
             #if os(macOS)
-            let fps = max(1, NSScreen.main?.maximumFramesPerSecond ?? 60)
-            let ms = UInt32(max(1, 1000 / fps))
+            let ms = UInt32(max(1, 1000 / max(1, NSScreen.main?.maximumFramesPerSecond ?? 60)))
+            #elseif os(iOS) || os(tvOS)
+            let ms = UInt32(max(1, 1000 / max(1, UIScreen.main.maximumFramesPerSecond)))
             #else
             let ms: UInt32 = 16
             #endif
@@ -526,10 +532,10 @@ public final class NvSurfaceController: ObservableObject {
             if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { focusedNodeId = 0 }
         }
         isPaired = session.isPaired
+        syncTickPacing(demand: outcome.demand, nextTickMs: outcome.nextTickMs)
         if let batch = try? session.drainEmittedEvents(), batch.event_count > 0, let onEvent,
            let reader = try? EventBatchReader.validate(batch: batch) {
             for event in reader.decodeEvents() { onEvent(event) }
         }
-        syncTickPacing(demand: outcome.demand, nextTickMs: outcome.nextTickMs)
     }
 }

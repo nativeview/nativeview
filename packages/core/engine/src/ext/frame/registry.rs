@@ -168,6 +168,29 @@ impl FrameTickRegistry {
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, usize, TickDemand) {
+        let base_ms = self.last_now_ms.unwrap_or(0);
+        self.push_with_priority_impl(priority, hook, base_ms)
+    }
+
+    /// Registers a hook at `priority` anchoring any initial [`TickDemand::AfterMs`] deadline to
+    /// monotonic `now_ms` (and advancing `last_now_ms` monotonically).
+    pub fn push_with_priority_at(
+        &mut self,
+        priority: TickPriority,
+        hook: Box<dyn FrameTickHook>,
+        now_ms: u64,
+    ) -> (TickHookId, usize, TickDemand) {
+        let base_ms = self.last_now_ms.map_or(now_ms, |prev| prev.max(now_ms));
+        self.last_now_ms = Some(base_ms);
+        self.push_with_priority_impl(priority, hook, base_ms)
+    }
+
+    fn push_with_priority_impl(
+        &mut self,
+        priority: TickPriority,
+        hook: Box<dyn FrameTickHook>,
+        base_ms: u64,
+    ) -> (TickHookId, usize, TickDemand) {
         let slot = self.slots.len();
         let id = TickHookId::new(self.next_id);
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -196,7 +219,6 @@ impl FrameTickRegistry {
             self.overflow_live_count += 1;
         }
 
-        let base_ms = self.last_now_ms.unwrap_or(0);
         self.set_slot_demand(slot, demand, base_ms);
         if let TickDemand::AfterMs(_) = demand {
             self.recompute_earliest_deadline();

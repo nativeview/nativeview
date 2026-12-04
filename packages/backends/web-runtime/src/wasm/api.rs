@@ -80,9 +80,13 @@ pub(crate) fn tick_surface_frame(surface_id: SurfaceId, generation: u64, now_ms:
         if active.generation != generation || active.suspended.get() {
             return None;
         }
-        Some((Rc::clone(&active.session), active.snapshot_trigger.clone()))
+        Some((
+            Rc::clone(&active.session),
+            active.snapshot_trigger.clone(),
+            active._async_wake.handle(),
+        ))
     });
-    let Some((session, snapshot_trigger)) = target else {
+    let Some((session, snapshot_trigger, async_wake)) = target else {
         return;
     };
     if let Ok(mut guard) = session.try_borrow_mut() {
@@ -97,6 +101,10 @@ pub(crate) fn tick_surface_frame(surface_id: SurfaceId, generation: u64, now_ms:
                 web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
             }
         }
+    } else {
+        // Re-entrant borrow contention: defer a microtask retry via the surface wake handle so
+        // `pump_surface_async_work` -> `sync_tick_demand` re-arms pacing once the outer borrow drops.
+        async_wake.wake();
     }
 }
 

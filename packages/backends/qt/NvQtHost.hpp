@@ -25,6 +25,7 @@
 
 class QKeyEvent;
 class QObject;
+class QScreen;
 class QTimer;
 
 namespace nv::qt {
@@ -205,6 +206,8 @@ class QtHost {
   virtual void force_resync() noexcept {}
   /// Marks `node_id` for repaint after a `QtPaintComponent` invalidates it during `prepare_batch`.
   virtual void invalidate_node_paint(uint32_t node_id) noexcept { (void)node_id; }
+  /// Screen currently displaying this host (nullptr falls back to `QGuiApplication::primaryScreen`).
+  [[nodiscard]] virtual QScreen* host_screen() const noexcept { return nullptr; }
 
   using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
 
