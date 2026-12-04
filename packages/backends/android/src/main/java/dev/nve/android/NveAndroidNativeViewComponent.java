@@ -30,4 +30,20 @@ public interface NveAndroidNativeViewComponent extends NveAndroidComponent {
 
     /** Optional child container if this native view hosts NVE child views (default {@code null}). */
     default ViewGroup childContainer(View view) { return null; }
+
+    /** Called before {@link NveSceneRenderer} starts applying a frame (callbacks during reconciliation are not user input). */
+    default void onReconcileStart() {}
+
+    /** Called after {@link NveSceneRenderer} finishes applying a frame. */
+    default void onReconcileEnd() {}
+
+    /** Requests native input focus for {@code view} (default delegates to {@link View#requestFocus()}). */
+    default boolean focus(View view) { return view != null && view.requestFocus(); }
+
+    /** Clears native input focus from {@code view} (default delegates to {@link View#clearFocus()}). */
+    default boolean blur(View view) {
+        if (view == null) return false;
+        view.clearFocus();
+        return true;
+    }
 }

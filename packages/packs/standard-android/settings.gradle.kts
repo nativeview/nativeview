@@ -42,6 +42,8 @@ if (gradle.parent == null) {
     includeBuild("../../modules/svg/android") { name = "nve-svg-android" }
     includeBuild("../../modules/svg/compose") { name = "nve-svg-compose" }
     includeBuild("../../modules/system-env/android") { name = "nve-system-env-android" }
+    includeBuild("../../modules/text-input/android") { name = "nve-text-input-android" }
+    includeBuild("../../modules/text-input/compose") { name = "nve-text-input-compose" }
     includeBuild("../../modules/toggle/android") { name = "nve-toggle-android" }
     includeBuild("../../modules/toggle/compose") { name = "nve-toggle-compose" }
 }

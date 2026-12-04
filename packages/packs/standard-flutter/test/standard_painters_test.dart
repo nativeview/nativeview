@@ -1,7 +1,8 @@
 import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:flutter/rendering.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
 import 'package:nve_standard_flutter/nve_standard_flutter.dart';
@@ -123,7 +124,7 @@ NveSceneTree _allComponentsScene() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('standard Flutter pack registers and renders all 9 visual component modules end-to-end', () async {
+  test('standard Flutter pack registers and renders all 10 visual component modules end-to-end', () async {
     final tableKeys = standardFlutterTablePainters().map((p) => p.tableKey).toList();
     expect(tableKeys, <Key64>[
       ImageTable.key,
@@ -134,9 +135,12 @@ void main() {
       ProgressTable.key,
       DateTextTable.key,
       ChartTable.key,
+      TextInputTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
     expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
+    final overlayKeys = standardFlutterOverlays().map((o) => o.tableKey).toList();
+    expect(overlayKeys, <Key64>[TextInputTable.key]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
     final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);
@@ -237,4 +241,138 @@ void main() {
       throwsAssertionError,
     );
   });
+
+  testWidgets('standard Flutter pack wires live TextInput overlay editing, IME composition, and submit end-to-end',
+      (tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 300, 100));
+    final inp = b.node(const Rect.fromLTWH(10, 20, 200, 40), parent: root);
+    b
+      ..bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255))
+      ..str(textInputShape, inp, TextInputTable.value, '')
+      ..str(textInputShape, inp, TextInputTable.placeholder, 'Type here')
+      ..optBits(textInputShape, inp, TextInputTable.maxLength, 5)
+      ..events(
+        textInputShape,
+        inp,
+        TextInputTable.eventsWord,
+        TextInputTable.listenerCompositionStart | TextInputTable.listenerCompositionEnd,
+      );
+    final controller = _PackFakeController(b.build());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 300,
+          height: 100,
+          child: NveCanvasView(
+            controller: controller,
+            tablePainters: standardFlutterTablePainters(),
+            layerPainters: standardFlutterLayerPainters(),
+            overlays: standardFlutterOverlays(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Type here'), findsOneWidget);
+    await tester.tap(find.byType(EditableText));
+    await tester.pump();
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'abcdefg',
+        selection: TextSelection.collapsed(offset: 7),
+        composing: TextRange(start: 0, end: 7),
+      ),
+    );
+    await tester.pump();
+    expect(
+      controller.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange),
+      isEmpty,
+    );
+    expect(
+      controller.dispatched.any((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventCompositionStart),
+      isTrue,
+    );
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, 'abcde');
+    expect(
+      controller.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange).last.text,
+      'abcde',
+    );
+    expect(
+      controller.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventSubmit).last.text,
+      'abcde',
+    );
+  });
+}
+
+final class _PackFakeController extends ChangeNotifier implements NveCanvasController {
+  _PackFakeController(this._scene);
+
+  final SceneReader _scene;
+  final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
+  final ValueNotifier<int> _close = ValueNotifier<int>(0);
+  bool _disposed = false;
+  int _focused = 0;
+
+  @override
+  bool get isDisposed => _disposed;
+  @override
+  bool get isPairConnected => true;
+  @override
+  bool get dispatchIsSynchronous => false;
+  @override
+  ValueListenable<int> get closeRequestTarget => _close;
+  @override
+  int get focusedNodeId => _focused;
+  @override
+  String? get defaultFontFamily => null;
+  @override
+  NveSceneResources get resources => InMemorySceneResources(const <int, (Key64, Uint8List)>{});
+  @override
+  T withTree<T>(T Function(NveSceneTree tree) read) => read(NveSceneTree(_scene));
+  @override
+  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  @override
+  void reportFocus(int nodeId, {required bool focused}) {
+    _focused = focused ? nodeId : (_focused == nodeId ? 0 : _focused);
+    dispatched.add(RuntimeEvent.focus(nodeId, focused: focused));
+  }
+  @override
+  void setViewport(Size size, double devicePixelRatio) {}
+  @override
+  int? pressHit(Offset point) => 0;
+  @override
+  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>
+      (outcome: OverlayPress.none, target: 0, modalBarrier: false);
+  @override
+  void dispatchClose(List<int> nodeIds) {}
+  @override
+  void focusOnPress(int hit) {}
+  @override
+  int? hitTest(Offset point) => null;
+  @override
+  int? scrollableAt(Offset point) => null;
+  @override
+  Offset? scrollBy(int nodeId, Offset delta) => null;
+  @override
+  bool isBlockedByModalBackdrop(Offset point) => false;
+  @override
+  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) => false;
+  @override
+  bool forwardCloseKeyPress(String key, {String code = ''}) => false;
+  @override
+  void dispose() {
+    _disposed = true;
+    _close.dispose();
+    super.dispose();
+  }
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

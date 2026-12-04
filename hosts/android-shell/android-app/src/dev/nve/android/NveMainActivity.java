@@ -22,6 +22,7 @@ import dev.nve.modules.canvas.NveCanvasAndroidComponent;
 import dev.nve.modules.image.NveBitmapCache;
 import dev.nve.modules.image.NveImageAndroidComponent;
 import dev.nve.modules.svg.NveSvgAndroidComponent;
+import dev.nve.modules.textinput.NveTextInputAndroidComponent;
 
 /**
  * Standalone zero-Gradle Activity hosting an NVE app on native Android Views through
@@ -52,6 +53,7 @@ public final class NveMainActivity extends Activity {
         surfaceView.registerComponent(new NveImageAndroidComponent());
         surfaceView.registerComponent(new NveSvgAndroidComponent());
         surfaceView.registerComponent(new NveCanvasAndroidComponent());
+        surfaceView.registerComponent(new NveTextInputAndroidComponent());
         surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));

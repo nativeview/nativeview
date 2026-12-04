@@ -97,6 +97,9 @@ class NveCanvasController extends ChangeNotifier {
 
   bool get isDisposed => session.isDisposed;
 
+  /// `true` when events target a local runtime rather than an asynchronous paired server.
+  bool get dispatchIsSynchronous => !isPairConnected;
+
   /// Published frames observed so far.
   int get frameCount => _frames;
 
@@ -249,6 +252,20 @@ class NveCanvasController extends ChangeNotifier {
   /// closed drops it (keys then go to the root).
   int get focusedNodeId => _focused;
   int _focused = 0;
+
+  /// Reports an interactive overlay widget's focus transition to the runtime (`Focus` / `Blur`)
+  /// and keeps [focusedNodeId] synchronized so close-request keys target it.
+  void reportFocus(int nodeId, {required bool focused}) {
+    if (isDisposed || nodeId == 0) {
+      return;
+    }
+    if (focused) {
+      _focused = nodeId;
+    } else if (_focused == nodeId) {
+      _focused = 0;
+    }
+    dispatch([RuntimeEvent.focus(nodeId, focused: focused, timestampUs: _nowUs())]);
+  }
 
   /// Moves focus for a primary press on raw press hit [hit] ([pressHit]; `0`: nothing hit) by the
   /// engine's press-focus rule ([PressFocus.pressFocusTarget]), sending `Blur` / `Focus` on a change.

@@ -116,8 +116,9 @@ object NveSceneCapture {
                 rebuildIfChildWatcherParent(i)
             }
             if (hasChildWatchers) {
-                for (watched in arrayOf(t.layout, t.input)) {
-                    if (watched == null) continue
+                for (ts in 0 until s.tableCount()) {
+                    val watched = s.tableAtSlot(ts) ?: continue
+                    if (watched.dirtyCount() == 0 && watched.detachedCount() == 0) continue
                     for (d in 0 until watched.dirtyCount()) rebuildIfChildWatcherParent(s.resolve(watched.dirtyOwner(d)))
                     for (d in 0 until watched.detachedCount()) rebuildIfChildWatcherParent(s.resolve(watched.detachedOwner(d)))
                 }
@@ -277,7 +278,6 @@ object NveSceneCapture {
         var text = ""
         var textStyle = NveTextStyle()
         var runs: List<NveTextRun> = emptyList()
-        var input: NveInput? = null
         var component: NveComponentSnapshot? = null
         var scrollAxes = NveTables.Values.ScrollAxes.NONE
         var overscrollBehaviorX = NveTables.Values.OverscrollBehavior.AUTO
@@ -290,6 +290,7 @@ object NveSceneCapture {
             val comp = components.componentAtSlot(compSlot)
             val tr = s.tableAtSlot(compSlot)
             if (comp != null && tr != null) {
+                if (comp.watchesTypography) textStyle = textStyle(s, t, i, style)
                 val prevSnap = if (prev != null && prev.componentSlot == compSlot) prev.component else null
                 component = comp.capture(s, tr, i, resources, prevSnap, reusable)
             }
@@ -330,22 +331,6 @@ object NveSceneCapture {
                     text = s.text(t.text, s.rowOf(t.text, i), NveTables.Text.TEXT)
                 }
             }
-            NveNodeKind.INPUT -> {
-                val r = s.rowOf(t.input, i)
-                val table = t.input!!
-                textStyle = textStyle(s, t, i, style)
-                input = NveInput(
-                    value = s.text(table, r, NveTables.TextInput.VALUE),
-                    placeholder = s.text(table, r, NveTables.TextInput.PLACEHOLDER),
-                    secure = table.bool(r, NveTables.TextInput.SECURE),
-                    multiline = table.bool(r, NveTables.TextInput.MULTILINE),
-                    readOnly = table.bool(r, NveTables.TextInput.READ_ONLY),
-                    inputKind = table.u32(r, NveTables.TextInput.INPUT_KIND),
-                    inputMode = table.u32(r, NveTables.TextInput.INPUT_MODE),
-                    autofill = if (table.isPresent(r, NveTables.TextInput.AUTOFILL)) table.u32(r, NveTables.TextInput.AUTOFILL) else null,
-                    maxLength = table.u32(r, NveTables.TextInput.MAX_LENGTH),
-                )
-            }
             NveNodeKind.SCROLL -> {
                 val r = s.rowOf(t.scroll, i)
                 scrollAxes = t.scroll!!.u32(r, NveTables.Scroll.AXES)
@@ -358,13 +343,13 @@ object NveSceneCapture {
                 scrollContentWidth = extent[0]
                 scrollContentHeight = extent[1]
             }
-            NveNodeKind.CONTAINER -> Unit
+            else -> Unit
         }
         return NveNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
-            text = text, textStyle = textStyle, runs = runs, input = input,
+            text = text, textStyle = textStyle, runs = runs,
             componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,

@@ -90,7 +90,7 @@ interface NveComposePaintComponent : NveComposeComponent {
     fun createPainter(): NveComposeComponentPainter
 }
 
-/** Native-view Compose component (e.g. `AndroidView`-backed video, webview, camera leaves). */
+/** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NveComposeNativeViewComponent : NveComposeComponent {
     @Composable
     fun Content(
@@ -99,6 +99,18 @@ interface NveComposeNativeViewComponent : NveComposeComponent {
         modifier: Modifier,
         children: @Composable () -> Unit,
     )
+
+    @Composable
+    fun Content(
+        node: NveNode,
+        snapshot: NveComponentSnapshot,
+        modifier: Modifier,
+        controller: NveSurfaceController,
+        visible: Boolean,
+        children: @Composable () -> Unit,
+    ) {
+        Content(node, snapshot, modifier, children)
+    }
 }
 
 /**

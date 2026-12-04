@@ -77,8 +77,6 @@ abstract class RendererTestBase {
             .node(8, 2, 10f, 240f, 64f, 64f)
         val text = s.table(NveTables.Text.KEY, NveTables.Text.WORDS)
         s.set(text, 3, NveTables.Text.TEXT, "Title").set(text, 5, NveTables.Text.TEXT, "Label").set(text, 7, NveTables.Text.TEXT, "Row")
-        val input = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-        s.set(input, 4, NveTables.TextInput.VALUE, "draft")
         val scroll = s.table(NveTables.Scroll.KEY, NveTables.Scroll.WORDS)
         s.set(scroll, 6, NveTables.Scroll.AXES, axes)
         return s

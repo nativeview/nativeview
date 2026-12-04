@@ -101,8 +101,13 @@ public final class TablePaintCache<E extends TablePaintCache.Entry> {
             if (watchesTypography && !typoChanged && typoSlot >= 0 && scene.hasTable(idx, typoSlot)) typoChanged = true;
         }
         if (watchesChildren) {
-            syncParentsOfTable(scene, scene.findTable(NveTables.Layout.KEY), slot, table, invalidate);
-            syncParentsOfTable(scene, scene.findTable(NveTables.TextInput.KEY), slot, table, invalidate);
+            for (int ts = 0; ts < scene.tableCount(); ts++) {
+                final TableReader watched = scene.tableAtSlot(ts);
+                if (watched != null && watched.slot() != slot
+                        && (watched.dirtyCount() > 0 || watched.detachedCount() > 0)) {
+                    syncParentsOfTable(scene, watched, slot, table, invalidate);
+                }
+            }
         }
         if (typoChanged) {
             final Iterator<Map.Entry<Integer, E>> it = entries.entrySet().iterator();

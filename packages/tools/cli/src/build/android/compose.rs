@@ -95,6 +95,8 @@ pub(crate) fn render_compose_settings_gradle(
         ("packages/modules/svg/android", "nve-svg-android"),
         ("packages/modules/svg/compose", "nve-svg-compose"),
         ("packages/modules/system-env/android", "nve-system-env-android"),
+        ("packages/modules/text-input/android", "nve-text-input-android"),
+        ("packages/modules/text-input/compose", "nve-text-input-compose"),
         ("packages/modules/toggle/android", "nve-toggle-android"),
         ("packages/modules/toggle/compose", "nve-toggle-compose"),
         ("packages/packs/standard-android", "nve-standard-android"),

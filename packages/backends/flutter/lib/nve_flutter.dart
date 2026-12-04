@@ -21,3 +21,4 @@ export 'src/nve_paired_surface.dart';
 export 'src/scene_painter.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';
+export 'src/table_overlay.dart';

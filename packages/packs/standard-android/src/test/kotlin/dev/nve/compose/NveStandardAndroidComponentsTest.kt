@@ -3,6 +3,7 @@ package dev.nve.compose
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.view.View
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.compose.ui.geometry.Size
@@ -51,6 +52,10 @@ import dev.nve.modules.svg.SvgFixture
 import dev.nve.modules.svg.SvgPicture
 import dev.nve.modules.svg.compose.NveSvgComposeComponent
 import dev.nve.modules.svg.generated.NveSvgTables
+import dev.nve.modules.textinput.NveTextInputAndroidComponent
+import dev.nve.modules.textinput.compose.NveTextInputComposeComponent
+import dev.nve.modules.textinput.compose.NveTextInputSnapshot
+import dev.nve.modules.textinput.generated.NveTextInputTables
 import dev.nve.modules.toggle.NveToggleAndroidComponent
 import dev.nve.modules.toggle.compose.NveToggleComposeComponent
 import dev.nve.modules.toggle.generated.NveToggleTables
@@ -138,11 +143,11 @@ class NveStandardAndroidComponentsTest {
     }
 
     @Test
-    fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
+    fun standardPackRegistersResolvesAndPaintsAllNineComponentsInOneScene() {
         val compose = NveStandardAndroidComponents.composeRegistry()
         val android = NveStandardAndroidComponents.androidRegistry()
-        assertEquals(8, compose.size)
-        assertEquals(8, android.size())
+        assertEquals(9, compose.size)
+        assertEquals(9, android.size())
 
         val svgBytes = SvgFixture.picture
         val drawListBytes = buildDrawListBytes()
@@ -160,6 +165,7 @@ class NveStandardAndroidComponentsTest {
             .node(7, 1, 110f, 110f, 140f, 32f) // date-text
             .node(8, 1, 0f, 150f, 200f, 90f) // charts
             .node(9, 1, 210f, 150f, 40f, 40f) // image
+            .node(10, 1, 0f, 250f, 200f, 40f) // text-input
 
         scene.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
             .set(1, NveTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -172,6 +178,7 @@ class NveStandardAndroidComponentsTest {
         val dateTextTbl = scene.table(NveDateTextTables.DateText.KEY, NveDateTextTables.DateText.WORDS)
         val chartsTbl = scene.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
         val imageTbl = scene.table(NveImageTables.Image.KEY, NveImageTables.Image.WORDS)
+        val inputTbl = scene.table(NveTextInputTables.TextInput.KEY, NveTables.TextInput.WORDS)
 
         svgTbl.set(2, NveSvgTables.Svg.PICTURE, 10)
         canvasTbl.set(3, NveCanvasTables.Canvas.DRAW_LIST, 11)
@@ -190,6 +197,8 @@ class NveStandardAndroidComponentsTest {
             .set(8, NveChartsTables.Chart.TITLE, "Bench")
         imageTbl.set(9, NveImageTables.Image.SRC, 13)
             .set(9, NveImageTables.Image.ALT, "Pack image")
+        inputTbl.set(10, NveTextInputTables.TextInput.VALUE, "hello pack")
+            .set(10, NveTextInputTables.TextInput.PLACEHOLDER, "Enter text")
 
         scene.primary(2, 1)
             .primary(3, 2)
@@ -199,6 +208,7 @@ class NveStandardAndroidComponentsTest {
             .primary(7, 6)
             .primary(8, 7)
             .primary(9, 8)
+            .primary(10, 9)
 
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
@@ -268,7 +278,13 @@ class NveStandardAndroidComponentsTest {
         assertNotNull("Compose image decoded real inline PNG", composeDecoded)
         assertEquals(imgColor, composeDecoded!!.getPixel(1, 1))
 
-        // 2. Android Views: all 8 components (7 paint leaves + native ImageView) resolve and render.
+        val inputNode = state[scene.id(10)]!!
+        assertTrue(compose.componentAtSlot(inputNode.componentSlot) is NveTextInputComposeComponent)
+        val inputSnap = inputNode.component as NveTextInputSnapshot
+        assertEquals("hello pack", inputSnap.value)
+        assertEquals("Enter text", inputSnap.placeholder)
+
+        // 2. Android Views: all 9 components (7 paint leaves + ImageView + EditText) resolve and render.
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(11, DrawList.KIND, ByteBuffer.wrap(drawListBytes))
@@ -306,6 +322,10 @@ class NveStandardAndroidComponentsTest {
         val ivBmp = (iv.drawable as? BitmapDrawable)?.bitmap
         assertNotNull("Android Views ImageView decoded inline PNG", ivBmp)
         assertEquals(imgColor, ivBmp!!.getPixel(1, 1))
+
+        val edit = renderer.viewOf(scene.id(10)) as EditText
+        assertEquals("hello pack", edit.text.toString())
+        assertEquals("Enter text", edit.hint.toString())
     }
 
     @Test

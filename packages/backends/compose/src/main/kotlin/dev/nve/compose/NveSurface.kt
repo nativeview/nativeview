@@ -261,7 +261,7 @@ private fun NveNodeContent(
                 .nveSemantics(node, visible)
                 .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
-            comp.Content(node, snapshot, base) {
+            comp.Content(node, snapshot, base, controller, visible) {
                 for (child in node.children) NveNodeContent(scene, child, controller, visible)
             }
         } else {
@@ -292,9 +292,8 @@ private fun NveNodeContent(
                         BasicText(node.text, base, style = style)
                     }
                 }
-                NveNodeKind.INPUT -> NveTextField(node, base, controller, enabled = visible && !node.semantics.disabled)
                 NveNodeKind.SCROLL -> NveScrollContainer(scene, node, base, controller, visible)
-                NveNodeKind.CONTAINER -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
+                else -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
             }
         }
     }

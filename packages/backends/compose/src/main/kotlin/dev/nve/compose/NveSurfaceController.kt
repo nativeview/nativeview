@@ -21,6 +21,7 @@ import dev.nve.host.CloseKeyPress
 import dev.nve.host.EventRingReader
 import dev.nve.host.EventSink
 import dev.nve.host.FrameHost
+import dev.nve.host.Key64
 import dev.nve.host.KeySend
 import dev.nve.host.NativeRuntime
 import dev.nve.host.OverlaySlab
@@ -409,13 +410,20 @@ class NveSurfaceController(
         host.send { it.press(nodeId, now(), xDp, yDp) }
     }
 
-    fun textChanged(nodeId: Int, text: String) {
-        host.send { it.textChange(nodeId, now(), text) }
-    }
-
-    fun submit(nodeId: Int, text: String) {
-        host.send { it.submit(nodeId, now(), text) }
-    }
+    /** Dispatches a module-defined table event carrying a validated UTF-8 text payload. */
+    fun sendTableEventText(
+        tableKey: Key64,
+        eventId: Int,
+        nodeId: Int,
+        text: String,
+        flags: Int = 0,
+        p0: Int = 0,
+        p1: Int = 0,
+        p2: Int = 0,
+        p3: Int = 0,
+        p4: Int = 0,
+        p5: Int = 0,
+    ): Int = host.send { it.tableEventText(tableKey, eventId, nodeId, now(), flags, p0, p1, p2, p3, p4, p5, text) }
 
     fun focusChanged(nodeId: Int, focused: Boolean) {
         if (focused) focusedNodeId = nodeId else if (focusedNodeId == nodeId) focusedNodeId = 0

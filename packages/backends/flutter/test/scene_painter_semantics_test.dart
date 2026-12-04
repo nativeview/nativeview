@@ -91,25 +91,19 @@ void main() {
       expect(pixelAt(px, 100, 70, 10), _white, reason: 'opacity 0 skips the subtree');
     });
 
-    testWidgets('text and text-input placeholder use inherited typography', (tester) async {
+    testWidgets('text uses inherited typography', (tester) async {
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
       final label = b.node(const Rect.fromLTWH(0, 0, 100, 20), parent: root);
-      final input = b.node(const Rect.fromLTWH(0, 50, 100, 40), parent: root);
       _fill(b, root, packRgba(255, 255, 255));
       b
         ..explicit(typographyShape, root, [TypographyTable.color, TypographyTable.fontSize])
         ..bits(typographyShape, root, TypographyTable.color, packRgba(255, 0, 0))
         ..f32(typographyShape, root, TypographyTable.fontSize, 10)
-        ..str(textShape, label, TextTable.text, 'MM')
-        ..str(textInputShape, input, TextInputTable.placeholder, 'Search');
+        ..str(textShape, label, TextTable.text, 'MM');
       final px = (await tester.runAsync(() => _paint(b)))!;
       expect(pixelAt(px, 100, 3, 5), _red, reason: 'Ahem glyph box in the inherited color');
       expect(pixelAt(px, 100, 40, 5), _white, reason: 'two 10pt glyphs end at x = 20');
-      // Vertically centered: top = (40 - 10 * 1.35) / 2 = 13.25 → glyph rows 63..73.
-      expect(pixelAt(px, 100, 3, 58), _white);
-      final (r, g, bl, _) = pixelAt(px, 100, 3, 68);
-      expect((r, g, bl) != (255, 255, 255) && bl > r, isTrue, reason: 'placeholder slate color ($r,$g,$bl)');
     });
 
     testWidgets('multi-run paragraph paints per-run colors and skips inline children as boxes', (tester) async {
@@ -385,7 +379,6 @@ void main() {
       final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
       final button = b.node(const Rect.fromLTWH(0, 0, 100, 40), parent: root);
       final heading = b.node(const Rect.fromLTWH(0, 40, 100, 40), parent: root);
-      final password = b.node(const Rect.fromLTWH(0, 80, 100, 40), parent: root);
       final hidden = b.node(const Rect.fromLTWH(100, 0, 100, 40), parent: root);
       final hiddenKid = b.node(const Rect.fromLTWH(100, 0, 100, 40), parent: hidden);
       final clipper = b.node(const Rect.fromLTWH(100, 100, 50, 50), parent: root);
@@ -401,9 +394,6 @@ void main() {
         ..optBits(a11yShape, heading, AccessibilityTable.role, NveAriaRole.heading)
         ..optBits(a11yShape, heading, AccessibilityTable.live, NveAriaLive.off)
         ..str(textShape, heading, TextTable.text, 'Settings')
-        ..str(textInputShape, password, TextInputTable.value, 'héllo')
-        ..bits(textInputShape, password, TextInputTable.secure, 1)
-        ..str(textInputShape, password, TextInputTable.placeholder, 'Password')
         ..bits(a11yShape, hidden, AccessibilityTable.hidden, 1)
         ..str(textShape, hiddenKid, TextTable.text, 'secret')
         ..bits(visualShape, clipper, VisualTable.overflowX, NveOverflow.hidden)
@@ -424,15 +414,13 @@ void main() {
       final asm = NveCanvasSemanticsAssembler();
       final nodes = asm.build(b.tree(), const Rect.fromLTWH(0, 0, 200, 200), (id, c) => taps.add((id, c)));
       final data = {for (final n in nodes) n.getSemanticsData().label: n.getSemanticsData()};
-      expect(data.keys, ['Save', 'Settings', 'Password', 'Wi-Fi', 'visible again'],
+      expect(data.keys, ['Save', 'Settings', 'Wi-Fi', 'visible again'],
           reason: 'aria-hidden, presentation, clipped, opacity 0, and visibility:hidden are not exposed');
       expect(data['Save']!.flagsCollection.isButton, isTrue);
       expect(data['Save']!.rect, const Rect.fromLTWH(0, 0, 100, 40));
       expect(data['Settings']!.flagsCollection.isHeader, isTrue);
       expect(data['Settings']!.flagsCollection.isLiveRegion, isFalse);
       expect(data['Settings']!.hasAction(SemanticsAction.tap), isFalse);
-      expect(data['Password']!.flagsCollection.isTextField, isTrue);
-      expect(data['Password']!.value, '•••••', reason: 'secure value masked per code point');
       expect(data['Wi-Fi']!.flagsCollection.isToggled, Tristate.isTrue);
       expect(data['Wi-Fi']!.flagsCollection.isLiveRegion, isTrue);
       final saveNode = nodes.first;

@@ -70,6 +70,8 @@ dependencies {
     api("dev.nve:nve-svg-android")
     api("dev.nve:nve-svg-compose")
     api("dev.nve:nve-system-env-android")
+    api("dev.nve:nve-text-input-android")
+    api("dev.nve:nve-text-input-compose")
     api("dev.nve:nve-toggle-android")
     api("dev.nve:nve-toggle-compose")
 

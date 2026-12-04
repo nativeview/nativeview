@@ -47,6 +47,8 @@ dependencies:
     path: ../../modules/svg/flutter
   nve_system_env_dart:
     path: ../../modules/system-env/dart
+  nve_text_input_flutter:
+    path: ../../modules/text-input/flutter
   nve_toggle_flutter:
     path: ../../modules/toggle/flutter
 

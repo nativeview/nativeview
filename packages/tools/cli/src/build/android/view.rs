@@ -240,6 +240,7 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/modules/linking/android/src/main/java"),
         sdk.join("packages/modules/media-fit/android/src/main/java"),
         sdk.join("packages/modules/svg/android/src/main/java"),
+        sdk.join("packages/modules/text-input/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];
     let mut java_sources = collect_files_with_ext(&java_roots, "java")?;

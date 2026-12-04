@@ -117,6 +117,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
+    /** Sets the `value_generation` scene fact token for node [index]. */
+    fun valueGeneration(index: Int, gen: Int): TestScene {
+        builder.valueGeneration(index, gen)
+        return this
+    }
+
     fun build(): Pair<LongArray, Array<ByteBuffer?>> {
         builder.frame(frameId, epoch)
         dirty?.let { builder.dirty(*it) }

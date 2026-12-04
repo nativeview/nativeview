@@ -7,7 +7,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
@@ -55,7 +54,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final NveViewStyle.ViewState rootStyle = new NveViewStyle.ViewState();
     private final Map<Integer, NveViewNode> nodes = new HashMap<>();
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
-    private final NveTextInputs inputs;
     private final NveAndroidComponentRegistry components;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final IntConsumer invalidateNode = this::invalidateNodeById;
@@ -86,12 +84,37 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         this.root = root;
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.overlayLayer = new NveOverlayLayer(context, root);
-        this.inputs = new NveTextInputs(context, this);
         this.components = components != null ? components : new NveAndroidComponentRegistry();
     }
 
     public void registerComponent(NveAndroidComponent component) { components.register(component); }
     public NveAndroidComponentRegistry components() { return components; }
+
+    /** Applies resolved inherited {@code nve.typography} to any Android {@link TextView} (shared with module leaves). */
+    public static void applyTextStyle(TextView view, SceneSemantics.TextStyle style) {
+        if (view != null && style != null) NveViewStyle.applyText(view, style);
+    }
+
+    /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
+    public boolean focusNode(int nodeId) {
+        final NveViewNode n = nodes.get(nodeId);
+        if (n == null) return false;
+        if (n.component instanceof NveAndroidNativeViewComponent) {
+            return ((NveAndroidNativeViewComponent) n.component).focus(n.view);
+        }
+        return n.view.requestFocus();
+    }
+
+    /** Clears native focus from realized node {@code nodeId}, delegating to native-view components when present. */
+    public boolean blurNode(int nodeId) {
+        final NveViewNode n = nodes.get(nodeId);
+        if (n == null) return false;
+        if (n.component instanceof NveAndroidNativeViewComponent) {
+            return ((NveAndroidNativeViewComponent) n.component).blur(n.view);
+        }
+        n.view.clearFocus();
+        return true;
+    }
 
     private void invalidateNodeById(int nodeId) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -131,6 +154,7 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NveViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
+        components.notifyReconcile(true);
         try {
             tables.bind(s);
             final boolean componentsRebound = components.bind(s);
@@ -145,6 +169,7 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
         } finally {
+            components.notifyReconcile(false);
             reconciling = false;
         }
     }
@@ -361,41 +386,24 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
         }
         bindPress(n, pressable, surface);
-        switch (kind) {
-            case TEXT: {
-                final TextView tv = (TextView) n.view;
-                final int pSlot = s.paragraphSlot(i);
-                if (pSlot >= 0) {
-                    final ParagraphSlabs ps = s.paragraphs();
-                    NveViewStyle.applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
-                    final int rOff = ps.runOffset(pSlot);
-                    final int rLen = ps.runCount(pSlot);
-                    if (rLen > 0) {
-                        tv.setText(NveViewStyle.buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
-                    } else {
-                        final String text = ps.text(pSlot);
-                        if (!text.contentEquals(tv.getText())) tv.setText(text);
-                    }
+        if (kind == Kind.TEXT) {
+            final TextView tv = (TextView) n.view;
+            final int pSlot = s.paragraphSlot(i);
+            if (pSlot >= 0) {
+                final ParagraphSlabs ps = s.paragraphs();
+                NveViewStyle.applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
+                final int rOff = ps.runOffset(pSlot);
+                final int rLen = ps.runCount(pSlot);
+                if (rLen > 0) {
+                    tv.setText(NveViewStyle.buildParagraphSpannable(ps, pSlot, rOff, rLen, density));
                 } else {
-                    final String text = s.text(tables.text, s.rowOf(tables.text, i), NveTables.Text.TEXT);
+                    final String text = ps.text(pSlot);
                     if (!text.contentEquals(tv.getText())) tv.setText(text);
                 }
-                break;
+            } else {
+                final String text = s.text(tables.text, s.rowOf(tables.text, i), NveTables.Text.TEXT);
+                if (!text.contentEquals(tv.getText())) tv.setText(text);
             }
-            case INPUT: {
-                final EditText edit = (EditText) n.view;
-                NveViewStyle.applyInput(edit, n.style, tables, s, i);
-                NveViewStyle.applyText(edit, textStyle.resolve(s, tables, i));
-                final String value = s.text(tables.input, s.rowOf(tables.input, i), NveTables.TextInput.VALUE);
-                n.value = value;
-                if (!NveViewStyle.hasActiveComposingSpan(edit.getText())) {
-                    n.lastDispatchedValue = value;
-                    NveTextInputs.showValue(edit, value);
-                }
-                break;
-            }
-            default:
-                break;
         }
         return created;
     }
@@ -414,8 +422,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 tv.setPadding(0, 0, 0, 0);
                 return new NveViewNode(id, kind, tv, null, 0);
             }
-            case INPUT:
-                return new NveViewNode(id, kind, inputs.create(id, surface), null, 0);
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {
@@ -470,7 +476,7 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void bindPress(NveViewNode n, boolean pressable, FrameHost surface) {
-        if (n.kind == Kind.INPUT || n.kind == Kind.SCROLL) return;
+        if (n.kind == Kind.SCROLL) return;
         if (n.component instanceof NveAndroidNativeViewComponent && !pressable) return;
         if (!pressable) {
             n.view.setOnClickListener(null);

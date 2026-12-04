@@ -23,10 +23,6 @@ final class NveViewNode {
     /** Renderer pass that last synced this node / sized its scroll content. */
     int boundPass;
     int sizedPass;
-    /** Runtime value of an input as of the last applied frame. */
-    String value = "";
-    /** Last committed text value sent to or accepted from the runtime (dedupes submit/finishComposingText). */
-    String lastDispatchedValue = "";
     float x;
     float y;
     float w = -1f;

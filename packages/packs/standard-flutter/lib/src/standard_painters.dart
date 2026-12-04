@@ -7,11 +7,13 @@ import 'package:nve_blur_flutter/nve_blur_flutter.dart';
 import 'package:nve_canvas_flutter/nve_canvas_flutter.dart';
 import 'package:nve_charts_flutter/nve_charts_flutter.dart';
 import 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart' hide ImageTable, NveImageFit, NveImageSampling;
+import 'package:nve_flutter/nve_flutter.dart'
+    hide ImageTable, NveAutofillHint, NveImageFit, NveImageSampling, NveInputKind, NveInputMode, TextInputTable;
 import 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
 import 'package:nve_image_flutter/nve_image_flutter.dart';
 import 'package:nve_progress_flutter/nve_progress_flutter.dart';
 import 'package:nve_svg_flutter/nve_svg_flutter.dart';
+import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
 import 'package:nve_toggle_flutter/nve_toggle_flutter.dart';
 
 /// Appends the standard component [NveTablePainter]s onto [target].
@@ -32,12 +34,29 @@ void registerStandardFlutterPainters(
     NveProgressTablePainter(nowEpochSeconds: nowEpochSeconds),
     NveDateTextTablePainter(nowEpochSeconds: nowEpochSeconds),
     NveChartTablePainter(chartPainter),
+    NveTextInputTablePainter(),
   ]);
 }
 
 /// Appends the standard component [NveTableLayerPainter]s (`nve.blur_surface`) onto [target].
 void registerStandardFlutterLayerPainters(List<NveTableLayerPainter> target) {
   target.add(NveBlurTableLayerPainter());
+}
+
+/// Appends the standard interactive [NveTableOverlay]s (`nve.text_input`) onto [target].
+void registerStandardFlutterOverlays(List<NveTableOverlay<NveOverlayNodeSnapshot>> target) {
+  target.add(const NveTextInputFlutterOverlay());
+}
+
+/// Builds the standard list of interactive Flutter [NveTableOverlay]s (`nve.text_input`),
+/// optionally followed by [extra].
+List<NveTableOverlay<NveOverlayNodeSnapshot>> standardFlutterOverlays({
+  Iterable<NveTableOverlay<NveOverlayNodeSnapshot>> extra = const <NveTableOverlay<NveOverlayNodeSnapshot>>[],
+}) {
+  final overlays = <NveTableOverlay<NveOverlayNodeSnapshot>>[];
+  registerStandardFlutterOverlays(overlays);
+  overlays.addAll(extra);
+  return overlays;
 }
 
 /// Builds the standard list of Flutter component [NveTablePainter]s, optionally followed by [extra].

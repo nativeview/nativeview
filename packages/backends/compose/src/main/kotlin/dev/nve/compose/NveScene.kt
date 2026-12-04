@@ -55,19 +55,6 @@ data class NveTextRun(
     val fontFamily: String = "",
 )
 
-/** `nve.text_input` state. */
-data class NveInput(
-    val value: String,
-    val placeholder: String,
-    val secure: Boolean,
-    val multiline: Boolean,
-    val readOnly: Boolean,
-    val inputKind: Int,
-    val inputMode: Int = NveTables.Values.InputMode.TEXT,
-    val autofill: Int? = null,
-    val maxLength: Int = 0,
-)
-
 /** Published ABI v9 top-layer overlay descriptor in viewport dp coordinates. */
 data class NveOverlay(
     val id: Int,
@@ -110,7 +97,6 @@ data class NveNode(
     val text: String = "",
     val textStyle: NveTextStyle = NveTextStyle(),
     val runs: List<NveTextRun> = emptyList(),
-    val input: NveInput? = null,
     /** Published table slot of a pluggable Compose component (`-1` for core nodes). */
     val componentSlot: Int = -1,
     /** Compose-immutable snapshot captured for a pluggable component (`null` for core nodes). */

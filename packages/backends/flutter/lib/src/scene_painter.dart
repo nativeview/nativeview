@@ -1,7 +1,7 @@
 /// Paints a published `libnve_runtime` scene onto a Flutter [Canvas] straight from its tables:
 /// `Visual` (fill, border, radius, opacity, visibility, overflow clip, z-order), `Transform`,
-/// inherited `Typography`, `TextContent`, `TextInput`, scroll shifts, and module tables
-/// dispatched via 128-slot dense [NveTablePainter] / [NveTableLayerPainter] tables.
+/// inherited `Typography`, `TextContent`, scroll shifts, and module tables dispatched via
+/// 128-slot dense [NveTablePainter] / [NveTableLayerPainter] tables.
 library;
 
 import 'dart:math' as math;
@@ -37,6 +37,9 @@ final class NvePaintContext {
   final NveSceneResources? resources;
   final String? defaultFontFamily;
 
+  /// Resolved inherited `Typography` style of the node currently being painted.
+  NveTextStyle textStyle = const NveTextStyle();
+
   Canvas get canvas => paintingContext?.canvas ?? _canvas!;
 }
 
@@ -50,8 +53,13 @@ abstract class NveTablePainter {
   /// Optional fallback semantic label for nodes carrying [tableKey] when no explicit
   /// `Accessibility.label` is set.
   String? semanticLabel(SceneReader scene, TableReader table, int row, int index) => null;
+  /// Optional fallback semantic value for nodes carrying [tableKey] when no explicit
+  /// `Accessibility.value_text` is set.
+  String? semanticValue(SceneReader scene, TableReader table, int row, int index) => null;
   /// Whether nodes carrying [tableKey] expose the Flutter `isImage` semantics flag by default.
   bool isSemanticImage(SceneReader scene, TableReader table, int row, int index) => false;
+  /// Whether nodes carrying [tableKey] expose the Flutter `isTextField` semantics flag by default.
+  bool isSemanticTextField(SceneReader scene, TableReader table, int row, int index) => false;
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
   void dispose() {}
 }
@@ -76,8 +84,6 @@ final class NveScenePainter {
 
   static Key64 _tablePainterKey(NveTablePainter p) => p.tableKey;
   static Key64 _layerPainterKey(NveTableLayerPainter p) => p.tableKey;
-
-  static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
   /// Reused for every solid fill (overlay scrims from the item's `backdrop_color`, backgrounds,
   /// opacity layers): painting allocates no `Paint` per node or per frame.
@@ -129,11 +135,12 @@ final class NveScenePainter {
   bool _painting = false;
   NveSceneResources? _resources;
   String? _defaultFontFamily;
-  TableReader? _typo, _textTable, _input, _transform;
+  Set<int>? _suppressedNodes;
+  TableReader? _typo, _textTable, _transform;
   late NveSlotDispatch<NveTablePainter> _painterDispatch;
   late NveSlotDispatch<NveTableLayerPainter> _layerDispatch;
 
-  int _typoSlot = -1, _textSlot = -1, _inputSlot = -1, _transformSlot = -1;
+  int _typoSlot = -1, _textSlot = -1, _transformSlot = -1;
   int _resolvedEpoch = -1;
   int _resolvedLayoutHash = 0;
   bool _slotsResolved = false;
@@ -146,25 +153,26 @@ final class NveScenePainter {
 
     _typoSlot = s.findTable(TypographyTable.key)?.slot ?? -1;
     _textSlot = s.findTable(TextTable.key)?.slot ?? -1;
-    _inputSlot = s.findTable(TextInputTable.key)?.slot ?? -1;
     _transformSlot = s.findTable(TransformTable.key)?.slot ?? -1;
     _painterDispatch.resolve(s);
     _layerDispatch.resolve(s);
   }
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
-  void paint(Canvas canvas, NveSceneTree tree, Offset origin, {NveSceneResources? resources, String? defaultFontFamily}) =>
-      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily);
+  void paint(Canvas canvas, NveSceneTree tree, Offset origin,
+          {NveSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes}) =>
+      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
   /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NveSceneTree tree, Offset origin,
-      {NveSceneResources? resources, String? defaultFontFamily}) {
+      {NveSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes}) {
     final s = tree.s;
     _ensureSlots(s);
     final active = _layerDispatch.hasAnyLiveRows(s);
-    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily);
+    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily,
+        suppressedNodes);
   }
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
@@ -174,7 +182,7 @@ final class NveScenePainter {
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NveSceneTree tree, Offset origin,
-      NveSceneResources? resources, String? defaultFontFamily) {
+      NveSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes) {
     final root = tree.root;
     if (root < 0 || _painting) return;
     final saveCount = canvas?.getSaveCount();
@@ -182,13 +190,12 @@ final class NveScenePainter {
     try {
       final s = tree.s;
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
-      _resources = resources; _defaultFontFamily = defaultFontFamily;
+      _resources = resources; _defaultFontFamily = defaultFontFamily; _suppressedNodes = suppressedNodes;
       _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily);
       tree.walk(_walk);
       _ensureSlots(s);
       _typo = _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
       _textTable = _textSlot >= 0 ? s.tableAtSlot(_textSlot) : null;
-      _input = _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
       _transform = _transformSlot >= 0 ? s.tableAtSlot(_transformSlot) : null;
       _painterDispatch.bindFrame(s);
       if (pc != null) _layerDispatch.bindFrame(s);
@@ -210,8 +217,8 @@ final class NveScenePainter {
       if (saveCount != null) canvas!.restoreToCount(saveCount);
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
-      _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _transform = null;
-      _resources = null; _defaultFontFamily = null; _painting = false;
+      _rawCanvas = _paintingContext = null; _typo = _textTable = _transform = null;
+      _resources = null; _defaultFontFamily = null; _suppressedNodes = null; _painting = false;
     }
   }
 
@@ -322,10 +329,7 @@ final class NveScenePainter {
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NveTextStyle style) {
     final s = _tree.s;
-    final inputRow = s.rowOf(_input, index);
-    if (inputRow >= 0) {
-      _paintInput(_input!, inputRow, index, rect, style);
-    } else if (s.paragraphSlot(index) case final pSlot when pSlot >= 0) {
+    if (s.paragraphSlot(index) case final pSlot when pSlot >= 0) {
       _paintParagraph(pSlot, rect, style);
     } else if (s.rowOf(_textTable, index) case final tr when tr >= 0) {
       final text = s.str(_textTable!, tr, TextTable.text);
@@ -333,7 +337,8 @@ final class NveScenePainter {
         _layout(text, style, rect.width, style.maxLines).paint(_canvas, rect.topLeft);
       }
     }
-    if (_painterDispatch.isActive) {
+    if (_painterDispatch.isActive && !(_suppressedNodes?.contains(s.nodeId(index)) ?? false)) {
+      _ctx.textStyle = style;
       final match = _painterDispatch.matchSlot(s, index);
       if (match >= 0) {
         _paintTableSlot(s, index, match, rect, radius);
@@ -347,6 +352,7 @@ final class NveScenePainter {
       }
     }
     if (_paintingContext case final pc? when _layerDispatch.isActive) {
+      _ctx.textStyle = style;
       final match = _layerDispatch.matchSlot(s, index);
       if (match >= 0) {
         _paintLayerSlot(pc, s, index, match, rect, rrect, radius);
@@ -372,49 +378,6 @@ final class NveScenePainter {
     final table = _layerDispatch.tableAt(slot)!, lp = _layerDispatch.itemAt(slot);
     void emit(PaintingContext c, Offset _) => _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
     radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
-  }
-
-  void _paintInput(TableReader t, int row, int index, Rect rect, NveTextStyle style) {
-    final s = _tree.s;
-    final value = s.str(t, row, TextInputTable.value);
-    final secure = t.boolean(row, TextInputTable.secure);
-    final multiline = t.boolean(row, TextInputTable.multiline);
-    final shown = value.isEmpty ? s.str(t, row, TextInputTable.placeholder) : (secure ? '•' * value.runes.length : value);
-    if (shown.isEmpty) {
-      return;
-    }
-    final inner = _inputInnerRect(index, rect, style.fontSize);
-    final p = _layout(shown, style, inner.width, multiline ? null : 1,
-        colorOverride: value.isEmpty ? _placeholderColor : null);
-    _canvas
-      ..save()
-      ..clipRect(rect)
-      ..translate(inner.left, inner.top);
-    p.paint(_canvas, Offset.zero);
-    _canvas.restore();
-  }
-
-  /// Content box of a text input: `Layout` point paddings, else vertically centered (matches the
-  /// native backends' `compute_text_input_inner_rect`).
-  Rect _inputInnerRect(int index, Rect rect, double fontSize) {
-    final layout = _tree.layout;
-    final row = _tree.s.rowOf(layout, index);
-    double pad(FieldSpec f) {
-      if (row < 0) {
-        return 0;
-      }
-      final l = layout!.length(row, f);
-      return l.unit == LengthUnit.points ? math.max(0.0, l.value) : 0.0;
-    }
-
-    final left = pad(LayoutTable.paddingLeft), right = pad(LayoutTable.paddingRight);
-    var top = pad(LayoutTable.paddingTop);
-    final bottom = pad(LayoutTable.paddingBottom);
-    if (top == 0 && bottom == 0 && rect.height > fontSize * 1.4) {
-      top = math.max(0.0, (rect.height - fontSize * 1.35) / 2);
-    }
-    return Rect.fromLTWH(rect.left + left, rect.top + top, math.max(1.0, rect.width - left - right),
-        math.max(1.0, rect.height - top - bottom));
   }
 
   void _paintParagraph(int pSlot, Rect rect, NveTextStyle style) {

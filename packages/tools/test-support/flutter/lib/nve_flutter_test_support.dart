@@ -242,6 +242,17 @@ final class SceneBuilder {
     return kinds;
   }
 
+  final Map<int, int> _valueGenerations = <int, int>{};
+  void valueGeneration(int index, int gen) => _valueGenerations[index] = gen;
+  Uint8List _valueGenerationsOf(int cap) {
+    final out = Uint8List(cap * 4);
+    final bd = ByteData.sublistView(out);
+    _valueGenerations.forEach((index, gen) {
+      if (index >= 0 && index < cap) bd.setUint32(index * 4, gen, Endian.little);
+    });
+    return out;
+  }
+
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
   /// Appends an open `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`), anchored
@@ -342,6 +353,7 @@ final class SceneBuilder {
       facts: sceneFactEntries(
           topLayerStates: _topLayerStates(cap),
           boxKinds: _boxKindsOf(cap),
+          valueGeneration: _valueGenerationsOf(cap),
           closeTarget: closeTarget,
           topmostModal: topmostModal),
     );

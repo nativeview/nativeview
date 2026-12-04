@@ -199,6 +199,8 @@ public final class PackedSceneBuilder {
     private int topmostModalIndex;
     /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
     private final byte[] boxKinds;
+    /** The {@code value_generation} scene fact per node slot ({@code 0} by default). */
+    private final int[] valueGenerations;
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -218,6 +220,7 @@ public final class PackedSceneBuilder {
         nodeToParagraph = new int[capacity];
         rects = new float[capacity * 4];
         boxKinds = new byte[capacity];
+        valueGenerations = new int[capacity];
         java.util.Arrays.fill(generation, 1);
         java.util.Arrays.fill(primary, NveAbi.PRIMARY_SLOT_NONE);
         java.util.Arrays.fill(nodeToParagraph, NveRuntimeAbi.PARAGRAPH_NONE);
@@ -410,6 +413,12 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** Sets the {@code value_generation} scene fact token for {@code nodeIndex}. */
+    public PackedSceneBuilder valueGeneration(int nodeIndex, int gen) {
+        if (nodeIndex >= 0 && nodeIndex < capacity) valueGenerations[nodeIndex] = gen;
+        return this;
+    }
+
     /** The runtime's default overlay scrim, rgba(15, 23, 42, 140). */
     public static final int DEFAULT_BACKDROP_COLOR = 15 | 23 << 8 | 42 << 16 | 140 << 24;
 
@@ -556,7 +565,9 @@ public final class PackedSceneBuilder {
         for (int i = 0; i < capacity; i++) bkBuf.put(i, boxKinds[i]);
         s[S_FACT_BOX_KINDS] = bkBuf;
         s[S_FACT_IMAGE_DEST_RECT] = buf(capacity * 16);
-        s[S_FACT_VALUE_GENERATION] = buf(capacity * 4);
+        final ByteBuffer vgBuf = buf(capacity * 4);
+        for (int i = 0; i < capacity; i++) vgBuf.putInt(i * 4, valueGenerations[i]);
+        s[S_FACT_VALUE_GENERATION] = vgBuf;
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }

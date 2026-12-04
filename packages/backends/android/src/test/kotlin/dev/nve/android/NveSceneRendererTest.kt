@@ -5,7 +5,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
@@ -61,13 +60,13 @@ class NveSceneRendererTest : RendererTestBase() {
     fun aNewSceneEpochDropsEveryViewAndItsState() {
         val first = scene(1, epoch = 0)
         apply(first)
-        val edit = view(first, 4) as EditText
+        val item = view(first, 4)
         val scroller = view(first, 6)
         apply(scene(2, epoch = 1))
         val again = scene(2, epoch = 1)
-        assertNotSame("same id, new epoch: a fresh view", edit, view(again, 4))
+        assertNotSame("same id, new epoch: a fresh view", item, view(again, 4))
         assertNotSame(scroller, view(again, 6))
-        assertTrue("old views left the tree", edit.parent == null && scroller.parent == null)
+        assertTrue("old views left the tree", item.parent == null && scroller.parent == null)
         assertEquals(1, renderer.contentRoot().childCount)
     }
 
@@ -297,7 +296,7 @@ class NveSceneRendererTest : RendererTestBase() {
         val visual = s.table(NveTables.Visual.KEY, NveTables.Visual.WORDS)
         s.set(visual, 5, NveTables.Visual.VISIBILITY, NveTables.Values.Visibility.HIDDEN).set(visual, 5, NveTables.Visual.OPACITY, 1f)
         apply(s)
-        assertFalse("interaction.disabled disables the EditText", view(s, 4).isEnabled)
+        assertFalse("interaction.disabled disables the view", view(s, 4).isEnabled)
         assertEquals(View.INVISIBLE, view(s, 5).visibility)
         val enabled = scene(2).also { it.dirty = intArrayOf(4) }
         apply(enabled)

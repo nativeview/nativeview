@@ -328,6 +328,8 @@ android = "compose"
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/android\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/text-input/android\") { name = \"nve-text-input-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/text-input/compose\") { name = \"nve-text-input-compose\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/packs/standard-android\")"));
     assert!(!base_settings.contains("dev.nve:camera"));
 

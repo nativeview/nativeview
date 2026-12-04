@@ -77,6 +77,17 @@ public final class NveAndroidComponentRegistry {
         }
     }
 
+    /** Notifies all registered native-view components when frame reconciliation starts or ends. */
+    void notifyReconcile(boolean start) {
+        for (NveAndroidComponent comp : slots.values()) {
+            if (comp instanceof NveAndroidNativeViewComponent) {
+                final NveAndroidNativeViewComponent nv = (NveAndroidNativeViewComponent) comp;
+                if (start) nv.onReconcileStart();
+                else nv.onReconcileEnd();
+            }
+        }
+    }
+
     /** Clears per-node state in every registered component (epoch reset / renderer teardown). */
     void clearComponents() {
         for (NveAndroidComponent comp : slots.values()) comp.clear();
