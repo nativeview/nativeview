@@ -94,6 +94,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         })
     }
 
+    /// Returns `true` when this session's store contains at least one row for a registered
+    /// direct-paint plugin (`SkiaTableSystem::paints_directly`), gating `PluginInvalidated` redraws.
+    pub fn has_direct_paint_ops(&self) -> bool {
+        let (_, reg) = self.replica.backend().scene_paint_parts();
+        let store = self.replica.store();
+        reg.any_in_mask(reg.paints_directly_mask(), |s| {
+            store.table_storage(s.slot()).is_some_and(|st| st.row_count > 0)
+        })
+    }
+
     /// Writes the current rasterized [`PixelBuffer`] to a binary `P6` PPM file.
     pub fn write_screenshot_ppm(&self, path: &Path) -> Result<(), DesktopHostError> {
         write_pixel_buffer_ppm(&self.pixel_buffer, path)?;

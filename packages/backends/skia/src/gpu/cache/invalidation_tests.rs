@@ -279,8 +279,9 @@ fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_dr
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
 fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pictures() {
+    use std::any::Any;
     use std::sync::atomic::AtomicU32;
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+    use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
     use nve_tables::tables::Layout;
     use objc2::rc::Retained;
     use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
@@ -288,8 +289,75 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
 
     use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
     use crate::gpu::ganesh::create_ganesh_offscreen_surface;
-    use crate::gpu::SwapchainExtent;
-    use crate::table_system::SkiaTableRegistry;
+    use crate::gpu::{MemoryPressureLevel, SwapchainExtent};
+    use crate::{DirectPaintCtx, DirectPluginCache};
+    use crate::table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+
+    #[derive(NveTable)]
+    #[nve_table(name = "nve.test.gpu_evict_spy_direct", storage = "sparse")]
+    #[allow(dead_code)]
+    struct SpyDirectPlugin {
+        #[effect(paint)]
+        tag: u32,
+    }
+
+    #[derive(Default)]
+    struct SpyDirectCache {
+        gpu_entries: u32,
+        cpu_entries: u32,
+        evict_calls: Option<Arc<AtomicU32>>,
+    }
+
+    impl DirectPluginCache for SpyDirectCache {
+        fn evict_gpu(&mut self) {
+            self.gpu_entries = 0;
+            if let Some(ref c) = self.evict_calls {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        fn trim_memory(&mut self, _level: MemoryPressureLevel) {
+            self.evict_gpu();
+        }
+        fn clear(&mut self) {
+            self.gpu_entries = 0;
+            self.cpu_entries = 0;
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            self
+        }
+    }
+
+    struct SpyDirectSystem {
+        evict_calls: Arc<AtomicU32>,
+    }
+
+    impl SkiaTableSystem for SpyDirectSystem {
+        fn slot(&self) -> TableSlot {
+            SpyDirectPlugin::slot()
+        }
+        fn paints_directly(&self) -> bool {
+            true
+        }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+            false
+        }
+        fn draw_direct(&self, store: &NodeStore, node: NodeId, ctx: &mut DirectPaintCtx<'_>) {
+            let _ = store.try_row::<SpyDirectPlugin>(node).map(|r| r.tag());
+            ctx.with_cache::<SpyDirectCache, _>(|cache, gpu| {
+                cache
+                    .evict_calls
+                    .get_or_insert_with(|| Arc::clone(&self.evict_calls));
+                if gpu.context_tag() != 0 {
+                    cache.gpu_entries += 1;
+                } else {
+                    cache.cpu_entries += 1;
+                }
+            });
+        }
+    }
 
     let Some(device) = MTLCreateSystemDefaultDevice() else {
         return;
@@ -310,27 +378,43 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let plugin_node = {
+    let (direct_node, plugin_node) = {
         let mut tx = store.tx();
+        let d = tx.create();
+        tx.edit::<Layout>(d).width(Length::points(32.0)).height(Length::points(32.0));
+        tx.edit::<SpyDirectPlugin>(d).tag(1);
         let p = tx.create();
         tx.edit::<Layout>(p).width(Length::points(32.0)).height(Length::points(32.0));
         tx.edit::<ParityPlugin>(p).color_rgba(ColorRgba::rgb(250, 204, 21).to_u32());
-        tx.set_children(NodeId::ROOT, &[p]);
+        tx.set_children(NodeId::ROOT, &[d, p]);
         tx.commit_into(&mut changes);
-        p
+        (d, p)
     };
 
+    let evict_calls = Arc::new(AtomicU32::new(0));
     let mut registry = SkiaTableRegistry::new();
+    registry.register(SpyDirectSystem {
+        evict_calls: Arc::clone(&evict_calls),
+    });
     registry.register(CountingPluginSystem { calls: Arc::new(AtomicU32::new(0)) });
 
     let dl = DisplayList {
-        ops: vec![PaintOp::Plugin {
-            node_id: plugin_node,
-            rect: LayoutRect { x: 32.0, y: 0.0, width: 32.0, height: 32.0 },
-            radius: 0.0,
-            inherited_text_color: Rgba::WHITE,
-            plugin_epoch: 1,
-        }],
+        ops: vec![
+            PaintOp::Plugin {
+                node_id: direct_node,
+                rect: LayoutRect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 },
+                radius: 0.0,
+                inherited_text_color: Rgba::WHITE,
+                plugin_epoch: 1,
+            },
+            PaintOp::Plugin {
+                node_id: plugin_node,
+                rect: LayoutRect { x: 32.0, y: 0.0, width: 32.0, height: 32.0 },
+                radius: 0.0,
+                inherited_text_color: Rgba::WHITE,
+                plugin_epoch: 1,
+            },
+        ],
     };
 
     let renderer = SkiaCanvasRenderer::new();
@@ -345,6 +429,14 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
     let gpu_stats = renderer.cache_stats();
     assert_eq!(gpu_stats.plugin_recordings, 1, "GPU frame records the plugin picture");
     assert_eq!(gpu_stats.plugin_entries, 1);
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        renderer.inspect_direct_cache::<SpyDirectCache, _>(SpyDirectPlugin::slot(), |c| (
+            c.gpu_entries,
+            c.cpu_entries
+        )),
+        Some((1, 0))
+    );
 
     let mut cpu_surface = skia_safe::surfaces::raster_n32_premul((64, 64)).expect("CPU surface");
     renderer.paint_display_list_opt_plugins(
@@ -354,6 +446,16 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
         None,
     );
     let cpu_stats = renderer.cache_stats();
+    assert_eq!(
+        evict_calls.load(Ordering::SeqCst),
+        1,
+        "GPU→CPU switch must fire DirectPluginCache::evict_gpu()"
+    );
+    assert_eq!(
+        renderer.inspect_direct_cache::<SpyDirectCache, _>(SpyDirectPlugin::slot(), |c| c.gpu_entries),
+        Some(0),
+        "GPU→CPU switch must clear direct plugin GPU entries"
+    );
     assert_eq!(cpu_stats.plugin_entries, 1, "plugin pictures survive a GPU→CPU switch");
 
     renderer.paint_display_list_opt_plugins(
@@ -365,6 +467,14 @@ fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pi
     let post_cpu = renderer.cache_stats();
     assert_eq!(post_cpu.plugin_entries, 1);
     assert_eq!(post_cpu.plugin_recordings, 1, "the CPU frame replays the GPU frame's picture");
+    assert_eq!(evict_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        renderer.inspect_direct_cache::<SpyDirectCache, _>(SpyDirectPlugin::slot(), |c| (
+            c.gpu_entries,
+            c.cpu_entries
+        )),
+        Some((0, 1))
+    );
 
     drop(gpu_surface);
     direct_context.release_resources_and_abandon();

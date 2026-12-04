@@ -257,6 +257,19 @@ fn draining_held_workers_panics_instead_of_hanging() {
 }
 
 #[test]
+#[should_panic(expected = "held workers")]
+fn holding_workers_while_one_decodes_and_another_is_queued_panics_on_drain() {
+    let (dir, a) = temp_png("held_active_a", &make_split_png(2048, 1536, false));
+    let (_, b) = temp_png("held_active_b", &make_split_png(64, 64, false));
+    let (cache, _, _) = counting_cache(8, 64 * 1024 * 1024);
+    let _ = cache.lookup_or_enqueue_async(&a, 512.0, 384.0, ImageFit::Contain, || None);
+    cache.hold_workers(true);
+    let _ = cache.lookup_or_enqueue_async(&b, 32.0, 32.0, ImageFit::Contain, || None);
+    let _ = std::fs::remove_dir_all(&dir);
+    cache.drain_workers();
+}
+
+#[test]
 fn a_failed_decode_wakes_then_wakes_again_when_its_backoff_ends() {
     let dir = std::env::temp_dir().join(format!("nve_img_skia_fail_wake_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");

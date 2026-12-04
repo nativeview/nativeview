@@ -330,6 +330,12 @@ macro_rules! dispatch_swapchain_ref {
     };
 }
 
+impl GpuSwapchain {
+    pub fn renderer(&self) -> &crate::SkiaCanvasRenderer {
+        dispatch_swapchain_ref!(self, sw => sw.renderer())
+    }
+}
+
 macro_rules! dispatch_swapchain_mut {
     ($self:expr, $var:ident => $body:expr) => {
         match $self {

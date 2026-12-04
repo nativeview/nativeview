@@ -450,29 +450,15 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                     }
                 }
             }
-            let total_res_changed =
-                changes.resources_defined.len() + changes.resources_released.len();
-            if total_res_changed > 0 {
-                let changed_res_set = (total_res_changed > 4).then(|| {
-                    let mut set = std::collections::HashSet::with_capacity_and_hasher(
-                        total_res_changed,
-                        nve_store::lru::FastBuildHasher,
-                    );
-                    set.extend(changes.resources_defined.iter().copied());
-                    set.extend(changes.resources_released.iter().copied());
-                    set
-                });
-                let order_len = self.table_registry.len();
-                for i in 0..order_len {
-                    let slot = self.table_registry.order_slots()[i];
-                    self.bump_plugin_nodes_referencing_changed_resources(
-                        store,
-                        slot,
-                        changes,
-                        changed_res_set.as_ref(),
-                        &mut plugin_dirty,
-                    );
-                }
+            let order_len = self.table_registry.len();
+            let res_start = plugin_dirty.len();
+            store.for_each_slot_owner_referencing_changed_resources(
+                &self.table_registry.order_slots()[..order_len],
+                changes,
+                |_, owner| plugin_dirty.push(owner),
+            );
+            for &owner in &plugin_dirty[res_start..] {
+                self.bump_plugin_epoch(owner);
             }
             let child_inv_mask = self.table_registry.invalidates_on_children_mask();
             if child_inv_mask != 0 && !changes.children.is_empty() {

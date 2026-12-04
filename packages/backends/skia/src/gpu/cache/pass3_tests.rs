@@ -1,6 +1,4 @@
 //! Pass-3 dual-review regression guards for Commit 2 / Slice 4B (`packages/backends/skia`):
-//! - Per-slot atomic `ImageSlotHandle` fast path survives sibling inserts & oversized uncached draws,
-//!   and emit is strictly peek-only (zero decode during commit)
 //! - Partial multi-run font failure aborts blob construction instead of dropping secondary runs
 //! - Heap-backed `Binary` typefaces enforce `MAX_COPIED_TYPEFACE_BYTES` while mmap faces charge `0`
 //! - Dynamic-table (`table_desc == None`) resource-word invalidation + hash-set path (`> 4` resources)

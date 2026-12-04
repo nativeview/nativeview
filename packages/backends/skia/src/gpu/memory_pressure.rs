@@ -85,7 +85,7 @@ pub(crate) fn trim_renderer_caches(
 ) {
     use super::renderer_cache::{MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGIN_BYTES};
 
-    for (_, c) in &mut caches.direct_caches {
+    for (_, _, c) in &mut caches.direct_caches {
         c.trim_memory(level);
     }
     match level {
@@ -94,13 +94,13 @@ pub(crate) fn trim_renderer_caches(
             caches.shadow_tiles.trim_to_bytes(MAX_SHADOW_TILE_BYTES / 2);
         }
         MemoryPressureLevel::Background => {
-            caches.evict_gpu_entries();
+            caches.evict_gpu_context_and_external_textures();
             caches.external_textures.release_scratch();
             caches.plugins.clear();
             caches.shadow_tiles.clear();
         }
         MemoryPressureLevel::Critical => {
-            caches.evict_gpu_entries();
+            caches.evict_gpu_context_and_external_textures();
             caches.external_textures.clear();
             caches.plugins.clear();
             caches.shadow_tiles.clear();

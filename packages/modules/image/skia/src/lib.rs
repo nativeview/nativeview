@@ -48,6 +48,10 @@ impl Default for ImageSkiaSystem {
 impl ImageSkiaSystem {
     /// Creates an [`ImageSkiaSystem`] backed by [`ImageCache::shared()`] and registers Skia's
     /// native `Codec` decoder with `nve-image`.
+    ///
+    /// **Single-host note:** [`ImageCache::shared()`] holds a single process-wide wake sink, so
+    /// this constructor assumes one live desktop host per process. Multi-host or isolated
+    /// multi-tenant setups should construct via [`Self::with_cache`] with a per-host [`ImageCache`].
     #[must_use]
     pub fn new() -> Self {
         Self::with_cache(ImageCache::shared())
@@ -122,7 +126,6 @@ impl SkiaTableSystem for ImageSkiaSystem {
         if src_res.is_none() {
             return;
         }
-        register_skia_image_decoder();
 
         let fit = row.fit();
         let sampling = row.sampling();

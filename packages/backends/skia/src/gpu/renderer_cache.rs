@@ -3,6 +3,7 @@
 //! direct-paint plugin caches ([`DirectPluginCache`]), the plugin picture cache
 //! ([`super::plugin_pictures`]), and `MaskFilter` blur cache.
 
+use std::any::TypeId;
 use std::sync::Arc;
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -79,7 +80,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
-    pub(crate) direct_caches: Vec<(TableSlot, Box<dyn DirectPluginCache>)>,
+    pub(crate) direct_caches: Vec<(TableSlot, TypeId, Box<dyn DirectPluginCache>)>,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
@@ -184,10 +185,11 @@ impl SkiaRendererCaches {
         slot: TableSlot,
         f: impl FnOnce(&T) -> R,
     ) -> Option<R> {
+        let tid = TypeId::of::<T>();
         self.direct_caches
             .iter()
-            .find(|(s, _)| *s == slot)
-            .and_then(|(_, c)| c.as_any().downcast_ref::<T>())
+            .find(|(s, t, _)| *s == slot && *t == tid)
+            .and_then(|(_, _, c)| c.as_any().downcast_ref::<T>())
             .map(f)
     }
 
@@ -196,25 +198,30 @@ impl SkiaRendererCaches {
         slot: TableSlot,
         f: impl FnOnce(&mut T) -> R,
     ) -> Option<R> {
+        let tid = TypeId::of::<T>();
         self.direct_caches
             .iter_mut()
-            .find(|(s, _)| *s == slot)
-            .and_then(|(_, c)| c.as_any_mut().downcast_mut::<T>())
+            .find(|(s, t, _)| *s == slot && *t == tid)
+            .and_then(|(_, _, c)| c.as_any_mut().downcast_mut::<T>())
             .map(f)
+    }
+
+    pub(crate) fn evict_gpu_context_and_external_textures(&mut self) {
+        self.external_textures.evict_gpu();
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        {
+            self.active_context_id = None;
+            self.active_context_tag = 0;
+        }
     }
 
     /// Drops every GPU-backed texture (external textures + direct-paint plugin caches) immediately.
     /// MUST be called before dropping or abandoning the associated Ganesh `DirectContext` / native
     /// GPU device.
     pub(crate) fn evict_gpu_entries(&mut self) {
-        self.external_textures.evict_gpu();
-        for (_, c) in &mut self.direct_caches {
+        self.evict_gpu_context_and_external_textures();
+        for (_, _, c) in &mut self.direct_caches {
             c.evict_gpu();
-        }
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        {
-            self.active_context_id = None;
-            self.active_context_tag = 0;
         }
     }
 
@@ -226,7 +233,7 @@ impl SkiaRendererCaches {
         self.base_typefaces.clear();
         self.text_blobs.clear();
         self.paragraph_blobs.clear();
-        for (_, c) in &mut self.direct_caches {
+        for (_, _, c) in &mut self.direct_caches {
             c.clear();
         }
         self.external_textures.clear();

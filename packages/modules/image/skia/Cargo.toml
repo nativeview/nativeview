@@ -15,7 +15,6 @@ skia-d3d = ["nve-backend-skia/skia-d3d"]
 nve-backend-skia = { workspace = true }
 nve-engine = { workspace = true }
 nve-image = { workspace = true }
-nve-media-fit = { workspace = true }
 nve-store = { workspace = true }
 skia-safe = { workspace = true }
 

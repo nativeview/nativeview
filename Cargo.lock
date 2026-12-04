@@ -3926,7 +3926,6 @@ dependencies = [
  "nve-backend-skia",
  "nve-engine",
  "nve-image",
- "nve-media-fit",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -3940,7 +3939,6 @@ dependencies = [
  "nve-backend-web",
  "nve-engine",
  "nve-image",
- "nve-media-fit",
  "nve-store",
  "nve-tables",
 ]

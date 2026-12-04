@@ -507,7 +507,7 @@ fn warm_retained_scene_replay_covers_text_gradient_shadows_and_plugin_zero_alloc
 
     {
         let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
-        // Cold warm-up populates TextBlob, ImageSlotHandle, Plugin texture, and MaskFilter caches.
+        // Cold warm-up populates TextBlob, Plugin picture, and MaskFilter caches.
         {
             let (scene, reg) = backend.scene_paint_parts();
             surface

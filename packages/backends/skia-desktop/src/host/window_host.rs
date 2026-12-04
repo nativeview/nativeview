@@ -38,7 +38,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) options: DesktopPreviewOptions,
     pub(crate) primary_session: Option<DesktopSession<A>>,
     pub(crate) primary_window_id: Option<WindowId>,
-    primary_surface: Option<SurfaceId>,
+    pub(crate) primary_surface: Option<SurfaceId>,
     pub(crate) windows: HashMap<WindowId, SurfaceWindow<A>>,
     pub(crate) headless_surfaces: BTreeMap<SurfaceId, DesktopSession<A>>,
     pub(crate) flyout_specs: HashMap<SurfaceId, SurfaceOpenRequest>,
@@ -231,7 +231,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         Self::from_primary_session_with_bridge(options, session, host_services)
     }
 
-    pub fn insert_headless_surface(&mut self, id: SurfaceId, session: DesktopSession<A>) {
+    pub fn insert_headless_surface(&mut self, id: SurfaceId, mut session: DesktopSession<A>) {
+        if let Some(ref s) = self.plugin_wake_sink {
+            session.backend_mut().set_plugin_wake_sink(Some(Arc::clone(s)));
+        }
         self.headless_surfaces.insert(id, session);
     }
 
@@ -514,15 +517,24 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             return;
         }
         let primary_closed = self.primary_surface.is_some_and(|p| closed.contains(&p));
-        if primary_closed {
-            self.save_frame0_if_configured();
-        }
         let wids: Vec<(WindowId, SurfaceId)> = self
             .windows
             .iter()
             .filter(|(_, w)| closed.contains(&w.surface_id))
             .map(|(&wid, w)| (wid, w.surface_id))
             .collect();
+        let remaining_windows = self.windows.len().saturating_sub(wids.len());
+        let should_exit = self.host_services.quit_requested()
+            || (self.host_services.should_exit_on_last_window_closed()
+                && (remaining_windows == 0 || (primary_closed && self.exit_on_primary_close)));
+        if should_exit {
+            self.clear_for_exit();
+            event_loop.exit();
+            return;
+        }
+        if primary_closed {
+            self.save_frame0_if_configured();
+        }
         for (wid, sid) in wids {
             self.windows.remove(&wid);
             self.surface_to_window.remove(&sid);
@@ -537,21 +549,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if primary_closed {
             self.primary_window_id = None;
             self.primary_surface = None;
-        }
-        let should_exit = self.host_services.quit_requested()
-            || (self.host_services.should_exit_on_last_window_closed()
-                && (self.windows.is_empty() || (primary_closed && self.exit_on_primary_close)));
-        if should_exit {
-            self.save_frame0_if_configured();
-            self.hot_reload.take();
-            self.macos_observers.take();
-            for &sid in self.surface_to_window.keys() {
-                self.host_services.remove_surface_scale(sid);
-            }
-            self.windows.clear();
-            self.headless_surfaces.clear();
-            self.surface_to_window.clear();
-            event_loop.exit();
         }
     }
 }
@@ -588,7 +585,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
                 SurfacePresentation::Headless,
                 self.options.presence,
             );
-            self.headless_surfaces.insert(self.options.surface_id, session);
+            self.insert_headless_surface(self.options.surface_id, session);
             self.process_pending_hot_patches();
             self.process_app_wakes();
             return;

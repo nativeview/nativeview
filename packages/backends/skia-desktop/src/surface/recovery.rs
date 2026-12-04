@@ -425,7 +425,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         for sw in self.windows.values_mut() {
             sw.session.backend().clear_plugin_wake_pending();
-            if !sw.occluded && !sw.hibernated {
+            if !sw.occluded && !sw.hibernated && sw.session.has_direct_paint_ops() {
                 sw.request_redraw();
             }
         }

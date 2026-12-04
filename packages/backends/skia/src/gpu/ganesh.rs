@@ -246,6 +246,10 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.renderer.reset_cache_stats();
     }
 
+    pub fn renderer(&self) -> &SkiaCanvasRenderer {
+        &self.renderer
+    }
+
     pub fn evict_gpu_caches(&self) {
         self.renderer.evict_gpu_caches();
     }

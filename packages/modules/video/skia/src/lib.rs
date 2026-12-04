@@ -124,20 +124,14 @@ const RESIZE_MODE_TO_IMAGE_FIT: [ImageFit; 3] = [
     ImageFit::Fill,
 ];
 
-#[inline]
-const fn sampling_to_filter(sampling: ImageSampling) -> TextureFilter {
-    match sampling {
-        ImageSampling::Auto => TextureFilter::Auto,
-        ImageSampling::Nearest => TextureFilter::Nearest,
-        ImageSampling::Linear => TextureFilter::Linear,
-        ImageSampling::High => TextureFilter::Mipmap,
-    }
-}
-
 const _: () = {
     assert!(VideoResizeMode::Contain as usize == 0);
     assert!(VideoResizeMode::Cover as usize == 1);
     assert!(VideoResizeMode::Fill as usize == 2);
+    assert!(ImageSampling::Auto as u8 == TextureFilter::Auto as u8);
+    assert!(ImageSampling::Nearest as u8 == TextureFilter::Nearest as u8);
+    assert!(ImageSampling::Linear as u8 == TextureFilter::Linear as u8);
+    assert!(ImageSampling::High as u8 == TextureFilter::Mipmap as u8);
 };
 
 impl SkiaTableSystem for VideoSkiaSystem {
@@ -178,7 +172,7 @@ impl SkiaTableSystem for VideoSkiaSystem {
                 src: [p.src_x, p.src_y, p.src_w, p.src_h],
                 dst: [p.dst_x, p.dst_y, p.dst_w, p.dst_h],
             },
-            filter: sampling_to_filter(row.sampling()),
+            filter: TextureFilter::from_u8(row.sampling() as u8),
             mirror: ExternalMirrorMode::Auto,
             quarter_turns: None,
         })

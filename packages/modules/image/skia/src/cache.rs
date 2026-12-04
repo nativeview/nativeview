@@ -3,57 +3,15 @@
 //! (`[INV:gpu-context-loss-drop-order]`) and warm hits execute with zero Rust heap allocations.
 
 use std::any::Any;
-use std::hash::{BuildHasher, Hasher};
 
 use nve_backend_skia::{DirectPaintGpu, DirectPluginCache, MemoryPressureLevel};
 use nve_image::{DecodedImage, ImageSlot, ImageSlotHandle};
-use nve_store::lru::SlabLru;
+use nve_store::lru::{FastBuildHasher, SlabLru};
 use nve_store::{NodeId, ResourceId};
 use skia_safe::{images, AlphaType, ColorType, Data, Image, ImageInfo};
 
 pub const MAX_SKIA_IMAGES: usize = 256;
 pub const MAX_SKIA_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy, Default)]
-pub(crate) struct FastBuildHasher;
-
-pub(crate) struct FastHasher(u64);
-
-impl BuildHasher for FastBuildHasher {
-    type Hasher = FastHasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        FastHasher(0x517c_c1b7_2722_0a95)
-    }
-}
-
-impl Hasher for FastHasher {
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        }
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0 ^ u64::from(i)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, i: u64) {
-        self.0 = (self.0 ^ i).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-
-    #[inline]
-    fn finish(&self) -> u64 {
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-}
 
 /// Slot-keyed GPU/CPU `SkImage` cache key: swapping the same URI overwrites its slot in-place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -294,5 +252,130 @@ impl DirectPluginCache for ImagePresenterCache {
     fn clear(&mut self) {
         self.images.clear();
         self.node_handles.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_skia_image() -> Image {
+        let info = ImageInfo::new((2, 2), ColorType::RGBA8888, AlphaType::Unpremul, None);
+        images::raster_from_data(&info, Data::new_copy(&[255u8; 16]), 8).expect("2x2 raster")
+    }
+
+    fn make_slots(count: usize) -> Vec<ImageSlot> {
+        let img_cache = nve_image::ImageCache::new(count.max(4), 1024 * 1024);
+        (0..count)
+            .map(|i| {
+                let key = format!("slot://{i}");
+                img_cache
+                    .insert_raw_rgba(&key, 2, 2, vec![255u8; 16])
+                    .expect("insert");
+                img_cache.resolve_cached_handle(&key).expect("handle").slot()
+            })
+            .collect()
+    }
+
+    fn insert_entry(
+        cache: &mut ImagePresenterCache,
+        slot: ImageSlot,
+        decoded_id: u64,
+        context_tag: u32,
+        gpu_backed: bool,
+        bytes: usize,
+    ) {
+        let key = SkiaImageKey { slot, context_tag };
+        cache.images.insert(
+            key,
+            CachedSkiaImage {
+                decoded_id,
+                width: 2,
+                height: 2,
+                natural_width: 2,
+                natural_height: 2,
+                image: dummy_skia_image(),
+                gpu_backed,
+            },
+            bytes,
+        );
+    }
+
+    #[test]
+    fn trim_memory_moderate_trims_to_half_budget_and_keeps_node_handles() {
+        let slots = make_slots(3);
+        let mut cache = ImagePresenterCache::new();
+        let chunk = MAX_SKIA_IMAGE_BYTES / 4; // 16 MiB each -> 3 entries = 48 MiB (> 32 MiB half cap)
+        insert_entry(&mut cache, slots[0], 1, 0, false, chunk);
+        insert_entry(&mut cache, slots[1], 2, 0, false, chunk);
+        insert_entry(&mut cache, slots[2], 3, 0, false, chunk);
+        cache.store_node_handle(NodeId::ROOT, ResourceId::new(1, 1), 1, None);
+        assert_eq!(cache.stats().image_entries, 3);
+        assert_eq!(cache.stats().image_bytes, 3 * chunk);
+
+        cache.trim_memory(MemoryPressureLevel::Moderate);
+        let st = cache.stats();
+        assert!(
+            st.image_bytes <= MAX_SKIA_IMAGE_BYTES / 2,
+            "Moderate trim must cap bytes at MAX/2, got {}",
+            st.image_bytes
+        );
+        assert_eq!(st.image_entries, 2, "Moderate trim keeps the 2 hottest entries");
+        assert!(
+            !cache.node_handles.is_empty(),
+            "Moderate trim must retain node_handles"
+        );
+    }
+
+    #[test]
+    fn trim_memory_background_evicts_all_gpu_and_trims_cpu_to_quarter_budget() {
+        let slots = make_slots(5);
+        let mut cache = ImagePresenterCache::new();
+        let eighth = MAX_SKIA_IMAGE_BYTES / 8; // 8 MiB each
+        // 3 CPU entries (24 MiB > 16 MiB quarter cap) + 2 GPU entries (16 MiB).
+        insert_entry(&mut cache, slots[0], 1, 0, false, eighth);
+        insert_entry(&mut cache, slots[1], 2, 0, false, eighth);
+        insert_entry(&mut cache, slots[2], 3, 0, false, eighth);
+        insert_entry(&mut cache, slots[3], 4, 1, true, eighth);
+        insert_entry(&mut cache, slots[4], 5, 2, false, eighth); // non-zero context_tag must also be evicted
+        assert_eq!(cache.stats().image_entries, 5);
+
+        cache.trim_memory(MemoryPressureLevel::Background);
+        let st = cache.stats();
+        assert!(
+            st.image_bytes <= MAX_SKIA_IMAGE_BYTES / 4,
+            "Background trim must cap CPU bytes at MAX/4, got {}",
+            st.image_bytes
+        );
+        assert_eq!(st.image_entries, 2, "Background keeps 2 CPU entries fitting in MAX/4");
+        assert!(
+            cache.get_cached_image_by_slot(slots[3], 4, 1).is_none(),
+            "GPU-backed entry must be evicted on Background"
+        );
+        assert!(
+            cache.get_cached_image_by_slot(slots[4], 5, 2).is_none(),
+            "Non-zero context_tag entry must be evicted on Background"
+        );
+        assert!(
+            cache.get_cached_image_by_slot(slots[2], 3, 0).is_some(),
+            "Hottest CPU entry must survive Background"
+        );
+    }
+
+    #[test]
+    fn trim_memory_critical_clears_all_images_and_node_handles() {
+        let slots = make_slots(2);
+        let mut cache = ImagePresenterCache::new();
+        insert_entry(&mut cache, slots[0], 1, 0, false, 1024);
+        insert_entry(&mut cache, slots[1], 2, 1, true, 1024);
+        cache.store_node_handle(NodeId::ROOT, ResourceId::new(7, 1), 3, None);
+        assert_eq!(cache.stats().image_entries, 2);
+        assert!(!cache.node_handles.is_empty());
+
+        cache.trim_memory(MemoryPressureLevel::Critical);
+        let st = cache.stats();
+        assert_eq!(st.image_entries, 0);
+        assert_eq!(st.image_bytes, 0);
+        assert!(cache.node_handles.is_empty());
     }
 }

@@ -155,15 +155,12 @@ const _: () = {
     assert!(CameraOrientationLock::PortraitUpsideDown as usize == 4);
 };
 
-#[inline]
-const fn sampling_to_filter(sampling: ImageSampling) -> TextureFilter {
-    match sampling {
-        ImageSampling::Auto => TextureFilter::Auto,
-        ImageSampling::Nearest => TextureFilter::Nearest,
-        ImageSampling::Linear => TextureFilter::Linear,
-        ImageSampling::High => TextureFilter::Mipmap,
-    }
-}
+const _: () = {
+    assert!(ImageSampling::Auto as u8 == TextureFilter::Auto as u8);
+    assert!(ImageSampling::Nearest as u8 == TextureFilter::Nearest as u8);
+    assert!(ImageSampling::Linear as u8 == TextureFilter::Linear as u8);
+    assert!(ImageSampling::High as u8 == TextureFilter::Mipmap as u8);
+};
 
 impl SkiaTableSystem for CameraSkiaSystem {
     #[inline]
@@ -204,7 +201,7 @@ impl SkiaTableSystem for CameraSkiaSystem {
                 src: [p.src_x, p.src_y, p.src_w, p.src_h],
                 dst: [p.dst_x, p.dst_y, p.dst_w, p.dst_h],
             },
-            filter: sampling_to_filter(row.sampling()),
+            filter: TextureFilter::from_u8(row.sampling() as u8),
             mirror: MIRROR_MODE_TO_EXTERNAL[row.mirror() as usize],
             quarter_turns,
         })
