@@ -3,7 +3,7 @@
 //! keyboard/IME dispatch methods live in [`crate::input`].
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
@@ -111,6 +111,9 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
     pub(crate) frame_clock: nativeview_engine::ext::frame::FrameClock,
+    pub(crate) monotonic_origin: Instant,
+    pub(crate) tick_wake_bridge: Arc<nativeview_engine::WakeBridge>,
+    pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`crate::app_dispatch`).
@@ -223,6 +226,11 @@ impl<A: DesktopApp> DesktopSession<A> {
                 ((viewport.height * viewport.scale_factor).round() as u32).max(1),
             )
         };
+        let (tick_wake_bridge, tick_hooks) = {
+            let b = Arc::new(nativeview_engine::WakeBridge::new());
+            let w = Arc::clone(&b);
+            (b, nativeview_engine::FrameTickRegistry::with_on_wake(Arc::new(move || w.trigger())))
+        };
         Self {
             app,
             replica,
@@ -254,6 +262,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_needs_full_sync: false,
             last_telemetry: None,
             frame_clock: nativeview_engine::ext::frame::FrameClock::new(),
+            monotonic_origin: Instant::now(),
+            tick_wake_bridge,
+            tick_hooks,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
@@ -534,11 +545,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                             self.latched_scroll_target = None;
                             self.debug_overlay.reset();
                         }
-                        self.debug_overlay.record_commit(
-                            self.replica.backend(),
-                            self.replica.store(),
-                            self.replica.last_changes(),
-                        );
+                        self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
+                        self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_now_ms());
                         self.app.on_queued_wire_frame_applied(is_keyframe);
                         self.last_frame_bytes = bytes;
                         self.pixel_buffer_dirty = true;
@@ -562,11 +570,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                         self.latched_scroll_target = None;
                         self.debug_overlay.reset();
                     }
-                    self.debug_overlay.record_commit(
-                        self.replica.backend(),
-                        self.replica.store(),
-                        self.replica.last_changes(),
-                    );
+                    self.debug_overlay.record_commit(self.replica.backend(), self.replica.store(), self.replica.last_changes());
+                    self.tick_hooks.refresh_active_with_store(self.replica.store(), self.replica.last_changes(), self.monotonic_origin.elapsed().as_millis() as u64);
                     self.last_frame_bytes.clear();
                     self.last_frame_bytes.extend_from_slice(bytes);
                     self.pixel_buffer_dirty = true;

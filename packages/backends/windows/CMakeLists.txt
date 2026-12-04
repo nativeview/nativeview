@@ -37,6 +37,7 @@ if(NOT TARGET nv_backend_windows)
     )
     target_link_libraries(nv_backend_windows PUBLIC
       d2d1
+      dwmapi
       dxguid
       dwrite
       ole32

@@ -1,16 +1,23 @@
 //! Cross-target Web shell session ([`WebAppSession`]), hot-reload dispatch (`HotReloadAction`,
 //! feature `dev`), and canonical 0ms snapshot capture.
 
+use std::sync::Arc;
+
 use nativeview_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
 use nativeview_dioxus::DioxusSurface;
-use nativeview_engine::{BackendError, FrameTiming, StoreBackend, Viewport};
-use nativeview_store::NodeStore;
+use nativeview_engine::ext::frame::FrameClock;
+use nativeview_engine::{
+    BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
+    StoreBackend, TickDemand, TickHookId, TickPriority, Viewport, WakeBridge,
+};
+use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::ReactiveSurface;
 
 use crate::session_app::{DioxusWebApp, ReactiveWebApp, WebSessionApp};
 use crate::session_host::OwnedHostBridge;
+use crate::wake::RafVsyncPacer;
 
 pub mod app;
 pub mod host_bridge;
@@ -53,10 +60,17 @@ pub struct WebAppSession {
     pub(crate) host_bridge: Option<Box<dyn OwnedHostBridge>>,
     pub(crate) on_unbind: Option<SessionCleanupHook>,
     pub(crate) backend: WebBackend,
+    frame_clock: FrameClock,
+    tick_wake_bridge: Arc<WakeBridge>,
+    tick_hooks: FrameTickRegistry,
+    hook_changes: ChangeSet,
+    pacer: RafVsyncPacer,
 }
 
 impl Drop for WebAppSession {
     fn drop(&mut self) {
+        self.pacer.cancel_all();
+        self.tick_wake_bridge.clear_sink();
         self.unbind_host();
     }
 }
@@ -98,6 +112,11 @@ impl WebAppSession {
     ) -> Self {
         app.register_web_systems(&mut backend);
         backend.set_viewport(surface_id, viewport);
+        let tick_wake_bridge = Arc::new(WakeBridge::new());
+        let wake_for_hooks = Arc::clone(&tick_wake_bridge);
+        let tick_hooks = FrameTickRegistry::with_on_wake(Arc::new(move || {
+            wake_for_hooks.trigger();
+        }));
         Self {
             surface_id,
             frame_id: FrameId::ZERO,
@@ -105,6 +124,11 @@ impl WebAppSession {
             host_bridge: None,
             on_unbind: None,
             backend,
+            frame_clock: FrameClock::new(),
+            tick_wake_bridge,
+            tick_hooks,
+            hook_changes: ChangeSet::default(),
+            pacer: RafVsyncPacer::new(),
         }
     }
 
@@ -342,5 +366,214 @@ impl WebAppSession {
             diff_us: stats.diff_us,
             mount_us: stats.mount_us,
         })
+    }
+
+    /// Returns a thread-safe [`FrameWaker`] bound to this session's tick-hook wake bridge.
+    #[inline]
+    pub fn frame_waker(&self) -> FrameWaker {
+        self.tick_hooks.waker()
+    }
+
+    /// Registers a [`FrameTickHook`] at [`TickPriority::NORMAL`], returning `(id, slot_waker)`.
+    pub fn add_tick_hook(&mut self, hook: Box<dyn FrameTickHook>) -> (TickHookId, SlotWaker) {
+        self.add_tick_hook_with_priority(TickPriority::NORMAL, hook)
+    }
+
+    /// Registers a [`FrameTickHook`] at explicit `priority`, returning `(id, slot_waker)`.
+    pub fn add_tick_hook_with_priority(
+        &mut self,
+        priority: TickPriority,
+        hook: Box<dyn FrameTickHook>,
+    ) -> (TickHookId, SlotWaker) {
+        let (id, slot, demand) = self.tick_hooks.push_with_priority(priority, hook);
+        if demand != TickDemand::Idle {
+            self.pacer.apply_demand(demand);
+            if demand == TickDemand::NextFrame {
+                self.tick_wake_bridge.trigger();
+            }
+        }
+        (id, self.tick_hooks.slot_waker(slot))
+    }
+
+    /// Removes a previously registered [`FrameTickHook`] by `id`.
+    pub fn remove_tick_hook(&mut self, id: TickHookId) -> bool {
+        let removed = self.tick_hooks.remove(id);
+        if removed && self.tick_hooks.is_empty() {
+            self.pacer.cancel_all();
+        }
+        removed
+    }
+
+    /// Installs or clears the wake callback invoked when an off-tick [`SlotWaker`] wakes a hook.
+    pub fn set_tick_wake_callback(&self, cb: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.tick_wake_bridge.set_sink_opt(cb);
+    }
+
+    #[inline]
+    pub fn pacer(&self) -> &RafVsyncPacer {
+        &self.pacer
+    }
+
+    #[inline]
+    pub fn pacer_mut(&mut self) -> &mut RafVsyncPacer {
+        &mut self.pacer
+    }
+
+    /// Replaces the session's [`RafVsyncPacer`] (canceling the previous one first).
+    pub fn set_pacer(&mut self, pacer: RafVsyncPacer) {
+        self.pacer.cancel_all();
+        self.pacer = pacer;
+    }
+
+    /// Queries aggregate [`TickDemand`] at monotonic `now_ms` and applies it to the pacer.
+    pub fn sync_tick_demand(&mut self, now_ms: u64) -> TickDemand {
+        self.tick_hooks.refresh_active(now_ms);
+        let demand = self.tick_hooks.next_demand(now_ms);
+        self.pacer.apply_demand(demand);
+        demand
+    }
+
+    /// Advances due [`FrameTickHook`]s at monotonic `now_ms`, committing any store mutations into
+    /// `WebBackend` and updating `RafVsyncPacer` (`NextFrame` -> rAF, `AfterMs(ms)` -> `setTimeout`,
+    /// `Idle` -> cancel both at 0% CPU).
+    pub fn tick_at(&mut self, now_ms: u64) -> Result<(Option<FrameTiming>, TickDemand), BackendError> {
+        let _ = self.tick_wake_bridge.take_pending();
+        if !self.tick_hooks.has_due(now_ms) {
+            self.frame_clock.reset();
+            let demand = self.tick_hooks.next_demand(now_ms);
+            self.pacer.apply_demand(demand);
+            return Ok((None, demand));
+        }
+        let dt_s = self
+            .frame_clock
+            .step_at(true, (now_ms as f64) * 1e-3)
+            .unwrap_or(0.0);
+        let mut timing = None;
+        if let Some(store) = self.app.store_mut() {
+            {
+                let mut tx = store.tx();
+                let _ = self.tick_hooks.tick_active(&mut tx, dt_s, now_ms);
+                tx.commit_into(&mut self.hook_changes);
+            }
+            if !self.hook_changes.is_empty() {
+                self.frame_id = self.frame_id.next();
+                let stats = self.backend.commit(store, &self.hook_changes)?;
+                self.tick_hooks
+                    .refresh_active_with_store(store, &self.hook_changes, now_ms);
+                timing = Some(FrameTiming {
+                    frame_id: self.frame_id,
+                    op_count: stats.op_count,
+                    mutation_count: stats.mutation_count,
+                    reconcile_us: nativeview_abi::DurationUs::ZERO,
+                    encode_us: nativeview_abi::DurationUs::ZERO,
+                    decode_us: stats.decode_us,
+                    layout_us: stats.layout_us,
+                    diff_us: stats.diff_us,
+                    mount_us: stats.mount_us,
+                });
+            }
+        }
+        let demand = self.tick_hooks.next_demand(now_ms);
+        if demand != TickDemand::NextFrame {
+            self.frame_clock.reset();
+        }
+        self.pacer.apply_demand(demand);
+        Ok((timing, demand))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tick_tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
+
+    use nativeview_engine::VsyncPacer;
+    use nativeview_store::Transaction;
+
+    use super::*;
+    use crate::wake::RafDriverHooks;
+
+    struct ScriptedWebHook {
+        demand: Arc<AtomicU32>,
+        ticks: Arc<AtomicU32>,
+    }
+
+    impl ScriptedWebHook {
+        fn current(&self) -> TickDemand {
+            match self.demand.load(Ordering::Acquire) {
+                0 => TickDemand::Idle,
+                1 => TickDemand::NextFrame,
+                ms => TickDemand::AfterMs(ms),
+            }
+        }
+    }
+
+    impl FrameTickHook for ScriptedWebHook {
+        fn demand(&self) -> TickDemand {
+            self.current()
+        }
+
+        fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
+            self.ticks.fetch_add(1, Ordering::AcqRel);
+            self.current()
+        }
+    }
+
+    #[test]
+    fn web_app_session_drives_raf_timeout_and_idle_zero_cpu() {
+        let surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
+        let mut session = WebAppSession::new_reactive_surface(
+            SurfaceId::ROOT,
+            surface,
+            |_| {},
+            WebBackend::new(),
+            Viewport::default(),
+        );
+        let events: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let raf_ev = Arc::clone(&events);
+        let to_ev = Arc::clone(&events);
+        session.set_pacer(RafVsyncPacer::with_hooks(RafDriverHooks {
+            on_raf: Box::new(move |on| raf_ev.lock().unwrap().push(format!("raf:{on}"))),
+            on_timeout: Box::new(move |ms| to_ev.lock().unwrap().push(format!("to:{ms:?}"))),
+        }));
+
+        let code = Arc::new(AtomicU32::new(0));
+        let ticks = Arc::new(AtomicU32::new(0));
+        let (id, waker) = session.add_tick_hook_with_priority(
+            TickPriority::MOTION,
+            Box::new(ScriptedWebHook {
+                demand: Arc::clone(&code),
+                ticks: Arc::clone(&ticks),
+            }),
+        );
+
+        let (_, d0) = session.tick_at(100).unwrap();
+        assert_eq!(d0, TickDemand::Idle);
+        assert!(!session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), None);
+
+        // Wake via SlotWaker -> NextFrame arms rAF.
+        code.store(1, Ordering::Release);
+        waker.wake();
+        let (_, d1) = session.tick_at(116).unwrap();
+        assert_eq!(d1, TickDemand::NextFrame);
+        assert!(session.pacer().is_active());
+        assert_eq!(ticks.load(Ordering::Acquire), 1);
+
+        // Transition to AfterMs(300) -> disarms rAF, arms timeout(300).
+        code.store(300, Ordering::Release);
+        let (_, d2) = session.tick_at(132).unwrap();
+        assert_eq!(d2, TickDemand::AfterMs(300));
+        assert!(!session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), Some(300));
+
+        // Transition to Idle -> cancels timeout (0% CPU).
+        code.store(0, Ordering::Release);
+        let (_, d3) = session.tick_at(432).unwrap();
+        assert_eq!(d3, TickDemand::Idle);
+        assert!(!session.pacer().is_active());
+        assert_eq!(session.pacer().pending_timeout_ms(), None);
+        assert!(session.remove_tick_hook(id));
+        assert!(!events.lock().unwrap().is_empty());
     }
 }

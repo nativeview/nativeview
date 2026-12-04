@@ -164,9 +164,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             WindowEvent::Moved(pos) => {
                 if let Some(sw) = self.windows.get_mut(&window_id) {
-                    if let Some(pacer) = sw.vsync_pacer.as_mut() {
-                        pacer.sync_display(&sw.window);
-                    }
+                    sw.vsync_pacer.sync_display(&sw.window);
                     let scale = sw.window.scale_factor().max(0.001) as f32;
                     let surface_id = sw.surface_id;
                     let cur = self
@@ -187,9 +185,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
-                if let Some(pacer) = sw.vsync_pacer.as_mut() {
-                    pacer.sync_display(&sw.window);
-                }
+                sw.vsync_pacer.sync_display(&sw.window);
                 sw.scale_reconcile = ScaleReconcile::Idle;
                 let scale = sw.window.scale_factor() as f32;
                 let extent = Extent::Physical(new_size.width, new_size.height);
@@ -205,9 +201,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
-                if let Some(pacer) = sw.vsync_pacer.as_mut() {
-                    pacer.sync_display(&sw.window);
-                }
+                sw.vsync_pacer.sync_display(&sw.window);
                 let size = sw.window.inner_size();
                 let extent = scale_change_extent((size.width, size.height), sw.session.physical_size());
                 sw.scale_reconcile = match extent {
@@ -464,11 +458,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.reconcile_pending_scale(window_id);
                 let mut ack_ready = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
-                    let animating = sw.session.tick_animations_for_a11y(sw.a11y_adapter.is_active());
+                    let demand = sw.session.tick_animations_demand_for_a11y(sw.a11y_adapter.is_active());
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
-                    sw.last_frame_time = Some(Instant::now());
+                    let frame_now = Instant::now();
+                    sw.last_frame_time = Some(frame_now);
                     let did_present = sw.present_pixels();
                     ack_ready = did_present
                         || sw.occluded
@@ -477,7 +472,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     if ack_ready {
                         sw.session.app_mut().ack_presented_frame();
                     }
-                    sw.animating = animating;
+                    sw.set_tick_demand(demand, frame_now);
                     sw.sync_vsync_pacer();
                 }
                 if ack_ready {

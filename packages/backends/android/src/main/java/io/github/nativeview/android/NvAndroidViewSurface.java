@@ -5,6 +5,7 @@ import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.view.Choreographer;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -13,6 +14,7 @@ import io.github.nativeview.host.AndroidKeys;
 import io.github.nativeview.host.BinCodecException;
 import io.github.nativeview.host.EventRingReader;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.FrameScheduler;
 import io.github.nativeview.host.KeySend;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
@@ -174,7 +176,51 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
         final Executor ownerThread = mainHandler::post;
         final int id = surfaceId > 0 ? surfaceId : 1;
-        return new RuntimeBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread));
+        final FrameScheduler scheduler = createAndroidFrameScheduler(mainHandler);
+        return new RuntimeBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler));
+    }
+
+    /** Android {@link FrameScheduler} pacing {@code NEXT_FRAME} via {@link Choreographer} and {@code AFTER_MS} via {@link Handler}. */
+    static FrameScheduler createAndroidFrameScheduler(Handler mainHandler) {
+        return new FrameScheduler() {
+            private Runnable pendingFrame;
+            private Runnable pendingDelayed;
+            private final Choreographer.FrameCallback frameCb = frameTimeNanos -> {
+                final Runnable task = pendingFrame;
+                pendingFrame = null;
+                if (task != null) task.run();
+            };
+
+            @Override
+            public void postNextFrame(Runnable task) {
+                cancel();
+                pendingFrame = task;
+                Choreographer.getInstance().postFrameCallback(frameCb);
+            }
+
+            @Override
+            public void postDelayed(Runnable task, long delayMs) {
+                cancel();
+                final Runnable wrapped = () -> {
+                    pendingDelayed = null;
+                    task.run();
+                };
+                pendingDelayed = wrapped;
+                mainHandler.postDelayed(wrapped, Math.max(1L, delayMs));
+            }
+
+            @Override
+            public void cancel() {
+                if (pendingFrame != null) {
+                    Choreographer.getInstance().removeFrameCallback(frameCb);
+                    pendingFrame = null;
+                }
+                if (pendingDelayed != null) {
+                    mainHandler.removeCallbacks(pendingDelayed);
+                    pendingDelayed = null;
+                }
+            }
+        };
     }
 
     private static void ensureNativeLoaded() {

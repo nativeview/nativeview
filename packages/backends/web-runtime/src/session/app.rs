@@ -41,6 +41,11 @@ pub trait WebSessionApp: 'static {
 
     fn store(&self) -> &NodeStore;
 
+    /// Optional mutable store access enabling per-frame [`nativeview_engine::FrameTickHook`]s.
+    fn store_mut(&mut self) -> Option<&mut NodeStore> {
+        None
+    }
+
     #[cfg(feature = "dev")]
     fn apply_hot_patch(&mut self, _patch: &nativeview_engine::HotPatchMsg) -> bool {
         false
@@ -140,6 +145,10 @@ impl WebSessionApp for DioxusWebApp {
 
     fn store(&self) -> &NodeStore {
         self.surface.store()
+    }
+
+    fn store_mut(&mut self) -> Option<&mut NodeStore> {
+        Some(self.surface.store_mut())
     }
 
     #[cfg(feature = "dev")]
@@ -266,6 +275,7 @@ impl WebSessionApp for ReactiveWebApp {
         Ok((us, stats))
     }
     fn store(&self) -> &NodeStore { self.app.surface().store() }
+    fn store_mut(&mut self) -> Option<&mut NodeStore> { Some(self.app.surface_mut().store_mut()) }
     #[cfg(feature = "dev")] fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool { self.app.apply_hot_patch(patch).unwrap_or(false) }
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }

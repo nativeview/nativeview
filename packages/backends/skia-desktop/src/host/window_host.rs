@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
-use nativeview_engine::{Frame0Meta, NvAppModule, Viewport};
+use nativeview_engine::{Frame0Meta, NvAppModule, TickDemand, Viewport};
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowDescriptor, WindowFlags};
 use nv_runtime::PairReplicaClient;
 use nativeview_wire::PairConnectConfig;
@@ -27,7 +27,7 @@ use crate::multi_window::{
 use crate::recovery::PresenterRecoveryState;
 use crate::scroll_input::CoalescedWheel;
 use crate::session::{prewarm_frame0_into_replica, DesktopSession, OffscreenMode};
-use crate::vsync::WindowVsyncPacer;
+use crate::vsync::{VsyncPacerFactory, WindowVsyncPacer};
 use crate::{DesktopApp, DesktopHostError, DesktopPreviewOptions, HotAppSlot};
 
 /// Live multi-window `winit` desktop host supporting direct hardware GPU swapchains (`skia-metal`,
@@ -55,6 +55,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
     pub(crate) plugin_wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
+    pub(crate) vsync_pacer_factory: Option<VsyncPacerFactory>,
 }
 
 impl DesktopWindowHost<HotAppSlot> {
@@ -70,16 +71,8 @@ impl DesktopWindowHost<HotAppSlot> {
         options: DesktopPreviewOptions,
         host_services: Arc<dyn DesktopHostBridge>,
     ) -> Result<Self, DesktopHostError> {
-        let scale = if options.scale_factor.is_finite() && options.scale_factor > 0.0 {
-            options.scale_factor
-        } else {
-            1.0
-        };
-        let initial_viewport = Viewport {
-            width: options.width,
-            height: options.height,
-            scale_factor: scale,
-        };
+        let scale = if options.scale_factor.is_finite() && options.scale_factor > 0.0 { options.scale_factor } else { 1.0 };
+        let initial_viewport = Viewport { width: options.width, height: options.height, scale_factor: scale };
 
         let meta = Frame0Meta::default_core();
         let prewarmed = options.frame0_path.as_deref().and_then(|path| {
@@ -172,16 +165,8 @@ impl DesktopWindowHost<PairReplicaClient> {
         options: DesktopPreviewOptions,
         host_services: Arc<dyn DesktopHostBridge>,
     ) -> Result<Self, DesktopHostError> {
-        let scale = if options.scale_factor.is_finite() && options.scale_factor > 0.0 {
-            options.scale_factor
-        } else {
-            1.0
-        };
-        let initial_viewport = Viewport {
-            width: options.width,
-            height: options.height,
-            scale_factor: scale,
-        };
+        let scale = if options.scale_factor.is_finite() && options.scale_factor > 0.0 { options.scale_factor } else { 1.0 };
+        let initial_viewport = Viewport { width: options.width, height: options.height, scale_factor: scale };
         let initial_timeout = pair_config.initial_frame_timeout;
         let app = PairReplicaClient::connect_for_surface(
             pair_config,
@@ -271,6 +256,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             wheel_scratch: Vec::new(),
             proxy: None,
             plugin_wake_sink: None,
+            vsync_pacer_factory: None,
         }
     }
 
@@ -459,7 +445,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         self.host_services.register_surface_scale(surface_id, scale);
         let window_id = window.id();
-        let vsync_pacer = WindowVsyncPacer::new(&window, window_id, proxy);
+        let tick_proxy = proxy.clone();
+        session.set_tick_wake_callback(Some(Arc::new(move || { let _ = tick_proxy.send_event(HostWakeEvent::AppWake); })));
+        let vsync_pacer = match self.vsync_pacer_factory.as_mut() {
+            Some(factory) => WindowVsyncPacer::from_custom(factory(window_id, proxy)),
+            None => WindowVsyncPacer::new(&window, window_id, proxy),
+        };
         let store_gen = session.store_generation();
         let mut sw = SurfaceWindow {
             presenter,
@@ -483,8 +474,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             last_telemetry: None,
             a11y_synced_store_gen: store_gen,
             redraw_pending: false,
-            animating: false,
+            tick_demand: TickDemand::Idle,
+            next_tick_deadline: None,
             last_frame_time: None,
+            clock_origin: std::time::Instant::now(),
             pending_input: Default::default(),
             transient_flyout: false,
         };

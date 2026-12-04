@@ -16,6 +16,7 @@ public final class HostTestMain {
         GeneratedTest.run(c);
         HostTextTest.run(c);
         DirectBatchTest.run(c);
+        FrameSchedulerTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);
     }

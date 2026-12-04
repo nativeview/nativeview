@@ -118,6 +118,28 @@ impl<B: StoreBackend> StoreWireReplica<B> {
         (&self.store, &mut self.backend)
     }
 
+    /// Runs an in-place [`nativeview_store::Transaction`] over the replica store (e.g. per-frame
+    /// [`crate::FrameTickHook`] mutations) and commits any resulting changes into `backend`,
+    /// reusing the replica's `ChangeSet` buffer with zero steady-state allocations.
+    ///
+    /// Returns `(closure_result, did_commit_changes)`.
+    pub fn edit_and_commit<R>(
+        &mut self,
+        f: impl FnOnce(&mut nativeview_store::Transaction<'_>) -> R,
+    ) -> Result<(R, bool), BackendError> {
+        let res = {
+            let mut tx = self.store.tx();
+            let res = f(&mut tx);
+            tx.commit_into(&mut self.changes);
+            res
+        };
+        if self.changes.is_empty() {
+            return Ok((res, false));
+        }
+        self.backend.commit(&self.store, &self.changes)?;
+        Ok((res, true))
+    }
+
     /// Consumes the replica, returning its decoded `NodeStore` and committed backend.
     #[inline]
     pub fn into_parts(self) -> (NodeStore, B) {

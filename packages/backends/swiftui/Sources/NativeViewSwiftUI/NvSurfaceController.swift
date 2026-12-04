@@ -4,6 +4,9 @@ import NativeViewHost
 import NativeViewHostAbi
 import QuartzCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// Weak controller reference handed to runtime callbacks (`wake`, `intrinsic_size_invalidated`);
 /// only dereferenced on the main queue.
@@ -63,6 +66,8 @@ public final class NvSurfaceController: ObservableObject {
     private var inboundBatch = EventBatchBuilder()
     private var lastTick: CFTimeInterval = 0
     private var pumpScheduled = false
+    private var tickTimer: DispatchSourceTimer?
+    internal var onTickSchedule: ((_ demand: UInt32, _ delayMs: UInt32) -> Void)?
     private let intrinsicLock = NSLock()
     private var intrinsicInvalidationScheduled = false
 
@@ -103,6 +108,7 @@ public final class NvSurfaceController: ObservableObject {
     }
 
     deinit {
+        cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? session.setWakeHandler(nil)
@@ -479,19 +485,51 @@ public final class NvSurfaceController: ObservableObject {
         }
     }
 
-    /// Ticks the runtime, absorbs a published frame, and forwards outbound app events.
+    private func cancelTickTimer() { tickTimer?.cancel(); tickTimer = nil }
+
+    private func armTickTimer(milliseconds delayMs: UInt32) {
+        cancelTickTimer()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .milliseconds(Int(max(1, delayMs))), leeway: .milliseconds(1))
+        timer.setEventHandler { [weak self] in self?.cancelTickTimer(); self?.pump() }
+        tickTimer = timer
+        timer.resume()
+    }
+
+    private func syncTickPacing(demand: UInt32, nextTickMs: UInt32) {
+        if demand == UInt32(NV_TICK_DEMAND_NEXT_FRAME) {
+            #if os(macOS)
+            let fps = max(1, NSScreen.main?.maximumFramesPerSecond ?? 60)
+            let ms = UInt32(max(1, 1000 / fps))
+            #else
+            let ms: UInt32 = 16
+            #endif
+            onTickSchedule?(demand, ms); armTickTimer(milliseconds: ms)
+        } else if demand == UInt32(NV_TICK_DEMAND_AFTER_MS) {
+            let ms = max(1, nextTickMs)
+            onTickSchedule?(demand, ms); armTickTimer(milliseconds: ms)
+        } else {
+            cancelTickTimer(); onTickSchedule?(UInt32(NV_TICK_DEMAND_IDLE), 0)
+        }
+    }
+
+    /// Ticks the runtime, absorbs a published frame, forwards outbound events, and schedules pacing.
     public func pump() {
+        cancelTickTimer()
         let now = CACurrentMediaTime()
-        let dt = lastTick == 0 ? 0 : Float(min(now - lastTick, 0.25))
-        lastTick = now
-        if (try? session.tick(dt: dt)) == true {
+        let dt = lastTick == 0 ? 0 : Float(min(now - lastTick, 0.1))
+        let outcome = (try? session.tickEx(dt: dt, nowMs: UInt64(max(0, now) * 1000)))
+            ?? (changed: false, demand: UInt32(NV_TICK_DEMAND_IDLE), nextTickMs: 0)
+        lastTick = outcome.demand == UInt32(NV_TICK_DEMAND_NEXT_FRAME) ? now : 0
+        if outcome.changed {
             store.sync()
             if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { focusedNodeId = 0 }
         }
         isPaired = session.isPaired
-        // Always drain: undrained events would pile up in the runtime while nobody listens.
-        guard let batch = try? session.drainEmittedEvents(), batch.event_count > 0, let onEvent,
-              let reader = try? EventBatchReader.validate(batch: batch) else { return }
-        for event in reader.decodeEvents() { onEvent(event) }
+        if let batch = try? session.drainEmittedEvents(), batch.event_count > 0, let onEvent,
+           let reader = try? EventBatchReader.validate(batch: batch) {
+            for event in reader.decodeEvents() { onEvent(event) }
+        }
+        syncTickPacing(demand: outcome.demand, nextTickMs: outcome.nextTickMs)
     }
 }

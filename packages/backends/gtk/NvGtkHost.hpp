@@ -100,7 +100,9 @@ class NvGtkHost {
   void hibernate() noexcept;
   /// Resumes the frame tick callback after hibernation.
   void resume() noexcept;
-  [[nodiscard]] bool is_hibernated() const noexcept { return tick_id_ == 0u; }
+  [[nodiscard]] bool is_hibernated() const noexcept { return hibernated_; }
+  [[nodiscard]] bool has_frame_tick_callback() const noexcept { return tick_id_ != 0u; }
+  [[nodiscard]] bool has_deferred_tick_timer() const noexcept { return tick_timer_id_ != 0u; }
   /// Thin-client mode against an `nv dev` server (`nv://`, `quic://`, `wt://`, `ws(s)://`).
   bool connect_paired(std::string_view uri, std::string_view token, std::string* out_error = nullptr);
   void disconnect_paired();
@@ -260,8 +262,11 @@ class NvGtkHost {
   bool dispatch(const NvEvent& ev);
   void install_wake_poster();
   void sync_views();
+  void sync_tick_pacing() noexcept;
+  void cancel_tick_pacing() noexcept;
   void update_live_paint_timer() noexcept;
   static gboolean on_live_paint_tick(gpointer user_data) noexcept;
+  static gboolean on_tick_timeout(gpointer user_data) noexcept;
   void apply_semantics(GtkNodeView& view, const host::NodeData& node);
   void apply_css(GtkNodeView& view, const host::NodeData& node);
   void invalidate_node_paint(uint32_t node_id) noexcept;
@@ -305,6 +310,7 @@ class NvGtkHost {
   static void on_viewport_realize(GtkWidget* widget, gpointer user_data);
   static void on_viewport_unrealize(GtkWidget* widget, gpointer user_data);
   static void on_scale_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
+  static void on_surface_layout(GdkSurface* surface, int width, int height, gpointer user_data);
   static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_destroy(GtkWidget* widget, gpointer user_data);
   static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
@@ -353,6 +359,9 @@ class NvGtkHost {
   GdkDisplay* display_ = nullptr;
   GtkCssProvider* css_provider_ = nullptr;
   guint tick_id_ = 0u;
+  guint tick_timer_id_ = 0u;
+  bool hibernated_ = false;
+  bool in_frame_tick_ = false;
   guint live_paint_timer_id_ = 0u;
   uint32_t focused_node_id_ = 0u;
   uint32_t pending_blur_id_ = 0u;
@@ -370,6 +379,7 @@ class NvGtkHost {
   gulong viewport_scale_handler_ = 0u;
   GdkSurface* observed_surface_ = nullptr;
   gulong surface_scale_handler_ = 0u;
+  gulong surface_layout_handler_ = 0u;
   WindowBinding window_binding_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

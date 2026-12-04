@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use nativeview_backend_skia::gpu::{
     GpuBackendKind, GpuContextLossReason, GpuFramePresenter, MemoryPressureLevel,
 };
+use nativeview_engine::VsyncPacer;
 
 use crate::multi_window::{
     attach_hardware_presenter, create_cpu_presenter, create_presenter, SurfaceWindow,
@@ -267,9 +268,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     /// Stops vsync pacing, trims GPU/renderer/session caches, and drops any
     /// `WindowPresenter::Hardware` swapchain to `Vacant` (preserving `[INV:gpu-context-loss-drop-order]`).
     pub(crate) fn vacate_hardware_presenter(&mut self) {
-        if let Some(pacer) = self.vsync_pacer.as_mut() {
-            pacer.set_active(false);
-        }
+        self.vsync_pacer.set_active(false);
         self.redraw_pending = false;
         match &mut self.presenter {
             WindowPresenter::Hardware(hw) => {
@@ -377,9 +376,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 continue;
             }
             sw.redraw_pending = false;
-            if let Some(pacer) = sw.vsync_pacer.as_mut() {
-                pacer.sync_display(&sw.window);
-            }
+            sw.vsync_pacer.sync_display(&sw.window);
             if sw.recovery.on_system_wake(now) {
                 sw.try_rebuild_hardware_presenter(now);
             } else if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {

@@ -69,6 +69,7 @@ pub use nativeview_wire::PairConnectConfig;
 pub use session::{
     new_shell_skia_replica_with_layout, DesktopSession, OffscreenMode, ShellSkiaBackend,
 };
+pub use surface::vsync::VsyncPacerFactory;
 pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
 pub use window_host::DesktopWindowHost;
 

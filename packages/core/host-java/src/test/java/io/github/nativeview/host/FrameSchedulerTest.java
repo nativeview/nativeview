@@ -1,0 +1,59 @@
+package io.github.nativeview.host;
+
+import io.github.nativeview.host.generated.NvRuntimeAbi;
+
+/** Behavioral tests for {@link FrameScheduler} demand routing and {@link RuntimeSurface#clampTickSeconds}. */
+final class FrameSchedulerTest {
+    private FrameSchedulerTest() {}
+
+    static void run(Check c) {
+        c.that(RuntimeSurface.clampTickSeconds(0L) == 0f, "clamp zero");
+        c.that(RuntimeSurface.clampTickSeconds(-5_000_000L) == 0f, "clamp negative");
+        c.eq(Math.round(RuntimeSurface.clampTickSeconds(16_000_000L) * 1000f), 16L, "clamp 16ms");
+        c.that(RuntimeSurface.clampTickSeconds(500_000_000L) == RuntimeSurface.MAX_TICK_SECONDS, "clamp caps at 0.1s");
+        c.that(RuntimeSurface.MAX_TICK_SECONDS == 0.1f, "max tick seconds is 0.1");
+
+        final int[] nextFrames = {0};
+        final int[] delayed = {0};
+        final long[] lastDelayMs = {-1L};
+        final int[] cancels = {0};
+        final Runnable[] lastTask = {null};
+        final FrameScheduler recorder = new FrameScheduler() {
+            @Override
+            public void postNextFrame(Runnable task) {
+                nextFrames[0]++;
+                lastTask[0] = task;
+            }
+
+            @Override
+            public void postDelayed(Runnable task, long delayMs) {
+                delayed[0]++;
+                lastDelayMs[0] = delayMs;
+                lastTask[0] = task;
+            }
+
+            @Override
+            public void cancel() {
+                cancels[0]++;
+                lastTask[0] = null;
+            }
+        };
+        final Runnable noop = () -> {};
+
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0, recorder, noop);
+        c.eq(nextFrames[0], 1L, "next frame posted");
+        c.eq(delayed[0], 0L, "no delayed yet");
+        c.eq(cancels[0], 0L, "no cancel yet");
+
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_AFTER_MS, 250, recorder, noop);
+        c.eq(delayed[0], 1L, "delayed posted");
+        c.eq(lastDelayMs[0], 250L, "delayed ms");
+
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_AFTER_MS, 0, recorder, noop);
+        c.eq(lastDelayMs[0], 1L, "zero delay clamped to 1ms");
+
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_IDLE, 0, recorder, noop);
+        c.eq(cancels[0], 1L, "idle cancels scheduler");
+        c.that(lastTask[0] == null, "task cleared on idle");
+    }
+}

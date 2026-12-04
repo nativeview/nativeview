@@ -2,6 +2,7 @@
 /// forwards input, and exposes the published scene to painting, hit-testing, and semantics.
 library;
 
+import 'dart:async' show Timer;
 import 'dart:ffi' as ffi;
 import 'dart:math' as math;
 import 'dart:ui' show Offset, Size;
@@ -82,8 +83,17 @@ class NvCanvasController extends ChangeNotifier {
   final NvTreeWalk _walk = NvTreeWalk();
 
   bool _tickScheduled = false;
+  Timer? _deferredTickTimer;
+  final Stopwatch _clock = Stopwatch()..start();
+  int _lastTickDemand = nvTickDemandIdle;
   Duration? _lastFrame;
   double _lastDelta = 0;
+
+  /// Latest `nvTickDemand*` returned by `session.tickEx`.
+  int get lastTickDemand => _lastTickDemand;
+
+  /// `true` while a one-shot `AFTER_MS` timer is armed.
+  bool get hasDeferredTickTimer => _deferredTickTimer?.isActive ?? false;
 
   /// Longest frame step fed to the runtime: the first frame after an idle period (or a long
   /// stall) advances animations by at most this, never by the wall-clock gap.
@@ -399,26 +409,57 @@ class NvCanvasController extends ChangeNotifier {
   /// Runs [read] over the current published frame (not re-entrant; never across a tick).
   T withTree<T>(T Function(NvSceneTree tree) read) => session.withScene((s) => read(NvSceneTree(s)));
 
+  void _cancelDeferredTick() {
+    _deferredTickTimer?.cancel();
+    _deferredTickTimer = null;
+  }
+
+  /// Applies one `tickEx` demand outcome to frame/timer scheduling (exposed for pacing tests).
+  @visibleForTesting
+  void applyTickDemand(int demand, int nextTickMs) {
+    _lastTickDemand = demand;
+    if (isDisposed) {
+      _cancelDeferredTick();
+      return;
+    }
+    if (demand == nvTickDemandNextFrame) {
+      _cancelDeferredTick();
+      scheduleTick();
+    } else if (demand == nvTickDemandAfterMs) {
+      _cancelDeferredTick();
+      final delayMs = math.max(1, nextTickMs);
+      _deferredTickTimer = Timer(Duration(milliseconds: delayMs), () {
+        _deferredTickTimer = null;
+        scheduleTick();
+      });
+    } else {
+      _cancelDeferredTick();
+    }
+  }
+
   /// Requests one coalesced tick on the next frame (safe from the wake callback).
   void scheduleTick() {
     if (_tickScheduled || isDisposed) {
       return;
     }
+    _cancelDeferredTick();
     _tickScheduled = true;
     SchedulerBinding.instance
       ..scheduleFrameCallback(_onFrame)
       ..scheduleFrame();
   }
 
-  /// Ticks the runtime now; `true` when a new frame was published.
+  /// Ticks the runtime now via `tickEx`; `true` when a new frame was published.
   bool tick([double dtSeconds = 0]) {
     if (isDisposed) {
       return false;
     }
-    final bool published;
+    final TickOutcome outcome;
     try {
-      published = session.tick(dtSeconds);
+      outcome = session.tickEx(dtSeconds, _clock.elapsedMilliseconds);
     } on RuntimeException catch (e, st) {
+      _lastTickDemand = nvTickDemandIdle;
+      _cancelDeferredTick();
       _report(e, st);
       return false;
     }
@@ -440,7 +481,7 @@ class NvCanvasController extends ChangeNotifier {
       }
     } finally {
       // A throwing app-event listener must not hide the published frame from painting.
-      if (published && !isDisposed) {
+      if (outcome.changed && !isDisposed) {
         _frames++;
         _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
         if (_focused != 0 && !withTree((t) => t.s.isFocusable(_focused))) {
@@ -449,15 +490,19 @@ class NvCanvasController extends ChangeNotifier {
         notifyListeners();
       }
     }
-    return published && !isDisposed;
+    if (!isDisposed) {
+      applyTickDemand(outcome.demand, outcome.nextTickMs);
+    }
+    return outcome.changed && !isDisposed;
   }
 
   void _onFrame(Duration timestamp) {
     _tickScheduled = false;
     final last = _lastFrame;
     _lastDelta = last == null ? 0 : math.min((timestamp - last).inMicroseconds / 1e6, maxFrameDelta);
-    // A tick that publishes nothing ends the frame chain: the next one starts from dt = 0.
-    _lastFrame = tick(_lastDelta) ? timestamp : null;
+    tick(_lastDelta);
+    // Only continuous NEXT_FRAME chains carry frame-to-frame dt; IDLE / AFTER_MS reset dt to 0.
+    _lastFrame = _lastTickDemand == nvTickDemandNextFrame ? timestamp : null;
   }
 
   void _report(Exception e, StackTrace st) {
@@ -469,6 +514,7 @@ class NvCanvasController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelDeferredTick();
     session.dispose();
     _closeRequestTarget.dispose();
     super.dispose();

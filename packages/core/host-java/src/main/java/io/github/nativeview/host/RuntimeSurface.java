@@ -53,8 +53,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     static final int MAX_RING_BYTES = 16 * 1024 * 1024;
     /** Frames one {@link #render} delivers back to back before posting the rest (UI fairness). */
     static final int MAX_FRAMES_PER_RENDER = 4;
-    /** Upper bound of the {@code dt} passed to {@code tick} (a long pause is not one huge step). */
-    static final float MAX_TICK_SECONDS = 0.25f;
+    /** Upper bound of the {@code dt} passed to {@code tickEx} (matches core {@code MAX_DT_S = 0.1}). */
+    static final float MAX_TICK_SECONDS = 0.1f;
 
     /** Initial compact JNI frame array table capacity; grows lazily if a surface publishes more tables. */
     static final int INITIAL_TABLE_CAPACITY = 16;
@@ -71,6 +71,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     final Object handleLock = new Object();
     private final HostIngress hostIngress = new HostIngress(this);
     private final int[] out = new int[1];
+    private final int[] tickOut = new int[3];
     private final long[] kind = new long[1];
     private final float[] scrollOut = new float[2];
     private final float[] measureOut = new float[4];
@@ -91,6 +92,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
     private boolean paired;
     private long lastTickNanos;
+    private FrameScheduler frameScheduler;
+    private final Runnable scheduledTickTask = this::onScheduledTick;
     // Scrolls made inside `onFrame`, replayed after release (typed: node ids are raw u32 bits).
     private int[] deferredScrollIds = new int[4];
     private float[] deferredScrollDeltas = new float[8];
@@ -98,12 +101,30 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** @throws IllegalStateException when the runtime cannot create the surface */
     public RuntimeSurface(int surfaceId, float width, float height, float scaleFactor, Executor ownerThread) {
+        this(surfaceId, width, height, scaleFactor, ownerThread, null);
+    }
+
+    /** @throws IllegalStateException when the runtime cannot create the surface */
+    public RuntimeSurface(
+            int surfaceId,
+            float width,
+            float height,
+            float scaleFactor,
+            Executor ownerThread,
+            FrameScheduler frameScheduler) {
         this.handle = NativeRuntime.create(surfaceId, width, height, scaleFactor);
         if (handle == 0L) throw new IllegalStateException("nv runtime surface creation failed");
         this.surfaceId = surfaceId;
         this.ownerThread = ownerThread;
+        this.frameScheduler = frameScheduler;
         this.ring = new EventRingWriter(ByteBuffer.allocateDirect(INITIAL_RING_BYTES), surfaceId);
         NativeRuntime.setWakeListener(handle, this::onWake);
+    }
+
+    /** Replaces ({@code null} clears) the platform {@link FrameScheduler}, canceling any prior pending tick. */
+    public void setFrameScheduler(FrameScheduler scheduler) {
+        if (this.frameScheduler != null) this.frameScheduler.cancel();
+        this.frameScheduler = scheduler;
     }
 
     public long handle() {
@@ -550,10 +571,22 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * {@link #lastError} says why, and the next published frame is read as a gap.
      */
     private boolean deliverFrame() {
-        out[0] = 0;
-        final int st = NativeRuntime.tick(handle, tickSeconds(), out);
-        if (st != NvRuntimeAbi.STATUS_OK) return false;
-        if ((out[0] == 0 && !needsFrame) || consumer == null) {
+        tickOut[0] = 0;
+        tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE;
+        tickOut[2] = 0;
+        final long nowNanos = System.nanoTime();
+        final int st = NativeRuntime.tickEx(handle, tickSeconds(nowNanos), nowNanos / 1_000_000L, tickOut);
+        if (st != NvRuntimeAbi.STATUS_OK) {
+            lastTickNanos = 0L;
+            if (frameScheduler != null) frameScheduler.cancel();
+            return false;
+        }
+        final int demand = tickOut[1];
+        if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) lastTickNanos = 0L;
+        if (frameScheduler != null) {
+            dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask);
+        }
+        if ((tickOut[0] == 0 && !needsFrame) || consumer == null) {
             drainEmittedIfListening();
             return false;
         }
@@ -597,13 +630,39 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return ok;
     }
 
+    /** Clamps elapsed nanoseconds to {@code [0, MAX_TICK_SECONDS]}. */
+    public static float clampTickSeconds(long deltaNanos) {
+        if (deltaNanos <= 0L) return 0f;
+        return Math.min(deltaNanos / 1e9f, MAX_TICK_SECONDS);
+    }
+
+    /** Applies one {@code tickEx} demand outcome to {@code scheduler}. */
+    public static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task) {
+        if (scheduler == null) return;
+        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) {
+            scheduler.postNextFrame(task);
+        } else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) {
+            scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
+        } else {
+            scheduler.cancel();
+        }
+    }
+
     /** Seconds since the previous tick, clamped to {@code [0, MAX_TICK_SECONDS]} (0 on the first). */
-    private float tickSeconds() {
-        final long now = System.nanoTime();
+    private float tickSeconds(long now) {
         final long prev = lastTickNanos;
         lastTickNanos = now;
         if (prev == 0L) return 0f;
-        return Math.min(Math.max((now - prev) / 1e9f, 0f), MAX_TICK_SECONDS);
+        return clampTickSeconds(now - prev);
+    }
+
+    private void onScheduledTick() {
+        if (handle == 0L) return;
+        if (rendering) {
+            needsFrame = true;
+            return;
+        }
+        render();
     }
 
     /** Replays deferred scrolls and dispatches deferred events; {@code true} when a scroll ran. */
@@ -679,6 +738,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         // (which synchronize on `handleLock`), so draining outside the lock prevents AB-BA
         // deadlock against `NativeRuntime.destroy`. Only the owner thread can install callbacks
         // or close, so no new callback can start once cleared here.
+        if (frameScheduler != null) frameScheduler.cancel();
         NativeRuntime.setWakeListener(h, null);
         NativeRuntime.setIntrinsicSizeInvalidatedListener(h, null);
         NativeRuntime.setHostCallbackBridge(h, null);

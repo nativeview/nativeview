@@ -116,14 +116,15 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
 
 #[test]
 fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node() {
+    type DispatchLog = Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>>;
     register_core_tables();
-    let log: Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>> = Arc::default();
+    let log: DispatchLog = Arc::default();
     let log_app = Arc::clone(&log);
 
     struct LayoutOrderApp {
         frame: Option<Vec<u8>>,
         buf: Vec<u8>,
-        log: Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>>,
+        log: DispatchLog,
     }
     impl RuntimeApp for LayoutOrderApp {
         fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {

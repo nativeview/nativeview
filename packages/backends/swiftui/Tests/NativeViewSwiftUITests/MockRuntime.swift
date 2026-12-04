@@ -19,7 +19,9 @@ final class MockRuntime: @unchecked Sendable {
     var removed: [UInt32] = []
     var dirty: [UInt32] = []
     var schema = NV_RUNTIME_SCHEMA_HASH
-    var tickChanged = true
+    var tickChanged = true {
+        didSet { tickExOutcome.changed = tickChanged ? 1 : 0 }
+    }
     var failNextWith: Int32?
     var lastError = ""
     var hitResult: UInt32 = 0
@@ -459,6 +461,7 @@ final class MockRuntime: @unchecked Sendable {
         }
         a.tick_ex = { _, dt, nowMs, outOutcome in
             let m = MockRuntime.shared
+            m.ticks += 1
             m.tickExCalls.append((dt, nowMs))
             outOutcome?.pointee = m.tickExOutcome
             return m.status()

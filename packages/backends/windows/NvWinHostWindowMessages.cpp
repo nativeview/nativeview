@@ -68,8 +68,17 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       }
       return 0;
     }
-    case WM_APP_WAKE: (void)host_->pump(); return 0;
+    case WM_APP_WAKE:
+      (void)host_->pump();
+      sync_tick_timer();
+      return 0;
     case WM_TIMER:
+      if (wparam == kTickTimerId) {
+        kill_tick_timer();
+        (void)host_->pump();
+        sync_tick_timer();
+        return 0;
+      }
       if (wparam == kLivePaintTimerId) {
         (void)host_->tick_live_paint();
         sync_live_paint_timer();
@@ -214,6 +223,10 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       if (live_paint_timer_active_) {
         ::KillTimer(hwnd, kLivePaintTimerId);
         live_paint_timer_active_ = false;
+      }
+      if (tick_timer_active_) {
+        ::KillTimer(hwnd, kTickTimerId);
+        tick_timer_active_ = false;
       }
       host_->visual_tree().detach_native_children();
       discard_render_target();

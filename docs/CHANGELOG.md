@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pluggable & Composable Engine Seams (Rank 3 — Unified Frame Pacing & Pluggable `VsyncPacer`)
+
+- **Core `TickDemand`, `FrameTickRegistry`, Wired `FrameWaker` & `tick_ex` C ABI (Slice P3a — `278b5a81f`)**:
+  - Landed monoid `TickDemand` (`Idle | NextFrame | AfterMs(u32)`), priority-ordered `FrameTickRegistry`, wired `FrameWaker`/`SlotWaker`, and `NvRuntimeApi::tick_ex` (`NvTickOutcome`) across C/C++/Swift/Java/Dart/TS.
+- **Pluggable `VsyncPacer` & All-Platform Host Pacing Unification (Slice P3b)**:
+  - Added `wasm32`-clean `VsyncPacer` trait + `TimerVsyncPacer` + zero-alloc `ManualVsyncPacer` in `nativeview-engine::ext::vsync`.
+  - Refactored `skia-desktop` vsync into `surface/vsync/{mod,macos,windows,linux}.rs` (`CADisplayLink`/`CVDisplayLink`, parkable `Condvar` + `DwmFlush`, `WaylandWinitPacer`, custom `VsyncPacerFactory`, and `DesktopSession` `FrameTickRegistry` + `TickDemand` pacing) while preserving `[INV:gpu-context-loss-drop-order]`.
+  - Added `RafVsyncPacer` (`rAF` + cancellable `setTimeout`) and `FrameTickRegistry` pacing in `web-runtime`.
+  - Unified all native hosts onto `tick_ex` (`0.1s` `dt` clamp, display-paced `NEXT_FRAME`, one-shot `AFTER_MS`, `0%` idle CPU): `host-cxx::FrameClock` + `HostSession::pump`, `gtk` (on-demand `GdkFrameClock` + `g_timeout_add`), `qt` (screen-paced `QTimer`), `windows` (`DwmGetCompositionTimingInfo` + `SetTimer`), `apple` (`CADisplayLink` + GCD timer), `swiftui` (`DispatchSourceTimer`), `host-java` `FrameScheduler` + `android`/`compose` (`Choreographer` + `Handler`), and `flutter` (`SchedulerBinding` + one-shot `Timer`).
+
+---
+
 ## Pluggable & Composable Engine Seams (Rank 2 — Unified Focus Traversal & Runtime Input Pipeline)
 
 - **Unified `FocusTraversalPolicy`, `SpatialFocusPolicy`, and `focus_traverse` C ABI (Slice P2a — `41a373057`)**:

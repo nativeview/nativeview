@@ -16,8 +16,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
-- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the remaining 5-tier zero-overhead pluggability roadmap (Ranks 1–2 landed: `nativeview-physics` + `ScrollPhysicsEngine` + `packages/modules/scroll-physics`; unified `FocusTraversalPolicy` + `SpatialFocusPolicy` + `focus_traverse`; `SurfaceRuntime` `InputChain` + `dispatch_events_ex` + `shortcuts`/`tv` runtime adapters):
-  - **Rank 3**: Unified `FrameTickRegistry` + `FrameWaker` wiring in `SurfaceRuntime` + cross-platform `VsyncPacer` trait.
+- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the remaining 5-tier zero-overhead pluggability roadmap (Ranks 1–3 landed: `nativeview-physics` + `ScrollPhysicsEngine` + `packages/modules/scroll-physics`; unified `FocusTraversalPolicy` + `SpatialFocusPolicy` + `focus_traverse`; `SurfaceRuntime` `InputChain` + `dispatch_events_ex` + `shortcuts`/`tv` runtime adapters; unified `FrameTickRegistry` + `FrameWaker` + `tick_ex` + pluggable `VsyncPacer` & all-platform host pacing):
   - **Rank 4**: `MemoryPressureHub` (`MemoryTrimParticipant`) + generic `ResourceDecoder` / `AssetSource` in `packages/core/resources`.
   - **Rank 5**: Multi-pointer capture (`[Option<(u32, NodeId)>; 4]`) + composable `GestureArena` / `GestureRecognizer` above `InteractionTracker`.
   - **Rank 6**: Wire `LeafMeasureHook`, `DragPayloadContributor`, `LeafHitTestHook`, and multi-extension `TypedStyle::extension`.

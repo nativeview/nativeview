@@ -4,6 +4,7 @@
 
 #include <nv/host/utf16.hpp>
 
+#include <dwmapi.h>
 #include <ole2.h>
 #include <shellapi.h>
 #include <windowsx.h>
@@ -203,6 +204,7 @@ NvWinHostWindow::~NvWinHostWindow() {
   if (host_ != nullptr) host_->visual_tree().detach_native_children();
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
+  kill_tick_timer();
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
   if (d2d_factory_ != nullptr) d2d_factory_->Release();
@@ -384,8 +386,42 @@ void NvWinHostWindow::close() {
 void NvWinHostWindow::hibernate() noexcept {
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
+  kill_tick_timer();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
   discard_render_target();
+}
+
+void NvWinHostWindow::kill_tick_timer() noexcept {
+  if (tick_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) {
+    ::KillTimer(hwnd_, kTickTimerId);
+  }
+  tick_timer_active_ = false;
+}
+
+void NvWinHostWindow::sync_tick_timer() noexcept {
+  if (hwnd_ == nullptr || !::IsWindow(hwnd_) || host_ == nullptr) {
+    kill_tick_timer();
+    return;
+  }
+  const NvTickOutcome& out = host_->session().last_tick_outcome();
+  UINT delay_ms = 0u;
+  if (out.demand == NV_TICK_DEMAND_NEXT_FRAME) {
+    delay_ms = 16u;
+    DWM_TIMING_INFO info{};
+    info.cbSize = sizeof(info);
+    if (SUCCEEDED(::DwmGetCompositionTimingInfo(nullptr, &info)) &&
+        info.rateRefresh.uiNumerator > 0u && info.rateRefresh.uiDenominator > 0u) {
+      const uint64_t ms = (static_cast<uint64_t>(info.rateRefresh.uiDenominator) * 1000u) /
+                          static_cast<uint64_t>(info.rateRefresh.uiNumerator);
+      if (ms >= 1u && ms <= 1000u) delay_ms = static_cast<UINT>(ms);
+    }
+  } else if (out.demand == NV_TICK_DEMAND_AFTER_MS) {
+    delay_ms = std::max<UINT>(1u, static_cast<UINT>(out.next_tick_ms));
+  } else {
+    kill_tick_timer();
+    return;
+  }
+  tick_timer_active_ = ::SetTimer(hwnd_, kTickTimerId, delay_ms, nullptr) != 0u;
 }
 
 void NvWinHostWindow::sync_live_paint_timer() noexcept {
@@ -407,6 +443,7 @@ void NvWinHostWindow::on_change() {
     ::InvalidateRect(hwnd_, &r, FALSE);
   }
   sync_live_paint_timer();
+  sync_tick_timer();
   schedule_native_sync();
 }
 

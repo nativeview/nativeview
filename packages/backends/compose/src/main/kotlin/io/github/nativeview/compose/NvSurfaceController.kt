@@ -2,6 +2,7 @@ package io.github.nativeview.compose
 
 import android.os.Handler
 import android.os.Looper
+import android.view.Choreographer
 import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,6 +22,7 @@ import io.github.nativeview.host.CloseKeyPress
 import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.EventSink
 import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.FrameScheduler
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.KeySend
 import io.github.nativeview.host.NativeRuntime
@@ -161,10 +163,54 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
     val lastError: String
 }
 
+/** Android [FrameScheduler] driving `NEXT_FRAME` via [Choreographer] and `AFTER_MS` via [Handler]. */
+internal fun createAndroidFrameScheduler(mainHandler: Handler): FrameScheduler = object : FrameScheduler {
+    private var pendingFrame: Runnable? = null
+    private var pendingDelayed: Runnable? = null
+    private val frameCb = Choreographer.FrameCallback {
+        val task = pendingFrame
+        pendingFrame = null
+        task?.run()
+    }
+
+    override fun postNextFrame(task: Runnable) {
+        cancel()
+        pendingFrame = task
+        Choreographer.getInstance().postFrameCallback(frameCb)
+    }
+
+    override fun postDelayed(task: Runnable, delayMs: Long) {
+        cancel()
+        val wrapped = Runnable {
+            pendingDelayed = null
+            task.run()
+        }
+        pendingDelayed = wrapped
+        mainHandler.postDelayed(wrapped, maxOf(1L, delayMs))
+    }
+
+    override fun cancel() {
+        if (pendingFrame != null) {
+            Choreographer.getInstance().removeFrameCallback(frameCb)
+            pendingFrame = null
+        }
+        pendingDelayed?.let {
+            mainHandler.removeCallbacks(it)
+            pendingDelayed = null
+        }
+    }
+}
+
 /** [NvRuntimeHost] over `libnv_android_shell` + `libnv_runtime` ([RuntimeSurface]). */
-class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, ownerThread: Executor) :
-    NvRuntimeHost {
-    private val surface = RuntimeSurface(surfaceId, widthDp, heightDp, density, ownerThread)
+class NativeRuntimeHost(
+    surfaceId: Int,
+    widthDp: Float,
+    heightDp: Float,
+    density: Float,
+    ownerThread: Executor,
+    frameScheduler: FrameScheduler? = null,
+) : NvRuntimeHost {
+    private val surface = RuntimeSurface(surfaceId, widthDp, heightDp, density, ownerThread, frameScheduler)
 
     override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
         surface.setFrameConsumer { scene, sf ->
@@ -285,7 +331,7 @@ fun rememberNvSurfaceController(
         val main = Handler(Looper.getMainLooper())
         val executor = Executor { main.post(it) }
         val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
-            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor)
+            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, createAndroidFrameScheduler(main))
         NvSurfaceController(host, components)
     }
     DisposableEffect(controller) {

@@ -188,9 +188,12 @@ impl WebSurfaceController {
         let was = self.suspended.replace(paused);
         if let Ok(mut guard) = self.session.try_borrow_mut() {
             guard.backend_mut().set_suspended(paused);
-            if was && !paused {
+            if paused {
+                guard.pacer_mut().cancel_all();
+            } else if was {
                 self.async_wake.wake();
                 let _ = self.async_wake.run_event_pump(&mut guard);
+                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
             }
         } else if was && !paused {
             self.async_wake.wake();

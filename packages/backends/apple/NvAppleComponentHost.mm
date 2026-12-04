@@ -19,6 +19,10 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 }
 
 @implementation NvAppleHostWakeBox
+- (void)onDisplayLink:(id)sender {
+  (void)sender;
+  [self.host renderFrame];
+}
 @end
 
 @implementation NvAppleComponentHost {
@@ -67,6 +71,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 
 - (void)teardownSession {
   _tornDown = YES;
+  [self _cancelTickPacing];
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
   if (_pairRequested) {
@@ -446,6 +451,87 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   });
 }
 
+- (void)_cancelDisplayLink {
+  if (_displayLink == nil) return;
+#if !TARGET_OS_OSX
+  [(CADisplayLink *)_displayLink invalidate];
+#else
+  if (@available(macOS 14.0, *)) {
+    [(CADisplayLink *)_displayLink invalidate];
+  }
+#endif
+  _displayLink = nil;
+}
+
+- (void)_cancelTickTimer {
+  if (_tickTimer == nil) return;
+  dispatch_source_cancel(_tickTimer);
+  _tickTimer = nil;
+}
+
+- (void)_cancelTickPacing {
+  [self _cancelDisplayLink];
+  [self _cancelTickTimer];
+}
+
+- (void)_armTickTimerMs:(uint32_t)delayMs {
+  [self _cancelTickTimer];
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  const int64_t ns = static_cast<int64_t>(std::max<uint32_t>(1u, delayMs)) * NSEC_PER_MSEC;
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, ns), DISPATCH_TIME_FOREVER, NSEC_PER_MSEC);
+  __weak NvAppleComponentHost *weakSelf = self;
+  dispatch_source_set_event_handler(timer, ^{
+    NvAppleComponentHost *strongSelf = weakSelf;
+    if (strongSelf == nil || strongSelf->_tornDown) return;
+    if (strongSelf->_tickTimer == timer) {
+      dispatch_source_cancel(timer);
+      strongSelf->_tickTimer = nil;
+    }
+    [strongSelf renderFrame];
+  });
+  _tickTimer = timer;
+  dispatch_resume(timer);
+}
+
+- (void)_syncTickPacing:(NvTickOutcome)outcome {
+  if (_tornDown) {
+    [self _cancelTickPacing];
+    return;
+  }
+  if (outcome.demand == NV_TICK_DEMAND_NEXT_FRAME) {
+    [self _cancelTickTimer];
+    if (_displayLink != nil) return;
+    NvAppleHostWakeBox *target = [NvAppleHostWakeBox new];
+    target.host = self;
+#if !TARGET_OS_OSX
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:target selector:@selector(onDisplayLink:)];
+    [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    _displayLink = link;
+#else
+    NSView *root = [_adapter nvHostRootView];
+    if (@available(macOS 14.0, *)) {
+      if (root.window != nil) {
+        CADisplayLink *link = [root displayLinkWithTarget:target selector:@selector(onDisplayLink:)];
+        [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+        _displayLink = link;
+        return;
+      }
+    }
+    NSInteger fps = 60;
+    if (@available(macOS 12.0, *)) {
+      NSScreen *screen = root.window.screen ?: NSScreen.mainScreen;
+      if (screen != nil && screen.maximumFramesPerSecond > 0) fps = screen.maximumFramesPerSecond;
+    }
+    [self _armTickTimerMs:static_cast<uint32_t>(std::max<NSInteger>(1, 1000 / std::max<NSInteger>(1, fps)))];
+#endif
+  } else if (outcome.demand == NV_TICK_DEMAND_AFTER_MS) {
+    [self _cancelDisplayLink];
+    [self _armTickTimerMs:std::max<uint32_t>(1u, outcome.next_tick_ms)];
+  } else {
+    [self _cancelTickPacing];
+  }
+}
+
 - (void)renderFrame {
   if (_tornDown) return;
   if (_reconciling) {  // view updates re-entered us: tick after this reconcile finishes
@@ -453,11 +539,19 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     return;
   }
   const CFTimeInterval now = CACurrentMediaTime();
-  const float dt = _lastTick == 0 ? 0.0f : static_cast<float>(std::min(now - _lastTick, 0.25));
-  _lastTick = now;
-  bool changed = false;
-  if (_session.tick(dt, &changed) == NV_RUNTIME_OK && changed) [self syncNativeViewsFromHost];
-  [self drainEmittedEvents];
+  const float dt = _lastTick == 0.0 ? 0.0f : nv::host::clamp_dt_s(static_cast<float>(now - _lastTick));
+  const uint64_t nowMs = static_cast<uint64_t>(std::max(0.0, now) * 1000.0);
+  NvTickOutcome outcome{};
+  if (_session.tick_ex(dt, nowMs, &outcome) == NV_RUNTIME_OK) {
+    _lastTick = outcome.demand == NV_TICK_DEMAND_NEXT_FRAME ? now : 0.0;
+    if (outcome.changed != 0u) [self syncNativeViewsFromHost];
+    [self drainEmittedEvents];
+    [self _syncTickPacing:outcome];
+  } else {
+    _lastTick = 0.0;
+    [self _cancelTickPacing];
+    [self drainEmittedEvents];
+  }
 }
 
 - (void)drainEmittedEvents {

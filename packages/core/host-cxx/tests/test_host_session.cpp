@@ -432,6 +432,41 @@ void test_v6_measure_frame0_and_host_services() {
   CHECK(rt.clear_intrinsic_size_invalidated_callback() == NV_RUNTIME_OK);
 }
 
+void test_frame_clock_and_tick_ex_outcome() {
+  FrameClock clock;
+  CHECK(!clock.active());
+  CHECK(FrameClock::now_ms() > 0u);
+  CHECK(clock.step_at(1'000'000u) == 0.0f);
+  CHECK(clock.active());
+  const float dt16 = clock.step_at(1'016'000u);
+  CHECK(dt16 > 0.015f && dt16 < 0.017f);
+  // Long stalls clamp strictly to kMaxFrameDtSeconds (0.1s).
+  CHECK(clock.step_at(5'016'000u) == kMaxFrameDtSeconds);
+  // Non-monotonic timestamps return 0.0f without underflow.
+  CHECK(clock.step_at(4'000'000u) == 0.0f);
+  CHECK(clock.step(false) == 0.0f && !clock.active());
+  CHECK(clamp_dt_s(-1.0f) == 0.0f);
+  CHECK(clamp_dt_s(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+  CHECK(clamp_dt_s(0.5f) == kMaxFrameDtSeconds);
+
+  auto host = HostSession::create(RuntimeSession::default_config());
+  CHECK(host != nullptr);
+  if (!host) return;
+  CHECK(host->attach(&CounterApp::get_interface));
+  CHECK(host->pump());
+  CHECK(host->last_tick_outcome().changed != 0u);
+  CHECK(host->last_tick_outcome().demand == NV_TICK_DEMAND_IDLE);
+  CHECK(host->last_tick_outcome().next_tick_ms == 0u);
+  // Idle outcome resets FrameClock so the next active frame starts from dt == 0.
+  CHECK(!host->frame_clock().active());
+  // Explicit dt override and pump_at stay deterministic and idle on a steady scene.
+  CHECK(!host->pump(0.016f));
+  CHECK(host->last_tick_outcome().changed == 0u);
+  CHECK(host->last_tick_outcome().demand == NV_TICK_DEMAND_IDLE);
+  CHECK(!host->pump_at(0.5f, 12345u));
+  CHECK(host->last_tick_outcome().demand == NV_TICK_DEMAND_IDLE);
+}
+
 }  // namespace
 
 int main() {
@@ -443,6 +478,7 @@ int main() {
   test_state_files();
   test_state_paths();
   test_v6_measure_frame0_and_host_services();
+  test_frame_clock_and_tick_ex_outcome();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_session_test: %d failure(s)\n", g_failures);
     return 1;

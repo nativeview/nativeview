@@ -389,11 +389,18 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             let (rendered, exhausted) = Self::pump_window_async(sw, host_woke);
             reschedule |= exhausted;
+            let tick_woken = sw.session.take_tick_wake_pending();
             if rendered {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
                 sw.request_redraw();
+            } else if tick_woken {
+                let demand = sw.session.next_tick_demand();
+                sw.set_tick_demand(demand, Instant::now());
+                if demand == nativeview_engine::TickDemand::NextFrame {
+                    sw.request_redraw();
+                }
             }
         }
         if reschedule {

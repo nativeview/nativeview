@@ -2,6 +2,7 @@
 
 #import "NvAppleComponentHost.h"
 
+#include <nv/host/clock.hpp>
 #include <nv/host/close_key_press.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/host_session.hpp>
@@ -21,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
   std::atomic<bool> _intrinsicInvalidationPosted;
 }
 @property (nonatomic, weak) NvAppleComponentHost *host;
+- (void)onDisplayLink:(id)sender;
 @end
 
 @interface NvAppleComponentHost () {
@@ -42,6 +44,8 @@ NS_ASSUME_NONNULL_BEGIN
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
   BOOL _pumpScheduled;
+  dispatch_source_t _Nullable _tickTimer;
+  id _Nullable _displayLink;
   /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
   /// (scrolling, text, focus) are deferred instead of re-entering the runtime.
   BOOL _reconciling;

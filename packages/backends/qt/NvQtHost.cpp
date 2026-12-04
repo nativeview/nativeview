@@ -5,9 +5,11 @@
 #include <nv/generated/nv_scene_facts.generated.hpp>
 #include <nv/host/drag_events.hpp>
 
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMetaObject>
 #include <QObject>
+#include <QScreen>
 #include <QTimer>
 
 #include <algorithm>
@@ -186,6 +188,11 @@ void QtHost::create_session() {
 
 void QtHost::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
+  if (tick_timer_ != nullptr) {
+    tick_timer_->stop();
+    delete tick_timer_;
+    tick_timer_ = nullptr;
+  }
   if (live_paint_timer_ != nullptr) {
     live_paint_timer_->stop();
     delete live_paint_timer_;
@@ -333,9 +340,58 @@ size_t QtHost::sync() {
     }
   }
   update_live_paint_timer();
+  sync_tick_timer();
   syncing_ = false;
   after_sync();
   return touched;
+}
+
+bool QtHost::has_tick_timer() const noexcept {
+  return tick_timer_ != nullptr && tick_timer_->isActive();
+}
+
+int QtHost::tick_timer_interval_ms() const noexcept {
+  return tick_timer_ != nullptr && tick_timer_->isActive() ? tick_timer_->interval() : 0;
+}
+
+int QtHost::frame_interval_ms() const noexcept {
+  double hz = 60.0;
+  if (QScreen* screen = QGuiApplication::primaryScreen(); screen != nullptr) {
+    const double r = screen->refreshRate();
+    if (std::isfinite(r) && r >= 1.0 && r <= 1000.0) hz = r;
+  }
+  return std::max(1, static_cast<int>(std::lround(1000.0 / hz)));
+}
+
+void QtHost::stop_tick_timer() noexcept {
+  if (tick_timer_ != nullptr && tick_timer_->isActive()) tick_timer_->stop();
+}
+
+void QtHost::sync_tick_timer() {
+  if (!alive_->load(std::memory_order_acquire) || !session_) {
+    stop_tick_timer();
+    return;
+  }
+  const NvTickOutcome& out = session_->last_tick_outcome();
+  int delay_ms = 0;
+  if (out.demand == NV_TICK_DEMAND_NEXT_FRAME) {
+    delay_ms = frame_interval_ms();
+  } else if (out.demand == NV_TICK_DEMAND_AFTER_MS) {
+    delay_ms = static_cast<int>(std::clamp<uint32_t>(out.next_tick_ms, 1u, 0x7FFFFFFFu));
+  } else {
+    stop_tick_timer();
+    return;
+  }
+  if (tick_timer_ == nullptr) {
+    tick_timer_ = new QTimer();
+    tick_timer_->setSingleShot(true);
+    tick_timer_->setTimerType(Qt::PreciseTimer);
+    std::weak_ptr<std::atomic<bool>> alive = alive_;
+    QObject::connect(tick_timer_, &QTimer::timeout, tick_timer_, [alive, this] {
+      if (const auto a = alive.lock(); a && a->load(std::memory_order_acquire)) (void)pump();
+    });
+  }
+  tick_timer_->start(delay_ms);
 }
 
 bool QtHost::tick_live_paint() noexcept {

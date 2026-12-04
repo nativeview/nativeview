@@ -151,6 +151,8 @@ class HostSession {
   /// The running app came from `load_module` / `reload_module`.
   [[nodiscard]] bool has_module() const noexcept { return module_; }
   [[nodiscard]] std::string last_error() const { return runtime_.last_error(); }
+  [[nodiscard]] const NvTickOutcome& last_tick_outcome() const noexcept { return last_tick_outcome_; }
+  [[nodiscard]] FrameClock& frame_clock() noexcept { return frame_clock_; }
 
   /// Installs (or with `{}` removes) the UI-thread wake poster.
   void set_wake_poster(WakePoster poster) {
@@ -234,9 +236,18 @@ class HostSession {
   /// that replacing it cannot destroy mid-call. It may even destroy the session: `pump` (and the
   /// `dispatch` / `set_props` / `apply_hot_patch` that called it) then touches no member again.
   /// Steady state allocates nothing: the batch slabs are reused.
-  bool pump(float dt_s = 0.0f) {
-    bool changed = false;
-    const bool ok = runtime_.tick(dt_s, &changed) == NV_RUNTIME_OK;
+  bool pump(float dt_s = -1.0f) {
+    const float effective_dt = (dt_s >= 0.0f && std::isfinite(dt_s)) ? clamp_dt_s(dt_s) : frame_clock_.step(true);
+    return pump_at(effective_dt, FrameClock::now_ms());
+  }
+
+  /// Deterministic variant of `pump` forwarding explicit `dt_s` (clamped to `[0, 0.1]`) and `now_ms`.
+  bool pump_at(float dt_s, uint64_t now_ms) {
+    NvTickOutcome outcome{};
+    const bool ok = runtime_.tick_ex(clamp_dt_s(dt_s), now_ms, &outcome) == NV_RUNTIME_OK;
+    last_tick_outcome_ = ok ? outcome : NvTickOutcome{};
+    if (!ok || last_tick_outcome_.demand != NV_TICK_DEMAND_NEXT_FRAME) frame_clock_.reset();
+    const bool changed = ok && outcome.changed != 0u;
     NvEventBatch out{};
     if (sink_ && runtime_.drain_emitted_events(&out) == NV_RUNTIME_OK && out.events != nullptr &&
         out.event_count != 0u) {
@@ -246,11 +257,11 @@ class HostSession {
       const std::shared_ptr<bool> alive = alive_;
       const std::shared_ptr<const EventSink> sink = sink_;  // survives `set_event_sink` / `~HostSession`
       (*sink)(batch->batch());
-      if (!*alive) return ok && changed;  // the sink destroyed the session
+      if (!*alive) return changed;  // the sink destroyed the session
       batch->clear();
       if (!drained_) drained_ = std::move(batch);  // keeps the slabs' capacity for the next batch
     }
-    return ok && changed;
+    return changed;
   }
 
   /// Embedded-component props (`NvComponentApi::set_props`), then pump.
@@ -490,6 +501,8 @@ class HostSession {
   std::unique_ptr<OwnedEvents> drained_;
   OwnedEvents closes_;  // `press_top_layer`'s reused light-dismiss batch
   EventFactory events_;
+  FrameClock frame_clock_;
+  NvTickOutcome last_tick_outcome_{};
   /// `false` once the destructor ran; `pump` holds a copy across its sink call.
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
   bool attached_ = false;

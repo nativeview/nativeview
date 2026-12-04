@@ -205,7 +205,7 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertEqual(try session.snapshotState(), Data([1, 2, 3]))
         try session.restoreState(Data([9, 8]))
         XCTAssertEqual(m.restored, [9, 8])
-        XCTAssertTrue(try session.applyHotPatch(Data("NV_HOT_PATCH\0\0\0".utf8)))
+        XCTAssertTrue(try session.applyHotPatch(Data("NV_HOT_PATCH\0\0\0\0".utf8)))
         XCTAssertEqual(m.patches, [16])
         let flatPayload: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 0]
         m.resources[5] = flatPayload

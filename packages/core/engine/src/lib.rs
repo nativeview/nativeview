@@ -33,6 +33,10 @@ pub use ext::frame::{
     FrameTickHook, FrameTickRegistry, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
     WallClock,
 };
+pub use ext::vsync::{
+    interval_us_from_millihertz, sanitize_refresh_rate_millihertz, ManualVsyncHandle,
+    ManualVsyncPacer, TimerVsyncPacer, VsyncPacer, DEFAULT_REFRESH_RATE_MILLIHERTZ,
+};
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};

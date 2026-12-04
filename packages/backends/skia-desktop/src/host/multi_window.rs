@@ -15,7 +15,7 @@ use nativeview_backend_skia::gpu::{
     GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SkiaCanvasRenderer,
 };
 use nativeview_backend_skia::CursorKind;
-use nativeview_engine::LayoutRect;
+use nativeview_engine::{LayoutRect, TickDemand};
 use nativeview_interop::{WindowDescriptor, WindowFlags, WindowState};
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
@@ -49,7 +49,6 @@ pub enum HostWakeEvent {
     MemoryPressure(MemoryPressureLevel),
     PluginInvalidated,
     ExternalFrame,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     VsyncTick(WindowId),
 }
 
@@ -84,7 +83,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     // down while the native OS window handle is still alive.
     pub(crate) presenter: WindowPresenter,
     pub(crate) a11y_adapter: Box<dyn A11yWindowAdapter>,
-    pub(crate) vsync_pacer: Option<WindowVsyncPacer>,
+    pub(crate) vsync_pacer: WindowVsyncPacer,
     pub(crate) window: Arc<Window>,
     pub(crate) session: DesktopSession<A>,
     pub(crate) recovery: PresenterRecoveryState,
@@ -100,8 +99,10 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     pub(crate) a11y_synced_store_gen: u32,
     pub(crate) redraw_pending: bool,
-    pub(crate) animating: bool,
+    pub(crate) tick_demand: TickDemand,
+    pub(crate) next_tick_deadline: Option<Instant>,
     pub(crate) last_frame_time: Option<Instant>,
+    pub(crate) clock_origin: Instant,
     pub(crate) pending_input: crate::scroll_input::PendingWindowInput,
     pub(crate) transient_flyout: bool,
 }

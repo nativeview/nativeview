@@ -101,6 +101,8 @@ class QtHost {
   /// Invalidates every live time-varying `QtPaintComponent` node; returns `true` if any remain live.
   bool tick_live_paint() noexcept;
   [[nodiscard]] bool has_live_paint_timer() const noexcept;
+  [[nodiscard]] bool has_tick_timer() const noexcept;
+  [[nodiscard]] int tick_timer_interval_ms() const noexcept;
 
   // --- App state & dev loop -----------------------------------------------------------------
   /// App-state files (`state.nv`, written atomically by the runtime).
@@ -245,6 +247,9 @@ class QtHost {
  private:
   void create_session();
   void update_live_paint_timer();
+  void sync_tick_timer();
+  void stop_tick_timer() noexcept;
+  [[nodiscard]] int frame_interval_ms() const noexcept;
   static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
   static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y);
@@ -260,6 +265,7 @@ class QtHost {
   host::SceneTables tables_;
   QtPaintRegistry paint_components_;
   QTimer* live_paint_timer_ = nullptr;
+  QTimer* tick_timer_ = nullptr;
   bool syncing_ = false;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

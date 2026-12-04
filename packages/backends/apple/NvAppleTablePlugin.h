@@ -203,8 +203,8 @@ class LiveNodeTicker final {
   }
 
   std::unordered_set<uint32_t> live_nodes_;
-  NvAppleInvalidateNode invalidate_node_ = nil;
-  dispatch_source_t timer_ = nil;
+  NvAppleInvalidateNode _Nullable invalidate_node_ = nil;
+  dispatch_source_t _Nullable timer_ = nil;
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 

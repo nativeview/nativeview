@@ -171,3 +171,36 @@ Rank 2 lands in two slices (`P2a` + `P2b`), eliminating 6× duplicated host Tab 
   - `nativeview-shortcuts` (`feature = "runtime"` so `nativeview-ui` / `widgets-appex-lean-dag` keep zero `taffy` dependency): `ShortcutsRuntimeInterceptor` synced on `(store.instance_id(), store.commit_epoch())` changes, returning pass-through with `cx.prevent_default = true`.
   - `nativeview-tv`: `TvRuntimeInput` implementing both `InputInterceptor` (D-pad spatial focus + synthetic `Blur`/`Focus`, `Select`/`Enter` synthetic `Press`, respecting `IN_TEXT_INPUT` / `COMPOSING`) and `DefaultAction` (post-`#0` `Back` / `Escape` fallback).
   - `skia-desktop`: sets `EventFlags::IN_TEXT_INPUT` before `intercept_key_down`, assigns explicit `InputPriority` bands to built-in key interceptors, and exposes `push_key_interceptor_with_priority`.
+
+---
+
+## 6. Rank 3 Specification: Unified `FrameTickRegistry`, `FrameWaker`, `VsyncPacer` & All-Platform Host Pacing
+
+Rank 3 lands in two slices (`P3a` + `P3b`), eliminating always-on idle frame callbacks, hardcoded `dt_s = 0.0f` ticks, and macOS-only vsync coupling so every host paces `Idle`, `NextFrame`, and `AfterMs(ms)` identically with `0%` idle CPU and `CountingAlloc == 0`.
+
+### Slice P3a — `TickDemand`, `FrameTickRegistry`, Wired `FrameWaker` / `SlotWaker`, and `NvRuntimeApi::tick_ex`
+
+- **Core Frame Pacing (`packages/core/engine/src/frame/`)**:
+  - `TickDemand` (`Idle | NextFrame | AfterMs(u32)`) with monoid merge (`NextFrame` > `AfterMs(min)` > `Idle`), `TickPriority(i16)` bands (`HIGH = 100`, `NORMAL = 0`, `LOW = -100`), `FrameTickHook`, and `FrameTickRegistry` (`run_all` returning aggregate `TickDemand` in stable `(priority DESC, id ASC)` order, `CountingAlloc == 0`).
+  - Wired `FrameWaker` / `SlotWaker` backed by an `Arc<WakeBridge>` so background/async hooks wake the host event loop without polling.
+- **Single-Source C ABI (`packages/core/abi`, `packages/core/runtime`)**:
+  - `NV_TICK_DEMAND_{IDLE,NEXT_FRAME,AFTER_MS}`, `#[repr(C)] NvTickOutcome { changed, demand, next_tick_ms, flags }`, and owner-thread slot `NvRuntimeApi::tick_ex(handle, dt_s, now_ms, out_outcome)` emitted across C/C++/Swift/Java/Dart/TS.
+  - `SurfaceRuntime::tick_ex` combines scroll physics, `FrameTickRegistry`, and active animations into one `NvTickOutcome` and exposes thin bindings across `host-cxx`, `swiftui`, `host-java`/`android-shell`, and `host-dart`.
+
+### Slice P3b — Pluggable `VsyncPacer` & All-Platform Host Pacing Unification
+
+- **Core `VsyncPacer` Extension Point (`packages/core/engine/src/ext/vsync.rs`)**:
+  - `wasm32`-clean `pub trait VsyncPacer: Send` (`set_active`, `is_active`, `on_tick_received`, `next_deadline_us`, `interval_us`), plus portable `TimerVsyncPacer` and zero-alloc `ManualVsyncPacer` / `ManualVsyncHandle` for deterministic tests (`[INV:extension-point-has-consumers]`: `skia-desktop` + `web-runtime`).
+- **Desktop Skia (`packages/backends/skia-desktop/src/surface/vsync/`)**:
+  - Split `vsync` into `mod.rs`, `macos.rs` (`CADisplayLink` macOS 14+ / `CVDisplayLink` < 14), `windows.rs` (portable parkable `Condvar` `VblankWorkerPacer` + `dwmapi` `DwmFlush` / `DwmGetCompositionTimingInfo`), and `linux.rs` (`WaylandWinitPacer` + `TimerVsyncPacer` fallback for X11/headless), preserving `SurfaceWindow::vsync_pacer` strictly before `window` (`[INV:gpu-context-loss-drop-order]`).
+  - Added `DesktopWindowHost::{set_vsync_pacer_factory, set_window_vsync_pacer}` and unified `DesktopSession` (`FrameTickRegistry` + `FrameWaker` + `TickDemand`) so `Idle` → `ControlFlow::Wait`, `NextFrame` → active `VsyncPacer`, `AfterMs(ms)` → `ControlFlow::WaitUntil`.
+- **Web / WASM (`packages/backends/web-runtime`)**:
+  - Added `RafVsyncPacer: VsyncPacer` driving `requestAnimationFrame` on `NextFrame`, cancellable one-shot `setTimeout` on `AfterMs(ms)`, and zero timers on `Idle`/suspended/unmount, wired to `WebAppSession`'s `FrameTickRegistry`.
+- **All-Platform Native Host Pacing**:
+  - `host-cxx`: added `nv::host::FrameClock` (`steady_clock`, `0.1f` clamp, `now_ms`) and updated `HostSession::pump()` to call `tick_ex` and record `last_tick_outcome()`, fixing `dt_s = 0.0f` across GTK, Qt, and Windows in one place.
+  - `gtk`: `NvGtkHost` arms `gtk_widget_add_tick_callback` only on `NEXT_FRAME` (returning `G_SOURCE_REMOVE` otherwise), uses one-shot `g_timeout_add` for `AFTER_MS`, and tracks resize via `GdkSurface::layout` (0% idle CPU).
+  - `qt`: `QtHost` paces `NEXT_FRAME` via screen-refresh single-shot `QTimer`, `AFTER_MS` via one-shot `QTimer`, and stops on `IDLE`.
+  - `windows`: `NvWinHostWindow` paces `kTickTimerId` via `DwmGetCompositionTimingInfo` (16 ms fallback) on `NEXT_FRAME`, `SetTimer(ms)` on `AFTER_MS`, and `KillTimer` on `IDLE`.
+  - `apple` & `swiftui`: aligned `dt` clamp to `0.1s` and upgraded `NvAppleComponentHost` (`CADisplayLink` + GCD one-shot timer) and `NvSurfaceController` (display-paced + one-shot `DispatchSourceTimer`) to `tick_ex`.
+  - `host-java`, `android` & `compose`: added `FrameScheduler`, aligned `MAX_TICK_SECONDS` to `0.1f`, wired `RuntimeSurface` to `NativeRuntime.tickEx`, and bound Android `Choreographer` + `Handler.postDelayed` in `NvAndroidViewSurface` and `NvSurfaceController`.
+  - `flutter`: updated `NvCanvasController` to call `session.tickEx`, pacing `NEXT_FRAME` via `SchedulerBinding.scheduleFrameCallback`, `AFTER_MS` via cancellable one-shot `Timer`, and cancelling on `IDLE`/dispose.

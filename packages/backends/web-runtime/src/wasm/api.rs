@@ -63,12 +63,41 @@ pub(crate) fn teardown_active_shell(mut shell: ActiveShell, unregister_window: b
         cb();
     }
     if let Ok(mut guard) = shell.session.try_borrow_mut() {
+        guard.pacer_mut().cancel_all();
+        guard.set_tick_wake_callback(None);
         guard.backend_mut().detach_dom();
         guard.unbind_host();
     } else {
         defer_session_unbind_host(Rc::clone(&shell.session), 0);
     }
     drop(shell);
+}
+
+pub(crate) fn tick_surface_frame(surface_id: SurfaceId, generation: u64, now_ms: u64) {
+    let target = ACTIVE_SHELLS.with(|shells| {
+        let map = shells.borrow();
+        let active = map.get(&surface_id)?;
+        if active.generation != generation || active.suspended.get() {
+            return None;
+        }
+        Some((Rc::clone(&active.session), active.snapshot_trigger.clone()))
+    });
+    let Some((session, snapshot_trigger)) = target else {
+        return;
+    };
+    if let Ok(mut guard) = session.try_borrow_mut() {
+        match guard.tick_at(now_ms) {
+            Ok((Some(_), _)) => {
+                if let Some(t) = snapshot_trigger.as_ref() {
+                    t.schedule_debounced();
+                }
+            }
+            Ok((None, _)) => {}
+            Err(err) => {
+                web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
+            }
+        }
+    }
 }
 
 pub(crate) fn pump_surface_async_work(
@@ -96,6 +125,7 @@ pub(crate) fn pump_surface_async_work(
                 {
                     t.schedule_debounced();
                 }
+                let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
                 PumpNext::from_hit_cap(outcome.hit_cap)
             }
             Err(err) => {
@@ -380,6 +410,16 @@ where
     let async_wake = WebAsyncWakeGuard::new(surface_id, generation);
     let wake_for_events = async_wake.handle();
     let wake_for_ctrl = async_wake.handle();
+    let wake_for_ticks = async_wake.handle();
+    {
+        let mut guard = session.borrow_mut();
+        guard.set_pacer(crate::wake::RafVsyncPacer::for_browser_surface(
+            surface_id, generation,
+        ));
+        guard.set_tick_wake_callback(Some(std::sync::Arc::new(move || {
+            wake_for_ticks.wake();
+        })));
+    }
 
     let session_for_events = Rc::downgrade(&session);
     let trigger_for_events = snapshot_trigger.clone();
@@ -393,6 +433,7 @@ where
                 return;
             }
             let rendered = wake_for_events.run_event_pump(&mut guard);
+            let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
             if rendered && let Some(t) = trigger_for_events.as_ref() {
                 t.schedule_debounced();
             }
@@ -402,6 +443,7 @@ where
     {
         let mut guard = session.borrow_mut();
         let boot_rendered = async_wake.run_boot_pump(&mut guard)?;
+        let _ = guard.sync_tick_demand(crate::wake::raf::browser_now_ms());
         if let Some(boot_ready) = hooks.on_boot_ready.take() {
             boot_ready(&mut guard, &window, should_hydrate)?;
         }

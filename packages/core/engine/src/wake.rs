@@ -157,6 +157,14 @@ impl WakeBridge {
         }
     }
 
+    /// Installs or clears the host wake sink from an `Option<WakeCallback>`.
+    pub fn set_sink_opt(&self, cb: Option<WakeCallback>) {
+        match cb {
+            Some(sink) => self.set_sink(sink),
+            None => self.clear_sink(),
+        }
+    }
+
     /// Clears the installed host wake sink, waiting for any in-flight callback invocation on
     /// another thread to finish before returning (dropping the removed sink *after* unlocking).
     pub fn clear_sink(&self) {
