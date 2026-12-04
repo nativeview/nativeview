@@ -46,6 +46,7 @@ let package = Package(
                 .product(name: "NveMediaFit", package: "media-fit"),
                 .product(name: "NveSwiftUI", package: "swiftui"),
                 .product(name: "NveHost", package: "host-swift"),
+                .product(name: "CNveAbi", package: "host-swift"),
             ],
             path: "swiftui/Sources/NveImageSwiftUI"
         ),

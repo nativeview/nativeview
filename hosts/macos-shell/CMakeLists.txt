@@ -154,6 +154,11 @@ target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wext
 target_link_libraries(nve_apple_image_cache_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_cache_test COMMAND nve_apple_image_cache_test)
 
+add_executable(nve_apple_image_plugin_test "${NVE_MODULES_DIR}/image/apple/Tests/apple_image_plugin_test.mm")
+target_compile_options(nve_apple_image_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_apple_image_plugin_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
+add_test(NAME apple_image_plugin_test COMMAND nve_apple_image_plugin_test)
+
 nve_host_sanitize(
   nve_backend_apple
   nve_test_macos_shell
@@ -191,4 +196,5 @@ nve_host_sanitize(
   nve_macos_desktop_menu_test
   nve_macos_app_scene_test
   nve_apple_image_cache_test
+  nve_apple_image_plugin_test
 )

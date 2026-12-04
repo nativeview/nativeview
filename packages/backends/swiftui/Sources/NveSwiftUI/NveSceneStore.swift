@@ -48,9 +48,10 @@ public final class NveSceneStore: ObservableObject {
 
     @Published public private(set) var frameId: UInt64 = 0
     @Published public private(set) var componentRevision: UInt64 = 0
+    @Published public private(set) var paintRevision: UInt64 = 0
     /// `layeredSceneOverlays` of the last frame it was built for (one build per frame, not per body).
     var layeredCache: (key: NveLayeredSceneKey, value: NveLayeredSceneOverlays)?
-    private let componentWakeBox = WakeBox()
+    private let componentWakeBox = WakeBox(.components), paintWakeBox = WakeBox(.paint)
     private let boundSlotsLock = NSLock()
     private var boundSlots: BoundComponentSlots?
     private var componentObserverId: UInt64 = 0
@@ -74,7 +75,7 @@ public final class NveSceneStore: ObservableObject {
     ) {
         self.session = session
         self.components = components
-        self.componentWakeBox.store = self
+        self.componentWakeBox.store = self; self.paintWakeBox.store = self
         let compBox = self.componentWakeBox
         self.componentObserverId = components.addObserver { compBox.trigger(syncIfMain: true) }
     }
@@ -108,11 +109,8 @@ public final class NveSceneStore: ObservableObject {
             // repeated sync of the same frame changes nothing.
             let sameEpoch = scene.sceneEpoch == resourcesEpoch
             if sameEpoch, scene.frameId == resourcesFrame {
-                // already absorbed
             } else if sameEpoch, let last = resourcesFrame, scene.frameId == last &+ 1 {
-                for id in scene.dirtyResources {
-                    flatResources.removeValue(forKey: id)
-                }
+                for id in scene.dirtyResources { flatResources.removeValue(forKey: id) }
             } else {
                 flatResources.removeAll(keepingCapacity: true)
             }
@@ -121,9 +119,7 @@ public final class NveSceneStore: ObservableObject {
             // The runtime owns scroll offsets (incl. programmatic `requested_scroll_*`) and publishes
             // every container's visual child shift with the frame.
             scrollOffsets.removeAll(keepingCapacity: true)
-            for s in scene.scrollOffsets {
-                scrollOffsets[NodeId(raw: s.node_id)] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
-            }
+            for s in scene.scrollOffsets { scrollOffsets[NodeId(raw: s.node_id)] = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y)) }
             lastDirtyCount = scene.dirtyIndices.count
             lastRemovedCount = scene.removedIds.count
             frameId = scene.frameId
@@ -136,9 +132,7 @@ public final class NveSceneStore: ObservableObject {
     /// position. The drawn offsets (``scrollOffset(for:)``) change only with the next published
     /// frame, so they never run ahead of the scene they shift.
     @discardableResult
-    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? {
-        try? session.scroll(id, by: delta)
-    }
+    public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? { try? session.scroll(id, by: delta) }
 
     /// Topmost interactive node at `point` (runtime hit test, scroll-aware).
     public func hitTest(at point: CGPoint) -> NodeId? {
@@ -161,25 +155,19 @@ public final class NveSceneStore: ObservableObject {
         var p = point
         var index: Int? = start
         while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
-            if t.isScroll(i) {
-                target = id
-                let o = scrollOffset(for: id)
-                p.x += o.x
-                p.y += o.y
-            }
+            if t.isScroll(i) { target = id; let o = scrollOffset(for: id); p.x += o.x; p.y += o.y }
             index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
         }
         return target
     }
 
-    /// Schedules a coalesced main-thread canvas repaint for async paint components.
-    public func requestComponentRepaint() { componentWakeBox.trigger() }
+    /// Schedules a coalesced main-thread canvas repaint without invalidating overlays or bound slots.
+    public func requestComponentRepaint() { paintWakeBox.trigger() }
 
-    /// Returns a `@Sendable` callback scheduling a coalesced main-thread component repaint.
-    public func makeComponentRepaintTrigger() -> @Sendable () -> Void {
-        let box = componentWakeBox
-        return { box.trigger() }
-    }
+    /// Returns a `@Sendable` callback scheduling a coalesced main-thread paint-only repaint.
+    public func makeComponentRepaintTrigger() -> @Sendable () -> Void { let box = paintWakeBox; return { box.trigger() } }
+
+    fileprivate func bumpPaintRevision() { paintRevision &+= 1 }
 
     internal func notifyComponentsChanged() {
         layeredCache = nil
@@ -188,37 +176,35 @@ public final class NveSceneStore: ObservableObject {
     }
 
     private final class WakeBox: @unchecked Sendable {
+        enum Kind: Sendable { case components, paint }
         weak var store: NveSceneStore?
-        private let lock = NSLock()
+        private let kind: Kind, lock = NSLock()
         private var pending = false
+        init(_ kind: Kind) { self.kind = kind }
         func trigger(syncIfMain: Bool = false) {
-            if syncIfMain && Thread.isMainThread { store?.notifyComponentsChanged(); return }
+            if syncIfMain && Thread.isMainThread { fire(); return }
             lock.lock(); if pending { lock.unlock(); return }; pending = true; lock.unlock()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.lock.lock(); self.pending = false; self.lock.unlock()
-                self.store?.notifyComponentsChanged()
+                self.fire()
             }
         }
+        private func fire() { kind == .paint ? store?.bumpPaintRevision() : store?.notifyComponentsChanged() }
     }
 
     /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nve.res.draw_list`,
     /// `nve.res.svg_picture`), invalidated automatically on `dirtyResources` / epoch changes.
     public func flatResource(_ id: UInt32, kind: Key64, in scene: NveScene? = nil) -> [UInt8]? {
         if let cached = flatResources[id] { return cached.kind == kind ? cached.bytes : nil }
-        guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else {
-            return nil
-        }
+        guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else { return nil }
         if flatResources.count >= Self.maxCachedResources { flatResources.removeAll(keepingCapacity: true) }
         flatResources[id] = res
         return res.bytes
     }
 
     private func fetchResource(_ id: UInt32, in scene: NveScene?) -> (kind: Key64, bytes: [UInt8])? {
-        if let scene {
-            return try? session.resource(id, in: scene)
-        }
-        return try? session.withScene { try session.resource(id, in: $0) }
+        scene.flatMap { try? session.resource(id, in: $0) } ?? (try? session.withScene { try session.resource(id, in: $0) })
     }
 
     // MARK: Mounted Editable Text Inputs

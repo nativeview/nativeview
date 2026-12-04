@@ -1,3 +1,4 @@
+import CNveAbi
 import CoreGraphics
 import Foundation
 import NveAppleImageCore
@@ -21,10 +22,13 @@ public struct NveSystemImageCacheClock: NveImageCacheClock {
     }
 }
 
-public enum NveMemoryPressureLevel: UInt8, Equatable, Sendable {
-    case moderate = 1
-    case background = 2
-    case critical = 3
+/// ABI-generated OS memory pressure severity (`NveMemoryPressureLevel` from `CNveAbi`).
+public typealias NveMemoryPressureLevel = CNveAbi.NveMemoryPressureLevel
+
+public extension CNveAbi.NveMemoryPressureLevel {
+    static var moderate: Self { NVE_MEMORY_PRESSURE_MODERATE }
+    static var background: Self { NVE_MEMORY_PRESSURE_BACKGROUND }
+    static var critical: Self { NVE_MEMORY_PRESSURE_CRITICAL }
 }
 
 public struct NveDecodedImage: Sendable {
@@ -301,9 +305,9 @@ public final class NveImageCache: @unchecked Sendable {
 
     public func trimMemory(_ level: NveMemoryPressureLevel) {
         let coreLevel: NveAppleMemoryPressureLevel = switch level {
-        case .moderate: NVE_APPLE_MEMORY_PRESSURE_MODERATE
-        case .background: NVE_APPLE_MEMORY_PRESSURE_BACKGROUND
-        case .critical: NVE_APPLE_MEMORY_PRESSURE_CRITICAL
+        case NVE_MEMORY_PRESSURE_MODERATE: NVE_APPLE_MEMORY_PRESSURE_MODERATE
+        case NVE_MEMORY_PRESSURE_BACKGROUND: NVE_APPLE_MEMORY_PRESSURE_BACKGROUND
+        default: NVE_APPLE_MEMORY_PRESSURE_CRITICAL
         }
         nve_apple_image_cache_trim(handle, coreLevel)
     }

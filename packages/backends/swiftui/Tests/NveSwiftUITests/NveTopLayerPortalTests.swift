@@ -217,4 +217,22 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(toastEnv.controller.store.scrollTarget(at: CGPoint(x: 15, y: 15)), toastEnv.bgScroll)
         XCTAssertFalse(toastEnv.controller.forwardCloseKey(CloseRequestKey.escape, down: true))
     }
+
+    @MainActor
+    func testRequestComponentRepaintPreservesLayeredCacheAndComponentRevision() {
+        let env = makeSceneWithOverlay(flags: 0, layer: 1)
+        let store = env.controller.store
+        _ = store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false)
+        XCTAssertNotNil(store.layeredCache)
+        let compBefore = store.componentRevision
+        let paintBefore = store.paintRevision
+        store.requestComponentRepaint()
+        let deadline = Date().addingTimeInterval(1.0)
+        while store.paintRevision == paintBefore && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertEqual(store.paintRevision, paintBefore + 1)
+        XCTAssertEqual(store.componentRevision, compBefore)
+        XCTAssertNotNil(store.layeredCache, "paint-only repaint wake must preserve layeredCache")
+    }
 }

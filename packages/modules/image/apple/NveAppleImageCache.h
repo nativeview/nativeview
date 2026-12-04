@@ -7,7 +7,7 @@
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 typedef NSImage NvePlatformImage;
-typedef NSImageView NvePlatformImageView;
+typedef NSView NvePlatformImageView;
 #else
 #import <UIKit/UIKit.h>
 typedef UIImage NvePlatformImage;
@@ -30,19 +30,15 @@ struct NveAppleImageCacheCore;
 namespace nve::image::apple {
 
 uint32_t parse_image_fit(std::string_view raw) noexcept;
-void apply_image_fit(NvePlatformImageView * _Nullable image_view, uint32_t fit, float border_radius);
+void apply_image_fit(NvePlatformImageView * _Nullable image_view, uint32_t fit, float border_radius,
+                     CGSize box_size = CGSizeZero);
 uint16_t quantize_image_bucket(uint32_t px) noexcept;
-
-#if TARGET_OS_OSX
-inline constexpr size_t kDefaultAppleImageCacheBytes = 128u * 1024u * 1024u;
-#else
-inline constexpr size_t kDefaultAppleImageCacheBytes = 48u * 1024u * 1024u;
-#endif
+uint16_t compute_image_target_bucket(CGSize natural_size, CGSize target_size_px, uint32_t fit) noexcept;
 
 /// Thin C++/ObjC++ wrapper over the shared ARC Objective-C `NveAppleImageCacheCore`.
 class AppleImageCache {
  public:
-  explicit AppleImageCache(size_t max_entries = 128u, size_t max_bytes = kDefaultAppleImageCacheBytes, std::function<void()> decode_gate = {});
+  explicit AppleImageCache(size_t max_entries = 128u, size_t max_bytes = 0u, std::function<void()> decode_gate = {});
   ~AppleImageCache();
   AppleImageCache(const AppleImageCache &) = delete;
   AppleImageCache &operator=(const AppleImageCache &) = delete;

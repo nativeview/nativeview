@@ -42,6 +42,7 @@ static CGImageRef _Nullable nve_thumb(CGImageSourceRef src, double maxPx) {
   return CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)@{
     (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways : @YES,
     (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform : @YES,
+    (__bridge NSString *)kCGImageSourceShouldCache : @YES,
     (__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES,
     (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize : @(maxPx),
   });

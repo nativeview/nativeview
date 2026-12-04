@@ -248,15 +248,15 @@ struct NveAppleAdapter {
     chrome_synced_nodes.insert(h.node_id);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, chrome.view);
+      apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
       if (!from_mount && h.native_plugin->needs_view_data()) {
-        const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, h.node_id, index};
-        h.native_plugin->update_view(h.view, ctx);
+        h.native_plugin->update_view(h.view, TablePluginContext{&s, nullptr, &chrome.view, host, resources, h.node_id, index});
       }
     } else {
       [views nveUpdateNativeView:h.view forNode:chrome.view];
       h.border_radius = chrome.view.style.border_radius;
+      apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
     }
-    apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
     if (!from_mount && h.paint_plugin && (h.paint_plugin->watches_typography() || h.paint_plugin->invalidates_on_children())) extra_paint_dirty.push_back(h.node_id);
     note_parent_children_changed(chrome.geometry.parent);
     if (radius_changed && [h.view isKindOfClass:[NveApplePaintHostView class]]) {
@@ -356,9 +356,9 @@ struct NveAppleAdapter {
     const NodeView v = apple::node_view(n);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
+      apply_z_and_place(h, v.style.z_index, n);
       const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
       h.native_plugin->update_view(h.view, ctx);
-      apply_z_and_place(h, v.style.z_index, n);
       return;
     }
     if (h.kind == NodeKind::Scroll) {

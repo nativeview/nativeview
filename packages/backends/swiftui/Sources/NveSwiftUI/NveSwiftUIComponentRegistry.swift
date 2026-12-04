@@ -44,11 +44,14 @@ public protocol NveSwiftUIPaintComponent: AnyObject, Sendable {
     func paint(_ paintContext: NveSwiftUIPaintContext, into context: inout GraphicsContext)
     /// Returns `true` when `nodeIndex` renders live time-varying output requiring a 1 Hz redraw tick.
     func isTimeVarying(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool
+    /// Optional fallback VoiceOver role and label when `nve.accessibility` omits them (e.g. `nve.image` `alt`).
+    func accessibilityFallback(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NveAccessibilityRole, label: String)?
 }
 
 public extension NveSwiftUIPaintComponent {
     var phase: NveSwiftUIPaintPhase { .beforeBorders }
     func isTimeVarying(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool { false }
+    func accessibilityFallback(tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NveAccessibilityRole, label: String)? { nil }
 }
 
 /// Immutable per-scene snapshot of bound 128-slot `PaintComponent` entries and bitmasks, cached

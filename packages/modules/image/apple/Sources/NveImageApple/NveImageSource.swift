@@ -47,6 +47,44 @@ public enum NveImageSource: Equatable, Sendable {
         }
     }
 
+    /// Stable decoded-image cache key matching C++ `nve::image::image_cache_key`: the URL itself,
+    /// or `bytes:<16-hex>:<len>` for inline encoded bytes.
+    public var cacheKey: String {
+        switch self {
+        case let .url(url): return url
+        case let .encoded(bytes): return Self.encodedCacheKey(bytes)
+        }
+    }
+
+    public static func encodedCacheKey(_ bytes: [UInt8]) -> String {
+        let hex = String(Xxh64.hash(bytes), radix: 16, uppercase: false)
+        let padded = hex.count < 16 ? String(repeating: "0", count: 16 - hex.count) + hex : hex
+        return "bytes:\(padded):\(bytes.count)"
+    }
+
+    /// Encodes this source into canonical `nve.res.image_src` wire bytes
+    /// (`[tag: u32 LE, byte_len: u32 LE, payload zero-padded to 4 B]`).
+    public func encode() -> [UInt8] {
+        let tag: UInt32
+        let payload: [UInt8]
+        switch self {
+        case let .url(url):
+            tag = 0
+            payload = Array(url.utf8)
+        case let .encoded(bytes):
+            tag = 1
+            payload = bytes
+        }
+        let pad = (4 - (payload.count & 3)) & 3
+        var out = [UInt8](repeating: 0, count: 8 + payload.count + pad)
+        var tagLE = tag.littleEndian
+        var lenLE = UInt32(payload.count).littleEndian
+        withUnsafeBytes(of: &tagLE) { for i in 0..<4 { out[i] = $0[i] } }
+        withUnsafeBytes(of: &lenLE) { for i in 0..<4 { out[4 + i] = $0[i] } }
+        out.replaceSubrange(8..<(8 + payload.count), with: payload)
+        return out
+    }
+
     /// Decodes a non-`data:` URL directly from a borrowed `nve.res.image_src` slice (rejecting inline
     /// raster bytes and `data:` URIs, for memory-constrained WidgetKit extensions).
     public static func decodeNonDataUrl(_ raw: UnsafeRawBufferPointer) -> String? {

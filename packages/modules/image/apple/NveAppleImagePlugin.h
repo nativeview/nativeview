@@ -7,9 +7,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// `UIImageView` / `NSImageView` for `nve.image` nodes (macOS passes clicks through unless it has
-/// gesture recognizers).
+/// Native view for `nve.image` nodes: CoreGraphics-drawn `NSView` on macOS (honoring
+/// `nve::media_fit`, tint, sampling interpolation, and rounded clip) and `UIImageView` on UIKit.
 @interface NveAppleImageView : NvePlatformImageView
+#if TARGET_OS_OSX
+@property (nonatomic, strong, nullable) NvePlatformImage *image;
+@property (nonatomic, strong, nullable) NSColor *contentTintColor;
+#endif
 @end
 
 NS_ASSUME_NONNULL_END

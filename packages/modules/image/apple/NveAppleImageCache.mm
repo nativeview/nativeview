@@ -65,7 +65,9 @@ void del_gate(void *ctx) { delete static_cast<std::function<void()> *>(ctx); }
 
 AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes, std::function<void()> decode_gate) {
   NveAppleImageCacheConfig cfg{};
-  cfg.max_entries = max_entries; cfg.max_bytes = max_bytes; cfg.register_global = true;
+  cfg.max_entries = max_entries;
+  cfg.max_bytes = max_bytes ? max_bytes : nve_apple_image_cache_default_max_bytes();
+  cfg.register_global = true;
   if (decode_gate) {
     cfg.decode_gate = &gate_cb;
     cfg.gate_ctx = new std::function<void()>(std::move(decode_gate));
@@ -120,6 +122,9 @@ void trim_all_image_caches(NveMemoryPressureLevel lvl) noexcept {
 }
 size_t live_image_cache_count() noexcept { return nve_apple_image_cache_live_count(); }
 uint16_t quantize_image_bucket(uint32_t px) noexcept { return nve_apple_image_quantize_bucket(px); }
+uint16_t compute_image_target_bucket(CGSize natural_size, CGSize target_size_px, uint32_t fit) noexcept {
+  return nve_apple_image_compute_target_bucket(natural_size, target_size_px, to_core_fit(fit));
+}
 uint32_t parse_image_fit(std::string_view raw) noexcept {
   return static_cast<uint32_t>(nve_apple_image_parse_fit(raw.data(), raw.size()));
 }
@@ -145,23 +150,22 @@ NvePlatformImage * _Nullable decode_image_data_scaled(
   return take_decoded(res);
 }
 
-void apply_image_fit(NvePlatformImageView * _Nullable v, uint32_t fit, float border_radius) {
+void apply_image_fit(NvePlatformImageView * _Nullable v, uint32_t fit, float border_radius, CGSize box_size) {
   if (!v) return;
   const BOOL hasR = border_radius > 0.0f;
 #if TARGET_OS_OSX
-  v.wantsLayer = YES; v.imageAlignment = NSImageAlignCenter;
-  if (fit == NVE_IMAGE_FIT_COVER) { v.imageScaling = NSImageScaleProportionallyUpOrDown; v.layer.contentsGravity = kCAGravityResizeAspectFill; v.layer.masksToBounds = YES; }
-  else if (fit == NVE_IMAGE_FIT_CONTAIN) { v.imageScaling = NSImageScaleProportionallyUpOrDown; v.layer.contentsGravity = kCAGravityResizeAspect; v.layer.masksToBounds = hasR; }
-  else if (fit == NVE_IMAGE_FIT_FILL) { v.imageScaling = NSImageScaleAxesIndependently; v.layer.contentsGravity = kCAGravityResize; v.layer.masksToBounds = hasR; }
-  else if (fit == NVE_IMAGE_FIT_SCALE_DOWN) { v.imageScaling = NSImageScaleProportionallyDown; v.layer.contentsGravity = kCAGravityCenter; v.layer.masksToBounds = YES; }
-  else { v.imageScaling = NSImageScaleNone; v.layer.contentsGravity = kCAGravityCenter; v.layer.masksToBounds = YES; }
+  (void)box_size;
+  v.wantsLayer = YES;
+  v.layer.masksToBounds = (fit == NVE_IMAGE_FIT_COVER || fit == NVE_IMAGE_FIT_NONE ||
+                           fit == NVE_IMAGE_FIT_SCALE_DOWN || hasR) ? YES : NO;
 #else
   if (fit == NVE_IMAGE_FIT_COVER) { v.contentMode = UIViewContentModeScaleAspectFill; v.clipsToBounds = YES; }
   else if (fit == NVE_IMAGE_FIT_CONTAIN) { v.contentMode = UIViewContentModeScaleAspectFit; v.clipsToBounds = hasR; }
   else if (fit == NVE_IMAGE_FIT_FILL) { v.contentMode = UIViewContentModeScaleToFill; v.clipsToBounds = hasR; }
   else if (fit == NVE_IMAGE_FIT_NONE) { v.contentMode = UIViewContentModeCenter; v.clipsToBounds = YES; }
   else {
-    const CGSize img = v.image.size, box = v.bounds.size;
+    const CGSize img = v.image.size;
+    const CGSize box = (box_size.width > 0.0 && box_size.height > 0.0) ? box_size : v.bounds.size;
     const auto placement = nve::media_fit::unclipped_image_dest_rect(
         static_cast<float>(box.width), static_cast<float>(box.height),
         static_cast<float>(img.width), static_cast<float>(img.height), NVE_IMAGE_FIT_SCALE_DOWN);
@@ -188,7 +192,7 @@ NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequ
 }
 
 AppleImageCache &shared_image_cache() {
-  static AppleImageCache *kShared = new AppleImageCache(128u, kDefaultAppleImageCacheBytes);
+  static AppleImageCache *kShared = new AppleImageCache(128u, nve_apple_image_cache_default_max_bytes());
   return *kShared;
 }
 

@@ -52,7 +52,7 @@ struct TablePluginContext {
 ///
 /// Implementations live inside `packages/modules/<cap>/apple/` and bind their own generated table
 /// headers via `nve::host::BoundTable`. `packages/backends/apple` never imports or links optional
-/// module frameworks (`WebKit`, `AVFoundation`, `CoreMedia`, `nve::svg_cxx`, `nve::canvas_cxx`).
+/// module frameworks (`WebKit`, `AVFoundation`, `CoreMedia`, `ImageIO`, `nve::svg_cxx`, `nve::canvas_cxx`).
 class ComponentPlugin {
  public:
   virtual ~ComponentPlugin() = default;

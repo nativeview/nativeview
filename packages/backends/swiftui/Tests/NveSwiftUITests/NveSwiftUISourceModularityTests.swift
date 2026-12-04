@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-final class NveDrawListImageAccessibilityTests: XCTestCase {
+final class NveSwiftUISourceModularityTests: XCTestCase {
     func testSwiftSourcesRemainModularUnder550LinesAfterSplit() throws {
         let sourcesDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // NveSwiftUITests

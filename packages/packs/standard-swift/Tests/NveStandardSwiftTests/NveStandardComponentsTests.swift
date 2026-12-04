@@ -220,15 +220,7 @@ final class NveStandardComponentsTests: XCTestCase {
             NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 23)
         }
         let magentaUri = "data:image/rgba;width=2;height=2;base64,\(Data([220, 20, 210, 255, 220, 20, 210, 255, 220, 20, 210, 255, 220, 20, 210, 255]).base64EncodedString())"
-        let uriBytes = Array(magentaUri.utf8)
-        let uriPad = (4 - (uriBytes.count & 3)) & 3
-        let uriLen = UInt32(uriBytes.count)
-        let imgPayload: [UInt8] = [
-            0, 0, 0, 0,
-            UInt8(truncatingIfNeeded: uriLen), UInt8(truncatingIfNeeded: uriLen >> 8),
-            UInt8(truncatingIfNeeded: uriLen >> 16), UInt8(truncatingIfNeeded: uriLen >> 24),
-        ] + uriBytes + Array(repeating: 0, count: uriPad)
-        d.resources[24] = (NveImageSource.kind.value, imgPayload)
+        d.resources[24] = (NveImageSource.kind.value, NveImageSource.url(magentaUri).encode())
         d.edit(NveImageTables.Image.key, words: NveImageTables.Image.words, sparse: true, defaults: NveImageTables.Image.defaults, imageNode, primary: true) {
             NveSwiftUISceneDouble.put(&$0, NveImageTables.Image.src, 24)
             NveSwiftUISceneDouble.put(&$0, NveImageTables.Image.fit, NveMediaFit.NveImageFit.fill.rawValue)

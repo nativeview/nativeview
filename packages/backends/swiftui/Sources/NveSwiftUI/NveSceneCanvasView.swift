@@ -393,10 +393,10 @@ public struct NveSceneCanvasView: View {
     private func topLayerCanvas(
         skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>, capturesHits: Bool, hasTimeVarying: Bool
     ) -> some View {
-        let compRev = store.componentRevision, scale = displayScale
+        let rev = (store.componentRevision, store.paintRevision), scale = displayScale
         optionallyTicked(hasTimeVarying) { tick in
             let canvas = Canvas { context, size in
-                _ = (compRev, tick)
+                _ = (rev, tick)
                 NveSceneRenderer.drawTopLayers(
                     store: store, into: &context, viewportSize: size,
                     skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
@@ -419,10 +419,10 @@ public struct NveSceneCanvasView: View {
     private func interactiveCanvas(
         skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>, hasTimeVarying: Bool
     ) -> some View {
-        let compRev = store.componentRevision, scale = displayScale
+        let rev = (store.componentRevision, store.paintRevision), scale = displayScale
         optionallyTicked(hasTimeVarying) { tick in
             let canvas = Canvas { context, size in
-                _ = (compRev, tick)
+                _ = (rev, tick)
                 if let backgroundColor { context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor)) }
                 NveSceneRenderer.draw(
                     store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,

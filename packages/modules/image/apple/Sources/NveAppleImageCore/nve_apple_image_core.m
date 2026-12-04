@@ -222,10 +222,11 @@ static void nve_fire_retry(void *raw) {
   return bp ? [self lruTouch:nve_ckey(srcKey, (int32_t)bp)] : nil;
 }
 
-- (bool)resolve:(NSString *)srcKey target:(CGSize)target fit:(NveAppleImageFit)fit async:(bool)async
-         waiter:(NveImgWaiter *)waiter decode:(bool (^)(int32_t, NveAppleDecodedImage *))decode out:(NveAppleDecodedImage *)outImm {
+- (bool)resolve:(NSString *)srcKey payload:(const void *)payload plen:(size_t)plen encoded:(bool)encoded
+         target:(CGSize)target fit:(NveAppleImageFit)fit async:(bool)async
+         waiter:(NveImgWaiter *)waiter out:(NveAppleDecodedImage *)outImm {
   uint16_t needed = 0u; int32_t expB = -1; uint64_t gen = 1u; double deadline = 0.0;
-  bool inBackoff = false, isHit = false, hasImm = false; NveAppleDecodedImage imm = {0};
+  bool inBackoff = false, isHit = false, hasImm = false, needDim = false; NveAppleDecodedImage imm = {0};
 
   [_lock lock];
   if (_destroyed) { [_lock unlock]; return false; }
@@ -234,16 +235,38 @@ static void nve_fire_retry(void *raw) {
   if (dv) {
     CGSize nat = CGSizeZero; [dv getValue:&nat];
     if (nat.width > 0.0 && nat.height > 0.0) { needed = nve_apple_image_clamp_bucket_to_budget(nat, nve_apple_image_compute_target_bucket(nat, target, fit), _maxBytes); expB = (int32_t)needed; }
+  } else if (encoded) {
+    needDim = true;
   }
-  if (expB < 0 && fit != NVE_APPLE_IMAGE_FIT_NONE && target.width > 0.0 && target.height > 0.0) needed = nve_apple_image_quantize_bucket((uint32_t)ceil(fmax(target.width, target.height)));
-  NSString *reqKey = nve_ckey(srcKey, expB < 0 ? -1 : (int32_t)needed);
-  NSNumber *failAt = _failed[reqKey];
-  if (failAt) { deadline = failAt.doubleValue + (double)NVE_FAILED_DECODE_RETRY_MS / 1000.0; inBackoff = ([self nowSec] < deadline); }
-  NveImgNode *found = [self lookupBest:srcKey needed:needed isHit:&isHit];
-  if (found) { imm = (NveAppleDecodedImage){found->img ? CGImageRetain(found->img) : NULL, found->nat, found->bytes, found->bucket, found->isNat}; hasImm = true; }
+  if (!needDim) {
+    if (expB < 0 && fit != NVE_APPLE_IMAGE_FIT_NONE && target.width > 0.0 && target.height > 0.0) needed = nve_apple_image_quantize_bucket((uint32_t)ceil(fmax(target.width, target.height)));
+    NveImgNode *found = [self lookupBest:srcKey needed:needed isHit:&isHit];
+    if (found) { imm = (NveAppleDecodedImage){found->img ? CGImageRetain(found->img) : NULL, found->nat, found->bytes, found->bucket, found->isNat}; hasImm = true; }
+    if (isHit) { [_lock unlock]; return nve_give(outImm, imm, hasImm); }
+  }
   [_lock unlock];
 
-  if (isHit) return nve_give(outImm, imm, hasImm);
+  if (needDim) {
+    const CGSize nat = nve_apple_image_encoded_natural_size((const uint8_t *)payload, plen);
+    [_lock lock];
+    if (_destroyed) { [_lock unlock]; return false; }
+    [self recordDim:srcKey nat:nat];
+    gen = _generation;
+    if (nat.width > 0.0 && nat.height > 0.0) { needed = nve_apple_image_clamp_bucket_to_budget(nat, nve_apple_image_compute_target_bucket(nat, target, fit), _maxBytes); expB = (int32_t)needed; }
+    if (expB < 0 && fit != NVE_APPLE_IMAGE_FIT_NONE && target.width > 0.0 && target.height > 0.0) needed = nve_apple_image_quantize_bucket((uint32_t)ceil(fmax(target.width, target.height)));
+    NveImgNode *found = [self lookupBest:srcKey needed:needed isHit:&isHit];
+    if (found) { imm = (NveAppleDecodedImage){found->img ? CGImageRetain(found->img) : NULL, found->nat, found->bytes, found->bucket, found->isNat}; hasImm = true; }
+    if (isHit) { [_lock unlock]; return nve_give(outImm, imm, hasImm); }
+    [_lock unlock];
+  }
+
+  NSString *reqKey = nve_ckey(srcKey, expB < 0 ? -1 : (int32_t)needed);
+  [_lock lock];
+  if (_destroyed) { [_lock unlock]; return nve_give(outImm, imm, hasImm); }
+  NSNumber *failAt = _failed[reqKey];
+  if (failAt) { deadline = failAt.doubleValue + (double)NVE_FAILED_DECODE_RETRY_MS / 1000.0; inBackoff = ([self nowSec] < deadline); }
+  [_lock unlock];
+
   if (inBackoff) {
     if (async && waiter) {
       [_lock lock]; const bool sched = !_destroyed && ![_retryWakes containsObject:reqKey]; if (sched) [_retryWakes addObject:reqKey]; [_lock unlock];
@@ -256,8 +279,12 @@ static void nve_fire_retry(void *raw) {
     }
     return nve_give(outImm, imm, hasImm);
   }
-  if (!async || !waiter) {
-    NveAppleDecodedImage dec = {0}; const bool ok = decode(expB, &dec);
+  const bool tiny = encoded ? nve_apple_image_is_tiny_encoded((const uint8_t *)payload, plen)
+                            : nve_apple_image_is_tiny_inline_source((const char *)payload, plen);
+  if (!async || !waiter || tiny) {
+    NveAppleDecodedImage dec = {0};
+    const bool ok = encoded ? nve_apple_image_decode_data((const uint8_t *)payload, plen, target, fit, expB, &dec)
+                            : nve_apple_image_decode_source((const char *)payload, plen, target, fit, expB, &dec);
     [_lock lock];
     if (!ok || !dec.image) { [self recordFail:reqKey]; [_lock unlock]; return nve_give(outImm, imm, hasImm); }
     _decodeCount += 1u; if (![self lruInsert:srcKey decoded:&dec]) [self recordFail:reqKey];
@@ -277,6 +304,7 @@ static void nve_fire_retry(void *raw) {
   NveImgSlot *ns = [NveImgSlot new]; ns->gen = gen; ns->waiters = [NSMutableArray arrayWithObject:waiter];
   _inFlight[reqKey] = ns; _pendingJobs += 1u; [_lock unlock];
 
+  NSData *copy = [NSData dataWithBytes:payload length:plen];
   __weak NveImgCacheState *ws = self;
   [_queue addOperationWithBlock:^{
     NveImgCacheState *st = ws; if (!st) return;
@@ -287,7 +315,9 @@ static void nve_fire_retry(void *raw) {
     if (gate) gate(gctx);
 
     [st->_lock lock]; const bool skip = st->_destroyed || (st->_generation != gen); [st->_lock unlock];
-    NveAppleDecodedImage dec = {0}; const bool ok = !skip && decode(expB, &dec);
+    NveAppleDecodedImage dec = {0};
+    const bool ok = !skip && (encoded ? nve_apple_image_decode_data((const uint8_t *)copy.bytes, copy.length, target, fit, expB, &dec)
+                                      : nve_apple_image_decode_source((const char *)copy.bytes, copy.length, target, fit, expB, &dec));
     NSArray<NveImgWaiter *> *waiters = nil, *woken = nil; NveAppleImageReadyStatus status = NVE_APPLE_IMAGE_READY_FAILED; bool notify = false;
     [st->_lock lock];
     if (st->_inFlight[reqKey] == ns) [st->_inFlight removeObjectForKey:reqKey];
@@ -333,18 +363,7 @@ static bool nve_lookup_common(
     if (!key || !klen || !payload || !plen) return false;
     NSString *k = [[NSString alloc] initWithBytes:key length:klen encoding:NSUTF8StringEncoding];
     if (!k.length) return false;
-    NSData *copy = [NSData dataWithBytes:payload length:plen];
-    NveImgCacheState *st = nve_st(c);
-    if (encoded) {
-      [st->_lock lock]; const bool known = (st->_dims[k] != nil); [st->_lock unlock];
-      if (!known) { const CGSize nat = nve_apple_image_encoded_natural_size((const uint8_t *)copy.bytes, copy.length); [st->_lock lock]; [st recordDim:k nat:nat]; [st->_lock unlock]; }
-    }
-    const bool tiny = encoded ? nve_apple_image_is_tiny_encoded((const uint8_t *)copy.bytes, copy.length)
-                              : nve_apple_image_is_tiny_inline_source((const char *)copy.bytes, copy.length);
-    return [st resolve:k target:target fit:fit async:async && !tiny waiter:fn ? w : nil decode:^bool(int32_t eb, NveAppleDecodedImage *o) {
-      return encoded ? nve_apple_image_decode_data((const uint8_t *)copy.bytes, copy.length, target, fit, eb, o)
-                     : nve_apple_image_decode_source((const char *)copy.bytes, copy.length, target, fit, eb, o);
-    } out:outImm];
+    return [nve_st(c) resolve:k payload:payload plen:plen encoded:encoded target:target fit:fit async:async waiter:fn ? w : nil out:outImm];
   }
 }
 

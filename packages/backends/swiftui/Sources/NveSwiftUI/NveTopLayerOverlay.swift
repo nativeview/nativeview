@@ -189,7 +189,11 @@ public extension NveSceneStore {
         let visible = clip.map { rect.intersection($0) } ?? rect
         let isVisible = !visible.isNull && visible.width > 0 && visible.height > 0
         let input = t.textInput(i)
-        let role = Self.role(t, i, aria: a11y?.role, input: input != nil)
+        let fallback = t.registeredPaintComponent(at: i).flatMap {
+            $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i)
+        }
+        var role = Self.role(t, i, aria: a11y?.role, input: input != nil)
+        if role == .none, a11y?.role == nil, let fb = fallback { role = fb.role }
         let interactive = role == .button || role == .link || role == .textField
         var label = a11y?.label ?? ""
         var value = a11y?.value
@@ -201,7 +205,8 @@ public extension NveSceneStore {
             }
             if hint == nil, !input.placeholder.isEmpty, label != input.placeholder { hint = input.placeholder }
         } else if label.isEmpty {
-            label = interactive ? collectText(t, i) : (t.text(i) ?? "")
+            label = interactive ? collectText(t, i) : (t.text(i) ?? fallback?.label ?? "")
+            if label.isEmpty, interactive, let fb = fallback { label = fb.label }
         }
         let expose = isVisible && (interactive || role == .header || (!label.isEmpty && role != .none) || a11y?.label != nil)
         if expose {
