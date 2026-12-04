@@ -52,7 +52,7 @@ pub fn TreemapSection() -> Element {
     ];
 
     let treemap_style = TypedStyle::new()
-        .width_px(1100.0)
+        .width_px(1138.0)
         .max_width_pct(100.0)
         .height_px(440.0)
         .radius(10.0)
