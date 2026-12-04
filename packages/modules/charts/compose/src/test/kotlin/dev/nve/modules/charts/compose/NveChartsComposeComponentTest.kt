@@ -172,4 +172,131 @@ class NveChartsComposeComponentTest {
         NveSceneCapture.capture(f5.reader(), lookup, state, registry)
         assertEquals(kinds.size - 1, paletteReads - readsBefore)
     }
+
+    @Test
+    fun selectionOnlyUpdateRepaintsFocusBorderWithoutRedecodingSpecOrPalette() {
+        val comp = NveChartsComposeComponent()
+        val registry = NveComposeComponentRegistry().register(comp)
+        val state = NveSceneState()
+
+        val bg = ChartTestFixtures.packRgba(18, 18, 22, 255)
+        val s0 = ChartTestFixtures.packRgba(56, 189, 248, 255)
+        val s1 = ChartTestFixtures.packRgba(249, 115, 22, 255)
+        val focus = ChartTestFixtures.packRgba(255, 220, 0, 255)
+        val bgArgb = Rgba.toArgb(bg)
+        val focusArgb = Rgba.toArgb(focus)
+
+        val tmBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.TREEMAP)
+        val hmBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP)
+        val palBytes = ChartTestFixtures.palette(bg, s0, s1, focus)
+        val tmSpec = ChartModel.Spec.decode(tmBytes)!!
+        val hmSpec = ChartModel.Spec.decode(hmBytes)!!
+        val tmPlot = ChartLayout.computePlotRect(tmSpec, 200f, 100f, 1f)
+        val hmPlot = ChartLayout.computePlotRect(hmSpec, 200f, 100f, 1f)
+
+        var specReads = 0
+        var paletteReads = 0
+        val lookup = { id: Int ->
+            when (id) {
+                10 -> {
+                    specReads++
+                    NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(tmBytes))
+                }
+                11 -> {
+                    specReads++
+                    NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(hmBytes))
+                }
+                99 -> {
+                    paletteReads++
+                    NveResource(NveChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(palBytes))
+                }
+                else -> null
+            }
+        }
+
+        fun scene(frameId: Long, tmSel: ChartModel.Selection?, hmSel: ChartModel.Selection?): TestScene {
+            val s = TestScene(capacity = 8, frameId = frameId, epoch = 1)
+            val tbl = s.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
+            s.node(2, 1, 0f, 0f, 200f, 100f)
+            s.node(3, 1, 0f, 110f, 200f, 100f)
+            tbl.set(2, NveChartsTables.Chart.SPEC, 10).set(2, NveChartsTables.Chart.PALETTE, 99)
+            if (tmSel != null) {
+                tbl.set(2, NveChartsTables.Chart.SELECTED_GROUP, tmSel.groupIdx)
+                    .set(2, NveChartsTables.Chart.SELECTED_ITEM, tmSel.itemIdx)
+            }
+            tbl.set(3, NveChartsTables.Chart.SPEC, 11).set(3, NveChartsTables.Chart.PALETTE, 99)
+            if (hmSel != null) {
+                tbl.set(3, NveChartsTables.Chart.SELECTED_GROUP, hmSel.groupIdx)
+                    .set(3, NveChartsTables.Chart.SELECTED_ITEM, hmSel.itemIdx)
+            }
+            s.primary(2, 0).primary(3, 0)
+            return s
+        }
+
+        val tmPainter = comp.createPainter() as NveChartsComposeComponent.ChartComposePainter
+        val hmPainter = comp.createPainter() as NveChartsComposeComponent.ChartComposePainter
+
+        fun render(painter: NveChartsComposeComponent.ChartComposePainter, snap: NveChartsSnapshot): ImageBitmap {
+            val img = ImageBitmap(200, 100)
+            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(200f, 100f)) {
+                painter.draw(this, snap)
+            }
+            return img
+        }
+
+        // Frame 1: unselected
+        val f1 = scene(1L, null, null)
+        NveSceneCapture.capture(f1.reader(), lookup, state, registry)
+        val tmSnap1 = state[f1.id(2)]?.component as NveChartsSnapshot
+        val hmSnap1 = state[f1.id(3)]?.component as NveChartsSnapshot
+        assertNull(tmSnap1.selected)
+        assertNull(hmSnap1.selected)
+        assertEquals(0, countPlotPixels(render(tmPainter, tmSnap1), tmPlot, bgArgb, focusArgb))
+        assertEquals(0, countPlotPixels(render(hmPainter, hmSnap1), hmPlot, bgArgb, focusArgb))
+        assertEquals(2, specReads)
+        assertEquals(2, paletteReads)
+        assertEquals(1, tmPainter.specDecodeCount)
+        assertEquals(1, tmPainter.paletteDecodeCount)
+        assertEquals(1, hmPainter.specDecodeCount)
+        assertEquals(1, hmPainter.paletteDecodeCount)
+
+        // Frame 2: selection-only change -> ZERO resource reads, ZERO spec/palette re-decodes, focus border painted!
+        val f2 = scene(2L, ChartModel.Selection(0, 1), ChartModel.Selection(0, 0)).also {
+            it.dirty = intArrayOf(2, 3)
+        }
+        NveSceneCapture.capture(f2.reader(), lookup, state, registry)
+        val tmSnap2 = state[f2.id(2)]?.component as NveChartsSnapshot
+        val hmSnap2 = state[f2.id(3)]?.component as NveChartsSnapshot
+        assertEquals("selection change must not re-read spec", 2, specReads)
+        assertEquals("selection change must not re-read palette", 2, paletteReads)
+        assertSame(tmSnap1.specBytes, tmSnap2.specBytes)
+        assertSame(tmSnap1.paletteBytes, tmSnap2.paletteBytes)
+        assertSame(hmSnap1.specBytes, hmSnap2.specBytes)
+        assertSame(hmSnap1.paletteBytes, hmSnap2.paletteBytes)
+        assertEquals(ChartModel.Selection(0, 1), tmSnap2.selected)
+        assertEquals(ChartModel.Selection(0, 0), hmSnap2.selected)
+
+        val tmFocusPx = countPlotPixels(render(tmPainter, tmSnap2), tmPlot, bgArgb, focusArgb)
+        val hmFocusPx = countPlotPixels(render(hmPainter, hmSnap2), hmPlot, bgArgb, focusArgb)
+        assertEquals("treemap spec must not be re-decoded on selection change", 1, tmPainter.specDecodeCount)
+        assertEquals("treemap palette must not be re-decoded on selection change", 1, tmPainter.paletteDecodeCount)
+        assertEquals("heatmap spec must not be re-decoded on selection change", 1, hmPainter.specDecodeCount)
+        assertEquals("heatmap palette must not be re-decoded on selection change", 1, hmPainter.paletteDecodeCount)
+        assertTrue("selected treemap tile must paint focus border pixels ($tmFocusPx)", tmFocusPx > 20)
+        assertTrue("selected heatmap cell must paint focus border pixels ($hmFocusPx)", hmFocusPx > 20)
+
+        // Frame 3: clear selection -> still zero re-decodes, focus border removed
+        val f3 = scene(3L, null, null).also { it.dirty = intArrayOf(2, 3) }
+        NveSceneCapture.capture(f3.reader(), lookup, state, registry)
+        val tmSnap3 = state[f3.id(2)]?.component as NveChartsSnapshot
+        val hmSnap3 = state[f3.id(3)]?.component as NveChartsSnapshot
+        assertNull(tmSnap3.selected)
+        assertNull(hmSnap3.selected)
+        assertEquals(0, countPlotPixels(render(tmPainter, tmSnap3), tmPlot, bgArgb, focusArgb))
+        assertEquals(0, countPlotPixels(render(hmPainter, hmSnap3), hmPlot, bgArgb, focusArgb))
+        assertEquals(1, tmPainter.specDecodeCount)
+        assertEquals(1, tmPainter.paletteDecodeCount)
+        assertEquals(1, hmPainter.specDecodeCount)
+        assertEquals(1, hmPainter.paletteDecodeCount)
+    }
 }

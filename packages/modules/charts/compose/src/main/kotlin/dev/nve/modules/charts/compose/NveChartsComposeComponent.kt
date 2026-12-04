@@ -26,6 +26,7 @@ data class NveChartsSnapshot(
     val paletteResourceId: Int,
     val title: String,
     val ariaLabel: String,
+    val selected: ChartModel.Selection? = null,
 ) : NveComponentSnapshot {
     override val secondaryResourceId: Int get() = paletteResourceId
 }
@@ -69,6 +70,13 @@ class NveChartsComposeComponent : NveComposePaintComponent {
             copyResource(resources, paletteId, NveChartsTables.Chart.PALETTE_RESOURCE_KIND)
         }
 
+        val decodedSelection = ChartModel.decodeSelection(table, row)
+        val selected = if (prevChart != null && prevChart.selected == decodedSelection) {
+            prevChart.selected
+        } else {
+            decodedSelection
+        }
+
         return NveChartsSnapshot(
             specBytes = specBytes,
             paletteBytes = paletteBytes,
@@ -76,33 +84,62 @@ class NveChartsComposeComponent : NveComposePaintComponent {
             paletteResourceId = paletteId,
             title = scene.text(table, row, NveChartsTables.Chart.TITLE),
             ariaLabel = scene.text(table, row, NveChartsTables.Chart.ARIA_LABEL),
+            selected = selected,
         )
     }
 
-    override fun createPainter(): NveComposeComponentPainter = object : NveComposeComponentPainter {
+    override fun createPainter(): NveComposeComponentPainter = ChartComposePainter()
+
+    internal class ChartComposePainter : NveComposeComponentPainter {
         private val painter = ChartPainter()
         private var lastSpecBytes: NveImmutableBytes? = null
         private var lastPaletteBytes: NveImmutableBytes? = null
         private var lastTitle: String = ""
         private var lastAriaLabel: String = ""
+        private var lastSelected: ChartModel.Selection? = null
+        private var cachedSpec: ChartModel.Spec? = null
+        private var cachedPalette: ChartModel.Palette = ChartModel.Palette.DEFAULT_DARK
         private var cachedModel: ChartModel? = null
+        internal var specDecodeCount: Int = 0
+            private set
+        internal var paletteDecodeCount: Int = 0
+            private set
 
         override fun draw(scope: DrawScope, snapshot: NveComponentSnapshot) {
             val chart = snapshot as? NveChartsSnapshot ?: return
-            if (
-                chart.specBytes != lastSpecBytes ||
-                chart.paletteBytes != lastPaletteBytes ||
-                chart.title != lastTitle ||
-                chart.ariaLabel != lastAriaLabel
-            ) {
+            var modelDirty = false
+            if (chart.specBytes != lastSpecBytes) {
                 lastSpecBytes = chart.specBytes
+                cachedSpec = chart.specBytes?.bytes?.let {
+                    specDecodeCount++
+                    ChartModel.Spec.decode(it)
+                }
+                modelDirty = true
+            }
+            if (chart.paletteBytes != lastPaletteBytes) {
                 lastPaletteBytes = chart.paletteBytes
+                cachedPalette = chart.paletteBytes?.bytes?.let {
+                    paletteDecodeCount++
+                    ChartModel.Palette.decode(it)
+                } ?: ChartModel.Palette.DEFAULT_DARK
+                modelDirty = true
+            }
+            if (
+                modelDirty ||
+                chart.title != lastTitle ||
+                chart.ariaLabel != lastAriaLabel ||
+                chart.selected != lastSelected
+            ) {
                 lastTitle = chart.title
                 lastAriaLabel = chart.ariaLabel
-                val spec = chart.specBytes?.bytes?.let { ChartModel.Spec.decode(it) }
-                val pal = chart.paletteBytes?.bytes?.let { ChartModel.Palette.decode(it) }
-                    ?: ChartModel.Palette.DEFAULT_DARK
-                cachedModel = if (spec == null) null else ChartModel(spec, pal, chart.title, chart.ariaLabel)
+                lastSelected = chart.selected
+                val spec = cachedSpec
+                cachedModel = if (spec == null) {
+                    painter.clear()
+                    null
+                } else {
+                    ChartModel(spec, cachedPalette, chart.title, chart.ariaLabel, chart.selected)
+                }
             }
             val model = cachedModel ?: return
             scope.drawIntoCanvas { canvas ->

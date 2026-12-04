@@ -549,6 +549,72 @@ public final class ChartLayout {
         return out;
     }
 
+    /**
+     * Hit-tests a treemap or heatmap chart at chart-local coordinates {@code (x, y)} inside
+     * {@code (width, height)} at 1x density, matching {@code nve_charts::geometry::hit_test_chart}.
+     * Returns {@code null} when no tile/cell is hit or for non-selectable chart kinds.
+     */
+    public static ChartModel.Selection hitTestChart(
+            ChartModel.Spec spec, float width, float height, float x, float y) {
+        return hitTestChart(spec, width, height, x, y, 1f);
+    }
+
+    /**
+     * Hit-tests a treemap or heatmap chart at chart-local pixel coordinates {@code (x, y)} inside
+     * {@code (width, height)} at {@code density}. Returns {@code null} when no tile/cell is hit.
+     */
+    public static ChartModel.Selection hitTestChart(
+            ChartModel.Spec spec, float width, float height, float x, float y, float density) {
+        if (spec == null || !Float.isFinite(x) || !Float.isFinite(y)) {
+            return null;
+        }
+        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
+        final Rect plot = computePlotRect(spec, width, height, d);
+        if (spec.kind == ChartModel.Kind.TREEMAP) {
+            final Treemap tm = computeTreemap(spec, plot.w / d, plot.h / d);
+            final int tc = tm.tiles.size();
+            for (int i = 0; i < tc; i++) {
+                final TreemapTileRect t = tm.tiles.get(i);
+                final float tx = plot.x + t.normRect.x * plot.w;
+                final float ty = plot.y + t.normRect.y * plot.h;
+                final float tw = t.normRect.w * plot.w;
+                final float th = t.normRect.h * plot.h;
+                if (tw >= 1f
+                        && th >= 1f
+                        && x >= tx
+                        && x <= tx + tw
+                        && y >= ty
+                        && y <= ty + th
+                        && t.groupIdx >= 0
+                        && t.groupIdx <= 0xFFFF
+                        && t.itemIdx >= 0
+                        && t.itemIdx <= 0xFFFF) {
+                    return new ChartModel.Selection(t.groupIdx, t.itemIdx);
+                }
+            }
+            return null;
+        }
+        if (spec.kind == ChartModel.Kind.HEATMAP) {
+            final List<HeatmapCellRect> cells = computeHeatmap(spec, plot, d);
+            final int cc = cells.size();
+            for (int i = 0; i < cc; i++) {
+                final HeatmapCellRect c = cells.get(i);
+                if (x >= c.rect.x
+                        && x <= c.rect.right()
+                        && y >= c.rect.y
+                        && y <= c.rect.bottom()
+                        && c.cell.row >= 0
+                        && c.cell.row <= 0xFFFF
+                        && c.cell.col >= 0
+                        && c.cell.col <= 0xFFFF) {
+                    return new ChartModel.Selection(c.cell.row, c.cell.col);
+                }
+            }
+            return null;
+        }
+        return null;
+    }
+
     private static double effectiveWeight(ChartModel.TreemapWeighting w, float raw) {
         if (!Float.isFinite(raw) || raw <= 0f) return 0.0;
         switch (w) {

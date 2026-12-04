@@ -8,8 +8,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Reusable scratch buffers and layout cache keyed by {@code (model, width, height, density)} so
- * steady-state {@link ChartCanvasView#onDraw} performs zero heap allocations.
+ * Reusable scratch buffers and layout cache keyed by {@code (spec, width, height, density)} so
+ * steady-state {@link ChartCanvasView#onDraw} and selection-only repaints perform zero layout
+ * recomputations or heap allocations.
  */
 final class ChartRenderCache {
     static final DashPathEffect DEFAULT_DASH = new DashPathEffect(new float[] {6f, 4f}, 0f);
@@ -35,7 +36,7 @@ final class ChartRenderCache {
         }
     }
 
-    final ChartModel model;
+    final ChartModel.Spec spec;
     final float width, height, density;
     final ChartLayout.Rect plot;
     final boolean hasLegend, horizBars;
@@ -52,7 +53,7 @@ final class ChartRenderCache {
     final String[] heatmapXLabels, heatmapYLabels, heatmapCellLabels;
 
     private ChartRenderCache(
-            ChartModel model, float width, float height, float density, ChartLayout.Rect plot,
+            ChartModel.Spec spec, float width, float height, float density, ChartLayout.Rect plot,
             boolean hasLegend, boolean horizBars, int categories, ChartLayout.Axis axis,
             List<ChartLayout.BarRect> bars, ChartLayout.Treemap treemap,
             List<ChartLayout.HeatmapCellRect> heatmap, int[] xTickIndices, int[] hmXTickIndices,
@@ -60,7 +61,7 @@ final class ChartRenderCache {
             String[] legendLabels, String[] horizBarLabels,
             String[] treemapGroupLabels, String[] treemapTileLabels, String[] treemapTileDetails,
             String[] heatmapXLabels, String[] heatmapYLabels, String[] heatmapCellLabels) {
-        this.model = model; this.width = width; this.height = height; this.density = density;
+        this.spec = spec; this.width = width; this.height = height; this.density = density;
         this.plot = plot; this.hasLegend = hasLegend; this.horizBars = horizBars;
         this.categories = categories; this.axis = axis; this.bars = bars;
         this.treemap = treemap; this.heatmap = heatmap;
@@ -76,8 +77,7 @@ final class ChartRenderCache {
         this.heatmapCellLabels = heatmapCellLabels;
     }
 
-    static ChartRenderCache compute(ChartModel model, float width, float height, float d) {
-        final ChartModel.Spec spec = model.spec;
+    static ChartRenderCache compute(ChartModel.Spec spec, float width, float height, float d) {
         final ChartLayout.Rect plot = ChartLayout.computePlotRect(spec, width, height, d);
         final boolean isCart = ChartLayout.isCartesian(spec);
         final boolean hasLegend = spec.showLegend && !spec.series.isEmpty() && isCart;
@@ -172,7 +172,7 @@ final class ChartRenderCache {
         }
 
         return new ChartRenderCache(
-                model, width, height, d, plot, hasLegend, horizBars, cats, axis, bars, treemap, heatmap,
+                spec, width, height, d, plot, hasLegend, horizBars, cats, axis, bars, treemap, heatmap,
                 xTicks, hmXTicks, hmRows, hmCols, hmCellW, hmCellH, hmGap,
                 legendLabels, horizBarLabels, tmGroupLabels, tmTileLabels, tmTileDetails,
                 hmXLabels, hmYLabels, hmCellLabels);

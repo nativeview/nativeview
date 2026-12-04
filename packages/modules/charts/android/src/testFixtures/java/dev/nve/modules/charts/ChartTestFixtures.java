@@ -153,6 +153,11 @@ public final class ChartTestFixtures {
 
     /** Encodes a full 14-word palette with distinct background and series colors. */
     public static byte[] palette(int bgRgba, int series0Rgba, int series1Rgba) {
+        return palette(bgRgba, series0Rgba, series1Rgba, series0Rgba);
+    }
+
+    /** Encodes a full 14-word palette with distinct background, series, and focus colors. */
+    public static byte[] palette(int bgRgba, int series0Rgba, int series1Rgba, int focusRgba) {
         final ByteBuffer buf = ByteBuffer.allocate(ChartModel.Palette.BYTE_COUNT).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(0, bgRgba);
         buf.putInt(4, packRgba(36, 36, 44, 255)); // surface
@@ -160,7 +165,7 @@ public final class ChartTestFixtures {
         buf.putInt(12, packRgba(120, 120, 130, 255)); // axis
         buf.putInt(16, packRgba(240, 240, 245, 255)); // text
         buf.putInt(20, packRgba(160, 160, 175, 255)); // textMuted
-        buf.putInt(24, series0Rgba); // focus
+        buf.putInt(24, focusRgba); // focus
         buf.putInt(28, series1Rgba); // threshold
         buf.putInt(32, series0Rgba); // series0
         buf.putInt(36, series1Rgba); // series1

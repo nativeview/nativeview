@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.view.MotionEvent;
 import dev.nve.host.Xxh64;
 import dev.nve.modules.charts.generated.NveChartSpec;
 import java.nio.ByteBuffer;
@@ -54,14 +55,33 @@ public final class ChartCanvasViewTest {
         return bytes;
     }
 
+    private static final class RoundRectCall {
+        final Paint.Style style;
+        final int color;
+        final float strokeWidth;
+
+        RoundRectCall(Paint.Style style, int color, float strokeWidth) {
+            this.style = style;
+            this.color = color;
+            this.strokeWidth = strokeWidth;
+        }
+    }
+
     private static final class RecordingCanvas extends Canvas {
         final List<String> texts = new ArrayList<>();
+        final List<RoundRectCall> roundRects = new ArrayList<>();
         int circles;
         int lines;
         int clips;
 
         RecordingCanvas(Bitmap bmp) {
             super(bmp);
+        }
+
+        @Override
+        public void drawRoundRect(RectF rect, float rx, float ry, Paint paint) {
+            roundRects.add(new RoundRectCall(paint.getStyle(), paint.getColor(), paint.getStrokeWidth()));
+            super.drawRoundRect(rect, rx, ry, paint);
         }
 
         @Override
@@ -205,5 +225,149 @@ public final class ChartCanvasViewTest {
             assertTrue("treemap tile detail must render: " + rec.texts, rec.texts.contains("L1"));
             assertTrue("treemap hatch and text must clip", rec.clips >= 2);
         }
+    }
+
+    @Test
+    public void highlightsSelectedTreemapTileAndHeatmapCellWithSkiaParity() {
+        final Bitmap bmp = Bitmap.createBitmap(400, 240, Bitmap.Config.ARGB_8888);
+        final ChartModel.Palette pal = ChartModel.Palette.DEFAULT_DARK;
+        final int focusArgb = pal.colorArgb(ChartModel.ColorSlot.FOCUS);
+        final int s1Argb = pal.colorArgb(ChartModel.ColorSlot.SERIES1);
+
+        // Treemap: 2 tiles in group 0, select (0, 1) at 2x density
+        {
+            final List<Integer> ops = new ArrayList<>();
+            ops.add(NveChartSpec.OP_TREEMAP_GROUP); ops.add(0); ops.add(0); ops.add(0); appendStr(ops, "Core");
+            ops.add(NveChartSpec.OP_TREEMAP_TILE); ops.add(0); ops.add(f(100f)); ops.add(ChartModel.ColorSlot.SERIES0.wireValue); ops.add(0); appendStr(ops, "a"); appendStr(ops, "");
+            ops.add(NveChartSpec.OP_TREEMAP_TILE); ops.add(0); ops.add(f(64f)); ops.add(ChartModel.ColorSlot.SERIES1.wireValue); ops.add(0); appendStr(ops, "b"); appendStr(ops, "");
+            final ChartModel.Spec spec = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.TREEMAP.wireValue, 0, 3, ops));
+            assertNotNull(spec);
+
+            final RecordingCanvas unselectedRec = new RecordingCanvas(bmp);
+            ChartCanvasView.drawChart(unselectedRec, new ChartModel(spec, pal, "", "", null), 400f, 240f, 2f);
+            assertTrue("no focus stroke when unselected", unselectedRec.roundRects.stream()
+                    .noneMatch(c -> c.style == Paint.Style.STROKE && c.color == focusArgb));
+
+            final RecordingCanvas selectedRec = new RecordingCanvas(bmp);
+            ChartCanvasView.drawChart(
+                    selectedRec,
+                    new ChartModel(spec, pal, "", "", new ChartModel.Selection(0, 1)),
+                    400f,
+                    240f,
+                    2f);
+            final int expectedSelectedFill = (s1Argb & 0x00FF_FFFF) | (Math.round(255 * 0.38f) << 24);
+            assertEquals("selected treemap tile fill uses 0.38 alpha", 1L, selectedRec.roundRects.stream()
+                    .filter(c -> c.style == Paint.Style.FILL && c.color == expectedSelectedFill).count());
+            assertEquals("selected treemap tile draws exactly one 2.25*density focus stroke", 1L, selectedRec.roundRects.stream()
+                    .filter(c -> c.style == Paint.Style.STROKE
+                            && c.color == focusArgb
+                            && Math.abs(c.strokeWidth - 4.5f) < 1e-4f).count());
+        }
+
+        // Heatmap: 2 cells, select (1, 0) at 1.5x density
+        {
+            final List<Integer> ops = new ArrayList<>();
+            ops.add(NveChartSpec.OP_HEATMAP_CELL); ops.add(0); ops.add(0); ops.add(f(1f)); ops.add(ChartModel.ColorSlot.SERIES0.wireValue); ops.add(0); appendStr(ops, "A");
+            ops.add(NveChartSpec.OP_HEATMAP_CELL); ops.add(1); ops.add(0); ops.add(f(2f)); ops.add(ChartModel.ColorSlot.SERIES1.wireValue); ops.add(0); appendStr(ops, "B");
+            final ChartModel.Spec spec = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.HEATMAP.wireValue, 0, 2, ops));
+            assertNotNull(spec);
+
+            final RecordingCanvas selectedRec = new RecordingCanvas(bmp);
+            ChartCanvasView.drawChart(
+                    selectedRec,
+                    new ChartModel(spec, pal, "", "", new ChartModel.Selection(1, 0)),
+                    400f,
+                    240f,
+                    1.5f);
+            final int expectedSelectedFill = (s1Argb & 0x00FF_FFFF) | (Math.round(255 * 0.42f) << 24);
+            assertEquals("selected heatmap cell fill uses 0.42 alpha", 1L, selectedRec.roundRects.stream()
+                    .filter(c -> c.style == Paint.Style.FILL && c.color == expectedSelectedFill).count());
+            assertEquals("selected heatmap cell draws exactly one 2.25*density focus stroke", 1L, selectedRec.roundRects.stream()
+                    .filter(c -> c.style == Paint.Style.STROKE
+                            && c.color == focusArgb
+                            && Math.abs(c.strokeWidth - 2.25f * 1.5f) < 1e-4f).count());
+        }
+    }
+
+    @Test
+    public void invokesOnSelectListenerOnTapAndIgnoresDragCancelAndOutOfBounds() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final ChartCanvasView view = new ChartCanvasView(ctx);
+        view.layout(0, 0, 400, 240);
+
+        final List<ChartModel.Selection> hits = new ArrayList<>();
+        view.setOnSelectListener(hits::add);
+
+        // Treemap tap selection
+        final ChartModel.Spec tmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.TREEMAP));
+        assertNotNull(tmSpec);
+        view.setModel(new ChartModel(tmSpec, ChartModel.Palette.DEFAULT_DARK, "TM", "TM"));
+        final ChartLayout.Rect tmPlot = ChartLayout.computePlotRect(tmSpec, 400f, 240f, 1f);
+        final ChartLayout.Treemap tm = ChartLayout.computeTreemap(tmSpec, tmPlot.w, tmPlot.h);
+        assertEquals(2, tm.tiles.size());
+
+        for (ChartLayout.TreemapTileRect tile : tm.tiles) {
+            final float cx = tmPlot.x + (tile.normRect.x + tile.normRect.w * 0.5f) * tmPlot.w;
+            final float cy = tmPlot.y + (tile.normRect.y + tile.normRect.h * 0.5f) * tmPlot.h;
+            final MotionEvent down = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, cx, cy, 0);
+            final MotionEvent up = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, cx, cy, 0);
+            assertTrue(view.onTouchEvent(down));
+            assertTrue(view.onTouchEvent(up));
+            down.recycle();
+            up.recycle();
+        }
+        assertEquals(2, hits.size());
+        assertEquals(new ChartModel.Selection(tm.tiles.get(0).groupIdx, tm.tiles.get(0).itemIdx), hits.get(0));
+        assertEquals(new ChartModel.Selection(tm.tiles.get(1).groupIdx, tm.tiles.get(1).itemIdx), hits.get(1));
+
+        // Drag past touch slop does NOT select
+        hits.clear();
+        final ChartLayout.TreemapTileRect t0 = tm.tiles.get(0);
+        final float t0x = tmPlot.x + (t0.normRect.x + t0.normRect.w * 0.5f) * tmPlot.w;
+        final float t0y = tmPlot.y + (t0.normRect.y + t0.normRect.h * 0.5f) * tmPlot.h;
+        final MotionEvent dragDown = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, t0x, t0y, 0);
+        final MotionEvent dragMove = MotionEvent.obtain(0, 5, MotionEvent.ACTION_MOVE, t0x + 80f, t0y, 0);
+        final MotionEvent dragUp = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, t0x, t0y, 0);
+        assertTrue(view.onTouchEvent(dragDown));
+        assertTrue(view.onTouchEvent(dragMove));
+        view.onTouchEvent(dragUp);
+        dragDown.recycle();
+        dragMove.recycle();
+        dragUp.recycle();
+        assertTrue("drag must not invoke selection", hits.isEmpty());
+
+        // Tap in outer margin does NOT select
+        final MotionEvent outDown = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 1f, 1f, 0);
+        final MotionEvent outUp = MotionEvent.obtain(0, 10, MotionEvent.ACTION_UP, 1f, 1f, 0);
+        view.onTouchEvent(outDown);
+        view.onTouchEvent(outUp);
+        outDown.recycle();
+        outUp.recycle();
+        assertTrue("margin tap must not invoke selection", hits.isEmpty());
+
+        // Heatmap tap selection (including single ACTION_UP)
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP));
+        assertNotNull(hmSpec);
+        view.setModel(new ChartModel(hmSpec, ChartModel.Palette.DEFAULT_DARK, "HM", "HM"));
+        final ChartLayout.Rect hmPlot = ChartLayout.computePlotRect(hmSpec, 400f, 240f, 1f);
+        final ChartLayout.HeatmapCellRect cell = ChartLayout.computeHeatmap(hmSpec, hmPlot, 1f).get(0);
+        final MotionEvent hmUp = MotionEvent.obtain(
+                0, 10, MotionEvent.ACTION_UP,
+                cell.rect.x + cell.rect.w * 0.5f,
+                cell.rect.y + cell.rect.h * 0.5f,
+                0);
+        assertTrue(view.onTouchEvent(hmUp));
+        hmUp.recycle();
+        assertEquals(List.of(new ChartModel.Selection(0, 0)), hits);
+
+        // Bar chart does not swallow touch events or fire selection
+        hits.clear();
+        final ChartModel.Spec barSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR));
+        assertNotNull(barSpec);
+        view.setModel(new ChartModel(barSpec, ChartModel.Palette.DEFAULT_DARK, "BAR", "BAR"));
+        final MotionEvent barDown = MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 200f, 120f, 0);
+        assertFalse(view.onTouchEvent(barDown));
+        barDown.recycle();
+        assertTrue(hits.isEmpty());
     }
 }

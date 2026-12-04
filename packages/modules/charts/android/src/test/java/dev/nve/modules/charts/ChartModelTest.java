@@ -366,4 +366,125 @@ final class ChartModelTest {
         assertNotNull(horizLine);
         assertFalse(ChartLayout.isHorizontalBar(horizLine));
     }
+
+    @Test
+    void decodesSelectionFromSceneAndHitTestsTreemapAndHeatmap() {
+        // Selection value semantics & ChartModel constructors/equals/hashCode
+        final ChartModel.Selection s01a = new ChartModel.Selection(0, 1);
+        final ChartModel.Selection s01b = new ChartModel.Selection(0, 1);
+        final ChartModel.Selection s10 = new ChartModel.Selection(1, 0);
+        assertEquals(s01a, s01b);
+        assertEquals(s01a.hashCode(), s01b.hashCode());
+        assertNotEquals(s01a, s10);
+        assertNotEquals(s01a, null);
+        assertNotEquals(s01a, "Selection(0, 1)");
+        assertEquals("Selection(0, 1)", s01a.toString());
+
+        final byte[] lineBytes = sampleLineSpec();
+        final ChartModel.Spec lineSpec = ChartModel.Spec.decode(lineBytes);
+        assertNotNull(lineSpec);
+        final ChartModel mUnselected4 = new ChartModel(lineSpec, ChartModel.Palette.DEFAULT_DARK, "T", "A");
+        final ChartModel mUnselected5 = new ChartModel(lineSpec, ChartModel.Palette.DEFAULT_DARK, "T", "A", null);
+        final ChartModel mSelected = new ChartModel(lineSpec, ChartModel.Palette.DEFAULT_DARK, "T", "A", s01a);
+        assertNull(mUnselected4.selected);
+        assertEquals(mUnselected4, mUnselected5);
+        assertEquals(mUnselected4.hashCode(), mUnselected5.hashCode());
+        assertNotEquals(mUnselected4, mSelected);
+        assertEquals(s01a, mSelected.selected);
+
+        // SceneReader selection decoding: (0, 0), (2, 7), partial (group-only / item-only), and absent
+        final PackedSceneBuilder builder = new PackedSceneBuilder(8, 1L, 1);
+        for (int n = 2; n <= 6; n++) builder.node(n, 1, 0f, 0f, 320f, 200f);
+        final PackedTable chartTable = builder.table(NveChartsTables.Chart.KEY, 0, NveChartsTables.Chart.WORDS, false);
+        // Node 2: (0, 0) — tests BIT0_PRESENT encoding of zero indices
+        chartTable.set(2, NveChartsTables.Chart.SPEC, 10)
+                .set(2, NveChartsTables.Chart.SELECTED_GROUP, 0)
+                .set(2, NveChartsTables.Chart.SELECTED_ITEM, 0);
+        // Node 3: (2, 7)
+        chartTable.set(3, NveChartsTables.Chart.SPEC, 10)
+                .set(3, NveChartsTables.Chart.SELECTED_GROUP, 2)
+                .set(3, NveChartsTables.Chart.SELECTED_ITEM, 7);
+        // Node 4: group only -> null
+        chartTable.set(4, NveChartsTables.Chart.SPEC, 10)
+                .set(4, NveChartsTables.Chart.SELECTED_GROUP, 1);
+        // Node 5: item only -> null
+        chartTable.set(5, NveChartsTables.Chart.SPEC, 10)
+                .set(5, NveChartsTables.Chart.SELECTED_ITEM, 3);
+        // Node 6: neither -> null
+        chartTable.set(6, NveChartsTables.Chart.SPEC, 10);
+
+        final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
+        final ChartModel m2 = ChartModel.decode(reader, 2, id -> lineBytes);
+        final ChartModel m3 = ChartModel.decode(reader, 3, id -> lineBytes);
+        final ChartModel m4 = ChartModel.decode(reader, 4, id -> lineBytes);
+        final ChartModel m5 = ChartModel.decode(reader, 5, id -> lineBytes);
+        final ChartModel m6 = ChartModel.decode(reader, 6, id -> lineBytes);
+        assertEquals(new ChartModel.Selection(0, 0), m2.selected);
+        assertEquals(new ChartModel.Selection(2, 7), m3.selected);
+        assertNull(m4.selected);
+        assertNull(m5.selected);
+        assertNull(m6.selected);
+
+        // Treemap hit-testing across 2 groups / 3 tiles at 1x and 2x density
+        final List<Integer> tmOps = new ArrayList<>();
+        tmOps.add(NveChartSpec.OP_TREEMAP_GROUP); tmOps.add(0); tmOps.add(0); tmOps.add(0); appendStr(tmOps, "Core");
+        tmOps.add(NveChartSpec.OP_TREEMAP_TILE); tmOps.add(0); tmOps.add(f(80f)); tmOps.add(0); tmOps.add(0); appendStr(tmOps, "abi"); appendStr(tmOps, "L2");
+        tmOps.add(NveChartSpec.OP_TREEMAP_TILE); tmOps.add(0); tmOps.add(f(40f)); tmOps.add(1); tmOps.add(0); appendStr(tmOps, "store"); appendStr(tmOps, "L2");
+        tmOps.add(NveChartSpec.OP_TREEMAP_GROUP); tmOps.add(1); tmOps.add(2); tmOps.add(0); appendStr(tmOps, "Modules");
+        tmOps.add(NveChartSpec.OP_TREEMAP_TILE); tmOps.add(1); tmOps.add(f(60f)); tmOps.add(2); tmOps.add(0); appendStr(tmOps, "charts"); appendStr(tmOps, "L3");
+        final ChartModel.Spec tmSpec = ChartModel.Spec.decode(buildSpec(
+                ChartModel.Kind.TREEMAP.wireValue, 0, 0, 0, ChartModel.TreemapWeighting.SQRT.wireValue, 0f, 0f, 5, tmOps));
+        assertNotNull(tmSpec);
+
+        for (float density : new float[] {1f, 2f}) {
+            final float w = 640f * density;
+            final float h = 360f * density;
+            final ChartLayout.Rect plot = ChartLayout.computePlotRect(tmSpec, w, h, density);
+            final ChartLayout.Treemap tm = ChartLayout.computeTreemap(tmSpec, plot.w / density, plot.h / density);
+            assertEquals(3, tm.tiles.size());
+            for (ChartLayout.TreemapTileRect tile : tm.tiles) {
+                final float cx = plot.x + (tile.normRect.x + tile.normRect.w * 0.5f) * plot.w;
+                final float cy = plot.y + (tile.normRect.y + tile.normRect.h * 0.5f) * plot.h;
+                assertEquals(
+                        new ChartModel.Selection(tile.groupIdx, tile.itemIdx),
+                        ChartLayout.hitTestChart(tmSpec, w, h, cx, cy, density));
+            }
+            assertNull(ChartLayout.hitTestChart(tmSpec, w, h, Float.NaN, 10f, density));
+            assertNull(ChartLayout.hitTestChart(tmSpec, w, h, 10f, Float.POSITIVE_INFINITY, density));
+            assertNull(ChartLayout.hitTestChart(tmSpec, w, h, -1f, 50f, density));
+            assertNull(ChartLayout.hitTestChart(tmSpec, w, h, w + 5f, 50f, density));
+            assertNull(ChartLayout.hitTestChart(tmSpec, w, h, 1f, 1f, density)); // in outer margin
+        }
+
+        // Heatmap hit-testing across 2x2 grid
+        final List<Integer> hmOps = new ArrayList<>();
+        hmOps.add(NveChartSpec.OP_AXIS_LABEL); hmOps.add(ChartModel.AXIS_X); hmOps.add(0); appendStr(hmOps, "Web");
+        hmOps.add(NveChartSpec.OP_AXIS_LABEL); hmOps.add(ChartModel.AXIS_X); hmOps.add(1); appendStr(hmOps, "Android");
+        hmOps.add(NveChartSpec.OP_AXIS_LABEL); hmOps.add(ChartModel.AXIS_Y); hmOps.add(0); appendStr(hmOps, "Charts");
+        hmOps.add(NveChartSpec.OP_AXIS_LABEL); hmOps.add(ChartModel.AXIS_Y); hmOps.add(1); appendStr(hmOps, "Gauge");
+        hmOps.add(NveChartSpec.OP_HEATMAP_CELL); hmOps.add(0); hmOps.add(0); hmOps.add(f(2f)); hmOps.add(0); hmOps.add(0); appendStr(hmOps, "L2");
+        hmOps.add(NveChartSpec.OP_HEATMAP_CELL); hmOps.add(0); hmOps.add(1); hmOps.add(f(3f)); hmOps.add(1); hmOps.add(0); appendStr(hmOps, "L3");
+        hmOps.add(NveChartSpec.OP_HEATMAP_CELL); hmOps.add(1); hmOps.add(0); hmOps.add(f(1f)); hmOps.add(2); hmOps.add(0); appendStr(hmOps, "L1");
+        hmOps.add(NveChartSpec.OP_HEATMAP_CELL); hmOps.add(1); hmOps.add(1); hmOps.add(f(2f)); hmOps.add(3); hmOps.add(0); appendStr(hmOps, "L2");
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(buildSpec(
+                ChartModel.Kind.HEATMAP.wireValue, 0, 0, 0, 1, 0f, 0f, 8, hmOps));
+        assertNotNull(hmSpec);
+        final ChartLayout.Rect hmPlot = ChartLayout.computePlotRect(hmSpec, 400f, 240f);
+        final List<ChartLayout.HeatmapCellRect> hmCells = ChartLayout.computeHeatmap(hmSpec, hmPlot);
+        assertEquals(4, hmCells.size());
+        for (ChartLayout.HeatmapCellRect cell : hmCells) {
+            final float cx = cell.rect.x + cell.rect.w * 0.5f;
+            final float cy = cell.rect.y + cell.rect.h * 0.5f;
+            assertEquals(
+                    new ChartModel.Selection(cell.cell.row, cell.cell.col),
+                    ChartLayout.hitTestChart(hmSpec, 400f, 240f, cx, cy));
+        }
+        assertNull(ChartLayout.hitTestChart(hmSpec, 400f, 240f, Float.NaN, 100f));
+        assertNull(ChartLayout.hitTestChart(hmSpec, 400f, 240f, 5f, 5f));
+        assertNull(ChartLayout.hitTestChart(hmSpec, 400f, 240f, 450f, 100f));
+
+        // Non-selectable chart kind & null spec return null
+        assertNull(ChartLayout.hitTestChart(lineSpec, 400f, 240f, 200f, 120f));
+        assertNull(ChartLayout.hitTestChart(null, 400f, 240f, 200f, 120f));
+    }
 }

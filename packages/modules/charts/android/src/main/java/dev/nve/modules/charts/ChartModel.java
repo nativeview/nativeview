@@ -283,6 +283,38 @@ public final class ChartModel {
         }
     }
 
+    /**
+     * Identifies one selectable chart element: {@code (groupIdx, itemIdx)} for treemaps or
+     * {@code (row, col)} for heatmaps.
+     */
+    public static final class Selection {
+        public final int groupIdx;
+        public final int itemIdx;
+
+        public Selection(int groupIdx, int itemIdx) {
+            this.groupIdx = groupIdx;
+            this.itemIdx = itemIdx;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof Selection)) return false;
+            final Selection other = (Selection) o;
+            return groupIdx == other.groupIdx && itemIdx == other.itemIdx;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * groupIdx + itemIdx;
+        }
+
+        @Override
+        public String toString() {
+            return "Selection(" + groupIdx + ", " + itemIdx + ")";
+        }
+    }
+
     /** Decoded {@code nve.res.chart_spec} flat op stream. */
     public static final class Spec {
         public final long contentHash;
@@ -360,12 +392,58 @@ public final class ChartModel {
     public final Palette palette;
     public final String title;
     public final String ariaLabel;
+    /** Active chart element selection, or {@code null} when nothing is selected. */
+    public final Selection selected;
 
     public ChartModel(Spec spec, Palette palette, String title, String ariaLabel) {
+        this(spec, palette, title, ariaLabel, null);
+    }
+
+    public ChartModel(Spec spec, Palette palette, String title, String ariaLabel, Selection selected) {
         this.spec = Objects.requireNonNull(spec, "spec");
         this.palette = palette == null ? Palette.DEFAULT_DARK : palette;
         this.title = title == null ? "" : title;
         this.ariaLabel = ariaLabel == null ? "" : ariaLabel;
+        this.selected = selected;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof ChartModel)) return false;
+        final ChartModel other = (ChartModel) o;
+        return Objects.equals(spec, other.spec)
+                && Objects.equals(palette, other.palette)
+                && Objects.equals(title, other.title)
+                && Objects.equals(ariaLabel, other.ariaLabel)
+                && Objects.equals(selected, other.selected);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(spec, palette, title, ariaLabel, selected);
+    }
+
+    /**
+     * Decodes the optional {@code (selected_group, selected_item)} selection pair from an
+     * {@code nve.chart} row, returning {@code null} when either field is absent.
+     */
+    public static Selection decodeSelection(TableReader table, int row) {
+        if (table == null
+                || !NveChartsTables.Chart.SELECTED_GROUP.fits(table.words())
+                || !NveChartsTables.Chart.SELECTED_ITEM.fits(table.words())) {
+            return null;
+        }
+        if (!table.isPresent(row, NveChartsTables.Chart.SELECTED_GROUP)
+                || !table.isPresent(row, NveChartsTables.Chart.SELECTED_ITEM)) {
+            return null;
+        }
+        final int groupIdx = table.u32(row, NveChartsTables.Chart.SELECTED_GROUP);
+        final int itemIdx = table.u32(row, NveChartsTables.Chart.SELECTED_ITEM);
+        if (groupIdx < 0 || groupIdx > 0xFFFF || itemIdx < 0 || itemIdx > 0xFFFF) {
+            return null;
+        }
+        return new Selection(groupIdx, itemIdx);
     }
 
     public static ChartModel decode(SceneReader reader, int node, ResourceLookup resources) {
@@ -400,7 +478,8 @@ public final class ChartModel {
 
         final String title = reader.text(table, row, NveChartsTables.Chart.TITLE);
         final String ariaLabel = reader.text(table, row, NveChartsTables.Chart.ARIA_LABEL);
-        return new ChartModel(spec, palette, title, ariaLabel);
+        final Selection selected = decodeSelection(table, row);
+        return new ChartModel(spec, palette, title, ariaLabel, selected);
     }
 
     private static int readI32Le(ByteBuffer buf, int pos) {

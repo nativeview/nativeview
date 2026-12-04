@@ -7,7 +7,9 @@ import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.DisplayMetrics;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
 /**
  * Zero-AndroidX Android {@link View} and reusable {@link Canvas} chart renderer supporting all 7
@@ -19,7 +21,18 @@ import android.view.View;
  * {@link #drawChart(Canvas, ChartModel, float, float, float)} inside a Jetpack Compose {@code Canvas}.
  */
 public final class ChartCanvasView extends View {
+    /** Listener invoked when the user taps a selectable treemap tile or heatmap cell. */
+    @FunctionalInterface
+    public interface OnSelectListener {
+        void onSelect(ChartModel.Selection selection);
+    }
+
     private ChartModel model;
+    private OnSelectListener onSelectListener;
+    private float touchDownX = Float.NaN;
+    private float touchDownY = Float.NaN;
+    private boolean trackingTap;
+    private boolean tapCancelled;
     private final ChartRenderCache.DrawScratch scratch = new ChartRenderCache.DrawScratch();
     private ChartRenderCache cachedLayout;
 
@@ -29,7 +42,9 @@ public final class ChartCanvasView extends View {
 
     public void setModel(ChartModel model) {
         this.model = model;
-        this.cachedLayout = null;
+        if (this.cachedLayout != null && (model == null || this.cachedLayout.spec != model.spec)) {
+            this.cachedLayout = null;
+        }
         if (model != null) {
             final String desc = !model.ariaLabel.isEmpty()
                     ? model.ariaLabel
@@ -43,6 +58,85 @@ public final class ChartCanvasView extends View {
 
     public ChartModel getModel() {
         return model;
+    }
+
+    public void setOnSelectListener(OnSelectListener listener) {
+        this.onSelectListener = listener;
+    }
+
+    public OnSelectListener getOnSelectListener() {
+        return onSelectListener;
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        final OnSelectListener listener = onSelectListener;
+        final ChartModel m = model;
+        if (event == null || listener == null || m == null) {
+            return super.onTouchEvent(event);
+        }
+        final ChartModel.Kind kind = m.spec.kind;
+        if (kind != ChartModel.Kind.TREEMAP && kind != ChartModel.Kind.HEATMAP) {
+            return super.onTouchEvent(event);
+        }
+        final int w = getWidth();
+        final int h = getHeight();
+        if (w <= 0 || h <= 0) {
+            return super.onTouchEvent(event);
+        }
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                touchDownX = event.getX();
+                touchDownY = event.getY();
+                trackingTap = true;
+                tapCancelled = false;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (trackingTap && !tapCancelled) {
+                    final float slop = resolveTouchSlop();
+                    final float dx = event.getX() - touchDownX;
+                    final float dy = event.getY() - touchDownY;
+                    if (dx * dx + dy * dy > slop * slop) {
+                        tapCancelled = true;
+                    }
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                trackingTap = false;
+                tapCancelled = true;
+                return true;
+            case MotionEvent.ACTION_UP: {
+                final boolean cancelled = tapCancelled;
+                trackingTap = false;
+                tapCancelled = false;
+                if (!cancelled) {
+                    final ChartModel.Selection hit = ChartLayout.hitTestChart(
+                            m.spec, w, h, event.getX(), event.getY(), resolveDensity());
+                    if (hit != null) {
+                        performClick();
+                        listener.onSelect(hit);
+                        return true;
+                    }
+                }
+                return super.onTouchEvent(event);
+            }
+            default:
+                return super.onTouchEvent(event);
+        }
+    }
+
+    private float resolveTouchSlop() {
+        final Context ctx = getContext();
+        if (ctx != null) {
+            final int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
+            if (slop > 0) return slop;
+        }
+        return 8f * resolveDensity();
     }
 
     private float resolveDensity() {
@@ -60,13 +154,13 @@ public final class ChartCanvasView extends View {
         if (model == null || w <= 0 || h <= 0) return;
         final float d = resolveDensity();
         if (cachedLayout == null
-                || cachedLayout.model != model
+                || cachedLayout.spec != model.spec
                 || cachedLayout.width != w
                 || cachedLayout.height != h
                 || cachedLayout.density != d) {
-            cachedLayout = ChartRenderCache.compute(model, w, h, d);
+            cachedLayout = ChartRenderCache.compute(model.spec, w, h, d);
         }
-        render(canvas, cachedLayout, scratch);
+        render(canvas, cachedLayout, model.palette, model.selected, scratch);
     }
 
     /** Renders {@code model} into {@code canvas} within {@code (0, 0, width, height)} at 1x density. */
@@ -78,12 +172,21 @@ public final class ChartCanvasView extends View {
     public static void drawChart(Canvas canvas, ChartModel model, float width, float height, float density) {
         if (canvas == null || model == null || width <= 0f || height <= 0f) return;
         final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
-        render(canvas, ChartRenderCache.compute(model, width, height, d), new ChartRenderCache.DrawScratch());
+        render(
+                canvas,
+                ChartRenderCache.compute(model.spec, width, height, d),
+                model.palette,
+                model.selected,
+                new ChartRenderCache.DrawScratch());
     }
 
-    static void render(Canvas canvas, ChartRenderCache layout, ChartRenderCache.DrawScratch s) {
-        final ChartModel.Spec spec = layout.model.spec;
-        final ChartModel.Palette pal = layout.model.palette;
+    static void render(
+            Canvas canvas,
+            ChartRenderCache layout,
+            ChartModel.Palette pal,
+            ChartModel.Selection selected,
+            ChartRenderCache.DrawScratch s) {
+        final ChartModel.Spec spec = layout.spec;
         final float d = layout.density;
         final Paint paint = s.paint;
         final Paint textPaint = s.textPaint;
@@ -111,18 +214,23 @@ public final class ChartCanvasView extends View {
                 drawLineArea(canvas, layout, pal, s);
                 break;
             case TREEMAP:
-                drawTreemap(canvas, layout, pal, s);
+                drawTreemap(canvas, layout, pal, selected, s);
                 break;
             case HEATMAP:
-                drawHeatmap(canvas, layout, pal, s);
+                drawHeatmap(canvas, layout, pal, selected, s);
                 break;
             default:
                 break;
         }
     }
 
+    private static int scaleAlpha(int argb, float alphaScale) {
+        final int a = Math.max(0, Math.min(255, Math.round(((argb >>> 24) & 0xFF) * alphaScale)));
+        return (argb & 0x00FF_FFFF) | (a << 24);
+    }
+
     private static void drawLegend(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
-        final ChartModel.Spec spec = layout.model.spec;
+        final ChartModel.Spec spec = layout.spec;
         final float d = layout.density;
         final Paint paint = s.paint;
         final Paint textPaint = s.textPaint;
@@ -155,7 +263,7 @@ public final class ChartCanvasView extends View {
     }
 
     private static void drawAxesAndGrid(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
-        final ChartModel.Spec spec = layout.model.spec;
+        final ChartModel.Spec spec = layout.spec;
         if (spec.kind == ChartModel.Kind.SPARKLINE) return;
         final ChartLayout.Rect plot = layout.plot;
         final ChartLayout.Axis axis = layout.axis;
@@ -247,7 +355,7 @@ public final class ChartCanvasView extends View {
     }
 
     private static void drawReferenceLines(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
-        final ChartModel.Spec spec = layout.model.spec;
+        final ChartModel.Spec spec = layout.spec;
         if (spec.referenceLines.isEmpty()) return;
         final ChartLayout.Rect plot = layout.plot;
         final float d = layout.density;
@@ -318,7 +426,7 @@ public final class ChartCanvasView extends View {
     }
 
     private static void drawLineArea(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
-        final ChartModel.Spec spec = layout.model.spec;
+        final ChartModel.Spec spec = layout.spec;
         drawAxesAndGrid(canvas, layout, pal, s);
         final ChartLayout.Rect plot = layout.plot;
         final ChartLayout.Axis axis = layout.axis;
@@ -387,7 +495,12 @@ public final class ChartCanvasView extends View {
         }
     }
 
-    private static void drawTreemap(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
+    private static void drawTreemap(
+            Canvas canvas,
+            ChartRenderCache layout,
+            ChartModel.Palette pal,
+            ChartModel.Selection selected,
+            ChartRenderCache.DrawScratch s) {
         final ChartLayout.Rect plot = layout.plot;
         final ChartLayout.Treemap tm = layout.treemap;
         final float d = layout.density;
@@ -420,6 +533,8 @@ public final class ChartCanvasView extends View {
             }
         }
         final float hatchStep = 10f * d;
+        final float tileRadius = 3f * d;
+        final int focusArgb = pal.colorArgb(ChartModel.ColorSlot.FOCUS);
         final int tc = tm.tiles.size();
         for (int i = 0; i < tc; i++) {
             final ChartLayout.TreemapTileRect t = tm.tiles.get(i);
@@ -427,11 +542,18 @@ public final class ChartCanvasView extends View {
             final float ty = plot.y + t.normRect.y * plot.h;
             final float tw = t.normRect.w * plot.w;
             final float th = t.normRect.h * plot.h;
+            final boolean isSelected = selected != null
+                    && selected.groupIdx == t.groupIdx
+                    && selected.itemIdx == t.itemIdx;
             final int argb = pal.colorArgb(t.item.colorSlot);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(t.item.hatched ? ((argb & 0x00FF_FFFF) | 0x7300_0000) : argb);
+            if (isSelected) {
+                paint.setColor(scaleAlpha(argb, 0.38f));
+            } else {
+                paint.setColor(t.item.hatched ? ((argb & 0x00FF_FFFF) | 0x7300_0000) : argb);
+            }
             s.rectF.set(tx, ty, tx + tw, ty + th);
-            canvas.drawRoundRect(s.rectF, 3f * d, 3f * d, paint);
+            canvas.drawRoundRect(s.rectF, tileRadius, tileRadius, paint);
             if (t.item.hatched && tw > 1f && th > 1f) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.5f * d);
@@ -442,6 +564,12 @@ public final class ChartCanvasView extends View {
                     canvas.drawLine(tx + off, ty + th, tx + off + th, ty, paint);
                 }
                 canvas.restore();
+            }
+            if (isSelected && tw >= 1f && th >= 1f) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.25f * d);
+                paint.setColor(focusArgb);
+                canvas.drawRoundRect(s.rectF, tileRadius, tileRadius, paint);
             }
             if (t.showLabel) {
                 canvas.save();
@@ -460,7 +588,12 @@ public final class ChartCanvasView extends View {
         }
     }
 
-    private static void drawHeatmap(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
+    private static void drawHeatmap(
+            Canvas canvas,
+            ChartRenderCache layout,
+            ChartModel.Palette pal,
+            ChartModel.Selection selected,
+            ChartRenderCache.DrawScratch s) {
         final ChartLayout.Rect plot = layout.plot;
         final float d = layout.density;
         final Paint paint = s.paint;
@@ -500,13 +633,24 @@ public final class ChartCanvasView extends View {
 
         // Cells + clipped/truncated text
         final float r = 3f * d;
+        final int focusArgb = pal.colorArgb(ChartModel.ColorSlot.FOCUS);
         final int cc = layout.heatmap.size();
         for (int i = 0; i < cc; i++) {
             final ChartLayout.HeatmapCellRect c = layout.heatmap.get(i);
+            final boolean isSelected = selected != null
+                    && selected.groupIdx == c.cell.row
+                    && selected.itemIdx == c.cell.col;
+            final int argb = pal.colorArgb(c.cell.colorSlot);
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(pal.colorArgb(c.cell.colorSlot));
+            paint.setColor(isSelected ? scaleAlpha(argb, 0.42f) : argb);
             s.rectF.set(c.rect.x, c.rect.y, c.rect.right(), c.rect.bottom());
             canvas.drawRoundRect(s.rectF, r, r, paint);
+            if (isSelected && c.rect.w >= 1f && c.rect.h >= 1f) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(2.25f * d);
+                paint.setColor(focusArgb);
+                canvas.drawRoundRect(s.rectF, r, r, paint);
+            }
             final String lbl = layout.heatmapCellLabels[i];
             if (!lbl.isEmpty()) {
                 canvas.save();

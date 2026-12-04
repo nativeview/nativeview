@@ -1,6 +1,9 @@
 package dev.nve.modules.charts;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -256,5 +259,107 @@ public final class NveChartsAndroidComponentTest {
         final Bitmap horizBmp = drawBitmap(renderer.viewOf(s.id(3)), 400, 200);
         final ChartLayout.Rect horizPlot2x = ChartLayout.computePlotRect(ChartModel.Spec.decode(horizBytes), 400f, 200f, 2f);
         assertTrue(ChartTestFixtures.countPlotPixels(horizBmp, horizPlot2x, Rgba.toArgb(bgRgba), Rgba.toArgb(s0Rgba)) > 40);
+    }
+
+    @Test
+    public void selectionOnlyUpdateRepaintsFocusBorderWithoutRedecodingSpecOrPalette() {
+        final Context context = RuntimeEnvironment.getApplication();
+        final NveChartsAndroidComponent comp = new NveChartsAndroidComponent();
+        final NveAndroidComponentRegistry registry = new NveAndroidComponentRegistry().register(comp);
+        final NveSceneRenderer renderer = new NveSceneRenderer(context, new FrameLayout(context), 1f, registry);
+        final TestResourceHost host = new TestResourceHost();
+
+        final int bgRgba = ChartTestFixtures.packRgba(18, 18, 22, 255);
+        final int s0Rgba = ChartTestFixtures.packRgba(56, 189, 248, 255);
+        final int s1Rgba = ChartTestFixtures.packRgba(249, 115, 22, 255);
+        final int focusRgba = ChartTestFixtures.packRgba(255, 220, 0, 255);
+        final int bgArgb = Rgba.toArgb(bgRgba);
+        final int focusArgb = Rgba.toArgb(focusRgba);
+
+        final byte[] tmBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.TREEMAP);
+        final byte[] hmBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP);
+        final ChartModel.Spec tmSpec = ChartModel.Spec.decode(tmBytes);
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(hmBytes);
+        host.put(10, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(tmBytes));
+        host.put(11, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(hmBytes));
+        host.put(99, NveChartsTables.Chart.PALETTE_RESOURCE_KIND,
+                ByteBuffer.wrap(ChartTestFixtures.palette(bgRgba, s0Rgba, s1Rgba, focusRgba)));
+
+        // Frame 1: unselected
+        final TestScene s1 = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 1, 0f, 110f, 200f, 100f);
+        final PackedTable t1 = s1.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        t1.set(2, NveChartsTables.Chart.SPEC, 10).set(2, NveChartsTables.Chart.PALETTE, 99);
+        t1.set(3, NveChartsTables.Chart.SPEC, 11).set(3, NveChartsTables.Chart.PALETTE, 99);
+        s1.primary(2, 0).primary(3, 0);
+        renderer.apply(s1.reader(), host);
+
+        final ChartModel tmModelBefore = comp.modelForTest(s1.id(2));
+        final ChartModel hmModelBefore = comp.modelForTest(s1.id(3));
+        assertNotNull(tmModelBefore);
+        assertNotNull(hmModelBefore);
+        assertNull(tmModelBefore.selected);
+        assertNull(hmModelBefore.selected);
+
+        final ChartLayout.Rect tmPlot = ChartLayout.computePlotRect(tmSpec, 200f, 100f, 1f);
+        final ChartLayout.Rect hmPlot = ChartLayout.computePlotRect(hmSpec, 200f, 100f, 1f);
+        assertEquals(0, ChartTestFixtures.countPlotPixels(drawBitmap(renderer.viewOf(s1.id(2)), 200, 100), tmPlot, bgArgb, focusArgb));
+        assertEquals(0, ChartTestFixtures.countPlotPixels(drawBitmap(renderer.viewOf(s1.id(3)), 200, 100), hmPlot, bgArgb, focusArgb));
+
+        // Frame 2: selection-only change -> ZERO resource reads, SAME Spec & Palette instances, focus border painted!
+        host.calls.clear();
+        final TestScene s2 = new TestScene(8, 2L, 1)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 1, 0f, 110f, 200f, 100f);
+        final PackedTable t2 = s2.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        t2.set(2, NveChartsTables.Chart.SPEC, 10)
+                .set(2, NveChartsTables.Chart.PALETTE, 99)
+                .set(2, NveChartsTables.Chart.SELECTED_GROUP, 0)
+                .set(2, NveChartsTables.Chart.SELECTED_ITEM, 1);
+        t2.set(3, NveChartsTables.Chart.SPEC, 11)
+                .set(3, NveChartsTables.Chart.PALETTE, 99)
+                .set(3, NveChartsTables.Chart.SELECTED_GROUP, 0)
+                .set(3, NveChartsTables.Chart.SELECTED_ITEM, 0);
+        s2.primary(2, 0).primary(3, 0);
+        s2.setDirty(new int[] {2, 3});
+        renderer.apply(s2.reader(), host);
+
+        assertTrue("selection-only update must not re-fetch resources: " + host.calls, host.calls.isEmpty());
+        final ChartModel tmModelAfter = comp.modelForTest(s2.id(2));
+        final ChartModel hmModelAfter = comp.modelForTest(s2.id(3));
+        assertSame("treemap spec must not be re-decoded on selection change", tmModelBefore.spec, tmModelAfter.spec);
+        assertSame("treemap palette must not be re-decoded on selection change", tmModelBefore.palette, tmModelAfter.palette);
+        assertSame("heatmap spec must not be re-decoded on selection change", hmModelBefore.spec, hmModelAfter.spec);
+        assertSame("heatmap palette must not be re-decoded on selection change", hmModelBefore.palette, hmModelAfter.palette);
+        assertEquals(new ChartModel.Selection(0, 1), tmModelAfter.selected);
+        assertEquals(new ChartModel.Selection(0, 0), hmModelAfter.selected);
+
+        final int tmFocusPx = ChartTestFixtures.countPlotPixels(
+                drawBitmap(renderer.viewOf(s2.id(2)), 200, 100), tmPlot, bgArgb, focusArgb);
+        final int hmFocusPx = ChartTestFixtures.countPlotPixels(
+                drawBitmap(renderer.viewOf(s2.id(3)), 200, 100), hmPlot, bgArgb, focusArgb);
+        assertTrue("selected treemap tile must paint focus border pixels (" + tmFocusPx + ")", tmFocusPx > 20);
+        assertTrue("selected heatmap cell must paint focus border pixels (" + hmFocusPx + ")", hmFocusPx > 20);
+
+        // Frame 3: clearing selection repaints without focus border and still performs zero re-decodes
+        host.calls.clear();
+        final TestScene s3 = new TestScene(8, 3L, 1)
+                .node(2, 1, 0f, 0f, 200f, 100f)
+                .node(3, 1, 0f, 110f, 200f, 100f);
+        final PackedTable t3 = s3.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS, false);
+        t3.set(2, NveChartsTables.Chart.SPEC, 10).set(2, NveChartsTables.Chart.PALETTE, 99);
+        t3.set(3, NveChartsTables.Chart.SPEC, 11).set(3, NveChartsTables.Chart.PALETTE, 99);
+        s3.primary(2, 0).primary(3, 0);
+        s3.setDirty(new int[] {2, 3});
+        renderer.apply(s3.reader(), host);
+
+        assertTrue(host.calls.isEmpty());
+        assertSame(tmModelBefore.spec, comp.modelForTest(s3.id(2)).spec);
+        assertNull(comp.modelForTest(s3.id(2)).selected);
+        assertEquals(0, ChartTestFixtures.countPlotPixels(
+                drawBitmap(renderer.viewOf(s3.id(2)), 200, 100), tmPlot, bgArgb, focusArgb));
+        assertEquals(0, ChartTestFixtures.countPlotPixels(
+                drawBitmap(renderer.viewOf(s3.id(3)), 200, 100), hmPlot, bgArgb, focusArgb));
     }
 }

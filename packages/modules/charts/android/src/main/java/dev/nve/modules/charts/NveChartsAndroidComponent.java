@@ -34,6 +34,7 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
         ChartModel.Palette palette = ChartModel.Palette.DEFAULT_DARK;
         String title = "";
         String ariaLabel = "";
+        ChartModel.Selection selected;
         ChartModel model;
         final ChartPainter painter = new ChartPainter();
     }
@@ -63,6 +64,11 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
     int paletteIndexSizeForTest(int paletteResId) {
         final List<Integer> users = byPaletteResource.get(paletteResId);
         return users == null ? 0 : users.size();
+    }
+
+    ChartModel modelForTest(int nodeId) {
+        final Entry entry = cache.get(nodeId);
+        return entry == null ? null : entry.model;
     }
 
     @Override
@@ -164,6 +170,12 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
             changed = true;
         }
 
+        final ChartModel.Selection selected = ChartModel.decodeSelection(table, row);
+        if (!Objects.equals(entry.selected, selected)) {
+            entry.selected = selected;
+            changed = true;
+        }
+
         if (changed || (entry.spec != null && entry.model == null) || (entry.spec == null && entry.model != null)) {
             rebuildModel(entry);
             return true;
@@ -182,10 +194,13 @@ public final class NveChartsAndroidComponent implements NveAndroidPaintComponent
     }
 
     private static void rebuildModel(Entry entry) {
-        entry.painter.clear();
-        entry.model = entry.spec == null
-                ? null
-                : new ChartModel(entry.spec, entry.palette, entry.title, entry.ariaLabel);
+        if (entry.spec == null) {
+            entry.painter.clear();
+            entry.model = null;
+        } else {
+            entry.model = new ChartModel(
+                    entry.spec, entry.palette, entry.title, entry.ariaLabel, entry.selected);
+        }
     }
 
     private static byte[] copyResource(FrameHost host, int resId, Key64 expectedKind) {

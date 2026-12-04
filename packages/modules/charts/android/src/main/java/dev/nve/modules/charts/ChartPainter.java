@@ -25,16 +25,16 @@ public final class ChartPainter {
         }
         final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
         if (cachedLayout == null
-                || cachedLayout.model != model
+                || cachedLayout.spec != model.spec
                 || cachedLayout.width != widthPx
                 || cachedLayout.height != heightPx
                 || cachedLayout.density != d) {
-            cachedLayout = ChartRenderCache.compute(model, widthPx, heightPx, d);
+            cachedLayout = ChartRenderCache.compute(model.spec, widthPx, heightPx, d);
         }
         final int saved = canvas.save();
         try {
             canvas.clipRect(0f, 0f, widthPx, heightPx);
-            ChartCanvasView.render(canvas, cachedLayout, scratch);
+            ChartCanvasView.render(canvas, cachedLayout, model.palette, model.selected, scratch);
             return true;
         } finally {
             canvas.restoreToCount(saved);
