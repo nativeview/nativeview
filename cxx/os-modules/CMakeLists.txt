@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(nv_os_modules LANGUAGES C CXX)
 
+include(GNUInstallDirs)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 get_filename_component(_nv_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
@@ -39,7 +40,9 @@ nv_module_warnings(_nv_os_mod_warnings)
 
 add_library(nv_os_modules SHARED nv_os_modules_c_api.cpp)
 add_library(nv::os_modules ALIAS nv_os_modules)
+add_library(nativeview::os_modules ALIAS nv_os_modules)
 set_target_properties(nv_os_modules PROPERTIES
+  EXPORT_NAME os_modules
   CXX_STANDARD 20
   CXX_STANDARD_REQUIRED ON
   CXX_EXTENSIONS OFF
@@ -48,7 +51,10 @@ set_target_properties(nv_os_modules PROPERTIES
 )
 target_compile_definitions(nv_os_modules PRIVATE NV_OS_MODULES_BUILDING_LIBRARY=1)
 target_compile_options(nv_os_modules PRIVATE ${_nv_os_mod_warnings})
-target_include_directories(nv_os_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(nv_os_modules PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
 target_link_libraries(nv_os_modules PUBLIC
   nv::clipboard_cxx
   nv::filesystem_cxx

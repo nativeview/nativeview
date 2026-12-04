@@ -1,0 +1,172 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+@NV_CONFIG_FIND_GTK@
+@NV_CONFIG_FIND_QT@
+
+function(_nv_config_detect_triple out_triple)
+  set(_raw_arch "${CMAKE_SYSTEM_PROCESSOR}")
+  if(APPLE AND NOT IOS AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _osx_arch_count)
+    if(_osx_arch_count EQUAL 1)
+      set(_raw_arch "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+  endif()
+  if("${_raw_arch}" STREQUAL "")
+    set(_raw_arch "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+  endif()
+  string(TOLOWER "${_raw_arch}" _arch_lc)
+  if(_arch_lc STREQUAL "arm64" OR _arch_lc STREQUAL "aarch64")
+    set(_arch "aarch64")
+  elseif(_arch_lc STREQUAL "x86_64" OR _arch_lc STREQUAL "amd64" OR _arch_lc STREQUAL "x64")
+    set(_arch "x86_64")
+  elseif(_arch_lc STREQUAL "i686" OR _arch_lc STREQUAL "i386" OR _arch_lc STREQUAL "x86")
+    set(_arch "i686")
+  else()
+    set(_arch "${_arch_lc}")
+  endif()
+
+  if(APPLE AND NOT IOS)
+    set(_triple "${_arch}-apple-darwin")
+  elseif(WIN32)
+    if(MSVC)
+      set(_triple "${_arch}-pc-windows-msvc")
+    else()
+      set(_triple "${_arch}-pc-windows-gnu")
+    endif()
+  elseif(UNIX)
+    set(_triple "${_arch}-unknown-linux-gnu")
+  else()
+    set(_triple "")
+  endif()
+  set(${out_triple} "${_triple}" PARENT_SCOPE)
+endfunction()
+
+if(NOT TARGET nativeview::runtime)
+  set(_nv_cfg_include_dir "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
+  set(_nv_cfg_lib_dir "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@")
+  set(_nv_cfg_installed_rt "@NV_INSTALLED_RUNTIME_LIB_NAME@")
+  set(_nv_cfg_rt_lib "")
+
+  if(DEFINED NV_RUNTIME_PREBUILT_LIB AND NOT "${NV_RUNTIME_PREBUILT_LIB}" STREQUAL "")
+    if(NOT EXISTS "${NV_RUNTIME_PREBUILT_LIB}")
+      message(FATAL_ERROR
+        "nativeviewConfig.cmake: NV_RUNTIME_PREBUILT_LIB does not exist: '${NV_RUNTIME_PREBUILT_LIB}'"
+      )
+    endif()
+    set(_nv_cfg_rt_lib "${NV_RUNTIME_PREBUILT_LIB}")
+  elseif(NOT "${_nv_cfg_installed_rt}" STREQUAL "" AND EXISTS "${_nv_cfg_lib_dir}/${_nv_cfg_installed_rt}")
+    set(_nv_cfg_rt_lib "${_nv_cfg_lib_dir}/${_nv_cfg_installed_rt}")
+  else()
+    _nv_config_detect_triple(_nv_cfg_triple)
+    if(NOT "${_nv_cfg_triple}" STREQUAL "")
+      set(_nv_cfg_sdk_roots)
+      if(DEFINED NV_SDK_ROOT AND NOT "${NV_SDK_ROOT}" STREQUAL "")
+        list(APPEND _nv_cfg_sdk_roots "${NV_SDK_ROOT}")
+      endif()
+      if(DEFINED ENV{NV_SDK_ROOT} AND NOT "$ENV{NV_SDK_ROOT}" STREQUAL "")
+        list(APPEND _nv_cfg_sdk_roots "$ENV{NV_SDK_ROOT}")
+      endif()
+      if(WIN32 AND MSVC)
+        set(_nv_cfg_rt_names nv_runtime.lib libnv_runtime.lib libnv_runtime.a)
+      else()
+        set(_nv_cfg_rt_names libnv_runtime.a libnv_runtime.lib)
+      endif()
+      foreach(_root IN LISTS _nv_cfg_sdk_roots)
+        foreach(_name IN LISTS _nv_cfg_rt_names)
+          if(EXISTS "${_root}/lib/${_nv_cfg_triple}/${_name}")
+            set(_nv_cfg_rt_lib "${_root}/lib/${_nv_cfg_triple}/${_name}")
+            break()
+          endif()
+        endforeach()
+        if(_nv_cfg_rt_lib)
+          break()
+        endif()
+      endforeach()
+    endif()
+  endif()
+
+  if(_nv_cfg_rt_lib)
+    if(_nv_cfg_rt_lib MATCHES "\\.(dylib|so|dll)$")
+      set(_nv_cfg_rt_kind SHARED)
+    else()
+      set(_nv_cfg_rt_kind STATIC)
+    endif()
+    add_library(nativeview::runtime ${_nv_cfg_rt_kind} IMPORTED)
+    set_target_properties(nativeview::runtime PROPERTIES
+      IMPORTED_LOCATION "${_nv_cfg_rt_lib}"
+      INTERFACE_INCLUDE_DIRECTORIES "${_nv_cfg_include_dir}"
+    )
+    if(_nv_cfg_rt_kind STREQUAL "STATIC")
+      if(APPLE)
+        set_property(TARGET nativeview::runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+          "-framework Security"
+          "-framework CoreFoundation"
+          iconv
+        )
+      elseif(ANDROID)
+        set_property(TARGET nativeview::runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+          log
+          dl
+          m
+        )
+      elseif(WIN32)
+        set_property(TARGET nativeview::runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+          ws2_32
+          bcrypt
+          userenv
+          ntdll
+          crypt32
+          secur32
+          ncrypt
+          advapi32
+        )
+      elseif(UNIX)
+        set_property(TARGET nativeview::runtime APPEND PROPERTY INTERFACE_LINK_LIBRARIES
+          pthread
+          dl
+          m
+        )
+      endif()
+    endif()
+  else()
+    add_library(nativeview::runtime INTERFACE IMPORTED)
+    set_target_properties(nativeview::runtime PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${_nv_cfg_include_dir}"
+    )
+  endif()
+
+  if(NOT TARGET nv_runtime)
+    add_library(nv_runtime INTERFACE IMPORTED)
+    set_target_properties(nv_runtime PROPERTIES
+      INTERFACE_LINK_LIBRARIES "nativeview::runtime"
+    )
+  endif()
+  if(NOT TARGET nv::runtime)
+    add_library(nv::runtime INTERFACE IMPORTED)
+    set_target_properties(nv::runtime PROPERTIES
+      INTERFACE_LINK_LIBRARIES "nativeview::runtime"
+    )
+  endif()
+
+  unset(_nv_cfg_include_dir)
+  unset(_nv_cfg_lib_dir)
+  unset(_nv_cfg_installed_rt)
+  unset(_nv_cfg_rt_lib)
+  unset(_nv_cfg_rt_kind)
+  unset(_nv_cfg_triple)
+  unset(_nv_cfg_sdk_roots)
+  unset(_nv_cfg_rt_names)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/nativeviewTargets.cmake")
+
+if(TARGET nativeview::host_cxx AND NOT TARGET nv::host_cxx)
+  add_library(nv::host_cxx INTERFACE IMPORTED)
+  set_target_properties(nv::host_cxx PROPERTIES
+    INTERFACE_LINK_LIBRARIES "nativeview::host_cxx"
+  )
+endif()
+
+check_required_components(nativeview)

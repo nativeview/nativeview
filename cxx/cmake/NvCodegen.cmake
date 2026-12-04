@@ -10,14 +10,77 @@
 #
 # Opt out (e.g. cross-compile environments without Cargo where headers were pre-generated):
 #   -DNV_SKIP_CODEGEN=ON
+# Packaged SDKs with `sdk-manifest.json` (`"prebuilt_codegen": true`) enable `NV_SKIP_CODEGEN=ON`
+# automatically, validate pre-materialized core headers, and keep the SDK directory read-only.
 
 include_guard(GLOBAL)
 
 option(NV_SKIP_CODEGEN "Skip automatic nativeview-cli ABI codegen during CMake configure" OFF)
 
+function(_nv_detect_prebuilt_codegen_sdk repo_root out_is_prebuilt out_sdk_root)
+  set(_candidates "${repo_root}")
+  if(DEFINED NV_SDK_ROOT AND NOT "${NV_SDK_ROOT}" STREQUAL "")
+    list(APPEND _candidates "${NV_SDK_ROOT}")
+  endif()
+  if(DEFINED ENV{NV_SDK_ROOT} AND NOT "$ENV{NV_SDK_ROOT}" STREQUAL "")
+    list(APPEND _candidates "$ENV{NV_SDK_ROOT}")
+  endif()
+  list(REMOVE_DUPLICATES _candidates)
+
+  foreach(_cand IN LISTS _candidates)
+    set(_manifest "${_cand}/sdk-manifest.json")
+    if(EXISTS "${_manifest}")
+      file(READ "${_manifest}" _manifest_json)
+      string(JSON _prebuilt_type ERROR_VARIABLE _type_err TYPE "${_manifest_json}" prebuilt_codegen)
+      string(JSON _prebuilt_val ERROR_VARIABLE _val_err GET "${_manifest_json}" prebuilt_codegen)
+      if(NOT _type_err AND NOT _val_err AND _prebuilt_type STREQUAL "BOOLEAN" AND _prebuilt_val)
+        set(${out_is_prebuilt} TRUE PARENT_SCOPE)
+        set(${out_sdk_root} "${_cand}" PARENT_SCOPE)
+        return()
+      endif()
+    endif()
+  endforeach()
+
+  set(${out_is_prebuilt} FALSE PARENT_SCOPE)
+  set(${out_sdk_root} "" PARENT_SCOPE)
+endfunction()
+
 function(nv_ensure_abi_codegen)
   get_filename_component(_nv_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   get_property(_nv_codegen_done GLOBAL PROPERTY NV_ABI_CODEGEN_DONE)
+
+  _nv_detect_prebuilt_codegen_sdk("${_nv_repo_root}" _nv_prebuilt_sdk _nv_detected_sdk_root)
+  if(_nv_prebuilt_sdk)
+    set(NV_SKIP_CODEGEN ON CACHE BOOL "Skip automatic nativeview-cli ABI codegen during CMake configure" FORCE)
+    set(_nv_prebuilt_core_headers
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_abi.generated.h"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_tables.generated.h"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_app_scene_policy.generated.h"
+      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_scene_facts.generated.hpp"
+    )
+    set(_nv_missing_prebuilt)
+    foreach(_hdr IN LISTS _nv_prebuilt_core_headers)
+      if(NOT EXISTS "${_hdr}")
+        list(APPEND _nv_missing_prebuilt "${_hdr}")
+      endif()
+    endforeach()
+    if(_nv_missing_prebuilt)
+      string(JOIN "\n  " _nv_missing_str ${_nv_missing_prebuilt})
+      message(FATAL_ERROR
+        "NvCodegen.cmake: ${_nv_detected_sdk_root}/sdk-manifest.json declares \"prebuilt_codegen\": true, "
+        "but required pre-materialized header(s) are missing:\n  ${_nv_missing_str}"
+      )
+    endif()
+    if(NOT _nv_codegen_done)
+      message(STATUS "NV codegen: prebuilt SDK detected (${_nv_detected_sdk_root}/sdk-manifest.json); NV_SKIP_CODEGEN=ON")
+    endif()
+    set_property(GLOBAL PROPERTY NV_ABI_CODEGEN_DONE TRUE)
+    _nv_add_host_cxx("${_nv_repo_root}")
+    return()
+  endif()
+
   if(NV_SKIP_CODEGEN OR _nv_codegen_done)
     _nv_add_host_cxx("${_nv_repo_root}")
     return()

@@ -78,7 +78,7 @@ function(nv_add_os_module_specs)
   foreach(_i RANGE 0 ${_last})
     list(GET NV_CATALOG_OS_SPEC_CAPS ${_i} _cap)
     list(GET NV_CATALOG_OS_SPEC_SNAKES ${_i} _snake)
-    if(NOT TARGET nv_${_snake}_cxx)
+    if(NOT TARGET nv_${_snake}_cxx AND EXISTS "${_repo_root}/packages/modules/${_cap}/CMakeLists.txt")
       add_subdirectory(
         "${_repo_root}/packages/modules/${_cap}"
         "${CMAKE_BINARY_DIR}/nv_os_modules/${_cap}"

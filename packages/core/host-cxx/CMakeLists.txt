@@ -1,10 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(nv_host_cxx LANGUAGES C CXX)
 
+include(GNUInstallDirs)
+
 # Header-only C11 + C++20 NV host runtime: XXH64, little-endian codecs, table/scene readers.
 add_library(nv_host_cxx INTERFACE)
 add_library(nv::host_cxx ALIAS nv_host_cxx)
-target_include_directories(nv_host_cxx INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+add_library(nativeview::host_cxx ALIAS nv_host_cxx)
+set_target_properties(nv_host_cxx PROPERTIES EXPORT_NAME host_cxx)
+target_include_directories(nv_host_cxx INTERFACE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
 target_compile_features(nv_host_cxx INTERFACE c_std_11 cxx_std_20)
 
 option(NV_HOST_CXX_BUILD_TESTS "Build the nv_host_cxx test suite" ${PROJECT_IS_TOP_LEVEL})
