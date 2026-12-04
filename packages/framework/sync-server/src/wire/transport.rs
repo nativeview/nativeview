@@ -1,20 +1,26 @@
-//! Native `ReconnectingWireClient` transport adapter ([`WireSyncTransport`]) binding an
-//! `nativeview-sync-dioxus` [`RoomHandle`] to a live QUIC / WebTransport / WSS [`crate::SyncWireServer`].
+//! Native `ReconnectingWireClient` transport adapters ([`WireSyncTransport`] under `feature = "dioxus"`
+//! and [`ViewWireSyncTransport`] under `feature = "view"`) binding a `RoomHandle` to a live
+//! QUIC / WebTransport / WSS [`crate::SyncWireServer`].
 
+#[cfg(any(feature = "dioxus", feature = "view"))]
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_interop::crdt::MAX_WIRE_BYTES;
-use nativeview_sync::{PresenceOp, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
-use nativeview_sync_dioxus::{OutboundWakeKind, RoomHandle};
+#[cfg(any(feature = "dioxus", feature = "view"))]
+use nativeview_sync::{PresenceOp, SyncError, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
+#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire::{
     NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,
     WireInboundItem, WireWakeCallback,
 };
+#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireKind, NvWireUri};
 
+#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::SyncServerError;
 
-/// Counters returned by one [`WireSyncTransport::pump`] call.
+/// Counters returned by one transport `pump` call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TransportPumpStats {
     pub sync_in: usize,
@@ -25,10 +31,113 @@ pub struct TransportPumpStats {
     pub reconnected: bool,
 }
 
-/// Native CRDT multiplayer transport adapter connecting [`RoomHandle`] over [`ReconnectingWireClient`].
-pub struct WireSyncTransport {
+#[cfg(any(feature = "dioxus", feature = "view"))]
+trait TransportRoomHandle {
+    fn connect(&self);
+    fn on_reconnect(&self);
+    fn enqueue_digest(&self);
+    fn disconnect(&self);
+    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError>;
+    fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError>;
+    fn pop_sync_outbound(&self) -> Option<SyncFrame>;
+    fn requeue_sync_outbound_front(&self, frame: SyncFrame);
+    fn poll_presence_into(&self, now_ms: u64, dst: &mut [u8]) -> Result<Option<usize>, SyncError>;
+    fn install_outbound_wake(&self, wake: Option<WireWakeCallback>) -> u64;
+    fn clear_outbound_callback(&self, token: u64);
+}
+
+#[cfg(feature = "dioxus")]
+impl TransportRoomHandle for nativeview_sync_dioxus::RoomHandle {
+    fn connect(&self) {
+        let _ = self.with_client_mut(|c| c.connect());
+    }
+    fn on_reconnect(&self) {
+        let _ = self.with_client_mut(|c| c.on_reconnect());
+    }
+    fn enqueue_digest(&self) {
+        let _ = self.with_client_mut(|c| c.enqueue_digest());
+    }
+    fn disconnect(&self) {
+        let _ = self.with_client_mut(|c| c.disconnect());
+    }
+    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
+        nativeview_sync_dioxus::RoomHandle::ingest_sync_frame(self, frame, now_ms)
+    }
+    fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
+        nativeview_sync_dioxus::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
+    }
+    fn pop_sync_outbound(&self) -> Option<SyncFrame> {
+        nativeview_sync_dioxus::RoomHandle::pop_sync_outbound(self)
+    }
+    fn requeue_sync_outbound_front(&self, frame: SyncFrame) {
+        nativeview_sync_dioxus::RoomHandle::requeue_sync_outbound_front(self, frame);
+    }
+    fn poll_presence_into(&self, now_ms: u64, dst: &mut [u8]) -> Result<Option<usize>, SyncError> {
+        nativeview_sync_dioxus::RoomHandle::poll_presence_into(self, now_ms, dst)
+    }
+    fn install_outbound_wake(&self, wake: Option<WireWakeCallback>) -> u64 {
+        let Some(cb) = wake else {
+            return 0;
+        };
+        self.set_outbound_callback(std::sync::Arc::new(
+            move |_kind: nativeview_sync_dioxus::OutboundWakeKind| {
+                cb();
+            },
+        ))
+    }
+    fn clear_outbound_callback(&self, token: u64) {
+        nativeview_sync_dioxus::RoomHandle::clear_outbound_callback(self, token);
+    }
+}
+
+#[cfg(feature = "view")]
+impl TransportRoomHandle for nativeview_sync_view::RoomHandle {
+    fn connect(&self) {
+        let _ = self.with_client_mut(|c| c.connect());
+    }
+    fn on_reconnect(&self) {
+        let _ = self.with_client_mut(|c| c.on_reconnect());
+    }
+    fn enqueue_digest(&self) {
+        let _ = self.with_client_mut(|c| c.enqueue_digest());
+    }
+    fn disconnect(&self) {
+        let _ = self.with_client_mut(|c| c.disconnect());
+    }
+    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
+        nativeview_sync_view::RoomHandle::ingest_sync_frame(self, frame, now_ms)
+    }
+    fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
+        nativeview_sync_view::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
+    }
+    fn pop_sync_outbound(&self) -> Option<SyncFrame> {
+        nativeview_sync_view::RoomHandle::pop_sync_outbound(self)
+    }
+    fn requeue_sync_outbound_front(&self, frame: SyncFrame) {
+        nativeview_sync_view::RoomHandle::requeue_sync_outbound_front(self, frame);
+    }
+    fn poll_presence_into(&self, now_ms: u64, dst: &mut [u8]) -> Result<Option<usize>, SyncError> {
+        nativeview_sync_view::RoomHandle::poll_presence_into(self, now_ms, dst)
+    }
+    fn install_outbound_wake(&self, wake: Option<WireWakeCallback>) -> u64 {
+        let Some(cb) = wake else {
+            return 0;
+        };
+        self.set_outbound_callback(std::sync::Arc::new(
+            move |_kind: nativeview_sync_view::OutboundWakeKind| {
+                cb();
+            },
+        ))
+    }
+    fn clear_outbound_callback(&self, token: u64) {
+        nativeview_sync_view::RoomHandle::clear_outbound_callback(self, token);
+    }
+}
+
+#[cfg(any(feature = "dioxus", feature = "view"))]
+struct WireSyncTransportInner<R: TransportRoomHandle> {
     client: Option<ReconnectingWireClient>,
-    room: RoomHandle,
+    room: R,
     outbound_cb_token: u64,
     wire_seq: AtomicU32,
     ever_connected: bool,
@@ -37,36 +146,35 @@ pub struct WireSyncTransport {
     sync_buf: Vec<u8>,
 }
 
-impl WireSyncTransport {
-    /// Connects synchronously for the initial `Hello`/`HelloAck`, installs wake plumbing, and
-    /// prepares the room for immediate `JoinRoom` exchange on [`Self::pump`].
-    pub fn connect_sync(
-        room: RoomHandle,
+#[cfg(any(feature = "dioxus", feature = "view"))]
+impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
+    fn connect_sync(
+        room: R,
         uri: NvWireUri,
         client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
-        let outbound_cb_token = install_outbound_wake(&room, wake.clone());
-        let client = match ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, wake) {
-            Ok(c) => c,
-            Err(e) => {
-                room.clear_outbound_callback(outbound_cb_token);
-                return Err(e.into());
-            }
-        };
+        let outbound_cb_token = room.install_outbound_wake(wake.clone());
+        let client =
+            match ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, wake) {
+                Ok(c) => c,
+                Err(e) => {
+                    room.clear_outbound_callback(outbound_cb_token);
+                    return Err(e.into());
+                }
+            };
         Ok(Self::from_parts(room, Some(client), outbound_cb_token))
     }
 
-    /// Spawns a non-blocking auto-reconnecting transport bound to `room`.
-    pub fn spawn(
-        room: RoomHandle,
+    fn spawn(
+        room: R,
         uri: NvWireUri,
         client_cfg: NvWireClientConfig,
         reconnect_cfg: ReconnectConfig,
         wake: Option<WireWakeCallback>,
     ) -> Result<Self, SyncServerError> {
-        let outbound_cb_token = install_outbound_wake(&room, wake.clone());
+        let outbound_cb_token = room.install_outbound_wake(wake.clone());
         let client = match ReconnectingWireClient::spawn(uri, client_cfg, reconnect_cfg, wake) {
             Ok(c) => c,
             Err(e) => {
@@ -78,7 +186,7 @@ impl WireSyncTransport {
     }
 
     fn from_parts(
-        room: RoomHandle,
+        room: R,
         client: Option<ReconnectingWireClient>,
         outbound_cb_token: u64,
     ) -> Self {
@@ -94,51 +202,7 @@ impl WireSyncTransport {
         }
     }
 
-    #[inline]
-    pub fn room(&self) -> &RoomHandle {
-        &self.room
-    }
-
-    #[inline]
-    pub fn is_connected(&self) -> bool {
-        self.client
-            .as_ref()
-            .is_some_and(ReconnectingWireClient::is_connected)
-    }
-
-    #[inline]
-    pub fn transport_kind(&self) -> NvWireTransportKind {
-        self.client
-            .as_ref()
-            .map_or(NvWireTransportKind::Auto, ReconnectingWireClient::transport_kind)
-    }
-
-    #[inline]
-    pub fn server_session_id(&self) -> u32 {
-        self.client
-            .as_ref()
-            .map_or(0, ReconnectingWireClient::session_id)
-    }
-
-    #[inline]
-    pub fn reconnect_count(&self) -> u64 {
-        self.client
-            .as_ref()
-            .map_or(0, ReconnectingWireClient::reconnect_count)
-    }
-
-    #[inline]
-    pub fn client(&self) -> Option<&ReconnectingWireClient> {
-        self.client.as_ref()
-    }
-
-    /// Drives one non-blocking inbound + outbound pump cycle:
-    /// 1. Processes `SessionStarted` (`connect()` / `on_reconnect()`), `Overflowed` (`enqueue_digest()`),
-    ///    `CrdtDelta` (`ingest_sync_frame`), and `Presence` (`ingest_presence_bytes`).
-    /// 2. Flushes queued reliable `SyncFrame` packets via `send_frame`.
-    /// 3. Flushes throttled presence updates via `send_datagram` (or reliable `send_frame` for
-    ///    `PresenceOp::PeerLeft`).
-    pub fn pump(&mut self, now_ms: u64) -> Result<TransportPumpStats, SyncServerError> {
+    fn pump(&mut self, now_ms: u64) -> Result<TransportPumpStats, SyncServerError> {
         let mut stats = TransportPumpStats::default();
         let Some(ref client) = self.client else {
             return Ok(stats);
@@ -154,16 +218,14 @@ impl WireSyncTransport {
                     let is_reconnect = reconnected || self.ever_connected;
                     self.ever_connected = true;
                     stats.reconnected |= is_reconnect;
-                    let _ = self.room.with_client_mut(|c| {
-                        if is_reconnect {
-                            c.on_reconnect();
-                        } else {
-                            c.connect();
-                        }
-                    });
+                    if is_reconnect {
+                        self.room.on_reconnect();
+                    } else {
+                        self.room.connect();
+                    }
                 }
                 WireInboundItem::Overflowed { .. } => {
-                    let _ = self.room.with_client_mut(|c| c.enqueue_digest());
+                    self.room.enqueue_digest();
                 }
                 WireInboundItem::Frame { frame, .. } => match frame.kind {
                     NvWireKind::CrdtDelta => {
@@ -195,8 +257,6 @@ impl WireSyncTransport {
             let wf = NvWireFrame::new(NvWireKind::CrdtDelta, seq, self.sync_buf.clone())
                 .with_channel(NvWireChannel::StateSync);
             if client.send_frame(wf).is_err() {
-                // Re-queue unsent `JoinRoom` / `SyncDelta` at the front so transient backpressure
-                // never drops room joins or deltas silently.
                 self.room.requeue_sync_outbound_front(sf);
                 break;
             }
@@ -222,10 +282,8 @@ impl WireSyncTransport {
         Ok(stats)
     }
 
-    /// Gracefully leaves the room (`LeaveRoom` + reliable `PeerLeft`), flushes outbound frames in
-    /// FIFO order, and closes the underlying transport without discarding offline CRDT state.
-    pub fn disconnect_graceful(&mut self, now_ms: u64) -> Result<(), SyncServerError> {
-        let _ = self.room.with_client_mut(|c| c.disconnect());
+    fn disconnect_graceful(&mut self, now_ms: u64) -> Result<(), SyncServerError> {
+        self.room.disconnect();
         let _ = self.pump(now_ms);
         if let Some(mut c) = self.client.take() {
             c.flush_and_shutdown();
@@ -234,18 +292,14 @@ impl WireSyncTransport {
         Ok(())
     }
 
-    /// Abruptly terminates the underlying wire connection WITHOUT sending `LeaveRoom` or
-    /// `PeerLeft` (simulating network loss / tab crash so server `PeerDisconnected` evicts the peer).
-    pub fn abort_abrupt(&mut self) {
+    fn abort_abrupt(&mut self) {
         if let Some(mut c) = self.client.take() {
             c.shutdown();
         }
         self.active_session_id = 0;
     }
 
-    /// Reconnects this transport to `uri` while keeping the same [`RoomHandle`] and any offline
-    /// CRDT edits accumulated while disconnected; anti-entropy catch-up runs on the next [`Self::pump`].
-    pub fn reconnect_sync(
+    fn reconnect_sync(
         &mut self,
         uri: NvWireUri,
         client_cfg: NvWireClientConfig,
@@ -261,7 +315,8 @@ impl WireSyncTransport {
     }
 }
 
-impl Drop for WireSyncTransport {
+#[cfg(any(feature = "dioxus", feature = "view"))]
+impl<R: TransportRoomHandle> Drop for WireSyncTransportInner<R> {
     fn drop(&mut self) {
         self.room.clear_outbound_callback(self.outbound_cb_token);
         if let Some(mut c) = self.client.take() {
@@ -270,11 +325,136 @@ impl Drop for WireSyncTransport {
     }
 }
 
-fn install_outbound_wake(room: &RoomHandle, wake: Option<WireWakeCallback>) -> u64 {
-    let Some(cb) = wake else {
-        return 0;
+#[cfg(any(feature = "dioxus", feature = "view"))]
+macro_rules! impl_wire_transport_wrapper {
+    ($(#[$meta:meta])* $name:ident, $room:ty) => {
+        $(#[$meta])*
+        pub struct $name(WireSyncTransportInner<$room>);
+
+        impl $name {
+            /// Connects synchronously for the initial `Hello`/`HelloAck`, installs wake plumbing,
+            /// and prepares the room for immediate `JoinRoom` exchange on [`Self::pump`].
+            pub fn connect_sync(
+                room: $room,
+                uri: NvWireUri,
+                client_cfg: NvWireClientConfig,
+                reconnect_cfg: ReconnectConfig,
+                wake: Option<WireWakeCallback>,
+            ) -> Result<Self, SyncServerError> {
+                Ok(Self(WireSyncTransportInner::connect_sync(
+                    room,
+                    uri,
+                    client_cfg,
+                    reconnect_cfg,
+                    wake,
+                )?))
+            }
+
+            /// Spawns a non-blocking auto-reconnecting transport bound to `room`.
+            pub fn spawn(
+                room: $room,
+                uri: NvWireUri,
+                client_cfg: NvWireClientConfig,
+                reconnect_cfg: ReconnectConfig,
+                wake: Option<WireWakeCallback>,
+            ) -> Result<Self, SyncServerError> {
+                Ok(Self(WireSyncTransportInner::spawn(
+                    room,
+                    uri,
+                    client_cfg,
+                    reconnect_cfg,
+                    wake,
+                )?))
+            }
+
+            #[inline]
+            pub fn room(&self) -> &$room {
+                &self.0.room
+            }
+
+            #[inline]
+            pub fn is_connected(&self) -> bool {
+                self.0
+                    .client
+                    .as_ref()
+                    .is_some_and(ReconnectingWireClient::is_connected)
+            }
+
+            #[inline]
+            pub fn transport_kind(&self) -> NvWireTransportKind {
+                self.0
+                    .client
+                    .as_ref()
+                    .map_or(NvWireTransportKind::Auto, ReconnectingWireClient::transport_kind)
+            }
+
+            #[inline]
+            pub fn server_session_id(&self) -> u32 {
+                self.0
+                    .client
+                    .as_ref()
+                    .map_or(0, ReconnectingWireClient::session_id)
+            }
+
+            #[inline]
+            pub fn reconnect_count(&self) -> u64 {
+                self.0
+                    .client
+                    .as_ref()
+                    .map_or(0, ReconnectingWireClient::reconnect_count)
+            }
+
+            #[inline]
+            pub fn client(&self) -> Option<&ReconnectingWireClient> {
+                self.0.client.as_ref()
+            }
+
+            /// Drives one non-blocking inbound + outbound pump cycle.
+            pub fn pump(&mut self, now_ms: u64) -> Result<TransportPumpStats, SyncServerError> {
+                self.0.pump(now_ms)
+            }
+
+            /// Gracefully leaves the room (`LeaveRoom` + reliable `PeerLeft`), flushes outbound
+            /// frames in FIFO order, and closes the underlying transport without discarding
+            /// offline CRDT state.
+            pub fn disconnect_graceful(&mut self, now_ms: u64) -> Result<(), SyncServerError> {
+                self.0.disconnect_graceful(now_ms)
+            }
+
+            /// Abruptly terminates the underlying wire connection WITHOUT sending `LeaveRoom` or
+            /// `PeerLeft`.
+            pub fn abort_abrupt(&mut self) {
+                self.0.abort_abrupt();
+            }
+
+            /// Reconnects this transport to `uri` while keeping the same room handle and any
+            /// offline CRDT edits accumulated while disconnected.
+            pub fn reconnect_sync(
+                &mut self,
+                uri: NvWireUri,
+                client_cfg: NvWireClientConfig,
+                reconnect_cfg: ReconnectConfig,
+                wake: Option<WireWakeCallback>,
+            ) -> Result<(), SyncServerError> {
+                self.0
+                    .reconnect_sync(uri, client_cfg, reconnect_cfg, wake)
+            }
+        }
     };
-    room.set_outbound_callback(std::sync::Arc::new(move |_kind: OutboundWakeKind| {
-        cb();
-    }))
 }
+
+#[cfg(feature = "dioxus")]
+impl_wire_transport_wrapper!(
+    /// Native CRDT multiplayer transport adapter connecting a `nativeview-sync-dioxus`
+    /// [`nativeview_sync_dioxus::RoomHandle`] over [`ReconnectingWireClient`].
+    WireSyncTransport,
+    nativeview_sync_dioxus::RoomHandle
+);
+
+#[cfg(feature = "view")]
+impl_wire_transport_wrapper!(
+    /// Native CRDT multiplayer transport adapter connecting a zero-Dioxus `nativeview-sync-view`
+    /// [`nativeview_sync_view::RoomHandle`] over [`ReconnectingWireClient`].
+    ViewWireSyncTransport,
+    nativeview_sync_view::RoomHandle
+);

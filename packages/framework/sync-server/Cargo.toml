@@ -14,15 +14,20 @@ categories = ["web-programming", "gui"]
 name = "nativeview_sync_server"
 crate-type = ["rlib"]
 
+[features]
+default = ["dioxus"]
+dioxus = ["dep:dioxus-core", "dep:nativeview-dioxus", "dep:nativeview-sync-dioxus"]
+view = ["dep:nativeview-view", "dep:nativeview-sync-view"]
+
 [dependencies]
 bytes = { workspace = true }
-dioxus-core = { workspace = true }
+dioxus-core = { workspace = true, optional = true }
 http = { workspace = true }
 hyper = { workspace = true, features = ["server", "http1", "http2"] }
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-codec = { workspace = true }
-nativeview-dioxus = { workspace = true }
+nativeview-dioxus = { workspace = true, optional = true }
 nativeview-engine = { workspace = true }
 nativeview-http-hyper = { workspace = true, features = ["server"] }
 nativeview-interop = { workspace = true }
@@ -30,8 +35,10 @@ nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-sync = { workspace = true }
-nativeview-sync-dioxus = { workspace = true }
+nativeview-sync-dioxus = { workspace = true, optional = true }
+nativeview-sync-view = { workspace = true, optional = true }
 nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }

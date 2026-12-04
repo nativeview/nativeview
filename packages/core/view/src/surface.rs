@@ -322,6 +322,7 @@ impl ReactiveSurface {
     /// connected `on_post_mount` hooks inside a single `NodeStore` `Transaction`.
     pub fn reconcile(&mut self, _frame_id: FrameId) -> &ChangeSet {
         let _enter = self.runtime.enter();
+        self.runtime.flush_drain_hooks();
         let _ = self.shared_bridge.sync_dirty();
 
         let tx = self.store.tx();

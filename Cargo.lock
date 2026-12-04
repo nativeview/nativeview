@@ -4251,6 +4251,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-query-view"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-query",
+ "nativeview-reactive",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-timer",
+ "nativeview-view",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+]
+
+[[package]]
 name = "nativeview-reactive"
 version = "0.1.0"
 dependencies = [
@@ -4728,14 +4750,35 @@ dependencies = [
  "nativeview-store",
  "nativeview-sync",
  "nativeview-sync-dioxus",
+ "nativeview-sync-view",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-wire",
  "nativeview-wire-core",
  "tokio",
  "tokio-tungstenite",
+]
+
+[[package]]
+name = "nativeview-sync-view"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-sync",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
 ]
 
 [[package]]
@@ -4747,6 +4790,7 @@ dependencies = [
  "js-sys",
  "nativeview-sync",
  "nativeview-sync-dioxus",
+ "nativeview-sync-view",
  "nativeview-test-support",
  "nativeview-wire-core",
  "wasm-bindgen",

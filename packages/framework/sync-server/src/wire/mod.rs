@@ -2,4 +2,5 @@
 
 mod dispatch;
 pub mod server;
+mod thin_client;
 pub mod transport;

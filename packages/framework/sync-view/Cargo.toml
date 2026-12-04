@@ -1,0 +1,37 @@
+[package]
+name = "nativeview-sync-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-Dioxus reactive multiplayer/SDUI bridge, detached Trigger slot recycling, split meta/cursor presence hooks, and Declarative Shadow DOM LiveSlot/LiveInputSlot for nativeview-sync and nativeview-view."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
+categories = ["network-programming", "gui"]
+
+[dependencies]
+nativeview-sync = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-web-html = { workspace = true, features = ["view"] }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+minicbor = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "sync_view_bench"
+harness = false
+
+[lints]
+workspace = true

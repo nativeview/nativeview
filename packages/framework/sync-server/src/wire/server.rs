@@ -3,32 +3,37 @@
 //! abrupt disconnect eviction, and O(1)-memory backpressure recovery.
 
 use std::any::Any;
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use nativeview_interop::crdt::CrdtRecord;
-use nativeview_sync::{AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError};
-use nativeview_wire::{
-    NvWireServer, NvWireServerEvent, NvWireTransportError, NvWireTransportKind,
+use nativeview_sync::{
+    AllowAllPolicy, OutboundPacket, RoomId, RoomPolicy, SessionId, SyncDoc, SyncError,
 };
-use nativeview_wire_core::{NvWireChannel, NvWireHeader, NvWireKind};
+use nativeview_wire::{NvWireServer, NvWireServerEvent, NvWireTransportKind};
+use nativeview_wire_core::NvWireKind;
 use tokio::sync::{mpsc, watch};
 
-use crate::host_session::{UiHostAppFactory, UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
-use crate::projection::{NvWireProjection, ProjectionOutput};
-use crate::registry::{
-    current_epoch_ms, PresenceSubscription, RoomRegistry, SyncPresenceTickScratch,
-};
-use super::dispatch::{encode_into_bytes, WireDispatchCtx};
+use super::dispatch::WireDispatchCtx;
+#[cfg(any(feature = "dioxus", feature = "view"))]
+use super::thin_client::attach_thin_client_session;
+use super::thin_client::{retry_thin_client_keyframes, ThinSessionsState};
+#[cfg(any(feature = "dioxus", feature = "view"))]
+use crate::host_session::HostAppFactoryKind;
+#[cfg(feature = "dioxus")]
+use crate::host_session::UiHostAppFactory;
+#[cfg(feature = "view")]
+use crate::host_session::ViewUiHostAppFactory;
+use crate::host_session::{UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
+use crate::registry::{current_epoch_ms, RoomRegistry, SyncPresenceTickScratch};
 use crate::SyncServerError;
 
 /// Default presence broadcast tick interval (`33 ms` ≈ 30 Hz).
 pub const DEFAULT_PRESENCE_TICK_MS: u64 = 33;
 
-/// Metadata supplied to [`ThinClientSelector`] when a wire peer completes its handshake.
+/// Metadata supplied to thin-client selectors when a wire peer completes its handshake.
 #[derive(Debug, Clone)]
 pub struct PeerConnectInfo {
     pub session_id: u32,
@@ -39,9 +44,16 @@ pub struct PeerConnectInfo {
 }
 
 /// Optional callback deciding whether a newly connected wire peer should receive a live server-side
-/// `NvWireProjection` thin-client UI session (returning `Some((room_id, app_factory))`).
+/// Dioxus `NvWireProjection` thin-client UI session (returning `Some((room_id, app_factory))`).
+#[cfg(feature = "dioxus")]
 pub type ThinClientSelector =
     Arc<dyn Fn(&PeerConnectInfo) -> Option<(RoomId, UiHostAppFactory)> + Send + Sync>;
+
+/// Optional callback deciding whether a newly connected wire peer should receive a live server-side
+/// zero-Dioxus `nativeview-view` `NvWireProjection` thin-client UI session.
+#[cfg(feature = "view")]
+pub type ViewThinClientSelector =
+    Arc<dyn Fn(&PeerConnectInfo) -> Option<(RoomId, ViewUiHostAppFactory)> + Send + Sync>;
 
 /// Configuration for [`SyncWireServer`].
 #[derive(Clone)]
@@ -49,7 +61,10 @@ pub struct SyncWireServerConfig {
     pub presence_tick_interval: Duration,
     pub presence_scratch_peers: usize,
     pub ui_session_output_cap: usize,
+    #[cfg(feature = "dioxus")]
     pub thin_client_selector: Option<ThinClientSelector>,
+    #[cfg(feature = "view")]
+    pub view_thin_client_selector: Option<ViewThinClientSelector>,
 }
 
 impl Default for SyncWireServerConfig {
@@ -58,19 +73,28 @@ impl Default for SyncWireServerConfig {
             presence_tick_interval: Duration::from_millis(DEFAULT_PRESENCE_TICK_MS),
             presence_scratch_peers: 256,
             ui_session_output_cap: DEFAULT_UI_HOST_CHANNEL_CAP,
+            #[cfg(feature = "dioxus")]
             thin_client_selector: None,
+            #[cfg(feature = "view")]
+            view_thin_client_selector: None,
         }
     }
 }
 
 impl core::fmt::Debug for SyncWireServerConfig {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("SyncWireServerConfig")
-            .field("presence_tick_interval", &self.presence_tick_interval)
+        let mut s = f.debug_struct("SyncWireServerConfig");
+        s.field("presence_tick_interval", &self.presence_tick_interval)
             .field("presence_scratch_peers", &self.presence_scratch_peers)
-            .field("ui_session_output_cap", &self.ui_session_output_cap)
-            .field("has_thin_client_selector", &self.thin_client_selector.is_some())
-            .finish()
+            .field("ui_session_output_cap", &self.ui_session_output_cap);
+        #[cfg(feature = "dioxus")]
+        s.field("has_thin_client_selector", &self.thin_client_selector.is_some());
+        #[cfg(feature = "view")]
+        s.field(
+            "has_view_thin_client_selector",
+            &self.view_thin_client_selector.is_some(),
+        );
+        s.finish()
     }
 }
 
@@ -80,22 +104,49 @@ impl SyncWireServerConfig {
         self
     }
 
+    #[cfg(feature = "dioxus")]
     pub fn with_thin_client_selector(mut self, selector: ThinClientSelector) -> Self {
         self.thin_client_selector = Some(selector);
         self
     }
-}
 
-struct ThinSessionEntry {
-    control_tx: mpsc::Sender<UiHostControl>,
-    shutdown_tx: watch::Sender<bool>,
-    needs_keyframe_retry: Arc<AtomicBool>,
-}
+    #[cfg(feature = "view")]
+    pub fn with_view_thin_client_selector(mut self, selector: ViewThinClientSelector) -> Self {
+        self.view_thin_client_selector = Some(selector);
+        self
+    }
 
-#[derive(Default)]
-struct ThinSessionsState {
-    connected: HashSet<u32>,
-    sessions: HashMap<u32, ThinSessionEntry>,
+    #[cfg(any(feature = "dioxus", feature = "view"))]
+    fn select_thin_client(&self, info: &PeerConnectInfo) -> Option<(RoomId, HostAppFactoryKind)> {
+        #[cfg(feature = "view")]
+        if let Some(sel) = &self.view_thin_client_selector
+            && let Some((room_id, factory)) = sel(info)
+        {
+            return Some((room_id, HostAppFactoryKind::View(factory)));
+        }
+        #[cfg(feature = "dioxus")]
+        if let Some(sel) = &self.thin_client_selector
+            && let Some((room_id, factory)) = sel(info)
+        {
+            return Some((room_id, HostAppFactoryKind::Dioxus(factory)));
+        }
+        let _ = info;
+        None
+    }
+
+    #[cfg(any(feature = "dioxus", feature = "view"))]
+    fn has_any_thin_selector(&self) -> bool {
+        let mut any = false;
+        #[cfg(feature = "dioxus")]
+        {
+            any |= self.thin_client_selector.is_some();
+        }
+        #[cfg(feature = "view")]
+        {
+            any |= self.view_thin_client_selector.is_some();
+        }
+        any
+    }
 }
 
 /// Live server binding an [`NvWireServer`], a multi-room [`RoomRegistry`], and an optional
@@ -215,8 +266,9 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             .unwrap_or_else(|e| e.into_inner())
                             .connected
                             .insert(session_id);
-                        if let (Some(selector), Some(pool)) =
-                            (&config.thin_client_selector, &ui_pool)
+                        #[cfg(any(feature = "dioxus", feature = "view"))]
+                        if config.has_any_thin_selector()
+                            && let Some(pool) = &ui_pool
                         {
                             let info = PeerConnectInfo {
                                 session_id,
@@ -225,9 +277,7 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                 client_capabilities,
                                 upgrade_context,
                             };
-                            if let Some((room_id, factory)) = selector(&info) {
-                                // Spawn off the main loop so thin-client mount/pool setup never
-                                // head-of-line blocks CRDT sync or presence across other rooms.
+                            if let Some((room_id, factory)) = config.select_thin_client(&info) {
                                 let spawn_ctx = ctx.clone();
                                 let spawn_pool = pool.clone();
                                 let spawn_thin = Arc::clone(&thin_state);
@@ -246,6 +296,8 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                 });
                             }
                         }
+                        #[cfg(not(any(feature = "dioxus", feature = "view")))]
+                        let _ = (transport, bearer_token, client_capabilities, upgrade_context, &ui_pool);
                     }
                     NvWireServerEvent::Frame { session_id, frame, .. } => {
                         let now_ms = current_epoch_ms();
@@ -301,7 +353,6 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                         (e.control_tx.clone(), Arc::clone(&e.needs_keyframe_retry))
                                     });
                                 if let Some((ctrl_tx, retry_flag)) = target {
-                                    // Coalesce while outbound queue is saturated to prevent CPU spin.
                                     if ctx.wire.peer_has_reliable_capacity(session_id) {
                                         retry_flag.store(false, Ordering::Release);
                                         if matches!(
@@ -381,163 +432,11 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
     }
 }
 
-/// Retries at most one coalesced `KeyframeRequest` per tick for thin clients whose reliable queue
-/// previously overflowed and has now regained free capacity (zero spin when stalled).
-fn retry_thin_client_keyframes(wire: &NvWireServer, thin_state: &Mutex<ThinSessionsState>) {
-    let mut ready: Vec<(mpsc::Sender<UiHostControl>, Arc<AtomicBool>)> = Vec::new();
-    {
-        let st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
-        for (&sid, entry) in &st.sessions {
-            if entry.needs_keyframe_retry.load(Ordering::Acquire)
-                && wire.peer_has_reliable_capacity(sid)
-            {
-                entry.needs_keyframe_retry.store(false, Ordering::Release);
-                ready.push((
-                    entry.control_tx.clone(),
-                    Arc::clone(&entry.needs_keyframe_retry),
-                ));
-            }
-        }
-    }
-    for (ctrl_tx, retry_flag) in ready {
-        if matches!(
-            ctrl_tx.try_send(UiHostControl::KeyframeRequest),
-            Err(mpsc::error::TrySendError::Full(_))
-        ) {
-            retry_flag.store(true, Ordering::Release);
-        }
-    }
-}
-
-async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
-    ctx: WireDispatchCtx<P>,
-    pool: UiHostPool,
-    session_id: u32,
-    room_id: RoomId,
-    factory: UiHostAppFactory,
-    output_cap: usize,
-    thin_state: Arc<Mutex<ThinSessionsState>>,
-) {
-    let Ok(sub) = ctx.registry.open_ui_subscription(
-        room_id,
-        PresenceSubscription::Full,
-        current_epoch_ms(),
-    ) else {
-        ctx.wire.evict_peer(session_id);
-        return;
-    };
-
-    let out_ctx = ctx.clone();
-    let Ok((initial, mut handle)) = pool
-        .spawn_session(
-            sub,
-            factory,
-            NvWireProjection::new,
-            output_cap,
-            None,
-            move |packets| out_ctx.flush_outbound(packets),
-        )
-        .await
-    else {
-        ctx.wire.evict_peer(session_id);
-        return;
-    };
-
-    let needs_keyframe_retry = Arc::new(AtomicBool::new(false));
-    {
-        let mut st = thin_state.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.connected.contains(&session_id) {
-            // Peer disconnected while `spawn_session` was in flight: tear down immediately.
-            handle.close();
-            return;
-        }
-        st.sessions.insert(
-            session_id,
-            ThinSessionEntry {
-                control_tx: handle.control_tx.clone(),
-                shutdown_tx: handle.shutdown_tx.clone(),
-                needs_keyframe_retry: Arc::clone(&needs_keyframe_retry),
-            },
-        );
-    }
-
-    if let Some(init_out) = initial {
-        let seq = ctx.next_seq.fetch_add(1, Ordering::Relaxed);
-        match ctx
-            .wire
-            .send_scene_keyframe_to_peer(session_id, seq, init_out.as_bytes())
-        {
-            Ok(true) => {}
-            Err(NvWireTransportError::Backpressure(_)) => {
-                needs_keyframe_retry.store(true, Ordering::Release);
-            }
-            Ok(false) | Err(_) => {
-                handle.close();
-                thin_state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .sessions
-                    .remove(&session_id);
-                return;
-            }
-        }
-    }
-
-    let wire = Arc::clone(&ctx.wire);
-    let next_seq = Arc::clone(&ctx.next_seq);
-    let shutdown_tx = handle.shutdown_tx.clone();
-    let mut encode_buf = BytesMut::with_capacity(4096);
-    while let Some(out) = handle.output_rx.recv().await {
-        let (kind, payload) = match out {
-            ProjectionOutput::Initial(b) | ProjectionOutput::Resync(b) => {
-                (NvWireKind::SceneKeyframe, b)
-            }
-            ProjectionOutput::Commit(b) | ProjectionOutput::Final(b) => {
-                (NvWireKind::CommandDelta, b)
-            }
-        };
-        let seq = next_seq.fetch_add(1, Ordering::Relaxed);
-        let Ok(payload_len) = u32::try_from(payload.len()) else {
-            continue;
-        };
-        let header = NvWireHeader {
-            channel: NvWireChannel::UiScene,
-            kind,
-            flags: 0,
-            sequence: seq,
-            payload_len,
-        };
-        let Some(encoded) = encode_into_bytes(&mut encode_buf, header, &payload) else {
-            continue;
-        };
-        match wire.send_raw_reliable_to_peer(session_id, kind, encoded) {
-            Ok(true) => {
-                if kind == NvWireKind::SceneKeyframe {
-                    needs_keyframe_retry.store(false, Ordering::Release);
-                }
-            }
-            Ok(false) => break,
-            Err(NvWireTransportError::Backpressure(_)) => {
-                // Coalesce keyframe retry onto the 33ms tick once queue capacity recovers
-                // (never immediately emit `KeyframeRequest` in response to backpressure!).
-                if wire.peer_needs_keyframe(session_id) {
-                    needs_keyframe_retry.store(true, Ordering::Release);
-                }
-            }
-            Err(_) => break,
-        }
-    }
-    thin_state
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .sessions
-        .remove(&session_id);
-    let _ = shutdown_tx.send(true);
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::thin_client::ThinSessionEntry;
     use super::*;
+    use std::sync::atomic::AtomicBool;
     use nativeview_wire::{NvWireClient, NvWireClientConfig, NvWireServerConfig};
 
     #[tokio::test]
@@ -570,29 +469,30 @@ mod tests {
         let (ctrl_tx, mut ctrl_rx) = mpsc::channel(1);
         let (shutdown_tx, _shutdown_rx) = watch::channel(false);
         let retry_flag = Arc::new(AtomicBool::new(true));
-        // Saturate control_tx so try_send returns Full.
         ctrl_tx
             .try_send(UiHostControl::KeyframeRequest)
             .expect("fill control_tx");
 
         let thin_state = Mutex::new(ThinSessionsState::default());
-        thin_state.lock().unwrap_or_else(|e| e.into_inner()).sessions.insert(
-            sid,
-            ThinSessionEntry {
-                control_tx: ctrl_tx,
-                shutdown_tx,
-                needs_keyframe_retry: Arc::clone(&retry_flag),
-            },
-        );
+        thin_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .insert(
+                sid,
+                ThinSessionEntry {
+                    control_tx: ctrl_tx,
+                    shutdown_tx,
+                    needs_keyframe_retry: Arc::clone(&retry_flag),
+                },
+            );
 
-        // Full control_tx MUST re-store needs_keyframe_retry = true!
         retry_thin_client_keyframes(&server, &thin_state);
         assert!(
             retry_flag.load(Ordering::Acquire),
             "needs_keyframe_retry must stay true when control_tx is Full"
         );
 
-        // Drain control_rx -> next retry delivers KeyframeRequest and clears flag.
         let _ = ctrl_rx.try_recv().expect("drain prefill");
         retry_thin_client_keyframes(&server, &thin_state);
         assert!(!retry_flag.load(Ordering::Acquire));

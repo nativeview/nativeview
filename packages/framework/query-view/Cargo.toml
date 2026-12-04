@@ -1,0 +1,40 @@
+[package]
+name = "nativeview-query-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-Dioxus reactive query/action hooks, detached Trigger slot bridge, RAII SuspendGuard QuerySuspense streaming boundary, and progressive ActionForm for nativeview-query and nativeview-view."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+
+[dependencies]
+nativeview-rpc = { workspace = true }
+nativeview-query = { workspace = true }
+nativeview-timer = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-web-html = { workspace = true, features = ["view"] }
+bytes = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+minicbor = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-web-html-web = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "query_view_bench"
+harness = false
+
+[lints]
+workspace = true

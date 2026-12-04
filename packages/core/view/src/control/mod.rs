@@ -299,9 +299,12 @@ impl<K: PartialEq + Clone + 'static, V: View + 'static, F: Fn(&K) -> V + 'static
 /// Suspense boundary using `Region::Switch` (zero wrapper node in `NodeStore`) so `content`'s
 /// `ScopeId` and all live `NodeStore` nodes stay alive across suspend/resolve cycles while
 /// cleanly toggling `NodeStore::is_connected`.
+type OnSuspendFn = Box<dyn Fn(&SuspenseContext)>;
+
 pub struct SuspenseBoundary<V, FB, FV> {
     content: V,
     fallback: FB,
+    on_suspend: Option<OnSuspendFn>,
     _marker: PhantomData<fn() -> FV>,
 }
 
@@ -311,8 +314,17 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> SuspenseBo
         Self {
             content,
             fallback,
+            on_suspend: None,
             _marker: PhantomData,
         }
+    }
+
+    /// Registers an observer invoked with `&SuspenseContext` whenever this boundary enters its
+    /// suspended fallback state (used by `QuerySuspense` to register `SsrBoundaryRegistry` entries).
+    #[inline]
+    pub fn on_suspend(mut self, f: impl Fn(&SuspenseContext) + 'static) -> Self {
+        self.on_suspend = Some(Box::new(f));
+        self
     }
 }
 
@@ -343,6 +355,7 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
         }
 
         let fallback_fn = self.fallback;
+        let on_suspend_fn = self.on_suspend;
         let mut fallback_scope: Option<ScopeId> = None;
 
         create_effect_with_payload_in_scope(boundary_scope, move |payload| {
@@ -350,14 +363,17 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
             untrack(|| {
                 let _ = with_mount_cx(payload, |cx| {
                     if suspended {
-                        if fallback_scope.is_none()
-                            && let Some(fb_scope) = create_child_scope(boundary_scope)
-                        {
-                            fallback_scope = Some(fb_scope);
-                            in_scope(fb_scope, || {
-                                let mut sub = ChildTarget::region(parent, fallback_branch);
-                                (fallback_fn)().mount(cx, &mut sub);
-                            });
+                        if fallback_scope.is_none() {
+                            if let Some(ref hook) = on_suspend_fn {
+                                hook(&suspense_ctx);
+                            }
+                            if let Some(fb_scope) = create_child_scope(boundary_scope) {
+                                fallback_scope = Some(fb_scope);
+                                in_scope(fb_scope, || {
+                                    let mut sub = ChildTarget::region(parent, fallback_branch);
+                                    (fallback_fn)().mount(cx, &mut sub);
+                                });
+                            }
                         }
                         cx.regions.set_switch_active(switch_id, 1);
                     } else {

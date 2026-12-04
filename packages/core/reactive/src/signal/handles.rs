@@ -52,9 +52,10 @@ impl Trigger {
     }
 
     /// Allocates a `Trigger` managed explicitly via [`Self::dispose`] (not pushed onto a scope's
-    /// `owned_triggers` Vec), used by `SharedAtomBridge` so repeated mount/unmount cycles recycle
-    /// slots with zero `ROOT.owned_triggers` growth.
-    pub(crate) fn new_detached() -> Self {
+    /// `owned_triggers` Vec), used by reactive bridges (`SharedAtomBridge`, `SyncBridge`,
+    /// `QueryBridge`) so repeated mount/unmount cycles recycle slots with zero `owned_triggers`
+    /// growth.
+    pub fn new_detached() -> Self {
         with_runtime(|rt| {
             let mut core = rt.core.borrow_mut();
             let id = Self::alloc_slot(&mut core, ScopeId::ROOT);
@@ -89,7 +90,7 @@ impl Trigger {
 
     /// Explicitly disposes this trigger slot and recycles its index into `free_triggers`.
     #[inline]
-    pub(crate) fn dispose(self) {
+    pub fn dispose(self) {
         let _ = try_with_runtime(|rt| {
             rt.core.borrow_mut().dispose_trigger_slot(self.trigger_id());
         });

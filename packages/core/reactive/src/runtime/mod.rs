@@ -240,6 +240,14 @@ impl ReactiveRuntime {
         self.inner.core.borrow().triggers.len()
     }
 
+    /// Runs all live pre-poll drain hooks if `wake_pending` was latched (0 borrows, 0 allocs when
+    /// clean). Called automatically by [`Self::poll_work`] and `ReactiveSurface::reconcile`.
+    #[inline]
+    pub fn flush_drain_hooks(&self) {
+        let _guard = self.enter();
+        crate::executor::run_drain_hooks_if_woken(&self.inner);
+    }
+
     /// Polls one snapshot of ready scoped tasks and drain hooks without opening a `NodeStore`
     /// `Transaction`. Returns `true` if dirty work remains or a wake arrived while arming `waker`.
     pub fn poll_work(&self, waker: &Waker) -> bool {

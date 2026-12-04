@@ -47,8 +47,10 @@ members = [
     "packages/framework/http-wasip2",
     "packages/framework/query",
     "packages/framework/query-dioxus",
+    "packages/framework/query-view",
     "packages/framework/sync",
     "packages/framework/sync-dioxus",
+    "packages/framework/sync-view",
     "packages/framework/sync-web",
     "packages/framework/sync-server",
     "packages/framework/i18n",
@@ -223,8 +225,10 @@ nativeview-http-web = { version = "0.1.0", path = "packages/framework/http-web" 
 nativeview-http-wasip2 = { version = "0.1.0", path = "packages/framework/http-wasip2" }
 nativeview-query = { version = "0.1.0", path = "packages/framework/query" }
 nativeview-query-dioxus = { version = "0.1.0", path = "packages/framework/query-dioxus" }
+nativeview-query-view = { version = "0.1.0", path = "packages/framework/query-view" }
 nativeview-sync = { version = "0.1.0", path = "packages/framework/sync" }
 nativeview-sync-dioxus = { version = "0.1.0", path = "packages/framework/sync-dioxus" }
+nativeview-sync-view = { version = "0.1.0", path = "packages/framework/sync-view" }
 nativeview-sync-web = { version = "0.1.0", path = "packages/framework/sync-web" }
 nativeview-sync-server = { version = "0.1.0", path = "packages/framework/sync-server" }
 nativeview-i18n = { version = "0.1.0", path = "packages/framework/i18n" }

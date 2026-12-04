@@ -13,7 +13,11 @@ pub mod driver;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod js_transport;
 
-pub use browser::{detect_browser_capabilities, BrowserSyncClient, BrowserSyncClock};
+pub use browser::{detect_browser_capabilities, BrowserSyncClock};
+#[cfg(feature = "dioxus")]
+pub use browser::BrowserSyncClient;
+#[cfg(feature = "view")]
+pub use browser::ViewBrowserSyncClient;
 pub use config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
     DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
@@ -21,6 +25,18 @@ pub use config::{
 };
 pub use deframer::WireStreamDeframer;
 pub use driver::{
-    DriverAction, DriverIngestResult, DriverPhase, RoomDriverAdapter, WebSyncDriver,
-    PRESENCE_WIRE_BUF_LEN,
+    DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver, PRESENCE_WIRE_BUF_LEN,
 };
+#[cfg(feature = "dioxus")]
+pub use driver::RoomDriverAdapter;
+#[cfg(feature = "view")]
+pub use driver::ViewRoomDriverAdapter;
+
+/// Ergonomic `nativeview-sync-view` adapter namespace (`feature = "view"`).
+#[cfg(feature = "view")]
+pub mod view {
+    pub use crate::browser::{
+        detect_browser_capabilities, BrowserSyncClock, ViewBrowserSyncClient as BrowserSyncClient,
+    };
+    pub use crate::driver::ViewRoomDriverAdapter as RoomDriverAdapter;
+}

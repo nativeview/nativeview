@@ -1,0 +1,465 @@
+//! Progressive [`ActionForm`] and [`use_action_form`] controller uniting 0-JS HTML
+//! `<form method="post" novalidate>` PRG fallback (via `nativeview-web-html` `HtmlForm`) with
+//! hydrated Web WASM and Native local `FormDecode` validation + CBOR RPC submission — with zero
+//! `nativeview-ui` dependency.
+
+use core::cell::Cell;
+use core::marker::PhantomData;
+use std::rc::Rc;
+
+use nativeview_query::Shared;
+use nativeview_reactive::{on_cleanup, Callback, LocalSignal, StoredValue};
+use nativeview_rpc::{
+    Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
+    RpcError,
+};
+use nativeview_style::TypedStyle;
+use nativeview_view::{
+    ChildTarget, IntoOptTextProp, IntoProp, Modifier, MountCx, Node, TypedEventModifier, View,
+};
+use nativeview_web_html::{FormMethod, HtmlForm, HtmlFormEvent};
+
+use crate::action_hooks::{use_action, UseAction};
+
+fn field_errors_to_pairs(errs: &FieldErrors) -> Vec<(String, String)> {
+    errs.errors
+        .iter()
+        .map(|e| (e.field.clone(), e.message.clone()))
+        .collect()
+}
+
+/// Decodes `application/x-www-form-urlencoded` payload text emitted by `HtmlFormEvent::Submit`.
+fn decode_urlencoded_pairs(raw: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        out.push((percent_decode(k), percent_decode(v)));
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                    continue;
+                }
+                out.push(b'%');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[inline]
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct ActionFormState {
+    values: Vec<(String, String)>,
+    field_errors: Vec<(String, String)>,
+    form_error: Option<String>,
+    submit_count: u32,
+}
+
+/// `Copy` reactive controller handle returned by [`use_action_form`].
+///
+/// Can be used standalone, wired into [`ActionForm::controller`], or wrapped directly by
+/// `nativeview-ui` form components without circular crate dependencies.
+pub struct UseActionForm<P: Procedure<Effect = Action> + 'static> {
+    action: UseAction<P>,
+    state: LocalSignal<ActionFormState>,
+    mounted: StoredValue<Rc<Cell<bool>>>,
+    _marker: PhantomData<fn() -> P>,
+}
+
+impl<P: Procedure<Effect = Action> + 'static> Clone for UseActionForm<P> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<P: Procedure<Effect = Action> + 'static> Copy for UseActionForm<P> {}
+
+impl<P> UseActionForm<P>
+where
+    P: Procedure<Effect = Action> + 'static,
+    P::Args: FormDecode,
+    P::Output: Clone,
+    P::Error: DomainStatus + core::fmt::Debug,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    #[inline]
+    pub fn action(&self) -> UseAction<P> {
+        self.action
+    }
+
+    #[inline]
+    pub fn is_pending(&self) -> bool {
+        self.action.is_pending()
+    }
+
+    pub fn set_field(&self, name: impl Into<String>, value: impl Into<String>) {
+        let name = name.into();
+        let value = value.into();
+        let _ = self.state.try_write(|st| {
+            if let Some((_, existing)) = st.values.iter_mut().find(|(k, _)| *k == name) {
+                *existing = value;
+            } else {
+                st.values.push((name.clone(), value));
+            }
+            st.field_errors.retain(|(k, _)| *k != name);
+            st.form_error = None;
+        });
+    }
+
+    pub fn field_value(&self, name: &str) -> String {
+        self.state.with(|st| {
+            st.values
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn field_error(&self, name: &str) -> Option<String> {
+        self.state.with(|st| {
+            st.field_errors
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, msg)| msg.clone())
+        })
+    }
+
+    pub fn field_errors(&self) -> Vec<(String, String)> {
+        self.state.with(|st| st.field_errors.clone())
+    }
+
+    pub fn form_error(&self) -> Option<String> {
+        self.state.with(|st| st.form_error.clone())
+    }
+
+    pub fn submit_count(&self) -> u32 {
+        self.state.with(|st| st.submit_count)
+    }
+
+    pub fn reset(&self) {
+        let _ = self.state.try_write(|st| {
+            st.values.clear();
+            st.field_errors.clear();
+            st.form_error = None;
+        });
+        self.action.reset();
+    }
+
+    /// Validates `pairs` locally via `P::Args::from_form(&pairs)` (0ms inline field errors, zero
+    /// network round-trip), blocks duplicate submissions while `is_pending()`, submits CBOR RPC
+    /// in provider scope, applies server `DomainStatus::field_errors()` or `form_error`, and
+    /// clears/resets ONLY on success.
+    pub fn submit_pairs(
+        &self,
+        pairs: FormPairs,
+        reset_on_success: bool,
+        on_success: Option<Callback<P::Output>>,
+        on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    ) {
+        if self.action.is_pending() {
+            return;
+        }
+        match P::Args::from_form(&pairs) {
+            Err(field_errs) => {
+                let list = field_errors_to_pairs(&field_errs);
+                let _ = self.state.try_write(|st| {
+                    st.field_errors = list;
+                    st.form_error = None;
+                });
+            }
+            Ok(typed_args) => {
+                let (client, pending_guard) = self.action.begin_pending_guard();
+                let state = self.state;
+                let action = self.action;
+                let mounted_cb = self.mounted.with(Rc::clone);
+                let _ = state.try_write(|st| {
+                    st.field_errors.clear();
+                    st.form_error = None;
+                });
+                action.spawn_in_provider(async move {
+                    match action
+                        .call_with_pending_guard(client, typed_args, pending_guard)
+                        .await
+                    {
+                        Ok(reply) => {
+                            let _ = state.try_write(|st| {
+                                st.submit_count = st.submit_count.saturating_add(1);
+                                st.field_errors.clear();
+                                st.form_error = None;
+                                if reset_on_success {
+                                    st.values.clear();
+                                }
+                            });
+                            if mounted_cb.get()
+                                && let Some(cb) = on_success
+                            {
+                                let _ = cb.try_call(reply.value);
+                            }
+                        }
+                        Err(err) => {
+                            let _ = state.try_write(|st| match err.as_ref() {
+                                RpcError::Domain { error, .. }
+                                    if error.field_errors().is_some() =>
+                                {
+                                    if let Some(fe) = error.field_errors() {
+                                        st.field_errors = field_errors_to_pairs(fe);
+                                        st.form_error = None;
+                                    }
+                                }
+                                other => {
+                                    st.field_errors.clear();
+                                    st.form_error = Some(other.to_string());
+                                }
+                            });
+                            if mounted_cb.get()
+                                && let Some(cb) = on_error
+                            {
+                                let _ = cb.try_call(err);
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /// Submits the controller's currently stored field values.
+    pub fn submit(
+        &self,
+        reset_on_success: bool,
+        on_success: Option<Callback<P::Output>>,
+        on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    ) {
+        let pairs = self
+            .state
+            .with(|st| FormPairs::from_pairs(st.values.clone()));
+        self.submit_pairs(pairs, reset_on_success, on_success, on_error);
+    }
+}
+
+/// Creates a `Copy` progressive form controller bound to RPC [`Action`] procedure `P`.
+pub fn use_action_form<P>() -> UseActionForm<P>
+where
+    P: Procedure<Effect = Action> + 'static,
+{
+    let action = use_action::<P>();
+    let state = LocalSignal::new(ActionFormState::default());
+    let mounted_flag = Rc::new(Cell::new(true));
+    let mounted_drop = Rc::clone(&mounted_flag);
+    on_cleanup(move || {
+        mounted_drop.set(false);
+    });
+    let mounted = StoredValue::new(mounted_flag);
+    UseActionForm {
+        action,
+        state,
+        mounted,
+        _marker: PhantomData,
+    }
+}
+
+struct HtmlFormModifier {
+    action: String,
+    target: Option<String>,
+    name: Option<String>,
+}
+
+impl Modifier for HtmlFormModifier {
+    fn apply(self, cx: &mut MountCx<'_>, node: nativeview_store::NodeId) {
+        let mut edit = cx
+            .tx
+            .edit::<HtmlForm>(node)
+            .action(&self.action)
+            .method(Some(FormMethod::Post))
+            .novalidate(true);
+        if let Some(ref target) = self.target {
+            edit = edit.target(target);
+        }
+        if let Some(ref name) = self.name {
+            let _ = edit.name(name);
+        }
+    }
+}
+
+/// Progressive typed `<form method="post" novalidate>` view bound to RPC [`Action`] procedure `P`.
+///
+/// - On 0-JS browsers: renders semantic `<form method="post" action="..." novalidate>` targeting
+///   `nativeview-server`'s `FormRoute` (`303 See Other` / `204 No Content` / `422`).
+/// - On hydrated Web WASM and Native: handles [`HtmlFormEvent::Submit`] via local `FormDecode`
+///   validation + CBOR RPC submission through [`UseActionForm<P>`].
+pub struct ActionForm<P: Procedure<Effect = Action> + 'static> {
+    action: String,
+    target: Option<String>,
+    name: Option<String>,
+    controller: Option<UseActionForm<P>>,
+    reset_on_success: bool,
+    on_success: Option<Callback<P::Output>>,
+    on_error: Option<Callback<Shared<RpcError<P::Error>>>>,
+    node: Node,
+}
+
+impl<P> ActionForm<P>
+where
+    P: Procedure<Effect = Action> + 'static,
+    P::Args: FormDecode,
+    P::Output: Clone,
+    P::Error: DomainStatus + core::fmt::Debug,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    /// Creates a new progressive [`ActionForm`] targeting HTTP `action` path (for 0-JS PRG).
+    #[inline]
+    pub fn new(action: impl Into<String>) -> Self {
+        Self {
+            action: action.into(),
+            target: None,
+            name: None,
+            controller: None,
+            reset_on_success: false,
+            on_success: None,
+            on_error: None,
+            node: Node::new(),
+        }
+    }
+
+    /// Sets HTML `<form target="...">` (e.g. `"nv-sink"` for 0-JS live streams).
+    #[inline]
+    pub fn target(mut self, target: impl Into<String>) -> Self {
+        self.target = Some(target.into());
+        self
+    }
+
+    /// Sets HTML `<form name="...">`.
+    #[inline]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Binds an external [`UseActionForm<P>`] controller created via [`use_action_form`].
+    #[inline]
+    pub fn controller(mut self, ctrl: UseActionForm<P>) -> Self {
+        self.controller = Some(ctrl);
+        self
+    }
+
+    /// Clears stored form values automatically when the action succeeds.
+    #[inline]
+    pub fn reset_on_success(mut self, reset: bool) -> Self {
+        self.reset_on_success = reset;
+        self
+    }
+
+    /// Registers a callback invoked with `P::Output` on success while mounted.
+    #[inline]
+    pub fn on_success(mut self, cb: Callback<P::Output>) -> Self {
+        self.on_success = Some(cb);
+        self
+    }
+
+    /// Registers a callback invoked with `Shared<RpcError<P::Error>>` on error while mounted.
+    #[inline]
+    pub fn on_error(mut self, cb: Callback<Shared<RpcError<P::Error>>>) -> Self {
+        self.on_error = Some(cb);
+        self
+    }
+
+    #[inline]
+    pub fn style<M>(mut self, style: impl IntoProp<TypedStyle, M>) -> Self {
+        self.node = self.node.style(style);
+        self
+    }
+
+    #[inline]
+    pub fn test_id<M>(mut self, id: impl IntoOptTextProp<M>) -> Self {
+        self.node = self.node.test_id(id);
+        self
+    }
+
+    #[inline]
+    pub fn child<V: View + 'static>(mut self, child: V) -> Self {
+        self.node = self.node.child(child);
+        self
+    }
+
+    #[inline]
+    pub fn children<V: View + 'static>(mut self, children: V) -> Self {
+        self.node = self.node.children(children);
+        self
+    }
+
+    #[inline]
+    pub fn with<Mod: Modifier + 'static>(mut self, modifier: Mod) -> Self {
+        self.node = self.node.with(modifier);
+        self
+    }
+}
+
+impl<P> View for ActionForm<P>
+where
+    P: Procedure<Effect = Action> + 'static,
+    P::Args: FormDecode,
+    P::Output: Clone,
+    P::Error: DomainStatus + core::fmt::Debug,
+    CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+{
+    fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
+        let ctrl = self.controller.unwrap_or_else(use_action_form::<P>);
+        let reset_on_success = self.reset_on_success;
+        let on_success = self.on_success;
+        let on_error = self.on_error;
+
+        self.node
+            .with(HtmlFormModifier {
+                action: self.action,
+                target: self.target,
+                name: self.name,
+            })
+            .with(TypedEventModifier::<HtmlForm> {
+                event: HtmlFormEvent::Submit,
+                listener: Rc::new(move |ev_cx| {
+                    let text = ev_cx.event().text();
+                    if text.is_empty() {
+                        ctrl.submit(reset_on_success, on_success, on_error);
+                    } else {
+                        let pairs = FormPairs::from_pairs(decode_urlencoded_pairs(text));
+                        ctrl.submit_pairs(pairs, reset_on_success, on_success, on_error);
+                    }
+                }),
+            })
+            .mount(cx, target);
+    }
+}
