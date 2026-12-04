@@ -173,7 +173,8 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertIn("name: checksums-manifest", self.wf_text)
 
         # P1-3: nv-skia-shell built with explicit GPU features per OS.
-        for feat in ("skia-metal", "skia-vulkan", "skia-d3d"):
+        self.assertIn("--features skia-metal", self.wf_text)
+        for feat in ("skia-vulkan", "skia-d3d"):
             self.assertIn(f"skia_feature: {feat}", self.wf_text)
 
         # P1-4: Stage 1 uses --strict and --full.
@@ -392,19 +393,23 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         # 5. publish-swift-mirror and publish-homebrew pin unborn HEAD to refs/heads/main.
         self.assertEqual(self.wf_text.count("git symbolic-ref HEAD refs/heads/main"), 2)
 
+        # Zero deprecated actions/setup-java@v4 anywhere; all JDK steps use @v5.
+        self.assertNotIn("actions/setup-java@v4", self.wf_text)
+        self.assertEqual(self.wf_text.count("actions/setup-java@v5"), 3)
+
         if self.wf is not None:
-            # Verify JDK 17 in build-runtimes and JDK 21 in publish-maven remain configured.
+            # Verify JDK 17 in build-runtimes and JDK 21 in publish-maven remain configured on setup-java@v5.
             rt_steps = self.jobs["build-runtimes"]["steps"]
             self.assertTrue(
                 any(
-                    s.get("uses") == "actions/setup-java@v4" and str(s.get("with", {}).get("java-version")) == "17"
+                    s.get("uses") == "actions/setup-java@v5" and str(s.get("with", {}).get("java-version")) == "17"
                     for s in rt_steps
                 )
             )
             maven_steps = self.jobs["publish-maven"]["steps"]
             self.assertTrue(
                 any(
-                    s.get("uses") == "actions/setup-java@v4" and str(s.get("with", {}).get("java-version")) == "21"
+                    s.get("uses") == "actions/setup-java@v5" and str(s.get("with", {}).get("java-version")) == "21"
                     for s in maven_steps
                 )
             )
@@ -412,6 +417,180 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
             for s in npm_steps:
                 if s.get("uses") == "actions/setup-node@v4":
                     self.assertNotIn("registry-url", s.get("with", {}))
+
+    def test_stage2_runner_consolidation_abi_reuse_and_caching(self) -> None:
+        # Stdlib-safe checks (always run even without PyYAML).
+        self.assertIn("name: generated-abi", self.wf_text)
+        self.assertIn("dist/generated-abi/generated-abi.tar.gz", self.wf_text)
+        for sentinel in (
+            "nv_abi.generated.h",
+            "nv_runtime_abi.generated.h",
+            "NvRuntimeAbi.java",
+            "nv_wire_c11.generated.h",
+        ):
+            self.assertIn(sentinel, self.wf_text)
+        self.assertIn("--skip-codegen", self.wf_text)
+        self.assertIn("$PSNativeCommandUseErrorActionPreference = $true", self.wf_text)
+
+        if self.wf is None:
+            self.skipTest("PyYAML not installed")
+
+        # 1. Stage 2 native matrix collapsed from 12 runners -> 5 runners (build-apple + 4 build-runtimes).
+        self.assertNotIn("build-cli", self.jobs)
+        self.assertNotIn("build-xcframework", self.jobs)
+        self.assertIn("build-apple", self.jobs)
+        self.assertIn("build-runtimes", self.jobs)
+
+        apple_job = self.jobs["build-apple"]
+        self.assertEqual(apple_job.get("runs-on"), "macos-15")
+        apple_steps = apple_job["steps"]
+        apple_run_text = "\n".join(s.get("run", "") for s in apple_steps)
+        self.assertIn("scripts/build-xcframework.sh --out dist/xcframework", apple_run_text)
+        self.assertNotIn("cargo rustc", apple_run_text, "build-apple must reuse libnv_runtime.a from build-xcframework.sh")
+        self.assertIn("cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target", apple_run_text)
+        self.assertIn("cargo build --locked --release -p nativeview-skia-shell --target \"$TARGET\" --features skia-metal", apple_run_text)
+        self.assertNotIn("cargo xtask codegen abi", apple_run_text)
+
+        apple_toolchain = next(s for s in apple_steps if s.get("uses") == "dtolnay/rust-toolchain@stable")
+        apple_targets = {t.strip() for t in apple_toolchain["with"]["targets"].split(",")}
+        self.assertEqual(
+            apple_targets,
+            {
+                "aarch64-apple-ios",
+                "aarch64-apple-ios-sim",
+                "x86_64-apple-ios",
+                "aarch64-apple-darwin",
+                "x86_64-apple-darwin",
+            },
+        )
+        apple_cache = next(s for s in apple_steps if s.get("uses") == "Swatinem/rust-cache@v2")
+        self.assertEqual(apple_cache["with"].get("key"), "apple-all")
+
+        apple_uploads = {
+            s["with"]["name"]
+            for s in apple_steps
+            if s.get("uses", "").startswith("actions/upload-artifact@")
+        }
+        self.assertEqual(
+            apple_uploads,
+            {
+                "release-xcframework",
+                "release-cli-aarch64-apple-darwin",
+                "release-cli-x86_64-apple-darwin",
+                "cli-bin-aarch64-apple-darwin",
+                "cli-bin-x86_64-apple-darwin",
+                "release-runtimes-aarch64-apple-darwin",
+                "release-runtimes-x86_64-apple-darwin",
+            },
+        )
+
+        # 2. build-runtimes has exactly 4 targets (Linux x64, Linux arm64, Windows x64, Android 4-ABI).
+        rt_matrix = self.jobs["build-runtimes"]["strategy"]["matrix"]["include"]
+        self.assertEqual(
+            [(e["target"], e["os"]) for e in rt_matrix],
+            [
+                ("x86_64-unknown-linux-gnu", "ubuntu-22.04"),
+                ("aarch64-unknown-linux-gnu", "ubuntu-22.04-arm"),
+                ("x86_64-pc-windows-msvc", "windows-latest"),
+                ("android-all", "ubuntu-22.04"),
+            ],
+        )
+        rt_steps = self.jobs["build-runtimes"]["steps"]
+        rt_uploads = {
+            s["with"]["name"]: s.get("if")
+            for s in rt_steps
+            if s.get("uses", "").startswith("actions/upload-artifact@")
+        }
+        self.assertIn("release-runtimes-${{ matrix.target }}", rt_uploads)
+        self.assertIn("cli-bin-${{ matrix.target }}", rt_uploads)
+        self.assertEqual(rt_uploads["cli-bin-${{ matrix.target }}"], "matrix.kind != 'android'")
+
+        # 3. Stage 1 uploads generated-abi; Stages 2-4 unpack it without rerunning xtask codegen.
+        stage1_uploads = {
+            s["with"]["name"]
+            for s in self.jobs["verify-and-codegen"]["steps"]
+            if s.get("uses", "").startswith("actions/upload-artifact@")
+        }
+        self.assertIn("generated-abi", stage1_uploads)
+
+        abi_consumers = (
+            "build-apple",
+            "build-runtimes",
+            "build-sdk",
+            "build-npm-stage",
+            "publish-maven",
+            "publish-swift-mirror",
+            "publish-pub",
+            "publish-npm",
+        )
+        for job_name in abi_consumers:
+            steps = self.jobs[job_name]["steps"]
+            self.assertTrue(
+                any(
+                    s.get("uses", "").startswith("actions/download-artifact@")
+                    and s.get("with", {}).get("name") == "generated-abi"
+                    for s in steps
+                ),
+                f"{job_name} must download generated-abi artifact",
+            )
+            run_text = "\n".join(s.get("run", "") for s in steps)
+            self.assertIn("tar -xzf dist/generated-abi/generated-abi.tar.gz", run_text, job_name)
+            self.assertNotIn("cargo xtask codegen abi", run_text, job_name)
+
+        # Packaging/publish jobs that don't run cargo must not install Rust or rust-cache.
+        rust_free_jobs = (
+            "build-sdk",
+            "build-npm-stage",
+            "publish-maven",
+            "publish-swift-mirror",
+            "publish-pub",
+            "publish-npm",
+        )
+        for job_name in rust_free_jobs:
+            uses_list = [s.get("uses", "") for s in self.jobs[job_name]["steps"]]
+            self.assertFalse(
+                any(u.startswith("dtolnay/rust-toolchain") for u in uses_list),
+                f"{job_name} should not install Rust toolchain",
+            )
+            self.assertFalse(
+                any(u.startswith("Swatinem/rust-cache") for u in uses_list),
+                f"{job_name} should not configure rust-cache",
+            )
+
+        sdk_run = "\n".join(s.get("run", "") for s in self.jobs["build-sdk"]["steps"])
+        self.assertIn("scripts/package-sdk.sh --version \"$VERSION\" --out dist/sdk --artifacts-dir dist/prebuilt-inputs --skip-codegen", sdk_run)
+
+        # 4. Every remaining Swatinem/rust-cache@v2 step sets cache-on-failure: true and branch/tag save-if.
+        rust_cache_steps = 0
+        expected_save_if = (
+            "${{ github.ref == 'refs/heads/main' "
+            "|| startsWith(github.ref, 'refs/tags/v') "
+            "|| startsWith(github.ref, 'refs/heads/ci/') }}"
+        )
+        for job_name, job in self.jobs.items():
+            for step in job.get("steps", []):
+                if step.get("uses") == "Swatinem/rust-cache@v2":
+                    rust_cache_steps += 1
+                    with_cfg = step.get("with", {})
+                    self.assertIs(with_cfg.get("cache-on-failure"), True, f"{job_name} missing cache-on-failure: true")
+                    self.assertEqual(with_cfg.get("save-if"), expected_save_if, f"{job_name} save-if mismatch")
+        self.assertEqual(rust_cache_steps, 4)
+
+        # 5. Downstream needs graph reflects build-apple + build-runtimes consolidation.
+        self.assertEqual(_needs_set(self.jobs["build-sdk"]), {"verify-and-codegen", "build-apple", "build-runtimes"})
+        self.assertEqual(_needs_set(self.jobs["build-npm-stage"]), {"verify-and-codegen", "build-apple", "build-runtimes"})
+        self.assertEqual(
+            _needs_set(self.jobs["github-release"]),
+            {"verify-and-codegen", "build-apple", "build-runtimes", "build-sdk", "build-npm-stage"},
+        )
+        self.assertEqual(
+            _needs_set(self.jobs["publish-swift-mirror"]),
+            {"verify-and-codegen", "github-release", "build-apple"},
+        )
+        self.assertEqual(
+            _needs_set(self.jobs["publish-npm"]),
+            {"verify-and-codegen", "github-release", "publish-maven", "build-apple", "build-runtimes"},
+        )
 
 
 class CheckReleaseVersionsTest(unittest.TestCase):
