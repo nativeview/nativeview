@@ -13,6 +13,7 @@ mod interp;
 mod lexer;
 mod parser;
 mod scanner;
+mod workspace;
 
 use core::fmt;
 
@@ -25,12 +26,17 @@ pub use ast::{
     MatchNode, ParsedViewCall, TextLitNode, ViewArg, ViewBlock, ViewNode,
 };
 pub use interp::{
-    analyze_string_literal, analyze_unescaped_template, unescape_rust_string, InterpClassification,
-    InterpPart, InterpSlot, InterpSlotKind, InterpolatedString, StringAnalysis,
+    analyze_string_literal, analyze_unescaped_template, expr_has_reactive_read_call,
+    unescape_rust_string, InterpClassification, InterpPart, InterpSlot, InterpSlotKind,
+    InterpolatedString, StringAnalysis,
 };
 pub use lexer::{ByteSpan, Lex, LexError, LineCol, Tok, Token};
 pub use parser::parse_view_body;
 pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_views};
+pub use workspace::{
+    canonicalize_preserving_missing, find_crate_root, find_workspace_root,
+    resolve_workspace_rel_file,
+};
 
 /// Parse or lex error returned by [`parse_view_body`], [`scan_file_views`], or
 /// [`analyze_string_literal`].

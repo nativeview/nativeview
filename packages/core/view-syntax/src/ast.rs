@@ -227,8 +227,11 @@ pub struct ExprNode {
 pub enum IfCond {
     /// Boolean expression (`if ready`).
     Expr(ExprSpan),
-    /// Pattern match (`if let Some(x) = opt`, including `&&` let chains).
+    /// Single `if let pat = expr` (optionally followed by boolean `&&` guards).
     Let { pat: ExprSpan, expr: ExprSpan },
+    /// Rust 2024 `if` let-chain containing one or more `&& let ... = ...` segments
+    /// (e.g. `if ready && let Some(x) = opt` or `if let Some(a) = x && let Some(b) = y`).
+    LetChain(ExprSpan),
 }
 
 /// One conditional branch of an [`IfNode`].

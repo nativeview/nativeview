@@ -360,7 +360,8 @@ fn diff_node(
             }
             for (ob, nb) in old_if.branches.iter().zip(new_if.branches.iter()) {
                 match (&ob.cond, &nb.cond) {
-                    (IfCond::Expr(oe), IfCond::Expr(ne)) => {
+                    (IfCond::Expr(oe), IfCond::Expr(ne))
+                    | (IfCond::LetChain(oe), IfCond::LetChain(ne)) => {
                         if !ctx.exprs_token_equal(call_idx, oe.span, ne.span) {
                             return Err(format!(
                                 "`if` condition changed (line {})",

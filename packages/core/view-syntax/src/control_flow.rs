@@ -83,6 +83,9 @@ impl<'a> ViewParser<'a> {
         if start >= end {
             return Err(self.err_at(start, "empty condition in `if`"));
         }
+        if self.has_top_level_and_let(start, end) {
+            return Ok(IfCond::LetChain(self.expr_span(start, end)));
+        }
         if self.lex.is_ident(start, "let") {
             let eq = find_binding_eq(self.lex, start + 1, end)
                 .ok_or_else(|| self.err_at(start, "expected `=` in `if let` condition"))?;
@@ -95,6 +98,20 @@ impl<'a> ViewParser<'a> {
             });
         }
         Ok(IfCond::Expr(self.expr_span(start, end)))
+    }
+
+    fn has_top_level_and_let(&self, start: usize, end: usize) -> bool {
+        let mut cur = start;
+        while cur + 2 < end {
+            if self.lex.is_punct(cur, b'&')
+                && self.lex.is_punct(cur + 1, b'&')
+                && self.lex.is_ident(cur + 2, "let")
+            {
+                return true;
+            }
+            cur = self.lex.step_over(cur);
+        }
+        false
     }
 
     fn is_empty_unit_tokens(&self, start: usize, end: usize) -> bool {

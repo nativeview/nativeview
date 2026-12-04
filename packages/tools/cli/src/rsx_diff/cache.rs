@@ -118,29 +118,7 @@ pub struct RsxSnapshot {
     asset_hashes: HashMap<PathBuf, u64>,
 }
 
-/// Canonicalizes `path`, falling back to canonicalizing the nearest existing ancestor when
-/// `path` was deleted (fixes macOS `/var` vs `/private/var` mismatches on deleted files).
-pub fn canonicalize_preserving_missing(path: &Path) -> PathBuf {
-    if let Ok(c) = std::fs::canonicalize(path) {
-        return c;
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    while let Some(name) = cur.file_name() {
-        tail.push(name.to_os_string());
-        let Some(parent) = cur.parent() else {
-            break;
-        };
-        cur = parent;
-        if let Ok(mut base) = std::fs::canonicalize(cur) {
-            for part in tail.into_iter().rev() {
-                base.push(part);
-            }
-            return base;
-        }
-    }
-    path.to_path_buf()
-}
+pub use nativeview_view_syntax::canonicalize_preserving_missing;
 
 fn is_ignored_dir_name(name: &str) -> bool {
     matches!(name, "target" | ".git" | "dist" | "node_modules" | "pkg") || name.starts_with('.')

@@ -6,7 +6,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{DataStruct, DeriveInput, Fields, Index, Type, Visibility};
 
-use super::{add_trait_bounds, split_view_generics};
+use super::{add_trait_bounds, const_generic_tag_mixes, split_view_generics};
 
 pub(super) fn generate_struct(
     input: &DeriveInput,
@@ -23,6 +23,7 @@ pub(super) fn generate_struct(
     );
     let (flat_impl_gen, ty_gen, flat_where) = flat_generics.split_for_impl();
     let (owned_impl_gen, _, owned_where) = owned_generics.split_for_impl();
+    let const_mixes = const_generic_tag_mixes(&input.generics);
 
     let field_count = data.fields.len();
     if field_count == 0 {
@@ -47,9 +48,23 @@ pub(super) fn generate_struct(
                 }
             }
         });
+        let unit_type_tag = if const_mixes.is_empty() {
+            quote! { #base_tag }
+        } else {
+            quote! {
+                {
+                    #[allow(clippy::unnecessary_cast, clippy::cast_lossless)]
+                    {
+                        let mut tag: u64 = #base_tag;
+                        #(#const_mixes)*
+                        tag
+                    }
+                }
+            }
+        };
         return Ok(quote! {
             impl #flat_impl_gen ::nativeview_reactive::FlatState for #name #ty_gen #flat_where {
-                const TYPE_TAG: u64 = #base_tag;
+                const TYPE_TAG: u64 = #unit_type_tag;
                 const FIXED_WORDS: ::core::option::Option<usize> = ::core::option::Option::Some(0);
                 type View<'__nv_a> = Self;
 
@@ -142,14 +157,9 @@ pub(super) fn generate_struct(
         let copy_preds = field_tys.iter().map(|ty| {
             quote! { <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a>: ::core::marker::Copy }
         });
-        let existing_preds = flat_where.and_then(|w| {
-            if w.predicates.is_empty() {
-                None
-            } else {
-                let p = &w.predicates;
-                Some(quote! { #p, })
-            }
-        });
+        let existing_preds: Vec<_> = flat_where
+            .map(|w| w.predicates.iter().collect())
+            .unwrap_or_default();
         let clone_body = if is_named {
             let fs = field_idents
                 .iter()
@@ -166,7 +176,7 @@ pub(super) fn generate_struct(
             impl<'__nv_a, #(#lt_def,)* #(#ty_def,)* #(#const_def,)*> ::core::clone::Clone
                 for #view_ty
             where
-                #existing_preds
+                #(#existing_preds,)*
                 #(#clone_preds,)*
             {
                 #[inline]
@@ -178,7 +188,7 @@ pub(super) fn generate_struct(
             impl<'__nv_a, #(#lt_def,)* #(#ty_def,)* #(#const_def,)*> ::core::marker::Copy
                 for #view_ty
             where
-                #existing_preds
+                #(#existing_preds,)*
                 #(#copy_preds,)*
             {}
         }
@@ -276,16 +286,20 @@ pub(super) fn generate_struct(
 
         impl #flat_impl_gen ::nativeview_reactive::FlatState for #name #ty_gen #flat_where {
             const TYPE_TAG: u64 = {
-                let mut tag: u64 = #base_tag;
-                #(
-                    tag = ::nativeview_reactive::combine_type_tag(
-                        b"nv.flat.field",
-                        tag,
-                        <#field_tys as ::nativeview_reactive::FlatState>::TYPE_TAG,
-                        #field_indices_u64,
-                    );
-                )*
-                tag
+                #[allow(clippy::unnecessary_cast, clippy::cast_lossless)]
+                {
+                    let mut tag: u64 = #base_tag;
+                    #(#const_mixes)*
+                    #(
+                        tag = ::nativeview_reactive::combine_type_tag(
+                            b"nv.flat.field",
+                            tag,
+                            <#field_tys as ::nativeview_reactive::FlatState>::TYPE_TAG,
+                            #field_indices_u64,
+                        );
+                    )*
+                    tag
+                }
             };
 
             const FIXED_WORDS: ::core::option::Option<usize> = {
@@ -294,7 +308,10 @@ pub(super) fn generate_struct(
                 #(
                     match <#field_tys as ::nativeview_reactive::FlatState>::FIXED_WORDS {
                         ::core::option::Option::Some(w) => {
-                            total += w;
+                            match total.checked_add(w) {
+                                ::core::option::Option::Some(sum) => total = sum,
+                                ::core::option::Option::None => fixed = false,
+                            }
                         }
                         ::core::option::Option::None => {
                             fixed = false;

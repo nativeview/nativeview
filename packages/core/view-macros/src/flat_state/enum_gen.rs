@@ -6,7 +6,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use syn::{DataEnum, DeriveInput, Fields, Type};
 
-use super::{add_trait_bounds, split_view_generics};
+use super::{add_trait_bounds, const_generic_tag_mixes, split_view_generics};
 
 pub(super) fn generate_enum(
     input: &DeriveInput,
@@ -30,6 +30,7 @@ pub(super) fn generate_enum(
     );
     let (flat_impl_gen, ty_gen, flat_where) = flat_generics.split_for_impl();
     let (owned_impl_gen, _, owned_where) = owned_generics.split_for_impl();
+    let const_mixes = const_generic_tag_mixes(&input.generics);
 
     let all_unit = data.variants.iter().all(|v| v.fields.is_empty());
     let view_name = format_ident!("{name}View");
@@ -61,16 +62,26 @@ pub(super) fn generate_enum(
         (quote! {}, quote! { Self }, quote! { Self })
     } else {
         let mut variants_def = Vec::with_capacity(data.variants.len());
+        let mut clone_arms = Vec::with_capacity(data.variants.len());
         for v in &data.variants {
             let v_ident = &v.ident;
             match &v.fields {
-                Fields::Unit => variants_def.push(quote! { #v_ident }),
+                Fields::Unit => {
+                    variants_def.push(quote! { #v_ident });
+                    clone_arms.push(quote! { Self::#v_ident => Self::#v_ident });
+                }
                 Fields::Unnamed(u) => {
                     let tys = u.unnamed.iter().map(|f| {
                         let ty = &f.ty;
                         quote! { <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a> }
                     });
+                    let vars: Vec<Ident> = (0..u.unnamed.len())
+                        .map(|i| format_ident!("__nv_c{i}"))
+                        .collect();
                     variants_def.push(quote! { #v_ident(#(#tys),*) });
+                    clone_arms.push(quote! {
+                        Self::#v_ident(#(#vars),*) => Self::#v_ident(#(::core::clone::Clone::clone(#vars)),*)
+                    });
                 }
                 Fields::Named(n) => {
                     let fs = n.named.iter().map(|f| {
@@ -78,16 +89,53 @@ pub(super) fn generate_enum(
                         let ty = &f.ty;
                         quote! { #id: <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a> }
                     });
+                    let f_idents: Vec<&Ident> =
+                        n.named.iter().filter_map(|f| f.ident.as_ref()).collect();
                     variants_def.push(quote! { #v_ident { #(#fs,)* } });
+                    clone_arms.push(quote! {
+                        Self::#v_ident { #(#f_idents),* } => Self::#v_ident {
+                            #(#f_idents: ::core::clone::Clone::clone(#f_idents),)*
+                        }
+                    });
                 }
             }
         }
         let vt = quote! { #view_name<'__nv_a, #(#lt_arg,)* #(#ty_arg,)* #(#const_arg,)*> };
+        let existing_preds: Vec<_> = flat_where
+            .map(|w| w.predicates.iter().collect())
+            .unwrap_or_default();
+        let clone_preds = all_field_tys.iter().map(|ty| {
+            quote! { <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a>: ::core::clone::Clone }
+        });
+        let copy_preds = all_field_tys.iter().map(|ty| {
+            quote! { <#ty as ::nativeview_reactive::FlatState>::View<'__nv_a>: ::core::marker::Copy }
+        });
         let def = quote! {
             #[allow(dead_code)]
             #vis enum #view_name<'__nv_a, #(#lt_def,)* #(#ty_def,)* #(#const_def,)*> #flat_where {
                 #(#variants_def,)*
             }
+
+            impl<'__nv_a, #(#lt_def,)* #(#ty_def,)* #(#const_def,)*> ::core::clone::Clone
+                for #vt
+            where
+                #(#existing_preds,)*
+                #(#clone_preds,)*
+            {
+                #[inline]
+                fn clone(&self) -> Self {
+                    match self {
+                        #(#clone_arms,)*
+                    }
+                }
+            }
+
+            impl<'__nv_a, #(#lt_def,)* #(#ty_def,)* #(#const_def,)*> ::core::marker::Copy
+                for #vt
+            where
+                #(#existing_preds,)*
+                #(#copy_preds,)*
+            {}
         };
         (def, vt, quote! { #view_name })
     };
@@ -275,16 +323,20 @@ pub(super) fn generate_enum(
 
         impl #flat_impl_gen ::nativeview_reactive::FlatState for #name #ty_gen #flat_where {
             const TYPE_TAG: u64 = {
-                let mut tag: u64 = #base_tag;
-                #(
-                    tag = ::nativeview_reactive::combine_type_tag(
-                        b"nv.flat.variant_field",
-                        tag,
-                        <#all_field_tys as ::nativeview_reactive::FlatState>::TYPE_TAG,
-                        #all_field_mix,
-                    );
-                )*
-                tag
+                #[allow(clippy::unnecessary_cast, clippy::cast_lossless)]
+                {
+                    let mut tag: u64 = #base_tag;
+                    #(#const_mixes)*
+                    #(
+                        tag = ::nativeview_reactive::combine_type_tag(
+                            b"nv.flat.variant_field",
+                            tag,
+                            <#all_field_tys as ::nativeview_reactive::FlatState>::TYPE_TAG,
+                            #all_field_mix,
+                        );
+                    )*
+                    tag
+                }
             };
 
             const FIXED_WORDS: ::core::option::Option<usize> = #fixed_words;

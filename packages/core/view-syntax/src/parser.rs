@@ -4,7 +4,7 @@ use crate::anchor::AnchorKey;
 use crate::ast::{ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
 use crate::interp::analyze_string_literal;
 use crate::lexer::{ByteSpan, Lex, Tok};
-use crate::scanner::{is_control_keyword, token_expects_operand};
+use crate::scanner::{is_control_keyword, skip_closure_return_type, token_expects_operand};
 use crate::SyntaxError;
 
 /// Parses the contents of one `view! { ... }` macro body (without surrounding braces).
@@ -351,6 +351,7 @@ impl<'a> ViewParser<'a> {
         let mut cur = start;
         let mut operand_expected = true;
         let mut in_closure_params = false;
+        let mut in_as_type = false;
         let mut angle_depth = 0u32;
 
         while cur < limit {
@@ -360,22 +361,40 @@ impl<'a> ViewParser<'a> {
             if self.lex.is_punct(cur, b'|') {
                 if in_closure_params {
                     in_closure_params = false;
+                    in_as_type = false;
+                    cur = skip_closure_return_type(self.lex, cur + 1, limit);
                     operand_expected = true;
-                    cur += 1;
                     continue;
                 } else if angle_depth == 0 && operand_expected {
                     if cur + 1 < limit && self.lex.is_punct(cur + 1, b'|') {
+                        in_as_type = false;
+                        cur = skip_closure_return_type(self.lex, cur + 2, limit);
                         operand_expected = true;
-                        cur += 2;
                         continue;
                     }
                     in_closure_params = true;
+                    in_as_type = false;
                     operand_expected = true;
                     cur += 1;
                     continue;
                 }
             }
             if !in_closure_params {
+                if angle_depth == 0 && self.lex.is_ident(cur, "as") {
+                    in_as_type = true;
+                    operand_expected = true;
+                    cur += 1;
+                    continue;
+                }
+                if angle_depth == 0
+                    && in_as_type
+                    && self.lex.is_punct(cur, b'<')
+                    && let Some(gt) = self.find_type_angle_close(cur, limit)
+                {
+                    cur = gt + 1;
+                    operand_expected = false;
+                    continue;
+                }
                 if angle_depth == 0
                     && cur + 2 < limit
                     && self.lex.is_punct(cur, b':')
@@ -403,6 +422,12 @@ impl<'a> ViewParser<'a> {
                     }
                 }
             }
+            if in_as_type
+                && angle_depth == 0
+                && !self.token_can_appear_in_type(cur, limit)
+            {
+                in_as_type = false;
+            }
             let is_group = self.lex.is_punct(cur, b'(')
                 || self.lex.is_punct(cur, b'[')
                 || self.lex.is_punct(cur, b'{');
@@ -410,6 +435,60 @@ impl<'a> ViewParser<'a> {
             cur = self.lex.step_over(cur);
         }
         limit
+    }
+
+    /// Finds matching `>` for a type-position `<...>` after `as`, rejecting non-type comparison
+    /// expressions that cross a bare named-arg `:` or `;`.
+    fn find_type_angle_close(&self, open: usize, limit: usize) -> Option<usize> {
+        let mut cur = open + 1;
+        let mut depth = 1u32;
+        while cur < limit {
+            if self.lex.is_punct(cur, b';') {
+                return None;
+            }
+            if self.lex.is_punct(cur, b':') {
+                if cur + 1 < limit && self.lex.is_punct(cur + 1, b':') {
+                    cur += 2;
+                    continue;
+                }
+                // Bare `:` in a named argument (`b: ...`) is not valid in a type argument list
+                // (except inside `dyn Trait + ...` or trait bounds, which don't appear in `as`).
+                return None;
+            }
+            if self.lex.is_punct(cur, b'<') {
+                depth += 1;
+                cur += 1;
+                continue;
+            }
+            if self.lex.is_punct(cur, b'>') {
+                if !(cur > open && self.lex.is_punct(cur - 1, b'-')) {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(cur);
+                    }
+                }
+                cur += 1;
+                continue;
+            }
+            cur = self.lex.step_over(cur);
+        }
+        None
+    }
+
+    fn token_can_appear_in_type(&self, idx: usize, limit: usize) -> bool {
+        if self.lex.ident(idx).is_some() {
+            return true;
+        }
+        if self.lex.kind(idx) == Tok::OtherLit && self.lex.text(idx).starts_with('\'') {
+            return true;
+        }
+        match self.lex.punct_byte(idx) {
+            Some(b'(' | b'[' | b'&' | b'*' | b'!' | b'+') => true,
+            Some(b':') => idx + 1 < limit && self.lex.is_punct(idx + 1, b':'),
+            Some(b'-') => idx + 1 < limit && self.lex.is_punct(idx + 1, b'>'),
+            Some(b'>') => idx > 0 && self.lex.is_punct(idx - 1, b'-'),
+            _ => false,
+        }
     }
 
 }

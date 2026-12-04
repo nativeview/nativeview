@@ -2,67 +2,18 @@
 //! struct (monomorphization firewall) with positional `::new(...)`, chainable setters, and a
 //! required-props typestate `::builder()`.
 
+mod attrs;
 mod builder;
 
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
-    Attribute, Expr, FnArg, GenericArgument, ItemFn, Pat, PathArguments, ReturnType, Token, Type,
+    Attribute, FnArg, GenericArgument, GenericParam, ItemFn, Pat, PathArguments, ReturnType, Type,
     TypePath,
 };
 
+use attrs::{extract_param_attrs, partition_fn_attrs, PropAttr};
 use builder::generate_typestate_builder;
-
-#[derive(Default)]
-pub(crate) struct PropAttr {
-    pub(crate) default: bool,
-    pub(crate) default_expr: Option<Expr>,
-    pub(crate) optional: bool,
-    pub(crate) into: bool,
-    pub(crate) strip_option: bool,
-    pub(crate) required: bool,
-}
-
-impl PropAttr {
-    fn parse_from_attrs(attrs: &mut Vec<Attribute>) -> syn::Result<Self> {
-        let mut out = Self::default();
-        let mut kept = Vec::with_capacity(attrs.len());
-        for attr in attrs.drain(..) {
-            if !attr.path().is_ident("prop") {
-                kept.push(attr);
-                continue;
-            }
-            attr.parse_nested_meta(|meta| {
-                if meta.path.is_ident("default") {
-                    out.default = true;
-                    if meta.input.peek(Token![=]) {
-                        let _eq: Token![=] = meta.input.parse()?;
-                        out.default_expr = Some(meta.input.parse()?);
-                    }
-                    Ok(())
-                } else if meta.path.is_ident("optional") {
-                    out.optional = true;
-                    Ok(())
-                } else if meta.path.is_ident("into") {
-                    out.into = true;
-                    Ok(())
-                } else if meta.path.is_ident("strip_option") {
-                    out.strip_option = true;
-                    Ok(())
-                } else if meta.path.is_ident("required") {
-                    out.required = true;
-                    Ok(())
-                } else {
-                    Err(meta.error(
-                        "unsupported `#[prop(...)]` option; expected `default`, `default = expr`, `optional`, `into`, `strip_option`, or `required`",
-                    ))
-                }
-            })?;
-        }
-        *attrs = kept;
-        Ok(out)
-    }
-}
 
 #[derive(Clone)]
 pub(crate) enum PropKind {
@@ -78,9 +29,19 @@ pub(crate) enum PropKind {
     Plain,
 }
 
+impl PropKind {
+    pub(crate) fn is_children_kind(&self) -> bool {
+        matches!(
+            self,
+            Self::AnyView | Self::ChildrenFn | Self::OptAnyView | Self::OptChildrenFn
+        )
+    }
+}
+
 pub(crate) struct ComponentProp {
     pub(crate) field_ident: Ident,
     pub(crate) fn_pat: Pat,
+    pub(crate) param_attrs: Vec<Attribute>,
     pub(crate) ty: Type,
     pub(crate) kind: PropKind,
     pub(crate) attr: PropAttr,
@@ -88,18 +49,11 @@ pub(crate) struct ComponentProp {
 }
 
 fn is_children_prop(field_ident: &Ident, kind: &PropKind) -> bool {
-    field_ident == "children"
-        && matches!(
-            kind,
-            PropKind::AnyView
-                | PropKind::ChildrenFn
-                | PropKind::OptAnyView
-                | PropKind::OptChildrenFn
-        )
+    field_ident == "children" && kind.is_children_kind()
 }
 
 impl ComponentProp {
-    fn is_children_slot(&self) -> bool {
+    pub(crate) fn is_children_slot(&self) -> bool {
         is_children_prop(&self.field_ident, &self.kind)
     }
 
@@ -223,12 +177,16 @@ impl ComponentProp {
                 PropKind::OptTextProp => quote! { ::nativeview_view::IntoOptTextProp::into_opt_text_prop(#expr) },
                 PropKind::AnyView => quote! { ::nativeview_view::IntoAnyView::into_any_view(#expr) },
                 PropKind::ChildrenFn => quote! { ::nativeview_view::IntoChildrenFn::into_children_fn(#expr) },
-                PropKind::OptAnyView if self.attr.strip_option => quote! {
-                    ::core::option::Option::Some(::nativeview_view::IntoAnyView::into_any_view(#expr))
-                },
-                PropKind::OptChildrenFn if self.attr.strip_option => quote! {
-                    ::core::option::Option::Some(::nativeview_view::IntoChildrenFn::into_children_fn(#expr))
-                },
+                PropKind::OptAnyView if self.attr.strip_option || self.is_children_slot() => {
+                    quote! {
+                        ::core::option::Option::Some(::nativeview_view::IntoAnyView::into_any_view(#expr))
+                    }
+                }
+                PropKind::OptChildrenFn if self.attr.strip_option || self.is_children_slot() => {
+                    quote! {
+                        ::core::option::Option::Some(::nativeview_view::IntoChildrenFn::into_children_fn(#expr))
+                    }
+                }
                 PropKind::OptionInner(_) if self.attr.strip_option => {
                     if self.attr.into {
                         quote! { ::core::option::Option::Some(::core::convert::Into::into(#expr)) }
@@ -281,7 +239,11 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     let vis = &func.vis;
     let struct_name = &func.sig.ident;
     let builder_name = format_ident!("{struct_name}Builder");
-    let fn_attrs = &func.attrs;
+    let partitioned = partition_fn_attrs(&func.attrs);
+    let shared_attrs = &partitioned.shared_item_attrs;
+    let render_lint_attrs = &partitioned.render_lint_attrs;
+    let struct_only_attrs = &partitioned.struct_only_attrs;
+    let fn_only_attrs = &partitioned.fn_only_attrs;
     let body = &func.block;
     let ret_ty = match &func.sig.output {
         ReturnType::Default => quote! { () },
@@ -299,15 +261,21 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             }
             FnArg::Typed(mut pat_type) => {
                 let prop_attr = PropAttr::parse_from_attrs(&mut pat_type.attrs)?;
+                let param_attrs = extract_param_attrs(&pat_type.attrs)?;
                 let field_ident = extract_field_ident(&pat_type.pat, idx)?;
                 let ty = (*pat_type.ty).clone();
                 let kind = classify_prop_type(&ty);
+                prop_attr.validate(&kind)?;
                 let auto_children = is_children_prop(&field_ident, &kind);
                 let is_optional = !prop_attr.required
-                    && (prop_attr.default || prop_attr.optional || auto_children);
+                    && (prop_attr.default
+                        || prop_attr.optional
+                        || prop_attr.strip_option
+                        || auto_children);
                 props.push(ComponentProp {
                     field_ident,
                     fn_pat: (*pat_type.pat).clone(),
+                    param_attrs,
                     ty,
                     kind,
                     attr: prop_attr,
@@ -319,6 +287,31 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
 
     let generics = &func.sig.generics;
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
+    let mut lifetimes_arg = Vec::new();
+    let mut types_arg = Vec::new();
+    for param in &generics.params {
+        match param {
+            GenericParam::Lifetime(lt) => {
+                let l = &lt.lifetime;
+                lifetimes_arg.push(quote! { #l });
+            }
+            GenericParam::Type(tp) => {
+                let id = &tp.ident;
+                types_arg.push(quote! { #id });
+            }
+            GenericParam::Const(_) => {}
+        }
+    }
+    let has_struct_phantom = !lifetimes_arg.is_empty() || !types_arg.is_empty();
+    let struct_phantom_def = has_struct_phantom.then(|| {
+        quote! {
+            __nv_phantom: ::core::marker::PhantomData<fn() -> (#(&#lifetimes_arg (),)* #(#types_arg,)*)>
+        }
+    });
+    let struct_phantom_init =
+        has_struct_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
+    let struct_phantom_pat = has_struct_phantom.then(|| quote! { __nv_phantom: _ });
 
     let field_defs: Vec<TokenStream> = props
         .iter()
@@ -333,9 +326,10 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     let render_params: Vec<TokenStream> = props
         .iter()
         .map(|p| {
+            let pattrs = &p.param_attrs;
             let pat = &p.fn_pat;
             let ty = &p.ty;
-            quote! { #pat: #ty }
+            quote! { #(#pattrs)* #pat: #ty }
         })
         .collect();
 
@@ -396,6 +390,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
 
     let builder_items = if required_props.is_empty() {
         quote! {
+            #(#shared_attrs)*
             impl #impl_generics #struct_name #ty_generics #where_clause {
                 #[inline]
                 pub fn builder() -> Self {
@@ -414,6 +409,8 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             struct_name,
             &builder_name,
             generics,
+            shared_attrs,
+            has_struct_phantom,
             &props,
             &required_props,
             &optional_props,
@@ -421,34 +418,41 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     };
 
     Ok(quote! {
-        #(#fn_attrs)*
+        #(#shared_attrs)*
+        #(#struct_only_attrs)*
         #[allow(non_camel_case_types)]
         #vis struct #struct_name #generics #where_clause {
             #(#field_defs,)*
+            #struct_phantom_def
         }
 
+        #(#shared_attrs)*
         impl #impl_generics #struct_name #ty_generics #where_clause {
             #[inline]
             #[allow(clippy::too_many_arguments)]
             pub fn new #new_gen_tokens(#(#new_params),*) -> Self {
                 Self {
                     #(#new_field_inits,)*
+                    #struct_phantom_init
                 }
             }
 
             #(#direct_setters)*
 
+            #(#render_lint_attrs)*
+            #(#fn_only_attrs)*
             #[allow(clippy::too_many_arguments, non_snake_case)]
             fn __nv_render(#(#render_params),*) -> #ret_ty {
                 #body
             }
 
+            #(#fn_only_attrs)*
             fn mount_body(
                 self,
                 cx: &mut ::nativeview_view::MountCx<'_>,
                 target: &mut ::nativeview_view::ChildTarget<'_>,
             ) {
-                let Self { #(#field_idents),* } = self;
+                let Self { #(#field_idents,)* #struct_phantom_pat } = self;
                 cx.in_child_scope(move |cx| {
                     let __nv_view = Self::__nv_render(#(#field_idents),*);
                     ::nativeview_view::View::mount(__nv_view, cx, target);
@@ -456,6 +460,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             }
         }
 
+        #(#shared_attrs)*
         impl #impl_generics ::nativeview_view::View for #struct_name #ty_generics #where_clause {
             #[inline]
             fn mount(

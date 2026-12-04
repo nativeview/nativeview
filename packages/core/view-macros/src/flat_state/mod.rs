@@ -7,7 +7,7 @@ mod struct_gen;
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, GenericParam, Generics, WherePredicate};
+use syn::{Data, DeriveInput, GenericParam, Generics, Type, WherePredicate};
 
 pub(crate) fn expand_flat_state(input: TokenStream) -> TokenStream {
     let derive_input = match syn::parse2::<DeriveInput>(input) {
@@ -134,4 +134,48 @@ pub(super) fn split_view_generics(generics: &Generics) -> SplitViewGenerics {
         }
     }
     (lt_def, lt_arg, ty_def, ty_arg, const_def, const_arg)
+}
+
+/// Generates `const TYPE_TAG` mixing statements for every `const N: ...` generic parameter so
+/// monomorphizations like `Grid<2>` and `Grid<4>` receive distinct `TYPE_TAG`s.
+pub(super) fn const_generic_tag_mixes(generics: &Generics) -> Vec<TokenStream> {
+    let mut mixes = Vec::new();
+    let mut const_idx = 0u64;
+    for param in &generics.params {
+        if let GenericParam::Const(cp) = param {
+            let ident = &cp.ident;
+            let is_128 = matches!(
+                &cp.ty,
+                Type::Path(tp) if tp.qself.is_none()
+                    && tp.path.segments.last().is_some_and(|s| s.ident == "u128" || s.ident == "i128")
+            );
+            if is_128 {
+                mixes.push(quote! {
+                    tag = ::nativeview_reactive::combine_type_tag(
+                        b"nv.flat.const_param_lo",
+                        tag,
+                        (#ident as u64),
+                        #const_idx,
+                    );
+                    tag = ::nativeview_reactive::combine_type_tag(
+                        b"nv.flat.const_param_hi",
+                        tag,
+                        ((#ident >> 64) as u64),
+                        #const_idx,
+                    );
+                });
+            } else {
+                mixes.push(quote! {
+                    tag = ::nativeview_reactive::combine_type_tag(
+                        b"nv.flat.const_param",
+                        tag,
+                        (#ident as u64),
+                        #const_idx,
+                    );
+                });
+            }
+            const_idx += 1;
+        }
+    }
+    mixes
 }

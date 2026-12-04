@@ -1,16 +1,20 @@
 //! `#[derive(ReactiveStore)]` generating `nativeview_reactive::ReactiveStore` + a `Copy`
-//! `<Name>Store` / `<Name>Handle` with per-field `StateSlab` slots, per-field `Trigger`s,
-//! `Copy` `FieldSignal<F>` accessors, `#[ephemeral]` `LocalSignal` / `StoredValue` fields, and
-//! `#[ephemeral(init = |view| ...)]` automatic cold-restore rehydration.
+//! `<Name>Store` / `<Name>Handle` with per-field `StateSlab` slots, `Copy` `FieldSignal<F>`
+//! accessors (tracking the underlying `Signal` directly so writes through either `set_<field>` or
+//! `<field>_signal()` stay unified with zero split-brain), `#[ephemeral]` `LocalSignal` /
+//! `StoredValue` fields, and scope-bound `StateSlab`-borrow-safe `#[ephemeral(init = |view| ...)]`
+//! cold-restore rehydration.
 
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::{Ident, Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Attribute, Data, DeriveInput, Expr, Fields, Token, Type, Visibility};
 
 struct EphemeralSpec {
     stored: bool,
     use_default: bool,
+    default_span: Option<Span>,
     init: Option<Box<Expr>>,
+    init_span: Option<Span>,
 }
 
 enum FieldKind {
@@ -45,21 +49,29 @@ fn parse_ephemeral_attr(attrs: &[Attribute]) -> syn::Result<Option<EphemeralSpec
         let spec = found.get_or_insert(EphemeralSpec {
             stored: false,
             use_default: false,
+            default_span: None,
             init: None,
+            init_span: None,
         });
         if matches!(attr.meta, syn::Meta::Path(_)) {
             continue;
         }
         attr.parse_nested_meta(|meta| {
+            let span = meta
+                .path
+                .get_ident()
+                .map_or_else(Span::call_site, |i| i.span());
             if meta.path.is_ident("stored") {
                 spec.stored = true;
                 Ok(())
             } else if meta.path.is_ident("default") {
                 spec.use_default = true;
+                spec.default_span = Some(span);
                 Ok(())
             } else if meta.path.is_ident("init") {
                 let _eq: Token![=] = meta.input.parse()?;
                 spec.init = Some(Box::new(meta.input.parse()?));
+                spec.init_span = Some(span);
                 Ok(())
             } else {
                 Err(meta.error(
@@ -67,6 +79,17 @@ fn parse_ephemeral_attr(attrs: &[Attribute]) -> syn::Result<Option<EphemeralSpec
                 ))
             }
         })?;
+    }
+    if let Some(ref spec) = found
+        && spec.use_default
+        && spec.init.is_some()
+    {
+        return Err(syn::Error::new(
+            spec.init_span
+                .or(spec.default_span)
+                .unwrap_or_else(Span::call_site),
+            "`#[ephemeral(default)]` and `#[ephemeral(init = ...)]` are mutually exclusive",
+        ));
     }
     Ok(found)
 }
@@ -147,7 +170,6 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
         )
     };
 
-    // Store struct fields & per-field accessors/mutators.
     let mut store_fields = Vec::new();
     let mut flat_init_plain = Vec::new();
     let mut flat_init_persisted = Vec::new();
@@ -170,10 +192,12 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
 
                 store_fields.push(quote! {
                     #sig_id: ::nativeview_reactive::Signal<#ty>,
-                    #trig_id: ::nativeview_reactive::Trigger,
                     #field_id: ::nativeview_reactive::FieldSignal<#ty>,
                 });
 
+                // Track `#sig_id` via `try_read()` so writes through EITHER `store.set_<field>`
+                // OR `store.<field>_signal().set(...)` / `.update(...)` notify every `FieldSignal`
+                // subscriber once with zero split-brain and zero double-notification.
                 flat_init_plain.push(quote! {
                     let #sig_id = ::nativeview_reactive::Signal::new_in_scope(scope, initial.#id);
                     let #trig_id = ::nativeview_reactive::Trigger::new_in_scope(scope);
@@ -181,7 +205,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                         scope,
                         #trig_id,
                         move |visit| {
-                            if let ::core::result::Result::Ok(val) = #sig_id.try_peek() {
+                            if let ::core::result::Result::Ok(val) = #sig_id.try_read() {
                                 visit(&val);
                             }
                         },
@@ -199,14 +223,14 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                         scope,
                         #trig_id,
                         move |visit| {
-                            if let ::core::result::Result::Ok(val) = #sig_id.try_peek() {
+                            if let ::core::result::Result::Ok(val) = #sig_id.try_read() {
                                 visit(&val);
                             }
                         },
                     );
                 });
 
-                store_ctor_fields.push(quote! { #sig_id, #trig_id, #field_id, });
+                store_ctor_fields.push(quote! { #sig_id, #field_id, });
 
                 methods.push(quote! {
                     #[inline]
@@ -221,25 +245,14 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
 
                     #[inline]
                     pub fn #setter(&self, value: #ty) -> bool {
-                        ::nativeview_reactive::batch(|| {
-                            if self.#sig_id.set_if_changed(value) {
-                                self.#trig_id.notify();
-                                true
-                            } else {
-                                false
-                            }
-                        })
+                        self.#sig_id.set_if_changed(value)
                     }
 
                     #[inline]
                     pub fn #updater(&self, f: impl ::core::ops::FnOnce(&mut #ty)) {
                         if let ::core::result::Result::Ok(mut val) = self.#sig_id.try_peek() {
                             f(&mut val);
-                            ::nativeview_reactive::batch(|| {
-                                if self.#sig_id.set_if_changed(val) {
-                                    self.#trig_id.notify();
-                                }
-                            });
+                            let _ = self.#sig_id.set_if_changed(val);
                         }
                     }
                 });
@@ -252,7 +265,7 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                 let val_expr = if let Some(ref init_expr) = spec.init {
                     let apply_call = if flat_fields.is_empty() {
                         quote! {
-                            {
+                            ::nativeview_reactive::in_scope(scope, || {
                                 fn __nv_rehydrate<__NvR>(
                                     view: #flat_view_name,
                                     f: impl ::core::ops::FnOnce(#flat_view_name) -> __NvR,
@@ -260,11 +273,11 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                                     f(view)
                                 }
                                 __nv_rehydrate(__nv_flat_view, #init_expr)
-                            }
+                            })
                         }
                     } else {
                         quote! {
-                            {
+                            ::nativeview_reactive::in_scope(scope, || {
                                 fn __nv_rehydrate<'__nv_a, __NvR>(
                                     view: #flat_view_name<'__nv_a>,
                                     f: impl ::core::ops::FnOnce(#flat_view_name<'__nv_a>) -> __NvR,
@@ -272,19 +285,21 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
                                     f(view)
                                 }
                                 __nv_rehydrate(__nv_flat_view, #init_expr)
-                            }
+                            })
                         }
                     };
-                    let call_with_view = wrap_peek_flat_view(
+                    // Build `<Name>FlatView` from detached local slab buffers (releasing
+                    // `StateSlab`'s RefCell borrow before `init` runs) so `init` can freely
+                    // allocate `Signal`s, `LocalSignal`s, `Memo`s, and `on_cleanup` inside `scope`!
+                    let detached_call = wrap_detached_flat_view(
                         &flat_fields,
                         &flat_view_name,
-                        false,
                         apply_call,
                     );
                     quote! {
                         {
                             let _ = initial.#id;
-                            #call_with_view
+                            #detached_call
                         }
                     }
                 } else if spec.use_default {
@@ -353,7 +368,6 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
     let with_flat_view_body = wrap_peek_flat_view(
         &flat_fields,
         &flat_view_name,
-        true,
         quote! { f(__nv_flat_view) },
     );
 
@@ -456,12 +470,65 @@ fn generate_reactive_store(input: DeriveInput) -> syn::Result<TokenStream> {
     })
 }
 
-/// Builds nested `sig.peek_view(|v_i| ...)` calls binding all flat field views into
-/// `__nv_flat_view` and executing `inner`.
+/// Materializes flat fields into local `(Vec<u32>, Vec<u8>)` buffers strictly outside `StateSlab`
+/// borrows, builds `<Name>FlatView<'_>` over those buffers, and executes `inner`.
+fn wrap_detached_flat_view(
+    flat_fields: &[&StoreField],
+    flat_view_name: &Ident,
+    inner: TokenStream,
+) -> TokenStream {
+    if flat_fields.is_empty() {
+        return quote! {
+            let __nv_flat_view = #flat_view_name;
+            #inner
+        };
+    }
+
+    let mut prep_stmts = Vec::with_capacity(flat_fields.len() * 2);
+    let mut view_inits = Vec::with_capacity(flat_fields.len());
+
+    for (i, f) in flat_fields.iter().enumerate() {
+        let id = &f.ident;
+        let ty = &f.ty;
+        let sig_id = format_ident!("__nv_sig_{id}");
+        let words_var = format_ident!("__nv_words{i}");
+        let bytes_var = format_ident!("__nv_bytes{i}");
+        let view_var = format_ident!("__nv_fv{i}");
+
+        prep_stmts.push(quote! {
+            let mut #words_var = ::std::vec::Vec::<u32>::new();
+            let mut #bytes_var = ::std::vec::Vec::<u8>::new();
+            {
+                let __nv_owned = #sig_id.peek();
+                ::nativeview_reactive::FlatState::write_to_slab(
+                    &__nv_owned,
+                    &mut #words_var,
+                    &mut #bytes_var,
+                );
+            }
+            let #view_var = <#ty as ::nativeview_reactive::FlatState>::view_from_slab(
+                if <#ty as ::nativeview_reactive::FlatState>::USES_BYTE_SLAB {
+                    ::nativeview_reactive::SlabData::Bytes(&#bytes_var)
+                } else {
+                    ::nativeview_reactive::SlabData::Words(&#words_var)
+                },
+            );
+        });
+        view_inits.push(quote! { #id: #view_var });
+    }
+
+    quote! {
+        #(#prep_stmts)*
+        let __nv_flat_view = #flat_view_name { #(#view_inits,)* };
+        #inner
+    }
+}
+
+/// Builds nested `self.__nv_sig_<field>.peek_view(|v_i| ...)` calls binding all flat field views
+/// into `__nv_flat_view` and executing `inner` with zero allocation.
 fn wrap_peek_flat_view(
     flat_fields: &[&StoreField],
     flat_view_name: &Ident,
-    use_self: bool,
     inner: TokenStream,
 ) -> TokenStream {
     if flat_fields.is_empty() {
@@ -485,13 +552,8 @@ fn wrap_peek_flat_view(
         let id = &f.ident;
         let sig_id = format_ident!("__nv_sig_{id}");
         let var = format_ident!("__nv_fv{i}");
-        let receiver = if use_self {
-            quote! { self.#sig_id }
-        } else {
-            quote! { #sig_id }
-        };
         expr = quote! {
-            #receiver.peek_view(|#var| {
+            self.#sig_id.peek_view(|#var| {
                 #expr
             })
         };

@@ -31,15 +31,21 @@ pub struct InterpSlot {
     pub kind: InterpSlotKind,
 }
 
+/// Returns `true` when `expr` syntactically invokes a reactive read accessor (`.get()`,
+/// `.try_get()`, `.read()`, `.try_read()`, `.borrow()`, `.len()`, `.is_empty()`, `.generation()`,
+/// `.with(`, or `.with_view(`) on token sequences, ignoring string/char literals and comments.
+pub fn expr_has_reactive_read_call(expr: &str) -> bool {
+    let Ok(lex) = Lex::tokenize(expr) else {
+        return false;
+    };
+    lex_has_reactive_read_call(&lex)
+}
+
 impl InterpSlot {
-    /// Returns `true` when `expr` syntactically invokes a reactive read accessor (`.get()`,
-    /// `.read()`, `.try_read()`, `.with(`, `.with_view(`, or `.borrow()`) on token sequences,
-    /// ignoring string/char literals and comments.
+    /// Returns `true` when `expr` syntactically invokes a reactive read accessor on token
+    /// sequences, ignoring string/char literals and comments.
     pub fn has_reactive_read_call(&self) -> bool {
-        let Ok(lex) = Lex::tokenize(&self.expr) else {
-            return false;
-        };
-        lex_has_reactive_read_call(&lex)
+        expr_has_reactive_read_call(&self.expr)
     }
 }
 
@@ -56,7 +62,8 @@ fn lex_has_reactive_read_call(lex: &Lex<'_>) -> bool {
             continue;
         }
         match method {
-            "get" | "read" | "try_read" | "borrow" => {
+            "get" | "try_get" | "read" | "try_read" | "borrow" | "len" | "is_empty"
+            | "generation" => {
                 if lex.close(i + 2) == i + 3 {
                     return true;
                 }

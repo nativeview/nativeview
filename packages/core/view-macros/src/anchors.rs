@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use nativeview_view_syntax::{
-    normalize_rel_file, scan_file_views, workspace_rel_file, LineCol,
+    find_crate_root, normalize_rel_file, resolve_workspace_rel_file, scan_file_views, LineCol,
 };
 
 /// Resolved `(rel_file, ordinal)` for a `view!` macro invocation.
@@ -106,28 +106,13 @@ fn scanned_for_file(local_path: &Path, raw_file: &str) -> Option<Arc<ScannedFile
 }
 
 fn canonical_rel_file(local_path: &Path, raw_file: &str) -> String {
-    if let Some(root) = find_workspace_root(local_path) {
-        let local_str = local_path.to_string_lossy();
-        let root_str = root.to_string_lossy();
-        return workspace_rel_file(&local_str, &root_str);
-    }
-    let raw_path = Path::new(raw_file);
-    if !raw_file.is_empty() && !raw_path.is_absolute() {
-        return normalize_rel_file(raw_file);
+    let resolved = resolve_workspace_rel_file(local_path, None);
+    let canon = nativeview_view_syntax::canonicalize_preserving_missing(local_path);
+    if find_crate_root(&canon).is_some() {
+        return resolved;
     }
     if !raw_file.is_empty() {
         return normalize_rel_file(raw_file);
     }
-    normalize_rel_file(&local_path.to_string_lossy())
-}
-
-fn find_workspace_root(path: &Path) -> Option<PathBuf> {
-    path.parent()?
-        .ancestors()
-        .find(|dir| {
-            let manifest = dir.join("Cargo.toml");
-            manifest.is_file()
-                && std::fs::read_to_string(manifest).is_ok_and(|text| text.contains("[workspace]"))
-        })
-        .map(Path::to_path_buf)
+    resolved
 }

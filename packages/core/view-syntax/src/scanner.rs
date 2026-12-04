@@ -218,7 +218,7 @@ pub(crate) fn find_head_body_brace(
 }
 
 /// If `pos` begins with `->`, skips a closure return type up to its mandatory `{` body token.
-fn skip_closure_return_type(lex: &Lex<'_>, pos: usize, end: usize) -> usize {
+pub(crate) fn skip_closure_return_type(lex: &Lex<'_>, pos: usize, end: usize) -> usize {
     if !(pos + 1 < end && lex.is_punct(pos, b'-') && lex.is_punct(pos + 1, b'>')) {
         return pos;
     }

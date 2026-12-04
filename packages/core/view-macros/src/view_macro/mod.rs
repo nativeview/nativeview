@@ -1,172 +1,25 @@
 //! `view! { ... }` proc-macro lowering powered by `nativeview-view-syntax`.
 
 mod control;
+pub(crate) mod flat_tokens;
 mod interp;
 
 use nativeview_view_syntax::{
-    assign_anchors, parse_view_body, AnchorKey, ByteSpan, ElementNode, ExprSpan, TextLitNode,
-    ViewArg, ViewBlock, ViewNode,
+    assign_anchors, parse_view_body, AnchorKey, ElementNode, TextLitNode, ViewArg, ViewBlock,
+    ViewNode,
 };
-use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
+use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
 use crate::anchors::resolve_view_site;
+pub(crate) use flat_tokens::{make_ident, FlatTokens};
 
-/// Span-preserving mapping between flattened source bytes (fed to `nativeview-view-syntax`) and
-/// the original `proc_macro2::TokenTree`s so Rust expressions, patterns, attributes, and nested
-/// `view!` invocations preserve their exact source spans and hygiene.
-pub(crate) struct FlatTokens {
-    pub(crate) src: String,
-    entries: Vec<FlatEntry>,
-}
-
-struct FlatEntry {
-    start: usize,
-    end: usize,
-    /// For `TokenTree::Group`, index of the next sibling entry after all inner children.
-    skip_to: usize,
-    tree: TokenTree,
-}
-
-impl FlatTokens {
-    fn from_stream(stream: TokenStream) -> Self {
-        let mut flat = Self {
-            src: String::new(),
-            entries: Vec::new(),
-        };
-        flat.push_stream(stream);
-        flat
-    }
-
-    fn push_stream(&mut self, stream: TokenStream) {
-        let mut prev_joint = true;
-        for tt in stream {
-            if !prev_joint && !self.src.is_empty() && !self.src.ends_with(['(', '[', '{', ' ']) {
-                self.src.push(' ');
-            }
-            match tt {
-                TokenTree::Group(g) => {
-                    let delim = g.delimiter();
-                    let (open, close) = match delim {
-                        Delimiter::Parenthesis => (Some('('), Some(')')),
-                        Delimiter::Bracket => (Some('['), Some(']')),
-                        Delimiter::Brace => (Some('{'), Some('}')),
-                        Delimiter::None => (None, None),
-                    };
-                    let start = self.src.len();
-                    let entry_idx = self.entries.len();
-                    self.entries.push(FlatEntry {
-                        start,
-                        end: start,
-                        skip_to: entry_idx + 1,
-                        tree: TokenTree::Group(g.clone()),
-                    });
-                    if let Some(ch) = open {
-                        self.src.push(ch);
-                    }
-                    self.push_stream(g.stream());
-                    if let Some(ch) = close {
-                        self.src.push(ch);
-                    }
-                    let end = self.src.len();
-                    let skip_to = self.entries.len();
-                    self.entries[entry_idx].end = end;
-                    self.entries[entry_idx].skip_to = skip_to;
-                    prev_joint = false;
-                }
-                TokenTree::Punct(p) => {
-                    let start = self.src.len();
-                    let ch = p.as_char();
-                    let joint = p.spacing() == Spacing::Joint;
-                    self.src.push(ch);
-                    let end = self.src.len();
-                    let next = self.entries.len() + 1;
-                    self.entries.push(FlatEntry {
-                        start,
-                        end,
-                        skip_to: next,
-                        tree: TokenTree::Punct(p),
-                    });
-                    prev_joint = joint;
-                }
-                TokenTree::Ident(id) => {
-                    let start = self.src.len();
-                    self.src.push_str(&id.to_string());
-                    let end = self.src.len();
-                    let next = self.entries.len() + 1;
-                    self.entries.push(FlatEntry {
-                        start,
-                        end,
-                        skip_to: next,
-                        tree: TokenTree::Ident(id),
-                    });
-                    prev_joint = false;
-                }
-                TokenTree::Literal(lit) => {
-                    let start = self.src.len();
-                    self.src.push_str(&lit.to_string());
-                    let end = self.src.len();
-                    let next = self.entries.len() + 1;
-                    self.entries.push(FlatEntry {
-                        start,
-                        end,
-                        skip_to: next,
-                        tree: TokenTree::Literal(lit),
-                    });
-                    prev_joint = false;
-                }
-            }
-        }
-    }
-
-    /// Reconstructs the exact original `TokenStream` (preserving spans and hygiene) covering
-    /// `span`.
-    pub(crate) fn slice_tokens(&self, span: ByteSpan) -> TokenStream {
-        let mut out = Vec::new();
-        let mut i = 0usize;
-        while i < self.entries.len() {
-            let e = &self.entries[i];
-            if e.end <= span.start {
-                i = e.skip_to;
-                continue;
-            }
-            if e.start >= span.end {
-                break;
-            }
-            if e.start >= span.start && e.end <= span.end {
-                out.push(e.tree.clone());
-                i = e.skip_to;
-            } else {
-                // Partially overlapping group: descend into its children.
-                i += 1;
-            }
-        }
-        out.into_iter().collect()
-    }
-
-    /// Returns the original `Span` of the first token inside `span`, or `Span::call_site()`.
-    pub(crate) fn first_span(&self, span: ByteSpan) -> Span {
-        for e in &self.entries {
-            if e.start >= span.start && e.end <= span.end {
-                return e.tree.span();
-            }
-        }
-        Span::call_site()
-    }
-
-    pub(crate) fn expr_tokens(&self, expr: &ExprSpan) -> TokenStream {
-        let ts = self.slice_tokens(expr.span);
-        if !ts.is_empty() {
-            return ts;
-        }
-        expr.raw
-            .parse::<TokenStream>()
-            .unwrap_or_else(|_| TokenStream::new())
-    }
-
-    pub(crate) fn attr_tokens(&self, attrs: &[ByteSpan]) -> Vec<TokenStream> {
-        attrs.iter().map(|s| self.slice_tokens(*s)).collect()
-    }
+/// Accumulator for eager/reactive interpolation captures hoisted just outside a `LazyChildren`
+/// closure so local non-`Copy` strings (`String`, `&str`) are borrowed instead of moved.
+#[derive(Default)]
+pub(crate) struct HoistCtx {
+    pub(crate) captures: Vec<TokenStream>,
+    pub(crate) next_slot: usize,
 }
 
 pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> TokenStream {
@@ -177,8 +30,8 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
     let mut block = match parse_view_body(&flat.src) {
         Ok(b) => b,
         Err(err) => {
-            let msg = err.to_string();
-            return syn::Error::new(Span::call_site(), msg).to_compile_error();
+            let span = flat.span_at_offset(err.offset);
+            return syn::Error::new(span, err.to_string()).to_compile_error();
         }
     };
 
@@ -186,7 +39,7 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
         assign_anchors(&mut block, &site.rel_file, site.ordinal);
     }
 
-    match lower_block(&block, &flat) {
+    match lower_block(&block, &flat, None) {
         Ok(ts) => ts,
         Err(err) => err.to_compile_error(),
     }
@@ -194,17 +47,26 @@ pub(crate) fn expand_view(input: TokenStream, call_span: proc_macro::Span) -> To
 
 /// Lowers a `ViewBlock` into a single `View` expression (0 children -> `()`, 1 child without
 /// attributes -> child directly, >1 children or attributed children -> tuple chunked by <= 16).
-pub(crate) fn lower_block(block: &ViewBlock, flat: &FlatTokens) -> syn::Result<TokenStream> {
+pub(crate) fn lower_block(
+    block: &ViewBlock,
+    flat: &FlatTokens,
+    mut hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
     if block.children.is_empty() {
         return Ok(quote! { () });
     }
     if block.children.len() == 1 && block.children[0].attrs().is_empty() {
-        return lower_node(&block.children[0], flat);
+        return lower_node(&block.children[0], flat, hoist);
     }
     let mut items = Vec::with_capacity(block.children.len());
     for child in &block.children {
         let attrs = flat.attr_tokens(child.attrs());
-        let expr = lower_node(child, flat)?;
+        let child_hoist = if child.attrs().is_empty() {
+            hoist.as_deref_mut()
+        } else {
+            None
+        };
+        let expr = lower_node(child, flat, child_hoist)?;
         items.push(quote! { #(#attrs)* #expr });
     }
     Ok(pack_view_tuple(items))
@@ -225,10 +87,15 @@ fn pack_view_tuple(items: Vec<TokenStream>) -> TokenStream {
     pack_view_tuple(chunks)
 }
 
-pub(crate) fn lower_node(node: &ViewNode, flat: &FlatTokens) -> syn::Result<TokenStream> {
+pub(crate) fn lower_node(
+    node: &ViewNode,
+    flat: &FlatTokens,
+    hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
+    let hoist = if node.attrs().is_empty() { hoist } else { None };
     let expr = match node {
-        ViewNode::Element(el) => lower_element(el, flat)?,
-        ViewNode::TextLit(lit) => lower_text_lit(lit, flat)?,
+        ViewNode::Element(el) => lower_element(el, flat, hoist)?,
+        ViewNode::TextLit(lit) => lower_text_lit(lit, flat, hoist)?,
         ViewNode::Expr(e) => {
             let ts = flat.expr_tokens(&e.expr);
             quote! { { #ts } }
@@ -265,38 +132,73 @@ fn maybe_wrap_anchor(node: &ViewNode, expr: TokenStream) -> TokenStream {
     }
 }
 
-fn lower_text_lit(lit: &TextLitNode, flat: &FlatTokens) -> syn::Result<TokenStream> {
+fn lower_text_lit(
+    lit: &TextLitNode,
+    flat: &FlatTokens,
+    hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
     let span = flat.first_span(lit.span);
-    let prop_expr = interp::lower_string_analysis(&lit.analysis, span)?;
+    let prop_expr = interp::lower_string_analysis(&lit.analysis, span, hoist)?;
     Ok(quote! { ::nativeview_view::Text(#prop_expr) })
 }
 
-fn lower_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenStream> {
+fn lower_element(
+    el: &ElementNode,
+    flat: &FlatTokens,
+    hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
     let is_unqualified = !el.is_path_qualified();
     let tag = el.tag_name();
 
     if is_unqualified && tag == "Text" {
-        return lower_text_element(el, flat);
+        return lower_text_element(el, flat, hoist);
     }
     if is_unqualified && tag == "LeafNode" {
         return lower_leaf_element(el, flat);
     }
     if is_unqualified && tag == "Node" {
-        return lower_node_element(el, flat);
+        return lower_node_element(el, flat, hoist);
     }
 
-    // Generic component or path-qualified element: `Path::<Generics>::new(pos...).named(val)...`
+    // Component or path-qualified element:
+    // - With positional args: `Path::<Generics>::new(pos...).named(val)...`
+    // - Without positional args: `Path::<Generics>::builder().named(val)...` (supports required
+    //   props via named arguments on `#[component]` typestate builders!).
     let ctor_path = build_element_path(el, flat);
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
-    let init_expr = quote! { #ctor_path::new(#(#pos_args),*) };
+    let init_expr = if pos_args.is_empty() {
+        quote! { #ctor_path::builder() }
+    } else {
+        quote! { #ctor_path::new(#(#pos_args),*) }
+    };
 
     let has_named_attrs = named_args.iter().any(|a| !a.attrs.is_empty());
     let children_call = match el.children.as_ref() {
         Some(block) => {
-            let body = lower_block(block, flat)?;
-            Some(quote! {
-                ::nativeview_view::LazyChildren::new(move || #body)
-            })
+            if let Some(outer_hoist) = hoist {
+                let body = lower_block(block, flat, Some(outer_hoist))?;
+                Some(quote! {
+                    ::nativeview_view::LazyChildren::new(move || #body)
+                })
+            } else {
+                let mut local_hoist = HoistCtx::default();
+                let body = lower_block(block, flat, Some(&mut local_hoist))?;
+                if local_hoist.captures.is_empty() {
+                    Some(quote! {
+                        ::nativeview_view::LazyChildren::new(move || #body)
+                    })
+                } else {
+                    let captures = local_hoist.captures;
+                    Some(quote! {
+                        {
+                            #[allow(unused_imports)]
+                            use ::nativeview_view::__macro_support::EagerInterpCapture as _;
+                            #(#captures)*
+                            ::nativeview_view::LazyChildren::new(move || #body)
+                        }
+                    })
+                }
+            }
         }
         None => None,
     };
@@ -307,17 +209,23 @@ fn lower_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenStream
             let attrs = arg.attrs;
             let method = arg.method;
             let value = arg.value;
-            stmts.push(quote! {
-                #(#attrs)*
-                { __nv_el = __nv_el.#method(#value); }
-            });
+            if attrs.is_empty() {
+                stmts.push(quote! { let __nv_el = __nv_el.#method(#value); });
+            } else {
+                stmts.push(quote! {
+                    #[allow(unused_mut)]
+                    let mut __nv_el = __nv_el;
+                    #(#attrs)*
+                    { __nv_el = __nv_el.#method(#value); }
+                });
+            }
         }
         if let Some(children) = children_call {
-            stmts.push(quote! { __nv_el = __nv_el.children(#children); });
+            stmts.push(quote! { let __nv_el = __nv_el.children(#children); });
         }
         Ok(quote! {
             {
-                let mut __nv_el = #init_expr;
+                let __nv_el = #init_expr;
                 #(#stmts)*
                 __nv_el
             }
@@ -333,7 +241,11 @@ fn lower_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenStream
     }
 }
 
-fn lower_text_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenStream> {
+fn lower_text_element(
+    el: &ElementNode,
+    flat: &FlatTokens,
+    mut hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
     if let Some(ref ch) = el.children
         && !ch.children.is_empty()
     {
@@ -343,32 +255,77 @@ fn lower_text_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
         ));
     }
 
-    let (mut pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
-    let content_expr = if let Some(ref analysis) = el.text_arg {
-        // First positional arg is a string literal analyzed by `view-syntax`.
-        if !pos_args.is_empty() {
-            pos_args.remove(0);
-        }
-        let span = el
-            .args
-            .as_ref()
-            .and_then(|a| a.first())
-            .map_or_else(|| flat.first_span(el.span), |a| flat.first_span(a.value().span));
-        interp::lower_string_analysis(analysis, span)?
-    } else if !pos_args.is_empty() {
-        pos_args.remove(0)
-    } else {
-        quote! { "" }
-    };
+    let raw_args = el.args.as_deref().unwrap_or(&[]);
+    let pos_count = raw_args
+        .iter()
+        .filter(|a| matches!(a, ViewArg::Positional { .. }))
+        .count();
 
-    if !pos_args.is_empty() {
+    let mut lowered_pos: Vec<(Vec<TokenStream>, TokenStream)> = Vec::with_capacity(pos_count);
+    let mut named_args: Vec<LoweredNamedArg> = Vec::new();
+    let mut saw_unattributed_pos = false;
+
+    for (idx, arg) in raw_args.iter().enumerate() {
+        match arg {
+            ViewArg::Positional { attrs, value } => {
+                let attr_ts = flat.attr_tokens(attrs);
+                if attr_ts.is_empty() {
+                    saw_unattributed_pos = true;
+                }
+                let span = flat.first_span(value.span);
+                let allow_hoist = attr_ts.is_empty() && pos_count == 1;
+                let expr_hoist = if allow_hoist {
+                    hoist.as_deref_mut()
+                } else {
+                    None
+                };
+                let val_ts = if idx == 0
+                    && let Some(ref analysis) = el.text_arg
+                {
+                    interp::lower_string_analysis(analysis, span, expr_hoist)?
+                } else if let Some(analysis) = arg
+                    .analyze_string_literal()
+                    .map_err(|e| syn::Error::new(span, e.to_string()))?
+                {
+                    interp::lower_string_analysis(&analysis, span, expr_hoist)?
+                } else {
+                    flat.expr_tokens(value)
+                };
+                lowered_pos.push((attr_ts, val_ts));
+            }
+            ViewArg::Named {
+                attrs,
+                name,
+                name_span,
+                value,
+            } => {
+                let attr_ts = flat.attr_tokens(attrs);
+                let method = make_ident(name, flat.first_span(*name_span));
+                let val_ts = flat.expr_tokens(value);
+                named_args.push(LoweredNamedArg {
+                    attrs: attr_ts,
+                    method,
+                    value: val_ts,
+                });
+            }
+        }
+    }
+
+    if lowered_pos.len() > 1 && saw_unattributed_pos {
         return Err(syn::Error::new(
             flat.first_span(el.span),
             "`Text(...)` accepts at most one positional content argument",
         ));
     }
 
-    let init_expr = quote! { ::nativeview_view::Text(#content_expr) };
+    let init_expr = if lowered_pos.is_empty() {
+        quote! { ::nativeview_view::Text("") }
+    } else {
+        let args = lowered_pos.into_iter().map(|(attrs, val)| {
+            quote! { #(#attrs)* #val }
+        });
+        quote! { ::nativeview_view::Text(#(#args),*) }
+    };
     apply_named_args(init_expr, named_args)
 }
 
@@ -390,7 +347,11 @@ fn lower_leaf_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
     apply_named_args(init_expr, named_args)
 }
 
-fn lower_node_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenStream> {
+fn lower_node_element(
+    el: &ElementNode,
+    flat: &FlatTokens,
+    mut hoist: Option<&mut HoistCtx>,
+) -> syn::Result<TokenStream> {
     let (pos_args, named_args) = split_args(el.args.as_deref(), flat)?;
     let init_expr = if pos_args.is_empty() {
         quote! { ::nativeview_view::Node::new() }
@@ -415,7 +376,12 @@ fn lower_node_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
         }
         for child in children {
             let attrs = flat.attr_tokens(child.attrs());
-            let child_expr = lower_node(child, flat)?;
+            let child_hoist = if child.attrs().is_empty() {
+                hoist.as_deref_mut()
+            } else {
+                None
+            };
+            let child_expr = lower_node(child, flat, child_hoist)?;
             stmts.push(quote! {
                 #(#attrs)*
                 { __nv_el = __nv_el.child(#child_expr); }
@@ -423,6 +389,7 @@ fn lower_node_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
         }
         Ok(quote! {
             {
+                #[allow(unused_mut)]
                 let mut __nv_el = #init_expr;
                 #(#stmts)*
                 __nv_el
@@ -436,7 +403,7 @@ fn lower_node_element(el: &ElementNode, flat: &FlatTokens) -> syn::Result<TokenS
         });
         let mut child_chain = Vec::with_capacity(children.len());
         for child in children {
-            let child_expr = lower_node(child, flat)?;
+            let child_expr = lower_node(child, flat, hoist.as_deref_mut())?;
             child_chain.push(quote! { .child(#child_expr) });
         }
         Ok(quote! { #init_expr #(#prop_chain)* #(#child_chain)* })
@@ -472,7 +439,7 @@ fn split_args(
                 value,
             } => {
                 let attr_ts = flat.attr_tokens(attrs);
-                let method = Ident::new(name, flat.first_span(*name_span));
+                let method = make_ident(name, flat.first_span(*name_span));
                 let val_ts = flat.expr_tokens(value);
                 named.push(LoweredNamedArg {
                     attrs: attr_ts,
@@ -504,6 +471,7 @@ fn apply_named_args(
         });
         Ok(quote! {
             {
+                #[allow(unused_mut)]
                 let mut __nv_el = #init_expr;
                 #(#stmts)*
                 __nv_el
@@ -525,7 +493,7 @@ fn build_element_path(el: &ElementNode, flat: &FlatTokens) -> TokenStream {
     let segments: Vec<Ident> = el
         .path_segments
         .iter()
-        .map(|seg| Ident::new(seg, span))
+        .map(|seg| make_ident(seg, span))
         .collect();
     let generics = el.generics.as_ref().map(|g| {
         let g_ts = flat.expr_tokens(g);

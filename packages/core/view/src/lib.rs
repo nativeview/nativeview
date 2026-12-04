@@ -61,8 +61,8 @@ pub use nativeview_view_macros::{component, view, FlatState, ReactiveStore};
 #[doc(hidden)]
 pub mod __macro_support {
     pub use crate::prop::interp::{
-        EagerInterpCapture, EagerSlot, InterpWrap, IntoForVec, ReactiveHandle, ReactiveSlot, Set,
-        Unset,
+        AsReactiveHandle, EagerInterpCapture, EagerSlot, ForKeyWrap, InterpWrap, IntoForVec,
+        OwnedForKey, ReactiveHandle, ReactiveSlot, Set, Unset,
     };
 }
 

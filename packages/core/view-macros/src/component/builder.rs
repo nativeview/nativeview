@@ -2,15 +2,18 @@
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
-use syn::GenericParam;
+use syn::{Attribute, GenericParam};
 
 use super::ComponentProp;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn generate_typestate_builder(
     vis: &syn::Visibility,
     struct_name: &Ident,
     builder_name: &Ident,
     generics: &syn::Generics,
+    shared_attrs: &[Attribute],
+    has_struct_phantom: bool,
     all_props: &[ComponentProp],
     required_props: &[(usize, &ComponentProp)],
     optional_props: &[(usize, &ComponentProp)],
@@ -91,7 +94,10 @@ pub(super) fn generate_typestate_builder(
             __nv_phantom: ::core::marker::PhantomData<fn() -> (#(&#lifetimes_arg (),)* #(#types_arg,)*)>
         }
     });
-    let phantom_field_init = has_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
+    let phantom_field_init =
+        has_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
+    let build_phantom_init =
+        has_struct_phantom.then(|| quote! { __nv_phantom: ::core::marker::PhantomData });
 
     let mut req_setter_impls: Vec<TokenStream> = Vec::new();
     for (req_idx, (_, prop)) in required_props.iter().enumerate() {
@@ -149,6 +155,7 @@ pub(super) fn generate_typestate_builder(
         }
 
         req_setter_impls.push(quote! {
+            #(#shared_attrs)*
             impl<#(#lifetimes_def,)* #(#types_def,)* #(#other_req_params,)* #(#consts_def,)*>
                 #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#src_req_args,)* #(#consts_arg,)*>
                 #where_clause
@@ -185,6 +192,7 @@ pub(super) fn generate_typestate_builder(
         .collect();
 
     quote! {
+        #(#shared_attrs)*
         #[allow(non_camel_case_types)]
         #vis struct #builder_name<#(#lifetimes_def,)* #(#types_def,)* #(#req_params,)* #(#consts_def,)*>
             #where_clause
@@ -193,6 +201,7 @@ pub(super) fn generate_typestate_builder(
             #phantom_field_def
         }
 
+        #(#shared_attrs)*
         impl #orig_impl_generics #struct_name #orig_ty_generics #where_clause {
             #[inline]
             pub fn builder(
@@ -206,6 +215,7 @@ pub(super) fn generate_typestate_builder(
 
         #(#req_setter_impls)*
 
+        #(#shared_attrs)*
         impl<#(#lifetimes_def,)* #(#types_def,)* #(#req_params,)* #(#consts_def,)*>
             #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#req_params,)* #(#consts_arg,)*>
             #where_clause
@@ -213,6 +223,7 @@ pub(super) fn generate_typestate_builder(
             #(#opt_setter_methods)*
         }
 
+        #(#shared_attrs)*
         impl #orig_impl_generics
             #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
@@ -221,10 +232,12 @@ pub(super) fn generate_typestate_builder(
             pub fn build(self) -> #struct_name #orig_ty_generics {
                 #struct_name {
                     #(#build_fields,)*
+                    #build_phantom_init
                 }
             }
         }
 
+        #(#shared_attrs)*
         impl #orig_impl_generics ::nativeview_view::View
             for #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
