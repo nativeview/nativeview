@@ -71,6 +71,25 @@ public enum {{ namespace }} {
 {%- for (f, kind) in t.resource_fields() %}
         public static let {{ spell::camel(f.name()) }}ResourceKind = Key64(lo: {{ kind.lo_hex() }}, hi: {{ kind.hi_hex() }})
 {%- endfor %}
+{%- if let Some(ev) = t.event_enum %}
+
+        /// `{{ t.desc.name }}` event discriminants (`EventId` values).
+        public enum Event: UInt32, Sendable, CaseIterable {
+{%- for (n, id, _bit) in ev.variants %}
+            case {{ swift::variant(n) }} = {{ id }}
+{%- endfor %}
+
+            /// Corresponding bit in `{{ t.ident }}.eventsWord`.
+            public var eventBit: UInt32 { 1 << rawValue }
+        }
+
+        /// `{{ t.desc.name }}` `EventSet` listener bits.
+        public enum Listeners {
+{%- for (n, _id, bit) in ev.variants %}
+            public static let {{ swift::variant(n) }}: UInt32 = 0x{{ "{:X}"|format(bit) }}
+{%- endfor %}
+        }
+{%- endif %}
     }
 {%- endfor %}
 {%- if nest_value_sets && !value_sets.is_empty() %}

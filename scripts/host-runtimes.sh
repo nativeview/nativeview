@@ -130,7 +130,7 @@ suite_host_dart() {
   )
   # Pure-Dart module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
   local mod pkg mod_dir extra_pkg
-  for mod in canvas svg blur charts date-text gauge progress toggle media-fit image; do
+  for mod in canvas svg blur charts date-text gauge progress toggle media-fit image text-input; do
     if [ "$mod" = "media-fit" ]; then
       pkg="nve_media_fit"
     else

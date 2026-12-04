@@ -63,6 +63,17 @@ NVE_TABLE_CONST NveFieldSpec NVE_TABLE_{{ t.screaming }}_{{ spell::screaming(f.n
 #define NVE_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }}_RESOURCE_KIND {{ kind.hex() }}ULL
 {%- endfor %}
 #endif /* NVE_TABLE_{{ t.screaming }}_DEFINED */
+{%- if let Some(ev) = t.event_enum %}
+#ifndef NVE_ENUM_NVE_{{ ev.screaming }}_DEFINED
+#define NVE_ENUM_NVE_{{ ev.screaming }}_DEFINED
+/* `{{ t.desc.name }}` event discriminants (`EventId` values). */
+typedef enum Nve{{ ev.name }} {
+{%- for (n, id, _bit) in ev.variants %}
+  NVE_{{ ev.screaming }}_{{ spell::screaming(n) }} = {{ id }},
+{%- endfor %}
+} Nve{{ ev.name }};
+#endif
+{%- endif %}
 {% endfor %}
 {%- for s in value_sets %}
 /* `{{ s.name }}` {% if s.flags %}bits{% else %}values{% endif %}. */

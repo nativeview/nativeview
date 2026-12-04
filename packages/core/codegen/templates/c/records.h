@@ -3,11 +3,14 @@
 {%- if let Some(doc) = e.doc %}
 /* {{ spell::one_line(doc) }} */
 {%- endif %}
+#ifndef NVE_ENUM_{{ spell::screaming(e.name) }}_DEFINED
+#define NVE_ENUM_{{ spell::screaming(e.name) }}_DEFINED
 typedef enum {{ e.name }} {
 {%- for v in e.variants %}
   {{ model::c_enum_prefix(e) }}{{ spell::screaming(v.name) }} = {{ spell::int(v.value) }},
 {%- endfor %}
 } {{ e.name }};
+#endif
 {% endmacro -%}
 
 {%- macro typedefs(records) %}

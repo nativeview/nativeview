@@ -944,6 +944,20 @@
         ]
       },
       {
+        "id": "text-input",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
+          "dart": "verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Standalone nve.text_input table (13 words with trailing value_gen), TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language foundations: C++20 nve::text_input_cxx (ControlledText + hints), SwiftPM NveTextInputApple (NveControlledTextState + NveTextInputHints), Android Gradle nve-text-input-android (NveTextInputHints), and pure-Dart nve_text_input_dart (VM + dart2js)."
+      },
+      {
         "id": "toggle",
         "category": "ui-primitive",
         "level": "L2",

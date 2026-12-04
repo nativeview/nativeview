@@ -61,6 +61,14 @@ abstract final class {{ t.ident }}Table {
 {%- for (f, kind) in t.resource_fields() %}
   static const Key64 {{ spell::camel(f.name()) }}ResourceKind = Key64({{ kind.lo_hex() }}, {{ kind.hi_hex() }});
 {%- endfor %}
+{%- if let Some(ev) = t.event_enum %}
+{%- for (n, id, _bit) in ev.variants %}
+  static const int event{{ spell::pascal(n) }} = {{ id }};
+{%- endfor %}
+{%- for (n, _id, bit) in ev.variants %}
+  static const int listener{{ spell::pascal(n) }} = {{ bit }};
+{%- endfor %}
+{%- endif %}
 }
 {%- endfor %}
 {%- for s in value_sets %}

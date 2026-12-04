@@ -1,0 +1,157 @@
+// NVE text-input module: controlled native text fields (`nve::text_input::ControlledText`).
+//
+// A native text widget (`GtkEntry`, a Win32 `EDIT`, a Qt `QLineEdit`, ...) displays the app's
+// `nve.text_input.value` while being edited by the user at the same time. `ControlledText`
+// decides, per published value (and optional `value_gen`) and per native edit, whether the widget
+// must show the app's value and whether an edit is dispatched as `TextInputEvent::Change`: an app
+// that echoes, transforms, or rejects input never fights the user's caret or IME composition, and
+// host writes are never reported as user edits.
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace nve::text_input {
+
+class ControlledText {
+ public:
+  /// The widget now shows `text` after a change notification; `true` when it is a user edit to
+  /// dispatch as `TextInputEvent::Change` (not a host write, not a repeat of the last dispatched
+  /// text).
+  [[nodiscard]] bool user_edited(std::string_view text) {
+    if (writing_ || text == dispatched_) return false;
+    dispatched_.assign(text);
+    if (in_flight_.size() == kMaxInFlight) in_flight_.erase(in_flight_.begin());
+    in_flight_.emplace_back(text);
+    return true;
+  }
+
+  /// The app published `value` while the widget shows `shown`; `true` when the host must write
+  /// `value` into the widget (wrap the write in `host_write()`): on the first publish, and when
+  /// the app changed the value to something that is neither its last value nor the shown text.
+  /// Echoes of in-flight edits (the latest or, paired, an older one) are absorbed.
+  [[nodiscard]] bool app_published(std::string_view value, std::string_view shown) {
+    bool write = false;
+    if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
+      in_flight_.erase(in_flight_.begin(), echo + 1);
+    } else if (!synced_ || (value != app_value_ && value != shown)) {
+      dispatched_.assign(value);
+      in_flight_.clear();
+      write = true;
+    }
+    app_value_.assign(value);
+    synced_ = true;
+    return write;
+  }
+
+  /// Generation-aware publish sync using `nve.text_input.value_gen`.
+  ///
+  /// When `value_gen` changes after the initial sync, the app explicitly requested a controlled
+  /// reset (even if `value == app_value_`): in-flight echoes are discarded, `dispatched_` and
+  /// `app_value_` reset to `value`, and `true` is returned whenever the widget does not already
+  /// display `value`. When `value_gen` is unchanged, falls back to [`app_published`].
+  [[nodiscard]] bool app_published_with_gen(std::string_view value, uint32_t value_gen, std::string_view shown) {
+    if (synced_ && value_gen != last_value_gen_) {
+      last_value_gen_ = value_gen;
+      dispatched_.assign(value);
+      in_flight_.clear();
+      app_value_.assign(value);
+      return value != shown;
+    }
+    last_value_gen_ = value_gen;
+    return app_published(value, shown);
+  }
+
+  /// Synchronous answer: the `Change` dispatch for the last edit returned and the app's current
+  /// value is `value` (republished or not). `true` when the host must write `value` into the
+  /// widget (the app transformed or rejected the edit).
+  [[nodiscard]] bool app_answered(std::string_view value) {
+    std::string answer(value);  // `value` may view `app_value_` itself
+    synced_ = true;
+    in_flight_.clear();
+    const bool write = answer != dispatched_;
+    if (write) dispatched_ = answer;
+    app_value_ = std::move(answer);
+    return write;
+  }
+
+  [[nodiscard]] const std::string& app_value() const noexcept { return app_value_; }
+  [[nodiscard]] uint32_t last_value_gen() const noexcept { return last_value_gen_; }
+
+  /// Scope of a host write into the widget: change notifications raised inside are not edits.
+  class HostWrite {
+   public:
+    explicit HostWrite(ControlledText& t) noexcept : t_(t), prev_(t.writing_) { t_.writing_ = true; }
+    ~HostWrite() { t_.writing_ = prev_; }
+    HostWrite(const HostWrite&) = delete;
+    HostWrite& operator=(const HostWrite&) = delete;
+
+   private:
+    ControlledText& t_;
+    bool prev_;
+  };
+  [[nodiscard]] HostWrite host_write() noexcept { return HostWrite(*this); }
+
+  [[nodiscard]] bool writing() const noexcept { return writing_; }
+
+ private:
+  static constexpr size_t kMaxInFlight = 32u;
+
+  std::string app_value_;               // last value the app published
+  std::string dispatched_;              // last text sent as `Change` (or written by the host)
+  std::vector<std::string> in_flight_;  // dispatched edits not yet echoed, oldest first
+  uint32_t last_value_gen_ = 0u;        // last `nve.text_input.value_gen` observed
+  bool synced_ = false;
+  bool writing_ = false;
+};
+
+/// A controlled field re-found after a `Change` dispatch, with the app's current value.
+template <class Field>
+struct ControlledAnswer {
+  Field* field = nullptr;          // null: the field is gone, or the app answers asynchronously
+  ControlledText* text = nullptr;  // `field`'s controller
+  std::string_view value;          // the app's value now (republished or kept)
+};
+
+/// Outcome of `dispatch_controlled_edit`.
+struct ControlledEdit {
+  bool dispatched = false;  // the widget's text was a user edit, sent as `Change`
+  bool changed = false;     // the dispatch changed the scene
+  bool alive = false;       // the field survived the dispatch (and the app answered synchronously)
+  bool written = false;     // the app transformed or rejected the edit: its value was written back
+};
+
+/// The shared controlled-edit path for a native field showing `current` after a change
+/// notification:
+///  1. `text.user_edited(current)`: host writes and repeats are not edits;
+///  2. `dispatch(sent)` sends `Change` and pumps. It may destroy the field (the app removes the
+///     input), so neither `text` nor `current` is touched afterwards;
+///  3. `refind()` returns the field by node id as a `ControlledAnswer` (null when gone, or when
+///     the app answers asynchronously: a paired client);
+///  4. a transformed or rejected edit (`ControlledText::app_answered`) is written back through
+///     `write(field, value)`, inside a `HostWrite` scope.
+template <class Field, class Dispatch, class Refind, class Write>
+ControlledEdit dispatch_controlled_edit(ControlledText& text, std::string_view current, Dispatch&& dispatch,
+                                        Refind&& refind, Write&& write) {
+  ControlledEdit out;
+  if (!text.user_edited(current)) return out;
+  const std::string sent(current);  // `current` may view the field's own storage
+  out.dispatched = true;
+  out.changed = dispatch(std::string_view(sent));
+  const ControlledAnswer<Field> answer = refind();
+  if (answer.field == nullptr || answer.text == nullptr) return out;
+  out.alive = true;
+  if (answer.text->app_answered(answer.value)) {
+    const auto scope = answer.text->host_write();
+    write(*answer.field, std::string_view(answer.text->app_value()));
+    out.written = true;
+  }
+  return out;
+}
+
+}  // namespace nve::text_input

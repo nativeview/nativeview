@@ -3323,6 +3323,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-toggle",
  "nve-video",
  "nve-webview",
@@ -4683,6 +4684,14 @@ dependencies = [
 [[package]]
 name = "nve-test-support"
 version = "0.1.0"
+
+[[package]]
+name = "nve-text-input"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-store",
+]
 
 [[package]]
 name = "nve-timer"

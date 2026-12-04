@@ -14,6 +14,18 @@ use nve_hash::Key64;
 use super::model::U64Split;
 use crate::error::CodegenError;
 
+/// 0-based event discriminants and listener bitmasks derived from `TableDesc::events`
+/// (`EventEnum::EVENT_SET`), where every `(name, bit)` has `bit == 1 << id`.
+#[derive(Debug)]
+pub struct EventEnumModel {
+    /// Event enum name, e.g. `TextInputEvent` (derived by stripping `"Set"` from `"TextInputEventSet"`).
+    pub name: String,
+    /// `SCREAMING_SNAKE` prefix, e.g. `TEXT_INPUT_EVENT`.
+    pub screaming: String,
+    /// `(variant_name, event_id, bit_mask)` in declaration order (`bit_mask == 1 << event_id`).
+    pub variants: Vec<(&'static str, u32, u32)>,
+}
+
 /// One word table, validated once so every host constructor accepts its field specs.
 #[derive(Debug)]
 pub struct TableModel<'a> {
@@ -25,6 +37,7 @@ pub struct TableModel<'a> {
     pub key: U64Split,
     pub schema: U64Split,
     pub fields: Vec<FieldModel<'a>>,
+    pub event_enum: Option<EventEnumModel>,
 }
 
 impl TableModel<'_> {
@@ -103,6 +116,7 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             .enumerate()
             .map(|(i, f)| field_model(desc, i, f, words))
             .collect::<Result<Vec<_>, _>>()?;
+        let event_enum = desc.events.map(|set| event_enum_model(desc, set)).transpose()?;
         out.push(TableModel {
             desc,
             screaming: short.replace('.', "_").to_ascii_uppercase(),
@@ -110,9 +124,34 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
             key: U64Split::new(desc.key.0),
             schema: U64Split::new(desc.schema_hash),
             fields,
+            event_enum,
         });
     }
     Ok(out)
+}
+
+fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<EventEnumModel, CodegenError> {
+    if set.values.is_empty() {
+        return Err(table_error(desc, "the `EventSet` must have at least one variant"));
+    }
+    let name = set
+        .name
+        .strip_suffix("Set")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(set.name)
+        .to_owned();
+    let mut variants = Vec::with_capacity(set.values.len());
+    for &(variant, bit) in set.values {
+        if !bit.is_power_of_two() {
+            return Err(table_error(
+                desc,
+                &format!("event `{variant}` mask `{bit}` is not a single bit"),
+            ));
+        }
+        variants.push((variant, bit.trailing_zeros(), bit));
+    }
+    let screaming = super::spell::screaming(&name);
+    Ok(EventEnumModel { name, screaming, variants })
 }
 
 /// The hidden words (explicit mask, `EventSet`) agree with the table flags and stay field-free.

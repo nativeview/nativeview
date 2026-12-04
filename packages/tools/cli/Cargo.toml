@@ -49,6 +49,7 @@ nve-progress = { workspace = true }
 nve-secure-store = { workspace = true }
 nve-svg = { workspace = true }
 nve-system-env = { workspace = true }
+nve-text-input = { workspace = true }
 nve-toggle = { workspace = true }
 nve-video = { workspace = true }
 nve-webview = { workspace = true }
