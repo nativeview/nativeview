@@ -597,7 +597,10 @@ fn open_private_dir(dir: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
     }
     // SAFETY: `fstat` succeeded and initialized `st`.
     let st = unsafe { st.assume_init() };
-    if (st.st_mode & libc::S_IFMT) != libc::S_IFDIR {
+    // 32-bit Android (`armv7`, `i686`) types `st_mode` as `u32` and `S_IFMT`/`S_IFDIR` as `u16`.
+    #[allow(clippy::useless_conversion)]
+    let is_dir = (u32::from(st.st_mode) & u32::from(libc::S_IFMT)) == u32::from(libc::S_IFDIR);
+    if !is_dir {
         return Err(std::io::Error::other(format!(
             "staging path {} is not a directory",
             dir.display()
