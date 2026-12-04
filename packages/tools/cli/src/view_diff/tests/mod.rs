@@ -1,6 +1,7 @@
 //! Unit tests for `view_diff` covering direct-root text/style/prop patching, composite fallback,
 //! control flow, non-`view!` Rust code rejection, and multiple/nested `view!` ordinals.
 
+mod regressions;
 mod roundtrip;
 
 use nativeview_engine::HotPatchMsg;
@@ -154,7 +155,15 @@ fn card() -> impl View {
         .replace("padding_horizontal: 10.0", "padding_horizontal: 24.0")
         .replace("Length::points(200.0)", "Length::points(320.0)");
 
-    let msgs = expect_tier1(diff_view_source("src/card.rs", base, &edited, 11));
+    let outcome = diff_view_source("src/card.rs", base, &edited, 11);
+    let ViewDiffOutcome::Tier1Patch { patch, messages: msgs } = outcome else {
+        unreachable!("expected Tier1Patch, got {outcome:?}");
+    };
+    assert!(
+        patch.log_lines().iter().any(|l| l.contains("test_id \"root-col\"")),
+        "expected test_id in watch log lines: {:?}",
+        patch.log_lines()
+    );
     assert_eq!(msgs.len(), 7, "expected one TemplatePatch per edited direct-root element");
 
     let find_msg = |path: &[u16]| {
@@ -194,7 +203,10 @@ fn card() -> impl View {
     else {
         unreachable!();
     };
-    assert_eq!(target_test_id.as_deref(), Some("root-col"));
+    assert!(
+        target_test_id.is_none(),
+        "keyed AnchorKey patches must not set target_test_id fallback"
+    );
     let cv = RowPatchView::from_words(row_patch_words).expect("valid Column RowPatch");
     assert_eq!(cv.get_prop(Layout::PADDING_TOP), Some(Length::points(20.0)));
     assert_eq!(cv.get_prop(Layout::ROW_GAP), Some(Length::points(16.0)));

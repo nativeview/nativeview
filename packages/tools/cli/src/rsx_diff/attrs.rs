@@ -286,8 +286,8 @@ keyword_enum!(ALIGN_ITEMS: AlignItems | FlexAlign = nativeview_tables::tables::A
 keyword_enum!(ALIGN_SELF: AlignSelf = nativeview_tables::tables::AlignSelf {
     Auto, Stretch, FlexStart, Center, FlexEnd, Baseline,
 });
-keyword_enum!(POSITION: PositionMode = nativeview_tables::tables::Position {
-    Static, Relative, Absolute, Sticky,
+keyword_enum!(POSITION: PositionMode | Position = nativeview_tables::tables::Position {
+    Static, Relative, Absolute, Sticky, Fixed,
 });
 keyword_enum!(OVERFLOW: Overflow = nativeview_tables::tables::Overflow {
     Visible, Hidden, Scroll, Auto,

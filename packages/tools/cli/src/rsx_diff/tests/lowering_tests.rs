@@ -186,13 +186,13 @@ fn binary_lowering_checks_domains_including_font_size_floor_and_line_height_over
             ts_arg("position", 0),
             V::Enum {
                 ty: Some("PositionMode".into()),
-                variant: "Fixed".into(),
+                variant: "Floating".into(),
             },
         ),
         (
             ts_arg("position", 0),
             V::Enum {
-                ty: Some("Position".into()),
+                ty: Some("Overflow".into()),
                 variant: "Relative".into(),
             },
         ),
@@ -302,4 +302,73 @@ fn binary_lowering_checks_domains_including_font_size_floor_and_line_height_over
     assert_eq!(rp.get_prop(Layout::PADDING_TOP), Some(Length::points(0.0)));
     assert_eq!(rp.get_prop(Visual::OPACITY), Some(1.0));
     assert_eq!(rp.get_prop(Visual::Z_INDEX), Some(Some(i32::MAX)));
+}
+
+#[test]
+fn position_fixed_and_newer_style_builder_methods_are_classified_correctly() {
+    use super::{assert_tier2_reason, diff_rsx_source, element_with, expect_patch};
+
+    let patch_attr = |old_attr: &str, new_attr: &str| {
+        expect_patch(diff_rsx_source(
+            "demo.rs",
+            &element_with(old_attr),
+            &element_with(new_attr),
+            1,
+        ))
+    };
+
+    assert_eq!(
+        patch_attr(
+            "nv_style: TypedStyle::new().position(Position::Relative),",
+            "nv_style: TypedStyle::new().position(Position::Fixed),",
+        )
+        .prop(Layout::POSITION),
+        Some(Position::Fixed)
+    );
+
+    assert_eq!(
+        patch_attr(
+            "nv_style: TypedStyle::new().position(PositionMode::Static),",
+            "nv_style: TypedStyle::new().position(PositionMode::Fixed),",
+        )
+        .prop(Layout::POSITION),
+        Some(Position::Fixed)
+    );
+
+    // Newer disjoint builder methods must not block unrelated Tier-1 edits in the same chain.
+    let disjoint_old = "nv_style: TypedStyle::new()\
+        .user_select(UserSelect::None)\
+        .overscroll_behavior(OverscrollBehavior::Contain)\
+        .overscroll_behavior_x(OverscrollBehavior::None)\
+        .overscroll_behavior_y(OverscrollBehavior::Auto)\
+        .overflow_anchor(OverflowAnchor::None)\
+        .container_inline_size()\
+        .at_container(ContainerQuery::min_width(400.0), patch)\
+        .capture_on_primary_down()\
+        .pointer_events_none()\
+        .on_drag_over(drag_patch)\
+        .drag_over(drag_patch)\
+        .padding(8.0),";
+    let disjoint_new = disjoint_old.replace(".padding(8.0)", ".padding(16.0)");
+    assert_eq!(
+        patch_attr(disjoint_old, &disjoint_new).prop(Layout::PADDING_TOP),
+        Some(Length::points(16.0))
+    );
+
+    // `z_index_auto`, `position_static`, and `position_fixed` shadow earlier setters on their slots.
+    assert_tier2_reason(
+        &element_with("nv_style: TypedStyle::new().z_index(10).z_index_auto(),"),
+        &element_with("nv_style: TypedStyle::new().z_index(20).z_index_auto(),"),
+        "outside",
+    );
+    assert_tier2_reason(
+        &element_with("nv_style: TypedStyle::new().position(Position::Relative).position_fixed(),"),
+        &element_with("nv_style: TypedStyle::new().position(Position::Absolute).position_fixed(),"),
+        "outside",
+    );
+    assert_tier2_reason(
+        &element_with("nv_style: TypedStyle::new().position(Position::Relative).position_static(),"),
+        &element_with("nv_style: TypedStyle::new().position(Position::Absolute).position_static(),"),
+        "outside",
+    );
 }

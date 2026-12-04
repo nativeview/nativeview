@@ -23,6 +23,7 @@ pub(crate) mod patch;
 mod strings;
 pub(crate) mod typed_style_chain;
 mod value_lower;
+pub(crate) mod workspace;
 
 #[cfg(test)]
 pub(crate) mod fixture;

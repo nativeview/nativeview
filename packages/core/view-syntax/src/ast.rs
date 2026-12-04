@@ -185,10 +185,12 @@ impl ElementNode {
         self.leading_colon || self.path_segments.len() > 1
     }
 
-    /// Returns `true` iff this element is an unqualified Tier-1 direct-root primitive.
+    /// Returns `true` iff this element is an unqualified, non-generic Tier-1 direct-root primitive.
     #[inline]
     pub fn is_direct_root_patchable(&self) -> bool {
-        !self.is_path_qualified() && is_direct_root_patchable(self.tag_name())
+        !self.is_path_qualified()
+            && self.generics.is_none()
+            && is_direct_root_patchable(self.tag_name())
     }
 
     /// Borrows the pre-computed [`StringAnalysis`] for an unqualified `Text("...")` literal arg.
@@ -367,5 +369,32 @@ fn assign_block(block: &mut ViewBlock, rel_file: &str, ordinal: u32, stack: &mut
             }
         }
         stack.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ast::ViewNode;
+    use crate::parser::parse_view_body;
+
+    #[test]
+    fn element_with_generics_is_not_direct_root_patchable() {
+        let block = parse_view_body("Column(gap: 8.0) Column::<i32>(gap: 8.0) ::Column(gap: 8.0)")
+            .expect("parse elements");
+        assert_eq!(block.children.len(), 3);
+        let ViewNode::Element(plain) = &block.children[0] else {
+            panic!("expected plain Column");
+        };
+        let ViewNode::Element(generic) = &block.children[1] else {
+            panic!("expected generic Column");
+        };
+        let ViewNode::Element(leading) = &block.children[2] else {
+            panic!("expected ::Column");
+        };
+        assert!(plain.is_direct_root_patchable());
+        assert!(generic.generics.is_some());
+        assert!(!generic.is_direct_root_patchable());
+        assert!(leading.leading_colon);
+        assert!(!leading.is_direct_root_patchable());
     }
 }

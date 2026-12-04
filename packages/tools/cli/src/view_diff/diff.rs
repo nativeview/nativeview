@@ -2,12 +2,16 @@
 
 use nativeview_view_syntax::{
     ByteSpan, ElementNode, IfCond, Lex, ParsedViewCall, StringAnalysis, ViewArg, ViewBlock,
-    ViewNode, analyze_string_literal, normalize_rel_file, scan_file_views,
+    ViewNode, scan_lex_views, workspace_rel_file,
 };
 
 use super::ViewDiffOutcome;
 use super::patch::{TypedViewPatch, ViewAnchorTarget, ViewTextChange};
-use super::props::{diff_direct_root_args, single_string_token};
+use super::props::diff_direct_root_args;
+use super::tokens::{
+    compute_call_nesting, lex_streams_equal, match_tokens_skipping_spans, single_string_token,
+    token_range_for_span,
+};
 
 /// Diffs `old_src` against `new_src` for a `.rs` file at `rel_file` containing `view! { ... }`
 /// blocks and classifies the edit as [`ViewDiffOutcome::NoOp`], [`ViewDiffOutcome::Tier1Patch`],
@@ -43,24 +47,20 @@ pub fn diff_view_source(
         return ViewDiffOutcome::NoOp;
     }
 
-    let norm_rel = normalize_rel_file(rel_file);
-    let old_calls = match scan_file_views(old_src, &norm_rel) {
-        Ok(calls) => calls,
-        Err(err) => {
-            return ViewDiffOutcome::NeedsRebuild {
-                reason: format!("baseline view! parse error: {err}"),
-            };
-        }
-    };
-    let new_calls = match scan_file_views(new_src, &norm_rel) {
-        Ok(calls) => calls,
-        Err(err) => {
-            return ViewDiffOutcome::NeedsRebuild {
-                reason: format!("view! parse error: {err}"),
-            };
-        }
-    };
+    let norm_rel = workspace_rel_file(rel_file, "");
+    let old_calls = scan_lex_views(&old_lex, &norm_rel);
+    let new_calls = scan_lex_views(&new_lex, &norm_rel);
+    diff_scanned_views(&old_lex, &new_lex, &old_calls, &new_calls, generation)
+}
 
+/// Diffs already-tokenized and already-scanned `view!` invocations (zero redundant lexing/parsing).
+pub(super) fn diff_scanned_views(
+    old_lex: &Lex<'_>,
+    new_lex: &Lex<'_>,
+    old_calls: &[ParsedViewCall],
+    new_calls: &[ParsedViewCall],
+    generation: u64,
+) -> ViewDiffOutcome {
     if old_calls.len() != new_calls.len() {
         return ViewDiffOutcome::NeedsRebuild {
             reason: format!(
@@ -76,8 +76,8 @@ pub fn diff_view_source(
         };
     }
 
-    let (old_parents, old_children) = compute_call_nesting(&old_calls);
-    let (new_parents, new_children) = compute_call_nesting(&new_calls);
+    let (old_parents, old_children) = compute_call_nesting(old_calls);
+    let (new_parents, new_children) = compute_call_nesting(new_calls);
     if old_parents != new_parents {
         return ViewDiffOutcome::NeedsRebuild {
             reason: "nested view! structure changed".to_owned(),
@@ -99,21 +99,35 @@ pub fn diff_view_source(
         .collect();
 
     if let Err(reason) = match_tokens_skipping_spans(
-        &old_lex,
+        old_lex,
         0..old_lex.len(),
         &old_top_bodies,
-        &new_lex,
+        new_lex,
         0..new_lex.len(),
         &new_top_bodies,
     ) {
         return ViewDiffOutcome::NeedsRebuild { reason };
     }
 
+    // Track every call nested inside an unparsed (`Err`) ancestor so no nested `view!` inside an
+    // unparsed outer `view!` can ever emit a Tier-1 patch (the ancestor compares its entire raw
+    // body token stream without skipping nested spans).
+    let mut under_err_ancestor = vec![false; old_calls.len()];
+    for idx in 0..old_calls.len() {
+        if let Some(parent) = old_parents[idx]
+            && (under_err_ancestor[parent]
+                || old_calls[parent].body.is_err()
+                || new_calls[parent].body.is_err())
+        {
+            under_err_ancestor[idx] = true;
+        }
+    }
+
     let mut ctx = DiffCtx {
-        old_lex: &old_lex,
-        new_lex: &new_lex,
-        old_calls: &old_calls,
-        new_calls: &new_calls,
+        old_lex,
+        new_lex,
+        old_calls,
+        new_calls,
         old_children: &old_children,
         new_children: &new_children,
         patch: TypedViewPatch::default(),
@@ -125,6 +139,9 @@ pub fn diff_view_source(
                 reason: "view! ordinal alignment changed".to_owned(),
             };
         }
+        if under_err_ancestor[call_idx] {
+            continue;
+        }
         match (&old_calls[call_idx].body, &new_calls[call_idx].body) {
             (Ok(old_root), Ok(new_root)) => {
                 if let Err(reason) = diff_block(&mut ctx, call_idx, old_root, new_root) {
@@ -132,11 +149,11 @@ pub fn diff_view_source(
                 }
             }
             (Err(_), Err(_)) => {
-                if !ctx.exprs_token_equal(
-                    call_idx,
-                    old_calls[call_idx].body_span,
-                    new_calls[call_idx].body_span,
-                ) {
+                let old_range = token_range_for_span(old_lex, old_calls[call_idx].body_span);
+                let new_range = token_range_for_span(new_lex, new_calls[call_idx].body_span);
+                if match_tokens_skipping_spans(old_lex, old_range, &[], new_lex, new_range, &[])
+                    .is_err()
+                {
                     return ViewDiffOutcome::NeedsRebuild {
                         reason: "unparsed view! block changed".to_owned(),
                     };
@@ -197,14 +214,19 @@ impl<'a> DiffCtx<'a> {
         single_string_token(self.new_lex, span)
     }
 
-    pub(super) fn single_old_string_analysis(
+    /// Returns `true` iff two `#[...]` attribute lists have equal length and pairwise identical
+    /// Rust tokens.
+    pub(super) fn attrs_token_equal(
         &self,
-        span: ByteSpan,
-    ) -> Result<Option<StringAnalysis>, nativeview_view_syntax::SyntaxError> {
-        let Some((raw, is_raw)) = self.single_old_string_tok(span) else {
-            return Ok(None);
-        };
-        analyze_string_literal(raw, is_raw).map(Some)
+        call_idx: usize,
+        old_attrs: &[ByteSpan],
+        new_attrs: &[ByteSpan],
+    ) -> bool {
+        old_attrs.len() == new_attrs.len()
+            && old_attrs
+                .iter()
+                .zip(new_attrs.iter())
+                .all(|(a, b)| self.exprs_token_equal(call_idx, *a, *b))
     }
 
     /// Returns `true` iff `old_span` and `new_span` have identical Rust tokens (ignoring comments,
@@ -277,6 +299,12 @@ fn diff_node(
     old_node: &ViewNode,
     new_node: &ViewNode,
 ) -> Result<(), String> {
+    if !ctx.attrs_token_equal(call_idx, old_node.attrs(), new_node.attrs()) {
+        return Err(format!(
+            "node attribute changed inside view! (line {})",
+            ctx.new_line(new_node.span().start)
+        ));
+    }
     if old_node.anchor() != new_node.anchor() {
         return Err(format!(
             "AST anchor path changed inside view! (line {})",
@@ -290,11 +318,6 @@ fn diff_node(
                 (StringAnalysis::Static(old_s), StringAnalysis::Static(new_s)) => {
                     if old_s == new_s {
                         return Ok(());
-                    }
-                    if old_s.is_empty() {
-                        return Err(format!(
-                            "empty static text literal cannot be matched uniquely (line {line})"
-                        ));
                     }
                     ctx.patch.text_changes.push(ViewTextChange {
                         target: ViewAnchorTarget {
@@ -383,6 +406,9 @@ fn diff_node(
             }
             for (oa, na) in old_m.arms.iter().zip(new_m.arms.iter()) {
                 let arm_line = ctx.new_line(na.span.start);
+                if !ctx.attrs_token_equal(call_idx, &oa.attrs, &na.attrs) {
+                    return Err(format!("`match` arm attribute changed (line {arm_line})"));
+                }
                 if !ctx.exprs_token_equal(call_idx, oa.pat.span, na.pat.span) {
                     return Err(format!("`match` arm pattern changed (line {arm_line})"));
                 }
@@ -423,15 +449,30 @@ fn diff_element(
     new_el: &ElementNode,
 ) -> Result<(), String> {
     let line = ctx.new_line(new_el.span.start);
-    if old_el.path_segments != new_el.path_segments {
+    if old_el.leading_colon != new_el.leading_colon || old_el.path_segments != new_el.path_segments
+    {
         return Err(format!(
-            "element tag changed (`{}` -> `{}`) (line {line})",
+            "element tag changed (`{}{}` -> `{}{}`) (line {line})",
+            if old_el.leading_colon { "::" } else { "" },
             old_el.path_segments.join("::"),
+            if new_el.leading_colon { "::" } else { "" },
+            new_el.path_segments.join("::"),
+        ));
+    }
+
+    let generics_match = match (&old_el.generics, &new_el.generics) {
+        (None, None) => true,
+        (Some(og), Some(ng)) => ctx.exprs_token_equal(call_idx, og.span, ng.span),
+        _ => false,
+    };
+    if !generics_match {
+        return Err(format!(
+            "element generics changed on `{}` (line {line})",
             new_el.path_segments.join("::")
         ));
     }
 
-    if old_el.is_direct_root_patchable() {
+    if old_el.is_direct_root_patchable() && new_el.is_direct_root_patchable() {
         diff_direct_root_args(ctx, call_idx, old_el, new_el)?;
     } else {
         verify_composite_args_unchanged(ctx, call_idx, old_el, new_el)?;
@@ -476,11 +517,7 @@ fn verify_composite_args_unchanged(
                     value: ne,
                 },
             ) => {
-                oa.len() == na.len()
-                    && oa
-                        .iter()
-                        .zip(na.iter())
-                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                ctx.attrs_token_equal(call_idx, oa, na)
                     && ctx.exprs_token_equal(call_idx, oe.span, ne.span)
             }
             (
@@ -497,11 +534,7 @@ fn verify_composite_args_unchanged(
                     ..
                 },
             ) => {
-                oa.len() == na.len()
-                    && oa
-                        .iter()
-                        .zip(na.iter())
-                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                ctx.attrs_token_equal(call_idx, oa, na)
                     && on == nn
                     && ctx.exprs_token_equal(call_idx, ov.span, nv.span)
             }
@@ -514,102 +547,4 @@ fn verify_composite_args_unchanged(
         }
     }
     Ok(())
-}
-
-fn lex_streams_equal(a: &Lex<'_>, b: &Lex<'_>) -> bool {
-    a.len() == b.len()
-        && (0..a.len()).all(|i| a.kind(i) == b.kind(i) && a.text(i) == b.text(i))
-}
-
-fn token_range_for_span(lex: &Lex<'_>, span: ByteSpan) -> std::ops::Range<usize> {
-    let start = lex.tokens.partition_point(|t| t.start < span.start);
-    let end = lex.tokens.partition_point(|t| t.end <= span.end);
-    start..end.max(start)
-}
-
-/// Computes parent and direct-child nesting indices for pre-order `ParsedViewCall`s.
-fn compute_call_nesting(calls: &[ParsedViewCall]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) {
-    let mut parents = vec![None; calls.len()];
-    let mut children = vec![Vec::new(); calls.len()];
-    let mut stack: Vec<usize> = Vec::new();
-    for (idx, call) in calls.iter().enumerate() {
-        while let Some(&top) = stack.last() {
-            if calls[top].macro_span.end <= call.macro_span.start {
-                stack.pop();
-            } else {
-                break;
-            }
-        }
-        if let Some(&parent) = stack.last() {
-            parents[idx] = Some(parent);
-            children[parent].push(idx);
-        }
-        stack.push(idx);
-    }
-    (parents, children)
-}
-
-/// Verifies every token in `old_lex[old_range]` outside `old_skip` matches 1:1 with every token in
-/// `new_lex[new_range]` outside `new_skip`.
-fn match_tokens_skipping_spans(
-    old_lex: &Lex<'_>,
-    old_range: std::ops::Range<usize>,
-    old_skip: &[ByteSpan],
-    new_lex: &Lex<'_>,
-    new_range: std::ops::Range<usize>,
-    new_skip: &[ByteSpan],
-) -> Result<(), String> {
-    let mut oi = old_range.start;
-    let mut ni = new_range.start;
-    let mut os_idx = 0usize;
-    let mut ns_idx = 0usize;
-
-    loop {
-        oi = advance_past_skips(old_lex, oi, old_range.end, old_skip, &mut os_idx);
-        ni = advance_past_skips(new_lex, ni, new_range.end, new_skip, &mut ns_idx);
-        match (oi < old_range.end, ni < new_range.end) {
-            (false, false) => return Ok(()),
-            (true, true) => {
-                if old_lex.kind(oi) != new_lex.kind(ni) || old_lex.text(oi) != new_lex.text(ni) {
-                    let line = new_lex.line_col(new_lex.tokens[ni].start).line;
-                    return Err(format!(
-                        "Rust code outside patchable view! blocks changed (line {line})"
-                    ));
-                }
-                oi += 1;
-                ni += 1;
-            }
-            _ => {
-                let offset = new_lex
-                    .tokens
-                    .get(ni)
-                    .map_or(new_lex.src.len(), |t| t.start);
-                let line = new_lex.line_col(offset).line;
-                return Err(format!(
-                    "Rust code outside patchable view! blocks changed (line {line})"
-                ));
-            }
-        }
-    }
-}
-
-fn advance_past_skips(
-    lex: &Lex<'_>,
-    mut idx: usize,
-    end: usize,
-    skips: &[ByteSpan],
-    skip_idx: &mut usize,
-) -> usize {
-    while idx < end {
-        let tok = lex.tokens[idx];
-        while *skip_idx < skips.len() && skips[*skip_idx].end <= tok.start {
-            *skip_idx += 1;
-        }
-        if *skip_idx < skips.len() && tok.start >= skips[*skip_idx].start {
-            idx += 1;
-            continue;
-        }
-        break;
-    }
-    idx
 }

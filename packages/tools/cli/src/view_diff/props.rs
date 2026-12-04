@@ -3,21 +3,23 @@
 //! props, reusing `rsx_diff`'s attribute registry, const evaluator, and chain scanner.
 
 use nativeview_view_syntax::{
-    ElementNode, ExprSpan, StringAnalysis, Tok as ViewTok, ViewArg, analyze_string_literal,
+    ElementNode, ExprSpan, StringAnalysis, ViewArg, analyze_string_literal, unescape_rust_string,
 };
 
-use crate::rsx_diff::attrs::{
-    AttrSpec, is_test_id_attr, lookup_standalone_attr, lookup_typed_style_arg,
-};
+use crate::rsx_diff::attrs::{AttrSpec, is_test_id_attr, prop_bits};
 use crate::rsx_diff::eval::{TypedAttrValue, evaluate, same_shape};
 use crate::rsx_diff::lexer::{Lex as RsxLex, tokenize as rsx_tokenize};
 use crate::rsx_diff::typed_style_chain::{ChainArgSpan, scan_typed_style_chain_with_aliases};
 
 use super::diff::DiffCtx;
 use super::patch::{ViewAnchorTarget, ViewAttrChange, ViewTextChange};
+use super::prop_specs::{
+    DirectArgOverlap, classify_direct_arg_overlap, is_ext_gap_direct_prop,
+    lookup_direct_float_spec, lookup_view_direct_spec, style_expr_written_bits,
+};
 
-/// Extracts the static interpolation-free `test_id` literal attached to a direct-root element, if
-/// present.
+/// Extracts the static `test_id` Rust string literal attached to a direct-root element (for watch
+/// log formatting only; never emitted as `TemplatePatch::target_test_id` for keyed anchors).
 pub(super) fn extract_static_test_id(
     ctx: &DiffCtx<'_>,
     args: Option<&[ViewArg]>,
@@ -26,8 +28,8 @@ pub(super) fn extract_static_test_id(
     for arg in args {
         if let ViewArg::Named { name, value, .. } = arg
             && is_test_id_attr(name)
-            && let Some(StringAnalysis::Static(s)) =
-                ctx.single_old_string_analysis(value.span).ok().flatten()
+            && let Some((raw, is_raw)) = ctx.single_old_string_tok(value.span)
+            && let Ok(s) = unescape_rust_string(raw, is_raw)
             && !s.is_empty()
         {
             return Some(s);
@@ -63,19 +65,46 @@ pub(super) fn diff_direct_root_args(
         ));
     }
 
-    // Collect bitmasks of direct named style props so we never emit a `style:` chain edit that is
-    // shadowed by a standalone prop (or a standalone prop shadowed by a later standalone prop).
+    // Collect bitmasks for direct props, bidirectional `layout_ext` / unknown props, and `style:` /
+    // `nv_style:` chains so neither a `style:` edit nor a direct prop edit can ever diverge from a
+    // shadowed prop, shorthand, or `.merge*` / non-chain style expression.
     let mut direct_bits_by_arg: Vec<u64> = Vec::with_capacity(old_args.len());
     let mut all_direct_bits = 0u64;
+    let mut direct_always_shadowed = 0u64;
+    let mut has_ext_gap_direct = false;
+    let mut style_arg_count = 0usize;
+    let mut all_style_bits = 0u64;
+
     for arg in old_args {
         let bits = match arg {
-            ViewArg::Named { name, .. } => lookup_view_direct_spec(name).map_or(0, |s| s.bits),
+            ViewArg::Named { name, value, .. } if matches!(name.as_str(), "style" | "nv_style") => {
+                style_arg_count += 1;
+                all_style_bits |= style_expr_written_bits(&value.raw);
+                0
+            }
+            ViewArg::Named { name, .. } => {
+                if is_ext_gap_direct_prop(name) {
+                    has_ext_gap_direct = true;
+                }
+                match classify_direct_arg_overlap(name) {
+                    DirectArgOverlap::Disjoint => 0,
+                    DirectArgOverlap::Shadow(b) => b,
+                    DirectArgOverlap::Bidirectional(b) => {
+                        direct_always_shadowed |= b;
+                        b
+                    }
+                }
+            }
             ViewArg::Positional { .. } => 0,
         };
         direct_bits_by_arg.push(bits);
         all_direct_bits |= bits;
     }
 
+    let is_leaf_text = old_el
+        .children
+        .as_ref()
+        .is_none_or(|c| c.children.is_empty());
     let ordinal = ctx.ordinal(call_idx);
     let test_id = extract_static_test_id(ctx, Some(old_args));
     let make_target = || ViewAnchorTarget {
@@ -98,12 +127,7 @@ pub(super) fn diff_direct_root_args(
                     value: new_expr,
                 },
             ) => {
-                if old_attrs.len() != new_attrs.len()
-                    || !old_attrs
-                        .iter()
-                        .zip(new_attrs.iter())
-                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
-                {
+                if !ctx.attrs_token_equal(call_idx, old_attrs, new_attrs) {
                     return Err(format!(
                         "argument attribute changed on `{}` (line {})",
                         new_el.tag_name(),
@@ -113,8 +137,15 @@ pub(super) fn diff_direct_root_args(
                 if ctx.exprs_token_equal(call_idx, old_expr.span, new_expr.span) {
                     continue;
                 }
+                if !old_attrs.is_empty() {
+                    return Err(format!(
+                        "cfg-attributed argument changed (Tier-2) on `{}` (line {})",
+                        new_el.tag_name(),
+                        ctx.new_line(new_expr.span.start)
+                    ));
+                }
                 if idx == 0 && old_el.tag_name() == "Text" {
-                    diff_text_arg(ctx, old_expr, new_expr, make_target())?;
+                    diff_text_arg(ctx, old_expr, new_expr, is_leaf_text, make_target())?;
                 } else {
                     return Err(format!(
                         "positional argument #{idx} changed on `{}` (line {})",
@@ -137,12 +168,7 @@ pub(super) fn diff_direct_root_args(
                     ..
                 },
             ) => {
-                if old_attrs.len() != new_attrs.len()
-                    || !old_attrs
-                        .iter()
-                        .zip(new_attrs.iter())
-                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
-                {
+                if !ctx.attrs_token_equal(call_idx, old_attrs, new_attrs) {
                     return Err(format!(
                         "argument attribute changed on `{}` (line {})",
                         new_el.tag_name(),
@@ -159,9 +185,23 @@ pub(super) fn diff_direct_root_args(
                 if ctx.exprs_token_equal(call_idx, old_expr.span, new_expr.span) {
                     continue;
                 }
+                if !old_attrs.is_empty() {
+                    return Err(format!(
+                        "cfg-attributed argument changed (Tier-2) on `{}` (line {})",
+                        new_el.tag_name(),
+                        ctx.new_line(new_expr.span.start)
+                    ));
+                }
                 if old_el.tag_name() == "Text" && matches!(old_name.as_str(), "text" | "content") {
-                    diff_text_arg(ctx, old_expr, new_expr, make_target())?;
+                    diff_text_arg(ctx, old_expr, new_expr, is_leaf_text, make_target())?;
                 } else if matches!(old_name.as_str(), "style" | "nv_style") {
+                    if style_arg_count > 1 {
+                        return Err(format!(
+                            "multiple `style` arguments on `{}` changed (Tier-2) (line {})",
+                            new_el.tag_name(),
+                            ctx.new_line(new_expr.span.start)
+                        ));
+                    }
                     diff_style_chain_arg(
                         ctx,
                         old_expr,
@@ -173,9 +213,15 @@ pub(super) fn diff_direct_root_args(
                     let later_bits = direct_bits_by_arg[idx + 1..]
                         .iter()
                         .fold(0u64, |acc, &b| acc | b);
-                    if (base_spec.bits & later_bits) != 0 {
+                    let blocked_by_gap =
+                        base_spec.bits == prop_bits::GAP && has_ext_gap_direct;
+                    if blocked_by_gap
+                        || (base_spec.bits
+                            & (later_bits | direct_always_shadowed | all_style_bits))
+                            != 0
+                    {
                         return Err(format!(
-                            "prop `{old_name}` is shadowed by a later prop on `{}` (line {})",
+                            "prop `{old_name}` is shadowed by another prop or `style:` on `{}` (line {})",
                             new_el.tag_name(),
                             ctx.new_line(new_expr.span.start)
                         ));
@@ -213,6 +259,7 @@ fn diff_text_arg(
     ctx: &mut DiffCtx<'_>,
     old_expr: &ExprSpan,
     new_expr: &ExprSpan,
+    is_leaf_text: bool,
     target: ViewAnchorTarget,
 ) -> Result<(), String> {
     let line = ctx.new_line(new_expr.span.start);
@@ -235,9 +282,9 @@ fn diff_text_arg(
             if old_s == new_s {
                 return Ok(());
             }
-            if old_s.is_empty() {
+            if old_s.is_empty() && !is_leaf_text {
                 return Err(format!(
-                    "empty static text literal cannot be matched uniquely (line {line})"
+                    "empty static text literal on non-leaf `Text` cannot be patched safely (line {line})"
                 ));
             }
             ctx.patch.text_changes.push(ViewTextChange {
@@ -328,9 +375,17 @@ fn diff_style_chain_arg(
                 o_sp.spec.name
             ));
         }
-        record_typed_attr_change(
+        let old = evaluate(old_lex, os, oe).map_err(|e| {
+            format!(
+                "`{}` baseline value is not a Tier-1 constant: {} (line {line})",
+                o_sp.spec.name,
+                e.as_str()
+            )
+        })?;
+        record_typed_attr_change_with_old(
             ctx,
             o_sp.spec,
+            old,
             old_lex,
             (os, oe),
             new_lex,
@@ -360,9 +415,8 @@ fn diff_direct_prop_arg(
     let old_lex = RsxLex::new(&old_expr.raw, &old_tokens);
     let new_lex = RsxLex::new(&new_expr.raw, &new_tokens);
 
-    // If a dimension prop (`width`, `height`, `top`, etc.) is given bare float literals (e.g.
-    // `width: 120.0` -> `width: 240.0`), promote to the float-accepting pixel spec so both
-    // `width: 120.0` and `width: Length::points(120.0)` work cleanly.
+    // Evaluate `old_lex` once; if a dimension prop (`width`, `height`, `top`, etc.) is given bare
+    // float literals (`width: 120.0` -> `width: 240.0`), promote to the float-accepting pixel spec.
     let old_val = evaluate(old_lex, 0, old_lex.len()).map_err(|e| {
         format!(
             "`{prop_name}` baseline value is not a Tier-1 constant: {} (line {line})",
@@ -375,9 +429,10 @@ fn diff_direct_prop_arg(
         base_spec
     };
 
-    record_typed_attr_change(
+    record_typed_attr_change_with_old(
         ctx,
         spec,
+        old_val,
         old_lex,
         (0, old_lex.len()),
         new_lex,
@@ -388,9 +443,10 @@ fn diff_direct_prop_arg(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn record_typed_attr_change(
+fn record_typed_attr_change_with_old(
     ctx: &mut DiffCtx<'_>,
     spec: &'static AttrSpec,
+    old: TypedAttrValue,
     old_lex: RsxLex<'_>,
     old_range: (usize, usize),
     new_lex: RsxLex<'_>,
@@ -399,12 +455,6 @@ fn record_typed_attr_change(
     line: u32,
 ) -> Result<(), String> {
     let name = spec.name;
-    let old = evaluate(old_lex, old_range.0, old_range.1).map_err(|e| {
-        format!(
-            "`{name}` baseline value is not a Tier-1 constant: {} (line {line})",
-            e.as_str()
-        )
-    })?;
     let new = evaluate(new_lex, new_range.0, new_range.1).map_err(|e| {
         format!(
             "`{name}` value is not a Tier-1 constant: {} (line {line})",
@@ -448,64 +498,4 @@ fn same_value_shape(
         TypedAttrValue::Enum { .. } | TypedAttrValue::ThemeToken(_)
     ) || is_color_const;
     same_shape(old_lex, old_range, new_lex, new_range, leaf_ident)
-}
-
-/// Resolves a direct named prop on a direct-root `view!` element to its canonical [`AttrSpec`],
-/// reusing `rsx_diff::attrs::lookup_typed_style_arg` and adding idiomatic `view!` prop aliases.
-fn lookup_view_direct_spec(name: &str) -> Option<&'static AttrSpec> {
-    if let Some(spec) = lookup_typed_style_arg(name, 0) {
-        // `border` in `TypedStyle` is a 2-arg method `border(width, color)`; as a single named
-        // prop it is ambiguous so leave it unmapped (`border_width` / `border_color` are explicit).
-        if name != "border" && name != "padding_xy" && name != "margin_xy" {
-            return Some(spec);
-        }
-    }
-    match name {
-        "spacing" => lookup_typed_style_arg("gap", 0),
-        "background_color" => lookup_typed_style_arg("background", 0),
-        "padding_horizontal" => lookup_typed_style_arg("padding_x", 0),
-        "padding_vertical" => lookup_typed_style_arg("padding_y", 0),
-        "margin_horizontal" => lookup_typed_style_arg("margin_x", 0),
-        "margin_vertical" => lookup_typed_style_arg("margin_y", 0),
-        "top" => lookup_typed_style_arg("inset_top", 0),
-        "right" => lookup_typed_style_arg("inset_right", 0),
-        "bottom" => lookup_typed_style_arg("inset_bottom", 0),
-        "left" => lookup_typed_style_arg("inset_left", 0),
-        _ => lookup_standalone_attr(name),
-    }
-}
-
-/// Float-accepting pixel [`AttrSpec`] for direct dimension/inset props passed bare float literals
-/// (`width: 120.0`, `top: 8.0`).
-fn lookup_direct_float_spec(name: &str) -> Option<&'static AttrSpec> {
-    match name {
-        "width" => lookup_typed_style_arg("width_px", 0),
-        "height" => lookup_typed_style_arg("height_px", 0),
-        "min_width" => lookup_typed_style_arg("min_width_px", 0),
-        "min_height" => lookup_typed_style_arg("min_height_px", 0),
-        "max_width" => lookup_typed_style_arg("max_width_px", 0),
-        "max_height" => lookup_typed_style_arg("max_height_px", 0),
-        "flex_basis" => lookup_typed_style_arg("flex_basis_px", 0),
-        "top" | "inset_top" => lookup_typed_style_arg("inset_top_px", 0),
-        "right" | "inset_right" => lookup_typed_style_arg("inset_right_px", 0),
-        "bottom" | "inset_bottom" => lookup_typed_style_arg("inset_bottom_px", 0),
-        "left" | "inset_left" => lookup_typed_style_arg("inset_left_px", 0),
-        _ => None,
-    }
-}
-
-pub(super) fn single_string_token<'a>(
-    lex: &'a nativeview_view_syntax::Lex<'a>,
-    span: nativeview_view_syntax::ByteSpan,
-) -> Option<(&'a str, bool)> {
-    let start = lex.tokens.partition_point(|t| t.start < span.start);
-    let end = lex.tokens.partition_point(|t| t.end <= span.end);
-    if end != start + 1 {
-        return None;
-    }
-    match lex.kind(start) {
-        ViewTok::Str => Some((lex.text(start), false)),
-        ViewTok::RawStr => Some((lex.text(start), true)),
-        _ => None,
-    }
 }

@@ -76,6 +76,7 @@ impl TypedViewPatch {
             target: &'a ViewAnchorTarget,
             row_patch: RowPatch,
             has_row_patch: bool,
+            text_updates: Vec<(usize, String)>,
             text_replacements: Vec<(String, String)>,
         }
 
@@ -93,14 +94,19 @@ impl TypedViewPatch {
                         target: &change.target,
                         row_patch: RowPatch::new(),
                         has_row_patch: false,
+                        text_updates: Vec::new(),
                         text_replacements: Vec::new(),
                     });
                     &mut groups[idx]
                 }
             };
-            group
-                .text_replacements
-                .push((change.old.clone(), change.new.clone()));
+            if change.old.is_empty() {
+                group.text_updates.push((0, change.new.clone()));
+            } else {
+                group
+                    .text_replacements
+                    .push((change.old.clone(), change.new.clone()));
+            }
         }
 
         for change in &self.attr_changes {
@@ -115,6 +121,7 @@ impl TypedViewPatch {
                         target: &change.target,
                         row_patch: RowPatch::new(),
                         has_row_patch: false,
+                        text_updates: Vec::new(),
                         text_replacements: Vec::new(),
                     });
                     &mut groups[idx]
@@ -126,17 +133,29 @@ impl TypedViewPatch {
 
         let mut messages = Vec::with_capacity(groups.len());
         for group in groups {
+            if !group.text_updates.is_empty() && !group.text_replacements.is_empty() {
+                return Err(
+                    "conflicting empty and non-empty text updates on the same AnchorKey".to_owned(),
+                );
+            }
             let mut row_patch_words = Vec::new();
             if group.has_row_patch && !group.row_patch.write_words(&mut row_patch_words) {
                 return Err("RowPatch exceeded flat word limit".to_owned());
             }
+            let template_key = group.target.anchor.0;
             messages.push(HotPatchMsg::TemplatePatch {
                 generation,
-                template_key: group.target.anchor.0,
+                template_key,
                 node_path: Vec::new(),
-                target_test_id: group.target.test_id.clone(),
+                // `view!` patches address nodes strictly by `AnchorKey` when keyed so an unmounted
+                // anchor never falls back to corrupting an unrelated live node sharing `test_id`.
+                target_test_id: if template_key != 0 {
+                    None
+                } else {
+                    group.target.test_id.clone()
+                },
                 row_patch_words,
-                text_updates: Vec::new(),
+                text_updates: group.text_updates,
                 text_replacements: group.text_replacements,
             });
         }
