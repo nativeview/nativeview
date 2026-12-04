@@ -200,11 +200,11 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             archive_ext: tar.xz
             bin_name: nv
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
             archive_ext: tar.xz
             bin_name: nv
           - target: x86_64-unknown-linux-gnu
@@ -297,7 +297,7 @@ jobs:
   build-xcframework:
     name: Stage 2 · Apple NvRuntime.xcframework
     needs: verify-and-codegen
-    runs-on: macos-14
+    runs-on: macos-15
     permissions:
       contents: read
     steps:
@@ -347,11 +347,11 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15
             kind: unix-desktop
             skia_feature: skia-metal
           - target: x86_64-apple-darwin
-            os: macos-14
+            os: macos-15
             kind: unix-desktop
             skia_feature: skia-metal
           - target: x86_64-unknown-linux-gnu
@@ -406,6 +406,13 @@ jobs:
           set -euo pipefail
           command -v zstd >/dev/null 2>&1 || brew install zstd
 
+      - name: Setup JDK 17 (android-all)
+        if: matrix.kind == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Setup Android NDK (android-all)
         if: matrix.kind == 'android'
         uses: android-actions/setup-android@v3
@@ -443,7 +450,7 @@ jobs:
 
           SKIA_STAGE="dist/stage/nv-skia-shell-v${VERSION}-${TARGET}"
           mkdir -p "$SKIA_STAGE"
-          cp "target/${TARGET}/release/nv-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
+          cp "target/${TARGET}/release/nativeview-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
           tar --zstd -cf "dist/release/nv-skia-shell-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "nv-skia-shell-v${VERSION}-${TARGET}"
 
       - name: Build & package Windows runtime, nv-skia-shell, and nv_accessibility_windows
@@ -476,12 +483,12 @@ jobs:
 
           $skiaStage = "dist/stage/nv-skia-shell-v$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path $skiaStage | Out-Null
-          Copy-Item "target/$env:TARGET/release/nv-skia-shell.exe" "$skiaStage/nv-skia-shell.exe"
+          Copy-Item "target/$env:TARGET/release/nativeview-skia-shell.exe" "$skiaStage/nv-skia-shell.exe"
           Compress-Archive -Path "$skiaStage/*" -DestinationPath "dist/release/nv-skia-shell-v$env:VERSION-$env:TARGET.zip" -Force
 
           $a11yStage = "dist/stage/nv_accessibility_windows-v$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path $a11yStage | Out-Null
-          foreach ($f in @("nv_accessibility_windows.dll", "nv_accessibility_windows.dll.lib")) {
+          foreach ($f in @("nativeview_accessibility_windows.dll", "nativeview_accessibility_windows.dll.lib")) {
             $src = "target/$env:TARGET/release/$f"
             if (-not (Test-Path $src)) {
               throw "Missing expected Windows accessibility binary: $src"
@@ -1274,7 +1281,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     steps:
       - name: Checkout (smoke script only)
         uses: actions/checkout@v4

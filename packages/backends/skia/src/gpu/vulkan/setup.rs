@@ -1,7 +1,7 @@
 //! Vulkan instance, physical/logical device, WSI surface, swapchain, sync primitive, and Skia
 //! Ganesh `DirectContext` initialization helpers (`--features skia-vulkan`).
 
-use std::ffi::CStr;
+use std::ffi::{c_char, CStr};
 use std::ptr;
 
 use ash::vk as ash_vk;
@@ -133,7 +133,7 @@ pub(super) fn create_instance(
         ext_name == ash::khr::portability_enumeration::NAME
     });
 
-    let mut ext_ptrs: Vec<*const i8> = extra_exts.iter().map(|e| e.as_ptr()).collect();
+    let mut ext_ptrs: Vec<*const c_char> = extra_exts.iter().map(|e| e.as_ptr()).collect();
     let mut ext_names: Vec<String> = extra_exts
         .iter()
         .map(|e| e.to_string_lossy().into_owned())
@@ -245,7 +245,7 @@ pub(super) fn create_device(
     for ext in opt_exts {
         if !all_exts.contains(&ext) { all_exts.push(ext); }
     }
-    let ext_ptrs: Vec<*const i8> = all_exts.iter().map(|e| e.as_ptr()).collect();
+    let ext_ptrs: Vec<*const c_char> = all_exts.iter().map(|e| e.as_ptr()).collect();
     let ext_names: Vec<String> = all_exts.iter().map(|e| e.to_string_lossy().into_owned()).collect();
     let mut ycbcr_feat = ash_vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default()
         .sampler_ycbcr_conversion(caps.sampler_ycbcr_conversion);

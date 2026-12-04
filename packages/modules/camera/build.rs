@@ -256,7 +256,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             );
             apply_pkg_config(
                 &mut build,
-                "gio-2.0",
+                "gio-unix-2.0",
                 "NV_CAMERA_LINUX_HAS_GIO",
                 &mut link_tokens,
             );
