@@ -267,7 +267,7 @@ mod imp {
 
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    use crate::SystemObserverSink;
+    use super::SystemObserverSink;
 
     pub(crate) struct MacOsSystemObservers;
 
