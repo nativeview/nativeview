@@ -120,13 +120,13 @@ WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint) noexcep
   if (realizing_paint) return WidgetKind::Fixed;
   switch (node.kind) {
     case host::NodeKind::Text: return WidgetKind::Label;
-    case host::NodeKind::Image: return WidgetKind::Picture;
     case host::NodeKind::TextInput: return node.input.multiline ? WidgetKind::TextView : WidgetKind::Entry;
     case host::NodeKind::Scroll: return WidgetKind::Scrolled;
     case host::NodeKind::View:
     case host::NodeKind::Link:
       if (node.paragraph.has_value()) return WidgetKind::Label;
       break;
+    default: break;
   }
   return node.scrollable() ? WidgetKind::Scrolled : WidgetKind::Fixed;
 }

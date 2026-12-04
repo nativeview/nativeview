@@ -236,7 +236,7 @@
         "id": "gtk",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; svg/canvas live in nve::svg_gtk and nve::canvas_gtk).",
+        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; image/svg/canvas live in nve::{image,svg,canvas}_gtk).",
         "gaps": [
           "No embedded WebView/Video adapters yet."
         ]
@@ -251,7 +251,7 @@
         "id": "qt",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; svg/canvas live in nve::svg_qt and nve::canvas_qt).",
+        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; image/svg/canvas live in nve::{image,svg,canvas}_qt).",
         "gaps": [
           "No embedded native WebView/Video adapters yet."
         ]
@@ -299,7 +299,7 @@
         "id": "windows",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite/WIC backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; svg/canvas live in nve::svg_windows and nve::canvas_windows).",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; image/svg/canvas live in nve::{image,svg,canvas}_windows).",
         "gaps": [
           "Live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
         ]
@@ -726,10 +726,13 @@
           "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "verified"
+          "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, and verified Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), and Flutter (NveImageTablePainter + NveSceneImageCache) leaves."
+        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, verified Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), Flutter (NveImageTablePainter + NveSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nve::image_{gtk,qt,windows})."
       },
       {
         "id": "inspector",

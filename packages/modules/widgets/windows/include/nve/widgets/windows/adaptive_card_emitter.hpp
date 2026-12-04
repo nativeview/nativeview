@@ -22,6 +22,8 @@
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
+#include <nve/image/nve_image_tables.generated.h>
+#include <nve/media_fit/nve_media_fit_values.generated.h>
 #include <nve/widgets/nve_widgets_tables.generated.h>
 #include <nve/widgets/windows/color_map.hpp>
 #include <nve/widgets/windows/detail/emitter_helpers.hpp>

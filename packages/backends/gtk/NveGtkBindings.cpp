@@ -1,5 +1,5 @@
-// Per-kind bindings of `NveGtkHost` views: press / focus controllers, images, geometry and scroll
-// extents, canvas draw lists, controlled text inputs, and scroll views.
+// Per-kind bindings of `NveGtkHost` views: press / focus controllers, geometry and scroll extents,
+// controlled text inputs, and scroll views.
 #include "NveGtkInternal.hpp"
 
 #include <algorithm>
@@ -82,18 +82,6 @@ void on_click_released(GtkGestureClick*, gint, gdouble x, gdouble y, gpointer da
   }
 }
 
-#if GTK_CHECK_VERSION(4, 8, 0)
-GtkContentFit content_fit(uint8_t fit) noexcept {
-  switch (fit) {
-    case NVE_IMAGE_FIT_CONTAIN: return GTK_CONTENT_FIT_CONTAIN;
-    case NVE_IMAGE_FIT_FILL: return GTK_CONTENT_FIT_FILL;
-    case NVE_IMAGE_FIT_NONE:
-    case NVE_IMAGE_FIT_SCALE_DOWN: return GTK_CONTENT_FIT_SCALE_DOWN;
-    default: return GTK_CONTENT_FIT_COVER;
-  }
-}
-#endif
-
 }  // namespace
 
 void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
@@ -141,25 +129,6 @@ void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   }
 }
 
-
-void NveGtkHost::update_image(GtkNodeView& v, const host::NodeData& node) {
-#if GTK_CHECK_VERSION(4, 8, 0)
-  gtk_picture_set_content_fit(GTK_PICTURE(v.widget), content_fit(node.image.fit));
-#endif
-  // Same id, incremental sync, bytes not redefined: the shown texture stays. Otherwise resolve
-  // by content (the cache keys URL / encoded bytes). `GtkPicture` refs its paintable, so a later
-  // cache eviction cannot free a shown texture.
-  if (v.synced && tree_.resource_unchanged(scene_->reader(), node.image.src, v.image_src)) return;
-  v.image_src = node.image.src;
-  GdkTexture* tex = nullptr;
-  if (const auto src = host::decode_image_src(scene_resource(node.image.src, host::kImageSrcKind))) {
-    tex = textures_.get(*src);
-  }
-  GdkPaintable* paintable = tex != nullptr ? GDK_PAINTABLE(tex) : nullptr;
-  if (gtk_picture_get_paintable(GTK_PICTURE(v.widget)) != paintable) {
-    gtk_picture_set_paintable(GTK_PICTURE(v.widget), paintable);
-  }
-}
 
 void NveGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   GtkWidget* w = v.widget;

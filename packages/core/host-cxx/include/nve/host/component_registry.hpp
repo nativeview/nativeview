@@ -179,6 +179,9 @@ class NativeViewComponent {
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
 
   virtual void clear() noexcept {}
+
+  /// Releases device/GPU/decoded cached resources (e.g. hibernation) while keeping per-node state.
+  virtual void prune_resources() noexcept {}
 };
 
 /// Slot-indexed 128-slot registry bridging `PaintComponent` + `NativeViewComponent` into a host's
@@ -273,17 +276,9 @@ class ComponentRegistry {
     return out;
   }
 
-  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots && (paint_by_slot_[slot] != nullptr || native_by_slot_[slot] != nullptr);
-  }
-
-  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept {
-    return slot < kMaxBatchTableSlots && native_by_slot_[slot] != nullptr;
-  }
-
-  [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept {
-    return primary_slot < kMaxBatchTableSlots && native_by_slot_[primary_slot] != nullptr;
-  }
+  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots && (paint_by_slot_[slot] != nullptr || native_by_slot_[slot] != nullptr); }
+  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept { return slot < kMaxBatchTableSlots && native_by_slot_[slot] != nullptr; }
+  [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept { return primary_slot < kMaxBatchTableSlots && native_by_slot_[primary_slot] != nullptr; }
 
   /// True when a tag transition crosses a `NativeViewComponent` slot boundary or changes subtag
   /// (attaching/detaching `PaintComponent`s preserves the existing host view).
@@ -348,20 +343,17 @@ class ComponentRegistry {
   }
 
   /// Cold-path lookup by table key (diagnostics/tests).
-  [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept {
-    for (const auto& p : paint_plugins_) {
-      if (p->table_key() == key) return p.get();
-    }
-    return nullptr;
-  }
+  [[nodiscard]] PaintComp* find_paint_by_key(uint64_t key) const noexcept { return find_in(paint_plugins_, key); }
+  [[nodiscard]] NativeComp* find_native_by_key(uint64_t key) const noexcept { return find_in(native_plugins_, key); }
 
   void clear_plugins() noexcept {
     for (auto& p : paint_plugins_) p->clear();
     for (auto& n : native_plugins_) n->clear();
   }
 
-  void prune_paint_resources() noexcept {
+  void prune_resources() noexcept {
     for (auto& p : paint_plugins_) p->prune_resources();
+    for (auto& n : native_plugins_) n->prune_resources();
   }
 
   void reset_binding() noexcept {
@@ -383,6 +375,12 @@ class ComponentRegistry {
       }
     }
     return h;
+  }
+
+  template <class T>
+  static T* find_in(const std::vector<std::unique_ptr<T>>& list, uint64_t key) noexcept {
+    for (const auto& p : list) { if (p->table_key() == key) return p.get(); }
+    return nullptr;
   }
 
   template <class T>

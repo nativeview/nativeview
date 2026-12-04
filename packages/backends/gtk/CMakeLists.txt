@@ -10,7 +10,6 @@ if(NOT TARGET nve_backend_gtk)
   add_library(nve_backend_gtk STATIC
     NveGtkHost.cpp
     NveGtkInput.cpp
-    NveGtkMedia.cpp
     NveGtkStyleA11y.cpp
     NveGtkReconciler.cpp
     NveGtkBindings.cpp

@@ -139,7 +139,6 @@ void nve_test_gtk_window_manager() {
   g_signal_emit_by_name(resident.window_for_surface(2u), "map");
   NVE_GTK_WM_CHECK(!fly->is_hibernated());
   NVE_GTK_WM_CHECK(resident.hibernate_window(2u) && fly->is_hibernated() && resident.visible_window_count() == 0u);
-  NVE_GTK_WM_CHECK(fly->texture_cache().size() == 0u);
   NVE_GTK_WM_CHECK(resident.show_window(2u) && !fly->is_hibernated() && resident.visible_window_count() == 1u);
   resident.close_all();
 

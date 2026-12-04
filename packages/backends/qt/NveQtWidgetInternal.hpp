@@ -78,8 +78,6 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   [[nodiscard]] NodeContent content() const noexcept { return paint_.content; }
   [[nodiscard]] const QString& text() const noexcept { return paint_.text; }
   [[nodiscard]] const QtTextStyle& text_style() const noexcept { return paint_.style; }
-  [[nodiscard]] const QImage& image() const noexcept { return paint_.image; }
-  [[nodiscard]] uint8_t fit() const noexcept { return paint_.fit; }
   [[nodiscard]] const BoxVisual& visual() const noexcept { return paint_.visual; }
   [[nodiscard]] QRectF content_box() const noexcept { return paint_.content_box; }
 

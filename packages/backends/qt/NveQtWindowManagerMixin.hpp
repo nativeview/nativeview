@@ -162,7 +162,7 @@ class QtWindowManagerMixin
       e.quick_window->hide();
       if (e.release_resources) e.release_resources();
     }
-    if (e.host != nullptr) e.host->images().clear();
+    if (e.host != nullptr) e.host->prune_paint_resources();
   }
   void native_show(Entry& e) {
     if (e.widget != nullptr) {

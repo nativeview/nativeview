@@ -25,7 +25,6 @@ struct SceneGraphStats {
   uint64_t nodesReused = 0u;        // ... of which already existed (retained across frames)
   uint64_t nodesMoved = 0u;         // records whose box alone changed (`move`: nothing decoded)
   uint64_t textRasterizations = 0u;
-  uint64_t imageRasterizations = 0u;
   uint64_t componentRasterizations = 0u;
   uint64_t boxRasterizations = 0u;  // boxes without content (rounded / border / shadows)
   uint64_t solidRectNodes = 0u;     // plain backgrounds drawn without a texture

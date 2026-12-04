@@ -59,15 +59,6 @@ TextPaint TextPaint::from(const NveTextParagraphView& para, const NveTextRun& ru
   return from(t);
 }
 
-WinImageSource WinImageSource::from(const host::ImageSource& src) {
-  if (src.url.empty() && src.encoded.empty()) return WinImageSource{};
-  WinImageSource out;
-  out.url.assign(src.url);
-  out.encoded.assign(src.encoded.begin(), src.encoded.end());
-  out.key = host::image_cache_key(src);
-  return out;
-}
-
 PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNodeVisual& node) const noexcept {
   PaintFrame f;
   f.rect = Rect{rect.x + node.local.x - sx, rect.y + node.local.y - sy, node.local.width, node.local.height};
@@ -84,33 +75,6 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
                                               : visible;
   f.opacity = opacity * node.visual.opacity;
   return f;
-}
-
-std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw, float ih) noexcept {
-  if (dst.empty() || !(iw > 0.0f) || !(ih > 0.0f) || !std::isfinite(iw) || !std::isfinite(ih)) return std::nullopt;
-  const Rect full{0.0f, 0.0f, iw, ih};
-  const auto centered = [&](float w, float h) {
-    return Rect{dst.x + (dst.width - w) * 0.5f, dst.y + (dst.height - h) * 0.5f, w, h};
-  };
-  const auto natural = [&] {  // unscaled, centered, cropped to `dst`
-    const float w = std::min(dst.width, iw), h = std::min(dst.height, ih);
-    return ImagePlacement{centered(w, h), Rect{(iw - w) * 0.5f, (ih - h) * 0.5f, w, h}};
-  };
-  const auto contain = [&] {
-    const float s = std::min(dst.width / iw, dst.height / ih);
-    return ImagePlacement{centered(iw * s, ih * s), full};
-  };
-  switch (fit) {
-    case NVE_IMAGE_FIT_FILL: return ImagePlacement{dst, full};
-    case NVE_IMAGE_FIT_CONTAIN: return contain();
-    case NVE_IMAGE_FIT_NONE: return natural();
-    case NVE_IMAGE_FIT_SCALE_DOWN: return iw <= dst.width && ih <= dst.height ? natural() : contain();
-    default: {  // cover: fill `dst`, crop the centred source
-      const float s = std::max(dst.width / iw, dst.height / ih);
-      const float w = std::min(iw, dst.width / s), h = std::min(ih, dst.height / s);
-      return ImagePlacement{dst, Rect{(iw - w) * 0.5f, (ih - h) * 0.5f, w, h}};
-    }
-  }
 }
 
 // --- NveWinVisualTree ------------------------------------------------------------------------
@@ -439,14 +403,6 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   } else {
     v.primary_slot = NVE_PRIMARY_SLOT_NONE;
     v.active_paint = {};
-  }
-  if (v.kind == host::NodeKind::Image) {
-    v.image_fit = node.image.fit;
-    if (tree->reread(v, v.image_res, node.image.src)) {
-      v.image_res = node.image.src;
-      const auto src = host::decode_image_src(tree->resource(node.image.src, host::kImageSrcKind));
-      v.image = src ? WinImageSource::from(*src) : WinImageSource{};
-    }
   }
   if (v.kind == host::NodeKind::TextInput) {
     const bool secure = node.input.secure || node.input.input_kind == NVE_INPUT_KIND_PASSWORD;

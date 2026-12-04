@@ -9,9 +9,12 @@
 #include <nve/canvas/draw_list_encoder.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/demo_counter_app.hpp>
+#include <nve/image/image_source.hpp>
 
+#if NVE_MOD_IMAGE
 #include <wincodec.h>
 #include <wincrypt.h>
+#endif
 
 #include <cmath>
 #include <filesystem>
@@ -313,21 +316,19 @@ void test_shadow_effect_pixels() {
   NVE_CHECK(s.pixel(29, 50) == edge && s.pixel(132, 60) == ring);  // cached graphs repaint identically
 }
 
+#if NVE_MOD_IMAGE
 void test_paint_cache_images() {
   Offscreen s(4u, 4u);
-  WinImageSource url;
-  url.url = url.key = std::string(kPng1x1);
-  ID2D1Bitmap* bmp = s.cache.bitmap(s.rt, url);
-  NVE_CHECK(bmp != nullptr && bmp->GetSize().width == 1.0f && s.cache.bitmap(s.rt, url) == bmp);  // cached
-  WinImageSource broken;
-  broken.url = broken.key = "data:image/png;base64,AAAA";
-  NVE_CHECK(s.cache.bitmap(s.rt, broken) == nullptr);
+  nve::image_windows::D2DImageCache img_cache;
+  const auto url = nve::image::ImageSource::from_url(kPng1x1);
+  ID2D1Bitmap* bmp = img_cache.bitmap(s.rt, url);
+  NVE_CHECK(bmp != nullptr && bmp->GetSize().width == 1.0f && img_cache.bitmap(s.rt, url) == bmp);  // cached
+  const auto broken = nve::image::ImageSource::from_url("data:image/png;base64,AAAA");
+  NVE_CHECK(img_cache.bitmap(s.rt, broken) == nullptr);
   // Remote, UNC and remote-host file URLs are never opened (no fetch, no NTLM handshake).
   for (const char* refused : {"https://example.com/a.png", "\\\\localhost\\c$\\a.png", "//localhost/c$/a.png",
                               "file://server/share/a.png", "file:////server/share/a.png"}) {
-    WinImageSource r;
-    r.url = r.key = refused;
-    NVE_CHECK(s.cache.bitmap(s.rt, r) == nullptr);
+    NVE_CHECK(img_cache.bitmap(s.rt, nve::image::ImageSource::from_url(refused)) == nullptr);
   }
   // The same PNG as a local file URL (percent-encoded) and as inline bytes.
   const std::string b64(kPng1x1.substr(kPng1x1.find(',') + 1u));
@@ -338,15 +339,14 @@ void test_paint_cache_images() {
   const ScratchDir scratch("nve_win_d2d_images");
   const std::string path = scratch.file("test image.png");
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
-  WinImageSource file;
-  file.url = "file:///" + std::filesystem::path(path).generic_string();
-  for (size_t at = file.url.find(' '); at != std::string::npos; at = file.url.find(' ')) file.url.replace(at, 1u, "%20");
-  file.key = file.url;
-  NVE_CHECK(s.cache.bitmap(s.rt, file) != nullptr);
-  NVE_CHECK(s.cache.bitmap(s.rt, WinImageSource::from(h::ImageSource::from_encoded(png))) != nullptr);
-  s.cache.release();
-  NVE_CHECK(s.cache.bitmap(s.rt, url) != nullptr);  // re-decoded after a release
+  std::string file_url = "file:///" + std::filesystem::path(path).generic_string();
+  for (size_t at = file_url.find(' '); at != std::string::npos; at = file_url.find(' ')) file_url.replace(at, 1u, "%20");
+  NVE_CHECK(img_cache.bitmap(s.rt, nve::image::ImageSource::from_url(file_url)) != nullptr);
+  NVE_CHECK(img_cache.bitmap(s.rt, nve::image::ImageSource::from_encoded(png)) != nullptr);
+  img_cache.release();
+  NVE_CHECK(img_cache.bitmap(s.rt, url) != nullptr);  // re-decoded after a release
 }
+#endif
 
 void test_screenshot_bmp() {
   const auto host_owner = make_host(WinHostConfig{.width = 320.0f, .height = 200.0f});
@@ -459,6 +459,8 @@ void nve_test_win_direct2d() {
 #endif
   test_scene_pixels();
   test_shadow_effect_pixels();
+#if NVE_MOD_IMAGE
   test_paint_cache_images();
+#endif
   test_screenshot_bmp();
 }

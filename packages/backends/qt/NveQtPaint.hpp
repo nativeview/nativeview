@@ -1,5 +1,5 @@
 // Shared Qt painting for the Widgets and Quick hosts: colors, box visuals (background, border,
-// radius, outer / inset box shadows), image fit and tint, and `QtPaintComponent` dispatch.
+// radius, outer / inset box shadows), and `QtPaintComponent` dispatch.
 #pragma once
 
 #include "NveQtComponent.hpp"
@@ -51,20 +51,9 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v);
 /// Rounded-rect path with the radius clamped to half the shorter side.
 [[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius);
 
-/// Destination and source rects of an image of `image` size drawn into `box` with
-/// `NVE_IMAGE_FIT_*` `fit`; `false` when nothing is visible.
-[[nodiscard]] bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst,
-                                   QRectF& out_src) noexcept;
-
-/// `image` recolored with `tint` (alpha kept), as for `nve.image.tint`.
-[[nodiscard]] QImage tinted_image(const QImage& image, const QColor& tint);
-
-/// Paints `image` into `box` with `fit`, clipped to the rounded box.
-void paint_image(QPainter& p, const QRectF& box, qreal radius, const QImage& image, uint8_t fit);
-
 /// Core content a node paints between its background and its border (capability plugins paint via
 /// `QtPaintComponent` when `active_paint` is non-empty).
-enum class NodeContent : uint8_t { None, Text, Image };
+enum class NodeContent : uint8_t { None, Text };
 
 /// Everything one node paints inside its own box (outer shadows paint separately, below it).
 struct NodePaint {
@@ -78,8 +67,6 @@ struct NodePaint {
   QString text;
   QtTextStyle style;
   QList<QTextLayout::FormatRange> text_formats;
-  QImage image;
-  uint8_t fit = NVE_IMAGE_FIT_COVER;
   // Repaint cache (a widget repaints its unchanged node often: hover, expose, scrolling).
   mutable TextLayoutCache text_layout;
 
@@ -90,7 +77,7 @@ struct NodePaint {
 };
 
 /// Paints `n` into `box` (the node's rect, origin = the node's top-left): background, inset
-/// shadows, `BeforeBorders` paint components or core content (text / image), and border.
+/// shadows, `BeforeBorders` paint components or core text content, and border.
 /// `PaintLayer::Foreground` components paint separately above children via `paint_node_foreground`.
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components = nullptr);
 

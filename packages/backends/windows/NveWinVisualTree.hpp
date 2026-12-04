@@ -96,17 +96,6 @@ struct WinTextRun {
   friend bool operator==(const WinTextRun&, const WinTextRun&) = default;
 };
 
-/// Owned `nve.res.image_src`: a URL or encoded bytes, plus a stable cache key (the URL, or
-/// `bytes:<xxh64>:<len>`).
-struct WinImageSource {
-  std::string url;
-  std::vector<uint8_t> encoded;
-  std::string key;
-
-  [[nodiscard]] bool empty() const noexcept { return url.empty() && encoded.empty(); }
-  [[nodiscard]] static WinImageSource from(const host::ImageSource& src);
-};
-
 /// Owned `nve.text_input` row (a secure field is single-line).
 struct WinTextInput {
   uint32_t events = 0u;  // `NVE_TEXT_INPUT_EVENT_SET_*` bits
@@ -128,8 +117,8 @@ struct WinNodeVisual {
   host::SlotMask128 active_paint{};
   WinNativeViewHandle native_view{};
   Rect local;    // relative to the parent's (unscrolled) origin
-  Rect content;  // content box (inside border and padding), relative to `local`'s origin: text,
-                 // images and paint components draw here
+  Rect content;  // content box (inside border and padding), relative to `local`'s origin: text
+                 // and paint components draw here
   host::VisualStyle visual;
   std::vector<host::BoxShadow> shadows;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
@@ -137,9 +126,6 @@ struct WinNodeVisual {
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
-  uint32_t image_res = 0u;
-  WinImageSource image;
-  uint8_t image_fit = NVE_IMAGE_FIT_COVER;
   uint64_t redraw_count = 0u;  // paint-component invalidation count
   WinTextInput input;
   host::ScrollData scroll;
@@ -203,14 +189,6 @@ struct PaintFrame {
   }
 };
 
-/// Destination / source rectangles of an `iw` x `ih` image drawn into `dst` with `NVE_IMAGE_FIT_*`
-/// `fit`; `nullopt` when nothing is drawn.
-struct ImagePlacement {
-  Rect dst;
-  Rect src;
-};
-[[nodiscard]] std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw, float ih) noexcept;
-
 /// How far `shadows`' outer shadows paint beyond their box (offset, spread, 3 sigma of blur).
 [[nodiscard]] float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept;
 
@@ -230,7 +208,7 @@ class NveWinVisualTree {
   [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
-  void prune_paint_resources() noexcept { components_.prune_paint_resources(); }
+  void prune_paint_resources() noexcept { components_.prune_resources(); }
 
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.
   size_t sync(const host::RuntimeSceneGuard& scene);

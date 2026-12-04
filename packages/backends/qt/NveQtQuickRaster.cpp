@@ -86,7 +86,6 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   } else {
     switch (v.paint.content) {
       case NodeContent::Text: ++stats_.textRasterizations; break;
-      case NodeContent::Image: ++stats_.imageRasterizations; break;
       case NodeContent::None: v.is_input ? ++stats_.textRasterizations : ++stats_.boxRasterizations; break;
     }
   }

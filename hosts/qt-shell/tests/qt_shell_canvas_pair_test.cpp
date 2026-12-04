@@ -7,6 +7,7 @@
 
 #include <nve/canvas/canvas.hpp>
 #include <nve/canvas/draw_list_encoder.hpp>
+#include <nve/image/image_source.hpp>
 
 #include <vector>
 
@@ -211,7 +212,7 @@ void test_moves_and_republished_resources() {
   text_node(w, kText, "moving text");
   w.set(kText, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_percent(10.0f));
   w.create(kImg);
-  w.define_resource(60u, h::kImageSrcKind, h::encode_image_bytes(png(4, 4, QColor(255, 0, 0))));
+  w.define_resource(60u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(png(4, 4, QColor(255, 0, 0))));
   w.set(kImg, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 60u);
   size_node(w, kImg, 16.0f, 16.0f);
   w.create(kCanvas);
@@ -247,7 +248,7 @@ void test_moves_and_republished_resources() {
   flush(host);
   NVE_CHECK(widget.reconcileUpdateCount() == updates + 1u && widget.reconcileMoveCount() >= moves + 3u);
   NVE_CHECK(frame(kImg)->y() == img_y + 20 && widget.componentRedrawCountForNodeId(kCanvas) == redraws);
-  NVE_CHECK(frame(kText)->text() == "moving text" && frame(kImg)->content() == NodeContent::Image);
+  NVE_CHECK(frame(kText)->text() == "moving text");
 
   // Same id, new bytes: plugin prepare_batch handles it directly with ZERO core node update!
   updates = widget.reconcileUpdateCount();
@@ -256,9 +257,11 @@ void test_moves_and_republished_resources() {
   flush(host);
   NVE_CHECK(widget.reconcileUpdateCount() == updates && widget.componentRedrawCountForNodeId(kCanvas) == redraws + 1u);
   NVE_CHECK(same_rgb(render(frame(kCanvas)).pixelColor(20, 10), 20, 180, 220));
-  w.define_resource(60u, h::kImageSrcKind, h::encode_image_bytes(png(4, 4, QColor(0, 0, 255))));
+  w.define_resource(60u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(png(4, 4, QColor(0, 0, 255))));
   flush(host);
-  NVE_CHECK(same_rgb(frame(kImg)->paint().image.pixelColor(1, 1), 0, 0, 255));
+#if NVE_MOD_IMAGE
+  NVE_CHECK(same_rgb(render(frame(kImg)).pixelColor(4, 4), 0, 0, 255));
+#endif
   const h::BoxShadow second_shadow[] = {{6.0f, 1.0f, 0.0f, 0.0f, h::rgba(0, 0, 0), false}};
   w.define_resource(80u, h::kBoxShadowsKind, h::encode_box_shadows(second_shadow));
   flush(host);

@@ -9,6 +9,7 @@
 #include <nve/canvas/draw_list_encoder.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
+#include <nve/image/image_source.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -22,7 +23,7 @@ namespace c = nve::canvas;
 
 void image(h::Nve2Writer& w, uint32_t id, uint32_t res, std::span<const uint8_t> src) {
   w.create(id);
-  w.define_resource(res, h::kImageSrcKind, src);
+  w.define_resource(res, nve::image::kImageSrcKind, src);
   w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
   size_node(w, id, 40.0f, 20.0f);
 }
@@ -47,19 +48,19 @@ void test_images_and_canvas() {
   w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_DIRECTION, NVE_FLEX_DIRECTION_ROW);
   w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_ALIGN_ITEMS, NVE_ALIGN_ITEMS_FLEX_START);
   const std::vector<uint8_t> red = png(4, 4, QColor(255, 0, 0));
-  image(w, kUrl, 60u, h::encode_image_url(data_url(png(2, 2, QColor(0, 255, 0)))));
-  image(w, kBytes, 61u, h::encode_image_bytes(red));
-  image(w, kTint, 62u, h::encode_image_bytes(red));
+  image(w, kUrl, 60u, nve::image::encode_image_url(data_url(png(2, 2, QColor(0, 255, 0)))));
+  image(w, kBytes, 61u, nve::image::encode_image_bytes(red));
+  image(w, kTint, 62u, nve::image::encode_image_bytes(red));
   w.set(kTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 0, 255));
-  image(w, kBad, 63u, h::encode_image_url("data:image/png;base64,AAAA"));
-  image(w, kContain, 64u, h::encode_image_bytes(red));  // square image in a 40x20 box: pillarboxed
+  image(w, kBad, 63u, nve::image::encode_image_url("data:image/png;base64,AAAA"));
+  image(w, kContain, 64u, nve::image::encode_image_bytes(red));  // square image in a 40x20 box: pillarboxed
   w.set(kContain, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, NVE_IMAGE_FIT_CONTAIN);
   w.create(kCanvas);
   size_node(w, kCanvas, 40.0f, 20.0f);
   w.define_resource(70u, c::kDrawListKind, two_rects(c::DrawColorRgba::rgb(0, 0, 255)));
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 70u);
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 1u);
-  image(w, kSame, 65u, h::encode_image_bytes(red));  // same bytes as kBytes: one cached decode
+  image(w, kSame, 65u, nve::image::encode_image_bytes(red));  // same bytes as kBytes: one cached decode
   const uint32_t kids[] = {kUrl, kBytes, kTint, kBad, kContain, kCanvas, kSame};
   w.set_children(1u, kids);
 
@@ -68,37 +69,43 @@ void test_images_and_canvas() {
   nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   QImage img = q.grab();
+#if NVE_MOD_IMAGE
   NVE_CHECK(same_rgb(img.pixelColor(20, 10), 0, 255, 0));       // data URL, cover
   NVE_CHECK(same_rgb(img.pixelColor(60, 10), 255, 0, 0));       // bytes
   NVE_CHECK(same_rgb(img.pixelColor(100, 10), 0, 0, 255));      // tinted
   NVE_CHECK(same_rgb(img.pixelColor(140, 10), 255, 255, 255));  // broken: nothing painted
   NVE_CHECK(same_rgb(img.pixelColor(180, 10), 255, 0, 0) && same_rgb(img.pixelColor(162, 10), 255, 255, 255));
+  NVE_CHECK(same_rgb(img.pixelColor(260, 10), 255, 0, 0));
+#endif
 #if NVE_MOD_CANVAS
   NVE_CHECK(same_rgb(img.pixelColor(205, 10), 255, 0, 0) && same_rgb(img.pixelColor(235, 10), 0, 0, 255));
 #endif
-  NVE_CHECK(same_rgb(img.pixelColor(260, 10), 255, 0, 0));
   const SceneGraphStats first = item.sceneGraphStats();
-  NVE_CHECK(first.imageRasterizations == 6u);
-#if NVE_MOD_CANVAS
-  NVE_CHECK(first.componentRasterizations == 1u);
-#else
-  NVE_CHECK(first.componentRasterizations == 0u);
-#endif
+  const uint64_t expected_comp = (NVE_MOD_IMAGE ? 6u : 0u) + (NVE_MOD_CANVAS ? 1u : 0u);
+  NVE_CHECK(first.componentRasterizations == expected_comp);
+#if NVE_MOD_IMAGE
   // Content-keyed: the green URL + the red bytes (decoded once for kBytes / kTint / kContain /
   // kSame); the broken source is not cached.
-  NVE_CHECK(item.host().images().size() == 2u && item.host().images().hits() >= 3u);
+  auto* img_comp = dynamic_cast<const nve::image_qt::QtImagePaintComponent*>(
+      item.host().paint_components().find_paint_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_CHECK(img_comp != nullptr);
+  NVE_CHECK(img_comp->cache().size() == 2u && img_comp->cache().hits() >= 3u);
+#endif
 
   // An unrelated change: no image / canvas re-rasterization.
   w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(250, 250, 250));
   flush(item.host());
   (void)q.grab();
-  NVE_CHECK(item.sceneGraphStats().imageRasterizations == first.imageRasterizations);
   NVE_CHECK(item.sceneGraphStats().componentRasterizations == first.componentRasterizations);
+  [[maybe_unused]] uint64_t expected_after_tint = first.componentRasterizations;
+#if NVE_MOD_IMAGE
   // Tint change: one image re-rasterized.
   w.set(kTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 255, 0));
   flush(item.host());
   NVE_CHECK(same_rgb(q.at(100, 10), 0, 255, 0));
-  NVE_CHECK(item.sceneGraphStats().imageRasterizations == first.imageRasterizations + 1u);
+  expected_after_tint += 1u;
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations == expected_after_tint);
+#endif
 
 #if NVE_MOD_CANVAS
   // Canvas: a new draw list + generation redraws; a corrupt one paints only the background.
@@ -108,7 +115,7 @@ void test_images_and_canvas() {
   w.release_resource(70u);
   flush(item.host());
   NVE_CHECK(same_rgb(q.at(235, 10), 0, 255, 0));
-  NVE_CHECK(item.sceneGraphStats().componentRasterizations == first.componentRasterizations + 1u);
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations == expected_after_tint + 1u);
   std::vector<uint8_t> corrupt = two_rects(c::DrawColorRgba::rgb(0, 0, 0));
   corrupt.resize(corrupt.size() - 4u);  // truncate the last word while keeping 4-byte wire alignment
   w.define_resource(72u, c::kDrawListKind, corrupt);
@@ -144,7 +151,7 @@ void test_moves_and_republished_resources() {
   w.set(kTop, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 80u);
   text_node(w, kText, "moving text");
   w.set(kText, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_percent(10.0f));
-  image(w, kImg, 60u, h::encode_image_bytes(png(4, 4, QColor(255, 0, 0))));
+  image(w, kImg, 60u, nve::image::encode_image_bytes(png(4, 4, QColor(255, 0, 0))));
   w.create(kCanvas);
   size_node(w, kCanvas, 40.0f, 20.0f);
   w.define_resource(70u, c::kDrawListKind, two_rects(c::DrawColorRgba::rgb(0, 0, 255)));
@@ -169,7 +176,6 @@ void test_moves_and_republished_resources() {
   SceneGraphStats after = item.sceneGraphStats();
   NVE_CHECK(after.nodesMoved >= before.nodesMoved + 1u && item.nodeRect(kText).width() == 300.0);
   NVE_CHECK(after.textRasterizations == before.textRasterizations + 1u);
-  NVE_CHECK(after.imageRasterizations == before.imageRasterizations);
   NVE_CHECK(after.componentRasterizations == before.componentRasterizations);
   // A taller first child: later siblings move down, re-rasterizing nothing.
   const QRectF img = item.nodeRect(kImg);
@@ -180,31 +186,34 @@ void test_moves_and_republished_resources() {
   after = item.sceneGraphStats();
   NVE_CHECK(after.nodesMoved >= before.nodesMoved + 3u && item.nodeRect(kImg).y() == img.y() + 20.0);
   NVE_CHECK(after.textRasterizations == before.textRasterizations);
-  NVE_CHECK(after.imageRasterizations == before.imageRasterizations);
   NVE_CHECK(after.componentRasterizations == before.componentRasterizations);
 #if NVE_MOD_CANVAS
   const QRectF canvas = item.nodeRect(kCanvas);
   const QPoint red_px = canvas.topLeft().toPoint() + QPoint(5, 5);
   NVE_CHECK(same_rgb(moved.pixelColor(red_px), 255, 0, 0));  // drawn at its new place
 #endif
+#if NVE_MOD_IMAGE
   NVE_CHECK(same_rgb(moved.pixelColor(img.center().toPoint() + QPoint(0, 20)), 255, 0, 0));
+#endif
 
   // Same id, new bytes: exactly their readers re-decode.
   before = after;
   w.define_resource(70u, c::kDrawListKind, two_rects(c::DrawColorRgba::rgb(0, 255, 0)));
-  w.define_resource(60u, h::kImageSrcKind, h::encode_image_bytes(png(4, 4, QColor(0, 0, 255))));
+  w.define_resource(60u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(png(4, 4, QColor(0, 0, 255))));
   const h::BoxShadow far[] = {{12.0f, 0.0f, 0.0f, 0.0f, h::rgba(0, 0, 0), false}};
   w.define_resource(80u, h::kBoxShadowsKind, h::encode_box_shadows(far));
   flush(item.host());
   const QImage republished = q.grab();
   after = item.sceneGraphStats();
+  const uint64_t expected_repub = (NVE_MOD_CANVAS ? 1u : 0u) + (NVE_MOD_IMAGE ? 1u : 0u);
+  NVE_CHECK(after.componentRasterizations == before.componentRasterizations + expected_repub);
 #if NVE_MOD_CANVAS
-  NVE_CHECK(after.componentRasterizations == before.componentRasterizations + 1u);
   NVE_CHECK(same_rgb(republished.pixelColor(canvas.topLeft().toPoint() + QPoint(30, 5)), 0, 255, 0));
 #endif
-  NVE_CHECK(after.imageRasterizations == before.imageRasterizations + 1u);
-  NVE_CHECK(after.textRasterizations == before.textRasterizations);
+#if NVE_MOD_IMAGE
   NVE_CHECK(same_rgb(republished.pixelColor(img.center().toPoint() + QPoint(0, 20)), 0, 0, 255));
+#endif
+  NVE_CHECK(after.textRasterizations == before.textRasterizations);
   NVE_CHECK(same_rgb(republished.pixelColor(60, 10), 0, 0, 0));  // the shadow now reaches 12px
   // A new id carrying the bytes already shown: no redraw.
   before = after;

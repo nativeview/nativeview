@@ -65,32 +65,6 @@ struct GtkNodeSemantics {
   friend bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept;
 };
 
-/// Bounded-LRU `GdkTexture` cache for `nve.res.image_src` resources: `data:image/...;base64,`,
-/// `file://` / absolute-path URLs, and inline encoded image bytes (keyed by content hash).
-class GtkTextureLruCache {
- public:
-  explicit GtkTextureLruCache(size_t max_entries = 64u);
-  ~GtkTextureLruCache();
-  GtkTextureLruCache(const GtkTextureLruCache&) = delete;
-  GtkTextureLruCache& operator=(const GtkTextureLruCache&) = delete;
-
-  /// Borrowed texture (owned by the cache), decoded on a miss; `nullptr` when undecodable.
-  GdkTexture* get(const host::ImageSource& src);
-
-  void clear();
-  [[nodiscard]] size_t size() const noexcept { return size_; }
-  [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
-  [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
-
- private:
-  static void evict_texture(uintptr_t handle, void* ctx) noexcept;
-  void* cache_ = nullptr;  // owned `NveImageCache*`
-  size_t max_entries_;
-  size_t size_ = 0u;
-  uint64_t hits_ = 0u;
-  uint64_t misses_ = 0u;
-};
-
 struct GtkHostConfig {
   uint32_t surface_id = 1u;
   float width = 640.0f;
@@ -100,12 +74,11 @@ struct GtkHostConfig {
 
 /// Native GTK4 host: one `libnve_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
-/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Image → `GtkPicture`
-/// (LRU `GdkTexture`s), TextInput → `GtkEntry` / `GtkTextView`, Scroll → `GtkScrolledWindow`,
-/// Link → `GtkFixed` (link role, opens `href`), plus opt-in `GtkNativeViewComponent` plugins.
-/// Scoped CSS for visuals and inherited typography, GTK accessible roles/properties/states, Pango
-/// text measurement fed to layout, press / text / submit / focus / scroll events, live resize, and
-/// hot-reload / paired / app-state lifecycles.
+/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, TextInput → `GtkEntry`
+/// / `GtkTextView`, Scroll → `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`),
+/// plus opt-in `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography,
+/// GTK accessible roles/properties/states, Pango text measurement fed to layout, press / text /
+/// submit / focus / scroll events, live resize, and hot-reload / paired / app-state lifecycles.
 class NveGtkHost {
  public:
   using EventCallback = host::HostSession::EventSink;
@@ -237,7 +210,6 @@ class NveGtkHost {
   [[nodiscard]] uint64_t reconcile_update_count() const noexcept { return reconcile_update_count_; }
   /// Geometry-only `Adapter::move`s (position, size, scroll extents) since creation.
   [[nodiscard]] uint64_t reconcile_move_count() const noexcept { return reconcile_move_count_; }
-  [[nodiscard]] const GtkTextureLruCache& texture_cache() const noexcept { return textures_; }
   /// Paints any active `GtkPaintComponent` on `node_id` into `cr` (`width x height`).
   [[nodiscard]] bool paint_node_to_cairo(uint32_t node_id, cairo_t* cr, double width, double height,
                                          host::PaintLayer layer = host::PaintLayer::BeforeBorders) const;
@@ -288,7 +260,6 @@ class NveGtkHost {
   void sync_views();
   void apply_semantics(GtkNodeView& view, const host::NodeData& node);
   void apply_css(GtkNodeView& view, const host::NodeData& node);
-  void update_image(GtkNodeView& view, const host::NodeData& node);
   void invalidate_node_paint(uint32_t node_id) noexcept;
   void apply_chrome(GtkNodeView& view, const host::NodeData& node);
   /// Position and size from `node`'s geometry; marks the enclosing scroll view's extents dirty.
@@ -366,7 +337,6 @@ class NveGtkHost {
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
-  GtkTextureLruCache textures_{64u};
   std::vector<GtkNodeView*> dirty_scroll_extents_;  // each once (`GtkNodeView::extents_dirty`)
   std::vector<GtkNodeView*> pending_scroll_requests_;
   std::unordered_map<uint32_t, std::string> css_rules_;

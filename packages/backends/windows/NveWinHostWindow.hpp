@@ -25,7 +25,6 @@
 #include <vector>
 
 struct IDropTarget;
-struct IWICImagingFactory;
 
 namespace nve::win {
 
@@ -115,9 +114,8 @@ struct WinWindowHooks {
 };
 
 /// Device resources of ONE render target, owned next to it (window member, screenshot local) and
-/// released deterministically with it: WIC-decoded bitmaps (bounded LRU, own WIC factory) and
-/// per-node DirectWrite layouts (rebuilt when text / style / box change, dropped with the node).
-/// UI-thread only.
+/// released deterministically with it: per-node DirectWrite layouts, solid brushes, and Direct2D
+/// box-shadow effect graphs. UI-thread only.
 class D2DPaintCache {
  public:
   D2DPaintCache() = default;
@@ -125,9 +123,6 @@ class D2DPaintCache {
   D2DPaintCache(const D2DPaintCache&) = delete;
   D2DPaintCache& operator=(const D2DPaintCache&) = delete;
 
-  /// Bitmap of `src` on `rt` (decoded on a miss; `nullptr` when it does not decode or is not a
-  /// local / inline image). Borrowed until `release()` or eviction.
-  ID2D1Bitmap* bitmap(ID2D1RenderTarget* rt, const WinImageSource& src);
   /// Layout of node `node`'s `text` in a `width` x `height` box. Borrowed until the next call
   /// for the node or `prune`.
   IDWriteTextLayout* layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
@@ -168,17 +163,11 @@ class D2DPaintCache {
     ShadowGraphs outer;  // around the border box
     ShadowGraphs inset;  // into the padding box
   };
-  static void evict_bitmap(uintptr_t handle, void* ctx) noexcept;
-  void clear_bitmaps() noexcept;
   void bind_target(ID2D1RenderTarget* rt) noexcept;
-  ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);
   /// A second context on `dc`'s device that records shadow shapes into command lists.
   ID2D1DeviceContext* recorder(ID2D1DeviceContext* dc);
 
-  ID2D1RenderTarget* target_ = nullptr;  // the bitmaps' owner
-  IWICImagingFactory* wic_ = nullptr;
-  bool com_ = false;  // this cache's `CoInitializeEx` succeeded (S_OK / S_FALSE): balanced in `release`
-  void* bitmap_cache_ = nullptr;  // owned `NveImageCache*`
+  ID2D1RenderTarget* target_ = nullptr;  // target owning brushes and shadow effects
   std::unordered_map<uint32_t, Layout> layouts_;
   std::unordered_map<uint32_t, ID2D1SolidColorBrush*> run_brushes_;
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;

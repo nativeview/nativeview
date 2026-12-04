@@ -83,7 +83,7 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
 // inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK widgets,
 // 1-branch bypass on plain nodes). Realizing `PaintComponent` nodes always instantiate this class;
 // modifier `PaintComponent`s also paint on `NveGtkPaintFixed` frames (wrap native leaf controls
-// like `GtkLabel` / `GtkEntry` / `GtkTextView` / `GtkPicture` in a container view to overlay a
+// like `GtkLabel` / `GtkEntry` / `GtkTextView` in a container view to overlay a
 // modifier painter on them).
 struct NveGtkPaintFixed {
   GtkFixed parent_instance;
@@ -146,11 +146,6 @@ GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
       gtk_label_set_xalign(GTK_LABEL(w), 0.0f);
       gtk_label_set_yalign(GTK_LABEL(w), 0.0f);
       gtk_widget_set_can_target(w, FALSE);
-      return w;
-    }
-    case WidgetKind::Picture: {
-      GtkWidget* w = GTK_WIDGET(g_object_new(GTK_TYPE_PICTURE, "accessible-role", role, nullptr));
-      gtk_picture_set_can_shrink(GTK_PICTURE(w), TRUE);
       return w;
     }
     case WidgetKind::Entry: return GTK_WIDGET(g_object_new(GTK_TYPE_ENTRY, "accessible-role", role, nullptr));
@@ -336,7 +331,6 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
       break;
     }
     case WidgetKind::Label:
-    case WidgetKind::Picture:
     case WidgetKind::NativeComponent: break;
   }
   return v;
@@ -379,7 +373,6 @@ void NveGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
                                                                                  : GTK_JUSTIFY_LEFT);
       break;
     }
-    case WidgetKind::Picture: host->update_image(*v, node); break;
     case WidgetKind::Entry:
     case WidgetKind::TextView: host->update_text_input(*v, node); break;
     case WidgetKind::Scrolled: host->update_scroll(*v, node); break;
@@ -463,7 +456,7 @@ void NveGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
 void NveGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** parent_view,
                                        std::span<GtkNodeView** const> kids) {
   GtkWidget* container = parent_view != nullptr ? (*parent_view)->content : host->root_widget_;
-  if (container == nullptr) return;  // leaf widgets (label, picture, ...) render no children
+  if (container == nullptr) return;  // leaf widgets (label, ...) render no children
   host->mark_scroll_extents(container);
   GtkWidget* prev = nullptr;
   for (GtkNodeView** kid : kids) {

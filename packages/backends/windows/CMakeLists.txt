@@ -21,14 +21,13 @@ if(NOT TARGET nve_backend_windows)
   )
 
   if(WIN32)
-    # Win32 window, Direct2D / DirectWrite / WIC painting, native EDIT overlays + IME + UIA hooks.
+    # Win32 window, Direct2D / DirectWrite painting, native EDIT overlays + IME + UIA hooks.
     target_sources(nve_backend_windows PRIVATE
       NveWinHostWindow.cpp
       NveWinHostWindowA11y.cpp
       NveWinHostWindowMessages.cpp
       NveWinTextInputs.cpp
       NveWinD2DRenderer.cpp
-      NveWinD2DMedia.cpp
       NveWinD2DShadow.cpp
     )
     target_compile_definitions(nve_backend_windows PUBLIC
@@ -41,15 +40,12 @@ if(NOT TARGET nve_backend_windows)
       d2d1
       dxguid
       dwrite
-      windowscodecs
       ole32
       oleaut32
       user32
       gdi32
       comctl32
       shell32
-      shlwapi
-      crypt32
       imm32
     )
   endif()

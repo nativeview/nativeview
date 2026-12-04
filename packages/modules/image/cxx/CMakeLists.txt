@@ -2,15 +2,14 @@ cmake_minimum_required(VERSION 3.21)
 project(nve_image_cxx LANGUAGES C CXX)
 
 # Header-only C/C++20 `nve.image` leaf: generated table mirror (`nve_image_tables.generated.h`),
-# `image_cache_abi.h` (inbound C ABI), and `image_source.hpp` (`nve.res.image_src` codec).
+# `image_cache_abi.h` (inbound C ABI), `image_source.hpp` (`nve.res.image_src` codec), and
+# `paint_state.hpp` (shared per-node snapshot state across GTK4, Qt, and Windows).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
-nve_define_cxx_abi_target(NAME image INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
-if(TARGET nve::media_fit_cxx)
-  target_link_libraries(nve_image_cxx INTERFACE nve::media_fit_cxx)
-else()
-  target_include_directories(nve_image_cxx INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../media-fit/cxx/include")
+if(NOT TARGET nve::media_fit_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../media-fit/cxx" "${CMAKE_BINARY_DIR}/nve_media_fit_cxx")
 endif()
+nve_define_cxx_abi_target(NAME image INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(nve_image_cxx INTERFACE nve::media_fit_cxx)
 
 if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD 20)

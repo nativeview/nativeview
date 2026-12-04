@@ -27,7 +27,7 @@ struct GtkScrimSlot {
 };
 
 /// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
-enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, NativeComponent };
+enum class WidgetKind : uint32_t { Fixed, Label, Entry, TextView, Scrolled, NativeComponent };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
 struct GtkNodeView {
@@ -85,8 +85,6 @@ struct GtkNodeView {
   bool preedit_ended_awaiting_commit = false;
   bool synced = false;
 
-  // Image: the resource id applied (kept per `RetainedTree::resource_unchanged`).
-  uint32_t image_src = 0u;
   // Zero-overhead component dispatch state (updated on dirty sync, read in 1 branch on snapshot).
   uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
   host::SlotMask128 active_paint{};

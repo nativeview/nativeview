@@ -1,10 +1,13 @@
-// Direct2D painting of the retained `NveWinVisualTree` (shadows, backgrounds, images, DirectWrite
-// text, rounded clips, borders, opacity groups, and registered `WinPaintComponent` plugins).
-// Values arrive sealed (`read_node`, `decode_box_shadows`): nothing here re-validates them.
+// Direct2D painting of the retained `NveWinVisualTree` (shadows, backgrounds, DirectWrite text,
+// rounded clips, borders, opacity groups, registered `WinPaintComponent` plugins, per-target
+// `D2DPaintCache`, and headless BMP export). Values arrive sealed (`read_node`,
+// `decode_box_shadows`): nothing here re-validates them.
 #include "NveWinD2DInternal.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 namespace nve::win {
@@ -57,8 +60,8 @@ class Painter {
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
       const bool has_before_paint = (n.active_paint & tree_.components().paint_before_mask()).any();
-      if ((!has_realizing && !n.image.empty()) || has_before_paint) {
-        media(n, r, content, radius, has_before_paint, has_realizing);
+      if (has_before_paint) {
+        paint_before_components(n, r, content, radius);
       }
       if (!has_realizing && (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput)) text(n, content);
     }
@@ -180,22 +183,12 @@ class Painter {
     rt_->SetTransform(prev);
   }
 
-  /// Image and BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
-  void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius, bool has_before_paint,
-             bool has_realizing) {
+  /// BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
+  void paint_before_components(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius) {
     Layer clip;
     bool axis = false;
     if (!push_clip(r, radius, clip, axis)) return;
-    if (!has_realizing) {
-      if (ID2D1Bitmap* bmp = n.image.empty() ? nullptr : cache_.bitmap(rt_, n.image)) {
-        const D2D1_SIZE_F size = bmp->GetSize();
-        if (const auto placed = place_image(n.image_fit, content, size.width, size.height)) {
-          const D2D1_RECT_F src = to_d2d(placed->src);
-          rt_->DrawBitmap(bmp, to_d2d(placed->dst), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
-        }
-      }
-    }
-    if (has_before_paint) paint_components_local(n, content, host::PaintLayer::BeforeBorders);
+    paint_components_local(n, content, host::PaintLayer::BeforeBorders);
     pop_clip(clip, axis);
   }
 
@@ -317,6 +310,183 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   brush->Release();
   cache.prune(tree);
   return hr;
+}
+
+// --- D2DPaintCache ---------------------------------------------------------------------------
+
+void D2DPaintCache::release() noexcept {
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
+  for (auto& [id, l] : layouts_) l.layout->Release();
+  layouts_.clear();
+  shadows_.clear();
+  recorder_brush_.Reset();
+  recorder_.Reset();
+  target_ = nullptr;
+}
+
+void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
+  if (rt == target_) return;  // target-owned resources belong to one render target
+  for (auto& [key, br] : run_brushes_) {
+    if (br != nullptr) br->Release();
+  }
+  run_brushes_.clear();
+  shadows_.clear();  // effects and command lists belong to the target's device
+  recorder_brush_.Reset();
+  recorder_.Reset();
+  target_ = rt;
+}
+
+IDWriteTextLayout* D2DPaintCache::layout(const DirectWriteTextMeasurer& m, uint32_t node, std::string_view text,
+                                         const TextPaint& style, float width, float height,
+                                         std::span<const WinTextRun> runs) {
+  auto it = layouts_.find(node);
+  if (it != layouts_.end() && it->second.width == width && it->second.height == height && it->second.text == text &&
+      it->second.style == style && std::ranges::equal(it->second.runs, runs)) {
+    return it->second.layout;
+  }
+  IDWriteTextLayout* fresh = m.create_layout(text, style, width, height);
+  if (fresh != nullptr && !runs.empty()) m.apply_owned_runs(fresh, text, runs);
+  if (it != layouts_.end()) {
+    it->second.layout->Release();
+    layouts_.erase(it);
+  }
+  if (fresh == nullptr) return nullptr;
+  layouts_.emplace(node, Layout{fresh, std::string(text), style, std::vector<WinTextRun>(runs.begin(), runs.end()),
+                                width, height});
+  return fresh;
+}
+
+ID2D1SolidColorBrush* D2DPaintCache::solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha) {
+  if (rt == nullptr) return nullptr;
+  bind_target(rt);
+  const float clamped_alpha = std::clamp(alpha, 0.0f, 1.0f);
+  const uint32_t scaled_a =
+      static_cast<uint32_t>(std::lround(static_cast<float>((rgba >> 24u) & 0xFFu) * clamped_alpha)) & 0xFFu;
+  const uint32_t key = (rgba & 0x00FFFFFFu) | (scaled_a << 24u);
+  if (const auto it = run_brushes_.find(key); it != run_brushes_.end()) return it->second;
+  if (run_brushes_.size() >= 256u) {
+    for (auto& [k, br] : run_brushes_) {
+      if (br != nullptr) br->Release();
+    }
+    run_brushes_.clear();
+  }
+  ID2D1SolidColorBrush* br = nullptr;
+  if (FAILED(rt->CreateSolidColorBrush(d2d_internal::to_d2d(rgba, clamped_alpha), &br)) || br == nullptr) {
+    return nullptr;
+  }
+  run_brushes_.emplace(key, br);
+  return br;
+}
+
+void D2DPaintCache::prune(const NveWinVisualTree& tree) {
+  for (auto it = layouts_.begin(); it != layouts_.end();) {
+    if (tree.find(it->first) == nullptr) {
+      it->second.layout->Release();
+      it = layouts_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const auto gone = [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; };
+  std::erase_if(shadows_, gone);
+}
+
+// --- Headless screenshots --------------------------------------------------------------------
+
+namespace {
+
+bool fail_bmp(std::string* out_error, const char* message) {
+  if (out_error != nullptr) *out_error = message;
+  return false;
+}
+
+/// Writes a top-down 32-bit BGRA buffer as a bottom-up `.bmp`.
+bool write_bmp(std::string_view path, uint32_t w, uint32_t h, const uint8_t* bgra, std::string* out_error) {
+  const uint32_t row = w * 4u;
+  BITMAPFILEHEADER file{};
+  file.bfType = 0x4D42;  // "BM"
+  file.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+  file.bfSize = file.bfOffBits + row * h;
+  BITMAPINFOHEADER info{};
+  info.biSize = sizeof(BITMAPINFOHEADER);
+  info.biWidth = static_cast<LONG>(w);
+  info.biHeight = static_cast<LONG>(h);
+  info.biPlanes = 1;
+  info.biBitCount = 32;
+  info.biCompression = BI_RGB;
+  info.biSizeImage = row * h;
+  std::ofstream out(std::filesystem::path(host::utf8_to_wstring_lossy(path)), std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) return fail_bmp(out_error, "cannot open the BMP output file");
+  out.write(reinterpret_cast<const char*>(&file), sizeof(file));
+  out.write(reinterpret_cast<const char*>(&info), sizeof(info));
+  for (uint32_t y = h; y-- > 0u;) out.write(reinterpret_cast<const char*>(bgra + static_cast<size_t>(y) * row), row);
+  return out.good() || fail_bmp(out_error, "writing the BMP output file failed");
+}
+
+}  // namespace
+
+bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
+                               uint32_t height_px, float scale_factor, std::string_view out_bmp_path,
+                               std::string* out_error) {
+  if (width_px == 0u || height_px == 0u || width_px > 16384u || height_px > 16384u) {
+    return fail_bmp(out_error, "screenshot size must be 1..16384 px");
+  }
+  ID2D1Factory* factory = nullptr;
+  if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &factory))) {
+    return fail_bmp(out_error, "D2D1CreateFactory failed");
+  }
+  const float dpi = 96.0f * (std::isfinite(scale_factor) && scale_factor > 0.0f ? scale_factor : 1.0f);
+  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+      D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi,
+      dpi);
+  ID2D1DCRenderTarget* rt = nullptr;
+  HDC dc = nullptr;
+  HBITMAP dib = nullptr;
+  HGDIOBJ previous = nullptr;
+  void* bits = nullptr;
+  bool ok = false;
+  std::string error;
+  D2DPaintCache cache;  // released with this target, below
+  if (FAILED(factory->CreateDCRenderTarget(&props, &rt))) {
+    error = "CreateDCRenderTarget failed";
+  } else if ((dc = ::CreateCompatibleDC(nullptr)) == nullptr) {
+    error = "CreateCompatibleDC failed";
+  } else {
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = static_cast<LONG>(width_px);
+    bmi.bmiHeader.biHeight = -static_cast<LONG>(height_px);  // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    dib = ::CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (dib == nullptr || bits == nullptr) {
+      error = "CreateDIBSection failed";
+    } else {
+      previous = ::SelectObject(dc, dib);
+      const RECT bind{0, 0, static_cast<LONG>(width_px), static_cast<LONG>(height_px)};
+      if (FAILED(rt->BindDC(dc, &bind))) {
+        error = "ID2D1DCRenderTarget::BindDC failed";
+      } else if (FAILED(paint_visual_tree_d2d(rt, factory, tree, text, cache))) {
+        error = "paint_visual_tree_d2d failed";
+      } else {
+        ::GdiFlush();
+        ok = write_bmp(out_bmp_path, width_px, height_px, static_cast<const uint8_t*>(bits), &error);
+      }
+    }
+  }
+  const_cast<WinComponentRegistry&>(tree.components()).prune_resources();
+  cache.release();
+  if (rt != nullptr) rt->Release();
+  if (previous != nullptr) ::SelectObject(dc, previous);
+  if (dib != nullptr) ::DeleteObject(dib);
+  if (dc != nullptr) ::DeleteDC(dc);
+  factory->Release();
+  if (!ok && out_error != nullptr) *out_error = error;
+  return ok;
 }
 
 }  // namespace nve::win

@@ -8,7 +8,6 @@ nve_find_qt6()
 if(NOT TARGET nve_backend_qt)
   add_library(nve_backend_qt STATIC
     NveQtHost.cpp
-    NveQtImageCache.cpp
     NveQtPaint.cpp
     NveQtSemantics.cpp
     NveQtShadow.cpp

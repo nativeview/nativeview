@@ -135,7 +135,6 @@ NveGtkHost::~NveGtkHost() {
   components_.reset_binding();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
-  textures_.clear();
   if (display_ != nullptr) {
     gtk_style_context_remove_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_));
     g_object_unref(display_);
@@ -202,7 +201,7 @@ void NveGtkHost::hibernate() noexcept {
     gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
     tick_id_ = 0u;
   }
-  textures_.clear();
+  components_.prune_resources();
 }
 
 void NveGtkHost::resume() noexcept {

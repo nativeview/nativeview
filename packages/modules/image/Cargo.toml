@@ -31,3 +31,27 @@ tables = ["Image"]
 
 [package.metadata.nve.c_abi_headers]
 image_cache = "c_api::IMAGE_CACHE_ABI_DESC"
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.gtk]
+subdir = "image/gtk"
+target = "nve::image_gtk"
+raw_targets = ["nve_image_gtk"]
+header = "<nve/image/gtk/image_component.hpp>"
+factory = "nve::image_gtk::make_image_component"
+
+[package.metadata.nve.component.qt]
+subdir = "image/qt"
+target = "nve::image_qt"
+raw_targets = ["nve_image_qt"]
+header = "<nve/image/qt/image_paint_component.hpp>"
+factory = "nve::image_qt::make_image_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "image/windows"
+target = "nve::image_windows"
+raw_targets = ["nve_image_windows"]
+header = "<nve/image/windows/image_paint_component.hpp>"
+factory = "nve::image_windows::make_image_paint_component"

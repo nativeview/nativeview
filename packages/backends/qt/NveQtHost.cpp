@@ -536,13 +536,12 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   return box_visual(node, std::move(shadows));
 }
 
-bool QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node) {
+bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {
   const auto become = [&paint](NodeContent kind) {
     if (kind != NodeContent::Text) {
       paint.text.clear();
       paint.text_formats.clear();
     }
-    if (kind != NodeContent::Image) paint.image = QImage();
     paint.content = kind;
   };
   paint.node_id = node.id;
@@ -556,34 +555,10 @@ bool QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host
        (paint_components_.has_realizing_paint(prev_slot) || paint_components_.has_realizing_paint(paint.primary_slot))) ||
       paint.active_paint != prev_mask;
   if (paint_components_.has_realizing_paint(paint.primary_slot)) {
-    ids.image_src = 0u; ids.image_tint.reset();
     const bool was_core = paint.content != NodeContent::None;
     become(NodeContent::None);
     return component_changed || was_core;
   }
-  if (node.kind == host::NodeKind::Image) {
-    const std::optional<uint32_t> tint = node.image.tint;
-    if (paint.content == NodeContent::Image && resource_unchanged(node.image.src, ids.image_src) &&
-        paint.fit == node.image.fit && ids.image_tint == tint) {
-      return component_changed;
-    }
-    ids.image_src = node.image.src;
-    ids.image_tint = tint;
-    QImage image;  // the cache is keyed by content (URL / encoded bytes), not resource id
-    if (const auto src = host::decode_image_src(scene_resource(node.image.src, host::kImageSrcKind))) {
-      image = images_.get(*src);
-    }
-    if (!image.isNull() && tint.has_value()) image = tinted_image(image, qcolor(*tint));
-    if (paint.content == NodeContent::Image && paint.fit == node.image.fit && image.cacheKey() == paint.image.cacheKey()) {
-      return component_changed;  // the same decoded (untinted) image
-    }
-    become(NodeContent::Image);
-    paint.image = image;
-    paint.fit = node.image.fit;
-    return true;
-  }
-  ids.image_src = 0u;
-  ids.image_tint.reset();
   // Text paints on paragraph nodes (single-run leaves or multi-run paragraph roots).
   if (!node.text.empty()) {
     QString text;

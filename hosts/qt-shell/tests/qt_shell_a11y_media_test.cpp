@@ -3,10 +3,12 @@
 // URL, invalid, LRU cache hits, fit, tint), box visuals (border, radius, opacity, outer / inset
 // shadows), inherited typography, visibility, z-index restacking, rounded clipping, and removal.
 #include "NveQtWidgetInternal.hpp"
+#include "nve_host_modules.generated.h"
 #include "qt_test_helpers.hpp"
 
 #include <nve/host/core_resources.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
+#include <nve/image/image_source.hpp>
 
 #include <QAccessible>
 #include <QGraphicsOpacityEffect>
@@ -31,7 +33,7 @@ void a11y(h::Nve2Writer& w, uint32_t id, uint32_t role, std::string_view label) 
 
 void image(h::Nve2Writer& w, uint32_t id, uint32_t res, std::span<const uint8_t> src, std::string_view alt) {
   w.create(id);
-  w.define_resource(res, h::kImageSrcKind, src);
+  w.define_resource(res, nve::image::kImageSrcKind, src);
   w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
   if (!alt.empty()) (void)w.set_str(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_ALT, alt);
   size_node(w, id, 32.0f, 16.0f);
@@ -96,12 +98,12 @@ void test_a11y_images_and_visuals() {
   size_node(w, kSlider, 20.0f, 20.0f);
 
   const std::string url = data_url(png(2, 2, QColor(0, 255, 0)));
-  image(w, kImgUrl, 60u, h::encode_image_url(url), "Logo");
+  image(w, kImgUrl, 60u, nve::image::encode_image_url(url), "Logo");
   w.set(kImgUrl, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, NVE_IMAGE_FIT_CONTAIN);
-  image(w, kImgBytes, 61u, h::encode_image_bytes(red), "");
-  image(w, kImgFile, 62u, h::encode_image_url("file://" + tmp), "");
-  image(w, kImgBad, 63u, h::encode_image_url("data:image/png;base64,AAAA"), "");
-  image(w, kImgTint, 64u, h::encode_image_bytes(red), "");
+  image(w, kImgBytes, 61u, nve::image::encode_image_bytes(red), "");
+  image(w, kImgFile, 62u, nve::image::encode_image_url("file://" + tmp), "");
+  image(w, kImgBad, 63u, nve::image::encode_image_url("data:image/png;base64,AAAA"), "");
+  image(w, kImgTint, 64u, nve::image::encode_image_bytes(red), "");
   w.set(kImgTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 0, 255));
   text_node(w, kHidden, "hidden");
   w.set(kHidden, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_VISIBILITY, NVE_VISIBILITY_HIDDEN);
@@ -136,6 +138,7 @@ void test_a11y_images_and_visuals() {
 
   NveQtWidget widget(QtHostConfig{.width = 300.0f, .height = 600.0f});
   QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(widget.viewCount() == 15u);
   widget.show();
@@ -235,25 +238,32 @@ void test_a11y_images_and_visuals() {
   const QImage clip_img = render(widget.nativeWidgetForNodeId(kClip));
   NVE_CHECK(same_rgb(clip_img.pixelColor(20, 20), 255, 128, 0) && clip_img.pixelColor(1, 1).alpha() == 0);
 
-  // --- Images: decode, fit, tint, cache.
+  // --- Images: decode, fit, tint, cache (`nve::image_qt` PaintComponent plugin).
+#if NVE_MOD_IMAGE
   const auto img_of = [&](uint32_t id) { return dynamic_cast<NveQtNodeWidget*>(widget.nativeWidgetForNodeId(id)); };
-  NVE_CHECK(img_of(kImgUrl)->content() == NodeContent::Image && img_of(kImgUrl)->image().width() == 2);
-  NVE_CHECK(img_of(kImgUrl)->fit() == NVE_IMAGE_FIT_CONTAIN && img_of(kImgBytes)->fit() == NVE_IMAGE_FIT_COVER);
-  NVE_CHECK(img_of(kImgBytes)->image().width() == 4 && img_of(kImgFile)->image().height() == 3);
-  NVE_CHECK(img_of(kImgBad)->image().isNull());
-  NVE_CHECK(same_rgb(img_of(kImgTint)->image().pixelColor(1, 1), 0, 0, 255));
+  auto* img_comp = dynamic_cast<const nve::image_qt::QtImagePaintComponent*>(
+      host.paint_components().find_paint_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_CHECK(img_comp != nullptr);
+  NVE_CHECK(img_comp->resolved_image_for(kImgUrl).width() == 2);
+  NVE_CHECK(img_comp->entry_for(kImgUrl)->fit == NVE_IMAGE_FIT_CONTAIN &&
+            img_comp->entry_for(kImgBytes)->fit == NVE_IMAGE_FIT_COVER);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBytes).width() == 4 &&
+            img_comp->resolved_image_for(kImgFile).height() == 3);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBad).isNull());
+  NVE_CHECK(same_rgb(img_comp->resolved_image_for(kImgTint).pixelColor(1, 1), 0, 0, 255));
   // Contain: 2x2 into 32x16 is centred 16x16; cover fills the box.
   const QImage url_px = render(img_of(kImgUrl));
   NVE_CHECK(url_px.pixelColor(2, 8).alpha() == 0 && same_rgb(url_px.pixelColor(16, 8), 0, 255, 0));
   NVE_CHECK(same_rgb(render(img_of(kImgBytes)).pixelColor(1, 1), 255, 0, 0));
   // url, red bytes, file, bad (not cached) and the tint (same red bytes: a hit).
-  NVE_CHECK(host.images().size() == 3u && host.images().hits() == 1u && host.images().misses() == 4u);
+  NVE_CHECK(img_comp->cache().size() == 3u && img_comp->cache().hits() == 1u && img_comp->cache().misses() == 4u);
   // The same bytes under another resource id hit the cache; unchanged images are not re-resolved.
-  w.define_resource(65u, h::kImageSrcKind, h::encode_image_bytes(red));
+  w.define_resource(65u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(red));
   w.set(kImgBad, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 65u);
   flush(host);
-  NVE_CHECK(img_of(kImgBad)->image().cacheKey() == img_of(kImgBytes)->image().cacheKey());
-  NVE_CHECK(host.images().hits() == 2u && host.images().misses() == 4u);
+  NVE_CHECK(img_comp->resolved_image_for(kImgBad).cacheKey() == img_comp->resolved_image_for(kImgBytes).cacheKey());
+  NVE_CHECK(img_comp->cache().hits() == 2u && img_comp->cache().misses() == 4u);
+#endif
 
   // --- Removal drops the widget.
   w.remove(kImgFile);
@@ -269,6 +279,7 @@ void test_a11y_images_and_visuals() {
 /// decodes by path or `file:` URL (percent-encoded too); remote, UNC, and percent-encoded UNC
 /// `file:` URLs never reach the filesystem; links open only for http(s) / mailto.
 void test_url_policy() {
+#if NVE_MOD_IMAGE
   const nve::host::testing::ScratchDir scratch("nve-qt-url");
   const std::string tmp = scratch.file("a b.png");
   const std::vector<uint8_t> red = png(2, 2, QColor(255, 0, 0));
@@ -276,7 +287,9 @@ void test_url_policy() {
     std::ofstream out(tmp, std::ios::binary);
     out.write(reinterpret_cast<const char*>(red.data()), static_cast<std::streamsize>(red.size()));
   }
-  const auto decodes = [](const std::string& url) { return !decode_image(h::ImageSource::from_url(url)).isNull(); };
+  const auto decodes = [](const std::string& url) {
+    return !nve::image_qt::decode_image(nve::image::ImageSource::from_url(url)).isNull();
+  };
   std::string encoded = tmp;
   encoded.replace(encoded.find(' '), 1u, "%20");
   NVE_CHECK(decodes(tmp) && decodes("file://" + encoded) && decodes("FILE://localhost" + encoded));
@@ -285,6 +298,7 @@ void test_url_policy() {
                           "https://example.com/a.png", "file:///tmp/%00a.png"}) {
     NVE_CHECK(!decodes(url));
   }
+#endif
   NveQtWidget widget(QtHostConfig{.width = 100.0f, .height = 100.0f});
   for (const char* href : {"file:///etc/passwd", "javascript:alert(1)", "/etc/passwd", "nve-custom://x", ""}) {
     NVE_CHECK(!widget.host().activate(1u, false, href, 0.0f, 0.0f));

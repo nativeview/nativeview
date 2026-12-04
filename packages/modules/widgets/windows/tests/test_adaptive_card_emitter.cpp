@@ -132,7 +132,7 @@ void test_layout_row_col_spacer_zstack_and_card() {
   const uint32_t zstack = b.add_node(card);
   const uint32_t bg_img = b.add_node(zstack);
   const uint32_t img_res =
-      b.add_resource(nve::host::kImageSrcKind.value, nve::host::encode_image_url("https://cdn.example.com/bg.png"));
+      b.add_resource(nve::image::kImageSrcKind.value, nve::image::encode_image_url("https://cdn.example.com/bg.png"));
   set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, bg_img), NVE_TABLE_IMAGE_SRC, img_res);
   const uint32_t badge = b.add_node(zstack);
   set_field(b.edit_sparse(NVE_TABLE_LAYOUT_DESC, badge), NVE_TABLE_LAYOUT_POSITION, NVE_POSITION_ABSOLUTE);
@@ -356,7 +356,7 @@ void test_image_rejection_depth_cap_and_24kib_cap() {
     TestSceneBuilder b;
     const uint32_t img = b.add_node(1u);
     const uint32_t rid =
-        b.add_resource(nve::host::kImageSrcKind.value, nve::host::encode_image_url("ms-appx:///Assets/Logo.png"));
+        b.add_resource(nve::image::kImageSrcKind.value, nve::image::encode_image_url("ms-appx:///Assets/Logo.png"));
     set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, img), NVE_TABLE_IMAGE_SRC, rid);
     const auto scene = nve::host::SceneReader::open(b.build_view());
     const EmitResult res = emitter.emit(*scene, b.resource_lookup());
@@ -369,7 +369,7 @@ void test_image_rejection_depth_cap_and_24kib_cap() {
     TestSceneBuilder b;
     const uint32_t img = b.add_node(1u);
     const std::array<uint8_t, 8> png{0x89u, 'P', 'N', 'G', 0x0Du, 0x0Au, 0x1Au, 0x0Au};
-    const uint32_t rid = b.add_resource(nve::host::kImageSrcKind.value, nve::host::encode_image_bytes(png));
+    const uint32_t rid = b.add_resource(nve::image::kImageSrcKind.value, nve::image::encode_image_bytes(png));
     set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, img), NVE_TABLE_IMAGE_SRC, rid);
     const auto scene = nve::host::SceneReader::open(b.build_view());
     const EmitResult res = emitter.emit(*scene, b.resource_lookup());
@@ -379,7 +379,7 @@ void test_image_rejection_depth_cap_and_24kib_cap() {
     TestSceneBuilder b;
     const uint32_t img = b.add_node(1u);
     const uint32_t rid =
-        b.add_resource(nve::host::kImageSrcKind.value, nve::host::encode_image_url("data:image/png;base64,AAAA"));
+        b.add_resource(nve::image::kImageSrcKind.value, nve::image::encode_image_url("data:image/png;base64,AAAA"));
     set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, img), NVE_TABLE_IMAGE_SRC, rid);
     const auto scene = nve::host::SceneReader::open(b.build_view());
     const EmitResult res = emitter.emit(*scene, b.resource_lookup());
@@ -390,8 +390,8 @@ void test_image_rejection_depth_cap_and_24kib_cap() {
   {
     TestSceneBuilder b;
     const uint32_t img = b.add_node(1u);
-    const uint32_t rid = b.add_resource(nve::host::kImageSrcKind.value,
-                                        nve::host::encode_image_url("data:image/svg+xml;base64,PHN2Zy8+"));
+    const uint32_t rid = b.add_resource(nve::image::kImageSrcKind.value,
+                                        nve::image::encode_image_url("data:image/svg+xml;base64,PHN2Zy8+"));
     set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, img), NVE_TABLE_IMAGE_SRC, rid);
     const auto scene = nve::host::SceneReader::open(b.build_view());
     const EmitResult res = emitter.emit(*scene, b.resource_lookup());
@@ -402,7 +402,7 @@ void test_image_rejection_depth_cap_and_24kib_cap() {
     const uint32_t img = b.add_node(1u);
     std::string huge = "data:image/svg+xml;base64,";
     huge.append(8200u, 'A');
-    const uint32_t rid = b.add_resource(nve::host::kImageSrcKind.value, nve::host::encode_image_url(huge));
+    const uint32_t rid = b.add_resource(nve::image::kImageSrcKind.value, nve::image::encode_image_url(huge));
     set_field(b.edit_sparse(NVE_TABLE_IMAGE_DESC, img), NVE_TABLE_IMAGE_SRC, rid);
     const auto scene = nve::host::SceneReader::open(b.build_view());
     const EmitResult res = emitter.emit(*scene, b.resource_lookup());

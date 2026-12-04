@@ -24,6 +24,12 @@ endif()
 if(NOT TARGET nve::toggle_windows)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../toggle/windows" "${CMAKE_CURRENT_BINARY_DIR}/nve_toggle_windows")
 endif()
+if(NOT TARGET nve::media_fit_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../media-fit/cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_media_fit_cxx")
+endif()
+if(NOT TARGET nve::image_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../image/cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_image_cxx")
+endif()
 
 if(NOT TARGET nve_widgets_windows)
   add_library(nve_widgets_windows INTERFACE)
@@ -34,6 +40,8 @@ if(NOT TARGET nve_widgets_windows)
     "${CMAKE_CURRENT_SOURCE_DIR}/../cxx/include")
   target_link_libraries(nve_widgets_windows INTERFACE
     nve::host_cxx
+    nve::media_fit_cxx
+    nve::image_cxx
     nve::svg_windows
     nve::gauge_windows
     nve::progress_windows

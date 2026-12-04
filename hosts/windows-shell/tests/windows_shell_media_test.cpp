@@ -2,9 +2,12 @@
 // focus, secure / multiline), images (URL, inline bytes, invalid, fit placement), box shadows,
 // visibility, z-order, hit testing, presses (down/up targets, disabled ancestors), cursors,
 // hover, links (openable schemes only), and damage rects.
+#include "nve_host_modules.generated.h"
 #include "windows_test_helpers.hpp"
 
 #include <nve/host/core_resources.hpp>
+#include <nve/image/image_source.hpp>
+#include <nve/media_fit/placement.hpp>
 
 #include <algorithm>
 #include <vector>
@@ -21,7 +24,7 @@ constexpr uint32_t kColumn = 2u, kHeading = 3u, kEntry = 4u, kSecret = 5u, kNote
 
 void image(h::Nve2Writer& w, uint32_t id, uint32_t res, std::span<const uint8_t> src, uint32_t fit) {
   w.create(id);
-  w.define_resource(res, h::kImageSrcKind, src);
+  w.define_resource(res, nve::image::kImageSrcKind, src);
   w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
   w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, fit);
   sized(w, id, 32.0f, 16.0f);
@@ -45,24 +48,31 @@ void absolute(h::Nve2Writer& w, uint32_t id, float left, float top, float width,
 }
 
 void test_pure_helpers() {
-  // Image placement for every `NVE_IMAGE_FIT_*` (100x50 box, 20x20 image).
+  // Image placement for every `NVE_IMAGE_FIT_*` via shared `nve::media_fit::compute_placement`
+  // (100x50 box, 20x20 image).
+  const auto place_box = [](uint32_t fit, const Rect& r, uint32_t iw, uint32_t ih) {
+    return nve::media_fit::compute_placement(r.x, r.y, r.width, r.height, iw, ih, fit);
+  };
+  const auto dst_of = [](const nve::media_fit::ImagePlacement& p) { return Rect{p.dst_x, p.dst_y, p.dst_w, p.dst_h}; };
+  const auto src_of = [](const nve::media_fit::ImagePlacement& p) { return Rect{p.src_x, p.src_y, p.src_w, p.src_h}; };
   const Rect box{10.0f, 10.0f, 100.0f, 50.0f};
-  const auto fill = place_image(NVE_IMAGE_FIT_FILL, box, 20.0f, 20.0f);
-  NVE_CHECK(fill && fill->dst == box && (fill->src == Rect{0.0f, 0.0f, 20.0f, 20.0f}));
-  const auto contain = place_image(NVE_IMAGE_FIT_CONTAIN, box, 20.0f, 20.0f);
-  NVE_CHECK(contain && (contain->dst == Rect{35.0f, 10.0f, 50.0f, 50.0f}));
-  const auto cover = place_image(NVE_IMAGE_FIT_COVER, box, 20.0f, 20.0f);
-  NVE_CHECK(cover && cover->dst == box && (cover->src == Rect{0.0f, 5.0f, 20.0f, 10.0f}));
-  const auto none = place_image(NVE_IMAGE_FIT_NONE, box, 20.0f, 20.0f);
-  NVE_CHECK(none && (none->dst == Rect{50.0f, 25.0f, 20.0f, 20.0f}) && (none->src == Rect{0.0f, 0.0f, 20.0f, 20.0f}));
-  const auto down_small = place_image(NVE_IMAGE_FIT_SCALE_DOWN, box, 20.0f, 20.0f);
-  NVE_CHECK(down_small && down_small->dst == none->dst);
-  const auto down_big = place_image(NVE_IMAGE_FIT_SCALE_DOWN, box, 400.0f, 400.0f);
-  NVE_CHECK(down_big && (down_big->dst == Rect{35.0f, 10.0f, 50.0f, 50.0f}));
-  const auto none_big = place_image(NVE_IMAGE_FIT_NONE, box, 400.0f, 400.0f);  // centred crop
-  NVE_CHECK(none_big && none_big->dst == box && (none_big->src == Rect{150.0f, 175.0f, 100.0f, 50.0f}));
-  NVE_CHECK(!place_image(NVE_IMAGE_FIT_COVER, Rect{}, 20.0f, 20.0f));
-  NVE_CHECK(!place_image(NVE_IMAGE_FIT_COVER, box, 0.0f, 20.0f) && !place_image(NVE_IMAGE_FIT_COVER, box, NAN, 1.0f));
+  const auto fill = place_box(NVE_IMAGE_FIT_FILL, box, 20u, 20u);
+  NVE_CHECK(fill && dst_of(*fill) == box && (src_of(*fill) == Rect{0.0f, 0.0f, 20.0f, 20.0f}));
+  const auto contain = place_box(NVE_IMAGE_FIT_CONTAIN, box, 20u, 20u);
+  NVE_CHECK(contain && (dst_of(*contain) == Rect{35.0f, 10.0f, 50.0f, 50.0f}));
+  const auto cover = place_box(NVE_IMAGE_FIT_COVER, box, 20u, 20u);
+  NVE_CHECK(cover && dst_of(*cover) == box && (src_of(*cover) == Rect{0.0f, 5.0f, 20.0f, 10.0f}));
+  const auto none = place_box(NVE_IMAGE_FIT_NONE, box, 20u, 20u);
+  NVE_CHECK(none && (dst_of(*none) == Rect{50.0f, 25.0f, 20.0f, 20.0f}) && (src_of(*none) == Rect{0.0f, 0.0f, 20.0f, 20.0f}));
+  const auto down_small = place_box(NVE_IMAGE_FIT_SCALE_DOWN, box, 20u, 20u);
+  NVE_CHECK(down_small && dst_of(*down_small) == dst_of(*none));
+  const auto down_big = place_box(NVE_IMAGE_FIT_SCALE_DOWN, box, 400u, 400u);
+  NVE_CHECK(down_big && (dst_of(*down_big) == Rect{35.0f, 10.0f, 50.0f, 50.0f}));
+  const auto none_big = place_box(NVE_IMAGE_FIT_NONE, box, 400u, 400u);  // centred crop
+  NVE_CHECK(none_big && dst_of(*none_big) == box && (src_of(*none_big) == Rect{150.0f, 175.0f, 100.0f, 50.0f}));
+  NVE_CHECK(!place_box(NVE_IMAGE_FIT_COVER, Rect{}, 20u, 20u));
+  NVE_CHECK(!place_box(NVE_IMAGE_FIT_COVER, box, 0u, 20u) &&
+            !nve::media_fit::compute_placement(10.0f, 10.0f, NAN, 50.0f, 20u, 20u, NVE_IMAGE_FIT_COVER));
 
   // Shadow damage reach: offset + spread + 3 sigma of blur (sigma = blur / 2), outer and painting
   // shadows only (inset and clear ones never reach beyond the box).
@@ -75,9 +85,9 @@ void test_pure_helpers() {
 
 void test_scene_inputs_and_pointer() {
   const std::vector<uint8_t> png_bytes = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3};
-  const std::vector<uint8_t> url = h::encode_image_url("data:image/png;base64,iVBORw0KGgo=");
-  const std::vector<uint8_t> bytes = h::encode_image_bytes(png_bytes);
-  const std::vector<uint8_t> empty_url = h::encode_image_url("");  // decodes, but names nothing
+  const std::vector<uint8_t> url = nve::image::encode_image_url("data:image/png;base64,iVBORw0KGgo=");
+  const std::vector<uint8_t> bytes = nve::image::encode_image_bytes(png_bytes);
+  const std::vector<uint8_t> empty_url = nve::image::encode_image_url("");  // decodes, but names nothing
   const h::BoxShadow shadows[] = {{0.0f, 2.0f, 6.0f, 0.0f, h::rgba(0, 0, 0, 64), false},
                                   {0.0f, 0.0f, 0.0f, 1.0f, h::rgba(255, 0, 0), true}};
 
@@ -165,6 +175,7 @@ void test_scene_inputs_and_pointer() {
 
   const auto host_owner = make_host(WinHostConfig{.width = 480.0f, .height = 900.0f});
   NveWinHost& host = *host_owner;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   const NveWinVisualTree& tree = host.visual_tree();
 
@@ -195,17 +206,23 @@ void test_scene_inputs_and_pointer() {
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_FOCUS, kEntry) == 1u &&
             app.count(NVE_INTERACTION_EVENT_BLUR, kEntry) == 1u);
 
-  // Images: URL, inline bytes (content-hash key), an empty source -> nothing to draw.
-  NVE_CHECK(node(host, kImgUrl).image.url == "data:image/png;base64,iVBORw0KGgo=" &&
-            node(host, kImgUrl).image.key == node(host, kImgUrl).image.url && node(host, kImgUrl).image_fit == NVE_IMAGE_FIT_CONTAIN);
-  NVE_CHECK(node(host, kImgBytes).image.encoded == png_bytes && node(host, kImgBytes).image.key.rfind("bytes:", 0) == 0u);
-  NVE_CHECK(node(host, kImgBad).image.empty());
+  // Images (`nve::image_windows` PaintComponent): URL, inline bytes (content-hash key), empty source.
+#if NVE_MOD_IMAGE
+  auto* img_comp = dynamic_cast<const nve::image_windows::WinImagePaintComponent*>(
+      tree.components().find_paint_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_CHECK(img_comp != nullptr);
+  const auto* e_url = img_comp->entry_for(kImgUrl);
+  const auto* e_bytes = img_comp->entry_for(kImgBytes);
+  const auto* e_bad = img_comp->entry_for(kImgBad);
+  NVE_CHECK(e_url != nullptr && e_url->url == "data:image/png;base64,iVBORw0KGgo=" &&
+            e_url->cache_key == e_url->url && e_url->fit == NVE_IMAGE_FIT_CONTAIN);
+  NVE_CHECK(e_bytes != nullptr && e_bytes->encoded == png_bytes && e_bytes->cache_key.rfind("bytes:", 0) == 0u);
+  NVE_CHECK(e_bad != nullptr && e_bad->empty());
+#endif
   {
-    const auto empty_bytes_wire = h::encode_image_bytes({});
-    const auto decoded = h::decode_image_src(empty_bytes_wire);
+    const auto empty_bytes_wire = nve::image::encode_image_bytes({});
+    const auto decoded = nve::image::decode_image_src(empty_bytes_wire);
     NVE_CHECK(decoded.has_value() && decoded->is_encoded_bytes() && decoded->encoded.empty());
-    const WinImageSource empty_win = WinImageSource::from(*decoded);
-    NVE_CHECK(empty_win.empty() && empty_win.key.empty());
   }
 
   // Box shadows decoded, visual style.
@@ -282,9 +299,11 @@ void test_scene_inputs_and_pointer() {
   NVE_CHECK(approx(abs_rect(host, kHeading).y, heading_y + 30.0f, 0.5) && tree.find(kHeading) == heading_view);
   // A resource republished under the same id (new bytes) is re-read; an unrelated update is not.
   const std::vector<uint8_t> png2 = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 7, 7};
-  w.define_resource(41u, h::kImageSrcKind, h::encode_image_bytes(png2));
+  w.define_resource(41u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(png2));
   flush(host);
-  NVE_CHECK(node(host, kImgBytes).image.encoded == png2);
+#if NVE_MOD_IMAGE
+  NVE_CHECK(img_comp->entry_for(kImgBytes) != nullptr && img_comp->entry_for(kImgBytes)->encoded == png2);
+#endif
 
   // Damage: an idle frame or a hover with no app change repaints nothing; a change repaints the
   // view's old and new bounds (shadows included), not the surface.

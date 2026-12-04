@@ -69,66 +69,6 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
   p.restore();
 }
 
-bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst, QRectF& out_src) noexcept {
-  const qreal dw = box.width(), dh = box.height(), iw = image.width(), ih = image.height();
-  if (dw <= 0.0 || dh <= 0.0 || iw <= 0.0 || ih <= 0.0) return false;
-  const auto centered = [&](qreal w, qreal h) {
-    return QRectF(box.x() + (dw - w) * 0.5, box.y() + (dh - h) * 0.5, w, h);
-  };
-  const auto natural = [&] {  // unscaled, centered, cropped to the box
-    const qreal w = std::min(dw, iw), h = std::min(dh, ih);
-    out_dst = centered(w, h);
-    out_src = QRectF((iw - w) * 0.5, (ih - h) * 0.5, w, h);
-  };
-  const auto contain = [&] {
-    const qreal s = std::min(dw / iw, dh / ih);
-    out_dst = centered(iw * s, ih * s);
-    out_src = QRectF(0.0, 0.0, iw, ih);
-  };
-  switch (fit) {
-    case NVE_IMAGE_FIT_FILL:
-      out_dst = box;
-      out_src = QRectF(0.0, 0.0, iw, ih);
-      return true;
-    case NVE_IMAGE_FIT_CONTAIN: contain(); return true;
-    case NVE_IMAGE_FIT_NONE: natural(); return true;
-    case NVE_IMAGE_FIT_SCALE_DOWN:
-      if (iw > dw || ih > dh) {
-        contain();
-      } else {
-        natural();
-      }
-      return true;
-    default: {  // cover
-      const qreal s = std::max(dw / iw, dh / ih);
-      const qreal cw = std::min(iw, dw / s), ch = std::min(ih, dh / s);
-      out_dst = box;
-      out_src = QRectF((iw - cw) * 0.5, (ih - ch) * 0.5, cw, ch);
-      return true;
-    }
-  }
-}
-
-QImage tinted_image(const QImage& image, const QColor& tint) {
-  QImage out = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-  QPainter p(&out);
-  p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-  p.fillRect(out.rect(), tint);
-  return out;
-}
-
-void paint_image(QPainter& p, const QRectF& box, qreal radius, const QImage& image, uint8_t fit) {
-  QRectF dst, src;
-  if (image.isNull() || !image_fit_rects(fit, box, QSizeF(image.size()) / image.devicePixelRatio(), dst, src)) return;
-  src = QRectF(src.topLeft() * image.devicePixelRatio(), src.size() * image.devicePixelRatio());
-  p.save();
-  p.setRenderHint(QPainter::Antialiasing, true);
-  p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-  p.setClipPath(rounded_path(box, radius), Qt::IntersectClip);
-  p.drawImage(dst, image, src);
-  p.restore();
-}
-
 namespace {
 
 void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components,
@@ -163,7 +103,6 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
         (void)n.text_layout.paint(n.text, n.style, content.width(), &p, content.topLeft(), n.text_formats);
         p.restore();
         break;
-      case NodeContent::Image: paint_image(p, content, n.visual.radius, n.image, n.fit); break;
       case NodeContent::None: break;
     }
   }
