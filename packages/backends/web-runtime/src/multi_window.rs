@@ -217,9 +217,80 @@ impl WebMultiWindowHost {
     }
 }
 
+/// Registers `surface_id` in `mgr` if not already tracked (reusing existing entries on remount).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn register_mounted_window(
+    mgr: &mut WindowManager,
+    surface_id: SurfaceId,
+    title: &str,
+    width: f32,
+    height: f32,
+) -> Option<SurfaceId> {
+    if mgr.contains(surface_id) {
+        return Some(surface_id);
+    }
+    let desc = WindowDescriptor::new(title, width.max(1.0), height.max(1.0));
+    let pres = if mgr.is_empty() {
+        SurfacePresentation::PrimaryWindow(desc)
+    } else {
+        SurfacePresentation::SecondaryWindow {
+            parent: None,
+            modal: false,
+            descriptor: desc,
+        }
+    };
+    mgr.open_window(surface_id, pres).ok()
+}
+
+/// Closes `handle` in `mgr` during shell teardown unless `unregister_window` is `false`
+/// (same-`surface_id` replacement where the window entry is already reused).
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn teardown_window_handle(
+    mgr: &mut WindowManager,
+    handle: Option<SurfaceId>,
+    unregister_window: bool,
+) {
+    if unregister_window
+        && let Some(id) = handle
+    {
+        let _ = mgr.close_window(id);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teardown_window_handle_unregisters_on_remove_and_preserves_on_replace() {
+        let mut mgr = WindowManager::new();
+        let s1 = SurfaceId::new(1, 0);
+        let s2 = SurfaceId::new(2, 0);
+
+        let h1 = register_mounted_window(&mut mgr, s1, "Primary", 800.0, 600.0);
+        let h2 = register_mounted_window(&mut mgr, s2, "Secondary", 400.0, 300.0);
+        assert_eq!(h1, Some(s1));
+        assert_eq!(h2, Some(s2));
+        assert!(mgr.contains(s1));
+        assert!(mgr.contains(s2));
+
+        // Same-surface replacement reuses the entry and tears down the old shell with false.
+        let h2_reused = register_mounted_window(&mut mgr, s2, "Secondary v2", 400.0, 300.0);
+        assert_eq!(h2_reused, Some(s2));
+        teardown_window_handle(&mut mgr, h2, false);
+        assert!(mgr.contains(s2), "replacement teardown must keep reused window handle");
+
+        // `remove_active_shell` tears down with `unregister_window = true`, leaving zero leak.
+        teardown_window_handle(&mut mgr, h2_reused, true);
+        assert!(!mgr.contains(s2), "remove_active_shell must unregister window handle");
+        assert!(mgr.contains(s1));
+
+        // Remounting s2 after removal succeeds cleanly.
+        assert_eq!(register_mounted_window(&mut mgr, s2, "Secondary v3", 400.0, 300.0), Some(s2));
+        teardown_window_handle(&mut mgr, Some(s2), true);
+        teardown_window_handle(&mut mgr, h1, true);
+        assert!(mgr.is_empty(), "all torn-down shells must leave WindowManager empty");
+    }
 
     #[test]
     fn popup_spec_validates_inputs_and_formats_features_and_blocker_error() {

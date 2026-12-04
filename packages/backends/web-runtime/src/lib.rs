@@ -59,7 +59,7 @@ pub use wasm_api::{
 #[cfg(target_arch = "wasm32")]
 pub use wasm_controller::WebSurfaceController;
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use wasm_pair::{set_pair_system_registrar, NveWebHost};
+pub use wasm_pair::{PairSystemsRegistrar, PairTablesRegistrar, PairedWebHost};
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub use wasm_popup::{
     broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController,

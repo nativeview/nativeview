@@ -87,6 +87,10 @@ fn hot_path_helpers_and_warm_keydown_dispatch_zero_alloc() {
     let _ = session
         .handle_keyboard_input(&key, None, ModifiersState::empty())
         .expect("warm keydown");
+    let _ = session
+        .handle_pointer_move_logical(20.0, 20.0)
+        .expect("warm pointer move");
+    let _ = session.sync_a11y_with(false, false, |_, _, _, _, _, _| ());
 
     let ((), stats) = nve_test_support::measure_allocs(|| {
         let _ = scale_to_x100(2.0);
@@ -99,11 +103,16 @@ fn hot_path_helpers_and_warm_keydown_dispatch_zero_alloc() {
             .handle_keyboard_input(&key, None, ModifiersState::empty())
             .expect("keydown");
         assert!(!handled);
+        let moved = session
+            .handle_pointer_move_logical(24.0, 28.0)
+            .expect("warm pointer move");
+        assert!(!moved);
+        assert!(session.sync_a11y_with(false, false, |_, _, _, _, _, _| ()).is_none());
         session.ingest_frame().expect("clean ingest");
     });
     assert_eq!(
         stats.allocs, 0,
-        "warm keydown + clean ingest + scale helpers must be 0-alloc (got {} allocs / {} bytes)",
+        "warm keydown + warm pointer move + inactive sync_a11y_with + clean ingest + scale helpers must be 0-alloc (got {} allocs / {} bytes)",
         stats.allocs, stats.bytes
     );
 }

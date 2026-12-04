@@ -12,8 +12,6 @@ use crate::wasm_api::{
     active_shell_count_raw, remove_active_shell_if_generation, set_hud_status,
     teardown_active_shell,
 };
-#[cfg(feature = "multi-window")]
-use crate::wasm_popup::unregister_surface_window;
 use crate::wasm_snapshot::SnapshotTrigger;
 use crate::wasm_ssr::SsrRenderResult;
 use crate::wasm_wake::AsyncWakeHandle;
@@ -201,11 +199,7 @@ impl WebSurfaceController {
 
     pub fn unmount(&self) {
         if let Some(shell) = remove_active_shell_if_generation(self.surface_id, self.generation) {
-            #[cfg(feature = "multi-window")]
-            if let Some(handle) = shell.window_handle {
-                unregister_surface_window(handle);
-            }
-            teardown_active_shell(shell);
+            teardown_active_shell(shell, true);
             if let Some(el) = web_sys::window()
                 .and_then(|w| w.document())
                 .and_then(|d| d.get_element_by_id(&self.mount_id))

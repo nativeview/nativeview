@@ -56,14 +56,13 @@ impl SkiaTableSystem for EdgePluginSystem {
 
 /// Minimal `SkiaFrameHook` exercising both paint (bg + text color) and composite (opacity +
 /// transform) dirty collection + `set_reduced_motion` without depending on `nve-motion`.
-struct TestAnimHook {
+struct TestAnimHook<const COMPOSITE: bool> {
     node: NodeId,
     phase: f32,
     active: bool,
-    composite_mode: bool,
 }
 
-impl SkiaFrameHook for TestAnimHook {
+impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
     fn register_tables(&self) {}
     fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
     fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
@@ -86,7 +85,7 @@ impl SkiaFrameHook for TestAnimHook {
         if !self.advance(dt_s) {
             return false;
         }
-        if self.composite_mode {
+        if COMPOSITE {
             composite_dirty.push(self.node);
         } else {
             paint_dirty.push(self.node);
@@ -120,7 +119,7 @@ impl SkiaFrameHook for TestAnimHook {
     }
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
         if node == self.node && self.phase > 0.0 {
-            if self.composite_mode {
+            if COMPOSITE {
                 style.opacity = 1.0 - 0.5 * self.phase;
             } else {
                 let p = self.phase;
@@ -138,10 +137,10 @@ impl SkiaFrameHook for TestAnimHook {
         }
     }
     fn overrides_text_color(&self, node: NodeId) -> bool {
-        node == self.node && !self.composite_mode && self.phase > 0.0
+        node == self.node && !COMPOSITE && self.phase > 0.0
     }
     fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
-        if node == self.node && self.composite_mode && self.phase > 0.0 {
+        if node == self.node && COMPOSITE && self.phase > 0.0 {
             Some(Transform2D::translate(20.0 * self.phase, 0.0))
         } else {
             target
@@ -370,17 +369,15 @@ fn in_place_resource_redef_gradient_shadow_frame_hook_and_recycled_node_id_aba()
         tx.commit_into(&mut changes);
         (grad_node, anim_node, comp_node, temp_node)
     };
-    backend.register_frame_hook(TestAnimHook {
+    backend.register_frame_hook(TestAnimHook::<false> {
         node: anim_node,
         phase: 0.0,
         active: true,
-        composite_mode: false,
     });
-    backend.register_frame_hook(TestAnimHook {
+    backend.register_frame_hook(TestAnimHook::<true> {
         node: comp_node,
         phase: 0.0,
         active: true,
-        composite_mode: true,
     });
     backend.commit(&store, &changes).expect("init");
     assert_scene_matches_fresh_display_list(&mut backend, &store, 180, 120, "res+hook init");

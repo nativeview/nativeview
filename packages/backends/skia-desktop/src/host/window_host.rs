@@ -121,7 +121,7 @@ impl DesktopWindowHost<HotAppSlot> {
                 options.show_hud,
             )
             .with_layout_choice(options.layout_engine);
-            s.attach_host_bridge(Arc::clone(&host_services));
+            s.attach_configured_host_bridge(Arc::clone(&host_services));
             s
         } else {
             DesktopSession::new_with_bridge(

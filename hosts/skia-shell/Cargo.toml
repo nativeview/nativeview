@@ -11,11 +11,11 @@ path = "src/main.rs"
 [features]
 default = []
 # Apple Metal hardware GPU swapchain & offscreen context (macOS / iOS)
-skia-metal = ["nve-backend-skia/skia-metal"]
+skia-metal = ["nve-backend-skia/skia-metal", "nve-backend-skia-desktop/skia-metal"]
 # Cross-platform Vulkan hardware GPU swapchain & offscreen context (Linux / Android / Windows / MoltenVK)
-skia-vulkan = ["nve-backend-skia/skia-vulkan"]
+skia-vulkan = ["nve-backend-skia/skia-vulkan", "nve-backend-skia-desktop/skia-vulkan"]
 # Windows Direct3D 12 + DXGI hardware GPU swapchain & offscreen context
-skia-d3d = ["nve-backend-skia/skia-d3d"]
+skia-d3d = ["nve-backend-skia/skia-d3d", "nve-backend-skia-desktop/skia-d3d"]
 # Opt-in Yoga layout engine (`--layout yoga`)
 yoga = ["dep:nve-layout-yoga"]
 
@@ -58,12 +58,15 @@ winit = { workspace = true }
 # for CPU/softbuffer; `nve-backend-skia` itself stays pure-CPU by default).
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 nve-backend-skia = { workspace = true, features = ["skia-metal"] }
+nve-backend-skia-desktop = { workspace = true, features = ["skia-metal"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 nve-backend-skia = { workspace = true, features = ["skia-d3d"] }
+nve-backend-skia-desktop = { workspace = true, features = ["skia-d3d"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 nve-backend-skia = { workspace = true, features = ["skia-vulkan"] }
+nve-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"] }
 
 [dev-dependencies]
 nve-canvas = { workspace = true }

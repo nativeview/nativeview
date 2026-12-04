@@ -20,7 +20,7 @@ use super::text_edit::{insert_text_at, sanitize_pasted_multiline, sanitize_paste
 use super::window_host::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
-pub use nve_tables::{A11yAction, ResolvedA11yAction};
+pub use nve_tables::a11y_action::{A11yAction, ResolvedA11yAction};
 
 /// Outcome of delivering an asynchronous OS accessibility event to an [`A11yWindowAdapter`].
 #[derive(Debug, Clone, PartialEq)]
@@ -96,7 +96,7 @@ impl A11yWindowAdapter for NoopA11yAdapter {
     }
 }
 
-pub use nve_tables::char_index_to_byte_offset;
+pub use nve_tables::a11y_action::char_index_to_byte_offset;
 
 /// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal
 /// (`LaidOutScene::is_inert_under_modal`), and neither `id` nor any ancestor is effectively
@@ -242,9 +242,12 @@ impl<A: DesktopApp> DesktopSession<A> {
                 };
                 let (cx, cy) =
                     rect.map_or((0.0, 0.0), |r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
-                let mut events = EventBatchBuf::with_capacity(1, 0);
+                let mut events = std::mem::take(&mut self.event_batch_scratch);
+                events.clear();
                 events.push_press(self.surface_id, target, TimestampUs(now_us()), cx, cy);
-                self.dispatch_and_redraw(&events)?;
+                let res = self.dispatch_and_redraw(&events);
+                self.event_batch_scratch = events;
+                res?;
                 Ok(true)
             }
             A11yAction::Focus => {

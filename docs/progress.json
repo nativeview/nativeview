@@ -269,7 +269,7 @@
         "id": "skia-desktop",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free reusable winit/GPU/input/event-loop desktop backend extracted from hosts/skia-shell with injectable DesktopHostBridge, A11yBridge, DebugOverlayHook, and TextExchange seams, drop-order-safe multi-window SurfaceWindow lifecycle, flyout hibernation, GPU context-loss recovery, CountingAlloc 0-alloc guards, and Criterion benches."
+        "summary": "Module-free reusable winit/GPU/input/event-loop desktop backend extracted from hosts/skia-shell with injectable DesktopHostBridge, A11yWindowAdapter, DebugOverlayHost, and TextExchange seams, drop-order-safe multi-window SurfaceWindow lifecycle, flyout hibernation, GPU context-loss recovery, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
         "id": "swiftui",

@@ -93,7 +93,7 @@ nve-web-html-web = { workspace = true }
 nve-engine = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-backend-web = { workspace = true }
-nve-backend-web-runtime = { workspace = true }
+nve-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }
 nve-inspector-web = { workspace = true }
 nve-app-scene = { workspace = true, optional = true }
 nve-app-scene-web = { workspace = true, optional = true }
@@ -137,7 +137,7 @@ tungstenite = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Location"] }
+web-sys = { workspace = true, features = ["Location", "WebSocket"] }
 # Global allocator on wasm32: smaller (-2.5 KB brotli) and faster than std's dlmalloc
 # (docs/research/wasm-size/runtime.md).
 talc = "5.1.1"

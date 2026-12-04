@@ -226,6 +226,12 @@ suite_rust_clippy() {
   cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
   if has_wasm_target; then
     cargo clippy --locked -p nve-web-shell -p nve-docs-site --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --no-default-features --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features dev --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features multi-window --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --all-features --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-issues-client --features browser --lib -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-kitchen-sink --features tv-web --lib -- -D warnings
   fi
 }
 
@@ -233,6 +239,7 @@ suite_rust_workspace() {
   cd "$REPO_ROOT"
   cargo build -p nve-example-kitchen-sink -p nve-studio-workspace
   cargo test --workspace --exclude nve-arch-invariants
+  cargo test --locked -p nve-backend-web-runtime --all-features
   cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
   cargo bench --no-run
   if [ "$QUICK_MODE" -eq 0 ]; then
@@ -250,6 +257,7 @@ suite_skia_desktop_shell() {
 suite_skia_gpu_check() {
   cd "$REPO_ROOT"
   cargo clippy --locked -p nve-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
+  cargo clippy --locked -p nve-backend-skia-desktop --features "$SKIA_GPU_FEATURE" -- -D warnings
   cargo clippy --locked -p nve-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
 }
 
@@ -294,6 +302,10 @@ check_web_shell_wasm_matrix() {
   cargo check --locked -p nve-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
   cargo check --locked -p nve-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
   cargo check --locked -p nve-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
+  cargo check --locked -p nve-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
+  cargo check --locked -p nve-backend-web-runtime --features dev --target wasm32-unknown-unknown
+  cargo check --locked -p nve-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
+  cargo check --locked -p nve-backend-web-runtime --all-features --target wasm32-unknown-unknown
 }
 
 suite_rust_wasm() {

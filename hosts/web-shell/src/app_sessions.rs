@@ -167,8 +167,6 @@ impl WebAppSessionExt for WebAppSession {
     }
     #[cfg(feature = "web-host-services")]
     fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool {
-        self.backend_mut().table_registry_mut().register(services.webview().table_system());
-        self.backend_mut().table_registry_mut().register(services.video().table_system());
         let bridge = services.into_bridge();
         let (callbacks, direct_env) = (bridge.callbacks(), services.direct_env());
         self.bind_owned_host_bridge(callbacks, direct_env, Box::new(WebHostBridgeOwner::new(services, bridge)))

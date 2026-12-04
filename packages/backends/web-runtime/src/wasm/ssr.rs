@@ -1,9 +1,10 @@
 //! Browser `wasm32` `SsrRenderResult` bundle returned to browser JS / E2E harnesses.
 
+#[cfg(feature = "wasm-bindgen-exports")]
 use wasm_bindgen::prelude::*;
 
-/// Binary `wasm_bindgen` SSR bundle returned to browser JS / E2E harnesses.
-#[wasm_bindgen]
+/// Binary SSR bundle returned to browser JS / E2E harnesses.
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 pub struct SsrRenderResult {
     base_css: String,
     style_css: String,
@@ -28,34 +29,34 @@ impl SsrRenderResult {
     }
 }
 
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 impl SsrRenderResult {
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn base_css(&self) -> String {
         self.base_css.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn style_css(&self) -> String {
         self.style_css.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn rule_hashes_csv(&self) -> String {
         self.rule_hashes_csv.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn rule_count(&self) -> usize {
         self.rule_count
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn html(&self) -> String {
         self.html.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn root_hash_hex(&self) -> String {
         self.root_hash_hex.clone()
     }

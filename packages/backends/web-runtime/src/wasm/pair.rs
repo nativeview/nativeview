@@ -1,4 +1,4 @@
-//! Browser `wasm32` `NveWebHost` live binary WebSocket pairing client (`NveWireFrame`).
+//! Browser `wasm32` [`PairedWebHost`] live binary WebSocket pairing client (`NveWireFrame`).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -16,26 +16,12 @@ use crate::wasm_api::{nve_extract_binary_message, set_hud_status};
 use crate::wasm_hotreload::close_socket_quiet;
 use crate::wasm_wake::{browser_viewport, install_resize_listener, WindowResizeListener};
 
-type PairSystemsRegistrar = fn(&mut WebBackend);
-type PairTablesRegistrar = fn();
+pub type PairSystemsRegistrar = fn(&mut WebBackend);
+pub type PairTablesRegistrar = fn();
 
 thread_local! {
-    static PAIR_SYSTEMS_REGISTRAR: Cell<PairSystemsRegistrar> = const { Cell::new(noop_systems) };
-    static PAIR_TABLES_REGISTRAR: Cell<PairTablesRegistrar> = const { Cell::new(noop_tables) };
     static ACTIVE_PAIRED_HOST: RefCell<Option<ActivePairedHost>> = const { RefCell::new(None) };
     static NEXT_PAIRED_GENERATION: Cell<u64> = const { Cell::new(1) };
-}
-
-fn noop_systems(_: &mut WebBackend) {}
-fn noop_tables() {}
-
-/// Installs the host's web table systems & schema registrars used by [`NveWebHost`] paired sessions.
-pub fn set_pair_system_registrar(
-    register_systems: PairSystemsRegistrar,
-    register_tables: PairTablesRegistrar,
-) {
-    PAIR_SYSTEMS_REGISTRAR.with(|c| c.set(register_systems));
-    PAIR_TABLES_REGISTRAR.with(|c| c.set(register_tables));
 }
 
 struct PairSocketHandle {
@@ -88,23 +74,33 @@ fn update_paired_hud(session: &PairedWebSession) {
     }
 }
 
-/// Live `NveWireFrame` binary WebSocket thin-client host for browser WASM.
-#[wasm_bindgen]
-pub struct NveWebHost {
+/// Pure-Rust live `NveWireFrame` binary WebSocket thin-client host for browser WASM, wrapped by
+/// host `#[wasm_bindgen]` entrypoints that supply explicit table/system registrars.
+pub struct PairedWebHost {
     mount_id: String,
     generation: u64,
     session: Rc<RefCell<PairedWebSession>>,
     socket: Rc<RefCell<Option<web_sys::WebSocket>>>,
 }
 
-#[wasm_bindgen]
-impl NveWebHost {
-    pub fn create_paired(mount_id: &str, token: &str) -> Result<NveWebHost, JsValue> {
-        Self::mount_internal(mount_id, token, None)
+impl PairedWebHost {
+    pub fn create_paired(
+        mount_id: &str,
+        token: &str,
+        register_systems: PairSystemsRegistrar,
+        register_tables: PairTablesRegistrar,
+    ) -> Result<PairedWebHost, JsValue> {
+        Self::mount_internal(mount_id, token, None, register_systems, register_tables)
     }
 
-    pub fn connect_pair_ws(mount_id: &str, url: &str, token: &str) -> Result<NveWebHost, JsValue> {
-        Self::mount_internal(mount_id, token, Some(url))
+    pub fn connect_pair_ws(
+        mount_id: &str,
+        url: &str,
+        token: &str,
+        register_systems: PairSystemsRegistrar,
+        register_tables: PairTablesRegistrar,
+    ) -> Result<PairedWebHost, JsValue> {
+        Self::mount_internal(mount_id, token, Some(url), register_systems, register_tables)
     }
 
     pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) {
@@ -230,12 +226,14 @@ impl NveWebHost {
     }
 }
 
-impl NveWebHost {
+impl PairedWebHost {
     fn mount_internal(
         mount_id: &str,
         token: &str,
         ws_url: Option<&str>,
-    ) -> Result<NveWebHost, JsValue> {
+        register_systems: PairSystemsRegistrar,
+        register_tables: PairTablesRegistrar,
+    ) -> Result<PairedWebHost, JsValue> {
         if token.trim().is_empty() {
             return Err(JsValue::from_str("pairing token cannot be empty"));
         }
@@ -253,15 +251,13 @@ impl NveWebHost {
         let container_for_resize = container.clone();
         let backend = WebBackend::mount_into(container);
         let surface_id: SurfaceId = DEFAULT_SURFACE_ID;
-        let reg_sys = PAIR_SYSTEMS_REGISTRAR.with(Cell::get);
-        let reg_tbl = PAIR_TABLES_REGISTRAR.with(Cell::get);
         let session = Rc::new(RefCell::new(PairedWebSession::new_with_registrar(
             surface_id,
             backend,
             viewport,
             token.trim(),
-            reg_sys,
-            reg_tbl,
+            register_systems,
+            register_tables,
         )));
         let socket_slot: Rc<RefCell<Option<web_sys::WebSocket>>> = Rc::new(RefCell::new(None));
 
@@ -335,7 +331,7 @@ impl NveWebHost {
             });
         });
 
-        Ok(NveWebHost {
+        Ok(PairedWebHost {
             mount_id: mount_id.to_string(),
             generation,
             session,

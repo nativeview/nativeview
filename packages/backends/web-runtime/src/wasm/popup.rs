@@ -5,12 +5,15 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use nve_abi::SurfaceId;
-use nve_interop::{SurfacePresentation, WindowDescriptor, WindowManager};
+use nve_interop::WindowManager;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::multi_window::{PopupWindowError, PopupWindowSpec, DEFAULT_WINDOW_SYNC_CHANNEL};
+use crate::multi_window::{
+    register_mounted_window, teardown_window_handle, PopupWindowError, PopupWindowSpec,
+    DEFAULT_WINDOW_SYNC_CHANNEL,
+};
 use crate::wasm_api::{primary_surface_id_if_mounted, remove_active_shell};
 
 #[wasm_bindgen(inline_js = "export function nve_slice_to_uint8array(bytes) {
@@ -54,26 +57,12 @@ pub(crate) fn register_mounted_surface_window(
     height: f32,
 ) -> Option<SurfaceId> {
     WINDOW_MANAGER.with(|wm| {
-        let mut mgr = wm.borrow_mut();
-        if mgr.contains(surface_id) {
-            return Some(surface_id);
-        }
-        let desc = WindowDescriptor::new(title, width.max(1.0), height.max(1.0));
-        let pres = if mgr.is_empty() {
-            SurfacePresentation::PrimaryWindow(desc)
-        } else {
-            SurfacePresentation::SecondaryWindow {
-                parent: None,
-                modal: false,
-                descriptor: desc,
-            }
-        };
-        mgr.open_window(surface_id, pres).ok()
+        register_mounted_window(&mut wm.borrow_mut(), surface_id, title, width, height)
     })
 }
 
 pub(crate) fn unregister_surface_window(surface_id: SurfaceId) {
-    let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().close_window(surface_id));
+    WINDOW_MANAGER.with(|wm| teardown_window_handle(&mut wm.borrow_mut(), Some(surface_id), true));
 }
 
 fn ensure_sync_channel(channel_name: &str) -> Result<(), PopupWindowError> {
@@ -108,7 +97,7 @@ fn post_sync_bytes(bytes: &[u8]) {
 }
 
 /// Broadcasts raw bytes across sibling browser windows via `BroadcastChannel`.
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 pub fn broadcast_window_commands(payload: &[u8]) -> Result<(), JsValue> {
     ensure_sync_channel(DEFAULT_WINDOW_SYNC_CHANNEL)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -117,31 +106,31 @@ pub fn broadcast_window_commands(payload: &[u8]) -> Result<(), JsValue> {
 }
 
 /// Handle to a secondary browser popup window opened via [`open_popup_window`].
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 pub struct WebPopupController {
     surface_id: SurfaceId,
     mount_root_id: String,
     channel_name: String,
 }
 
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 impl WebPopupController {
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn surface_id(&self) -> u32 {
         self.surface_id.raw()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn window_handle(&self) -> u32 {
         self.surface_id.raw()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn mount_root_id(&self) -> String {
         self.mount_root_id.clone()
     }
 
-    #[wasm_bindgen(getter)]
+    #[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen(getter))]
     pub fn channel_name(&self) -> String {
         self.channel_name.clone()
     }
@@ -178,7 +167,7 @@ impl WebPopupController {
 
 /// Opens a secondary browser popup window for `surface_id` using `window.open(..., features)`
 /// and registers its lifecycle in the browser `WindowManager`, returning a clear error if blocked.
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 pub fn open_popup_window(
     surface_id: u32,
     title: &str,
@@ -250,7 +239,7 @@ pub fn open_popup_window(
 }
 
 /// Closes a previously opened popup window and unregisters its surface.
-#[wasm_bindgen]
+#[cfg_attr(feature = "wasm-bindgen-exports", wasm_bindgen)]
 pub fn close_popup_window(surface_id: u32) {
     let Some(surface_id) = SurfaceId::from_raw(surface_id) else {
         return;

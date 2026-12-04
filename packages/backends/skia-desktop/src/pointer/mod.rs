@@ -341,7 +341,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         };
 
         let ts = TimestampUs(now_us());
-        let mut events = EventBatchBuf::with_capacity(8, 0);
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
         if let Some(cap_id) = captured {
             if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerMove) {
                 self.push_mouse(
@@ -394,7 +395,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        self.finalize_input_turn(&mut events, visual_changed)
+        let res = self.finalize_input_turn(&mut events, visual_changed);
+        self.event_batch_scratch = events;
+        res
     }
 
     pub fn handle_pointer_move_logical(&mut self, x: f32, y: f32) -> Result<bool, DesktopHostError> {

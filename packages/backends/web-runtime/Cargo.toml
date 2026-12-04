@@ -11,6 +11,9 @@ default = []
 dev = []
 # Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
 multi-window = []
+# Opt-in `#[wasm_bindgen]` JS exports (`SsrRenderResult`, `WebPopupController`, popup helpers);
+# enabled by runnable shells such as `nve-web-shell` and off by default for library embedders.
+wasm-bindgen-exports = []
 
 [dependencies]
 nve-abi = { workspace = true }

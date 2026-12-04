@@ -72,8 +72,6 @@ pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
         web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!("[NVE Web Panic] {info}")));
     }));
-    #[cfg(feature = "dev")]
-    nve_backend_web_runtime::set_pair_system_registrar(register_dev_web_systems, nve_web_html::register_web_html_tables);
 }
 
 pub use app_sessions::WebAppSessionExt;
@@ -85,7 +83,7 @@ pub use nve_backend_web_runtime::{HotReloadAction, PairClientMachine, PairClient
 pub use nve_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost, DEFAULT_WINDOW_SYNC_CHANNEL};
 pub use nve_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use nve_backend_web_runtime::NveWebHost;
+pub use wasm_shell::NveWebHost;
 #[cfg(target_arch = "wasm32")]
 pub use nve_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]

@@ -321,3 +321,32 @@ pub fn render_kitchen_sink_ssr_bundle() -> Result<SsrRenderResult, JsValue> {
     s.render_initial().map_err(|e| JsValue::from_str(&format!("kitchen-sink SSR render failed: {e}")))?;
     Ok(SsrRenderResult::from_output(s.render_ssr()))
 }
+
+/// Live `NveWireFrame` binary WebSocket thin-client host with explicit shell table/system registrars.
+#[cfg(feature = "dev")]
+#[wasm_bindgen]
+pub struct NveWebHost(nve_backend_web_runtime::PairedWebHost);
+
+#[cfg(feature = "dev")]
+#[wasm_bindgen]
+impl NveWebHost {
+    pub fn create_paired(mount_id: &str, token: &str) -> Result<NveWebHost, JsValue> {
+        nve_backend_web_runtime::PairedWebHost::create_paired(mount_id, token, crate::register_dev_web_systems, nve_web_html::register_web_html_tables).map(Self)
+    }
+    pub fn connect_pair_ws(mount_id: &str, url: &str, token: &str) -> Result<NveWebHost, JsValue> {
+        nve_backend_web_runtime::PairedWebHost::connect_pair_ws(mount_id, url, token, crate::register_dev_web_systems, nve_web_html::register_web_html_tables).map(Self)
+    }
+    pub fn attach_pair_socket(&self, socket: web_sys::WebSocket) { self.0.attach_pair_socket(socket); }
+    pub fn build_pair_hello(&self) -> Vec<u8> { self.0.build_pair_hello() }
+    pub fn on_pair_binary_message(&self, raw: &[u8]) -> Result<Vec<u8>, JsValue> { self.0.on_pair_binary_message(raw) }
+    pub fn take_outbound_message(&self) -> Option<Vec<u8>> { self.0.take_outbound_message() }
+    pub fn flush_dom_events(&self) -> Result<Option<Vec<u8>>, JsValue> { self.0.flush_dom_events() }
+    pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<Option<Vec<u8>>, JsValue> { self.0.dispatch_viewport_resize(width, height) }
+    pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<Option<Vec<u8>>, JsValue> { self.0.dispatch_keydown(key, meta, ctrl) }
+    pub fn is_connected(&self) -> bool { self.0.is_connected() }
+    pub fn session_id(&self) -> u32 { self.0.session_id() }
+    pub fn frames_received(&self) -> u64 { self.0.frames_received() }
+    pub fn node_count(&self) -> usize { self.0.node_count() }
+    pub fn render_html(&self) -> String { self.0.render_html() }
+    pub fn disconnect(&self) { self.0.disconnect(); }
+}

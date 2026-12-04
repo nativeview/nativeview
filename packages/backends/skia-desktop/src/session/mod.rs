@@ -166,8 +166,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         bridge: Option<Arc<dyn DesktopHostBridge>>,
     ) -> Result<Self, DesktopHostError> {
         let layout = layout_choice.build_layout_engine_with(bridge.as_deref())?;
-        let replica =
-            new_shell_skia_replica_with_bridge(surface_id, viewport, layout, bridge.as_deref());
+        let replica = new_shell_skia_replica_with_layout(surface_id, viewport, layout);
         let mut session = Self::from_parts(
             app,
             replica,
@@ -190,11 +189,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         self
     }
 
-    pub fn attach_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
-        bridge.configure_backend(self.replica.backend_mut());
+    /// Attaches `bridge` (overlay, text exchange, and host-bridge slot) without re-running
+    /// [`DesktopHostBridge::configure_backend`] — for replicas already configured via
+    /// [`new_shell_skia_replica_with_bridge`] or [`prewarm_frame0_into_replica`].
+    pub fn attach_configured_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         self.debug_overlay = bridge.create_debug_overlay();
         self.text_exchange = bridge.create_text_exchange();
         self.host_bridge = Some(bridge);
+    }
+
+    pub fn attach_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
+        bridge.configure_backend(self.replica.backend_mut());
+        self.attach_configured_host_bridge(bridge);
         if self.replica.store().frame() > 0 {
             let (store, backend) = self.replica.store_and_backend_mut();
             let _ = nve_engine::StoreBackend::commit(backend, store, &nve_store::ChangeSet::default());

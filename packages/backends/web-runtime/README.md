@@ -6,7 +6,7 @@ Provides:
 
 - Cross-target [`WebAppSession`] and the [`WebSessionApp`] / [`DioxusWebApp`] seams over `nve-backend-web`.
 - Lightweight Direct-FFI host dispatch (`WebDirectState`, `NVE_IFACE_DIRECT_HOST = 6`) and lean `NVE_IFACE_HOST = 5` bridge ownership.
-- Coalesced microtask/macrotask async wake scheduling (`WakeScheduler`, `WebAsyncWakeGuard`), snapshot persistence lifecycle, multi-window coordination (`WebMultiWindowHost`), and dev pairing/hot-reload clients (`PairedWebSession`, `NveWebHost`).
+- Coalesced microtask/macrotask async wake scheduling (`WakeScheduler`, `WebAsyncWakeGuard`), snapshot persistence lifecycle, multi-window coordination (`WebMultiWindowHost`), and dev pairing/hot-reload clients (`PairedWebSession`, `PairedWebHost`).
 - Zero optional `packages/modules/*` dependencies: capability table systems, OS services, and app-specific adapters are injected by the host binary/bundle.
 
 ```rust,no_run

@@ -1,6 +1,6 @@
 //! Mechanical `syn` AST guard enforcing `[INV:gpu-context-loss-drop-order]`:
 //!
-//! 1. `SurfaceWindow` (`hosts/skia-shell/src/window/host/multi_window.rs`) declares `presenter` and
+//! 1. `SurfaceWindow` (`packages/backends/skia-desktop/src/host/multi_window.rs`) declares `presenter` and
 //!    `a11y_adapter` strictly before `window` so GPU swapchains and AccessKit adapters always drop
 //!    while the OS window handle is still alive.
 //! 2. `GaneshPresenter` (`packages/backends/skia/src/gpu/ganesh.rs`) declares `renderer` strictly
@@ -9,7 +9,7 @@
 //!    surfaces before `direct_context` and `direct_context` before native device/queue/window
 //!    owners, wrap `Offscreen { surface: Option<...> }`, and track `context_lost: bool` across all
 //!    three Vulkan structs (`VulkanNativeSwapchain`, `VulkanWindowState`, `VulkanDeviceOwner`).
-//! 4. `DesktopSession::from_parts` (`hosts/skia-shell/src/window/session/core.rs`) NEVER eagerly
+//! 4. `DesktopSession::from_parts` (`packages/backends/skia-desktop/src/session/mod.rs`) NEVER eagerly
 //!    allocates a hardware offscreen `GpuSurface::new` (single `DirectContext` per hardware window).
 
 use syn::visit::Visit;

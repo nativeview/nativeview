@@ -225,7 +225,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 self.request_redraw();
             }
             Err(err) => {
-                eprintln!("[nve-skia-shell] GPU swapchain recovery attempt failed: {err}");
+                eprintln!("[nve-backend-skia-desktop] GPU swapchain recovery attempt failed: {err}");
                 match self.recovery.on_rebuild_failed(now) {
                     RecoveryDecision::ScheduleRetry(_) => self.sync_title(),
                     RecoveryDecision::DegradeToCpu => {
@@ -256,7 +256,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 self.request_redraw();
             }
             Err(err) => {
-                eprintln!("[nve-skia-shell] CPU presenter fallback failed: {err}");
+                eprintln!("[nve-backend-skia-desktop] CPU presenter fallback failed: {err}");
             }
         }
     }
@@ -321,7 +321,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     self.presenter = presenter;
                 }
                 Err(err) => {
-                    eprintln!("[nve-skia-shell] failed to rebuild presenter on wake: {err}");
+                    eprintln!("[nve-backend-skia-desktop] failed to rebuild presenter on wake: {err}");
                     self.degrade_to_softbuffer(format!("wake presenter fallback: {err}"));
                 }
             }

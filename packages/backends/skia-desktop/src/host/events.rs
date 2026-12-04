@@ -31,7 +31,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             if let Some(reason) = err.context_loss_reason() {
                 lost_reason = Some(reason);
             } else {
-                eprintln!("[nve-skia-shell] hardware swapchain {label} error: {err}");
+                eprintln!("[nve-backend-skia-desktop] hardware swapchain {label} error: {err}");
             }
         }
         if let Some(reason) = lost_reason {
@@ -281,7 +281,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-skia-shell] pointer down error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer down error: {err}"),
                     }
                 }
                 if reschedule {
@@ -316,7 +316,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-skia-shell] pointer up error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer up error: {err}"),
                     }
                 }
                 if reschedule {
@@ -367,7 +367,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 dismiss_escape_sid = Some(sw.surface_id);
                             }
                         }
-                        Err(err) => eprintln!("[nve-skia-shell] keyboard dispatch error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] keyboard dispatch error: {err}"),
                     }
                 }
                 if let Some(sid) = dismiss_escape_sid
@@ -397,7 +397,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => {}
-                        Err(err) => eprintln!("[nve-skia-shell] IME dispatch error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] IME dispatch error: {err}"),
                     }
                 }
                 if reschedule {
@@ -428,7 +428,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-skia-shell] hovered file cancel error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] hovered file cancel error: {err}"),
                     }
                 }
                 if reschedule {

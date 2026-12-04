@@ -50,7 +50,15 @@ pub(crate) struct ActiveShell {
     on_teardown: Option<Box<dyn FnOnce()>>,
 }
 
-pub(crate) fn teardown_active_shell(mut shell: ActiveShell) {
+pub(crate) fn teardown_active_shell(mut shell: ActiveShell, unregister_window: bool) {
+    #[cfg(feature = "multi-window")]
+    if unregister_window
+        && let Some(handle) = shell.window_handle.take()
+    {
+        crate::wasm_popup::unregister_surface_window(handle);
+    }
+    #[cfg(not(feature = "multi-window"))]
+    let _ = unregister_window;
     if let Some(cb) = shell.on_teardown.take() {
         cb();
     }
@@ -182,7 +190,7 @@ pub(crate) fn primary_surface_id_if_mounted() -> Option<SurfaceId> {
 pub fn remove_active_shell(surface_id: SurfaceId) {
     let removed = ACTIVE_SHELLS.with(|shells| shells.borrow_mut().remove(&surface_id));
     if let Some(shell) = removed {
-        teardown_active_shell(shell);
+        teardown_active_shell(shell, true);
     }
 }
 
@@ -476,7 +484,7 @@ where
         )
     });
     if let Some(old) = replaced {
-        teardown_active_shell(old);
+        teardown_active_shell(old, false);
     }
 
     Ok(WebSurfaceController {

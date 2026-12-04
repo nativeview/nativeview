@@ -183,7 +183,6 @@ impl WebHostBridgeOwner {
 
 impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) { let _ = self.services.cancel_pending(); self.services.notify_surface_teardown(); }
-    #[cfg(target_arch = "wasm32")]
     fn register_web_systems(&self, backend: &mut nve_backend_web::WebBackend) {
         backend.table_registry_mut().register(self.services.webview().table_system());
         backend.table_registry_mut().register(self.services.video().table_system());

@@ -9,7 +9,7 @@ pub const DEFAULT_SCROLL_STEP_ITEM: f32 = 40.0;
 /// Default logical-pixel step for `ScrollUnit::Page` scroll actions.
 pub const DEFAULT_SCROLL_STEP_PAGE: f32 = 240.0;
 
-pub use nve_tables::{A11yAction, ResolvedA11yAction};
+pub use nve_tables::a11y_action::{A11yAction, ResolvedA11yAction};
 
 /// Translates an incoming [`ActionRequest`] against `current_epoch`, rejecting stale epochs,
 /// non-root tree IDs, null IDs, non-finite coordinates, and mismatched `SetTextSelection` targets.
@@ -124,4 +124,4 @@ pub fn byte_offset_to_char_index(text: &str, byte_offset: usize) -> usize {
     count
 }
 
-pub use nve_tables::char_index_to_byte_offset;
+pub use nve_tables::a11y_action::char_index_to_byte_offset;

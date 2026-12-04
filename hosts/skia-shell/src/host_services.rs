@@ -58,6 +58,17 @@ use crate::shell_adapters::{
     screen_to_window_rect, ClipboardTextExchange, SkiaInspectorOverlay,
 };
 
+/// Registers all optional Skia component table systems and the motion frame hook on `backend`.
+pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
+    let _ = CameraPreviewTable::slot();
+    backend.register_table_system(CanvasSkiaSystem::new());
+    backend.register_table_system(ChartSkiaSystem);
+    backend.register_table_system(ProgressSkiaSystem::new());
+    backend.register_table_system(GaugeSkiaSystem);
+    backend.register_table_system(SvgSkiaSystem);
+    backend.register_frame_hook(MotionDriver::new());
+}
+
 pub(crate) const fn winit_theme_to_color_scheme(theme: WinitTheme) -> ColorScheme {
     match theme {
         WinitTheme::Light => ColorScheme::Light,
@@ -310,13 +321,7 @@ impl DesktopHostBridge for SkiaHostServices {
     fn clear_external_frame_wake(&self) { self.pending_external_frame_wake.store(false, Ordering::Release); }
 
     fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-        let _ = CameraPreviewTable::slot();
-        backend.register_table_system(CanvasSkiaSystem::new());
-        backend.register_table_system(ChartSkiaSystem);
-        backend.register_table_system(ProgressSkiaSystem::new());
-        backend.register_table_system(GaugeSkiaSystem);
-        backend.register_table_system(SvgSkiaSystem);
-        backend.register_frame_hook(MotionDriver::new());
+        register_shell_skia_capabilities(backend);
         let _ = register_camera_skia(backend.table_registry_mut(), Arc::clone(&self.camera_frame_hub));
     }
 

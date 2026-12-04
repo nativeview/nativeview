@@ -380,7 +380,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
 /// Enforces [INV:flyout-hibernation-drop-order]: `SurfaceWindow::hibernate` and
 /// `wake_from_hibernation` share `vacate_hardware_presenter` (`WindowPresenter::Vacant`, preserving
 /// `[INV:gpu-context-loss-drop-order]`) and `sw.hibernated` is strictly isolated from suspend,
-/// OS-wake, and retry wake paths in `hosts/skia-shell/src/window/surface/recovery.rs`.
+/// OS-wake, and retry wake paths in `packages/backends/skia-desktop/src/surface/recovery.rs`.
 #[test]
 fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
     let idx = repo_index();

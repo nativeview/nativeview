@@ -89,9 +89,11 @@ jobs:
           # Also runs every golden suite (nve-golden, nve-backend-skia, nve-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
           cargo test --workspace --exclude nve-arch-invariants
+          cargo test --locked -p nve-backend-web-runtime --all-features
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-vulkan -- -D warnings
+          cargo clippy --locked -p nve-backend-skia-desktop --features skia-vulkan -- -D warnings
           cargo clippy --locked -p nve-skia-shell --features skia-vulkan -- -D warnings
           cargo run -p nve-skia-shell -- --help
           cargo bench --no-run
@@ -99,8 +101,18 @@ jobs:
           cargo check --locked -p nve-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
           cargo check --locked -p nve-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
           cargo check --locked -p nve-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
+          cargo check --locked -p nve-backend-web-runtime --no-default-features --target wasm32-unknown-unknown
+          cargo check --locked -p nve-backend-web-runtime --features dev --target wasm32-unknown-unknown
+          cargo check --locked -p nve-backend-web-runtime --features multi-window --target wasm32-unknown-unknown
+          cargo check --locked -p nve-backend-web-runtime --all-features --target wasm32-unknown-unknown
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked -p nve-web-shell --target wasm32-unknown-unknown -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --no-default-features --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features dev --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --features multi-window --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-backend-web-runtime --all-features --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-issues-client --features browser --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nve-example-kitchen-sink --features tv-web --lib -- -D warnings
           # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nve new module`
           # output and run `nve codegen abi` on it (reuses the warm workspace build, ~1.5 min).
           cargo test --locked -p nve-arch-invariants --test module_scaffold_roundtrip -- --ignored
@@ -282,9 +294,11 @@ jobs:
           cargo test --locked -p nve-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
           cargo test --workspace --exclude nve-arch-invariants
+          cargo test --locked -p nve-backend-web-runtime --all-features
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-metal -- -D warnings
+          cargo clippy --locked -p nve-backend-skia-desktop --features skia-metal -- -D warnings
           cargo clippy --locked -p nve-skia-shell --features skia-metal -- -D warnings
           cargo run -p nve-skia-shell -- --help
           cargo bench --no-run
@@ -423,9 +437,11 @@ jobs:
           cargo test --locked -p nve-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
           cargo test --workspace --exclude nve-arch-invariants
+          cargo test --locked -p nve-backend-web-runtime --all-features
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-d3d -- -D warnings
+          cargo clippy --locked -p nve-backend-skia-desktop --features skia-d3d -- -D warnings
           cargo clippy --locked -p nve-skia-shell --features skia-d3d -- -D warnings
           cargo run -p nve-skia-shell -- --help
           cargo bench --no-run

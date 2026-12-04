@@ -389,7 +389,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             }
                         }
                         Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-skia-shell] pointer move error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] pointer move error: {err}"),
                     }
                 }
                 sw.pending_input.swap_wheels(&mut wheel_scratch);
@@ -409,7 +409,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 sw.request_redraw();
                             }
                         }
-                        Err(err) => eprintln!("[nve-skia-shell] scroll dispatch error: {err}"),
+                        Err(err) => eprintln!("[nve-backend-skia-desktop] scroll dispatch error: {err}"),
                     }
                     wheel_scratch.clear();
                 }

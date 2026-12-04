@@ -2,6 +2,8 @@
 //! `nve-motion-skia`) override paint values on the Skia frame clock without `nve-backend-skia`
 //! depending on them.
 
+use std::any::TypeId;
+
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::transform::Transform2D;
 use nve_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
@@ -96,32 +98,51 @@ pub trait SkiaFrameHook: Send + 'static {
     fn reset(&mut self);
 }
 
-/// Ordered [`SkiaFrameHook`]s installed on one backend.
+/// Ordered [`SkiaFrameHook`]s installed on one backend, deduplicated by concrete `TypeId`.
 #[derive(Default)]
 pub struct SkiaFrameHooks {
-    hooks: Vec<Box<dyn SkiaFrameHook>>,
+    hooks: Vec<(TypeId, Box<dyn SkiaFrameHook>)>,
 }
 
 impl SkiaFrameHooks {
     pub fn register<H: SkiaFrameHook>(&mut self, hook: H) {
-        self.hooks.push(Box::new(hook));
+        let tid = TypeId::of::<H>();
+        if let Some((_, slot)) = self.hooks.iter_mut().find(|(id, _)| *id == tid) {
+            *slot = Box::new(hook);
+        } else {
+            self.hooks.push((tid, Box::new(hook)));
+        }
     }
 
     #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.hooks.is_empty()
-    }
+    pub fn len(&self) -> usize { self.hooks.len() }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.hooks.is_empty() }
 
     pub(crate) fn after_commit(&mut self, store: &NodeStore, changes: &ChangeSet, t: TargetsOf<'_>) {
-        for h in &mut self.hooks {
-            h.after_commit(store, changes, t);
-        }
+        for (_, h) in &mut self.hooks { h.after_commit(store, changes, t); }
     }
 
     pub(crate) fn sync_nodes(&mut self, store: &NodeStore, dirty: &[NodeId], t: TargetsOf<'_>) {
-        for h in &mut self.hooks {
-            h.sync_nodes(store, dirty, t);
+        for (_, h) in &mut self.hooks { h.sync_nodes(store, dirty, t); }
+    }
+
+    fn collect_hooks(
+        &mut self,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
+        mut f: impl FnMut(&mut dyn SkiaFrameHook, &mut Vec<NodeId>, &mut Vec<NodeId>) -> bool,
+    ) -> (bool, bool) {
+        let (mut any_changed, mut needs_full_sync) = (false, false);
+        for (_, h) in &mut self.hooks {
+            let (c0, p0) = (composite_dirty.len(), paint_dirty.len());
+            if f(h.as_mut(), composite_dirty, paint_dirty) {
+                any_changed = true;
+                needs_full_sync |= composite_dirty.len() == c0 && paint_dirty.len() == p0;
+            }
         }
+        (any_changed, needs_full_sync)
     }
 
     /// Advances every hook, collecting composite-dirty and paint-dirty nodes.
@@ -132,24 +153,10 @@ impl SkiaFrameHooks {
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
-        let mut any_changed = false;
-        let mut needs_full_sync = false;
-        for h in &mut self.hooks {
-            let c_before = composite_dirty.len();
-            let p_before = paint_dirty.len();
-            if h.advance_collecting(dt_s, composite_dirty, paint_dirty) {
-                any_changed = true;
-                if composite_dirty.len() == c_before && paint_dirty.len() == p_before {
-                    needs_full_sync = true;
-                }
-            }
-        }
-        (any_changed, needs_full_sync)
+        self.collect_hooks(composite_dirty, paint_dirty, |h, c, p| h.advance_collecting(dt_s, c, p))
     }
 
-    pub(crate) fn needs_next_frame(&self) -> bool {
-        self.hooks.iter().any(|h| h.needs_next_frame())
-    }
+    pub(crate) fn needs_next_frame(&self) -> bool { self.hooks.iter().any(|(_, h)| h.needs_next_frame()) }
 
     /// Applies reduced-motion preference to every hook, collecting dirty nodes.
     /// Returns `(any_changed, needs_full_sync)`.
@@ -159,53 +166,29 @@ impl SkiaFrameHooks {
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
     ) -> (bool, bool) {
-        let mut any_changed = false;
-        let mut needs_full_sync = false;
-        for h in &mut self.hooks {
-            let c_before = composite_dirty.len();
-            let p_before = paint_dirty.len();
-            if h.set_reduced_motion_collecting(reduced, composite_dirty, paint_dirty) {
-                any_changed = true;
-                if composite_dirty.len() == c_before && paint_dirty.len() == p_before {
-                    needs_full_sync = true;
-                }
-            }
-        }
-        (any_changed, needs_full_sync)
+        self.collect_hooks(composite_dirty, paint_dirty, |h, c, p| {
+            h.set_reduced_motion_collecting(reduced, c, p)
+        })
     }
 
     #[inline]
-    pub(crate) fn watches_changes(&self, changes: &ChangeSet) -> bool {
-        self.hooks.iter().any(|h| h.watches_changes(changes))
-    }
+    pub(crate) fn watches_changes(&self, changes: &ChangeSet) -> bool { self.hooks.iter().any(|(_, h)| h.watches_changes(changes)) }
 
     #[inline]
     pub(crate) fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
-        for h in &self.hooks {
-            h.apply_visual(node, style);
-        }
+        for (_, h) in &self.hooks { h.apply_visual(node, style); }
     }
 
     #[inline]
-    pub(crate) fn overrides_text_color(&self, node: NodeId) -> bool {
-        self.hooks.iter().any(|h| h.overrides_text_color(node))
-    }
+    pub(crate) fn overrides_text_color(&self, node: NodeId) -> bool { self.hooks.iter().any(|(_, h)| h.overrides_text_color(node)) }
 
     #[inline]
-    pub fn resolve_transform(
-        &self,
-        node: NodeId,
-        target: Option<Transform2D>,
-    ) -> Option<Transform2D> {
-        self.hooks
-            .iter()
-            .fold(target, |tf, h| h.resolve_transform(node, tf))
+    pub fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
+        self.hooks.iter().fold(target, |tf, (_, h)| h.resolve_transform(node, tf))
     }
 
     pub(crate) fn reset(&mut self) {
-        for h in &mut self.hooks {
-            h.reset();
-        }
+        for (_, h) in &mut self.hooks { h.reset(); }
     }
 }
 
@@ -402,5 +385,71 @@ fn node_targets<L: StoreLayoutEngine>(
         transform: scene
             .effective_transform(store, id)
             .unwrap_or(Transform2D::IDENTITY),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::*;
+
+    struct HookA(Arc<AtomicUsize>);
+    impl SkiaFrameHook for HookA {
+        fn register_tables(&self) {}
+        fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
+        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
+        fn advance(&mut self, _: f32) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+        fn needs_next_frame(&self) -> bool {
+            false
+        }
+        fn set_reduced_motion(&mut self, _: bool) -> bool {
+            false
+        }
+        fn reset(&mut self) {}
+    }
+
+    struct HookB(Arc<AtomicUsize>);
+    impl SkiaFrameHook for HookB {
+        fn register_tables(&self) {}
+        fn after_commit(&mut self, _: &NodeStore, _: &ChangeSet, _: TargetsOf<'_>) {}
+        fn sync_nodes(&mut self, _: &NodeStore, _: &[NodeId], _: TargetsOf<'_>) {}
+        fn advance(&mut self, _: f32) -> bool {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+        fn needs_next_frame(&self) -> bool {
+            false
+        }
+        fn set_reduced_motion(&mut self, _: bool) -> bool {
+            false
+        }
+        fn reset(&mut self) {}
+    }
+
+    #[test]
+    fn register_deduplicates_by_type_id_replacing_existing_hook() {
+        let mut hooks = SkiaFrameHooks::default();
+        let first_a = Arc::new(AtomicUsize::new(0));
+        let second_a = Arc::new(AtomicUsize::new(0));
+        let b_count = Arc::new(AtomicUsize::new(0));
+
+        hooks.register(HookA(Arc::clone(&first_a)));
+        hooks.register(HookA(Arc::clone(&second_a)));
+        assert_eq!(hooks.len(), 1, "re-registering HookA must replace in-place");
+
+        hooks.register(HookB(Arc::clone(&b_count)));
+        assert_eq!(hooks.len(), 2, "distinct hook type must coexist");
+
+        let (mut comp, mut paint) = (Vec::new(), Vec::new());
+        let (changed, _) = hooks.advance_collecting(0.016, &mut comp, &mut paint);
+        assert!(changed);
+        assert_eq!(first_a.load(Ordering::Relaxed), 0, "replaced hook must not run");
+        assert_eq!(second_a.load(Ordering::Relaxed), 1, "replacement hook must run once");
+        assert_eq!(b_count.load(Ordering::Relaxed), 1, "distinct hook must run once");
     }
 }

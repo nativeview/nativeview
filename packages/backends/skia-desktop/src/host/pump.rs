@@ -144,7 +144,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 false,
                             ) {
-                                eprintln!("[nve-skia-shell] headless reload error: {err}");
+                                eprintln!("[nve-backend-skia-desktop] headless reload error: {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
                                 }
@@ -157,7 +157,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 !sw.hibernated,
                             ) {
-                                eprintln!("[nve-skia-shell] {err}");
+                                eprintln!("[nve-backend-skia-desktop] {err}");
                                 if first_err.is_none() {
                                     first_err = Some(err.to_string());
                                 }
@@ -178,7 +178,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         continue;
                     }
                     Err(err) => {
-                        eprintln!("[nve-skia-shell] shared module load failed: {err}");
+                        eprintln!("[nve-backend-skia-desktop] shared module load failed: {err}");
                         Self::emit_reload_ack(self.hot_reload.as_ref(), *generation, false, false, t0.elapsed().as_millis() as u64, err.to_string());
                         continue;
                     }
@@ -205,7 +205,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let updated = match sw.session.handle_hot_patch_ref(msg, encoded.as_deref()) {
                     Ok(updated) => updated,
                     Err(err) => {
-                        eprintln!("[nve-skia-shell] {err}");
+                        eprintln!("[nve-backend-skia-desktop] {err}");
                         if first_err.is_none() { first_err = Some(err.to_string()); }
                         true
                     }
@@ -318,7 +318,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             return;
         }
         if let Err(err) = sw.session.render_and_rasterize() {
-            eprintln!("[nve-skia-shell] host batch render error: {err}");
+            eprintln!("[nve-backend-skia-desktop] host batch render error: {err}");
         }
         sw.sync_title();
         sw.sync_ime_state();

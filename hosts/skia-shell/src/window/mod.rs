@@ -62,14 +62,7 @@ pub(crate) mod session {
             viewport,
             layout,
         );
-        let backend = replica.backend_mut();
-        let _ = nve_camera::CameraPreviewTable::slot();
-        backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
-        backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
-        backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
-        backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
-        backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
-        backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+        crate::host_services::register_shell_skia_capabilities(replica.backend_mut());
         replica
     }
 
@@ -82,13 +75,7 @@ pub(crate) mod session {
             &self.core
         }
         fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-            let _ = nve_camera::CameraPreviewTable::slot();
-            backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
-            backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
-            backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
-            backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
-            backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
-            backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+            crate::host_services::register_shell_skia_capabilities(backend);
         }
     }
 
@@ -149,14 +136,7 @@ pub(crate) trait DesktopSessionTestExt {
 
 impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
     fn attach_shell_capabilities(&mut self) {
-        let backend = self.backend_mut();
-        let _ = nve_camera::CameraPreviewTable::slot();
-        backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
-        backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
-        backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
-        backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
-        backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
-        backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+        crate::host_services::register_shell_skia_capabilities(self.backend_mut());
         self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
     }
 
