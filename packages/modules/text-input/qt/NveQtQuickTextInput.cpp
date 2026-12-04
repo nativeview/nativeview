@@ -2,6 +2,7 @@
 #include <nve/text_input/qt/text_input_component.hpp>
 
 #include "NveQtPaint.hpp"
+#include "NveQtQuickItem.hpp"
 #include "NveQtText.hpp"
 
 #include <nve/text_input/controlled_text.hpp>
@@ -19,6 +20,7 @@
 #include <QString>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -59,7 +61,7 @@ class NveQtQuickTextInputItem final : public QQuickPaintedItem {
   void set_host(QtHost* host) noexcept { host_ = host; }
   [[nodiscard]] uint32_t node_id() const noexcept { return id_; }
   [[nodiscard]] bool is_composing() const noexcept { return composing_; }
-  [[nodiscard]] uint64_t paint_count() const noexcept { return paint_count_; }
+  [[nodiscard]] uint64_t paint_count() const noexcept { return paint_count_.load(std::memory_order_relaxed); }
 
   void sync_from_snapshot(const TextInputSnapshot& snap, const QtTextStyle& style, const QRectF& content_box,
                           bool disabled) {
@@ -81,8 +83,7 @@ class NveQtQuickTextInputItem final : public QQuickPaintedItem {
       dirty = true;
     }
     if (!composing_ && preedit_.isEmpty()) {
-      const std::string shown = edit_.toStdString();
-      if (control_.app_published_with_gen(snap.value, snap.value_gen, shown)) {
+      if (control_.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return edit_.toStdString(); })) {
         const auto write = control_.host_write();
         edit_ = nve::qt::scene_string(snap.value, multiline_);
         caret_ = static_cast<int>(edit_.size());
@@ -112,8 +113,7 @@ class NveQtQuickTextInputItem final : public QQuickPaintedItem {
 
   void paint(QPainter* p) override {
     if (p == nullptr) return;
-    ++paint_count_;
-    setProperty("nvePaintCount", QVariant::fromValue<qulonglong>(paint_count_));
+    paint_count_.fetch_add(1u, std::memory_order_relaxed);
     const QRectF content = content_box_.isValid() && !content_box_.isEmpty() ? content_box_ : boundingRect();
     QtTextStyle style = style_;
     style.wrap = multiline_ ? host::TextWrap::BreakWord : host::TextWrap::None;
@@ -195,7 +195,7 @@ class NveQtQuickTextInputItem final : public QQuickPaintedItem {
   QtTextStyle style_;
   QRectF content_box_;
   ControlledText control_;
-  uint64_t paint_count_ = 0u;
+  std::atomic<uint64_t> paint_count_{0u};
 
   friend class QtQuickTextInputComponent;
 };
@@ -276,9 +276,7 @@ class QtQuickTextInputComponent final : public QtQuickNativeViewComponent {
     if (auto* item = find_by_item(handle)) item->on_blur();
   }
 
-  [[nodiscard]] bool captures_text_keys(QQuickItem* const& handle) const noexcept override {
-    return find_by_item(handle) != nullptr;
-  }
+  [[nodiscard]] bool captures_text_keys(QQuickItem* const& handle) const noexcept override { return handle != nullptr; }
 
   [[nodiscard]] bool is_composing(QQuickItem* const& handle) const noexcept override {
     const auto* item = find_by_item(handle);
@@ -512,6 +510,15 @@ void NveQtQuickTextInputItem::inputMethodEvent(QInputMethodEvent* event) {
 
 std::unique_ptr<QtQuickNativeViewComponent> make_quick_text_input_component() {
   return std::make_unique<QtQuickTextInputComponent>();
+}
+
+uint64_t quick_paint_count_for_node(const nve::qt::NveQtQuickItem& item, uint32_t node_id) noexcept {
+  for (QQuickItem* child : item.childItems()) {
+    if (const auto* ti = dynamic_cast<const NveQtQuickTextInputItem*>(child); ti != nullptr && ti->node_id() == node_id) {
+      return ti->paint_count();
+    }
+  }
+  return 0u;
 }
 
 }  // namespace nve::text_input_qt

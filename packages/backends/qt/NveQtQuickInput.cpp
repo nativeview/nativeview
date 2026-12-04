@@ -238,8 +238,8 @@ void NveQtQuickItem::Impl::set_focus(uint32_t id) {
 }
 
 bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
-  QuickNodeView* f = find(focused_);
-  if (f == nullptr || focused_ == 0u) f = nullptr;
+  const auto alive = alive_token();
+  QuickNodeView* f = focused_ != 0u ? find(focused_) : nullptr;
   const bool composing =
       f != nullptr && f->native_item != nullptr && native_components_.is_composing(f->primary_slot, f->native_item);
   const MappedQtKey mapped = map_qt_key(event, composing);
@@ -255,8 +255,8 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
     if (listener != nullptr) {
       key_dispatched = dispatch_key(listener->id, NVE_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
                                     mapped.flags, mapped.key_code);
-      f = find(focused_);
-      if (f == nullptr || focused_ == 0u) f = nullptr;
+      if (!alive->load(std::memory_order_acquire)) return true;
+      f = focused_ != 0u ? find(focused_) : nullptr;
     }
   }
   const int k = event.key();
@@ -271,6 +271,9 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
     event.setAccepted(false);
     QCoreApplication::sendEvent(f->native_item, &event);
     if (event.isAccepted()) return true;
+    if (!alive->load(std::memory_order_acquire)) return true;
+    f = focused_ != 0u ? find(focused_) : nullptr;
+    if (f == nullptr) return key_dispatched;
   }
   const bool captures_text =
       f->captures_text_keys ||
@@ -287,8 +290,7 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
 }
 
 bool NveQtQuickItem::Impl::key_release(QKeyEvent& event) {
-  QuickNodeView* f = find(focused_);
-  if (f == nullptr || focused_ == 0u) f = nullptr;
+  QuickNodeView* f = focused_ != 0u ? find(focused_) : nullptr;
   const bool composing =
       f != nullptr && f->native_item != nullptr && native_components_.is_composing(f->primary_slot, f->native_item);
   const MappedQtKey mapped = map_qt_key(event, composing);

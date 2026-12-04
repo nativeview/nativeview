@@ -52,6 +52,50 @@ class ControlledText {
     return write;
   }
 
+  /// Fast check: whether `app_published_with_gen` / `app_published_with_gen_lazy` can possibly
+  /// need to inspect the widget's displayed text or write back to it. Returns `false` on unchanged
+  /// steady-state frames so hosts avoid allocating a widget-text read.
+  [[nodiscard]] bool needs_publish_sync(std::string_view value, uint32_t value_gen) const noexcept {
+    return !synced_ || value_gen != last_value_gen_ || value != app_value_;
+  }
+
+  /// Generation-aware publish sync with a lazy `read_shown()` callback (invoked only when `value`
+  /// is neither unchanged, an in-flight echo, nor the initial sync).
+  template <class ReadShown>
+  [[nodiscard]] bool app_published_with_gen_lazy(std::string_view value, uint32_t value_gen,
+                                                 ReadShown&& read_shown) {
+    if (!needs_publish_sync(value, value_gen)) return false;
+    if (synced_ && value_gen != last_value_gen_) {
+      last_value_gen_ = value_gen;
+      if (value != app_value_) {
+        if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
+          in_flight_.erase(in_flight_.begin(), echo + 1);
+          app_value_.assign(value);
+          return false;
+        }
+      }
+      dispatched_.assign(value);
+      in_flight_.clear();
+      app_value_.assign(value);
+      return value != read_shown();
+    }
+    last_value_gen_ = value_gen;
+    if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
+      in_flight_.erase(in_flight_.begin(), echo + 1);
+      app_value_.assign(value);
+      synced_ = true;
+      return false;
+    }
+    const bool write = !synced_ || value != read_shown();
+    if (write) {
+      dispatched_.assign(value);
+      in_flight_.clear();
+    }
+    app_value_.assign(value);
+    synced_ = true;
+    return write;
+  }
+
   /// Generation-aware publish sync using an explicit app-reset counter (`value_gen`).
   ///
   /// IMPORTANT: `value_gen` is strictly an explicit app-reset counter — never feed a per-mutation
@@ -65,22 +109,7 @@ class ControlledText {
   /// is returned whenever the widget does not already display `value`. When `value_gen` is
   /// unchanged, falls back to `app_published`.
   [[nodiscard]] bool app_published_with_gen(std::string_view value, uint32_t value_gen, std::string_view shown) {
-    if (synced_ && value_gen != last_value_gen_) {
-      last_value_gen_ = value_gen;
-      if (value != app_value_) {
-        if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
-          in_flight_.erase(in_flight_.begin(), echo + 1);
-          app_value_.assign(value);
-          return false;
-        }
-      }
-      dispatched_.assign(value);
-      in_flight_.clear();
-      app_value_.assign(value);
-      return value != shown;
-    }
-    last_value_gen_ = value_gen;
-    return app_published(value, shown);
+    return app_published_with_gen_lazy(value, value_gen, [shown]() noexcept { return shown; });
   }
 
   /// Synchronous answer: the `Change` dispatch for the last edit returned and the app's current

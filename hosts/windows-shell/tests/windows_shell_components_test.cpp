@@ -21,8 +21,7 @@ using namespace nve::win;
 using namespace nve::win::test;
 namespace h = nve::host;
 
-#if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
-#if defined(_WIN32)
+#if defined(_WIN32) && ((NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS) || NVE_MOD_TEXT_INPUT)
 struct Rgb {
   uint8_t r = 0u, g = 0u, b = 0u;
 };
@@ -44,6 +43,8 @@ size_t count_region(const Offscreen& s, UINT x0, UINT y0, UINT x1, UINT y1, Pred
   return n;
 }
 #endif
+
+#if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
 
 void test_win_components_portable() {
   constexpr uint32_t kToggle = 2u, kGauge = 3u, kProg = 4u, kDate = 5u, kChart = 6u;
@@ -420,11 +421,85 @@ void test_win_components_parity_edges() {
 }
 #endif
 
+#if NVE_MOD_TEXT_INPUT
+void test_win_text_input_chrome_and_offscreen() {
+  constexpr uint32_t kWrap = 2u, kVal = 3u, kPh = 4u, kPw = 5u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_DIRECTION, NVE_FLEX_DIRECTION_COLUMN);
+  w.create(kWrap);
+  w.set(kWrap, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_FLEX_DIRECTION, NVE_FLEX_DIRECTION_COLUMN);
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(20, 40, 200));
+
+  w.create(kVal);
+  sized(w, kVal, 160.0f, 32.0f);
+  (void)w.set_str(kVal, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "Hello");
+  (void)w.set_str(kVal, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Name");
+
+  w.create(kPh);
+  sized(w, kPh, 160.0f, 32.0f);
+  (void)w.set_str(kPh, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Hint");
+
+  w.create(kPw);
+  sized(w, kPw, 160.0f, 32.0f);
+  w.set_bool(kPw, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_SECURE, true);
+  (void)w.set_str(kPw, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "secret");
+
+  const uint32_t w_kids[] = {kVal, kPh, kPw};
+  w.set_children(kWrap, w_kids);
+  const uint32_t r_kids[] = {kWrap};
+  w.set_children(1u, r_kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 140.0f});
+  NveWinHost& host = *host_owner;
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NVE_CHECK(nve::text_input_windows::text_input_count(host.visual_tree()) == 3u);
+  const auto* snap = nve::text_input_windows::text_input_snapshot(host.visual_tree(), kVal);
+  NVE_CHECK(snap != nullptr && snap->value == "Hello" && snap->placeholder == "Name");
+
+  // Chrome-only incremental updates: disabled, visual.background, direct & inherited typography.
+  const uint64_t r0 = host.visual_tree().find(kVal)->redraw_count;
+  NVE_CHECK(r0 >= 1u);
+  w.set_bool(kVal, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  w.set(kVal, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(240, 240, 245));
+  flush(host);
+  const WinNodeVisual* v = host.visual_tree().find(kVal);
+  NVE_CHECK(v != nullptr && v->interaction.disabled && v->visual.background == h::rgba(240, 240, 245));
+  NVE_CHECK(nve::text_input_windows::text_input_snapshot(host.visual_tree(), kVal)->placeholder == "Name");
+
+  w.set_f32(kVal, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 18.0f);
+  flush(host);
+  const uint64_t r1 = host.visual_tree().find(kVal)->redraw_count;
+  NVE_CHECK(host.visual_tree().find(kVal)->text_style.font_size == 18.0f && r1 > r0);
+
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(200, 20, 20));
+  flush(host);
+  NVE_CHECK(host.visual_tree().find(kVal)->text_style.color == h::rgba(200, 20, 20));
+  NVE_CHECK(host.visual_tree().find(kVal)->redraw_count > r1);
+
+#if defined(_WIN32)
+  // Direct2D offscreen paint (`offscreen=true`): value, placeholder, and password bullets render.
+  Offscreen s(200u, 140u);
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache,
+                                            nullptr, true)));
+  NVE_CHECK(count_region(s, 0u, 0u, 160u, 32u, [](Rgb c) { return c.r > 140u && c.b < 140u; }) > 15u);
+  NVE_CHECK(count_region(s, 0u, 32u, 160u, 64u, [](Rgb c) { return c.r > c.b + 15u; }) > 10u);
+  NVE_CHECK(count_region(s, 0u, 64u, 160u, 96u, [](Rgb c) { return c.r > 140u && c.b < 140u; }) > 15u);
+#endif
+}
+#endif
+
 }  // namespace
 
 void nve_test_win_components() {
 #if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
   test_win_components_portable();
   test_win_components_parity_edges();
+#endif
+#if NVE_MOD_TEXT_INPUT
+  test_win_text_input_chrome_and_offscreen();
 #endif
 }

@@ -507,10 +507,78 @@ void test_external_drag_and_drop() {
   widget.hide();
 }
 
+#if NVE_MOD_TEXT_INPUT
+void test_text_input_chrome_only_updates() {
+  constexpr uint32_t kWrap = 2u, kInput = 3u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kWrap);
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(10, 20, 30));
+  w.create(kInput);
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hi");
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Email");
+  w.set_bool(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_SECURE, true);
+  w.set_bool(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_READ_ONLY, true);
+  const uint32_t w_kids[] = {kInput};
+  w.set_children(kWrap, w_kids);
+  const uint32_t r_kids[] = {kWrap};
+  w.set_children(1u, r_kids);
+
+  NveQtWidget widget(QtHostConfig{.width = 320.0f, .height = 120.0f});
+  QtHost& host = widget.host();
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto* edit = dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(kInput));
+  NVE_CHECK(edit != nullptr && edit->isEnabled());
+
+  const auto check_semantics = [&](const char* expected_label, bool expected_disabled) {
+    const auto sem = widget.accessibilityInfoForNodeId(kInput);
+    NVE_CHECK(sem.has_value());
+    NVE_CHECK(sem->role == QAccessible::EditableText && sem->placeholder == "Email");
+    NVE_CHECK(sem->secure && sem->read_only && !sem->multiline && sem->focusable);
+    NVE_CHECK(sem->disabled == expected_disabled && sem->label == expected_label);
+  };
+  check_semantics("Email", false);
+
+  // 1. Chrome-only `interaction.disabled` toggles enabled state without wiping native semantics.
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NVE_CHECK(!edit->isEnabled());
+  check_semantics("Email", true);
+
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  NVE_CHECK(edit->isEnabled());
+  check_semantics("Email", false);
+
+  // 2. Chrome-only `visual.background` and `accessibility.label`.
+  w.set(kInput, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(11, 22, 33));
+  (void)w.set_str(kInput, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Secret");
+  flush(host);
+  NVE_CHECK(edit->styleSheet().contains("background-color: rgba(11, 22, 33, 255)"));
+  check_semantics("Secret", false);
+
+  // 3. Direct `nve.typography` and inherited ancestor `nve.typography` update font & stylesheet color.
+  w.set_f32(kInput, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f);
+  flush(host);
+  NVE_CHECK(edit->font().pixelSize() == 22);
+  check_semantics("Secret", false);
+
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(200, 40, 50));
+  flush(host);
+  NVE_CHECK(edit->styleSheet().contains("color: rgba(200, 40, 50, 255)"));
+  check_semantics("Secret", false);
+}
+#endif
+
 }  // namespace
 
 void nve_test_qt_input_and_scroll() {
   test_controlled_text_inputs();
+#if NVE_MOD_TEXT_INPUT
+  test_text_input_chrome_only_updates();
+#endif
   test_scroll_views();
   test_pointer_cursor_links_and_removal();
   test_external_drag_and_drop();

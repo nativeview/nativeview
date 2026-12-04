@@ -287,8 +287,8 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   });
   host_->set_on_change([this] { on_change(); });
   host_->set_on_scene_sync([this](const host::RuntimeSceneGuard& g) { sync_a11y_with_guard(g); });
-  host_->visual_tree().set_native_context(
-      WinNativeSyncContext{hwnd_, host_.get(), effective_dpi_scale(), &NveWinHostWindow::on_native_tab, this});
+  host_->visual_tree().set_native_context(WinNativeSyncContext{
+      hwnd_, host_.get(), effective_dpi_scale(), &NveWinHostWindow::on_native_tab, &NveWinHostWindow::on_native_focus, this});
   const HRESULT ole_hr = ::OleInitialize(nullptr);
   if (ole_hr == S_OK || ole_hr == S_FALSE) {
     ole_initialized_ = true;
@@ -521,6 +521,15 @@ void NveWinHostWindow::on_native_tab(void* user, bool reverse) {
   self->sync_a11y_now();
 }
 
+bool NveWinHostWindow::on_native_focus(void* user, uint32_t node_id) {
+  auto* self = static_cast<NveWinHostWindow*>(user);
+  if (self == nullptr || self->host_ == nullptr) return false;
+  if (self->host_->focused_node() == node_id) return true;
+  const auto alive = self->alive_;
+  if ((void)self->host_->set_focused_node(node_id); !alive->load(std::memory_order_acquire)) return false;
+  return self->sync_native_focus(self->host_->focused_node()), alive->load(std::memory_order_acquire);
+}
+
 void NveWinHostWindow::sync_native_focus(uint32_t focused_node) {
   if (hwnd_ == nullptr) return;
   if (focused_node == 0u || !host_->visual_tree().focus_native_node(focused_node)) {
@@ -532,7 +541,7 @@ void NveWinHostWindow::on_key(WPARAM wparam, LPARAM lparam, bool pressed) {
   const auto alive = alive_;
   const MappedWinKey mk = map_win32_key(wparam, lparam, pressed);
   const uint32_t prev_focus = host_->focused_node();
-  const KeyResult r = host_->handle_key(pressed, mk.key, mk.code, mk.flags, mk.key_code, false);
+  const KeyResult r = host_->handle_key(pressed, mk.key, mk.code, mk.flags, mk.key_code);
   if (!alive->load(std::memory_order_acquire)) return;
   if (!r.href.empty()) open_link(r.href);
   if (r.focused_node != prev_focus) {

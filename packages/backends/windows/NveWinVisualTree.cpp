@@ -111,9 +111,10 @@ bool NveWinVisualTree::tick_live_paint() noexcept {
 size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
   scene_ = &scene;
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
-  const uint32_t nc = scene.reader().node_capacity();
-  focusable_facts_.resize(nc);
-  for (uint32_t i = 0u; i < nc; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  if (const uint32_t nc = scene.reader().node_capacity(); n > 0u || focusable_facts_.size() != nc) {
+    focusable_facts_.resize(nc);
+    for (uint32_t i = 0u; i < nc; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  }
   apply_scroll_offsets(scene.reader());
   scene_ = nullptr;
   for (const uint32_t parent : resort_) {
@@ -325,10 +326,12 @@ void NveWinVisualTree::sync_native_children(float scale) {
 void NveWinVisualTree::detach_native_children() noexcept {
   native_ctx_.parent_hwnd = nullptr;
   native_ctx_.on_tab = nullptr;
-  native_ctx_.tab_user = nullptr;
+  native_ctx_.on_focus = nullptr;
+  native_ctx_.window_user = nullptr;
   components_.for_each_native([&](WinNativeViewComponent& c) {
     if (auto* hook = dynamic_cast<WinNativeChildHook*>(&c)) hook->detach_native_children();
   });
+  tree_.for_each_view([](Adapter::Handle& v) { if (v) v->native_view = {}; });
 }
 
 bool NveWinVisualTree::handle_parent_message(uint32_t msg, uintptr_t wparam, intptr_t lparam, intptr_t* out_result) {

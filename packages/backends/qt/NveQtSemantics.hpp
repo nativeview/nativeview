@@ -1,5 +1,5 @@
-// Accessibility semantics of one node (`nve.accessibility`, `nve.text_input`, `nve.interaction`,
-// node kind) mapped onto Qt's accessibility model, shared by the Widgets and Quick hosts.
+// Accessibility semantics of one node (`nve.accessibility`, `nve.interaction`, node kind, and
+// native-view components) mapped onto Qt's accessibility model, shared by Widgets and Quick.
 #pragma once
 
 #include <nve/host/ascii.hpp>

@@ -14,5 +14,5 @@ endif()
 nve_define_desktop_component_module(
   TARGET nve_text_input_windows ALIAS nve::text_input_windows TOOLKIT WINDOWS
   SOURCES NveWinTextInputComponent.cpp NveWinEditControl.cpp LIBS nve::text_input_cxx
-  WIN32_LIBS comctl32 imm32 user32 gdi32
+  WIN32_LIBS comctl32 imm32 user32 gdi32 d2d1 dwrite
 )

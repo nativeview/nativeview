@@ -6,6 +6,10 @@
 #include "nve_host_modules.generated.h"
 #include "qt_quick_helpers.hpp"
 
+#if NVE_MOD_TEXT_INPUT
+#include <nve/text_input/qt/text_input_component.hpp>
+#endif
+
 #include <QDesktopServices>
 #include <QInputMethodEvent>
 #include <QUrl>
@@ -306,12 +310,30 @@ void test_text_inputs_keys_ime_and_focus() {
   ProbeItem& item = *q.item;
   nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
-#if !NVE_MOD_TEXT_INPUT
-  NVE_CHECK(item.childItems().isEmpty());
-  return;
-#else
   q.window.requestActivate();
   spin();
+#if !NVE_MOD_TEXT_INPUT
+  NVE_CHECK(item.childItems().isEmpty());
+  // Button focus, Tab/Backtab, Space activation, empty-click blur, and losing item focus stay covered
+  // even when `text-input` is omitted from `NVE_MODULES`.
+  q.click(q.center(kButton));
+  NVE_CHECK(item.focusedNodeId() == kButton && app.count(NVE_INTERACTION_EVENT_FOCUS, kButton) == 1u);
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kButton) == 1u);
+  q.key(Qt::Key_Space, QStringLiteral(" "));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kButton) == 2u);
+  q.key(Qt::Key_Tab);
+  NVE_CHECK(item.focusedNodeId() == kEcho && app.count(NVE_INTERACTION_EVENT_BLUR, kButton) == 1u);
+  q.key(Qt::Key_Backtab);
+  NVE_CHECK(item.focusedNodeId() == kButton);
+  q.click(QPointF(290, 230));
+  NVE_CHECK(item.focusedNodeId() == 0u && app.count(NVE_INTERACTION_EVENT_BLUR, kButton) == 2u);
+  q.click(q.center(kButton));
+  NVE_CHECK(item.focusedNodeId() == kButton);
+  item.setFocus(false);
+  spin();
+  NVE_CHECK(item.focusedNodeId() == 0u && app.count(NVE_INTERACTION_EVENT_BLUR, kButton) == 3u);
+  return;
+#else
   NVE_CHECK(item.nodeText(kEcho) == "hello" && item.nodeText(kNotes) == "a\nb c" && item.nodeText(kSecret) == "pwx");
   NVE_CHECK(item.accessibilityInfoForNodeId(kEcho)->role == QAccessible::EditableText);
   NVE_CHECK(item.accessibilityInfoForNodeId(kEcho)->placeholder == "Name");
@@ -440,22 +462,15 @@ void test_text_inputs_keys_ime_and_focus() {
   NVE_CHECK(item.focusedNodeId() == 0u && app.count(NVE_INTERACTION_EVENT_BLUR, kButton) == 3u);
   // Text inputs are painted by the `nve::text_input_qt` child item: each edit repaints only its
   // own `QQuickPaintedItem` without triggering core `NveQtQuickItem` text rasterization.
-  QQuickItem* echo_child = nullptr;
-  for (QQuickItem* c : item.childItems()) {
-    if (c->property("nveNodeId").toULongLong() == kEcho) {
-      echo_child = c;
-      break;
-    }
-  }
-  NVE_CHECK(echo_child != nullptr);
   (void)q.grab();
   const uint64_t text_rasters = item.sceneGraphStats().textRasterizations;
-  const uint64_t paints_before = echo_child->property("nvePaintCount").toULongLong();
+  const uint64_t paints_before = nve::text_input_qt::quick_paint_count_for_node(item, kEcho);
+  NVE_CHECK(paints_before >= 1u);
   q.click(q.center(kEcho));
   q.type(QStringLiteral("!"));
   (void)q.grab();
   NVE_CHECK(item.sceneGraphStats().textRasterizations == text_rasters);
-  NVE_CHECK(echo_child->property("nvePaintCount").toULongLong() >= paints_before + 1u);
+  NVE_CHECK(nve::text_input_qt::quick_paint_count_for_node(item, kEcho) >= paints_before + 1u);
 #endif
 }
 

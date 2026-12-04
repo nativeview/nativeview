@@ -4,7 +4,12 @@
 
 #include "NveQtHost.hpp"
 
+#include <cstdint>
 #include <memory>
+
+namespace nve::qt {
+class NveQtQuickItem;
+}
 
 namespace nve::text_input_qt {
 
@@ -19,5 +24,9 @@ namespace nve::text_input_qt {
 [[nodiscard]] inline nve::qt::QtNativeComponentBundle make_text_input_component() {
   return {make_widget_text_input_component(), make_quick_text_input_component()};
 }
+
+/// Thread-safe count of `paint()` invocations observed on the Qt Quick `nve.text_input` child item
+/// for `node_id` (`0` when absent or when Qt Quick is not built).
+[[nodiscard]] uint64_t quick_paint_count_for_node(const nve::qt::NveQtQuickItem& item, uint32_t node_id) noexcept;
 
 }  // namespace nve::text_input_qt

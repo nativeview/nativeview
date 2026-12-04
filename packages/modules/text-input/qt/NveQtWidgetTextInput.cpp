@@ -65,6 +65,10 @@ QString input_style_sheet(const BoxVisual& v, const host::NodeGeometry& node, co
   return css;
 }
 
+bool same_rect(const NveLayoutRect& a, const NveLayoutRect& b) noexcept {
+  return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+}
+
 class QtWidgetTextInputComponent;
 
 struct WidgetField {
@@ -78,6 +82,9 @@ struct WidgetField {
   uint32_t max_length = 0u;
   BoxVisual visual;
   QColor text_color{Qt::black};
+  NveLayoutRect last_rect{};
+  NveLayoutRect last_content{};
+  bool style_synced = false;
   ControlledText control;
   bool composing = false;
   bool in_ime = false;
@@ -98,9 +105,10 @@ void write_field_text(WidgetField& f, std::string_view text) {
   }
 }
 
-class NveTextInputLineEdit final : public QLineEdit {
+template <class Base>
+class NveTextInputWidgetBase : public Base {
  public:
-  explicit NveTextInputLineEdit(WidgetField* field, QWidget* parent = nullptr);
+  explicit NveTextInputWidgetBase(WidgetField* field, QWidget* parent = nullptr) : Base(parent), field_(field) {}
   void detach() noexcept { field_ = nullptr; }
 
  protected:
@@ -112,26 +120,17 @@ class NveTextInputLineEdit final : public QLineEdit {
   void enterEvent(QEnterEvent* event) override;
   void leaveEvent(QEvent* event) override;
 
- private:
   WidgetField* field_;
 };
 
-class NveTextInputPlainEdit final : public QPlainTextEdit {
+class NveTextInputLineEdit final : public NveTextInputWidgetBase<QLineEdit> {
+ public:
+  explicit NveTextInputLineEdit(WidgetField* field, QWidget* parent = nullptr);
+};
+
+class NveTextInputPlainEdit final : public NveTextInputWidgetBase<QPlainTextEdit> {
  public:
   explicit NveTextInputPlainEdit(WidgetField* field, QWidget* parent = nullptr);
-  void detach() noexcept { field_ = nullptr; }
-
- protected:
-  void inputMethodEvent(QInputMethodEvent* event) override;
-  void keyPressEvent(QKeyEvent* event) override;
-  void keyReleaseEvent(QKeyEvent* event) override;
-  void focusInEvent(QFocusEvent* event) override;
-  void focusOutEvent(QFocusEvent* event) override;
-  void enterEvent(QEnterEvent* event) override;
-  void leaveEvent(QEvent* event) override;
-
- private:
-  WidgetField* field_;
 };
 
 class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
@@ -184,18 +183,28 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       const host::TextStyle ts = host::resolve_inherited_text_style(scene, tables.typography, it.index);
       const host::NodeData node = host::read_node(scene, tables, it.index, ts);
       const QtTextStyle style = nve::qt::text_style(ts);
-      f->visual = nve::qt::box_visual(node, {});
+      const BoxVisual next_visual = nve::qt::box_visual(node, {});
+      const bool color_changed = !f->style_synced || f->text_color != style.color;
+      const bool sheet_changed = color_changed || !(f->visual == next_visual) ||
+                                 !same_rect(f->last_rect, node.rect) || !same_rect(f->last_content, node.content);
+      f->visual = next_visual;
       f->text_color = style.color;
+      f->last_rect = node.rect;
+      f->last_content = node.content;
+      f->style_synced = true;
       f->max_length = snap.max_length;
 
-      const QString css = input_style_sheet(f->visual, node, f->text_color);
-      if (f->widget->styleSheet() != css) f->widget->setStyleSheet(css);
-
-      QPalette pal = f->widget->palette();
-      QColor dim = style.color;
-      dim.setAlpha(style.color.alpha() / 2);
-      pal.setColor(QPalette::PlaceholderText, dim);
-      f->widget->setPalette(pal);
+      if (sheet_changed) {
+        const QString css = input_style_sheet(f->visual, node, f->text_color);
+        if (f->widget->styleSheet() != css) f->widget->setStyleSheet(css);
+      }
+      if (color_changed) {
+        QPalette pal = f->widget->palette();
+        QColor dim = style.color;
+        dim.setAlpha(style.color.alpha() / 2);
+        pal.setColor(QPalette::PlaceholderText, dim);
+        f->widget->setPalette(pal);
+      }
       if (f->widget->font() != style.font) f->widget->setFont(style.font);
 
       const QString placeholder = nve::qt::scene_string(snap.placeholder);
@@ -233,7 +242,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
       }
 
       if (!f->composing) {
-        if (f->control.app_published_with_gen(snap.value, snap.value_gen, read_field_text(*f))) {
+        if (f->control.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return read_field_text(*f); })) {
           write_field_text(*f, snap.value);
         }
       }
@@ -243,6 +252,9 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
   void move(QtWidgetSyncContext&, QWidget*& widget, const host::NodeGeometry& node) override {
     WidgetField* f = find_by_widget(widget);
     if (f == nullptr) return;
+    if (f->style_synced && same_rect(f->last_rect, node.rect) && same_rect(f->last_content, node.content)) return;
+    f->last_rect = node.rect;
+    f->last_content = node.content;
     const QString css = input_style_sheet(f->visual, node, f->text_color);
     if (f->widget->styleSheet() != css) f->widget->setStyleSheet(css);
   }
@@ -261,9 +273,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
     if (widget != nullptr && widget->hasFocus()) widget->clearFocus();
   }
 
-  [[nodiscard]] bool captures_text_keys(QWidget* const& widget) const noexcept override {
-    return find_by_widget(widget) != nullptr;
-  }
+  [[nodiscard]] bool captures_text_keys(QWidget* const& widget) const noexcept override { return widget != nullptr; }
 
   [[nodiscard]] bool is_composing(QWidget* const& widget) const noexcept override {
     const WidgetField* f = find_by_widget(widget);
@@ -354,7 +364,110 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
   std::unordered_map<QWidget*, WidgetField*> by_widget_;
 };
 
-NveTextInputLineEdit::NveTextInputLineEdit(WidgetField* field, QWidget* parent) : QLineEdit(parent), field_(field) {
+template <class Base>
+void NveTextInputWidgetBase<Base>::inputMethodEvent(QInputMethodEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  if (field_ == nullptr) {
+    Base::inputMethodEvent(event);
+    return;
+  }
+  const bool was_composing = field_->composing;
+  const QString preedit = event->preeditString();
+  const QString commit = event->commitString();
+  const bool now_composing = !preedit.isEmpty();
+  const bool commits = !commit.isEmpty() || event->replacementLength() > 0;
+  field_->composing = now_composing;
+  if (!was_composing && now_composing) {
+    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  if (now_composing) {
+    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  field_->in_ime = true;
+  Base::inputMethodEvent(event);
+  if (self.isNull() || field_ == nullptr) return;
+  field_->in_ime = false;
+  if (was_composing && !now_composing) {
+    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  if (commits && field_->composing) {
+    field_->pending_change_after_compose = true;
+  } else if (!field_->composing && (commits || std::exchange(field_->pending_change_after_compose, false))) {
+    field_->owner->on_text_edited(*field_);
+  }
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::keyPressEvent(QKeyEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  if (field_ != nullptr && field_->host != nullptr) {
+    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_DOWN, *event, field_->composing);
+  }
+  if (self.isNull()) return;
+  Base::keyPressEvent(event);
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::keyReleaseEvent(QKeyEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  if (field_ != nullptr && field_->host != nullptr) {
+    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_UP, *event, field_->composing);
+  }
+  if (self.isNull()) return;
+  Base::keyReleaseEvent(event);
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::focusInEvent(QFocusEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  Base::focusInEvent(event);
+  if (self.isNull() || field_ == nullptr) return;
+  if (field_->host != nullptr) field_->host->forward_native_focus(field_->id, true);
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::focusOutEvent(QFocusEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  const bool was_composing = field_ != nullptr && std::exchange(field_->composing, false);
+  const bool flush_pending = field_ != nullptr && std::exchange(field_->pending_change_after_compose, false);
+  Base::focusOutEvent(event);
+  if (self.isNull() || field_ == nullptr) return;
+  if (was_composing) {
+    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  if (flush_pending) {
+    field_->owner->on_text_edited(*field_);
+    if (self.isNull() || field_ == nullptr) return;
+  }
+  if (field_->host != nullptr) field_->host->forward_native_focus(field_->id, false);
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::enterEvent(QEnterEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  if (field_ != nullptr && field_->host != nullptr) {
+    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_ENTER, event->position());
+  }
+  if (self.isNull()) return;
+  Base::enterEvent(event);
+}
+
+template <class Base>
+void NveTextInputWidgetBase<Base>::leaveEvent(QEvent* event) {
+  const QPointer<NveTextInputWidgetBase> self(this);
+  if (field_ != nullptr && field_->host != nullptr) {
+    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
+  }
+  if (self.isNull()) return;
+  Base::leaveEvent(event);
+}
+
+NveTextInputLineEdit::NveTextInputLineEdit(WidgetField* field, QWidget* parent)
+    : NveTextInputWidgetBase<QLineEdit>(field, parent) {
   setAttribute(Qt::WA_InputMethodEnabled, true);
   setFrame(false);
   connect(this, &QLineEdit::textEdited, this, [this](const QString&) {
@@ -365,97 +478,8 @@ NveTextInputLineEdit::NveTextInputLineEdit(WidgetField* field, QWidget* parent) 
   });
 }
 
-void NveTextInputLineEdit::inputMethodEvent(QInputMethodEvent* event) {
-  const QPointer<NveTextInputLineEdit> self(this);
-  if (field_ == nullptr) {
-    QLineEdit::inputMethodEvent(event);
-    return;
-  }
-  const bool was_composing = field_->composing;
-  const QString preedit = event->preeditString();
-  const QString commit = event->commitString();
-  const bool now_composing = !preedit.isEmpty();
-  const bool commits = !commit.isEmpty() || event->replacementLength() > 0;
-  field_->composing = now_composing;
-  if (!was_composing && now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  field_->in_ime = true;
-  QLineEdit::inputMethodEvent(event);
-  if (self.isNull() || field_ == nullptr) return;
-  field_->in_ime = false;
-  if (was_composing && !now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (commits && field_->composing) {
-    field_->pending_change_after_compose = true;
-  } else if (!field_->composing && (commits || std::exchange(field_->pending_change_after_compose, false))) {
-    field_->owner->on_text_edited(*field_);
-  }
-}
-
-void NveTextInputLineEdit::keyPressEvent(QKeyEvent* event) {
-  const QPointer<NveTextInputLineEdit> self(this);
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_DOWN, *event, field_->composing);
-  }
-  if (self.isNull()) return;
-  QLineEdit::keyPressEvent(event);
-}
-
-void NveTextInputLineEdit::keyReleaseEvent(QKeyEvent* event) {
-  const QPointer<NveTextInputLineEdit> self(this);
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_UP, *event, field_->composing);
-  }
-  if (self.isNull()) return;
-  QLineEdit::keyReleaseEvent(event);
-}
-
-void NveTextInputLineEdit::focusInEvent(QFocusEvent* event) {
-  QLineEdit::focusInEvent(event);
-  if (field_ != nullptr && field_->host != nullptr) field_->host->forward_native_focus(field_->id, true);
-}
-
-void NveTextInputLineEdit::focusOutEvent(QFocusEvent* event) {
-  const QPointer<NveTextInputLineEdit> self(this);
-  const bool was_composing = field_ != nullptr && std::exchange(field_->composing, false);
-  const bool flush_pending = field_ != nullptr && std::exchange(field_->pending_change_after_compose, false);
-  QLineEdit::focusOutEvent(event);
-  if (self.isNull() || field_ == nullptr) return;
-  if (was_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (flush_pending) {
-    field_->owner->on_text_edited(*field_);
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (field_->host != nullptr) field_->host->forward_native_focus(field_->id, false);
-}
-
-void NveTextInputLineEdit::enterEvent(QEnterEvent* event) {
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_ENTER, event->position());
-  }
-  QLineEdit::enterEvent(event);
-}
-
-void NveTextInputLineEdit::leaveEvent(QEvent* event) {
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
-  }
-  QLineEdit::leaveEvent(event);
-}
-
 NveTextInputPlainEdit::NveTextInputPlainEdit(WidgetField* field, QWidget* parent)
-    : QPlainTextEdit(parent), field_(field) {
+    : NveTextInputWidgetBase<QPlainTextEdit>(field, parent) {
   setAttribute(Qt::WA_InputMethodEnabled, true);
   setFrameShape(QFrame::NoFrame);
   setLineWrapMode(QPlainTextEdit::WidgetWidth);
@@ -466,95 +490,6 @@ NveTextInputPlainEdit::NveTextInputPlainEdit(WidgetField* field, QWidget* parent
   });
 }
 
-void NveTextInputPlainEdit::inputMethodEvent(QInputMethodEvent* event) {
-  const QPointer<NveTextInputPlainEdit> self(this);
-  if (field_ == nullptr) {
-    QPlainTextEdit::inputMethodEvent(event);
-    return;
-  }
-  const bool was_composing = field_->composing;
-  const QString preedit = event->preeditString();
-  const QString commit = event->commitString();
-  const bool now_composing = !preedit.isEmpty();
-  const bool commits = !commit.isEmpty() || event->replacementLength() > 0;
-  field_->composing = now_composing;
-  if (!was_composing && now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, {});
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit.toStdString());
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  field_->in_ime = true;
-  QPlainTextEdit::inputMethodEvent(event);
-  if (self.isNull() || field_ == nullptr) return;
-  field_->in_ime = false;
-  if (was_composing && !now_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, commit.toStdString());
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (commits && field_->composing) {
-    field_->pending_change_after_compose = true;
-  } else if (!field_->composing && (commits || std::exchange(field_->pending_change_after_compose, false))) {
-    field_->owner->on_text_edited(*field_);
-  }
-}
-
-void NveTextInputPlainEdit::keyPressEvent(QKeyEvent* event) {
-  const QPointer<NveTextInputPlainEdit> self(this);
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_DOWN, *event, field_->composing);
-  }
-  if (self.isNull()) return;
-  QPlainTextEdit::keyPressEvent(event);
-}
-
-void NveTextInputPlainEdit::keyReleaseEvent(QKeyEvent* event) {
-  const QPointer<NveTextInputPlainEdit> self(this);
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_key(field_->id, NVE_INTERACTION_EVENT_KEY_UP, *event, field_->composing);
-  }
-  if (self.isNull()) return;
-  QPlainTextEdit::keyReleaseEvent(event);
-}
-
-void NveTextInputPlainEdit::focusInEvent(QFocusEvent* event) {
-  QPlainTextEdit::focusInEvent(event);
-  if (field_ != nullptr && field_->host != nullptr) field_->host->forward_native_focus(field_->id, true);
-}
-
-void NveTextInputPlainEdit::focusOutEvent(QFocusEvent* event) {
-  const QPointer<NveTextInputPlainEdit> self(this);
-  const bool was_composing = field_ != nullptr && std::exchange(field_->composing, false);
-  const bool flush_pending = field_ != nullptr && std::exchange(field_->pending_change_after_compose, false);
-  QPlainTextEdit::focusOutEvent(event);
-  if (self.isNull() || field_ == nullptr) return;
-  if (was_composing) {
-    field_->owner->dispatch_composition(*field_, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (flush_pending) {
-    field_->owner->on_text_edited(*field_);
-    if (self.isNull() || field_ == nullptr) return;
-  }
-  if (field_->host != nullptr) field_->host->forward_native_focus(field_->id, false);
-}
-
-void NveTextInputPlainEdit::enterEvent(QEnterEvent* event) {
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_ENTER, event->position());
-  }
-  QPlainTextEdit::enterEvent(event);
-}
-
-void NveTextInputPlainEdit::leaveEvent(QEvent* event) {
-  if (field_ != nullptr && field_->host != nullptr) {
-    field_->host->forward_native_hover(field_->id, NVE_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
-  }
-  QPlainTextEdit::leaveEvent(event);
-}
-
 }  // namespace
 
 std::unique_ptr<QtWidgetNativeViewComponent> make_widget_text_input_component() {
@@ -563,6 +498,7 @@ std::unique_ptr<QtWidgetNativeViewComponent> make_widget_text_input_component() 
 
 #if !defined(NVE_QT_HAS_QUICK)
 std::unique_ptr<nve::qt::QtQuickNativeViewComponent> make_quick_text_input_component() { return nullptr; }
+uint64_t quick_paint_count_for_node(const nve::qt::NveQtQuickItem&, uint32_t) noexcept { return 0u; }
 #endif
 
 }  // namespace nve::text_input_qt

@@ -20,6 +20,18 @@ namespace nve::text_input_windows {
 
 class WinTextInputComponent final : public nve::win::WinNativeViewComponent, public nve::win::WinNativeChildHook {
  public:
+#if defined(_WIN32)
+  struct FontKey {
+    std::string family;
+    LONG height = 0;
+    uint16_t weight = 0u;
+    uint8_t style = 0u;
+    uint8_t decoration = 0u;
+    bool valid = false;
+    friend bool operator==(const FontKey&, const FontKey&) noexcept = default;
+  };
+#endif
+
   struct Field {
     nve::text_input::TextInputSnapshot snap;
     nve::text_input::ControlledText control;
@@ -31,8 +43,12 @@ class WinTextInputComponent final : public nve::win::WinNativeViewComponent, pub
     HBRUSH background = nullptr;
     COLORREF text_color = 0;
     COLORREF background_color = 0;
-    std::wstring font_key;
+    FontKey font_key;
     std::string placeholder;
+    uint32_t limit_sent = 0u;
+    bool read_only_sent = false;
+    bool enabled_sent = true;
+    bool props_synced = false;
     bool multiline = false;
     bool secure = false;
     bool visible = false;
@@ -67,7 +83,7 @@ class WinTextInputComponent final : public nve::win::WinNativeViewComponent, pub
   void clear() noexcept override;
 
   // --- WinNativeChildHook ----------------------------------------------------------------------
-  void sync_native_children(nve::win::WinNativeSyncContext& ctx, const nve::win::NveWinVisualTree& tree) override;
+  void sync_native_children(nve::win::WinNativeSyncContext& ctx, nve::win::NveWinVisualTree& tree) override;
   void detach_native_children() noexcept override;
   bool handle_parent_message(nve::win::WinNativeSyncContext& ctx, uint32_t msg, uintptr_t wparam,
                              intptr_t lparam, intptr_t* out_result) override;
@@ -98,9 +114,10 @@ class WinTextInputComponent final : public nve::win::WinNativeViewComponent, pub
 
   HWND parent_ = nullptr;
   void (*on_tab_)(void*, bool) = nullptr;
-  void* tab_user_ = nullptr;
+  void* window_user_ = nullptr;
   uint16_t next_control_id_ = 1000u;
   bool busy_ = false;
+  std::unordered_map<HWND, uint32_t> by_hwnd_;
 #endif
 
   nve::win::NveWinHost* host_ = nullptr;

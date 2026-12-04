@@ -11,9 +11,13 @@
 #include <nve/text_input/controlled_text.hpp>
 #include <nve/text_input/nve_text_input_tables.generated.h>
 #include <nve/text_input/text_input_hints.hpp>
+#include <nve/text_input/text_input_state.hpp>
 #include <nve/text_input/text_offsets.hpp>
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_tables.generated.h>
+
+#include <array>
+#include <cstring>
 
 void test_core_first_include_order();
 
@@ -270,6 +274,180 @@ void test_text_offsets() {
   assert(lf_utf16_offset_from_crlf(emoji_lf, 4u) == 3u);
 }
 
+void test_controlled_text_lazy_read_and_needs_publish() {
+  ControlledText t;
+  size_t reads = 0u;
+  std::string shown;
+  const auto read_shown = [&]() -> std::string_view {
+    ++reads;
+    return shown;
+  };
+
+  // Initial sync does not invoke `read_shown()`.
+  assert(t.needs_publish_sync("init", 0u));
+  assert(t.app_published_with_gen_lazy("init", 0u, read_shown));
+  assert(reads == 0u);
+  shown = "init";
+
+  // Unchanged frame skips `read_shown()`.
+  assert(!t.needs_publish_sync("init", 0u));
+  assert(!t.app_published_with_gen_lazy("init", 0u, read_shown));
+  assert(reads == 0u);
+
+  // In-flight echo skips `read_shown()` too.
+  assert(t.user_edited("init!"));
+  shown = "init!";
+  assert(!t.needs_publish_sync("init", 0u));
+  assert(!t.app_published_with_gen_lazy("init", 0u, read_shown));
+  assert(reads == 0u);
+  assert(!t.app_published_with_gen_lazy("init!", 1u, read_shown));
+  assert(reads == 0u);
+
+  // Genuine external change or bumped gen reset consults `read_shown()` once.
+  assert(t.user_edited("init!x"));
+  shown = "init!x";
+  assert(t.needs_publish_sync("init!", 2u));
+  assert(t.app_published_with_gen_lazy("init!", 2u, read_shown));
+  assert(reads == 1u);
+  shown = "init!";
+
+  // External value already matches shown -> `read_shown()` consulted once, returns false (no write).
+  assert(t.app_published_with_gen_lazy("other", 3u, read_shown));
+  assert(reads == 2u);
+  shown = "same";
+  assert(!t.app_published_with_gen_lazy("same", 4u, read_shown));
+  assert(reads == 3u);
+}
+
+void test_text_input_state_decoder_and_subtags() {
+  // Build a minimal synthetic `NveSceneView` with 4 node slots (0 unused, 1..3 live rows)
+  // and `SceneFact::ValueGeneration` populated per node.
+  const std::string slab = "helloplaceholder^[a-z]+$";
+  // "hello" = [0, 5), "placeholder" = [5, 16), "^[a-z]+$" = [16, 24)
+  std::array<uint32_t, 3u * NVE_TABLE_TEXT_INPUT_WORDS> words{};
+  const auto init_row = [&](size_t r) {
+    std::memcpy(words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS, NVE_TABLE_TEXT_INPUT_DEFAULTS,
+                NVE_TABLE_TEXT_INPUT_WORDS * sizeof(uint32_t));
+  };
+  const auto set_bits = [&](size_t r, nve::host::FieldSpec f, uint32_t v) {
+    uint32_t* w = words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS + f.word;
+    const uint32_t mask = (f.bits == 32u ? 0xFFFFFFFFu : ((uint32_t{1} << f.bits) - 1u)) << f.shift;
+    uint32_t enc = v;
+    if (f.opt == NVE_OPT_PLUS_ONE) {
+      enc = v + 1u;
+    } else if (f.opt == NVE_OPT_BIT0_PRESENT) {
+      enc = (v << 1u) | 1u;
+    }
+    *w = (*w & ~mask) | ((enc << f.shift) & mask);
+  };
+  const auto set_str = [&](size_t r, nve::host::FieldSpec f, uint32_t off, uint32_t len) {
+    uint32_t* w = words.data() + r * NVE_TABLE_TEXT_INPUT_WORDS + f.word;
+    w[0] = off;
+    w[1] = len;
+  };
+
+  // Row 0 -> node 1: full feature row (multiline=false, secure=false, search, autofill=username, min/max).
+  init_row(0u);
+  words[0u * NVE_TABLE_TEXT_INPUT_WORDS + NVE_TABLE_TEXT_INPUT_EVENTS_WORD] =
+      NVE_TEXT_INPUT_EVENT_SET_CHANGE | NVE_TEXT_INPUT_EVENT_SET_SUBMIT;
+  set_str(0u, NVE_TABLE_TEXT_INPUT_VALUE, 0u, 5u);
+  set_str(0u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, 5u, 11u);
+  set_str(0u, NVE_TABLE_TEXT_INPUT_PATTERN, 16u, 8u);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_READ_ONLY, 1u);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_REQUIRED, 1u);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_SEARCH);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_INPUT_MODE, NVE_INPUT_MODE_TEXT);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_AUTOFILL, NVE_AUTOFILL_HINT_USERNAME);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_MIN_LENGTH, 2u);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_MAX_LENGTH, 32u);
+
+  // Row 1 -> node 2: multiline + secure=false -> effective_multiline=true.
+  init_row(1u);
+  set_bits(1u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
+
+  // Row 2 -> node 3: multiline + InputKind::Password -> secure suppresses multiline!
+  init_row(2u);
+  set_bits(2u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
+  set_bits(2u, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_PASSWORD);
+
+  const uint32_t row_index_dir[1] = {0u};
+  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> row_index_pages{};
+  row_index_pages[1u] = 1u;  // node 1 -> row 0
+  row_index_pages[2u] = 2u;  // node 2 -> row 1
+  row_index_pages[3u] = 3u;  // node 3 -> row 2
+  const uint32_t owners[3] = {1u, 2u, 3u};
+
+  NveTableView tv{};
+  tv.key_lo = static_cast<uint32_t>(NVE_TABLE_TEXT_INPUT_KEY & 0xFFFFFFFFu);
+  tv.key_hi = static_cast<uint32_t>(NVE_TABLE_TEXT_INPUT_KEY >> 32u);
+  tv.slot = 0u;
+  tv.words = NVE_TABLE_TEXT_INPUT_WORDS;
+  tv.row_count = 3u;
+  tv.rows = words.data();
+  tv.owners = owners;
+  tv.row_index_dir = row_index_dir;
+  tv.row_index_dir_len = 1u;
+  tv.row_index_pages = row_index_pages.data();
+  tv.row_index_page_count = 1u;
+
+  NveNodeRow rows[5]{};
+  NveLayoutRect rects[5]{};
+  for (uint32_t i = 1u; i <= 4u; ++i) {
+    rows[i].flags = NVE_NODE_ROW_FLAG_LIVE;
+    rows[i].primary_slot = (i <= 3u) ? 0u : NVE_PRIMARY_SLOT_NONE;
+  }
+  const uint32_t value_gens[5] = {0u, 7u, 11u, 42u, 0u};
+
+  NveSceneView sv{};
+  sv.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  sv.node_capacity = 5u;
+  sv.rows = rows;
+  sv.rects = rects;
+  sv.text_slab = reinterpret_cast<const uint8_t*>(slab.data());
+  sv.text_slab_len = static_cast<uint32_t>(slab.size());
+  sv.tables = &tv;
+  sv.table_count = 1u;
+  nve::host::SceneFactsTable facts{};
+  facts.value_generation.resize(sizeof(value_gens));
+  std::memcpy(facts.value_generation.data(), value_gens, sizeof(value_gens));
+  facts.bind(sv);
+
+  const auto reader = nve::host::SceneReader::open(&sv);
+  assert(reader.has_value());
+  const auto tbl = reader->find_table(nve::host::Key64{NVE_TABLE_TEXT_INPUT_KEY});
+  assert(tbl.has_value());
+
+  TextInputSnapshot s1;
+  assert(read_text_input_snapshot(*reader, *tbl, 1u, s1));
+  assert(s1.value == "hello" && s1.placeholder == "placeholder" && s1.pattern == "^[a-z]+$");
+  assert(s1.read_only && s1.required && !s1.multiline && !s1.secure);
+  assert(s1.is_search() && !s1.effective_secure() && !s1.effective_multiline());
+  assert(s1.effective_mode() == NVE_INPUT_MODE_SEARCH);
+  assert(s1.autofill.has_value() && *s1.autofill == NVE_AUTOFILL_HINT_USERNAME);
+  assert(s1.min_length == 2u && s1.max_length == 32u && s1.value_gen == 7u);
+  assert(s1.wants(NVE_TEXT_INPUT_EVENT_CHANGE) && s1.wants(NVE_TEXT_INPUT_EVENT_SUBMIT));
+  assert(!s1.wants(NVE_TEXT_INPUT_EVENT_COMPOSITION_START));
+
+  TextInputSnapshot s2;
+  assert(read_text_input_snapshot(*reader, *tbl, 2u, s2));
+  assert(s2.effective_multiline() && !s2.effective_secure() && s2.value_gen == 11u);
+  assert(!s2.autofill.has_value());
+
+  TextInputSnapshot s3;
+  assert(read_text_input_snapshot(*reader, *tbl, 3u, s3));
+  assert(s3.multiline && s3.effective_secure() && !s3.effective_multiline() && s3.value_gen == 42u);
+
+  // Absent node returns false.
+  TextInputSnapshot absent;
+  assert(!read_text_input_snapshot(*reader, *tbl, 4u, absent));
+
+  // `text_input_subtag`: bit 0 = effective_multiline, bit 1 = effective_secure (when `include_secure=true`).
+  assert(text_input_subtag(*reader, 1u, false) == 0u && text_input_subtag(*reader, 1u, true) == 0u);
+  assert(text_input_subtag(*reader, 2u, false) == 1u && text_input_subtag(*reader, 2u, true) == 1u);
+  assert(text_input_subtag(*reader, 3u, false) == 0u && text_input_subtag(*reader, 3u, true) == 2u);
+  assert(text_input_subtag(*reader, 4u, true) == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -279,6 +457,8 @@ int main() {
   test_controlled_text_value_gen();
   test_dispatch_controlled_edit_all_outcomes();
   test_text_offsets();
+  test_controlled_text_lazy_read_and_needs_publish();
+  test_text_input_state_decoder_and_subtags();
   std::puts("nve_text_input_cxx_test: ok");
   return 0;
 }

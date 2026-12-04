@@ -160,9 +160,10 @@ size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
   const size_t touched = sync_tree(scene.reader(), tree_, adapter_) + tree_.moved();
   modal_focus_.update(tree_.top_layer(), focused_before);
-  const uint32_t n = scene.reader().node_capacity();
-  focusable_facts_.resize(n);
-  for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  if (const uint32_t n = scene.reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
+    focusable_facts_.resize(n);
+    for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = scene.reader().facts().focusable_at(i);
+  }
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
     const NveScrollOffset off = scene.reader().scroll_offset(v->id);
@@ -374,17 +375,16 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   v.disabled = node.interaction.disabled;
   v.tab_index = node.interaction.tab_index;
   v.captures_text_keys = node.interaction.captures_text_keys;
-  const bool scene_focusable = active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u;
-  v.focusable = !v.disabled && (scene_focusable || node.interaction.focusable ||
+  const bool native_text = v.native_item != nullptr && native_components_.captures_text_keys(v.primary_slot, v.native_item);
+  const bool scene_focus = native_text || (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u);
+  v.focusable = !v.disabled && (scene_focus || node.interaction.focusable ||
                                 (v.tab_index.has_value() && *v.tab_index >= 0) ||
                                 v.wants_press || host::openable_link(v.href));
   v.cursor = node.interaction.cursor;
   std::optional<host::AriaRelations> rels;
-  if (node.a11y.relations != 0u) {
-    rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
-  }
+  if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
-  if (scene_focusable) sem.focusable = true;
+  if (scene_focus) sem.focusable = true;
   if (!v.synced || !(sem == v.sem)) {
     const NodeSemantics before = std::move(v.sem);
     v.sem = std::move(sem);

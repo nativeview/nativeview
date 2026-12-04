@@ -338,12 +338,17 @@ struct BatchSyncState {
         top_layers_dirty = top_layers_dirty || tables.overlay.has(i);
       } else {
         e.tag = new_tag;
-        if constexpr (BatchChromeAdapter<Adapter>) adapter.sync_node_chrome(scene, tables, e.handle, i);
+        if constexpr (BatchChromeAdapter<Adapter>) {
+          adapter.sync_node_chrome(scene, tables, e.handle, i);
+          if (adapter_wants_sync(adapter, row.primary_slot) || adapter_wants_prep(adapter, row.primary_slot)) extra_dirty.push(row.primary_slot, id);
+        }
         if (from_move) moved_nodes.push_back(id);
       }
       if constexpr (BatchChromeAdapter<Adapter>) bind_chrome_resources(tables, i, row, users);
       copy_entry_table_set<Adapter>(e, &row);
-      if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i)) on_style(was_live);
+      bool watch_typo = false;
+      if constexpr (TableWatchAdapter<Adapter>) watch_typo = adapter.has_typography_watchers();
+      if ((row.child_len != 0u && scene.paragraph_of(i) == nullptr) || tables.typography.has(i) || watch_typo) on_style(was_live);
       return true;
     }
     return false;

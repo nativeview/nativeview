@@ -30,7 +30,7 @@ void pump_messages() {
 }
 
 void test_window_inputs_and_wakes() {
-  constexpr uint32_t kInput = 2u, kNumber = 3u;
+  constexpr uint32_t kInput = 2u, kNumber = 3u, kLabel = 4u;
   ScriptedApp app;
   app.w.create(1u);
   app.w.create(kInput);
@@ -42,7 +42,10 @@ void test_window_inputs_and_wakes() {
   (void)app.w.set_str(kNumber, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "1");
   events(app.w, kNumber, {NVE_TEXT_INPUT_EVENT_CHANGE});
   sized(app.w, kNumber, 160.0f, 24.0f);
-  const uint32_t kids[] = {kInput, kNumber};
+  app.w.create(kLabel);
+  (void)app.w.set_str(kLabel, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "initial");
+  sized(app.w, kLabel, 160.0f, 24.0f);
+  const uint32_t kids[] = {kInput, kNumber, kLabel};
   app.w.set_children(1u, kids);
   std::string number = "1";
   app.on_event = [&number](ScriptedApp& a, const h::testing::RecordedEvent& e) {
@@ -68,6 +71,12 @@ void test_window_inputs_and_wakes() {
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
   pump_messages();
+  // An app-side change arrives through a queued wake (covered regardless of NVE_MOD_TEXT_INPUT).
+  (void)app.w.set_str(kLabel, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "woke");
+  (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
+  pump_messages();
+  const WinNodeVisual* label_v = window.host().visual_tree().find(kLabel);
+  NVE_CHECK(label_v != nullptr && label_v->text == "woke");
 #if NVE_MOD_TEXT_INPUT
   HWND edit = nve::text_input_windows::control_for_node(window.host().visual_tree(), kInput);
   HWND digits = nve::text_input_windows::control_for_node(window.host().visual_tree(), kNumber);
@@ -89,7 +98,7 @@ void test_window_inputs_and_wakes() {
   pump_messages();
   NVE_CHECK(nve::text_input_windows::control_text(digits) == "12" && number == "12" &&
             app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
-  // An app-side change arrives through a queued wake.
+  // An app-side text-input change arrives through a queued wake.
   (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "from app");
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   pump_messages();
@@ -98,7 +107,7 @@ void test_window_inputs_and_wakes() {
   ::SetFocus(edit);
   const size_t blurs = app.count(NVE_INTERACTION_EVENT_BLUR, kInput);
   app.w.remove(kInput);
-  const uint32_t rest[] = {kNumber};
+  const uint32_t rest[] = {kNumber, kLabel};
   app.w.set_children(1u, rest);
   (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
   (void)window.host().pump();

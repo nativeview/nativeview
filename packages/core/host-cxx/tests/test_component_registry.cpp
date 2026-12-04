@@ -155,8 +155,8 @@ struct FakePaintComp final : PaintComponent<PaintLog> {
 struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t>> {
   uint64_t table_key() const noexcept override { return kNativeDesc.key; }
   size_t mounts = 0u, syncs = 0u, unmounts = 0u, clear_calls = 0u;
-  size_t focus_calls = 0u, blur_calls = 0u;
-  uint32_t last_focused = 0u, last_blurred = 0u;
+  size_t focus_calls = 0u, blur_calls = 0u, before_key_calls = 0u;
+  uint32_t last_focused = 0u, last_blurred = 0u, last_before_key = 0u;
 
   void mount_batch(std::vector<uint32_t>& ctx, const SceneReader&, const SceneTables&,
                    std::span<MountItem<uint32_t>> items) override {
@@ -183,6 +183,11 @@ struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t
   void blur(std::vector<uint32_t>& ctx, uint32_t& handle) override {
     ++blur_calls;
     last_blurred = handle;
+    ctx.push_back(handle);
+  }
+  void on_before_key(std::vector<uint32_t>& ctx, uint32_t& handle) override {
+    ++before_key_calls;
+    last_before_key = handle;
     ctx.push_back(handle);
   }
   void clear() noexcept override { ++clear_calls; }
@@ -576,24 +581,29 @@ void test_native_view_focus_and_blur() {
   std::vector<uint32_t> log;
   uint32_t handle = 77u;
 
-  // Registered NativeViewComponent receives focus() / blur() via O(1) slot dispatch.
+  // Registered NativeViewComponent receives focus() / blur() / on_before_key() via O(1) slot dispatch.
   CHECK(reg.focus_native(3u, log, handle));
   CHECK(nv_raw->focus_calls == 1u && nv_raw->last_focused == 77u);
+  reg.on_before_key(3u, log, handle);
+  CHECK(nv_raw->before_key_calls == 1u && nv_raw->last_before_key == 77u);
   reg.blur_native(3u, log, handle);
   CHECK(nv_raw->blur_calls == 1u && nv_raw->last_blurred == 77u);
-  CHECK((log == std::vector<uint32_t>{77u, 77u}));
+  CHECK((log == std::vector<uint32_t>{77u, 77u, 77u}));
 
-  // Default NativeViewComponent::focus() returns false and blur() is a safe no-op.
+  // Default NativeViewComponent::focus() returns false and blur()/on_before_key() are safe no-ops.
   CHECK(!reg.focus_native(4u, log, handle));
+  reg.on_before_key(4u, log, handle);
   reg.blur_native(4u, log, handle);
-  CHECK(log.size() == 2u);
+  CHECK(log.size() == 3u);
 
   // Plain/unbound slots (including NVE_PRIMARY_SLOT_NONE) return false and do not crash.
   CHECK(!reg.focus_native(0u, log, handle));
   CHECK(!reg.focus_native(NVE_PRIMARY_SLOT_NONE, log, handle));
+  reg.on_before_key(0u, log, handle);
+  reg.on_before_key(NVE_PRIMARY_SLOT_NONE, log, handle);
   reg.blur_native(0u, log, handle);
   reg.blur_native(NVE_PRIMARY_SLOT_NONE, log, handle);
-  CHECK(nv_raw->focus_calls == 1u && nv_raw->blur_calls == 1u);
+  CHECK(nv_raw->focus_calls == 1u && nv_raw->blur_calls == 1u && nv_raw->before_key_calls == 1u);
 }
 
 }  // namespace

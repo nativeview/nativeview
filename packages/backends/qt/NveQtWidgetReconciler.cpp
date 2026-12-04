@@ -416,7 +416,9 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
     v.widget->unsetCursor();
   }
   if (v.frame != nullptr) {
-    v.frame->setFocusPolicy(node.interaction.focusable && !node.interaction.disabled ? Qt::StrongFocus : Qt::NoFocus);
+    const bool can_focus = !node.interaction.disabled && (node.interaction.focusable ||
+        (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u));
+    v.frame->setFocusPolicy(can_focus ? Qt::StrongFocus : Qt::NoFocus);
     v.frame->setMouseTracking(node.wants(NVE_INTERACTION_EVENT_POINTER_MOVE));
     const bool wants_drop = !node.interaction.disabled && v.drag_accept != 0u;
     v.frame->setAcceptDrops(wants_drop);
@@ -426,20 +428,16 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
 
 void NveQtWidget::Impl::apply_semantics(QtNodeView& v, const host::NodeData& node) {
   std::optional<host::AriaRelations> rels;
-  if (node.a11y.relations != 0u) {
-    rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
-  }
+  if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));
   NodeSemantics sem = node_semantics(node, rels);
-  if (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u) {
-    sem.focusable = true;
-  }
+  if (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u) sem.focusable = true;
   const bool was_synced = v.synced;
   if (was_synced && sem == v.sem) return;
   const NodeSemantics before = std::move(v.sem);
   v.sem = std::move(sem);
   if (was_synced) notify_semantics_change(v.widget, before, v.sem);
   v.widget->setEnabled(!v.sem.disabled);
-  if (v.frame == nullptr) {  // inputs keep Qt's own accessible text interface
+  if (v.frame == nullptr) {  // native components keep Qt's own accessible interface
     v.widget->setAccessibleName(v.sem.label);
     v.widget->setAccessibleDescription(v.sem.hint);
   }

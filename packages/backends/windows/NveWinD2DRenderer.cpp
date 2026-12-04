@@ -41,8 +41,9 @@ class Painter {
  public:
   Painter(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
           const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
-          const Rect* dirty) noexcept
-      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache), dirty_(dirty) {}
+          const Rect* dirty, bool offscreen) noexcept
+      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache),
+        dirty_(dirty), offscreen_(offscreen) {}
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
@@ -177,7 +178,7 @@ class Painter {
     D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
     rt_->GetTransform(&prev);
     rt_->SetTransform(D2D1::Matrix3x2F::Translation(content.x, content.y) * prev);
-    WinPaintContext ctx{rt_, dc_, factory_, brush_};
+    WinPaintContext ctx{rt_, dc_, factory_, brush_, &text_, !offscreen_ && n.native_view.hwnd != nullptr};
     (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, layer,
                                         NveLayoutRect{0.0f, 0.0f, content.width, content.height});
     rt_->SetTransform(prev);
@@ -254,12 +255,14 @@ class Painter {
   const DirectWriteTextMeasurer& text_;
   D2DPaintCache& cache_;
   const Rect* dirty_;
+  bool offscreen_;
 };
 
 }  // namespace
 
 HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, const NveWinVisualTree& tree,
-                              const DirectWriteTextMeasurer& text, D2DPaintCache& cache, const Rect* dirty) {
+                              const DirectWriteTextMeasurer& text, D2DPaintCache& cache, const Rect* dirty,
+                              bool offscreen) {
   if (rt == nullptr) return E_INVALIDARG;
   ID2D1SolidColorBrush* brush = nullptr;
   HRESULT hr = rt->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::Black), &brush);
@@ -276,7 +279,7 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   }
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
   (void)rt->QueryInterface(IID_PPV_ARGS(&dc));
-  Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty);
+  Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty, offscreen);
   tree.walk(painter);
   for (const NveOverlayItem& ov : tree.top_layer().overlays()) {
     if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
@@ -450,7 +453,7 @@ bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeas
       const RECT bind{0, 0, static_cast<LONG>(width_px), static_cast<LONG>(height_px)};
       if (FAILED(rt->BindDC(dc, &bind))) {
         error = "ID2D1DCRenderTarget::BindDC failed";
-      } else if (FAILED(paint_visual_tree_d2d(rt, factory, tree, text, cache))) {
+      } else if (FAILED(paint_visual_tree_d2d(rt, factory, tree, text, cache, nullptr, true))) {
         error = "paint_visual_tree_d2d failed";
       } else {
         ::GdiFlush();

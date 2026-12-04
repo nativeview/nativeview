@@ -85,16 +85,8 @@ void NveWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     case WinA11yActionKind::ReplaceSelectedText:
     case WinA11yActionKind::SetTextSelection: {
       if (disabled) break;
-      const WinNativeA11yAction native_act{static_cast<uint32_t>(action.kind), action.numeric_value,
+      const WinNativeA11yAction native_act{action.kind, action.numeric_value,
                                            action.anchor_char, action.focus_char, action.text};
-      if ((action.kind == WinA11yActionKind::ReplaceSelectedText ||
-           action.kind == WinA11yActionKind::SetTextSelection) &&
-          host_->focused_node() != id) {
-        (void)host_->set_focused_node(id);
-        if (!alive->load(std::memory_order_acquire)) return;
-        sync_native_focus(host_->focused_node());
-        if (!alive->load(std::memory_order_acquire)) return;
-      }
       (void)host_->visual_tree().handle_native_a11y_action(id, native_act);
       if (action.kind == WinA11yActionKind::SetTextSelection && alive->load(std::memory_order_acquire)) {
         sync_a11y_now();

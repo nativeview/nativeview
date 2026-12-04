@@ -26,25 +26,6 @@ struct IDropTarget;
 
 namespace nve::win {
 
-enum class WinA11yActionKind : uint32_t {
-  Unknown = 0,
-  Click = 1,
-  Focus = 2,
-  Blur = 3,
-  SetValue = 4,
-  SetNumericValue = 5,
-  ReplaceSelectedText = 6,
-  SetTextSelection = 7,
-  ScrollIntoView = 8,
-  ScrollBy = 9,
-  SetScrollOffset = 10,
-  Increment = 11,
-  Decrement = 12,
-  Expand = 13,
-  Collapse = 14,
-  ShowContextMenu = 15,
-};
-
 struct WinA11yAction {
   uint32_t node_id = 0u;
   WinA11yActionKind kind = WinA11yActionKind::Unknown;
@@ -178,7 +159,7 @@ class D2DPaintCache {
 /// belongs to `rt`. With `dirty` (DIPs), only that area is cleared and repainted.
 HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, const NveWinVisualTree& tree,
                               const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
-                              const Rect* dirty = nullptr);
+                              const Rect* dirty = nullptr, bool offscreen = false);
 
 /// Headless: paints `tree` into a 32-bit DIB and writes `out_bmp_path` (no window needed).
 bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
@@ -259,6 +240,7 @@ class NveWinHostWindow {
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
   static void on_native_tab(void* user, bool reverse);
+  static bool on_native_focus(void* user, uint32_t node_id);
   void sync_native_focus(uint32_t focused_node);
   void on_change();
   void sync_live_paint_timer() noexcept;

@@ -3,7 +3,6 @@
 #include "NveGtkInternal.hpp"
 
 #include <gdk/gdkkeysyms.h>
-#include <nve/generated/nve_scene_facts.generated.hpp>
 
 #include <algorithm>
 #include <array>
@@ -17,7 +16,7 @@ namespace {
 
 bool is_view_focusable(const GtkNodeView& v, const std::vector<uint8_t>& facts) noexcept {
   const uint32_t idx = host::node_index(v.id);
-  return v.focusable || (idx < facts.size() && facts[idx] != 0u);
+  return !v.sem.disabled && (v.focusable || (idx < facts.size() && facts[idx] != 0u));
 }
 
 void collect_tab_order(GtkWidget* container, const std::vector<uint8_t>& facts, std::vector<GtkNodeView*>& out) {
@@ -359,9 +358,15 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   if (mapped.key.empty()) return false;
 
   const auto alive = alive_;
-  GtkNodeView* focused = nullptr;
-  if (focused_node_id_ != 0u) {
-    if (GtkNodeView* const* found = tree_.find(focused_node_id_); found != nullptr) focused = *found;
+  const auto find_view = [&](uint32_t id) -> GtkNodeView* {
+    return id != 0u && tree_.find(id) != nullptr ? *tree_.find(id) : nullptr;
+  };
+  GtkNodeView* focused = find_view(focused_node_id_);
+  if (pressed && focused != nullptr && focused->kind == WidgetKind::NativeComponent) {
+    GtkNativeSyncContext ctx{root_widget_, this};
+    components_.on_before_key(focused->primary_slot, ctx, focused->widget);
+    if (!alive->load(std::memory_order_acquire)) return true;
+    focused = find_view(focused_node_id_);
   }
   const bool composing = focused != nullptr && focused->kind == WidgetKind::NativeComponent &&
                          components_.is_composing(focused->primary_slot, focused->widget);
@@ -389,22 +394,15 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   // ([INV:close-request-single-path]); the host never closes an overlay itself.
 
   const uint32_t target = find_key_target(focused_node_id_, kind);
-  bool listener_owned = false;
-  if (target != 0u) {
-    if (GtkNodeView* const* tv = tree_.find(target); tv != nullptr && *tv != nullptr) {
-      listener_owned = !(*tv)->sem.disabled &&
-                       (kind == NVE_INTERACTION_EVENT_KEY_DOWN ? (*tv)->wants_key_down : (*tv)->wants_key_up);
-    }
-  }
+  const GtkNodeView* tv = find_view(target);
+  const bool listener_owned = tv != nullptr && !tv->sem.disabled &&
+                              (kind == NVE_INTERACTION_EVENT_KEY_DOWN ? tv->wants_key_down : tv->wants_key_up);
   const bool dispatched =
       target != 0u && dispatch_key(target, kind, mapped.key, mapped.code, flags, mapped.key_code);
   if (!alive->load(std::memory_order_acquire)) return true;
 
   // Re-fetch `focused` because `KeyDown` may have mutated or destroyed views.
-  focused = nullptr;
-  if (focused_node_id_ != 0u) {
-    if (GtkNodeView* const* found = tree_.find(focused_node_id_); found != nullptr) focused = *found;
-  }
+  focused = find_view(focused_node_id_);
   if (focused == nullptr || focused->sem.disabled) return listener_owned || dispatched;
 
   const bool captures_text =

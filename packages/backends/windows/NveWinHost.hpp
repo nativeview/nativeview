@@ -108,6 +108,7 @@ class NveWinHost {
   bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
   }
+  bool register_component(WinComponentBundle bundle) { return tree_.register_component(std::move(bundle)); }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
   [[nodiscard]] bool has_live_paint() const noexcept { return tree_.has_live_paint(); }
   bool tick_live_paint();
@@ -158,7 +159,7 @@ class NveWinHost {
   uint32_t step_tab_focus(bool reverse);
   /// Surface-level key dispatch with Tab/Shift+Tab focus traversal and Enter/Space activation.
   KeyResult handle_key(bool pressed, std::string_view key, std::string_view code = {}, uint32_t flags = 0u,
-                       uint32_t key_code = 0u, bool from_text_input = false);
+                       uint32_t key_code = 0u);
   /// Scrolls `node_id` to the absolute offset (runtime-clamped) and reports it to the app.
   bool dispatch_scroll(uint32_t node_id, float offset_x, float offset_y);
   /// Nearest non-disabled drop target at surface `(x, y)` accepting the advertised OS payload.

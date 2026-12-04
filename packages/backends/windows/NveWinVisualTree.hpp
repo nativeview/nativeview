@@ -189,6 +189,10 @@ class NveWinVisualTree {
   bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
     return register_native_view_component(std::move(component));
   }
+  bool register_component(WinComponentBundle bundle) {
+    const bool p = bundle.paint && register_paint_component(std::move(bundle.paint));
+    return (bundle.native && register_native_view_component(std::move(bundle.native))) || p;
+  }
   [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
@@ -216,6 +220,9 @@ class NveWinVisualTree {
   /// Generic native-view window lifecycle & message hooks (`WinNativeChildHook`).
   void set_native_context(WinNativeSyncContext ctx) noexcept { native_ctx_ = ctx; }
   [[nodiscard]] const WinNativeSyncContext& native_context() const noexcept { return native_ctx_; }
+  void set_native_view_handle(uint32_t node_id, WinNativeViewHandle handle) noexcept {
+    if (WinNodeVisual* v = find_mut(node_id)) v->native_view = handle;
+  }
   void sync_native_children(float scale);
   void detach_native_children() noexcept;
   bool handle_parent_message(uint32_t msg, uintptr_t wparam, intptr_t lparam, intptr_t* out_result);

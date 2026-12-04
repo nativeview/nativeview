@@ -82,7 +82,7 @@ class NveQtQuickItem : public QQuickItem {
   /// Item-local rect of a node (scroll offsets of its ancestors applied); empty when absent.
   [[nodiscard]] QRectF nodeRect(uint32_t node_id) const;
   [[nodiscard]] std::optional<NodeSemantics> accessibilityInfoForNodeId(uint32_t node_id) const;
-  /// Text shown by a text / text-input node (input: the edited value).
+  /// Text shown by a text or native-component node (via `nveDisplayText`).
   [[nodiscard]] QString nodeText(uint32_t node_id) const;
   [[nodiscard]] QPointF scrollOffsetForNode(uint32_t node_id) const;
   /// Focused node (`0` when none).

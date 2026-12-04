@@ -186,6 +186,7 @@ class NativeViewComponent {
 
   [[nodiscard]] virtual bool captures_text_keys(const NativeHandle&) const noexcept { return false; }
   [[nodiscard]] virtual bool is_composing(const NativeHandle&) const noexcept { return false; }
+  virtual void on_before_key(SyncContext&, NativeHandle&) {}
 
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
 
@@ -272,6 +273,7 @@ class ComponentRegistry {
   void blur_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->blur(ctx, h); }
   [[nodiscard]] bool captures_text_keys(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->captures_text_keys(h); }
   [[nodiscard]] bool is_composing(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->is_composing(h); }
+  void on_before_key(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->on_before_key(ctx, h); }
   [[nodiscard]] bool has_realizing_paint(uint8_t s) const noexcept { return s < kMaxBatchTableSlots && realizing_paint_mask_.test(s); }
 
   /// Active paint mask for a node row: O(1) bitmask test (0 on plain nodes).

@@ -7,6 +7,9 @@
 #if NVE_MOD_CHARTS
 #include <nve/charts/spec_encoder.hpp>
 #endif
+#if NVE_MOD_TEXT_INPUT
+#include <nve/text_input/qt/text_input_component.hpp>
+#endif
 
 #include <cstdint>
 #include <vector>
@@ -165,10 +168,87 @@ void test_quick_all_five_components() {
 }
 #endif
 
+#if NVE_MOD_TEXT_INPUT
+void test_quick_text_input_chrome_only_updates() {
+  constexpr uint32_t kWrap = 2u, kInput = 3u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kWrap);
+  size_node(w, kWrap, 220.0f, 60.0f);
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(20, 40, 80));
+  w.create(kInput);
+  size_node(w, kInput, 200.0f, 32.0f);
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "abc");
+  (void)w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Type here");
+  w.set_bool(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_MULTILINE, true);
+  const uint32_t w_kids[] = {kInput};
+  w.set_children(kWrap, w_kids);
+  const uint32_t r_kids[] = {kWrap};
+  w.set_children(1u, r_kids);
+
+  QuickHarness q(QSize(240, 80));
+  ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
+  NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  q.window.requestActivate();
+  spin();
+  (void)q.grab();
+
+  const auto check_semantics_preserved = [&](const char* expected_label, bool expected_disabled) {
+    const auto sem = item.accessibilityInfoForNodeId(kInput);
+    NVE_CHECK(sem.has_value());
+    NVE_CHECK(sem->role == QAccessible::EditableText && sem->placeholder == "Type here");
+    NVE_CHECK(sem->multiline && !sem->secure && !sem->read_only && sem->focusable);
+    NVE_CHECK(sem->disabled == expected_disabled && sem->label == expected_label);
+  };
+  check_semantics_preserved("Type here", false);
+
+  // 1. Chrome-only `interaction.disabled` without touching `nve.text_input`.
+  q.click(q.center(kInput));
+  NVE_CHECK(item.focusedNodeId() == kInput && item.inputMethodQuery(Qt::ImEnabled).toBool());
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(item.host());
+  check_semantics_preserved("Type here", true);
+  NVE_CHECK(!item.inputMethodQuery(Qt::ImEnabled).toBool());
+  q.type(QStringLiteral("z"));
+  NVE_CHECK(item.nodeText(kInput) == "abc");
+
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, false);
+  flush(item.host());
+  check_semantics_preserved("Type here", false);
+
+  // 2. Chrome-only `visual.background` and `accessibility.label`.
+  w.set(kInput, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(240, 245, 250));
+  (void)w.set_str(kInput, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Bio");
+  flush(item.host());
+  check_semantics_preserved("Bio", false);
+
+  // 3. Direct `nve.typography` and inherited ancestor `nve.typography` repaint the mounted input.
+  (void)q.grab();
+  const uint64_t p0 = nve::text_input_qt::quick_paint_count_for_node(item, kInput);
+  w.set_f32(kInput, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 20.0f);
+  flush(item.host());
+  (void)q.grab();
+  const uint64_t p1 = nve::text_input_qt::quick_paint_count_for_node(item, kInput);
+  NVE_CHECK(p1 > p0);
+  check_semantics_preserved("Bio", false);
+
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(200, 30, 30));
+  flush(item.host());
+  (void)q.grab();
+  NVE_CHECK(nve::text_input_qt::quick_paint_count_for_node(item, kInput) > p1);
+  check_semantics_preserved("Bio", false);
+}
+#endif
+
 }  // namespace
 
 void nve_test_qt_quick_components() {
 #if NVE_MOD_TOGGLE && NVE_MOD_GAUGE && NVE_MOD_PROGRESS && NVE_MOD_DATE_TEXT && NVE_MOD_CHARTS
   test_quick_all_five_components();
+#endif
+#if NVE_MOD_TEXT_INPUT
+  test_quick_text_input_chrome_only_updates();
 #endif
 }

@@ -29,8 +29,8 @@ struct GtkNodeView;
 struct GtkScrimSlot;
 enum class WidgetKind : uint32_t;
 
-/// Accessibility & text-input semantics applied to one node's widget (from `nve.accessibility`,
-/// `nve.text_input`, `nve.interaction`, and the node kind).
+/// Accessibility semantics applied to one node's widget (from `nve.accessibility`,
+/// `nve.interaction`, node kind, and `GtkNativeViewComponent` plugins).
 struct GtkNodeSemantics {
   GtkAccessibleRole role = GTK_ACCESSIBLE_ROLE_GENERIC;
   std::string label;

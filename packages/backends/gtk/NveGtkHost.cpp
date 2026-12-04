@@ -340,11 +340,12 @@ void NveGtkHost::sync_views() {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       scene_ = &*guard;
-      (void)tree_.sync(guard->reader(), tables_, adapter_);
+      const size_t touched = tree_.sync(guard->reader(), tables_, adapter_);
       modal_focus_.update(tree_.top_layer(), focused_node_id_);
-      const uint32_t n = guard->reader().node_capacity();
-      focusable_facts_.resize(n);
-      for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
+      if (const uint32_t n = guard->reader().node_capacity(); touched > 0u || focusable_facts_.size() != n) {
+        focusable_facts_.resize(n);
+        for (uint32_t i = 0u; i < n; ++i) focusable_facts_[i] = guard->reader().facts().focusable_at(i);
+      }
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;

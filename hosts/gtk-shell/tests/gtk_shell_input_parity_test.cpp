@@ -405,11 +405,102 @@ void test_external_drag_and_drop() {
   NVE_CHECK(!host.simulate_external_file_drop(kDrop, files, 24.0f, 36.0f));
 }
 
+#if NVE_MOD_TEXT_INPUT
+void test_text_input_chrome_only_updates_and_preedit_end_key_flush() {
+  constexpr uint32_t kWrap = 2u, kEntry = 3u;
+  ScriptedApp app;
+  auto& w = app.w;
+  w.create(1u);
+  w.create(kWrap);
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(10, 20, 30));
+  w.create(kEntry);
+  (void)w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hi");
+  (void)w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_PLACEHOLDER, "Search");
+  w.set_bool(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_SECURE, true);
+  w.set_events(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD,
+               NVE_TEXT_INPUT_EVENT_SET_CHANGE | NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_START |
+                   NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
+  w.set_events(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD,
+               NVE_INTERACTION_EVENT_SET_KEY_DOWN);
+  const uint32_t w_kids[] = {kEntry};
+  w.set_children(kWrap, w_kids);
+  const uint32_t r_kids[] = {kWrap};
+  w.set_children(1u, r_kids);
+
+  NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* entry = host.widget_for_node_id(kEntry);
+  GtkIMContext* im = nve::text_input_gtk::im_context_for_node(host, kEntry);
+  NVE_CHECK(GTK_IS_ENTRY(entry) && im != nullptr && gtk_widget_get_sensitive(entry));
+
+  const auto check_semantics = [&](const char* expected_label, bool expected_disabled) {
+    const auto sem = host.accessibility_info_for_node_id(kEntry);
+    NVE_CHECK(sem.has_value());
+    NVE_CHECK(sem->role == GTK_ACCESSIBLE_ROLE_TEXT_BOX && sem->placeholder == "Search");
+    NVE_CHECK(sem->secure && !sem->multiline && !sem->read_only);
+    NVE_CHECK(sem->disabled == expected_disabled && sem->label == expected_label);
+  };
+  check_semantics("", false);
+
+  // 1. Chrome-only `interaction.disabled` while composing aborts IME, flips sensitivity, preserves semantics.
+  NVE_CHECK(host.set_focused_node(kEntry));
+  g_signal_emit_by_name(im, "preedit-start");
+  NVE_CHECK(host.is_composing_node(kEntry));
+  w.set_bool(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
+  flush(host);
+  NVE_CHECK(!gtk_widget_get_sensitive(entry) && !host.is_composing_node(kEntry));
+  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);
+  check_semantics("", true);
+
+  w.set_bool(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, false);
+  flush(host);
+  NVE_CHECK(gtk_widget_get_sensitive(entry));
+  check_semantics("", false);
+
+  // 2. Chrome-only `visual.background`, `accessibility.label`, direct & inherited `nve.typography`.
+  w.set(kEntry, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(11, 22, 33));
+  (void)w.set_str(kEntry, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Pass");
+  flush(host);
+  NVE_CHECK(host.active_css().find("rgba(11, 22, 33, 1)") != std::string::npos);
+  check_semantics("Pass", false);
+
+  w.set_f32(kEntry, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, 21.0f);
+  flush(host);
+  NVE_CHECK(host.active_css().find("21px") != std::string::npos);
+  check_semantics("Pass", false);
+
+  w.set(kWrap, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, h::rgba(200, 40, 50));
+  flush(host);
+  NVE_CHECK(host.active_css().find("rgba(200, 40, 50, 1)") != std::string::npos);
+  check_semantics("Pass", false);
+
+  // 3. Finding #7: `preedit-end` (no `commit`, no idle drain) followed immediately by `handle_gdk_key`
+  //    flushes `COMPOSITION_END` strictly BEFORE `KeyDown`.
+  NVE_CHECK(host.set_focused_node(kEntry));
+  g_signal_emit_by_name(im, "preedit-start");
+  const size_t ev_before = app.events.size();
+  g_signal_emit_by_name(im, "preedit-end");
+  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);  // awaiting commit until key or idle
+  (void)host.handle_gdk_key(true, GDK_KEY_a, 0u, static_cast<GdkModifierType>(0));
+  NVE_CHECK(!host.is_composing_node(kEntry) && app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 2u);
+  size_t comp_end_idx = app.events.size(), key_down_idx = app.events.size();
+  for (size_t i = ev_before; i < app.events.size(); ++i) {
+    if (h::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)) comp_end_idx = i;
+    if (h::is_interaction_event(app.events[i].ev, NVE_INTERACTION_EVENT_KEY_DOWN)) key_down_idx = i;
+  }
+  NVE_CHECK(comp_end_idx < key_down_idx && key_down_idx < app.events.size());
+}
+#endif
+
 }  // namespace
 
 void nve_test_gtk_input_parity() {
   test_keyboard_focus_activation_and_readonly();
   test_ime_preedit_and_controlled_text_guard();
+#if NVE_MOD_TEXT_INPUT
+  test_text_input_chrome_only_updates_and_preedit_end_key_flush();
+#endif
   test_tab_index_order_and_modal_trap();
   test_a11y_relations_live_modal_and_frame0();
   test_external_drag_and_drop();

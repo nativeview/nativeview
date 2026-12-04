@@ -230,7 +230,8 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
       }
 
       if (!f.composing && !f.preedit_ended_awaiting_commit) {
-        if (f.text.app_published_with_gen(snap.value, snap.value_gen, read_widget_text(f.widget, f.multiline))) {
+        if (f.text.app_published_with_gen_lazy(snap.value, snap.value_gen,
+                                               [&] { return read_widget_text(f.widget, f.multiline); })) {
           const auto write = f.text.host_write();
           write_widget_text(f.widget, f.multiline, snap.value);
         }
@@ -272,13 +273,17 @@ class GtkTextInputComponent final : public GtkNativeViewComponent {
     if (Field* cur = find_by_id(id)) edit_text(*cur);
   }
 
-  [[nodiscard]] bool captures_text_keys(GtkWidget* const& widget) const noexcept override {
-    return find_by_widget(widget) != nullptr;
-  }
+  [[nodiscard]] bool captures_text_keys(GtkWidget* const& widget) const noexcept override { return widget != nullptr; }
 
   [[nodiscard]] bool is_composing(GtkWidget* const& widget) const noexcept override {
     const Field* f = find_by_widget(widget);
     return f != nullptr && f->composing;
+  }
+
+  void on_before_key(GtkNativeSyncContext&, GtkWidget*& widget) override {
+    if (Field* f = find_by_widget(widget); f != nullptr && f->preedit_ended_awaiting_commit) {
+      flush_pending_preedit_end(f->id);
+    }
   }
 
   void clear() noexcept override {

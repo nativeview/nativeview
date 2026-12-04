@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string_view>
 
 struct ID2D1RenderTarget;
@@ -15,8 +16,17 @@ struct ID2D1SolidColorBrush;
 
 namespace nve::win {
 
+class DirectWriteTextMeasurer;
 class NveWinHost;
 class NveWinVisualTree;
+
+/// UI Automation / assistive-technology action kinds shared by `NveWinHostWindow` and plugins.
+enum class WinA11yActionKind : uint32_t {
+  Unknown = 0, Click = 1, Focus = 2, Blur = 3,
+  SetValue = 4, SetNumericValue = 5, ReplaceSelectedText = 6, SetTextSelection = 7,
+  ScrollIntoView = 8, ScrollBy = 9, SetScrollOffset = 10,
+  Increment = 11, Decrement = 12, Expand = 13, Collapse = 14, ShowContextMenu = 15,
+};
 
 /// Direct2D paint context handed to `WinPaintComponent::paint(...)` in DFS z-order.
 struct WinPaintContext {
@@ -24,6 +34,8 @@ struct WinPaintContext {
   ID2D1DeviceContext* dc = nullptr;
   ID2D1Factory* factory = nullptr;
   ID2D1SolidColorBrush* brush = nullptr;
+  const DirectWriteTextMeasurer* text = nullptr;
+  bool native_overlay_active = false;
 };
 
 using WinPaintComponent = host::PaintComponent<WinPaintContext>;
@@ -35,7 +47,7 @@ struct WinNativeViewHandle {
 
 /// Portable UIA/assistive action forwarded generically to the `WinNativeViewComponent` owning a node.
 struct WinNativeA11yAction {
-  uint32_t kind = 0u;
+  WinA11yActionKind kind = WinA11yActionKind::Unknown;
   double numeric_value = 0.0;
   size_t anchor_char = 0u;
   size_t focus_char = 0u;
@@ -47,7 +59,8 @@ struct WinNativeSyncContext {
   NveWinHost* host = nullptr;
   float scale = 1.0f;
   void (*on_tab)(void* user, bool reverse) = nullptr;
-  void* tab_user = nullptr;
+  bool (*on_focus)(void* user, uint32_t node_id) = nullptr;
+  void* window_user = nullptr;
 };
 
 /// Optional portable mixin implemented by `WinNativeViewComponent` plugins that manage Win32 child
@@ -55,27 +68,21 @@ struct WinNativeSyncContext {
 /// placement, or assistive-technology actions (`NveWinHostWindow` queries via `dynamic_cast`).
 struct WinNativeChildHook {
   virtual ~WinNativeChildHook() = default;
-  virtual void sync_native_children(WinNativeSyncContext& ctx, const NveWinVisualTree& tree) = 0;
+  virtual void sync_native_children(WinNativeSyncContext& ctx, NveWinVisualTree& tree) = 0;
   virtual void detach_native_children() noexcept = 0;
-  virtual bool handle_parent_message(WinNativeSyncContext& ctx, uint32_t msg, uintptr_t wparam,
-                                     intptr_t lparam, intptr_t* out_result) {
-    (void)ctx;
-    (void)msg;
-    (void)wparam;
-    (void)lparam;
-    (void)out_result;
+  virtual bool handle_parent_message(WinNativeSyncContext&, uint32_t, uintptr_t, intptr_t, intptr_t*) {
     return false;
   }
-  virtual bool handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id,
-                                  const WinNativeA11yAction& action) {
-    (void)ctx;
-    (void)node_id;
-    (void)action;
-    return false;
-  }
+  virtual bool handle_a11y_action(WinNativeSyncContext&, uint32_t, const WinNativeA11yAction&) { return false; }
 };
 
 using WinNativeViewComponent = host::NativeViewComponent<WinNativeViewHandle, WinNativeSyncContext>;
 using WinComponentRegistry = host::ComponentRegistry<WinPaintContext, WinNativeViewHandle, WinNativeSyncContext>;
+
+/// Combined `WinPaintComponent` + `WinNativeViewComponent` bundle registered via `register_component`.
+struct WinComponentBundle {
+  std::unique_ptr<WinPaintComponent> paint;
+  std::unique_ptr<WinNativeViewComponent> native;
+};
 
 }  // namespace nve::win

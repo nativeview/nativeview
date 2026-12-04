@@ -20,10 +20,10 @@ bool hover_target(const WinNodeVisual& v) noexcept {
 
 bool is_click_focusable(const NveWinVisualTree& tree, const WinNodeVisual& v) noexcept {
   if (v.interaction.disabled) return false;
-  return tree.is_scene_focusable(v.id) || v.interaction.focusable || v.interaction.tab_index.has_value() ||
-         v.wants(NVE_INTERACTION_EVENT_PRESS) || v.wants(NVE_INTERACTION_EVENT_FOCUS) ||
-         v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) || v.wants(NVE_INTERACTION_EVENT_KEY_UP) ||
-         host::openable_link(v.href);
+  return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
+         v.interaction.tab_index.has_value() || v.wants(NVE_INTERACTION_EVENT_PRESS) ||
+         v.wants(NVE_INTERACTION_EVENT_FOCUS) || v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) ||
+         v.wants(NVE_INTERACTION_EVENT_KEY_UP) || host::openable_link(v.href);
 }
 
 }  // namespace
@@ -51,7 +51,7 @@ std::unique_ptr<NveWinHost> NveWinHost::create(WinHostConfig config, std::string
 
 NveWinHost::NveWinHost(WinHostConfig config, std::unique_ptr<host::HostSession> session)
     : config_(config), session_(std::move(session)) {
-  tree_.set_native_context(WinNativeSyncContext{nullptr, this, config_.scale_factor, nullptr, nullptr});
+  tree_.set_native_context(WinNativeSyncContext{nullptr, this, config_.scale_factor, nullptr, nullptr, nullptr});
 }
 
 NveWinHost::~NveWinHost() {
