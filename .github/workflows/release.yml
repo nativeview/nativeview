@@ -159,10 +159,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
           else
-            npm install --no-audit --no-fund
+            npm install -g typescript@5.8 --no-audit --no-fund
           fi
 
       - name: Dry-run npm packaging & import hygiene
@@ -633,10 +637,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
           else
-            npm install --no-audit --no-fund
+            npm install -g typescript@5.8 --no-audit --no-fund
           fi
 
       - name: Stage npm tarballs & verify import/dist hygiene
@@ -1133,10 +1141,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f package-lock.json ]; then
-            npm ci --no-audit --no-fund
+          if [ -f package.json ]; then
+            if [ -f package-lock.json ]; then
+              npm ci --no-audit --no-fund
+            else
+              npm install --no-audit --no-fund
+            fi
           else
-            npm install --no-audit --no-fund
+            npm install -g typescript@5.8 --no-audit --no-fund
           fi
 
       - name: Publish 16 @nativeview/* packages via OIDC + Provenance
