@@ -17,6 +17,8 @@ cdylib-export = []
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-accessibility = { workspace = true }
+nve-accessibility-web = { workspace = true }
 nve-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
 nve-canvas = { workspace = true }
 nve-charts = { workspace = true }

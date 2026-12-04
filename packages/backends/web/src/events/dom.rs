@@ -312,21 +312,15 @@ impl RootEventDelegator {
         }
         let mut any_control_active = st.value_control_count > 0;
         let control_mask = registry.value_control_mask();
-        if control_mask != 0 {
-            registry.for_each_in_mask(control_mask, |sys| {
+        let root_listener_mask = control_mask | registry.submit_target_mask();
+        if root_listener_mask != 0 {
+            registry.for_each_in_mask(root_listener_mask, |sys| {
                 let slot = sys.slot();
-                if st.has_active_slot(slot) {
+                if (control_mask & slot.bit()) != 0 && st.has_active_slot(slot) {
                     any_control_active = true;
                 }
                 let guards = self.plugin_listeners.entry(slot).or_default();
-                let mut ctx = WebRootEventsCtx {
-                    root: &self.root,
-                    sinks: WebRootEventSinks {
-                        inner: self.sinks.clone(),
-                    },
-                    state: st,
-                    guards,
-                };
+                let mut ctx = WebRootEventsCtx { root: &self.root, sinks: WebRootEventSinks { inner: self.sinks.clone() }, state: st, guards };
                 sys.sync_root_listeners(&mut ctx);
             });
         }

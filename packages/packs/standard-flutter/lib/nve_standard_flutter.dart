@@ -11,8 +11,7 @@ export 'package:nve_charts_flutter/nve_charts_flutter.dart';
 export 'package:nve_clipboard_dart/nve_clipboard_dart.dart';
 export 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
 export 'package:nve_filesystem_dart/nve_filesystem_dart.dart';
-export 'package:nve_flutter/nve_flutter.dart'
-    hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
+export 'package:nve_flutter/nve_flutter.dart';
 export 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
 export 'package:nve_haptics_dart/nve_haptics_dart.dart';
 export 'package:nve_image_flutter/nve_image_flutter.dart';

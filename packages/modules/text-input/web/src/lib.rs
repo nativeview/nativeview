@@ -120,6 +120,7 @@ impl WebTableSystem for TextInputWebSystem {
             | WebTableCaps::SSR_TEXT
             | WebTableCaps::REMOVE_NODE
             | WebTableCaps::VALUE_CONTROL
+            | WebTableCaps::SUBMIT_TARGET
     }
 
     #[inline]

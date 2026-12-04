@@ -20,6 +20,8 @@ dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 
 [dev-dependencies]
+nve-accessibility = { workspace = true }
+nve-accessibility-web = { workspace = true }
 nve-test-support = { workspace = true }
 nve-text-input = { workspace = true }
 nve-backend-headless = { workspace = true }

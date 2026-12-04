@@ -19,6 +19,7 @@ pub mod link_eviction;
 pub mod persistence;
 pub mod progress;
 pub mod state_border;
+pub mod table_semantics_eviction;
 pub mod text_input_eviction;
 pub mod ui_focus;
 
@@ -123,6 +124,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::effective_display::check_host_raw_display_reads,
     idx guards::image_eviction::check_no_image_in_core_or_backends,
     idx guards::link_eviction::check_no_link_in_core_or_backends,
+    idx guards::table_semantics_eviction::check_no_table_semantics_in_core_or_backends,
     idx guards::text_input_eviction::check_no_text_input_in_core_or_backends,
     idx hygiene::extension_points::check_repo_extension_points,
     idx native::gpu_drop_order::check_gpu_context_loss_drop_order,
@@ -141,6 +143,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::dir_clutter::check_no_flat_dir_clutter,
     idx inline_style_keys::check_no_inline_css_style_attrs,
     idx manifest_boundaries::check_multi_language_module_and_host_boundaries,
+    idx manifest_boundaries::packs::check_pack_manifest_sync,
     idx native::build::check_core_zero_native_cxx,
     idx native::os_unification::check_os_module_single_source,
     idx guards::persistence::check_banned_legacy_persistence_symbols,
@@ -149,6 +152,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::purity::check_retired_zero_tolerance_acronyms,
     idx hygiene::purity::check_codegen_hygiene_and_dart_53bit,
     idx scene::abi_guard::check_no_legacy_single_run_text_abi,
+    idx scene::core_tables::check_core_tables_minimal_box_set,
     idx scene::facts_guard::check_scene_facts_registered,
     idx scene::abi_guard::check_single_scene_abi,
     idx single_source_abi_guard::check_single_source_generated_abi,

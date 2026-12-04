@@ -23,6 +23,12 @@ final _blurShape = TableShape(
   !BlurSurfaceTable.dense,
   BlurSurfaceTable.defaults,
 );
+final _textInputShape = TableShape(
+  TextInputTable.key,
+  TextInputTable.words,
+  !TextInputTable.dense,
+  TextInputTable.defaults,
+);
 
 Uint8List _solidRedDrawList() {
   final words = <int>[
@@ -249,11 +255,11 @@ void main() {
     final inp = b.node(const Rect.fromLTWH(10, 20, 200, 40), parent: root);
     b
       ..bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255))
-      ..str(textInputShape, inp, TextInputTable.value, '')
-      ..str(textInputShape, inp, TextInputTable.placeholder, 'Type here')
-      ..optBits(textInputShape, inp, TextInputTable.maxLength, 5)
+      ..str(_textInputShape, inp, TextInputTable.value, '')
+      ..str(_textInputShape, inp, TextInputTable.placeholder, 'Type here')
+      ..optBits(_textInputShape, inp, TextInputTable.maxLength, 5)
       ..events(
-        textInputShape,
+        _textInputShape,
         inp,
         TextInputTable.eventsWord,
         TextInputTable.listenerCompositionStart | TextInputTable.listenerCompositionEnd,

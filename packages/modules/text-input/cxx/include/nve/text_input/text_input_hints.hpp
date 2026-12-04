@@ -4,6 +4,7 @@
 
 #include <cstdint>
 
+#include <nve/generated/nve_abi.generated.h>
 #include <nve/text_input/nve_text_input_tables.generated.h>
 
 namespace nve::text_input {
@@ -50,6 +51,11 @@ namespace nve::text_input {
       return NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END;
   }
   return 0u;
+}
+
+/// `true` when `ev` is a `nve.text_input` table event with discriminant `kind`.
+[[nodiscard]] constexpr bool is_text_input_event(const NveEvent& ev, NveTextInputEvent kind) noexcept {
+  return ev.table == NVE_TABLE_TEXT_INPUT_KEY && ev.event == static_cast<uint32_t>(kind);
 }
 
 }  // namespace nve::text_input

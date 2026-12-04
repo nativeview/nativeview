@@ -9,10 +9,9 @@ pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;
 pub mod layout;
-pub mod media;
 pub mod overlay;
 pub mod resources;
-pub mod table_semantics;
+pub mod scroll;
 pub mod visual;
 
 #[cfg(test)]
@@ -30,9 +29,6 @@ pub use layout::{
     FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
-pub use media::{
-    OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
-};
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
     TopLayerState, DEFAULT_OVERLAY_BACKDROP,
@@ -44,9 +40,8 @@ pub use resources::{
     ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
     StateRulesView,
 };
-pub use table_semantics::{
-    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
-    TableSemanticsRef, TableSortDirection,
+pub use scroll::{
+    OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
@@ -92,7 +87,6 @@ define_core_tables!(
     Interaction,
     DragDrop,
     Accessibility,
-    TableSemantics,
     DebugId,
     Scroll,
     Overlay,

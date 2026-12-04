@@ -4,7 +4,7 @@
 
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, DragDrop, Interaction, Overlay, PointerCaptureMode, Scroll, TableSemantics,
+    DebugId, DragDrop, Interaction, Overlay, PointerCaptureMode, Scroll,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use wasm_bindgen::JsCast;
@@ -48,7 +48,6 @@ impl WebBackend {
         self.visual_viewport_tracker = None;
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
-        self.table_semantics_nodes.clear();
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.mount_root = None;
@@ -85,7 +84,6 @@ impl WebBackend {
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
-        self.table_semantics_nodes.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
@@ -125,7 +123,6 @@ impl WebBackend {
         for &id in &changes.removed {
             self.clear_scroll_seq(id);
             self.overlay_anchors.remove(id);
-            self.table_semantics_nodes.remove(&id);
             if let Some(el) = self.live_elements.remove(&id) {
                 el.remove();
             }
@@ -491,19 +488,12 @@ impl WebBackend {
         let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
         set_or_remove_attr(el, "draggable", if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) { "true" } else { "" });
         if id != NodeId::ROOT {
-            let sync_table = if store.has::<TableSemantics>(id) {
-                self.table_semantics_nodes.insert(id);
-                true
-            } else {
-                !self.table_semantics_nodes.is_empty() && self.table_semantics_nodes.remove(&id)
-            };
             crate::aria::sync_accessibility_dom_attrs(
                 store,
                 id,
                 el,
                 self.id_scope(),
                 self.renderer.plugin_attrs(id),
-                sync_table,
             );
         }
         self.sync_requested_scroll(store, id, el, true);

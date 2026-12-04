@@ -4,7 +4,7 @@ use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
 use nve_dioxus::prelude::*;
 use nve_dioxus::TableAttr;
-use nve_tables::tables::TableSortDirection;
+use nve_accessibility::TableSortDirection;
 
 use crate::components::actions::ButtonPressable;
 use crate::components::html_tables::html_invoker_table;

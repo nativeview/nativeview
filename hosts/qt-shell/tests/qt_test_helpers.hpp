@@ -3,6 +3,7 @@
 #include "NveQtHost.hpp"
 
 #include <nve/host/testing/scripted_app.hpp>
+#include <nve/text_input/text_input_hints.hpp>
 
 #include <QApplication>
 #include <QBuffer>

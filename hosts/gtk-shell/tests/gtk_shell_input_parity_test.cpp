@@ -122,7 +122,7 @@ void test_ime_preedit_and_controlled_text_guard() {
   w.set_children(1u, kids);
 
   app.on_event = [](ScriptedApp& a, const h::testing::RecordedEvent& e) {
-    if (h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) {
+    if (nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) {
       (void)a.w.set_str(e.ev.node, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, e.text);
     }
   };
@@ -140,7 +140,7 @@ void test_ime_preedit_and_controlled_text_guard() {
   // Start IME composition via real GtkIMContext signals.
   g_signal_emit_by_name(im, "preedit-start");
   NVE_CHECK(host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEntry) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEntry) == 1u);
 
   // While composing, app-side value updates MUST NOT clobber the editable widget.
   (void)app.w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "stale-remote");
@@ -150,9 +150,9 @@ void test_ime_preedit_and_controlled_text_guard() {
   // Commit ends composition and flushes TextChange cleanly.
   g_signal_emit_by_name(im, "commit", "漢");
   NVE_CHECK(!host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "漢");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "漢");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 1u);
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "hi漢");
 
   // Second composition (IBus/Wayland order: `preedit-end` fires right before `commit`) must guard
@@ -160,7 +160,7 @@ void test_ime_preedit_and_controlled_text_guard() {
   g_signal_emit_by_name(im, "preedit-start");
   g_signal_emit_by_name(im, "preedit-changed");
   NVE_CHECK(host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEntry) >= 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEntry) >= 1u);
   const size_t ev_before_ibus = app.events.size();
   g_signal_emit_by_name(im, "preedit-end");
   // App update arriving between `preedit-end` and `commit` must NOT clobber the widget.
@@ -170,14 +170,14 @@ void test_ime_preedit_and_controlled_text_guard() {
   g_signal_emit_by_name(im, "commit", "字");
   while (g_main_context_iteration(nullptr, FALSE)) {}
   NVE_CHECK(!host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 2u);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "字");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 2u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 2u);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "字");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 2u);
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "hi漢字");
   size_t end_idx = app.events.size(), change_idx = app.events.size();
   for (size_t i = ev_before_ibus; i < app.events.size(); ++i) {
-    if (h::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)) end_idx = i;
-    if (h::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_CHANGE)) change_idx = i;
+    if (nve::text_input::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)) end_idx = i;
+    if (nve::text_input::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_CHANGE)) change_idx = i;
   }
   NVE_CHECK(end_idx < change_idx && change_idx < app.events.size());
 
@@ -186,15 +186,15 @@ void test_ime_preedit_and_controlled_text_guard() {
   g_signal_emit_by_name(im, "preedit-end");
   while (g_main_context_iteration(nullptr, FALSE)) {}
   NVE_CHECK(!host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 3u);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text.empty());
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 3u);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text.empty());
 
   // Fourth composition aborted by blur emits `COMPOSITION_END` and never leaves composing stuck.
   g_signal_emit_by_name(im, "preedit-start");
   NVE_CHECK(host.is_composing_node(kEntry));
   NVE_CHECK(host.set_focused_node(0u));
   NVE_CHECK(!host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 4u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 4u);
 
   // Disabling a focused/composing input clears focus + composing and flushes `COMPOSITION_END` + `BLUR`.
   NVE_CHECK(host.set_focused_node(kEntry));
@@ -204,7 +204,7 @@ void test_ime_preedit_and_controlled_text_guard() {
   w.set_bool(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
   flush(host);
   NVE_CHECK(host.focused_node_id() == 0u && !host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 5u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 5u);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_BLUR, kEntry) == blurs_before + 1u);
 #else
   NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kEntry)));
@@ -450,7 +450,7 @@ void test_text_input_chrome_only_updates_and_preedit_end_key_flush() {
   w.set_bool(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, true);
   flush(host);
   NVE_CHECK(!gtk_widget_get_sensitive(entry) && !host.is_composing_node(kEntry));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);
   check_semantics("", true);
 
   w.set_bool(kEntry, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_DISABLED, false);
@@ -481,12 +481,12 @@ void test_text_input_chrome_only_updates_and_preedit_end_key_flush() {
   g_signal_emit_by_name(im, "preedit-start");
   const size_t ev_before = app.events.size();
   g_signal_emit_by_name(im, "preedit-end");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);  // awaiting commit until key or idle
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 1u);  // awaiting commit until key or idle
   (void)host.handle_gdk_key(true, GDK_KEY_a, 0u, static_cast<GdkModifierType>(0));
-  NVE_CHECK(!host.is_composing_node(kEntry) && app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 2u);
+  NVE_CHECK(!host.is_composing_node(kEntry) && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEntry) == 2u);
   size_t comp_end_idx = app.events.size(), key_down_idx = app.events.size();
   for (size_t i = ev_before; i < app.events.size(); ++i) {
-    if (h::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)) comp_end_idx = i;
+    if (nve::text_input::is_text_input_event(app.events[i].ev, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)) comp_end_idx = i;
     if (h::is_interaction_event(app.events[i].ev, NVE_INTERACTION_EVENT_KEY_DOWN)) key_down_idx = i;
   }
   NVE_CHECK(comp_end_idx < key_down_idx && key_down_idx < app.events.size());

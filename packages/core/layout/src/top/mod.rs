@@ -11,7 +11,7 @@
 //! scanning each distinct parent on the hoisted chains once, and only when two or more roots are
 //! hoisted. A commit runs it only when the `Overlay` table changed, a node with a non-`None`
 //! state was removed, a hoisted owner became disconnected (`detach_child`), or a created /
-//! touched / re-parented / `display` / `input_kind` node lies on an open owner's ancestor chain
+//! touched / re-parented / `display` node lies on an open owner's ancestor chain
 //! (reused changed-node bitset); engines also feed pseudo-state changes
 //! ([`TopLayerIndex::sync_nodes`]) and invalidate on media / committed container env changes.
 //! Steady-state and open/close frames allocate nothing once the scratch buffers are warm.

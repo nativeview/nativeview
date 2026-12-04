@@ -81,6 +81,7 @@ impl From<bool> for CheckboxState {
 #[component]
 pub fn Input(
     #[props(default)] value: String,
+    #[props(default)] value_gen: u32,
     #[props(default)] name: Option<String>,
     #[props(default)] input_type: Option<String>,
     #[props(default)] required: bool,
@@ -221,6 +222,7 @@ pub fn Input(
                 input_type: input_type,
                 required: required,
                 value: value,
+                value_gen: value_gen,
                 placeholder: placeholder,
                 multiline: multiline,
                 secure: secure,

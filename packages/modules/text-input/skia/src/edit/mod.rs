@@ -6,7 +6,7 @@ mod ops;
 use std::time::{Duration, Instant};
 
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
-use nve_text_input::{TextInputEvent, TextInputEventBufExt};
+use nve_text_input::{TextInput, TextInputEvent, TextInputEventBufExt};
 use nve_backend_skia::{
     A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
     EditOutcome, SkiaEditCtx, SkiaEditHandler,
@@ -55,6 +55,9 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             ime_preedit_cursor: None,
             uncontrolled_value: None,
         };
+        st.last_value_gen = next
+            .and_then(|id| store.try_row::<TextInput>(id))
+            .map_or(0, |t| t.value_gen());
         st.dragging_node = None;
         st.reset_multi_click();
         st.bump_focus_gen();
@@ -66,7 +69,12 @@ impl SkiaEditHandler for TextInputSkiaSystem {
             return;
         }
         if is_text_input_node(store, focused) {
-            let cleared = if !raw_text_input_value(store, focused).is_empty() {
+            let cur_value_gen = store
+                .try_row::<TextInput>(focused)
+                .map_or(0, |t| t.value_gen());
+            let value_gen_changed = cur_value_gen != st.last_value_gen;
+            st.last_value_gen = cur_value_gen;
+            let cleared = if value_gen_changed || !raw_text_input_value(store, focused).is_empty() {
                 st.focus.uncontrolled_value.take().is_some()
             } else {
                 false
@@ -77,20 +85,31 @@ impl SkiaEditHandler for TextInputSkiaSystem {
                     .uncontrolled_value
                     .as_deref()
                     .unwrap_or_else(|| raw_text_input_value(store, focused));
-                (
-                    clamp_grapheme_boundary(current, st.focus.caret_byte_index),
-                    clamp_grapheme_boundary(current, st.focus.selection_anchor),
-                )
+                if value_gen_changed {
+                    let end = current.len();
+                    (end, end)
+                } else {
+                    (
+                        clamp_grapheme_boundary(current, st.focus.caret_byte_index),
+                        clamp_grapheme_boundary(current, st.focus.selection_anchor),
+                    )
+                }
             };
-            if cleared
+            if value_gen_changed
+                || cleared
                 || st.focus.caret_byte_index != next_caret
                 || st.focus.selection_anchor != next_anchor
             {
                 st.focus.caret_byte_index = next_caret;
                 st.focus.selection_anchor = next_anchor;
+                if value_gen_changed {
+                    st.focus.ime_preedit = None;
+                    st.focus.ime_preedit_cursor = None;
+                }
                 st.bump_focus_gen();
             }
         } else {
+            st.last_value_gen = 0;
             st.focus.caret_byte_index = 0;
             st.focus.selection_anchor = 0;
             st.focus.ime_preedit = None;

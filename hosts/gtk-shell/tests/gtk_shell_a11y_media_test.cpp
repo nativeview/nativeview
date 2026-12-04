@@ -137,7 +137,7 @@ void test_a11y_inputs_images_and_styles() {
 
   // Controlled inputs: echo every TextChange back as the new value.
   app.on_event = [](ScriptedApp& a, const nve::host::testing::RecordedEvent& e) {
-    if (h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) {
+    if (nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) {
       (void)a.w.set_str(e.ev.node, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, e.text);
     }
   };
@@ -190,20 +190,20 @@ void test_a11y_inputs_images_and_styles() {
 
   // Replacing text is a native delete + insert: two TextChanges ("" then "Ada"), echoed stably.
   gtk_editable_set_text(GTK_EDITABLE(entry), "Ada");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 2u && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Ada");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 2u && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Ada");
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "Ada");  // echo does not fight the user
   int at = 0;
   gtk_editable_insert_text(GTK_EDITABLE(entry), "!", 1, &at);  // typing one char: one event
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "!Ada");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "!Ada");
   (void)app.w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "reset");  // app-driven value
   flush(host);
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "reset");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u);  // programmatic sets never echo upstream
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u);  // programmatic sets never echo upstream
   // Shrinking the limit truncates natively: a host write, not a user edit.
   app.w.set(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_MAX_LENGTH, 3u);
   flush(host);
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "res");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEntry) == 3u);
   // Limits beyond GTK's range clamp to it instead of wrapping to a negative (unlimited) int.
   app.w.set(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_MAX_LENGTH, 0xFFFFFFFFu);
   flush(host);
@@ -211,13 +211,13 @@ void test_a11y_inputs_images_and_styles() {
   (void)app.w.set_str(kEntry, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "reset!");
   flush(host);
   g_signal_emit_by_name(entry, "activate");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_SUBMIT, kEntry) == 1u && app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset!");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT, kEntry) == 1u && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset!");
   NVE_CHECK(host.dispatch_focus(kEntry, true) || app.count(NVE_INTERACTION_EVENT_FOCUS, kEntry) == 1u);
   (void)host.dispatch_focus(kEntry, false);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_FOCUS, kEntry) == 1u && app.count(NVE_INTERACTION_EVENT_BLUR, kEntry) == 1u);
   gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(notes)), "line1\nline2", -1);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "line1\nline2" &&
-            app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->ev.node == kNotes);
+  NVE_CHECK(app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "line1\nline2" &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->ev.node == kNotes);
 #else
   NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kEntry)));
   NVE_CHECK(!GTK_IS_TEXT_VIEW(host.widget_for_node_id(kNotes)));
@@ -323,7 +323,7 @@ void test_rejecting_controlled_input() {
   w.set_children(1u, kids);
   std::string value = "1";
   app.on_event = [&value](ScriptedApp& a, const h::testing::RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) return;
+    if (!nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) return;
     std::string digits;
     for (const char c : e.text) {
       if (c >= '0' && c <= '9') digits.push_back(c);
@@ -340,7 +340,7 @@ void test_rejecting_controlled_input() {
   NVE_CHECK(GTK_IS_ENTRY(entry) && std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "1");
   int at = 1;
   gtk_editable_insert_text(GTK_EDITABLE(entry), "a", 1, &at);  // rejected
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "1a");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "1a");
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "1");
   at = 1;
   gtk_editable_insert_text(GTK_EDITABLE(entry), "2", 1, &at);  // accepted
@@ -348,7 +348,7 @@ void test_rejecting_controlled_input() {
   at = 0;
   gtk_editable_insert_text(GTK_EDITABLE(entry), "x9", 2, &at);  // transformed: "x912" -> "912"
   NVE_CHECK(std::string(gtk_editable_get_text(GTK_EDITABLE(entry))) == "912" && value == "912");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 3u);  // write-backs never echo upstream
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 3u);  // write-backs never echo upstream
 #else
   NVE_CHECK(!GTK_IS_ENTRY(host.widget_for_node_id(kNumber)));
 #endif

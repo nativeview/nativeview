@@ -67,6 +67,7 @@ dev-probes = ["web-host-services", "dep:nve-canvas", "dep:nve-canvas-web"]
 dev = [
     "dev-probes",
     "nve-backend-web-runtime/dev",
+    "dep:nve-accessibility-web",
     "dep:nve-blur-web",
     "dep:nve-canvas",
     "dep:nve-canvas-web",
@@ -86,6 +87,7 @@ nve-system-env = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
 nve-text-input = { workspace = true }
+nve-accessibility-web = { workspace = true, optional = true }
 nve-blur-web = { workspace = true, optional = true }
 nve-canvas = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }

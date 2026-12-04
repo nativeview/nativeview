@@ -55,6 +55,7 @@ pub use nve_example_issues_client::register_web_systems as register_issues_web_s
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
     nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(backend.table_registry_mut());
     nve_linking_web::register_linking_web_tables(backend.table_registry_mut());
     let _ = nve_shortcuts_web::install_shortcuts_web(backend);
     backend
@@ -73,9 +74,7 @@ pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn install_panic_hook() {
-    std::panic::set_hook(Box::new(|info| {
-        web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!("[NVE Web Panic] {info}")));
-    }));
+    std::panic::set_hook(Box::new(|info| web_sys::console::error_1(&format!("[NVE Web Panic] {info}").into())));
 }
 
 pub use app_sessions::WebAppSessionExt;

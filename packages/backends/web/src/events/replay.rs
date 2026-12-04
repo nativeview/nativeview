@@ -155,12 +155,9 @@ pub fn drain_valid_pre_hydration_events(
 
 /// Appends a validated [`CapturedPreHydrationEvent`] into `out`.
 pub fn push_pre_hydration_event(
-    ev: &CapturedPreHydrationEvent,
-    registry: &crate::table_system::WebTableRegistry,
-    surface_id: SurfaceId,
-    timestamp: TimestampUs,
-    target_node_id: NodeId,
-    out: &mut EventBatchBuf,
+    ev: &CapturedPreHydrationEvent, store: &nve_store::NodeStore, state: &crate::events::WebEventState,
+    registry: &crate::table_system::WebTableRegistry, surface_id: SurfaceId, timestamp: TimestampUs,
+    target_node_id: NodeId, out: &mut EventBatchBuf,
 ) {
     match ev {
         CapturedPreHydrationEvent::Press { x, y, .. } => {
@@ -178,7 +175,7 @@ pub fn push_pre_hydration_event(
             out.push_key_down(surface_id, target_node_id, timestamp, key, "", flags, 0);
         }
         CapturedPreHydrationEvent::Submit { value, .. } => {
-            let _ = registry.push_submit_replay(surface_id, target_node_id, timestamp, value, out);
+            let _ = registry.push_submit_replay(store, state, surface_id, target_node_id, timestamp, value, out);
         }
     }
 }

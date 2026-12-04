@@ -68,7 +68,7 @@ pub use components::{
     TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
     TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
-pub use nve_tables::tables::TableSortDirection;
+pub use nve_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
@@ -165,7 +165,7 @@ pub mod prelude {
         TextInputRow, TextInputTable, TooltipTrigger, TooltipTriggerContext, UiError,
         UiErrorReport, ZStack,
     };
-    pub use nve_tables::tables::TableSortDirection;
+    pub use nve_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use crate::components::{AutofillHint, InputKind, InputMode};
     pub use crate::focus::{

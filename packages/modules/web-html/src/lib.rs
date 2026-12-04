@@ -30,7 +30,7 @@ pub use stream_slot::{
 
 use std::sync::Arc;
 
-use nve_abi::Key64;
+use nve_abi::{EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nve_store::{
     read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NveTable, Res,
     Str, ValidatedWords, WordEnum,
@@ -273,9 +273,21 @@ impl FormEnctype {
     }
 }
 
+/// Events emitted by the [`HtmlForm`] table (`nve.html.form`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum)]
+pub enum HtmlFormEvent {
+    Submit = 0,
+}
+
 /// HTML `<form>` container metadata.
 #[derive(NveTable)]
-#[nve_table(name = "nve.html.form", storage = "sparse", flags = "publish")]
+#[nve_table(
+    name = "nve.html.form",
+    storage = "sparse",
+    flags = "publish",
+    events = HtmlFormEvent
+)]
 pub struct HtmlForm {
     #[effect(semantics)]
     pub action: Str,
@@ -289,6 +301,45 @@ pub struct HtmlForm {
     pub enctype: Option<FormEnctype>,
     #[effect(semantics)]
     pub novalidate: bool,
+}
+
+/// Extension helpers for emitting [`HtmlFormEvent`] records into an [`EventBatchBuf`].
+pub trait HtmlFormEventBufExt {
+    fn push_form_submit(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    );
+}
+
+impl HtmlFormEventBufExt for EventBatchBuf {
+    #[inline]
+    fn push_form_submit(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    ) {
+        self.push_event_text(
+            HtmlForm::KEY,
+            surface,
+            node,
+            timestamp,
+            HtmlFormEvent::Submit,
+            EventFlags::EMPTY,
+            [0; 6],
+            text,
+        );
+    }
+}
+
+/// Decodes a [`ValidatedEvent`] as an [`HtmlFormEvent`] when its table key is [`HtmlForm::KEY`].
+#[inline(always)]
+pub fn html_form_event(ev: &ValidatedEvent<'_>) -> Option<HtmlFormEvent> {
+    ev.as_event(HtmlForm::KEY)
 }
 
 /// HTML `<button type="...">` value; wrap in `Option<ButtonType>` for unset.
@@ -508,97 +559,4 @@ pub fn register_web_html_tables() {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-
-    #[test]
-    fn web_html_and_html5_tables_roundtrip() {
-        register_web_html_tables();
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<WebHtml>(n)
-            .tag("article")
-            .html("<p>Hello <strong>HTML</strong></p>");
-        tx.edit::<HtmlSemantics>(n)
-            .element(Some(SemanticElement::Dialog))
-            .open(true)
-            .closed_by(Some(ClosedBy::CloseRequest))
-            .popover(Some(PopoverMode::Auto));
-        tx.edit::<HtmlInvoker>(n)
-            .command("show-modal")
-            .command_for("dlg-1")
-            .popover_target("pop-1");
-        tx.edit::<HtmlForm>(n)
-            .action("/submit")
-            .method(Some(FormMethod::Post))
-            .enctype(Some(FormEnctype::Multipart))
-            .novalidate(true);
-        tx.edit::<HtmlFormControl>(n)
-            .name("email")
-            .button_type(Some(ButtonType::Submit));
-        tx.edit::<HtmlTableCell>(n)
-            .scope(Some(TableCellScope::Col))
-            .colspan(2)
-            .rowspan(3)
-            .headers("hdr-1")
-            .abbr("Short");
-        tx.edit::<HtmlDataAttrs>(n)
-            .entries(Some(DataAttrList::from_pairs(vec![
-                ("data-state".into(), "open".into()),
-                ("data-x".into(), "42".into()),
-            ])));
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-
-        assert_eq!(store.try_row::<WebHtml>(n).unwrap().tag(), "article");
-        assert!(store.try_row::<HtmlSemantics>(n).unwrap().open());
-        assert_eq!(
-            store.try_row::<HtmlInvoker>(n).unwrap().command(),
-            "show-modal"
-        );
-        assert!(store.try_row::<HtmlForm>(n).unwrap().novalidate());
-        assert_eq!(
-            store.try_row::<HtmlFormControl>(n).unwrap().button_type(),
-            Some(ButtonType::Submit)
-        );
-        let tc = store.try_row::<HtmlTableCell>(n).unwrap();
-        assert_eq!(tc.scope(), Some(TableCellScope::Col));
-        assert_eq!(tc.colspan(), 2);
-        assert_eq!(tc.rowspan(), 3);
-        assert_eq!(tc.headers(), "hdr-1");
-        assert_eq!(tc.abbr(), "Short");
-        assert_eq!(SemanticElement::Caption as u8, 29);
-        assert_eq!(SemanticElement::Colgroup as u8, 30);
-        assert_eq!(SemanticElement::Col as u8, 31);
-        assert_eq!(SemanticElement::Caption.as_html_tag(), "caption");
-        assert_eq!(SemanticElement::Colgroup.as_html_tag(), "colgroup");
-        assert_eq!(SemanticElement::Col.as_html_tag(), "col");
-
-        let list = store
-            .resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(n).unwrap().entries())
-            .unwrap();
-        assert_eq!(list.len(), 2);
-        let pairs: Vec<(&str, &str)> = list.iter().collect();
-        assert_eq!(pairs, vec![("data-state", "open"), ("data-x", "42")]);
-
-        let orig = DataAttrList::from_pairs(vec![
-            ("data-state".into(), "open".into()),
-            ("data-x".into(), "42".into()),
-        ]);
-        let mut words = Vec::new();
-        assert!(orig.write_words(&mut words));
-        let vw = nve_store::ValidatedWords::<DataAttrList>::try_new(&words).unwrap();
-        let rebuilt = DataAttrList::from_pairs(
-            DataAttrList::view(vw)
-                .iter()
-                .map(|(k, v)| (k.to_owned(), v.to_owned()))
-                .collect(),
-        );
-        assert_eq!(rebuilt, orig);
-        assert!(!DataAttrList::validate(&[]));
-        assert!(!DataAttrList::validate(&[0x7FFF_FFFF]));
-    }
-}
+mod tests;

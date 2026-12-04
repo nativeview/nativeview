@@ -64,6 +64,8 @@ void test_keyboard_focus_tab_modal_and_activation() {
 
   w.create(kInput);
   sized(w, kInput, 140.0f, 30.0f);
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_bool(kInput, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, true);
   w.set_events(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_EVENTS_WORD,
                NVE_TEXT_INPUT_EVENT_SET_CHANGE | NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_START |
                    NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE | NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
@@ -126,9 +128,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
   (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, "");
   (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "にほ");
   (void)host.dispatch_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, kInput, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "日本");
-  const auto* cs = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_START);
-  const auto* cu = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE);
-  const auto* ce = app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
+  const auto* cs = app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START);
+  const auto* cu = app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE);
+  const auto* ce = app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
   NVE_CHECK(cs != nullptr && cs->ev.node == kInput);
   NVE_CHECK(cu != nullptr && cu->ev.node == kInput && cu->text == "にほ");
   NVE_CHECK(ce != nullptr && ce->ev.node == kInput && ce->text == "日本");

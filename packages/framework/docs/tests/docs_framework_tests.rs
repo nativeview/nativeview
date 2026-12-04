@@ -281,6 +281,7 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     );
     let mut ssr_web = WebBackend::new();
     register_web_html_systems(ssr_web.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(ssr_web.table_registry_mut());
     nve_linking_web::register_linking_web_tables(ssr_web.table_registry_mut());
     ssr_surface.commit_to(nve_abi::FrameId(1), &mut ssr_web).expect("ssr commit_to");
     let ssr = ssr_web.render_ssr(ssr_surface.store());
@@ -705,6 +706,7 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
     );
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
     nve_linking_web::register_linking_web_tables(web.table_registry_mut());
     surface.commit_to(nve_abi::FrameId(1), &mut web).expect("web commit_to");
     let html = web.render_html(surface.store());
@@ -792,6 +794,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
     );
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(web.table_registry_mut());
     nve_linking_web::register_linking_web_tables(web.table_registry_mut());
     landing_surface
         .commit_to(nve_abi::FrameId(1), &mut web)
@@ -813,6 +816,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
     );
     let mut web_docs = WebBackend::new();
     register_web_html_systems(web_docs.table_registry_mut());
+    nve_accessibility_web::register_accessibility_web_tables(web_docs.table_registry_mut());
     nve_linking_web::register_linking_web_tables(web_docs.table_registry_mut());
     docs_surface.commit_to(nve_abi::FrameId(1), &mut web_docs).expect("docs commit");
     let docs_html = web_docs.render_ssr(docs_surface.store()).html;

@@ -7,6 +7,7 @@ import dev.nve.host.EventRingReader
 import dev.nve.host.EventRingWriter
 import dev.nve.host.FrameHost
 import dev.nve.host.HybridRuntime
+import dev.nve.host.Key64
 import dev.nve.host.NativeRuntime
 import dev.nve.host.SurfaceMeasure
 import dev.nve.host.SceneReader
@@ -282,11 +283,14 @@ class NveSurfaceControllerTest {
 
     @Test
     fun inputBecomesRuntimeEvents() {
+        val testTable = Key64.of(0x1122334455667788L)
+        val testEventA = 0
+        val testEventB = 1
         val host = FakeRuntimeHost(scene())
         val c = NveSurfaceController(host)
         c.press(0x1000002, 50f, 20f)
-        c.sendTableEventText(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE, 0x1000003, "h\u00e9")
-        c.sendTableEventText(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT, 0x1000003, "done")
+        c.sendTableEventText(testTable, testEventA, 0x1000003, "h\u00e9")
+        c.sendTableEventText(testTable, testEventB, 0x1000003, "done")
         c.focusChanged(0x1000003, true)
         c.focusChanged(0x1000003, false)
         c.scrolled(0x1000004, 0f, 12f, 0f, 30f, 100f, 300f)
@@ -296,11 +300,11 @@ class NveSurfaceControllerTest {
         assertEquals(0x1000002, host.rings[0].node(0))
         assertEquals(50f to 20f, host.rings[0].payloadF32(0, 0) to host.rings[0].payloadF32(0, 1))
         assertEquals(1, host.rings[1].count())
-        assertTrue(host.rings[1].isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE))
+        assertTrue(host.rings[1].isEvent(testTable, testEventA))
         assertEquals(0x1000003, host.rings[1].node(0))
         assertEquals(3, host.rings[1].bytesLen(0), "UTF-8 byte length")
         assertEquals("h\u00e9", host.rings[1].text(0))
-        assertTrue(host.rings[2].isEvent(NveAbi.TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT))
+        assertTrue(host.rings[2].isEvent(testTable, testEventB))
         assertEquals(0x1000003, host.rings[2].node(0))
         assertEquals("done", host.rings[2].text(0))
         assertTrue(host.rings[3].isEvent(NveAbi.TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_FOCUS))

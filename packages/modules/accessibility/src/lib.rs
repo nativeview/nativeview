@@ -10,7 +10,7 @@ mod inline;
 pub mod node_build;
 pub mod overlay;
 pub mod role;
-mod table_semantics;
+pub mod table_semantics;
 pub mod tree;
 
 pub use action::{
@@ -25,6 +25,10 @@ pub use id::{
 };
 pub use role::{
     aria_role_to_accesskit, resolve_node_role, resolved_role_to_accesskit, text_input_role,
+};
+pub use table_semantics::{
+    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
+    TableSemanticsRef, TableSortDirection,
 };
 pub use tree::AccessKitTreeBridge;
 

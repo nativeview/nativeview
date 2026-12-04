@@ -178,7 +178,7 @@ class NveStandardAndroidComponentsTest {
         val dateTextTbl = scene.table(NveDateTextTables.DateText.KEY, NveDateTextTables.DateText.WORDS)
         val chartsTbl = scene.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
         val imageTbl = scene.table(NveImageTables.Image.KEY, NveImageTables.Image.WORDS)
-        val inputTbl = scene.table(NveTextInputTables.TextInput.KEY, NveTables.TextInput.WORDS)
+        val inputTbl = scene.table(NveTextInputTables.TextInput.KEY, NveTextInputTables.TextInput.WORDS)
 
         svgTbl.set(2, NveSvgTables.Svg.PICTURE, 10)
         canvasTbl.set(3, NveCanvasTables.Canvas.DRAW_LIST, 11)

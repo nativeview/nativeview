@@ -4,8 +4,7 @@
 
 use nve_abi::num::{format_f64, format_u64};
 use nve_store::{NodeId, NodeStore};
-pub use nve_tables::tables::ALL_TABLE_SEMANTICS_ATTRS;
-use nve_tables::tables::{Accessibility, AriaHasPopup, AriaRelations, TableSemantics};
+use nve_tables::tables::{Accessibility, AriaHasPopup, AriaRelations};
 
 /// Canonical WAI-ARIA `aria-haspopup` attribute token.
 #[inline]
@@ -23,7 +22,7 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 25] = [
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 22 fields,
-/// including all 4 [`AriaRelations`] ID-ref attributes) and [`TableSemantics`] row in canonical order.
+/// including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
     id: NodeId,
@@ -127,9 +126,6 @@ pub fn visit_aria_attrs_scoped(
         }
     }
 
-    if let Some(ts) = store.try_row::<TableSemantics>(id) {
-        ts.visit_aria_attrs(emit);
-    }
 }
 
 /// Returns `true` when stale core ARIA/interaction attribute `attr` may be removed from a live
@@ -142,9 +138,6 @@ pub(crate) fn should_remove_core_attr(attr: &str, plugin_attrs: &[(String, Strin
 
 /// Synchronizes all WAI-ARIA attributes on a live `wasm32` DOM element, setting every active
 /// attribute via [`visit_aria_attrs_scoped`] and removing stale attributes not owned by plugins.
-///
-/// Only probes [`ALL_TABLE_SEMANTICS_ATTRS`] when `sync_table_attrs` is `true` so non-table
-/// nodes pay zero extra JS/DOM `hasAttribute` crossings.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn sync_accessibility_dom_attrs(
     store: &NodeStore,
@@ -152,17 +145,11 @@ pub(crate) fn sync_accessibility_dom_attrs(
     el: &web_sys::Element,
     id_scope: Option<&str>,
     plugin_attrs: &[(String, String)],
-    sync_table_attrs: bool,
 ) {
     let mut present_mask: u64 = 0;
-    let base_len = ALL_ACCESSIBILITY_ATTRS.len();
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
         if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
             present_mask |= 1u64 << idx;
-        } else if sync_table_attrs
-            && let Some(idx) = ALL_TABLE_SEMANTICS_ATTRS.iter().position(|&a| a == name)
-        {
-            present_mask |= 1u64 << (base_len + idx);
         }
         if el.get_attribute(name).as_deref() != Some(val) {
             let _ = el.set_attribute(name, val);
@@ -174,16 +161,6 @@ pub(crate) fn sync_accessibility_dom_attrs(
             && should_remove_core_attr(attr, plugin_attrs)
         {
             let _ = el.remove_attribute(attr);
-        }
-    }
-    if sync_table_attrs {
-        for (idx, &attr) in ALL_TABLE_SEMANTICS_ATTRS.iter().enumerate() {
-            if (present_mask & (1u64 << (base_len + idx))) == 0
-                && el.has_attribute(attr)
-                && should_remove_core_attr(attr, plugin_attrs)
-            {
-                let _ = el.remove_attribute(attr);
-            }
         }
     }
 }

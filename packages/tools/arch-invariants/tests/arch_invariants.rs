@@ -2,10 +2,10 @@
 //! (see `tests/unit_tests/` for synthetic positive/negative unit tests).
 
 use nve_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
-    hot_path, image_eviction_guard, is_self_invariant_file, link_eviction_guard,
-    manifest_boundaries, native_build, repo_index, rpc_dag, single_source_abi_guard,
-    text_input_eviction_guard, Stage,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, core_tables_guard, dag,
+    dup_functions, examples_dag, hot_path, image_eviction_guard, is_self_invariant_file,
+    link_eviction_guard, manifest_boundaries, native_build, repo_index, rpc_dag,
+    single_source_abi_guard, table_semantics_eviction_guard, text_input_eviction_guard, Stage,
 };
 
 // ============================================================================
@@ -132,13 +132,46 @@ fn no_text_input_in_core_or_backends() {
     );
 }
 
+/// Enforces [INV:no-table-semantics-in-core-or-backends].
+#[test]
+fn no_table_semantics_in_core_or_backends() {
+    let idx = repo_index();
+    let violations = table_semantics_eviction_guard::check_no_table_semantics_in_core_or_backends(idx);
+    assert_no_violations(
+        "Zero NVE TableSemantics/AriaSortDirection/nve.table_semantics definitions or references in packages/core/* and packages/backends/* ([INV:no-table-semantics-in-core-or-backends])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:core-tables-minimal-box-set].
+#[test]
+fn core_tables_minimal_box_set() {
+    let idx = repo_index();
+    let violations = core_tables_guard::check_core_tables_minimal_box_set(idx);
+    assert_no_violations(
+        "CORE_TABLE_DESCS must contain the exact 14 universal box/style/interaction/a11y/scroll/overlay core tables ([INV:core-tables-minimal-box-set])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:pack-manifest-sync].
+#[test]
+fn pack_manifest_sync() {
+    let idx = repo_index();
+    let violations = manifest_boundaries::packs::check_pack_manifest_sync(idx);
+    assert_no_violations(
+        "Standard component packs (standard-{swift,android,flutter}) manifests and registration entrypoints must stay in sync with module leaves ([INV:pack-manifest-sync])",
+        &violations,
+    );
+}
+
 /// Enforces [INV:zero-overhead-component-dispatch].
 #[test]
 fn zero_overhead_component_dispatch_in_backends() {
     let idx = repo_index();
     let violations = hot_path::check_zero_overhead_component_dispatch(idx);
     assert_no_violations(
-        "Zero linear registry.iter().any scans and zero HashMap<(NodeId, TableSlot), ...> in packages/backends/* ([INV:zero-overhead-component-dispatch])",
+        "Zero linear registry.iter().any scans, zero HashMap<(NodeId, TableSlot), ...>, and zero string-literal evicted component table names in packages/backends/* ([INV:zero-overhead-component-dispatch])",
         &violations,
     );
 }

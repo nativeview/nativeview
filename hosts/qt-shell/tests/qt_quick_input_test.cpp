@@ -287,7 +287,7 @@ void test_text_inputs_keys_ime_and_focus() {
   const uint32_t kids[] = {kEcho, kUpper, kReject, kNotes, kSecret, kButton};
   w.set_children(1u, kids);
   app.on_event = [](ScriptedApp& a, const RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node == kReject) return;
+    if (!nve::text_input::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE) || e.ev.node == kReject) return;
     std::string v = e.text;
     if (e.ev.node == kUpper) {
       for (char& c : v) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -332,97 +332,97 @@ void test_text_inputs_keys_ime_and_focus() {
   NVE_CHECK(item.focusedNodeId() == kEcho && item.hasActiveFocus());
   NVE_CHECK(item.inputMethodQuery(Qt::ImEnabled).toBool() && item.inputMethodQuery(Qt::ImCursorPosition).toInt() == 5);
   q.type(QStringLiteral("a"));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "helloa");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "helloa");
   q.key(Qt::Key_Home);
   q.type(QStringLiteral("x"));
   NVE_CHECK(item.nodeText(kEcho) == "xhelloa" && item.inputMethodQuery(Qt::ImCursorPosition).toInt() == 1);
   q.key(Qt::Key_Delete);  // removes 'h'
   q.key(Qt::Key_End);
   q.key(Qt::Key_Backspace);
-  NVE_CHECK(item.nodeText(kEcho) == "xello" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "xello");
+  NVE_CHECK(item.nodeText(kEcho) == "xello" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "xello");
   q.key(Qt::Key_Left);
   q.key(Qt::Key_Right);
   q.key(Qt::Key_Right);  // clamped at the end
   NVE_CHECK(item.inputMethodQuery(Qt::ImCursorPosition).toInt() == 5);
   // Max length 8: extra characters are cut, the app sees at most 8.
   q.type(QStringLiteral("123456"));
-  NVE_CHECK(item.nodeText(kEcho) == "xello123" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "xello123");
+  NVE_CHECK(item.nodeText(kEcho) == "xello123" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "xello123");
   // Control characters typed are dropped; an app value replaces the text without an echo.
-  const size_t edits = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
+  const size_t edits = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
   q.key(Qt::Key_Escape, QString(QChar(0x1b)));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
   (void)w.set_str(kEcho, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "reset");
   flush(item.host());
-  NVE_CHECK(item.nodeText(kEcho) == "reset" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
+  NVE_CHECK(item.nodeText(kEcho) == "reset" && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
   q.key(Qt::Key_Return, QStringLiteral("\r"));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_SUBMIT, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "reset");
 
   // IME: composition emits CompositionStart/Update/End, is not clobbered by app updates, commits,
   // and aborts cleanly on focus change.
   QInputMethodEvent preedit(QStringLiteral("ni"), {});
   QCoreApplication::sendEvent(&item, &preedit);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ni");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == edits);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 1u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE)->text == "ni");
   (void)w.set_str(kEcho, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "app?");
   flush(item.host());
   NVE_CHECK(item.nodeText(kEcho) == "reset");
   QInputMethodEvent commit;
   commit.setCommitString(QStringLiteral("你"));
   QCoreApplication::sendEvent(&item, &commit);
-  NVE_CHECK(item.nodeText(kEcho) == "reset你" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "你");
+  NVE_CHECK(item.nodeText(kEcho) == "reset你" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset你");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END)->text == "你");
 
   // IME `replacementStart` / `replacementLength` replaces surrounding text (and deletes when commit is empty).
   QInputMethodEvent repl;
   repl.setCommitString(QStringLiteral("好"), -1, 1);  // replaces trailing "你" with "好"
   QCoreApplication::sendEvent(&item, &repl);
-  NVE_CHECK(item.nodeText(kEcho) == "reset好" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset好");
+  NVE_CHECK(item.nodeText(kEcho) == "reset好" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset好");
   QInputMethodEvent del_only;
   del_only.setCommitString(QString(), -1, 1);  // deletes trailing "好" without inserting text
   QCoreApplication::sendEvent(&item, &del_only);
-  NVE_CHECK(item.nodeText(kEcho) == "reset" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset");
+  NVE_CHECK(item.nodeText(kEcho) == "reset" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset");
 
   // Focus blur during active composition emits CompositionEnd and never leaves composing stuck;
   // Tab during active IME composition must NOT steal focus from the composing input.
   QInputMethodEvent preedit2(QStringLiteral("ha"), {});
   QCoreApplication::sendEvent(&item, &preedit2);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 2u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kEcho) == 2u);
   q.key(Qt::Key_Tab);
   NVE_CHECK(item.focusedNodeId() == kEcho);  // IME owns Tab while composing
   // Simultaneous commit + next preedit retains committed text without mid-composition TextChange,
   // then flushes cleanly when composition cancels/ends.
-  const size_t before_simul = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
+  const size_t before_simul = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho);
   QInputMethodEvent simul(QStringLiteral("ma"), {});
   simul.setCommitString(QStringLiteral("漢"));
   QCoreApplication::sendEvent(&item, &simul);
   NVE_CHECK(item.nodeText(kEcho) == "reset漢");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_simul);  // deferred while composing
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_simul);  // deferred while composing
   q.click(q.center(kUpper));
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 2u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_simul + 1u &&
-            app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset漢");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kEcho) == 2u);
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kEcho) == before_simul + 1u &&
+            app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "reset漢");
 
   // Transforming and rejecting apps.
   q.type(QStringLiteral("qw"));
-  NVE_CHECK(item.nodeText(kUpper) == "QW" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Qw");
+  NVE_CHECK(item.nodeText(kUpper) == "QW" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "Qw");
   q.click(q.center(kReject));
   q.type(QStringLiteral("s"));  // rejected: the app's value is shown again (no echo of the revert)
-  const size_t rejected = app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kReject);
-  NVE_CHECK(item.nodeText(kReject) == "fixed" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixeds");
+  const size_t rejected = app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kReject);
+  NVE_CHECK(item.nodeText(kReject) == "fixed" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixeds");
   q.type(QStringLiteral("t"));
-  NVE_CHECK(item.nodeText(kReject) == "fixed" && app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixedt");
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kReject) == rejected + 1u);
+  NVE_CHECK(item.nodeText(kReject) == "fixed" && app.last(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE)->text == "fixedt");
+  NVE_CHECK(app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kReject) == rejected + 1u);
 
   // Multi-line: Return inserts a newline, no submit.
   q.click(q.center(kNotes));
   q.key(Qt::Key_Return, QStringLiteral("\r"));
   q.type(QStringLiteral("d"));
-  NVE_CHECK(item.nodeText(kNotes) == "a\nb c\nd" && app.count(NVE_TEXT_INPUT_EVENT_SUBMIT, kNotes) == 0u);
+  NVE_CHECK(item.nodeText(kNotes) == "a\nb c\nd" && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_SUBMIT, kNotes) == 0u);
   NVE_CHECK(item.inputMethodQuery(Qt::ImHints).toInt() & Qt::ImhMultiLine);
 
   // Secure + read-only: focusable, hidden-text hints, typing ignored.
@@ -430,7 +430,7 @@ void test_text_inputs_keys_ime_and_focus() {
   NVE_CHECK(item.focusedNodeId() == kSecret && !item.inputMethodQuery(Qt::ImEnabled).toBool());
   NVE_CHECK(item.inputMethodQuery(Qt::ImHints).toInt() & Qt::ImhHiddenText);
   q.type(QStringLiteral("zz"));
-  NVE_CHECK(item.nodeText(kSecret) == "pwx" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kSecret) == 0u);
+  NVE_CHECK(item.nodeText(kSecret) == "pwx" && app.count(NVE_TABLE_TEXT_INPUT_KEY, NVE_TEXT_INPUT_EVENT_CHANGE, kSecret) == 0u);
 
   // Tab traversal in tree order, wrapping; focus / blur events; Space activates the button.
   q.key(Qt::Key_Tab);

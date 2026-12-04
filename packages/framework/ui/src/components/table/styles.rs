@@ -4,7 +4,8 @@ use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_dioxus::{table_attr, TableAttr};
 use nve_store::{NodeId, Transaction};
-use nve_tables::tables::{Overflow, OverflowWrap, TableSemantics, TableSortDirection, TextAlign};
+use nve_accessibility::{TableSemantics, TableSortDirection};
+use nve_tables::tables::{Overflow, OverflowWrap, TextAlign};
 #[cfg(feature = "web-html")]
 use nve_web_html::{DataAttrList, HtmlCellScope, HtmlDataAttrs, HtmlSemantics, HtmlTableCell, SemanticElement};
 

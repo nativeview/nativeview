@@ -80,7 +80,7 @@ impl TaffyStoreLayout {
         }
 
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
-        // whole box tree: a `display` / `input_kind` / `OPEN` change triggers the inheritance
+        // whole box tree: a `display` / `OPEN` change triggers the inheritance
         // walk only when it flips `display: contents` (or direction).
         let top_layer_changed =
             self.top_layer

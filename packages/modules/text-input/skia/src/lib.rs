@@ -35,6 +35,7 @@ use crate::geometry::{
 pub(crate) struct TextInputSkiaState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
+    pub(crate) last_value_gen: u32,
     pub(crate) dragging_node: Option<NodeId>,
     pub(crate) last_click_time: Option<Instant>,
     pub(crate) last_click_pos: (f32, f32),

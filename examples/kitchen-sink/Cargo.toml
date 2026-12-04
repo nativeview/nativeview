@@ -14,6 +14,7 @@ default = ["cdylib-export"]
 cdylib-export = []
 # The Kitchen Sink's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = [
+    "dep:nve-accessibility-web",
     "dep:nve-backend-web",
     "dep:nve-camera-web",
     "dep:nve-canvas-web",
@@ -26,6 +27,7 @@ web = [
 tv-web = ["web", "dep:nve-tv", "dep:nve-tv-web", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
+nve-accessibility-web = { workspace = true, optional = true }
 nve-backend-web = { workspace = true, optional = true }
 nve-camera = { workspace = true }
 nve-camera-web = { workspace = true, optional = true }
@@ -58,6 +60,7 @@ dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
 
 [dev-dependencies]
+nve-accessibility-web = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-skia = { workspace = true }
 nve-backend-web = { workspace = true }
