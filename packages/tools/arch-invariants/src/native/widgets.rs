@@ -40,7 +40,11 @@ pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
 pub const APPEX_BANNED_NATIVE_ONLY_DEPS: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
 
 /// Workspace crates whose default-feature normal DAG must stay lean for `.appex` extensions.
-const APPEX_LEAN_ROOTS: &[&str] = &["nativeview-widgets", "nativeview-widgets-dioxus"];
+const APPEX_LEAN_ROOTS: &[&str] = &[
+    "nativeview-widgets",
+    "nativeview-widgets-dioxus",
+    "nativeview-widgets-view",
+];
 
 /// `(target, host)` pairs audited for the default-feature `.appex` DAG (iOS + Android + desktop + wasm).
 const APPEX_TARGET_HOST_PAIRS: &[(&str, &str)] = &[
@@ -76,6 +80,7 @@ const PRIMITIVE_MODULE_CRATES: &[&str] = &[
 const FORBIDDEN_WIDGET_DEPS: &[&str] = &[
     "nativeview-widgets",
     "nativeview-widgets-dioxus",
+    "nativeview-widgets-view",
     "nativeview-widgets-web",
     "nativeview-widgets-macros",
 ];

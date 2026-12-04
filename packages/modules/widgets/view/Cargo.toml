@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-widgets-view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lean nativeview-view widget producer, scoped multi-entry batch session, zero-Tokio WidgetLocalWorker, and Modifier-based widget style/action adapters for nativeview-widgets"
+publish = false
+
+[dependencies]
+nativeview-abi = { version = "0.1.0", path = "../../../core/abi", default-features = false }
+nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
+nativeview-reactive = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-view = { version = "0.1.0", path = "../../../core/view", default-features = false }
+nativeview-widgets = { workspace = true }
+nativeview-widgets-macros = { workspace = true }
+
+[dev-dependencies]
+minicbor = { workspace = true }
+nativeview-codec = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-toggle = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "widgets_view_bench"
+harness = false
+
+[lints]
+workspace = true

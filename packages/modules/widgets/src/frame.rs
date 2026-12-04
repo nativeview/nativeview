@@ -1,5 +1,5 @@
 //! Heap-pinned, `Send + Sync` owned widget frame snapshot ([`OwnedWidgetFrame`]) produced by
-//! `WidgetLocalWorker`.
+//! [`crate::WidgetLocalWorker`].
 //!
 //! Every raw pointer inside [`NvSceneView`], `NvTableView`, and `NvSceneFact` points strictly
 //! into heap allocations owned via [`RawSlab`] / [`RawBox`] (`Box::into_raw` once after
@@ -8,12 +8,14 @@
 
 use nativeview_abi::table::{NvTableView, NV_ROW_INDEX_PAGE_LEN};
 use nativeview_abi::{
-    ByteLen, NodeId as AbiNodeId, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView,
-    SceneFact, SceneFactShape, NV_RUNTIME_SCHEMA_HASH,
+    ByteLen, NodeId as AbiNodeId, NvLayoutRect, NvNodeRow, NvSceneFact, NvSceneView, SceneFact,
+    SceneFactShape, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_codec::ByteReader;
 use nativeview_store::{NodeStore, ResourceId};
-use nativeview_widgets::{WidgetError, WidgetScenePublisher};
+
+use crate::producer::WidgetError;
+use crate::publisher::WidgetScenePublisher;
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -119,7 +121,7 @@ struct OwnedWidgetFrameInner {
 /// referenced resources (including transitive child resources).
 ///
 /// Safe to send across threads from [`crate::WidgetLocalWorker`] without referencing the worker's
-/// thread-confined `!Send` `DioxusSurface` or `NodeStore`.
+/// thread-confined `!Send` UI surface or `NodeStore`.
 pub struct OwnedWidgetFrame {
     inner: Box<OwnedWidgetFrameInner>,
 }

@@ -190,3 +190,84 @@ pub trait WidgetProducer: Send + Sync + 'static {
         Ok(Vec::new())
     }
 }
+
+/// Owned reactive entry state updated in-place across timeline batch entries to preserve buffer
+/// capacities and avoid steady-state heap reallocations.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WidgetEntryState {
+    pub kind: String,
+    pub family: WidgetFamily,
+    pub config: Vec<u8>,
+    pub effective_epoch_s: i64,
+    pub state_bytes: Vec<u8>,
+}
+
+impl WidgetEntryState {
+    /// Creates an initial state from `kind`, `family`, and `config` before entry 0 renders.
+    #[inline]
+    pub fn for_batch(kind: &str, family: WidgetFamily, config: &[u8]) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            family,
+            config: config.to_vec(),
+            effective_epoch_s: 0,
+            state_bytes: Vec::new(),
+        }
+    }
+
+    /// Creates a state directly from a [`WidgetEntryInput`].
+    #[inline]
+    pub fn from_input(input: &WidgetEntryInput<'_>) -> Self {
+        Self {
+            kind: input.kind.to_owned(),
+            family: input.family,
+            config: input.config.to_vec(),
+            effective_epoch_s: input.effective_epoch_s,
+            state_bytes: input.state_bytes.to_vec(),
+        }
+    }
+
+    /// Updates all fields in-place from `input`, preserving allocated string/vec capacities.
+    #[inline]
+    pub fn update_from_input(&mut self, input: &WidgetEntryInput<'_>) {
+        if self.kind != input.kind {
+            self.kind.clear();
+            self.kind.push_str(input.kind);
+        }
+        self.family = input.family;
+        if self.config != input.config {
+            self.config.clear();
+            self.config.extend_from_slice(input.config);
+        }
+        self.effective_epoch_s = input.effective_epoch_s;
+        if self.state_bytes != input.state_bytes {
+            self.state_bytes.clear();
+            self.state_bytes.extend_from_slice(input.state_bytes);
+        }
+    }
+
+    /// Decodes `self.state_bytes` using canonical `nativeview-codec` (rejecting trailing bytes).
+    pub fn decode_state<T: nativeview_codec::NvDecode>(
+        &self,
+    ) -> Result<T, nativeview_codec::CodecError> {
+        decode_canonical(&self.state_bytes)
+    }
+
+    /// Decodes `self.config` using canonical `nativeview-codec` (rejecting trailing bytes).
+    pub fn decode_config<T: nativeview_codec::NvDecode>(
+        &self,
+    ) -> Result<T, nativeview_codec::CodecError> {
+        decode_canonical(&self.config)
+    }
+}
+
+fn decode_canonical<T: nativeview_codec::NvDecode>(
+    bytes: &[u8],
+) -> Result<T, nativeview_codec::CodecError> {
+    let mut reader = nativeview_codec::ByteReader::new(bytes);
+    let value = T::decode(&mut reader)?;
+    if reader.remaining() != 0 {
+        return Err(nativeview_codec::CodecError::TrailingBytes(reader.remaining()));
+    }
+    Ok(value)
+}

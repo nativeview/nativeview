@@ -258,7 +258,7 @@ impl ControlledTransport {
     }
 }
 
-pub struct DropNotifier(Option<oneshot::Sender<Instant>>);
+pub struct DropNotifier(pub Option<oneshot::Sender<Instant>>);
 impl Drop for DropNotifier {
     fn drop(&mut self) {
         if let Some(tx) = self.0.take() {

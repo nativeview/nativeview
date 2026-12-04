@@ -22,12 +22,15 @@ pub use nativeview_widgets_macros::{widget_action, widget_rpc};
 
 pub mod domain;
 pub mod ffi;
+pub mod frame;
 pub mod producer;
 pub mod publisher;
 pub mod router;
 pub mod spec;
 pub mod store;
 pub mod tables;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod worker;
 
 pub use domain::{
     action_id, rpc_schema_hash, IntoRpcIntent, RpcWidgetIntent, WidgetActionBinding,
@@ -40,10 +43,14 @@ pub use ffi::{
     nv_widget_configure_container, nv_widget_dispatch_action, nv_widget_free_buffer,
     nv_widget_get_timeline, nv_widget_list_config_options, NvWidgetBatch, WidgetRuntime,
 };
+pub use frame::OwnedWidgetFrame;
 pub use producer::{
-    BudgetKind, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetError,
-    WidgetFamily, WidgetProducer, WidgetReloadPolicy, WidgetTimelineEntry, WidgetTimelineMeta,
+    BudgetKind, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetEntryState,
+    WidgetError, WidgetFamily, WidgetProducer, WidgetReloadPolicy, WidgetTimelineEntry,
+    WidgetTimelineMeta,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use worker::{WidgetLocalWorker, WidgetWorkerConfig, WidgetWorkerStats};
 pub use publisher::{
     fallback_system_color_for_node, match_stock_light_theme_rgba, WidgetScenePublisher,
     MAX_SVG_OP_BYTES, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES, SVG_PICTURE_RESOURCE_KIND,

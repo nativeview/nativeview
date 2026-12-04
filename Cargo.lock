@@ -4285,9 +4285,12 @@ dependencies = [
  "nativeview-codec",
  "nativeview-dioxus",
  "nativeview-interop",
+ "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -4489,11 +4492,13 @@ dependencies = [
  "nativeview-http-hyper",
  "nativeview-query",
  "nativeview-query-dioxus",
+ "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "tokio",
@@ -5256,6 +5261,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nativeview-widgets-view"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-reactive",
+ "nativeview-rpc",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
+ "nativeview-view",
+ "nativeview-widgets",
+ "nativeview-widgets-macros",
 ]
 
 [[package]]

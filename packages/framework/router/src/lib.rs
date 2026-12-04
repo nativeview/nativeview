@@ -14,6 +14,8 @@ pub mod route;
 mod route_macro;
 pub mod stack;
 pub mod tabs;
+#[cfg(feature = "view")]
+pub mod view_ui;
 pub mod web;
 
 pub use channel::{

@@ -26,8 +26,8 @@ use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 use crate::options::{SsrPageOptions, StreamPlan, FAST_PATH_HTTP_HEADERS};
 use crate::SsrError;
 
-const FINAL_TRAILER_GRACE: Duration = Duration::from_millis(50);
-const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
+pub(crate) const FINAL_TRAILER_GRACE: Duration = Duration::from_millis(50);
+pub(crate) const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
 
 /// Drains immediately ready synchronous follow-ups (e.g., a cached/in-memory waterfall step
 /// resolving on first poll before re-suspending on an async step, or a `SuspenseBoundary`
@@ -54,7 +54,7 @@ fn flush_ssr_until_quiescent(
     Ok(())
 }
 
-fn build_http_response(
+pub(crate) fn build_http_response(
     status: StatusCode,
     headers: &[(&str, &str)],
     body: HttpBody,
@@ -165,7 +165,7 @@ fn prepare_streaming_session(
     Ok((session, cursor, Bytes::from(initial)))
 }
 
-async fn send_chunk_until_deadline(
+pub(crate) async fn send_chunk_until_deadline(
     tx: &mpsc::Sender<Bytes>,
     deadline: &mut Pin<&mut tokio::time::Sleep>,
     chunk: Bytes,

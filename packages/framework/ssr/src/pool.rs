@@ -200,4 +200,50 @@ impl SsrLocalPool {
             }
         })?
     }
+
+    /// Renders a `nativeview-view` [`nativeview_view::ReactiveSurface`] on a dedicated `LocalSet`
+    /// worker, executing Frame 1 and Declarative Shadow DOM placement hygiene BEFORE emitting HTTP
+    /// headers.
+    ///
+    /// - **Adaptive fast path**: When zero streaming slots suspend, resolves to a buffered
+    ///   `Response<HttpBody::Full>` Light-DOM HTML5 document embedding any `StateSlab` snapshot.
+    /// - **Streaming path**: When one or more slots suspend, resolves immediately to
+    ///   `Response<HttpBody::Stream>` carrying the DSD shell while the `LocalSet` worker streams
+    ///   out-of-order `<div slot>` deltas until completion, `plan.total_deadline`, or client
+    ///   disconnect (which drops the `ReactiveSurface` and cancels all `!Send` tasks immediately).
+    #[cfg(feature = "view")]
+    pub async fn render_reactive_streaming<F>(
+        &self,
+        page: SsrPageOptions,
+        plan: StreamPlan,
+        build_surface: F,
+    ) -> Result<Response<HttpBody>, SsrError>
+    where
+        F: FnOnce() -> nativeview_view::ReactiveSurface + Send + 'static,
+    {
+        let (headers_tx, headers_rx) = oneshot::channel::<Result<Response<HttpBody>, SsrError>>();
+
+        let job: SsrJob = Box::new(move |permit| {
+            Box::pin(async move {
+                crate::reactive::execute_reactive_render_streaming(
+                    page,
+                    plan,
+                    build_surface,
+                    headers_tx,
+                    permit,
+                )
+                .await;
+            })
+        });
+
+        let worker = self.dispatch(job)?;
+
+        headers_rx.await.map_err(|_| {
+            if worker.jobs.is_closed() {
+                SsrError::PoolClosed
+            } else {
+                SsrError::Render("SSR reactive render task panicked".into())
+            }
+        })?
+    }
 }

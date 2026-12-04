@@ -143,6 +143,7 @@ members = [
     "packages/modules/widgets",
     "packages/modules/widgets/dioxus",
     "packages/modules/widgets/macros",
+    "packages/modules/widgets/view",
     "packages/modules/widgets/web",
     "examples/embed-card",
     "examples/kitchen-sink",
@@ -312,6 +313,7 @@ nativeview-webview-web = { path = "packages/modules/webview/web" }
 nativeview-widgets = { path = "packages/modules/widgets" }
 nativeview-widgets-dioxus = { path = "packages/modules/widgets/dioxus" }
 nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
+nativeview-widgets-view = { path = "packages/modules/widgets/view" }
 nativeview-widgets-web = { path = "packages/modules/widgets/web" }
 nativeview-example-kitchen-sink = { path = "examples/kitchen-sink", default-features = false }
 nativeview-studio-workspace = { path = "examples/studio-workspace", default-features = false }

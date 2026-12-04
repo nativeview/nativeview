@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use nativeview_widgets::{
-    WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily, WidgetProducer,
-    WidgetScenePublisher, WidgetTimelineMeta,
-};
-
 use crate::frame::OwnedWidgetFrame;
+use crate::producer::{
+    WidgetBatchSession, WidgetEntryInput, WidgetError, WidgetFamily, WidgetProducer,
+    WidgetTimelineMeta,
+};
+use crate::publisher::WidgetScenePublisher;
 
 /// Configuration for [`WidgetLocalWorker`]'s LRU session cache and idle eviction policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +104,9 @@ enum WorkerCmd {
 /// Persistent `Send + Sync` single-thread widget renderer backed by `std::sync::mpsc` (zero
 /// Tokio/async runtime).
 ///
-/// Designed for long-lived Android/Windows processes wanting warm `DioxusSurface`s across
-/// separate OS widget updates; iOS `.appex` extensions should use scoped `NvWidgetBatch` directly
-/// for 0 idle RSS.
+/// Designed for long-lived Android/Windows processes wanting warm surfaces across separate OS
+/// widget updates; iOS `.appex` extensions should use scoped `NvWidgetBatch` directly for 0 idle
+/// RSS.
 pub struct WidgetLocalWorker {
     tx: Mutex<Option<Sender<WorkerCmd>>>,
     join_handle: Option<JoinHandle<()>>,
@@ -251,7 +251,6 @@ impl WorkerState {
     ) -> Result<OwnedWidgetFrame, WidgetError> {
         self.evict_expired(now);
 
-        // Zero-allocation warm-cache probe (borrows `req.kind` / `req.config`).
         if let Some(pos) = self.cache.iter().position(|e| {
             e.key.kind == req.kind
                 && e.key.family == req.family
@@ -262,7 +261,6 @@ impl WorkerState {
             self.stats.cached_sessions = self.cache.len();
             let input = req.as_input();
             let res = render_and_snapshot(&mut *entry.session, &mut entry.publisher, &input);
-            // Re-cache only on success; drop poisoned/oversized sessions on error or panic.
             if res.is_ok() && self.caching_enabled() {
                 entry.last_used = now;
                 self.cache.push(entry);
@@ -357,7 +355,9 @@ fn worker_loop(
                 let res = catch_unwind(AssertUnwindSafe(|| {
                     state.producer.get_timeline(&kind, family, &config)
                 }))
-                .unwrap_or_else(|_| Err(WidgetError::State("widget get_timeline panicked".to_owned())));
+                .unwrap_or_else(|_| {
+                    Err(WidgetError::State("widget get_timeline panicked".to_owned()))
+                });
                 let _ = reply.send(res);
             }
             WorkerCmd::EvictIdle { reply } => {

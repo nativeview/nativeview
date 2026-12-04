@@ -10,10 +10,21 @@ readme = "README.md"
 keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
 categories = ["web-programming", "gui"]
 
+[features]
+default = []
+view = [
+    "dep:nativeview-reactive",
+    "dep:nativeview-view",
+    "dep:nativeview-web-html",
+]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-dioxus = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, optional = true }
+nativeview-web-html = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
 nativeview-query-dioxus = { workspace = true }
@@ -36,6 +47,10 @@ nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-web-html = { workspace = true, features = ["dioxus"] }
 nativeview-web-html-web = { workspace = true }
+
+[[test]]
+name = "reactive_ssr_tests"
+required-features = ["view"]
 
 [[bench]]
 name = "ssr_bench"

@@ -12,13 +12,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod frame;
 pub mod producer;
 pub mod ui;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod worker;
 
-pub use frame::OwnedWidgetFrame;
+pub use nativeview_widgets::frame::{self, OwnedWidgetFrame};
 pub use producer::{
     try_use_widget_entry, use_widget_entry, DioxusWidgetBatchSession, DioxusWidgetProducer,
     DioxusWidgetProducerBuilder, WidgetEntryState,
@@ -36,4 +33,6 @@ pub use ui::{
     WidgetPressActionExt, WidgetStyleBuilder, WidgetToggleActionExt,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use worker::{WidgetLocalWorker, WidgetWorkerConfig, WidgetWorkerStats};
+pub use nativeview_widgets::worker::{
+    self, WidgetLocalWorker, WidgetWorkerConfig, WidgetWorkerStats,
+};
