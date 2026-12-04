@@ -300,7 +300,12 @@ fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
 fn embed_card_canary_ui_parses_and_emits_tier1_patch() {
     register_core_tables();
     let rel_file = "examples/embed-card/src/ui.rs";
-    let base = include_str!("../../../../../../examples/embed-card/src/ui.rs");
+    let canary_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .join(rel_file);
+    let base = std::fs::read_to_string(&canary_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", canary_path.display()));
+    let base = base.as_str();
     assert!(has_view_macro(base), "embed-card/src/ui.rs must use view!");
 
     let edited = base

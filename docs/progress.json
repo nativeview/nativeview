@@ -413,6 +413,12 @@
         "summary": "Transport-erased ErasedQueryClient, QueryClientProvider, dense recycled slot Signal<u32>s, use_query/use_query_with suspend hooks, use_action optimistic runner, portable <QuerySuspense>, and progressive <ActionForm<P>> verified headless and in live Chrome CDP E2E."
       },
       {
+        "id": "query-view",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "NodeStore-native reactive query and action bridge (QueryClientProvider, use_query, use_action, QuerySuspense with RAII SuspendGuard, progressive ActionForm, CountingAlloc 0-alloc guards, and Criterion benches)."
+      },
+      {
         "id": "router",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -472,6 +478,12 @@
         "gaps": [
           "Horizontal multi-node pub/sub room broker remains deferred."
         ]
+      },
+      {
+        "id": "sync-view",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "NodeStore-native zero-alloc reactive sync bridge (RoomProvider, SyncBridge, detached recycled Trigger slots, isolated presence meta/cursor hooks, LiveSlot/LiveInputSlot, CountingAlloc 0-alloc proofs, and Criterion benches)."
       },
       {
         "id": "sync-web",
