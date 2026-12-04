@@ -1,6 +1,6 @@
-//! Type-safe stack, tab, modal, and deep-link router (`nativeview-router`) for `nativeview-dioxus`, natively
-//! bridged to `nativeview-interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via compact binary
-//! navigation packets (`nav_codec`).
+//! Type-safe stack, tab, modal, and deep-link router (`nativeview-router`) natively bridged to
+//! `nativeview-interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via compact binary navigation
+//! packets (`nav_codec`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

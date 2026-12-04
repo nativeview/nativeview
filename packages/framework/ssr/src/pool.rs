@@ -7,13 +7,16 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use http::Response;
+#[cfg(feature = "dioxus")]
 use nativeview_dioxus::DioxusSurface;
 use nativeview_http_hyper::HttpBody;
+#[cfg(feature = "dioxus")]
 use nativeview_query_dioxus::ErasedQueryClient;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
 use crate::options::{SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
+#[cfg(feature = "dioxus")]
 use crate::render::execute_render_streaming;
 use crate::SsrError;
 
@@ -169,6 +172,7 @@ impl SsrLocalPool {
     ///   `Response<HttpBody::Stream>` carrying the DSD shell + `seq=0` query payload + optional
     ///   async boot script while the `LocalSet` worker streams out-of-order `[NV0Q + ack + slot]`
     ///   deltas until completion, `plan.total_deadline`, or client disconnect.
+    #[cfg(feature = "dioxus")]
     pub async fn render_streaming<F>(
         &self,
         page: SsrPageOptions,
@@ -197,6 +201,50 @@ impl SsrLocalPool {
                 SsrError::PoolClosed
             } else {
                 SsrError::Render("SSR render task panicked".into())
+            }
+        })?
+    }
+
+    /// Renders a `nativeview-view` [`nativeview_view::ReactiveSurface`] bound to a
+    /// [`nativeview_query_view::ErasedQueryClient`] on a dedicated `LocalSet` worker, uniting
+    /// adaptive Light-DOM fast path, out-of-order Declarative Shadow DOM `<QuerySuspense>` slot
+    /// streaming, atomic per-slot `NV0Q` v2 query dehydration, and `StateSlab` hydration snapshots.
+    #[cfg(feature = "view")]
+    pub async fn render_reactive_query_streaming<F>(
+        &self,
+        page: SsrPageOptions,
+        plan: StreamPlan,
+        client: nativeview_query_view::ErasedQueryClient,
+        build_surface: F,
+    ) -> Result<Response<HttpBody>, SsrError>
+    where
+        F: FnOnce(nativeview_query_view::ErasedQueryClient) -> nativeview_view::ReactiveSurface
+            + Send
+            + 'static,
+    {
+        let (headers_tx, headers_rx) = oneshot::channel::<Result<Response<HttpBody>, SsrError>>();
+
+        let job: SsrJob = Box::new(move |permit| {
+            Box::pin(async move {
+                crate::reactive::execute_reactive_query_render_streaming(
+                    page,
+                    plan,
+                    client,
+                    build_surface,
+                    headers_tx,
+                    permit,
+                )
+                .await;
+            })
+        });
+
+        let worker = self.dispatch(job)?;
+
+        headers_rx.await.map_err(|_| {
+            if worker.jobs.is_closed() {
+                SsrError::PoolClosed
+            } else {
+                SsrError::Render("SSR reactive query render task panicked".into())
             }
         })?
     }

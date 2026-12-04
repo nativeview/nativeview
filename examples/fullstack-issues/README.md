@@ -1,6 +1,6 @@
 # `examples/fullstack-issues`
 
-Reference end-to-end fullstack application uniting NV's sans-I/O CBOR HTTP RPC stack (`nativeview-rpc`, `nativeview-server`, `nativeview-http-hyper`), data-oriented query/mutation cache (`nativeview-query`, `nativeview-http-web`, `nativeview-query-dioxus`), progressive `<ActionForm<P>>`, and cross-platform `nativeview-ui` components.
+Reference end-to-end fullstack application uniting NV's sans-I/O CBOR HTTP RPC stack (`nativeview-rpc`, `nativeview-server`, `nativeview-http-hyper`), data-oriented query/mutation cache (`nativeview-query`, `nativeview-http-web`, `nativeview-query-view`), progressive `<ActionForm<P>>`, and cross-platform `nativeview-ui` components.
 
 ## Layout
 

@@ -6,10 +6,10 @@
 mod common;
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_example_kitchen_sink::create_surface;
 use nativeview_store::{NodeId, Rgba};
@@ -22,7 +22,7 @@ const ICONS: [&str; 10] =
     ["house", "search", "settings", "heart", "bell", "sun", "moon", "camera", "circle-check", "arrow-right"];
 
 struct Gallery {
-    app: DioxusSurface,
+    app: ReactiveRuntimeApp,
     headless: HeadlessBackend,
     skia: SkiaBackend,
     web: WebBackend,
@@ -48,9 +48,11 @@ impl Gallery {
     fn commit(&mut self) {
         self.frame += 1;
         self.app.reconcile(FrameId(self.frame));
-        self.headless.commit(self.app.store(), self.app.last_changes()).expect("headless");
-        self.skia.commit(self.app.store(), self.app.last_changes()).expect("skia");
-        self.web.commit(self.app.store(), self.app.last_changes()).expect("web");
+        let store = self.app.surface().store();
+        let changes = self.app.surface().last_changes();
+        self.headless.commit(store, changes).expect("headless");
+        self.skia.commit(store, changes).expect("skia");
+        self.web.commit(store, changes).expect("web");
     }
 
     fn press(&mut self, test_id: &str) {
@@ -59,12 +61,12 @@ impl Gallery {
     }
 
     fn node(&self, test_id: &str) -> NodeId {
-        self.app.store().get_by_test_id(test_id).unwrap_or_else(|e| panic!("no node {test_id}: {e:?}"))
+        self.app.surface().store().get_by_test_id(test_id).unwrap_or_else(|e| panic!("no node {test_id}: {e:?}"))
     }
 
     /// `(picture, tint, layout rect)` of the `nv.svg` node `test_id`.
     fn svg(&self, test_id: &str) -> (SvgPicture, Option<Rgba>, LayoutRect) {
-        let store = self.app.store();
+        let store = self.app.surface().store();
         let node = self.node(test_id);
         let row = store.try_row::<Svg>(node).unwrap_or_else(|| panic!("{test_id} has no nv.svg row"));
         let pic = store.resource::<SvgPicture>(row.picture()).unwrap_or_else(|| panic!("{test_id} has no picture"));
@@ -74,7 +76,7 @@ impl Gallery {
 
     fn pixels(&self) -> PixelBuffer {
         let mut buf = PixelBuffer::new(1440, 2400);
-        self.skia.rasterize_with_store(self.app.store(), &mut buf, ColorRgba::BLACK);
+        self.skia.rasterize_with_store(self.app.surface().store(), &mut buf, ColorRgba::BLACK);
         buf
     }
 }
@@ -124,7 +126,7 @@ fn every_svg_test_id() -> Vec<(String, f32, f32)> {
 #[test]
 fn every_svg_node_realizes_a_parsed_picture_at_its_size() {
     let mut g = Gallery::new();
-    assert!(g.app.store().get_by_test_id("ks-svg-icon-house").is_err(), "section mounts lazily");
+    assert!(g.app.surface().store().get_by_test_id("ks-svg-icon-house").is_err(), "section mounts lazily");
     g.press("ks-nav-vector");
     let ids = every_svg_test_id();
     assert_eq!(ids.len(), 36);
@@ -167,7 +169,7 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
         for name in ICONS {
             assert_eq!(tint_of(&g, &format!("ks-svg-icon-{name}")), Some(want), "{tone}: {name}");
         }
-        let ssr = g.web.render_ssr(g.app.store());
+        let ssr = g.web.render_ssr(g.app.surface().store());
         let ColorRgba { r, g: gr, b, .. } = want.into();
         let color_decl = format!("--nv-svg-tint:#{r:02x}{gr:02x}{b:02x};");
         assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
@@ -188,7 +190,7 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
 fn tint_reaches_only_current_color_paints() {
     let mut g = Gallery::new();
     g.press("ks-nav-vector");
-    let ssr = g.web.render_ssr(g.app.store());
+    let ssr = g.web.render_ssr(g.app.surface().store());
     let html = &ssr.html;
     let (pic, ..) = g.svg("ks-svg-mixed-accent");
     let paints: Vec<_> = pic.shapes.iter().map(|s| (s.fill, s.stroke)).collect();
@@ -211,8 +213,8 @@ fn tint_reaches_only_current_color_paints() {
         assert!(svg.contains("fill=\"#ef4444\""), "{tone}: the fixed badge stays red: {svg}");
     }
     // A picture without currentColor ignores the tint: same web output as untinted.
-    let own = inline_svg(&html, "ks-svg-tint-own");
-    let tinted = inline_svg(&html, "ks-svg-tint-accent");
+    let own = inline_svg(html, "ks-svg-tint-own");
+    let tinted = inline_svg(html, "ks-svg-tint-accent");
     assert_eq!(own[own.find('>').unwrap_or(0)..], tinted[tinted.find('>').unwrap_or(0)..]);
 }
 
@@ -251,7 +253,7 @@ fn skia_pixels_show_fill_rules_and_meet_letterboxing() {
 fn web_emits_inline_svg_for_every_node() {
     let mut g = Gallery::new();
     g.press("ks-nav-vector");
-    let html = g.web.render_html(g.app.store());
+    let html = g.web.render_html(g.app.surface().store());
     assert_eq!(html.matches("<svg").count(), every_svg_test_id().len(), "one inline <svg> per nv.svg node");
     for needle in [
         r#"viewBox="0 0 24 24""#,

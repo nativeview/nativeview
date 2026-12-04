@@ -32,9 +32,9 @@ pub use options::{
 pub use pool::SsrLocalPool;
 #[cfg(feature = "view")]
 pub use reactive::{
-    extract_state_snapshot, push_state_snapshot_tag, render_reactive_stream,
-    render_reactive_to_string, ReactiveSsr, ReactiveSsrOutput, StreamingSuspense,
-    STATE_SNAPSHOT_SCRIPT_TYPE,
+    extract_state_snapshot, push_state_snapshot_tag, render_reactive_query_stream,
+    render_reactive_stream, render_reactive_to_string, ReactiveSsr, ReactiveSsrOutput,
+    StreamingSuspense, STATE_SNAPSHOT_SCRIPT_TYPE,
 };
 
 /// Errors produced by [`SsrLocalPool`], [`SsrLocalPool::render_streaming`], and

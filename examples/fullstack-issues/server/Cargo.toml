@@ -11,11 +11,11 @@ nativeview-abi = { workspace = true }
 nativeview-example-issues-api = { workspace = true }
 nativeview-example-issues-client = { workspace = true, features = ["web"] }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
-nativeview-dioxus = { workspace = true }
 nativeview-query = { workspace = true }
-nativeview-query-dioxus = { workspace = true }
-nativeview-ssr = { workspace = true }
+nativeview-query-view = { workspace = true }
+nativeview-ssr = { version = "0.1.0", path = "../../../packages/framework/ssr", default-features = false, features = ["view"] }
 nativeview-ui = { workspace = true }
+nativeview-view = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-http-hyper = { workspace = true }
@@ -26,6 +26,7 @@ bytes = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+nativeview-app = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }

@@ -7,8 +7,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
 use nativeview_arch_invariants::repo_index;
 use nativeview_backend_web::key_events::{should_prevent_default_widget_key, ArrowAxes};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{
     resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor, FocusRecoveryResult,
     InteractionTracker,
@@ -21,6 +19,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable};
 use nativeview_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
 use nativeview_tables::tables::{register_core_tables, Interaction, CORE_TABLE_DESCS};
 use nativeview_ui::{use_shortcut, ShortcutProvider};
+use nativeview_view::{component, view, Node, ReactiveSurface, View};
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -220,24 +219,23 @@ fn focus_visible_modality_matches_w3c_matrix_with_zero_allocs() {
 static INV_SHORTCUT_HITS: AtomicUsize = AtomicUsize::new(0);
 
 #[component]
-fn InvShortcutApp() -> Element {
-    rsx! {
-        ShortcutProvider {
-            platform: PlatformKeyStyle::Apple,
-            InvShortcutChild {}
+fn InvShortcutApp() -> impl View {
+    view! {
+        ShortcutProvider(platform: PlatformKeyStyle::Apple) {
+            InvShortcutChild()
         }
     }
 }
 
 #[component]
-fn InvShortcutChild() -> Element {
+fn InvShortcutChild() -> impl View {
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
         move || {
             INV_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
         },
     );
-    rsx! { view {} }
+    Node::new()
 }
 
 /// Enforces [INV:shortcut-zero-alloc-dispatch].
@@ -284,10 +282,10 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
         "[INV:shortcut-zero-alloc-dispatch] ShortcutRegistry::resolve must incur 0 heap allocs"
     );
 
-    // End-to-end DioxusSurface fallback to Shortcuts owner when KeyDown targets NodeId::ROOT:
-    // <= 2 upstream Dioxus event-boxing allocs per dispatch (0 NV allocs).
+    // End-to-end ReactiveSurface fallback to Shortcuts owner when KeyDown targets NodeId::ROOT:
+    // strictly 0 heap allocations per steady-state dispatch.
     INV_SHORTCUT_HITS.store(0, Ordering::Relaxed);
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, InvShortcutApp);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, InvShortcutApp::new);
     let _ = surface.reconcile(FrameId(1));
 
     let mut batch = EventBatchBuf::with_capacity(1, 32);
@@ -300,16 +298,16 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
         EventFlags::MOD_META,
         75,
     );
-    // Warm once so Dioxus internal caches settle.
+    // Warm once so internal caches settle.
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(INV_SHORTCUT_HITS.load(Ordering::Relaxed), 1);
 
     let (handled, dispatch_allocs) = count_allocs(|| surface.dispatch_events(batch.as_validated()));
     assert!(handled);
     assert_eq!(INV_SHORTCUT_HITS.load(Ordering::Relaxed), 2);
-    assert!(
-        dispatch_allocs <= 2,
-        "[INV:shortcut-zero-alloc-dispatch] DioxusSurface::dispatch_events exceeded <=2 upstream Dioxus boxing allocs: {dispatch_allocs}"
+    assert_eq!(
+        dispatch_allocs, 0,
+        "[INV:shortcut-zero-alloc-dispatch] ReactiveSurface::dispatch_events must incur 0 heap allocs: {dispatch_allocs}"
     );
 }
 

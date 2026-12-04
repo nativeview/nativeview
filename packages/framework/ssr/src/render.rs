@@ -4,25 +4,36 @@
 use core::pin::Pin;
 use core::time::Duration;
 
+#[cfg(feature = "dioxus")]
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+#[cfg(feature = "dioxus")]
 use base64::Engine as _;
 use bytes::Bytes;
 use http::{Response, StatusCode};
+#[cfg(feature = "dioxus")]
 use nativeview_abi::FrameId;
+#[cfg(feature = "dioxus")]
 use nativeview_backend_web::{
-    push_async_boot_script, push_modulepreload_link, push_query_payload_tag,
-    push_stylesheet_links, streaming_http_headers, PendingStreamSlot, SsrDocumentOptions,
-    StreamSlotState, StreamingDocumentOptions, StreamingShellOutput, StreamingSsrSession,
-    WebBackend, NV_STREAM_KEEPALIVE_COMMENT, PAGE_MOUNT_ID, pre_hydration_replay_script_tag,
-    ReplayScope,
+    pre_hydration_replay_script_tag, push_async_boot_script, push_modulepreload_link,
+    push_query_payload_tag, push_stylesheet_links, streaming_http_headers, PendingStreamSlot,
+    ReplayScope, SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions,
+    StreamingShellOutput, StreamingSsrSession, WebBackend, NV_STREAM_KEEPALIVE_COMMENT,
+    PAGE_MOUNT_ID,
 };
+#[cfg(feature = "dioxus")]
 use nativeview_dioxus::DioxusSurface;
 use nativeview_http_hyper::HttpBody;
+#[cfg(feature = "dioxus")]
 use nativeview_query::{nv0q_entry_count, DehydrateCursor, QueryHandle};
+#[cfg(feature = "dioxus")]
 use nativeview_query_dioxus::{ErasedQueryClient, SsrBoundaryRegistry};
+#[cfg(feature = "dioxus")]
 use nativeview_store::NodeStore;
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
+use tokio::sync::mpsc;
+#[cfg(feature = "dioxus")]
+use tokio::sync::{oneshot, OwnedSemaphorePermit};
 
+#[cfg(feature = "dioxus")]
 use crate::options::{SsrPageOptions, StreamPlan, FAST_PATH_HTTP_HEADERS};
 use crate::SsrError;
 
@@ -33,6 +44,7 @@ pub(crate) const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
 /// resolving on first poll before re-suspending on an async step, or a `SuspenseBoundary`
 /// mounting its fallback) strictly within `nativeview-ssr` without leaking `wait_for_work()` polling into
 /// `DioxusSurface::reconcile` on interactive hosts.
+#[cfg(feature = "dioxus")]
 fn flush_ssr_until_quiescent(
     surface: &mut DioxusSurface,
     backend: &mut WebBackend,
@@ -68,6 +80,7 @@ pub(crate) fn build_http_response(
         .map_err(|err| SsrError::Http(err.to_string()))
 }
 
+#[cfg(feature = "dioxus")]
 fn render_fast_path_response(
     page: &SsrPageOptions,
     backend: &WebBackend,
@@ -119,6 +132,7 @@ fn render_fast_path_response(
     )
 }
 
+#[cfg(feature = "dioxus")]
 fn prepare_streaming_session(
     page: &SsrPageOptions,
     shell_out: &StreamingShellOutput,
@@ -179,6 +193,7 @@ pub(crate) async fn send_chunk_until_deadline(
 
 /// Runs one render on its `LocalSet` worker, holding `_render_slot` (the worker's pool capacity
 /// permit) until the response completes, hits its deadline, or the client disconnects.
+#[cfg(feature = "dioxus")]
 pub(crate) async fn execute_render_streaming<F>(
     page: SsrPageOptions,
     plan: StreamPlan,

@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use base64::Engine as _;
-use nativeview_query_dioxus::ErasedQueryClient;
+use nativeview_query_view::ErasedQueryClient;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;

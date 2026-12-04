@@ -5,16 +5,18 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_canvas::{Canvas, DrawList};
 use nativeview_motion::{
-    write_transitions, EasingCurve, Motion, MotionClock, MotionKey, MotionPreference,
-    TransitionSpec,
+    write_transitions, EasingCurve, MotionClock, MotionKey, MotionPreference, TransitionSpec,
 };
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::table_attr_fn;
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaLive, AriaRole};
+use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    ui_error, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
+    throw_ui_error, use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorFallback,
     UiErrorReport,
 };
+use nativeview_view::{component, table_effect, view, AnyView, AriaProps, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::camera_card::CameraShowcaseCard;
@@ -41,6 +43,19 @@ fn sample_spring_curve(preset: SpringPreset, reduced_motion: bool) -> (f32, f32,
     clock.tick(0.30);
     let t500 = clock.value(&DEMO).unwrap_or(100.0);
     (t80, t200, t500)
+}
+
+fn transition_ms_for(preset: SpringPreset, reduced_motion: bool) -> u32 {
+    if reduced_motion {
+        0
+    } else {
+        match preset {
+            SpringPreset::Snappy => 180,
+            SpringPreset::Gentle => 380,
+            SpringPreset::Bouncy => 280,
+            SpringPreset::Stiff => 120,
+        }
+    }
 }
 
 fn build_canvas_draw_list(
@@ -76,237 +91,295 @@ fn build_canvas_draw_list(
 }
 
 #[component]
-pub fn MotionSection(handle: AppHandle) -> Element {
-    let theme = use_theme();
-    let snap = handle.read_state();
-    let pseudo = snap.pseudo_locale;
+pub fn MotionSection(handle: AppHandle) -> impl View {
+    let bar_mode = LocalSignal::new(false);
+    let alt_series = LocalSignal::new(false);
+    let armed_error = LocalSignal::new(false);
+    let recovery_count = LocalSignal::new(0u32);
 
-    let mut bar_mode = use_signal(|| false);
-    let mut alt_series = use_signal(|| false);
-    let armed_error = use_signal(|| false);
-    let mut recovery_count = use_signal(|| 0u32);
+    let pseudo = move || handle.read_state().pseudo_locale;
 
-    let text_primary = theme.text.primary;
-    let text_muted = theme.text.tertiary;
-    let surface_subtle = theme.surface.subtle;
-    let border = theme.border.default;
-    let scale = theme.text_scale;
-    let ui_sz = theme.typography.ui.size;
-    let ui_lh = theme.typography.ui.line_height;
-    let title_sz = theme.typography.title.size;
-    let title_lh = theme.typography.title.line_height;
+    let custom_fallback =
+        ErrorFallback::new(move |report: UiErrorReport, reset: ErrorBoundaryReset| {
+            let loc_text = report
+                .source_location
+                .clone()
+                .unwrap_or_else(|| "unknown location".to_owned());
+            ErrorFallbackCard::builder()
+                .report_msg(report.message)
+                .loc_text(loc_text)
+                .reset_count(report.reset_count)
+                .armed_error(armed_error)
+                .reset(reset)
+                .build()
+        });
 
-    let (t80, t200, t500) = sample_spring_curve(snap.spring_preset, snap.reduced_motion);
-    let spec = snap.spring_preset.spec();
-
-    let transition_ms = if snap.reduced_motion {
-        0
-    } else {
-        match snap.spring_preset {
-            SpringPreset::Snappy => 180,
-            SpringPreset::Gentle => 380,
-            SpringPreset::Bouncy => 280,
-            SpringPreset::Stiff => 120,
-        }
-    };
-
-    let motion_pill_style = TypedStyle::new()
-        .width_pct(if snap.motion_toggled { 100.0 } else { 42.0 })
-        .padding_xy(14.0, 10.0)
-        .radius(if snap.motion_toggled { 14.0 } else { 8.0 })
-        .bg(if snap.motion_toggled {
-            theme.status.accent.solid
-        } else {
-            theme.surface.subtle
-        })
-        .border(
-            1.0,
-            if snap.motion_toggled {
-                theme.status.accent.text
-            } else {
-                theme.border.default
-            },
-        );
-    let motion_pill_transitions = [TransitionSpec::all(transition_ms)
-        .easing(EasingCurve::EaseOut)
-        .reduced_motion_instant(true)];
-
-    let canvas_dl = build_canvas_draw_list(
-        bar_mode(),
-        alt_series(),
-        theme.status.accent.text,
-        theme.status.success.text,
-        theme.surface.subtle,
-        theme.border.default,
-    );
-    let canvas_table = table_attr_fn(move |tx, node| {
-        tx.edit::<Canvas>(node).draw_list_ephemeral(&canvas_dl);
-    });
-
-    let custom_fallback = ErrorFallback::from(move |report: UiErrorReport, reset: ErrorBoundaryReset| {
-        let loc_text = report
-            .source_location
-            .clone()
-            .unwrap_or_else(|| "unknown location".to_owned());
-        rsx! {
-            ErrorFallbackCard {
-                report_msg: report.message,
-                loc_text,
-                reset_count: report.reset_count,
-                armed_error,
-                reset,
-            }
-        }
-    });
-
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "section-motion",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+            style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+        ) {
+            SectionHeader(
+                title: move || copy("Motion, Graphics & Resilience", pseudo()),
+                subtitle: move || copy(
+                    "SpringSpec physics presets + TransitionSpec respecting ReducedMotion, Canvas draw-list charts, and isolated UiErrorBoundary recovery.",
+                    pseudo(),
+                ),
+                tag: "4 Engine Systems",
+            )
 
-            SectionHeader {
-                title: copy("Motion, Graphics & Resilience", pseudo),
-                subtitle: copy("SpringSpec physics presets + TransitionSpec respecting ReducedMotion, Canvas draw-list charts, and isolated UiErrorBoundary recovery.", pseudo),
-                tag: "4 Engine Systems".to_owned(),
-            }
-
-            view {
-                nv_style: responsive_two_col(scale),
-
+            Node(style: move || responsive_two_col(use_theme().text_scale)) {
                 // SpringSpec & TransitionSpec Card
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-motion-card".to_owned()),
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-motion-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        view {
-                            nv_style: TypedStyle::new()
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        Node(
+                            style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                                "{copy(\"SpringSpec & TransitionSpec\", pseudo)}"
-                            }
-                            Badge {
-                                label: if snap.reduced_motion { "Reduced Motion (0ms)".to_owned() } else { format!("{transition_ms}ms") },
-                                variant: if snap.reduced_motion { BadgeVariant::Warning } else { BadgeVariant::Accent },
-                            }
+                        ) {
+                            Text(
+                                move || copy("SpringSpec & TransitionSpec", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.title.size)
+                                        .line_height_ratio(theme.typography.title.line_height)
+                                        .font_weight(700)
+                                        .color(theme.text.primary)
+                                },
+                            )
+                            Badge(
+                                label: move || {
+                                    let st = handle.read_state();
+                                    if st.reduced_motion {
+                                        "Reduced Motion (0ms)".to_owned()
+                                    } else {
+                                        format!("{}ms", transition_ms_for(st.spring_preset, false))
+                                    }
+                                },
+                                variant: move || {
+                                    if handle.read_state().reduced_motion {
+                                        BadgeVariant::Warning
+                                    } else {
+                                        BadgeVariant::Accent
+                                    }
+                                },
+                            )
                         }
 
-                        view {
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                            for preset in SpringPreset::ALL {
-                                Button {
-                                    key: "{preset.id()}",
-                                    test_id: Some(format!("ks-spring-{}", preset.id())),
-                                    variant: if snap.spring_preset == preset {
-                                        ButtonVariant::Primary
-                                    } else {
-                                        ButtonVariant::Outline
+                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+                            for preset_sig in SpringPreset::ALL key |p| p.id() {
+                                Button(
+                                    test_id: format!("ks-spring-{}", preset_sig.peek().id()),
+                                    variant: move || {
+                                        if handle.read_state().spring_preset == preset_sig.peek() {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Outline
+                                        }
                                     },
                                     size: ButtonSize::Sm,
-                                    on_press: move |_| {
+                                    on_press: move |()| {
+                                        let preset = preset_sig.peek();
                                         handle.update(|st| st.spring_preset = preset);
                                     },
-                                    text { "{preset.label()}" }
+                                ) {
+                                    Text(preset_sig.peek().label())
                                 }
                             }
                         }
 
-                        text {
+                        Text(
+                            move || {
+                                let st = handle.read_state();
+                                let spec = st.spring_preset.spec();
+                                let (t80, t200, t500) =
+                                    sample_spring_curve(st.spring_preset, st.reduced_motion);
+                                format!(
+                                    "k={:.0}, c={:.0}, m={:.1} · 80ms={t80:.1}% · 200ms={t200:.1}% · 500ms={t500:.1}%",
+                                    spec.stiffness, spec.damping, spec.mass
+                                )
+                            },
                             test_id: "ks-spring-metrics",
-                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                            "k={spec.stiffness:.0}, c={spec.damping:.0}, m={spec.mass:.1} · 80ms={t80:.1}% · 200ms={t200:.1}% · 500ms={t500:.1}%"
-                        }
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .line_height_ratio(theme.typography.ui.line_height)
+                                    .color(theme.text.tertiary)
+                            },
+                        )
 
-                        view {
-                            nv_style: TypedStyle::new()
+                        Node(style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
                                 .width_pct(100.0)
                                 .padding(8.0)
                                 .radius(10.0)
-                                .bg(surface_subtle)
-                                .border(1.0, border),
-                            view {
+                                .bg(theme.surface.subtle)
+                                .border(1.0, theme.border.default)
+                        }) {
+                            Node(
                                 test_id: "ks-motion-pill",
-                                nv_style: motion_pill_style,
-                                nv_table: nativeview_dioxus::table_attr::<Motion, _>(
-                                    motion_pill_transitions,
-                                    |tx, node, specs| write_transitions(tx, node, specs),
+                                style: move || {
+                                    let theme = use_theme();
+                                    let toggled = handle.read_state().motion_toggled;
+                                    TypedStyle::new()
+                                        .width_pct(if toggled { 100.0 } else { 42.0 })
+                                        .padding_xy(14.0, 10.0)
+                                        .radius(if toggled { 14.0 } else { 8.0 })
+                                        .bg(if toggled {
+                                            theme.status.accent.solid
+                                        } else {
+                                            theme.surface.subtle
+                                        })
+                                        .border(
+                                            1.0,
+                                            if toggled {
+                                                theme.status.accent.text
+                                            } else {
+                                                theme.border.default
+                                            },
+                                        )
+                                },
+                                with: table_effect(
+                                    move || {
+                                        let st = handle.read_state();
+                                        transition_ms_for(st.spring_preset, st.reduced_motion)
+                                    },
+                                    |tx, node, &ms| {
+                                        let specs = [TransitionSpec::all(ms)
+                                            .easing(EasingCurve::EaseOut)
+                                            .reduced_motion_instant(true)];
+                                        write_transitions(tx, node, &specs);
+                                    },
                                 ),
-                                text {
-                                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
-                                    if snap.motion_toggled { "Expanded Target State" } else { "Compact Rest State" }
-                                }
+                            ) {
+                                Text(
+                                    move || {
+                                        if handle.read_state().motion_toggled {
+                                            "Expanded Target State"
+                                        } else {
+                                            "Compact Rest State"
+                                        }
+                                    },
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.ui.size)
+                                            .line_height_ratio(theme.typography.ui.line_height)
+                                            .font_weight(700)
+                                            .color(theme.text.primary)
+                                    },
+                                )
                             }
                         }
 
-                        Button {
-                            test_id: Some("ks-motion-toggle".to_owned()),
+                        Button(
+                            test_id: "ks-motion-toggle",
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
-                            on_press: move |_| {
+                            on_press: move |()| {
                                 handle.update(|st| st.motion_toggled = !st.motion_toggled);
                             },
-                            text { "{copy(\"Animate State Toggle\", pseudo)}" }
+                        ) {
+                            Text(move || copy("Animate State Toggle", pseudo()))
                         }
                     }
                 }
 
                 // NV_DRAW1 Canvas Card
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-canvas-card".to_owned()),
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-canvas-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        view {
-                            nv_style: TypedStyle::new()
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        Node(
+                            style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                                "{copy(\"Canvas (DrawList)\", pseudo)}"
-                            }
-                            Badge {
-                                label: if bar_mode() { "Bar Chart".to_owned() } else { "Sparkline".to_owned() },
+                        ) {
+                            Text(
+                                move || copy("Canvas (DrawList)", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.title.size)
+                                        .line_height_ratio(theme.typography.title.line_height)
+                                        .font_weight(700)
+                                        .color(theme.text.primary)
+                                },
+                            )
+                            Badge(
+                                label: move || {
+                                    if bar_mode.get() { "Bar Chart" } else { "Sparkline" }
+                                },
                                 variant: BadgeVariant::Success,
-                            }
+                            )
                         }
 
-                        view {
+                        Node(
                             test_id: "ks-draw1-canvas",
-                            accessibility_label: "Live DrawList telemetry visualization",
-                            accessibility_role: "image",
-                            nv_table: canvas_table,
-                            nv_style: TypedStyle::new().width_pct(100.0).height_px(100.0).radius(8.0),
-                        }
+                            aria: AriaProps::new()
+                                .role(AriaRole::Image)
+                                .label("Live DrawList telemetry visualization"),
+                            with: table_effect(
+                                move || {
+                                    let theme = use_theme();
+                                    (
+                                        bar_mode.get(),
+                                        alt_series.get(),
+                                        theme.status.accent.text,
+                                        theme.status.success.text,
+                                        theme.surface.subtle,
+                                        theme.border.default,
+                                    )
+                                },
+                                |tx, node, &(bar, alt, accent, success, bg, grid)| {
+                                    let dl = build_canvas_draw_list(
+                                        bar, alt, accent, success, bg, grid,
+                                    );
+                                    tx.edit::<Canvas>(node).draw_list_ephemeral(&dl);
+                                },
+                            ),
+                            style: TypedStyle::new().width_pct(100.0).height_px(100.0).radius(8.0),
+                        )
 
-                        view {
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                            Button {
-                                test_id: Some("ks-canvas-mode".to_owned()),
+                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                            Button(
+                                test_id: "ks-canvas-mode",
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
-                                on_press: move |_| bar_mode.set(!bar_mode()),
-                                text {
-                                    if bar_mode() { "Switch to Sparkline" } else { "Switch to Bar Chart" }
-                                }
+                                on_press: move |()| bar_mode.set(!bar_mode.peek()),
+                            ) {
+                                Text(move || {
+                                    if bar_mode.get() {
+                                        "Switch to Sparkline"
+                                    } else {
+                                        "Switch to Bar Chart"
+                                    }
+                                })
                             }
-                            Button {
-                                test_id: Some("ks-canvas-dataset".to_owned()),
+                            Button(
+                                test_id: "ks-canvas-dataset",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Sm,
-                                on_press: move |_| alt_series.set(!alt_series()),
-                                text { "{copy(\"Swap Dataset\", pseudo)}" }
+                                on_press: move |()| alt_series.set(!alt_series.peek()),
+                            ) {
+                                Text(move || copy("Swap Dataset", pseudo()))
                             }
                         }
                     }
@@ -314,42 +387,58 @@ pub fn MotionSection(handle: AppHandle) -> Element {
             }
 
             // Live Camera Preview, Photo Capture & Video Recording Showcase
-            CameraShowcaseCard {}
+            CameraShowcaseCard()
 
             // Live UiErrorBoundary Resilience Demo
-            Card {
-                test_id: Some("ks-error-boundary-card".to_owned()),
+            Card(
+                test_id: "ks-error-boundary-card",
                 variant: CardVariant::Elevated,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                view {
-                    nv_style: TypedStyle::new()
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                Node(
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                        "{copy(\"UiErrorBoundary Subtree Isolation\", pseudo)}"
-                    }
-                    Badge {
-                        label: format!("Recoveries: {}", recovery_count()),
+                ) {
+                    Text(
+                        move || copy("UiErrorBoundary Subtree Isolation", pseudo()),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.title.size)
+                                .line_height_ratio(theme.typography.title.line_height)
+                                .font_weight(700)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Badge(
+                        label: move || format!("Recoveries: {}", recovery_count.get()),
                         variant: BadgeVariant::Neutral,
-                    }
+                    )
                 }
-                text {
-                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                    "Triggering a render error inside the isolated subtree catches the UiErrorReport with source location while keeping the rest of the gallery live."
-                }
+                Text(
+                    "Triggering a render error inside the isolated subtree catches the UiErrorReport with source location while keeping the rest of the gallery live.",
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.ui.size)
+                            .line_height_ratio(theme.typography.ui.line_height)
+                            .color(theme.text.tertiary)
+                    },
+                )
 
-                UiErrorBoundary {
-                    test_id: Some("ks-error-boundary".to_owned()),
+                UiErrorBoundary(
+                    test_id: "ks-error-boundary",
                     fallback: custom_fallback,
                     on_reset: move |count: u32| {
                         recovery_count.set(count);
                     },
-                    IsolatedWidgetSubtree { armed_error }
+                ) {
+                    IsolatedWidgetSubtree(armed_error: armed_error)
                 }
             }
         }
@@ -357,46 +446,63 @@ pub fn MotionSection(handle: AppHandle) -> Element {
 }
 
 #[component]
-fn IsolatedWidgetSubtree(mut armed_error: Signal<bool>) -> Element {
-    if armed_error() {
-        return Err(ui_error("Simulated render failure inside isolated Kitchen Sink subtree").into());
+fn IsolatedWidgetSubtree(armed_error: LocalSignal<bool>) -> impl View {
+    if armed_error.peek() {
+        throw_ui_error("Simulated render failure inside isolated Kitchen Sink subtree");
+        return AnyView::empty();
     }
-    let theme = use_theme();
 
-    rsx! {
-        view {
+    AnyView::new(view! {
+        Node(
             test_id: "ks-error-subtree-healthy",
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
-                .align_items(FlexAlign::Center)
-                .justify_content(FlexJustify::SpaceBetween)
-                .gap(10.0)
-                .padding(12.0)
-                .radius(8.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, theme.border.default),
-            view {
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(8.0).min_width_px(0.0),
-                Badge { label: "Healthy".to_owned(), variant: BadgeVariant::Success }
-                text {
-                    nv_style: TypedStyle::new()
-                        .font_size(theme.typography.ui.size)
-                        .line_height_ratio(theme.typography.ui.line_height)
-                        .color(theme.text.primary),
-                    "Protected subtree is mounted and operational."
-                }
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .gap(10.0)
+                    .padding(12.0)
+                    .radius(8.0)
+                    .bg(theme.surface.subtle)
+                    .border(1.0, theme.border.default)
+            },
+        ) {
+            Node(
+                style: TypedStyle::new()
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .align_items(FlexAlign::Center)
+                    .gap(8.0)
+                    .min_width_px(0.0),
+            ) {
+                Badge(label: "Healthy", variant: BadgeVariant::Success)
+                Text(
+                    "Protected subtree is mounted and operational.",
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.ui.size)
+                            .line_height_ratio(theme.typography.ui.line_height)
+                            .color(theme.text.primary)
+                    },
+                )
             }
-            Button {
-                test_id: Some("ks-trigger-error".to_owned()),
+            Button(
+                test_id: "ks-trigger-error",
                 variant: ButtonVariant::Destructive,
                 size: ButtonSize::Sm,
-                on_press: move |_| armed_error.set(true),
-                text { "Trigger Subtree Error" }
+                on_press: move |()| {
+                    armed_error.set(true);
+                    throw_ui_error("Simulated render failure inside isolated Kitchen Sink subtree");
+                },
+            ) {
+                Text("Trigger Subtree Error")
             }
         }
-    }
+    })
 }
 
 #[component]
@@ -404,67 +510,79 @@ fn ErrorFallbackCard(
     report_msg: String,
     loc_text: String,
     reset_count: u32,
-    mut armed_error: Signal<bool>,
+    armed_error: LocalSignal<bool>,
     reset: ErrorBoundaryReset,
-) -> Element {
-    let theme = use_theme();
-    let danger = theme.status.danger.text;
-
-    rsx! {
-        view {
+) -> impl View {
+    view! {
+        Node(
             test_id: "ks-error-boundary-fallback",
-            accessibility_role: "alert",
-            aria_live: "assertive",
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_col()
-                .gap(8.0)
-                .padding(14.0)
-                .radius(10.0)
-                .bg(theme.surface.subtle)
-                .border(1.0, danger),
-            view {
-                nv_style: TypedStyle::new()
+            aria: AriaProps::new()
+                .role(AriaRole::Alert)
+                .live(AriaLive::Assertive),
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_col()
+                    .gap(8.0)
+                    .padding(14.0)
+                    .radius(10.0)
+                    .bg(theme.surface.subtle)
+                    .border(1.0, theme.status.danger.text)
+            },
+        ) {
+            Node(
+                style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .gap(8.0),
-                Badge { label: "Subtree Error Caught".to_owned(), variant: BadgeVariant::Danger }
-                text {
-                    nv_style: TypedStyle::new()
+            ) {
+                Badge(label: "Subtree Error Caught", variant: BadgeVariant::Danger)
+                Text(
+                    report_msg,
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.ui.size)
+                            .line_height_ratio(theme.typography.ui.line_height)
+                            .font_weight(700)
+                            .color(theme.status.danger.text)
+                    },
+                )
+            }
+            Text(
+                format!("Origin: {loc_text} (previous resets: {reset_count})"),
+                test_id: "ks-error-source-location",
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .line_height_ratio(theme.typography.caption.line_height)
+                        .color(theme.text.tertiary)
+                },
+            )
+            Text(
+                "Sibling controls and the rest of Kitchen Sink remain completely unaffected.",
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
                         .font_size(theme.typography.ui.size)
                         .line_height_ratio(theme.typography.ui.line_height)
-                        .font_weight(700)
-                        .color(danger),
-                    "{report_msg}"
-                }
-            }
-            text {
-                test_id: "ks-error-source-location",
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .line_height_ratio(theme.typography.caption.line_height)
-                    .color(theme.text.tertiary),
-                "Origin: {loc_text} (previous resets: {reset_count})"
-            }
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.ui.size)
-                    .line_height_ratio(theme.typography.ui.line_height)
-                    .color(theme.text.primary),
-                "Sibling controls and the rest of Kitchen Sink remain completely unaffected."
-            }
-            view {
-                nv_style: TypedStyle::new().flex_row().gap(8.0),
-                Button {
-                    test_id: Some("ks-error-boundary-retry".to_owned()),
+                        .color(theme.text.primary)
+                },
+            )
+            Node(style: TypedStyle::new().flex_row().gap(8.0)) {
+                Button(
+                    test_id: "ks-error-boundary-retry",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
+                    on_press: move |()| {
                         armed_error.set(false);
                         reset.reset();
                     },
-                    text { "Retry" }
+                ) {
+                    Text("Retry")
                 }
             }
         }

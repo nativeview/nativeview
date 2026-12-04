@@ -3,11 +3,16 @@
 
 #![allow(dead_code)]
 
+#[cfg(feature = "dioxus")]
 use core::convert::Infallible;
+#[cfg(feature = "dioxus")]
 use core::future::Future;
+#[cfg(feature = "dioxus")]
 use core::pin::Pin;
+#[cfg(feature = "dioxus")]
 use core::time::Duration;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(feature = "dioxus")]
 use core::task::Waker;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,24 +24,35 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use bytes::Bytes;
 use http_body_util::BodyExt as _;
 use minicbor::{Decode, Encode};
+#[cfg(feature = "dioxus")]
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::{WebBackend, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, Str, TableSlot};
+#[cfg(feature = "dioxus")]
 use nativeview_dioxus::DioxusSurface;
+#[cfg(feature = "dioxus")]
 use nativeview_dioxus::prelude::*;
 use nativeview_http_hyper::HttpBody;
+#[cfg(feature = "dioxus")]
 use nativeview_query::{QueryOptions, nv0q_entry_count};
+#[cfg(feature = "dioxus")]
 use nativeview_query_dioxus::prelude::*;
 use nativeview_rpc::{
     BoxFuture, CborCodec, DomainStatus, Procedure, RawCall, RawReply, ReplyKind, RpcCodec,
     RpcStatus, Transport, TransportError, procedures,
 };
+#[cfg(feature = "dioxus")]
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+#[cfg(feature = "dioxus")]
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, oneshot};
+#[cfg(feature = "dioxus")]
 use http::{Request, Response};
+#[cfg(feature = "dioxus")]
 use hyper::body::Incoming;
+#[cfg(feature = "dioxus")]
 use nativeview_http_hyper::serve_service_with_shutdown;
+#[cfg(feature = "dioxus")]
 use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
 
 // ---------------------------------------------------------------------------
@@ -133,6 +149,7 @@ pub fn extract_nv0q_chunks(html: &str) -> Vec<(u64, Vec<u8>)> {
 
 /// Hydrates all extracted `NV0Q` chunks (`seq=0` via `hydrate_bytes`, `seq>0` via
 /// `hydrate_stream_chunk_bytes`) into a client `ErasedQueryClient`.
+#[cfg(feature = "dioxus")]
 pub fn hydrate_client_from_html(client: &ErasedQueryClient, html: &str) -> Vec<(u64, usize, u32)> {
     let chunks = extract_nv0q_chunks(html);
     let mut stats = Vec::with_capacity(chunks.len());
@@ -160,6 +177,7 @@ impl Wake for FlagWaker {
     }
 }
 
+#[cfg(feature = "dioxus")]
 pub fn pump_client_settled(surface: &mut DioxusSurface, web: &mut WebBackend, frame: &mut u64) {
     let waker = Waker::from(Arc::new(FlagWaker(AtomicBool::new(false))));
     for _ in 0..32 {
@@ -371,6 +389,7 @@ pub async fn collect_all_html(body: HttpBody) -> String {
 
 /// Single `<QuerySuspense>` shell around a `GetPanel("slow")` query (cancellation and drain
 /// scenarios gate or hang the `slow` key).
+#[cfg(feature = "dioxus")]
 #[component]
 pub fn SlowPanelApp() -> Element {
     let client = dioxus_core::consume_context::<ErasedQueryClient>();
@@ -389,6 +408,7 @@ pub fn SlowPanelApp() -> Element {
     }
 }
 
+#[cfg(feature = "dioxus")]
 #[component]
 pub fn SlowPanelInner() -> Element {
     let q = use_query_with::<GetPanel>("slow".to_owned(), QueryOptions::default().max_retries(0));
@@ -432,6 +452,7 @@ pub fn web_backend() -> WebBackend {
     backend
 }
 
+#[cfg(feature = "dioxus")]
 #[derive(Clone)]
 struct LoopbackSsrService {
     pool: SsrLocalPool,
@@ -439,6 +460,7 @@ struct LoopbackSsrService {
     keepalive: Duration,
 }
 
+#[cfg(feature = "dioxus")]
 impl hyper::service::Service<Request<Incoming>> for LoopbackSsrService {
     type Response = Response<HttpBody>;
     type Error = Infallible;
@@ -467,6 +489,7 @@ impl hyper::service::Service<Request<Incoming>> for LoopbackSsrService {
 /// Serves `SlowPanelApp` over real loopback HTTP/1.1 (`keepalive` heartbeats, or none at all
 /// when `Duration::ZERO`), disconnects the client mid-stream and asserts the in-flight RPC future
 /// is dropped within 250ms.
+#[cfg(feature = "dioxus")]
 pub async fn assert_tcp_disconnect_cancels_in_flight_rpc(keepalive: Duration) {
     let pool = SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1))
         .expect("pool init");

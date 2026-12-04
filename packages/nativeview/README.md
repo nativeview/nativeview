@@ -1,6 +1,6 @@
 # `nativeview`
 
-Umbrella facade crate for the Native View Engine (`nativeview`), re-exporting the core data-oriented `NodeStore` IR, Dioxus adapter, OKLCH themed UI kit, router, RPC/query/sync/SSR framework crates, rendering backends (`headless`, `skia`, `web`), and Wave 1 capability modules behind Cargo features.
+Umbrella facade crate for the Native View Engine (`nativeview`), re-exporting the core data-oriented `NodeStore` IR, reactive view layer (`nativeview-view` / `nativeview-reactive` / `nativeview-style`), app bridge (`nativeview-app`), OKLCH themed UI kit, router, RPC/query/sync/SSR framework crates, rendering backends (`headless`, `skia`, `web`), and Wave 1 capability modules behind Cargo features.
 
 ## Quick Start
 
@@ -32,10 +32,10 @@ Default features enable `core`, `ui`, and `router`. Enable additional capabiliti
 use nativeview::prelude::*;
 
 #[component]
-fn App() -> Element {
-    rsx! {
-        view {
-            text { "Hello from NativeView" }
+fn App() -> impl View {
+    view! {
+        Node {
+            Text("Hello from NativeView")
         }
     }
 }

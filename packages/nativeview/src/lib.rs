@@ -1,14 +1,14 @@
-//! Umbrella facade crate for `nativeview` — re-exporting the core IR, Dioxus adapter,
-//! UI kit, router, fullstack RPC/query/sync/SSR crates, backends, and Wave 1 capability modules
-//! behind ergonomic Cargo feature flags.
+//! Umbrella facade crate for `nativeview` — re-exporting the core IR, reactive view layer,
+//! app bridge, UI kit, router, fullstack RPC/query/sync/SSR crates, backends, and Wave 1
+//! capability modules behind ergonomic Cargo feature flags.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #[cfg(feature = "core")]
 pub use nativeview_abi as abi;
 #[cfg(feature = "core")]
-pub use nativeview_codec as codec;
+pub use nativeview_app as app;
 #[cfg(feature = "core")]
-pub use nativeview_dioxus as dioxus;
+pub use nativeview_codec as codec;
 #[cfg(feature = "core")]
 pub use nativeview_engine as engine;
 #[cfg(feature = "core")]
@@ -20,9 +20,18 @@ pub use nativeview_interop as interop;
 #[cfg(feature = "core")]
 pub use nativeview_physics as physics;
 #[cfg(feature = "core")]
+pub use nativeview_reactive as reactive;
+#[cfg(feature = "core")]
 pub use nativeview_store as store;
 #[cfg(feature = "core")]
+pub use nativeview_style as style;
+#[cfg(feature = "core")]
 pub use nativeview_tables as tables;
+#[cfg(feature = "core")]
+pub use nativeview_view as view;
+
+#[cfg(feature = "core")]
+pub use nativeview_view::prelude::{component, view, FlatState, ReactiveStore};
 
 #[cfg(any(feature = "headless", feature = "desktop", feature = "web"))]
 pub use nativeview_layout as layout;
@@ -64,12 +73,12 @@ pub use nativeview_http_wasip2 as http_wasip2;
 #[cfg(any(feature = "query", feature = "ssr", feature = "rpc-web"))]
 pub use nativeview_query as query;
 #[cfg(any(feature = "query", feature = "ssr"))]
-pub use nativeview_query_dioxus as query_dioxus;
+pub use nativeview_query_view as query_view;
 
 #[cfg(feature = "sync")]
 pub use nativeview_sync as sync;
 #[cfg(feature = "sync")]
-pub use nativeview_sync_dioxus as sync_dioxus;
+pub use nativeview_sync_view as sync_view;
 #[cfg(feature = "sync-web")]
 pub use nativeview_sync_web as sync_web;
 #[cfg(feature = "sync-server")]
@@ -158,14 +167,26 @@ pub mod codegen {
 /// Commonly used types, macros, UI components, and routing helpers.
 pub mod prelude {
     #[cfg(feature = "core")]
-    pub use nativeview_dioxus::prelude::*;
+    pub use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify, SurfaceId};
+    #[cfg(feature = "core")]
+    pub use nativeview_app::prelude::*;
+    #[cfg(feature = "core")]
+    pub use nativeview_style::TypedStyle;
+    #[cfg(feature = "core")]
+    pub use nativeview_tables::tables::{FlexWrap, Overflow, TextAlign};
     #[cfg(feature = "router")]
-    pub use nativeview_router::{
-        Link as RouterLink, Navigator, Outlet, Routable, RouteRenderer, RouterProvider,
-        use_navigator, use_route,
+    pub use nativeview_router::view_ui::{
+        try_use_navigator, try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
+        use_navigator, use_params, use_query as use_route_query, use_route, use_router,
+        use_tab_navigator, Link as RouterLink, ModalHost, NavDriver, Navigator, Outlet,
+        RouteRenderer, RouterProvider, TabNavigator, TabRouterProvider, Tabs, WebHistoryNavDriver,
     };
+    #[cfg(feature = "router")]
+    pub use nativeview_router::Routable;
     #[cfg(feature = "ui")]
     pub use nativeview_ui::prelude::*;
-    #[cfg(feature = "ui")]
-    pub use nativeview_ui::prelude::Orientation;
+    #[cfg(any(feature = "query", feature = "ssr"))]
+    pub use nativeview_query_view::prelude::*;
+    #[cfg(feature = "sync")]
+    pub use nativeview_sync_view::prelude::*;
 }

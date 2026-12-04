@@ -10,18 +10,84 @@ pub mod layout;
 pub mod motion;
 pub mod overview;
 pub mod overlays;
+pub mod portal_clip_card;
 pub mod selection;
 pub mod vector;
 
-use nativeview_abi::FlexAlign;
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{Dimension, FlexAlign};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{FlexWrap, OverflowWrap};
+use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{use_theme, Badge, BadgeVariant};
+use nativeview_view::{component, table_effect, table_fn, view, Modifier, TextProp, View};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 
-/// Attaches HTML `data-*` attributes (such as `data-nv-focus-group` and `data-nv-next-*` TV
-/// spatial-navigation hints) through the uniform `HtmlDataAttrs` table (live DOM + SSR parity).
-pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nativeview_dioxus::TableAttr {
-    nativeview_dioxus::table_attr_fn(move |tx, node| {
+pub(crate) fn title_text_style() -> TypedStyle {
+    let theme = use_theme();
+    TypedStyle::new()
+        .font_size(theme.typography.title.size)
+        .line_height_ratio(theme.typography.title.line_height)
+        .font_weight(700)
+        .color(theme.text.primary)
+}
+
+pub(crate) fn ui_text_style() -> TypedStyle {
+    let theme = use_theme();
+    TypedStyle::new()
+        .font_size(theme.typography.ui.size)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .color(theme.text.primary)
+}
+
+pub(crate) fn ui_bold_style() -> TypedStyle {
+    ui_text_style().font_weight(700)
+}
+
+pub(crate) fn ui_secondary_style() -> TypedStyle {
+    let theme = use_theme();
+    TypedStyle::new()
+        .font_size(theme.typography.ui.size)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .color(theme.text.secondary)
+}
+
+pub(crate) fn ui_muted_style() -> TypedStyle {
+    let theme = use_theme();
+    TypedStyle::new()
+        .font_size(theme.typography.ui.size)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .color(theme.text.tertiary)
+}
+
+pub(crate) fn caption_muted_style() -> TypedStyle {
+    let theme = use_theme();
+    TypedStyle::new()
+        .font_size(theme.typography.caption.size)
+        .line_height_ratio(theme.typography.caption.line_height)
+        .color(theme.text.tertiary)
+}
+
+/// Attaches static HTML `data-*` attributes (such as `data-nv-focus-group`) through the uniform
+/// `HtmlDataAttrs` table (live DOM + SSR parity).
+pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> impl Modifier + 'static {
+    table_fn(move |tx, node| {
+        let entries = (!pairs.is_empty()).then(|| {
+            DataAttrList::from_pairs(
+                pairs
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                    .collect(),
+            )
+        });
+        tx.edit::<HtmlDataAttrs>(node).entries(entries.as_ref());
+    })
+}
+
+/// Reactively attaches HTML `data-*` attributes (e.g. `data-nv-next-right` TV focus hints).
+pub(crate) fn tv_data_attrs_reactive(
+    pairs_fn: impl Fn() -> Vec<(&'static str, String)> + 'static,
+) -> impl Modifier + 'static {
+    table_effect(pairs_fn, |tx, node, pairs: &Vec<(&'static str, String)>| {
         let entries = (!pairs.is_empty()).then(|| {
             DataAttrList::from_pairs(
                 pairs
@@ -36,50 +102,53 @@ pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nativeview_di
 
 /// Marks a container as a named spatial-navigation shelf (`data-nv-focus-group="<name>"`) so
 /// `nativeview-tv-web` preserves per-shelf focus memory when moving across rails and rows.
-pub(crate) fn tv_focus_group(name: &'static str) -> nativeview_dioxus::TableAttr {
+pub(crate) fn tv_focus_group(name: &'static str) -> impl Modifier + 'static {
     tv_data_attrs(vec![("data-nv-focus-group", name.to_owned())])
 }
 
-/// Reusable section heading banner shared across all 6 gallery sections.
+/// Reusable section heading banner shared across all 7 gallery sections.
 #[component]
-pub fn SectionHeader(title: String, subtitle: String, tag: String) -> Element {
-    let theme = use_theme();
-
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+pub fn SectionHeader(title: TextProp, subtitle: TextProp, tag: TextProp) -> impl View {
+    view! {
+        Node(
+            style: TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .overflow_wrap(OverflowWrap::BreakWord)
                 .flex_col()
                 .gap(6.0),
-            view {
-                nv_style: TypedStyle::new()
+        ) {
+            Node(
+                style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .gap(10.0),
-                text {
-                    nv_style: TypedStyle::new()
-                        .font_size(theme.typography.heading.size)
-                        .line_height_ratio(theme.typography.heading.line_height)
-                        .font_weight(700)
-                        .color(theme.text.primary)
-                        .min_width_px(0.0),
-                    "{title}"
-                }
-                Badge {
-                    label: tag,
-                    variant: BadgeVariant::Accent,
-                }
+            ) {
+                Text(
+                    title,
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.heading.size)
+                            .line_height_ratio(theme.typography.heading.line_height)
+                            .font_weight(700)
+                            .color(theme.text.primary)
+                            .min_width_px(0.0)
+                    },
+                )
+                Badge(label: tag, variant: BadgeVariant::Accent)
             }
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.ui.size)
-                    .line_height_ratio(theme.typography.ui.line_height)
-                    .color(theme.text.tertiary),
-                "{subtitle}"
-            }
+            Text(
+                subtitle,
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.ui.size)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .color(theme.text.tertiary)
+                },
+            )
         }
     }
 }

@@ -3,7 +3,7 @@ name = "nativeview-example-issues-client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Cross-platform Dioxus issue-tracker UI shared across Web WASM, Native Skia, and Headless tests via nativeview-query-dioxus and nativeview-ui."
+description = "Cross-platform reactive issue-tracker UI shared across Web WASM, Native Skia, and Headless tests via nativeview-query-view, nativeview-view, and nativeview-ui."
 publish = false
 
 [features]
@@ -15,6 +15,7 @@ browser = ["web", "dep:base64", "dep:nativeview-http-web", "dep:wasm-bindgen", "
 
 [dependencies]
 base64 = { workspace = true, optional = true }
+nativeview-abi = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-backend-web = { workspace = true, optional = true }
 nativeview-http-web = { workspace = true, optional = true }
@@ -23,14 +24,14 @@ nativeview-linking-web = { workspace = true, optional = true }
 nativeview-text-input-web = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-example-issues-api = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-query = { workspace = true }
-nativeview-query-dioxus = { workspace = true }
-nativeview-dioxus = { workspace = true }
+nativeview-query-view = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-ui = { workspace = true }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
+nativeview-view = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true, optional = true }

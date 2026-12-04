@@ -7,7 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 description = "Cross-platform Rust UI engine with native OS hosts, Skia GPU rendering, Web DOM/SSR, typed RPC, and multiplayer CRDT sync."
-keywords = ["gui", "ui", "cross-platform", "dioxus", "native"]
+keywords = ["gui", "ui", "cross-platform", "reactive", "native"]
 categories = ["gui", "web-programming", "rendering"]
 
 [features]
@@ -15,15 +15,18 @@ default = ["core", "ui", "router"]
 
 core = [
     "dep:nativeview-abi",
+    "dep:nativeview-app",
     "dep:nativeview-codec",
-    "dep:nativeview-hash",
-    "dep:nativeview-physics",
-    "dep:nativeview-store",
-    "dep:nativeview-tables",
     "dep:nativeview-engine",
-    "dep:nativeview-dioxus",
+    "dep:nativeview-hash",
     "dep:nativeview-host-services",
     "dep:nativeview-interop",
+    "dep:nativeview-physics",
+    "dep:nativeview-reactive",
+    "dep:nativeview-store",
+    "dep:nativeview-style",
+    "dep:nativeview-tables",
+    "dep:nativeview-view",
 ]
 
 ui = [
@@ -85,7 +88,7 @@ ssr = [
     "dep:nativeview-http-hyper",
     "dep:nativeview-server",
     "dep:nativeview-query",
-    "dep:nativeview-query-dioxus",
+    "dep:nativeview-query-view",
 ]
 
 rpc = [
@@ -116,14 +119,14 @@ rpc-wire = [
 query = [
     "core",
     "dep:nativeview-query",
-    "dep:nativeview-query-dioxus",
+    "dep:nativeview-query-view",
     "dep:nativeview-timer",
 ]
 
 sync = [
     "core",
     "dep:nativeview-sync",
-    "dep:nativeview-sync-dioxus",
+    "dep:nativeview-sync-view",
     "dep:nativeview-wire-core",
 ]
 
@@ -188,9 +191,9 @@ full = [
 [dependencies]
 # Core
 nativeview-abi = { workspace = true, optional = true }
+nativeview-app = { workspace = true, optional = true }
 nativeview-codec = { workspace = true, optional = true }
 nativeview-codegen = { workspace = true, optional = true }
-nativeview-dioxus = { workspace = true, optional = true }
 nativeview-engine = { workspace = true, optional = true }
 nativeview-hash = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true, optional = true }
@@ -200,10 +203,13 @@ nativeview-interop = { workspace = true, optional = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-module-build = { workspace = true, optional = true }
 nativeview-physics = { workspace = true, optional = true }
+nativeview-reactive = { workspace = true, optional = true }
 nativeview-resources = { workspace = true, optional = true }
 nativeview-runtime = { workspace = true, optional = true }
 nativeview-store = { workspace = true, optional = true }
+nativeview-style = { workspace = true, optional = true }
 nativeview-tables = { workspace = true, optional = true }
+nativeview-view = { workspace = true, optional = true }
 nativeview-wire = { workspace = true, features = ["client", "server"], optional = true }
 nativeview-wire-core = { workspace = true, optional = true }
 
@@ -222,16 +228,16 @@ nativeview-http-web = { workspace = true, optional = true }
 nativeview-i18n = { workspace = true, optional = true }
 nativeview-mdx = { workspace = true, optional = true }
 nativeview-query = { workspace = true, optional = true }
-nativeview-query-dioxus = { workspace = true, optional = true }
-nativeview-router = { workspace = true, optional = true }
+nativeview-query-view = { workspace = true, optional = true }
+nativeview-router = { version = "0.1.0", path = "../framework/router", default-features = false, features = ["view"], optional = true }
 nativeview-rpc = { workspace = true, optional = true }
 nativeview-rpc-wire = { workspace = true, optional = true }
 nativeview-server = { workspace = true, optional = true }
-nativeview-ssr = { workspace = true, optional = true }
+nativeview-ssr = { version = "0.1.0", path = "../framework/ssr", default-features = false, features = ["view"], optional = true }
 nativeview-sync = { workspace = true, optional = true }
-nativeview-sync-dioxus = { workspace = true, optional = true }
-nativeview-sync-server = { workspace = true, optional = true }
-nativeview-sync-web = { workspace = true, optional = true }
+nativeview-sync-view = { workspace = true, optional = true }
+nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server", default-features = false, features = ["view"], optional = true }
+nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", default-features = false, features = ["view"], optional = true }
 nativeview-timer = { workspace = true, optional = true }
 nativeview-ui = { workspace = true, optional = true }
 

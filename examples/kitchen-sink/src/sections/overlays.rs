@@ -3,16 +3,21 @@
 //! and multi-detent `BottomSheet` (`Peek` / `Half` / `Full`).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, use_toast, Alignment, Badge, BadgeVariant, BottomSheet, Button, ButtonSize,
     ButtonVariant, Card, CardVariant, Dialog, DropdownMenu, MenuItem, Modal, Placement, Popover,
-    PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip, TooltipTrigger,
+    PositionOptions, Separator, SheetDetent, Side, ToastOptions, ToastVariant, Tooltip,
+    TooltipTrigger,
 };
+use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
 use crate::sections::desktop_menu_card::DesktopMenuDemoCard;
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::portal_clip_card::PortalClipDemoCard;
+use crate::sections::{responsive_two_col, responsive_two_col_cell, tv_focus_group, SectionHeader};
 use crate::shell::AppHandle;
 
 const PLACEMENTS: [(&str, Placement); 6] = [
@@ -25,43 +30,20 @@ const PLACEMENTS: [(&str, Placement); 6] = [
 ];
 
 #[component]
-pub fn OverlaysSection(handle: AppHandle) -> Element {
-    let theme = use_theme();
-    let snap = handle.read_state();
-    let pseudo = snap.pseudo_locale;
-    let mut toast = use_toast();
+pub fn OverlaysSection(handle: AppHandle) -> impl View {
+    let toast = use_toast();
 
-    let mut dialog_open = use_signal(|| false);
-    let mut modal_open = use_signal(|| false);
-    let mut popover_open = use_signal(|| false);
-    let mut placement_idx = use_signal(|| 4usize);
-    let mut menu_open = use_signal(|| false);
-    let mut menu_selected = use_signal(|| "None".to_owned());
-    let mut sheet_open = use_signal(|| false);
-    let mut sheet_detent_idx = use_signal(|| 1usize);
-    let mut sheet_detent_label = use_signal(|| "Half (50%)".to_owned());
-    let mut clipped_popover_open = use_signal(|| false);
-    let mut sticky_popover_open = use_signal(|| false);
-    let mut sticky_dialog_open = use_signal(|| false);
-    let mut clipped_dialog_open = use_signal(|| false);
+    let dialog_open = LocalSignal::new(false);
+    let modal_open = LocalSignal::new(false);
+    let popover_open = LocalSignal::new(false);
+    let placement_idx = LocalSignal::new(4usize);
+    let menu_open = LocalSignal::new(false);
+    let menu_selected = LocalSignal::new("None".to_owned());
+    let sheet_open = LocalSignal::new(false);
+    let sheet_detent_idx = LocalSignal::new(1usize);
+    let sheet_detent_label = LocalSignal::new("Half (50%)".to_owned());
 
-    let text_primary = theme.text.primary;
-    let text_muted = theme.text.tertiary;
-    let scale = theme.text_scale;
-    let ui_sz = theme.typography.ui.size;
-    let ui_lh = theme.typography.ui.line_height;
-    let title_sz = theme.typography.title.size;
-    let title_lh = theme.typography.title.line_height;
-
-    let active_placement = PLACEMENTS[placement_idx() % PLACEMENTS.len()];
-    let pos_opts = PositionOptions {
-        placement: active_placement.1,
-        offset: 8.0,
-        flip: true,
-        shift: true,
-        viewport_padding: 8.0,
-        ..Default::default()
-    };
+    let pseudo = move || handle.read_state().pseudo_locale;
 
     let menu_items = vec![
         MenuItem::new("inspect", "Inspect Scene Graph"),
@@ -70,215 +52,271 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
         MenuItem::new("clear", "Reset Session").destructive(true),
     ];
 
-    rsx! {
-        view {
-            test_id: "section-overlays",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+    let placement_entries: Vec<(usize, &'static str)> = PLACEMENTS
+        .iter()
+        .enumerate()
+        .map(|(i, (lbl, _))| (i, *lbl))
+        .collect();
 
-            SectionHeader {
-                title: copy("Overlays & Feedback", pseudo),
-                subtitle: copy("Focus-trapped Dialog & Modal, positioning.rs Popover, DropdownMenu, Tooltip, live ToastProvider queue, and multi-detent BottomSheet.", pseudo),
-                tag: "8 Overlays".to_owned(),
-            }
+    view! {
+        Node(
+            test_id: "section-overlays",
+            style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+        ) {
+            SectionHeader(
+                title: move || copy("Overlays & Feedback", pseudo()),
+                subtitle: move || copy(
+                    "Focus-trapped Dialog & Modal, positioning.rs Popover, DropdownMenu, Tooltip, live ToastProvider queue, and multi-detent BottomSheet.",
+                    pseudo(),
+                ),
+                tag: "8 Overlays",
+            )
 
             // Toast Notification Triggers
-            Card {
-                test_id: Some("ks-toasts-card".to_owned()),
+            Card(
+                test_id: "ks-toasts-card",
                 variant: CardVariant::Elevated,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                view {
-                    nv_style: TypedStyle::new()
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                Node(
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                        "{copy(\"ToastProvider & ToastViewport\", pseudo)}"
-                    }
-                    Badge {
-                        label: format!("Active Toasts: {}", toast.items().len()),
+                ) {
+                    Text(
+                        move || copy("ToastProvider & ToastViewport", pseudo()),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.title.size)
+                                .line_height_ratio(theme.typography.title.line_height)
+                                .font_weight(700)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Badge(
+                        label: move || format!("Active Toasts: {}", toast.items().len()),
                         variant: BadgeVariant::Accent,
-                    }
+                    )
                 }
-                view {
-                    nv_table: crate::sections::tv_focus_group("ks-toasts-shelf"),
-                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                    Button {
-                        test_id: Some("ks-toast-info".to_owned()),
+                Node(
+                    with: tv_focus_group("ks-toasts-shelf"),
+                    style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                ) {
+                    Button(
+                        test_id: "ks-toast-info",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| {
+                        on_press: move |()| {
                             toast.push(
                                 ToastOptions::new("Sync Ready")
                                     .with_description("Binary snapshot persisted in < 1ms.")
                                     .with_variant(ToastVariant::Info),
                             );
                         },
-                        text { "{copy(\"Fire Info Toast\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Fire Info Toast", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-toast-success".to_owned()),
+                    Button(
+                        test_id: "ks-toast-success",
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| {
+                        on_press: move |()| {
                             toast.push(
                                 ToastOptions::new("Build Verified")
                                     .with_description("Zero Clippy warnings across native & wasm32.")
                                     .with_variant(ToastVariant::Success),
                             );
                         },
-                        text { "{copy(\"Fire Success Toast\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Fire Success Toast", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-toast-warning".to_owned()),
+                    Button(
+                        test_id: "ks-toast-warning",
                         variant: ButtonVariant::Outline,
                         size: ButtonSize::Sm,
-                        on_press: move |_| {
+                        on_press: move |()| {
                             toast.push(
                                 ToastOptions::new("High Memory Budget")
                                     .with_description("Approaching 85% of viewport texture cache.")
                                     .with_variant(ToastVariant::Warning),
                             );
                         },
-                        text { "{copy(\"Fire Warning Toast\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Fire Warning Toast", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-toast-error".to_owned()),
+                    Button(
+                        test_id: "ks-toast-error",
                         variant: ButtonVariant::Destructive,
                         size: ButtonSize::Sm,
-                        on_press: move |_| {
+                        on_press: move |()| {
                             toast.push(
                                 ToastOptions::new("Connection Interrupted")
                                     .with_description("Hot-reload socket reconnecting with backoff.")
                                     .with_variant(ToastVariant::Danger),
                             );
                         },
-                        text { "{copy(\"Fire Error Toast\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Fire Error Toast", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-toast-clear".to_owned()),
+                    Button(
+                        test_id: "ks-toast-clear",
                         variant: ButtonVariant::Ghost,
                         size: ButtonSize::Sm,
-                        on_press: move |_| toast.clear(),
-                        text { "{copy(\"Clear Toasts\", pseudo)}" }
+                        on_press: move |()| toast.clear(),
+                    ) {
+                        Text(move || copy("Clear Toasts", pseudo()))
                     }
                 }
             }
 
             // Dialog, Modal & BottomSheet Row
-            view {
-                nv_style: responsive_two_col(scale),
-
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-dialog-modal-card".to_owned()),
+            Node(style: move || responsive_two_col(use_theme().text_scale)) {
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-dialog-modal-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        text {
-                            nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                            "{copy(\"Dialog & Modal\", pseudo)}"
-                        }
-                        text {
-                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                            "Both trap keyboard focus and dismiss via Escape or backdrop click."
-                        }
-                        view {
-                            nv_table: crate::sections::tv_focus_group("ks-dialog-shelf"),
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                            Button {
-                                id: Some("ks-open-dialog".to_owned()),
-                                test_id: Some("ks-open-dialog".to_owned()),
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        Text(
+                            move || copy("Dialog & Modal", pseudo()),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.title.size)
+                                    .line_height_ratio(theme.typography.title.line_height)
+                                    .font_weight(700)
+                                    .color(theme.text.primary)
+                            },
+                        )
+                        Text(
+                            "Both trap keyboard focus and dismiss via Escape or backdrop click.",
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .line_height_ratio(theme.typography.ui.line_height)
+                                    .color(theme.text.tertiary)
+                            },
+                        )
+                        Node(
+                            with: tv_focus_group("ks-dialog-shelf"),
+                            style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                        ) {
+                            Button(
+                                id: "ks-open-dialog",
+                                test_id: "ks-open-dialog",
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Sm,
-                                on_press: move |_| dialog_open.set(true),
-                                text { "{copy(\"Open Dialog\", pseudo)}" }
+                                on_press: move |()| dialog_open.set(true),
+                            ) {
+                                Text(move || copy("Open Dialog", pseudo()))
                             }
-                            Button {
-                                test_id: Some("ks-open-modal".to_owned()),
+                            Button(
+                                test_id: "ks-open-modal",
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Sm,
-                                on_press: move |_| modal_open.set(true),
-                                text { "{copy(\"Open Modal\", pseudo)}" }
+                                on_press: move |()| modal_open.set(true),
+                            ) {
+                                Text(move || copy("Open Modal", pseudo()))
                             }
                         }
                     }
                 }
 
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-sheet-card".to_owned()),
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-sheet-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        view {
-                            nv_style: TypedStyle::new()
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        Node(
+                            style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(6.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                                "{copy(\"Multi-Detent BottomSheet\", pseudo)}"
-                            }
-                            Badge {
-                                label: sheet_detent_label(),
+                        ) {
+                            Text(
+                                move || copy("Multi-Detent BottomSheet", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.title.size)
+                                        .line_height_ratio(theme.typography.title.line_height)
+                                        .font_weight(700)
+                                        .color(theme.text.primary)
+                                },
+                            )
+                            Badge(
+                                label: sheet_detent_label,
                                 variant: BadgeVariant::Neutral,
-                            }
+                            )
                         }
-                        view {
-                            nv_table: crate::sections::tv_focus_group("ks-sheet-shelf"),
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                            Button {
-                                test_id: Some("ks-sheet-peek".to_owned()),
-                                variant: if sheet_detent_idx() == 0 {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
+                        Node(
+                            with: tv_focus_group("ks-sheet-shelf"),
+                            style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+                        ) {
+                            Button(
+                                test_id: "ks-sheet-peek",
+                                variant: move || {
+                                    if sheet_detent_idx.get() == 0 {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Outline
+                                    }
                                 },
                                 size: ButtonSize::Sm,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     sheet_detent_idx.set(0);
                                     sheet_detent_label.set("Peek (25%)".to_owned());
                                     sheet_open.set(true);
                                 },
-                                text { "Peek" }
+                            ) {
+                                Text("Peek")
                             }
-                            Button {
-                                test_id: Some("ks-sheet-half".to_owned()),
-                                variant: if sheet_detent_idx() == 1 {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
+                            Button(
+                                test_id: "ks-sheet-half",
+                                variant: move || {
+                                    if sheet_detent_idx.get() == 1 {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Outline
+                                    }
                                 },
                                 size: ButtonSize::Sm,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     sheet_detent_idx.set(1);
                                     sheet_detent_label.set("Half (50%)".to_owned());
                                     sheet_open.set(true);
                                 },
-                                text { "Half" }
+                            ) {
+                                Text("Half")
                             }
-                            Button {
-                                test_id: Some("ks-sheet-full".to_owned()),
-                                variant: if sheet_detent_idx() == 2 {
-                                    ButtonVariant::Primary
-                                } else {
-                                    ButtonVariant::Outline
+                            Button(
+                                test_id: "ks-sheet-full",
+                                variant: move || {
+                                    if sheet_detent_idx.get() == 2 {
+                                        ButtonVariant::Primary
+                                    } else {
+                                        ButtonVariant::Outline
+                                    }
                                 },
                                 size: ButtonSize::Sm,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     sheet_detent_idx.set(2);
                                     sheet_detent_label.set("Full (92%)".to_owned());
                                     sheet_open.set(true);
                                 },
-                                text { "Full" }
+                            ) {
+                                Text("Full")
                             }
                         }
                     }
@@ -286,71 +324,120 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
             }
 
             // Popover (with Placement switcher), DropdownMenu, Tooltip
-            Card {
-                test_id: Some("ks-popover-dropdown-card".to_owned()),
+            Card(
+                test_id: "ks-popover-dropdown-card",
                 variant: CardVariant::Outlined,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                text {
-                    nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                    "{copy(\"Popover (positioning.rs), DropdownMenu & Tooltip\", pseudo)}"
-                }
-                view {
-                    nv_style: TypedStyle::new()
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                Text(
+                    move || copy("Popover (positioning.rs), DropdownMenu & Tooltip", pseudo()),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.title.size)
+                            .line_height_ratio(theme.typography.title.line_height)
+                            .font_weight(700)
+                            .color(theme.text.primary)
+                    },
+                )
+                Node(
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(6.0)
                         .align_items(FlexAlign::Center),
-                    for (idx, (label, _)) in PLACEMENTS.iter().enumerate() {
-                        Button {
-                            key: "{label}",
-                            test_id: Some(format!("ks-placement-{label}")),
-                            variant: if placement_idx() == idx {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Ghost
+                ) {
+                    for entry in placement_entries key |&(i, _)| i {
+                        Button(
+                            test_id: format!("ks-placement-{}", entry.peek().1),
+                            variant: move || {
+                                if placement_idx.get() == entry.peek().0 {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Ghost
+                                }
                             },
                             size: ButtonSize::Sm,
-                            on_press: move |_| placement_idx.set(idx),
-                            text { "{label}" }
+                            on_press: move |()| placement_idx.set(entry.peek().0),
+                        ) {
+                            Text(entry.peek().1)
                         }
                     }
                 }
-                text {
+                Text(
+                    move || {
+                        let lbl = PLACEMENTS[placement_idx.get() % PLACEMENTS.len()].0;
+                        format!(
+                            "Live anchored placement: {lbl} (top-layer CSS Anchor Positioning / Skia overlay with flip & shift)"
+                        )
+                    },
                     test_id: "ks-positioning-readout",
-                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                    "Live anchored placement: {active_placement.0} (top-layer CSS Anchor Positioning / Skia overlay with flip & shift)"
-                }
-                Separator {}
-                view {
-                    nv_style: TypedStyle::new()
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.ui.size)
+                            .line_height_ratio(theme.typography.ui.line_height)
+                            .color(theme.text.tertiary)
+                    },
+                )
+                Separator()
+                Node(
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(12.0)
                         .align_items(FlexAlign::FlexStart),
-                    Popover {
-                        test_id: Some("ks-popover".to_owned()),
-                        open: popover_open(),
-                        trigger_label: copy("Toggle Popover", pseudo),
-                        position_options: Some(pos_opts),
+                ) {
+                    Popover(
+                        test_id: "ks-popover",
+                        open: popover_open,
+                        trigger_label: move || copy("Toggle Popover", pseudo()),
+                        position_options: move || {
+                            let active = PLACEMENTS[placement_idx.get() % PLACEMENTS.len()];
+                            Some(PositionOptions {
+                                placement: active.1,
+                                offset: 8.0,
+                                flip: true,
+                                shift: true,
+                                viewport_padding: 8.0,
+                                ..Default::default()
+                            })
+                        },
                         on_open_change: move |next: bool| popover_open.set(next),
-                        view {
-                            nv_style: TypedStyle::new().flex_col().gap(6.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
-                                "Anchored Popover ({active_placement.0})"
-                            }
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                                "Anchored live to the trigger with collision flip & shift."
-                            }
+                    ) {
+                        Node(style: TypedStyle::new().flex_col().gap(6.0)) {
+                            Text(
+                                move || {
+                                    let lbl = PLACEMENTS[placement_idx.get() % PLACEMENTS.len()].0;
+                                    format!("Anchored Popover ({lbl})")
+                                },
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.ui.size)
+                                        .line_height_ratio(theme.typography.ui.line_height)
+                                        .font_weight(700)
+                                        .color(theme.text.primary)
+                                },
+                            )
+                            Text(
+                                "Anchored live to the trigger with collision flip & shift.",
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.ui.size)
+                                        .line_height_ratio(theme.typography.ui.line_height)
+                                        .color(theme.text.tertiary)
+                                },
+                            )
                         }
                     }
 
-                    DropdownMenu {
-                        test_id: Some("ks-dropdown".to_owned()),
-                        open: menu_open(),
-                        trigger_label: format!("Actions ({})", menu_selected()),
+                    DropdownMenu(
+                        test_id: "ks-dropdown",
+                        open: menu_open,
+                        trigger_label: move || format!("Actions ({})", menu_selected.get()),
                         items: menu_items,
                         on_open_change: move |next: bool| menu_open.set(next),
                         on_select: move |id: String| {
@@ -361,237 +448,101 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                                     .with_variant(ToastVariant::Info),
                             );
                         },
-                    }
+                    )
 
-                    Tooltip {
-                        test_id: Some("ks-tooltip".to_owned()),
-                        content: "Hover or focus accessible tooltip overlay".to_owned(),
-                        // Static content: the wrapper is the keyboard-focusable trigger.
+                    Tooltip(
+                        test_id: "ks-tooltip",
+                        content: "Hover or focus accessible tooltip overlay",
                         trigger: TooltipTrigger::Wrapper,
-                        view {
-                            nv_style: TypedStyle::new()
+                    ) {
+                        Node(style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
                                 .padding_xy(theme.spacing.md, theme.spacing.sm)
                                 .radius(theme.radius.md)
                                 .bg(theme.surface.base)
-                                .border(1.0, theme.border.default),
-                            text {
-                                nv_style: TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .font_weight(500)
-                                    .color(text_primary),
-                                "{copy(\"Hover / Focus Tooltip\", pseudo)}"
-                            }
+                                .border(1.0, theme.border.default)
+                        }) {
+                            Text(
+                                move || copy("Hover / Focus Tooltip", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.body.size)
+                                        .font_weight(500)
+                                        .color(theme.text.primary)
+                                },
+                            )
                         }
                     }
                 }
             }
 
-            // Top-Layer Portal Clip Escape (ABI v9 cross-platform portal reparenting)
-            Card {
-                test_id: Some("ks-portal-clip-card".to_owned()),
-                variant: CardVariant::Outlined,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                view {
-                    nv_style: TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .gap(8.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                        "{copy(\"Top-Layer Portal Reparenting\", pseudo)}"
-                    }
-                    Badge {
-                        label: "overflow: hidden".to_owned(),
-                        variant: BadgeVariant::Accent,
-                    }
-                }
-                text {
-                    nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                    "Overlays declared inside this narrow overflow: hidden box hoist into the root top layer across Skia, Web, and all native hosts."
-                }
-                view {
-                    test_id: "ks-portal-clip-box",
-                    nv_style: TypedStyle::new()
-                        .width_px(280.0)
-                        .min_height_px(104.0)
-                        .overflow(nativeview_dioxus::Overflow::Hidden)
-                        .padding(10.0)
-                        .radius(theme.radius.md)
-                        .bg(theme.surface.sunken)
-                        .border(1.0, theme.border.strong)
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(8.0),
-                    Popover {
-                        test_id: Some("ks-portal-clipped-popover".to_owned()),
-                        open: clipped_popover_open(),
-                        trigger_label: "Clipped Popover".to_owned(),
-                        position_options: Some(PositionOptions {
-                            placement: Placement::from_side_align(Side::Bottom, Alignment::Start),
-                            offset: 8.0,
-                            flip: true,
-                            shift: true,
-                            viewport_padding: 8.0,
-                            ..Default::default()
-                        }),
-                        on_open_change: move |next: bool| clipped_popover_open.set(next),
-                        view {
-                            nv_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
-                                "Escaped overflow: hidden"
-                            }
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                                "This anchored popover renders unclipped above its narrow overflow: hidden parent and stays interactive outside the parent clip box."
-                            }
-                            Button {
-                                test_id: Some("ks-portal-clipped-popover-close".to_owned()),
-                                variant: ButtonVariant::Secondary,
-                                size: ButtonSize::Sm,
-                                on_press: move |_| clipped_popover_open.set(false),
-                                text { "Got it" }
-                            }
-                        }
-                    }
-                    Popover {
-                        test_id: Some("ks-sticky-popover".to_owned()),
-                        open: sticky_popover_open(),
-                        close_on_escape: false,
-                        trigger_label: "Sticky Popover".to_owned(),
-                        on_open_change: move |next: bool| sticky_popover_open.set(next),
-                        view {
-                            nv_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
-                                "Ignores Escape"
-                            }
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                                "close_on_escape: false. Escape passes to the overlay beneath; an outside press still dismisses it."
-                            }
-                        }
-                    }
-                    Button {
-                        test_id: Some("ks-sticky-dialog-trigger".to_owned()),
-                        variant: ButtonVariant::Outline,
-                        size: ButtonSize::Sm,
-                        on_press: move |_| sticky_dialog_open.set(true),
-                        text { "Sticky Dialog" }
-                    }
-                    Dialog {
-                        test_id: Some("ks-sticky-dialog".to_owned()),
-                        open: sticky_dialog_open(),
-                        close_on_escape: false,
-                        close_on_backdrop: true,
-                        title: Some("Ignores Escape".to_owned()),
-                        description: Some("close_on_escape: false, close_on_backdrop: true. Escape keeps it open; a backdrop press closes it on every host.".to_owned()),
-                        on_open_change: move |next: bool| sticky_dialog_open.set(next),
-                        view {
-                            nv_style: TypedStyle::new().flex_row().padding_top(8.0),
-                            Button {
-                                test_id: Some("ks-sticky-dialog-close".to_owned()),
-                                variant: ButtonVariant::Secondary,
-                                size: ButtonSize::Sm,
-                                on_press: move |_| sticky_dialog_open.set(false),
-                                text { "Close" }
-                            }
-                        }
-                    }
-                    Button {
-                        test_id: Some("ks-portal-clipped-dialog-trigger".to_owned()),
-                        variant: ButtonVariant::Primary,
-                        size: ButtonSize::Sm,
-                        on_press: move |_| clipped_dialog_open.set(true),
-                        text { "Clipped Dialog" }
-                    }
-                    Button {
-                        test_id: Some("ks-portal-clipped-toast-trigger".to_owned()),
-                        variant: ButtonVariant::Outline,
-                        size: ButtonSize::Sm,
-                        on_press: move |_| {
-                            toast.push(
-                                ToastOptions::new("Manual Top-Layer Toast")
-                                    .with_description("Non-blocking toast: outside clicks & Escape do not dismiss it.")
-                                    .with_variant(ToastVariant::Info),
-                            );
-                        },
-                        text { "Manual Toast" }
-                    }
-                    Dialog {
-                        test_id: Some("ks-portal-clipped-dialog".to_owned()),
-                        open: clipped_dialog_open(),
-                        title: Some("Hoisted Modal Dialog".to_owned()),
-                        description: Some("Declared inside ks-portal-clip-box (overflow: hidden) yet centered in the root top layer with backdrop scroll lock.".to_owned()),
-                        on_open_change: move |next: bool| clipped_dialog_open.set(next),
-                        on_close: move |_| clipped_dialog_open.set(false),
-                        view {
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
-                            Button {
-                                test_id: Some("ks-portal-clipped-dialog-close".to_owned()),
-                                variant: ButtonVariant::Primary,
-                                size: ButtonSize::Sm,
-                                on_press: move |_| clipped_dialog_open.set(false),
-                                text { "Close Portal Dialog" }
-                            }
-                        }
-                    }
-                }
-            }
+            PortalClipDemoCard(pseudo: pseudo)
 
-            DesktopMenuDemoCard { handle }
+            DesktopMenuDemoCard(handle: handle)
 
             // Active Overlays
-            Dialog {
-                test_id: Some("ks-dialog".to_owned()),
-                open: dialog_open(),
-                title: Some(copy("Confirm Deployment", pseudo)),
-                description: Some(copy("Dialog isolates keyboard focus and restores focus on close.", pseudo)),
+            Dialog(
+                test_id: "ks-dialog",
+                open: dialog_open,
+                title: move || Some(copy("Confirm Deployment", pseudo())),
+                description: move || Some(copy("Dialog isolates keyboard focus and restores focus on close.", pseudo())),
                 on_open_change: move |next: bool| dialog_open.set(next),
-                on_close: move |_| dialog_open.set(false),
-                view {
-                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
-                    Button {
-                        test_id: Some("ks-dialog-close".to_owned()),
+                on_close: move |()| dialog_open.set(false),
+            ) {
+                Node(
+                    style: TypedStyle::new()
+                        .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0)
+                        .padding_top(8.0),
+                ) {
+                    Button(
+                        test_id: "ks-dialog-close",
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| dialog_open.set(false),
-                        text { "{copy(\"Close Dialog\", pseudo)}" }
+                        on_press: move |()| dialog_open.set(false),
+                    ) {
+                        Text(move || copy("Close Dialog", pseudo()))
                     }
                 }
             }
 
-            Modal {
-                test_id: Some("ks-modal".to_owned()),
-                open: modal_open(),
-                title: Some(copy("Inspect NV Surface", pseudo)),
-                description: Some(copy("Modal alias shares the same focus-trapped Dialog surface.", pseudo)),
+            Modal(
+                test_id: "ks-modal",
+                open: modal_open,
+                title: move || Some(copy("Inspect NV Surface", pseudo())),
+                description: move || Some(copy("Modal alias shares the same focus-trapped Dialog surface.", pseudo())),
                 on_open_change: move |next: bool| modal_open.set(next),
-                on_close: move |_| modal_open.set(false),
-                view {
-                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).padding_top(8.0),
-                    Button {
-                        test_id: Some("ks-modal-close".to_owned()),
+                on_close: move |()| modal_open.set(false),
+            ) {
+                Node(
+                    style: TypedStyle::new()
+                        .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0)
+                        .padding_top(8.0),
+                ) {
+                    Button(
+                        test_id: "ks-modal-close",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| modal_open.set(false),
-                        text { "{copy(\"Dismiss Modal\", pseudo)}" }
+                        on_press: move |()| modal_open.set(false),
+                    ) {
+                        Text(move || copy("Dismiss Modal", pseudo()))
                     }
                 }
             }
 
-            BottomSheet {
-                test_id: Some("ks-bottom-sheet".to_owned()),
-                open: sheet_open(),
+            BottomSheet(
+                test_id: "ks-bottom-sheet",
+                open: sheet_open,
                 detents: vec![SheetDetent::Peek, SheetDetent::Half, SheetDetent::Full],
-                initial_detent: sheet_detent_idx(),
+                initial_detent: sheet_detent_idx,
                 viewport_height: 760.0,
-                title: Some(copy("Multi-Detent BottomSheet", pseudo)),
-                on_dismiss: move |_| sheet_open.set(false),
+                title: move || Some(copy("Multi-Detent BottomSheet", pseudo())),
+                on_dismiss: move |()| sheet_open.set(false),
                 on_detent_change: move |d: SheetDetent| {
                     let (idx, lbl) = match d {
                         SheetDetent::Peek => (Some(0), "Peek (25%)"),
@@ -604,21 +555,30 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     }
                     sheet_detent_label.set(lbl.to_owned());
                 },
-                view {
-                    nv_style: TypedStyle::new()
+            ) {
+                Node(
+                    style: TypedStyle::new()
                         .flex_col()
                         .align_items(FlexAlign::FlexStart)
                         .gap(10.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
-                        "Active detent: {sheet_detent_label}"
-                    }
-                    Button {
-                        test_id: Some("ks-sheet-close".to_owned()),
+                ) {
+                    Text(
+                        move || format!("Active detent: {}", sheet_detent_label.get()),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.ui.size)
+                                .line_height_ratio(theme.typography.ui.line_height)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Button(
+                        test_id: "ks-sheet-close",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| sheet_open.set(false),
-                        text { "{copy(\"Close Sheet\", pseudo)}" }
+                        on_press: move |()| sheet_open.set(false),
+                    ) {
+                        Text(move || copy("Close Sheet", pseudo()))
                     }
                 }
             }

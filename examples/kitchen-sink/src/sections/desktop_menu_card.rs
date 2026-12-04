@@ -4,18 +4,23 @@
 //! and degrades gracefully on Web / mobile hosts where `capabilities()` honestly reports all `false`.
 
 use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_app::use_direct_host;
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconFrame,
     TrayIconSpec,
 };
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, use_toast, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
     CardVariant, ToastOptions, ToastVariant,
 };
+use nativeview_view::{component, view, View};
 
 use crate::i18n_copy::copy;
+use crate::sections::tv_focus_group;
 use crate::shell::AppHandle;
 
 pub const KS_MENU_INCREMENT: u32 = 1001;
@@ -52,102 +57,110 @@ fn build_demo_tray_rgba() -> Vec<u8> {
     buf
 }
 
+fn cap_variant(ok: bool) -> BadgeVariant {
+    if ok {
+        BadgeVariant::Accent
+    } else {
+        BadgeVariant::Neutral
+    }
+}
+
 #[component]
-pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
-    let theme = use_theme();
-    let snap = handle.read_state();
-    let pseudo = snap.pseudo_locale;
-    let caps = snap.desktop_menu_caps;
-    let mut toast = use_toast();
-    let mut ctx_req_seq = use_signal(|| 1u64);
+pub fn DesktopMenuDemoCard(handle: AppHandle) -> impl View {
+    let toast = use_toast();
+    let ctx_req_seq = LocalSignal::new(1u64);
     let direct_host = use_direct_host();
     let install_host = direct_host.clone();
     let context_host = direct_host.clone();
     let tray_host = direct_host;
 
-    let text_primary = theme.text.primary;
-    let text_muted = theme.text.tertiary;
-    let cap_variant = |ok: bool| {
-        if ok {
-            BadgeVariant::Accent
-        } else {
-            BadgeVariant::Neutral
-        }
-    };
-    let install_btn_label = if snap.desktop_menu_installed {
-        copy("Reinstall OS Menu", pseudo)
-    } else {
-        copy("Install Native Menu", pseudo)
-    };
-    let tray_btn_label = if snap.desktop_tray_active {
-        copy("Remove Tray Icon", pseudo)
-    } else {
-        copy("Toggle System Tray", pseudo)
-    };
+    let pseudo = move || handle.read_state().pseudo_locale;
 
-    rsx! {
-        Card {
-            test_id: Some("ks-desktop-menu-card".to_owned()),
+    view! {
+        Card(
+            test_id: "ks-desktop-menu-card",
             variant: CardVariant::Outlined,
-            padding: Some(16.0),
-            gap: Some(12.0),
-            view {
-                nv_style: TypedStyle::new()
+            padding: 16.0,
+            gap: 12.0,
+        ) {
+            Node(
+                style: TypedStyle::new()
                     .flex_row()
                     .flex_wrap(FlexWrap::Wrap)
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(8.0),
-                text {
-                    nv_style: TypedStyle::new()
-                        .font_size(theme.typography.title.size)
-                        .line_height_ratio(theme.typography.title.line_height)
-                        .font_weight(700)
-                        .color(text_primary),
-                    "{copy(\"Native Desktop Menu, Context Menu & System Tray\", pseudo)}"
-                }
-                Badge {
-                    test_id: Some("ks-desktop-menu-last-event".to_owned()),
-                    label: format!("Last Event: {}", snap.desktop_menu_last_event),
+            ) {
+                Text(
+                    move || copy("Native Desktop Menu, Context Menu & System Tray", pseudo()),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.title.size)
+                            .line_height_ratio(theme.typography.title.line_height)
+                            .font_weight(700)
+                            .color(theme.text.primary)
+                    },
+                )
+                Badge(
+                    test_id: "ks-desktop-menu-last-event",
+                    label: move || format!("Last Event: {}", handle.read_state().desktop_menu_last_event),
                     variant: BadgeVariant::Neutral,
-                }
+                )
             }
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.ui.size)
-                    .line_height_ratio(theme.typography.ui.line_height)
-                    .color(text_muted),
-                "Direct-FFI `nativeview-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile."
-            }
-            view {
+            Text(
+                "Direct-FFI `nativeview-desktop-menu` (`0x0017`): native OS menu bars, non-blocking context menus, and tray icons on desktop; honest all-Off fallback on Web/mobile.",
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.ui.size)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .color(theme.text.tertiary)
+                },
+            )
+            Node(
                 test_id: "ks-desktop-menu-caps",
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                Badge {
-                    label: format!("App Menu: {}", if caps.has_app_menu_bar { "On" } else { "Off" }),
-                    variant: cap_variant(caps.has_app_menu_bar),
-                }
-                Badge {
-                    label: format!("Window Menu: {}", if caps.has_window_menu_bar { "On" } else { "Off" }),
-                    variant: cap_variant(caps.has_window_menu_bar),
-                }
-                Badge {
-                    label: format!("Context Menu: {}", if caps.has_native_context_menu { "On" } else { "Off" }),
-                    variant: cap_variant(caps.has_native_context_menu),
-                }
-                Badge {
-                    label: format!("System Tray: {}", if caps.has_system_tray { "On" } else { "Off" }),
-                    variant: cap_variant(caps.has_system_tray),
-                }
+                style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
+            ) {
+                Badge(
+                    label: move || {
+                        let on = handle.read_state().desktop_menu_caps.has_app_menu_bar;
+                        format!("App Menu: {}", if on { "On" } else { "Off" })
+                    },
+                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_app_menu_bar),
+                )
+                Badge(
+                    label: move || {
+                        let on = handle.read_state().desktop_menu_caps.has_window_menu_bar;
+                        format!("Window Menu: {}", if on { "On" } else { "Off" })
+                    },
+                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_window_menu_bar),
+                )
+                Badge(
+                    label: move || {
+                        let on = handle.read_state().desktop_menu_caps.has_native_context_menu;
+                        format!("Context Menu: {}", if on { "On" } else { "Off" })
+                    },
+                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_native_context_menu),
+                )
+                Badge(
+                    label: move || {
+                        let on = handle.read_state().desktop_menu_caps.has_system_tray;
+                        format!("System Tray: {}", if on { "On" } else { "Off" })
+                    },
+                    variant: move || cap_variant(handle.read_state().desktop_menu_caps.has_system_tray),
+                )
             }
-            view {
-                nv_table: crate::sections::tv_focus_group("ks-desktop-menu-shelf"),
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                Button {
-                    test_id: Some("ks-desktop-menu-install".to_owned()),
+            Node(
+                with: tv_focus_group("ks-desktop-menu-shelf"),
+                style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+            ) {
+                Button(
+                    test_id: "ks-desktop-menu-install",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let live_caps = handle.read_state().desktop_menu_caps;
+                    on_press: move |()| {
+                        let live_caps = handle.peek_state().desktop_menu_caps;
                         if let Some(env) = install_host.peek_env() {
                             // SAFETY: `env` stays alive while bound by the active host.
                             let client = unsafe {
@@ -197,16 +210,24 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                             );
                         }
                     },
-                    text { "{install_btn_label}" }
+                ) {
+                    Text(move || {
+                        let st = handle.read_state();
+                        if st.desktop_menu_installed {
+                            copy("Reinstall OS Menu", st.pseudo_locale)
+                        } else {
+                            copy("Install Native Menu", st.pseudo_locale)
+                        }
+                    })
                 }
-                Button {
-                    test_id: Some("ks-desktop-menu-context".to_owned()),
+                Button(
+                    test_id: "ks-desktop-menu-context",
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let req_id = ctx_req_seq();
+                    on_press: move |()| {
+                        let req_id = ctx_req_seq.peek();
                         ctx_req_seq.set(req_id.saturating_add(1));
-                        let live_caps = handle.read_state().desktop_menu_caps;
+                        let live_caps = handle.peek_state().desktop_menu_caps;
                         if live_caps.has_native_context_menu
                             && let Some(env) = context_host.peek_env()
                         {
@@ -241,14 +262,15 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                 .with_variant(ToastVariant::Info),
                         );
                     },
-                    text { "{copy(\"Open Context Menu\", pseudo)}" }
+                ) {
+                    Text(move || copy("Open Context Menu", pseudo()))
                 }
-                Button {
-                    test_id: Some("ks-desktop-menu-tray".to_owned()),
+                Button(
+                    test_id: "ks-desktop-menu-tray",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let st = handle.read_state();
+                    on_press: move |()| {
+                        let st = handle.peek_state();
                         let active = st.desktop_tray_active;
                         let live_caps = st.desktop_menu_caps;
                         if live_caps.has_system_tray
@@ -308,7 +330,15 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                 .with_variant(ToastVariant::Info),
                         );
                     },
-                    text { "{tray_btn_label}" }
+                ) {
+                    Text(move || {
+                        let st = handle.read_state();
+                        if st.desktop_tray_active {
+                            copy("Remove Tray Icon", st.pseudo_locale)
+                        } else {
+                            copy("Toggle System Tray", st.pseudo_locale)
+                        }
+                    })
                 }
             }
         }

@@ -1,165 +1,197 @@
-//! Inline issue detail, `<ActionForm<RenameIssue>>`, and comments panel for `IssuesApp`.
+//! Inline issue detail, `<UiActionForm<RenameIssue>>`, and comments panel for `IssuesApp`.
 
-use dioxus_core::EventHandler;
-use nativeview_dioxus::prelude::*;
 use nativeview_example_issues_api::{
     AddComment, Comment, Issue, ListComments, RenameIssue,
 };
 use nativeview_query::QueryOptions;
-use nativeview_query_dioxus::prelude::*;
+use nativeview_query_view::prelude::*;
+use nativeview_reactive::{Callback, Memo};
+use nativeview_style::TypedStyle;
 use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, View};
 
+use crate::action_form_ui::UiActionForm;
 use crate::state_badge;
 
 #[component]
 pub(crate) fn IssueDetailPanel(
     issue: Issue,
-    on_dismiss: EventHandler<()>,
-    on_renamed: EventHandler<Issue>,
-) -> Element {
-    let theme = use_theme();
-    let fg = theme.text.primary;
-    let muted = theme.text.secondary;
-    let border = theme.border.default;
-    let subtle_bg = theme.surface.subtle;
+    #[prop(into)] on_dismiss: Callback<()>,
+    #[prop(into)] on_renamed: Callback<Issue>,
+) -> impl View {
     let id_num = issue.id.0;
     let (badge_label, badge_variant) = state_badge(issue.state);
+    let initial_title = issue.title.clone();
 
     let comments_query = use_query_with::<ListComments>(
         issue.id,
         QueryOptions::default().stale_time_ms(30_000),
     );
-    let comments: Vec<Comment> = comments_query
-        .data()
-        .map(|arc| (*arc).clone())
-        .unwrap_or_default();
+    let comments = Memo::new(move || {
+        comments_query
+            .data()
+            .map(|arc| (*arc).clone())
+            .unwrap_or_default()
+    });
 
-    rsx! {
-        Card {
-            test_id: "issue-detail-panel".to_owned(),
+    view! {
+        Card(
+            test_id: "issue-detail-panel",
             variant: CardVariant::Elevated,
-            padding: Some(18.0),
-            gap: Some(14.0),
-
-            Row {
-                justify: Some("space-between".to_owned()),
-                Row {
-                    gap: Some(8.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(16.0).font_weight(700).color(fg),
-                        "Issue #{id_num}"
-                    }
-                    Badge {
-                        label: badge_label.to_owned(),
-                        variant: badge_variant,
-                    }
+            padding: 18.0,
+            gap: 14.0,
+        ) {
+            Row(justify: "space-between") {
+                Row(gap: 8.0) {
+                    Text(
+                        format!("Issue #{id_num}"),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(16.0)
+                                .font_weight(700)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Badge(label: badge_label, variant: badge_variant)
                 }
-                Button {
-                    test_id: "issue-detail-close-btn".to_owned(),
+                Button(
+                    test_id: "issue-detail-close-btn",
                     variant: ButtonVariant::Ghost,
                     size: ButtonSize::Sm,
-                    on_press: move |_| on_dismiss.call(()),
-                    "Done"
+                    on_press: move |()| on_dismiss.call(()),
+                ) {
+                    Text("Done")
                 }
             }
 
-            ActionForm::<RenameIssue> {
-                test_id: "rename-issue-form".to_owned(),
-                action: "/issues/rename".to_owned(),
-                persist_key: Some(format!("nv-issues-rename-{id_num}")),
+            UiActionForm::<RenameIssue>(
+                test_id: "rename-issue-form",
+                action: "/issues/rename",
+                persist_key: format!("nv-issues-rename-{id_num}"),
                 on_success: move |updated: Issue| {
                     on_renamed.call(updated);
                 },
-                FormHiddenField {
-                    name: "id".to_owned(),
-                    value: id_num.to_string(),
-                }
-                FormField {
-                    name: "title".to_owned(),
-                    test_id: "rename-title-input".to_owned(),
-                    label: "Title".to_owned(),
-                    initial_value: Some(issue.title.clone()),
+            ) {
+                FormHiddenField(name: "id", value: id_num.to_string())
+                FormField(
+                    name: "title",
+                    test_id: "rename-title-input",
+                    label: "Title",
+                    initial_value: initial_title,
                     required: true,
-                }
-                Row {
-                    justify: Some("flex-end".to_owned()),
-                    FormSubmitButton {
-                        test_id: "rename-submit-btn".to_owned(),
+                )
+                Row(justify: "flex-end") {
+                    FormSubmitButton(
+                        test_id: "rename-submit-btn",
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
-                        "Save Title"
+                    ) {
+                        Text("Save Title")
                     }
                 }
             }
 
-            Separator {}
+            Separator()
 
-            Col {
-                gap: Some(8.0),
-                text {
-                    nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
-                    "Comments ({comments.len()})"
-                }
+            Col(gap: 8.0) {
+                Text(
+                    move || format!("Comments ({})", comments.with(Vec::len)),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(13.0)
+                            .font_weight(600)
+                            .color(theme.text.secondary)
+                    },
+                )
                 if comments_query.is_loading() {
-                    text {
-                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
-                        "Loading comments..."
-                    }
-                } else if comments.is_empty() {
-                    text {
+                    Text(
+                        "Loading comments...",
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(13.0)
+                                .color(theme.text.secondary)
+                        },
+                    )
+                } else if comments.with(Vec::is_empty) {
+                    Text(
+                        "No comments yet.",
                         test_id: "comments-empty",
-                        nv_style: TypedStyle::new().font_size(13.0).color(muted),
-                        "No comments yet."
-                    }
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(13.0)
+                                .color(theme.text.secondary)
+                        },
+                    )
                 } else {
-                    for comment in comments {
-                        view {
-                            key: "{comment.id.0}",
-                            test_id: "comment-row-{comment.id.0}",
-                            nv_style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .padding(10.0)
-                                .radius(8.0)
-                                .border(1.0, border)
-                                .bg(subtle_bg)
-                                .flex_col()
-                                .gap(4.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
-                                "{comment.author}"
-                            }
-                            text {
-                                nv_style: TypedStyle::new().font_size(14.0).color(fg),
-                                "{comment.body}"
+                    for comment in comments key |c: &Comment| c.id.0 {
+                        {
+                            let cid = comment.peek().id.0;
+                            view! {
+                                Node(
+                                    test_id: format!("comment-row-{cid}"),
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .width_pct(100.0)
+                                            .padding(10.0)
+                                            .radius(8.0)
+                                            .border(1.0, theme.border.default)
+                                            .bg(theme.surface.subtle)
+                                            .flex_col()
+                                            .gap(4.0)
+                                    },
+                                ) {
+                                    Text(
+                                        move || comment.with(|c| c.author.clone()),
+                                        style: move || {
+                                            let theme = use_theme();
+                                            TypedStyle::new()
+                                                .font_size(12.0)
+                                                .font_weight(600)
+                                                .color(theme.text.secondary)
+                                        },
+                                    )
+                                    Text(
+                                        move || comment.with(|c| c.body.clone()),
+                                        style: move || {
+                                            let theme = use_theme();
+                                            TypedStyle::new()
+                                                .font_size(14.0)
+                                                .color(theme.text.primary)
+                                        },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            ActionForm::<AddComment> {
-                test_id: "add-comment-form".to_owned(),
-                action: "/issues/comment".to_owned(),
-                persist_key: Some(format!("nv-issues-comment-{id_num}")),
+            UiActionForm::<AddComment>(
+                test_id: "add-comment-form",
+                action: "/issues/comment",
+                persist_key: format!("nv-issues-comment-{id_num}"),
                 reset_on_success: true,
-                FormHiddenField {
-                    name: "issue_id".to_owned(),
-                    value: id_num.to_string(),
-                }
-                FormField {
-                    name: "body".to_owned(),
-                    test_id: "comment-body-input".to_owned(),
-                    label: "Add Comment".to_owned(),
-                    placeholder: "Share an update...".to_owned(),
+            ) {
+                FormHiddenField(name: "issue_id", value: id_num.to_string())
+                FormField(
+                    name: "body",
+                    test_id: "comment-body-input",
+                    label: "Add Comment",
+                    placeholder: "Share an update...",
                     required: true,
-                }
-                Row {
-                    justify: Some("flex-end".to_owned()),
-                    FormSubmitButton {
-                        test_id: "comment-submit-btn".to_owned(),
+                )
+                Row(justify: "flex-end") {
+                    FormSubmitButton(
+                        test_id: "comment-submit-btn",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
-                        "Post Comment"
+                    ) {
+                        Text("Post Comment")
                     }
                 }
             }
