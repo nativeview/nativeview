@@ -1,0 +1,507 @@
+//! Sound `ErrorContext` (non-unwinding `throw_error` + `#[cfg(panic = "unwind")]` capture)
+//! and many-to-many `SuspenseContext` with descendant-owned RAII `SuspendGuard`.
+
+use core::fmt;
+use core::panic::Location;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use crate::ids::ScopeId;
+use crate::runtime::{with_runtime, RuntimeInner};
+use crate::scope::{provide_context, provide_context_in_scope};
+use crate::signal::{Callback, Trigger};
+
+// ===========================================================================
+// ErrorContext, UiError, CapturedError, UiErrorReport, ErrorBoundaryReset
+// ===========================================================================
+
+/// Structured UI error carrying a message and optional `file:line:col` caller location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiError {
+    pub message: String,
+    pub source_location: Option<String>,
+}
+
+impl UiError {
+    /// Creates a [`UiError`] capturing the caller's `file:line:column` location.
+    #[track_caller]
+    pub fn new(message: impl Into<String>) -> Self {
+        let loc = Location::caller();
+        Self {
+            message: message.into(),
+            source_location: Some(format!("{}:{}:{}", loc.file(), loc.line(), loc.column())),
+        }
+    }
+
+    /// Creates a [`UiError`] with an explicit source location override.
+    pub fn with_location(message: impl Into<String>, source_location: Option<String>) -> Self {
+        Self {
+            message: message.into(),
+            source_location,
+        }
+    }
+}
+
+impl fmt::Display for UiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for UiError {}
+
+/// Convenience constructor recording the caller's source location.
+#[track_caller]
+#[inline]
+pub fn ui_error(message: impl Into<String>) -> UiError {
+    UiError::new(message)
+}
+
+/// Type-erased, cloneable error or caught panic payload delivered to an [`ErrorContext`].
+#[derive(Clone)]
+pub struct CapturedError {
+    inner: Rc<CapturedErrorInner>,
+}
+
+enum CapturedErrorInner {
+    Error(Box<dyn std::error::Error + 'static>),
+    Panic(String),
+}
+
+impl CapturedError {
+    /// Wraps any `std::error::Error + 'static` into a [`CapturedError`].
+    pub fn from_error<E: std::error::Error + 'static>(err: E) -> Self {
+        Self {
+            inner: Rc::new(CapturedErrorInner::Error(Box::new(err))),
+        }
+    }
+
+    /// Wraps a caught panic payload (`Box<dyn Any + Send>`) into a [`CapturedError`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "catch_unwind delivers Box<dyn Any + Send>; downcasting to &str/String is the standard panic payload extraction boundary"
+    )]
+    pub fn from_panic_payload(payload: Box<dyn Any + Send>) -> Self {
+        let msg = if let Some(s) = payload.downcast_ref::<&str>() {
+            format!("Encountered panic: {s}")
+        } else if let Some(s) = payload.downcast_ref::<String>() {
+            format!("Encountered panic: {s}")
+        } else {
+            "Encountered panic: <non-string payload>".to_string()
+        };
+        Self {
+            inner: Rc::new(CapturedErrorInner::Panic(msg)),
+        }
+    }
+
+    /// Attempts to downcast the underlying error to concrete type `E`.
+    #[inline]
+    pub fn downcast_ref<E: std::error::Error + 'static>(&self) -> Option<&E> {
+        match &*self.inner {
+            CapturedErrorInner::Error(err) => err.downcast_ref::<E>(),
+            CapturedErrorInner::Panic(_) => None,
+        }
+    }
+
+    /// Returns `true` if this error originated from a caught Rust panic.
+    #[inline]
+    pub fn is_panic(&self) -> bool {
+        matches!(&*self.inner, CapturedErrorInner::Panic(_))
+    }
+}
+
+impl<E: std::error::Error + 'static> From<E> for CapturedError {
+    #[inline]
+    fn from(err: E) -> Self {
+        Self::from_error(err)
+    }
+}
+
+impl fmt::Display for CapturedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &*self.inner {
+            CapturedErrorInner::Error(e) => fmt::Display::fmt(e, f),
+            CapturedErrorInner::Panic(msg) => f.write_str(msg),
+        }
+    }
+}
+
+impl fmt::Debug for CapturedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &*self.inner {
+            CapturedErrorInner::Error(e) => fmt::Debug::fmt(e, f),
+            CapturedErrorInner::Panic(msg) => write!(f, "CapturedError::Panic({msg:?})"),
+        }
+    }
+}
+
+/// Structured diagnostic report passed to `ErrorBoundary` fallbacks and `on_error` hooks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiErrorReport {
+    pub message: String,
+    pub source_location: Option<String>,
+    pub reset_count: u32,
+    pub is_panic: bool,
+}
+
+impl UiErrorReport {
+    pub fn from_captured(error: &CapturedError, reset_count: u32) -> Self {
+        if let Some(ui_err) = error.downcast_ref::<UiError>() {
+            return Self {
+                message: ui_err.message.clone(),
+                source_location: ui_err.source_location.clone(),
+                reset_count,
+                is_panic: false,
+            };
+        }
+        Self {
+            message: error.to_string(),
+            source_location: None,
+            reset_count,
+            is_panic: error.is_panic(),
+        }
+    }
+}
+
+struct ErrorContextInner {
+    boundary_scope: ScopeId,
+    pending_error: Option<CapturedError>,
+    tripped: bool,
+    trigger: Trigger,
+}
+
+/// Context provided by an `ErrorBoundary` capturing descendant `throw_error` calls and panics.
+#[derive(Clone)]
+pub struct ErrorContext {
+    inner: Rc<RefCell<ErrorContextInner>>,
+}
+
+impl PartialEq for ErrorContext {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+impl Eq for ErrorContext {}
+
+impl ErrorContext {
+    /// Creates an [`ErrorContext`] anchored to `boundary_scope`.
+    pub fn new_in_scope(boundary_scope: ScopeId) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(ErrorContextInner {
+                boundary_scope,
+                pending_error: None,
+                tripped: false,
+                trigger: Trigger::new_in_scope(boundary_scope),
+            })),
+        }
+    }
+
+    /// Creates and provides an [`ErrorContext`] in the current scope.
+    pub fn provide() -> Self {
+        let scope = crate::scope::current_scope_id();
+        let ctx = Self::new_in_scope(scope);
+        provide_context(ctx.clone());
+        ctx
+    }
+
+    /// Creates and provides an [`ErrorContext`] in an explicit `scope`.
+    pub fn provide_in_scope(scope: ScopeId) -> Self {
+        let ctx = Self::new_in_scope(scope);
+        provide_context_in_scope(scope, ctx.clone());
+        ctx
+    }
+
+    #[inline]
+    pub fn boundary_scope(&self) -> ScopeId {
+        self.inner.borrow().boundary_scope
+    }
+
+    /// Returns `true` if this boundary is currently tripped (tracks reactive trigger).
+    #[inline]
+    pub fn is_tripped(&self) -> bool {
+        let (tripped, trigger) = {
+            let g = self.inner.borrow();
+            (g.tripped, g.trigger)
+        };
+        trigger.track();
+        tripped
+    }
+
+    /// Untracked check of whether this boundary is currently tripped.
+    #[inline]
+    pub fn is_tripped_untracked(&self) -> bool {
+        self.inner.borrow().tripped
+    }
+
+    /// Returns the currently captured error (tracks reactive trigger).
+    pub fn error(&self) -> Option<CapturedError> {
+        let (err, trigger) = {
+            let g = self.inner.borrow();
+            (g.pending_error.clone(), g.trigger)
+        };
+        trigger.track();
+        err
+    }
+
+    /// Untracked peek at the captured error.
+    pub fn peek_error(&self) -> Option<CapturedError> {
+        self.inner.borrow().pending_error.clone()
+    }
+
+    /// Takes the pending error while keeping `tripped == true` (used by `ErrorBoundary::mount`).
+    pub fn take_pending_error(&self) -> Option<CapturedError> {
+        self.inner.borrow_mut().pending_error.take()
+    }
+
+    /// Records `error`, marks this boundary tripped, and notifies subscribers.
+    pub fn record_error(&self, error: CapturedError) {
+        let trigger = {
+            let mut g = self.inner.borrow_mut();
+            g.pending_error = Some(error);
+            g.tripped = true;
+            g.trigger
+        };
+        trigger.notify();
+    }
+
+    /// Clears captured errors, resets `tripped = false`, and notifies subscribers so the
+    /// boundary cleanly remounts its protected subtree.
+    pub fn clear_errors(&self) {
+        let trigger = {
+            let mut g = self.inner.borrow_mut();
+            g.pending_error = None;
+            g.tripped = false;
+            g.trigger
+        };
+        trigger.notify();
+    }
+}
+
+/// Cloneable recovery handle delivered to `ErrorBoundary` fallback UIs.
+#[derive(Clone)]
+pub struct ErrorBoundaryReset {
+    context: ErrorContext,
+    reset_count: Rc<Cell<u32>>,
+    on_reset: Option<Callback<u32>>,
+}
+
+impl PartialEq for ErrorBoundaryReset {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.context == other.context && Rc::ptr_eq(&self.reset_count, &other.reset_count)
+    }
+}
+
+impl ErrorBoundaryReset {
+    pub fn new(context: ErrorContext, on_reset: Option<Callback<u32>>) -> Self {
+        Self {
+            context,
+            reset_count: Rc::new(Cell::new(0)),
+            on_reset,
+        }
+    }
+
+    pub fn reset(&self) {
+        let next = self.reset_count.get().saturating_add(1);
+        self.reset_count.set(next);
+        if let Some(cb) = self.on_reset {
+            let _ = cb.try_call(next);
+        }
+        self.context.clear_errors();
+    }
+
+    #[inline]
+    pub fn reset_count(&self) -> u32 {
+        self.reset_count.get()
+    }
+}
+
+/// Throws `error` into the current scope: marks the current scope `faulted = true` and records
+/// the error on the nearest **non-tripped** enclosing [`ErrorContext`] (works identically on
+/// `wasm32` with `panic = "abort"` and native!).
+pub fn throw_error(error: impl Into<CapturedError>) {
+    let captured = error.into();
+    with_runtime(|rt| {
+        let sid = rt.current_scope.get();
+        report_error_in_scope(rt, sid, captured);
+    });
+}
+
+/// Convenience helper throwing a [`UiError`] with caller source location.
+#[track_caller]
+#[inline]
+pub fn throw_ui_error(message: impl Into<String>) {
+    throw_error(UiError::new(message));
+}
+
+/// Internal helper marking `scope` faulted and routing `error` to the nearest non-tripped
+/// enclosing [`ErrorContext`] (or `runtime.unhandled_error` if none exists).
+pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error: CapturedError) {
+    let target_ctx = {
+        let mut core = rt.core.borrow_mut();
+        core.mark_scope_faulted(scope);
+        core.scopes
+            .find_context_matching::<ErrorContext, ErrorContext>(scope, |_sid, ctx| {
+                (!ctx.is_tripped_untracked()).then(|| ctx.clone())
+            })
+    };
+    if let Some(ctx) = target_ctx {
+        ctx.record_error(error);
+    } else {
+        rt.core.borrow_mut().unhandled_error = Some(error);
+    }
+}
+
+/// Executes `f`, capturing Rust unwind panics on unwind-capable targets (`#[cfg(panic = "unwind")]`)
+/// and running directly on abort targets (`wasm32`).
+#[inline]
+pub fn catch_boundary_panic<R>(f: impl FnOnce() -> R) -> Result<R, CapturedError> {
+    #[cfg(panic = "unwind")]
+    {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+            .map_err(CapturedError::from_panic_payload)
+    }
+    #[cfg(not(panic = "unwind"))]
+    {
+        Ok(f())
+    }
+}
+
+// ===========================================================================
+// SuspenseContext & RAII SuspendGuard (Many-to-Many, Zero Deadlock)
+// ===========================================================================
+
+struct SuspenseInner {
+    pending_count: usize,
+    trigger: Trigger,
+}
+
+/// Many-to-many suspense boundary context tracking active descendant [`SuspendGuard`]s.
+///
+/// Multiple boundaries can wait on one shared fetch, and disposing any suspending descendant
+/// (e.g. via a sibling `ErrorBoundary`) drops its [`SuspendGuard`] automatically — zero deadlock!
+#[derive(Clone)]
+pub struct SuspenseContext {
+    inner: Rc<RefCell<SuspenseInner>>,
+}
+
+impl PartialEq for SuspenseContext {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+impl Eq for SuspenseContext {}
+
+impl SuspenseContext {
+    pub fn new() -> Self {
+        Self::new_in_scope(crate::scope::current_scope_id())
+    }
+
+    pub fn new_in_scope(scope: ScopeId) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(SuspenseInner {
+                pending_count: 0,
+                trigger: Trigger::new_in_scope(scope),
+            })),
+        }
+    }
+
+    /// Creates and provides a [`SuspenseContext`] on the current scope.
+    pub fn provide() -> Self {
+        let ctx = Self::new();
+        provide_context(ctx.clone());
+        ctx
+    }
+
+    /// Returns `true` while `pending_count > 0`, subscribing the active observer to transitions.
+    #[inline]
+    pub fn is_suspended(&self) -> bool {
+        let (count, trigger) = {
+            let g = self.inner.borrow();
+            (g.pending_count, g.trigger)
+        };
+        trigger.track();
+        count > 0
+    }
+
+    /// Current active [`SuspendGuard`] count (tracks reactive trigger).
+    #[inline]
+    pub fn pending_count(&self) -> usize {
+        let (count, trigger) = {
+            let g = self.inner.borrow();
+            (g.pending_count, g.trigger)
+        };
+        trigger.track();
+        count
+    }
+
+    /// Untracked check of whether `pending_count > 0`.
+    #[inline]
+    pub fn is_suspended_untracked(&self) -> bool {
+        self.inner.borrow().pending_count > 0
+    }
+
+    /// Acquires an RAII [`SuspendGuard`] owned by the calling descendant scope/effect.
+    pub fn suspend(&self) -> SuspendGuard {
+        let notify_trigger = {
+            let mut g = self.inner.borrow_mut();
+            let prev = g.pending_count;
+            g.pending_count = prev.saturating_add(1);
+            (prev == 0).then_some(g.trigger)
+        };
+        if let Some(t) = notify_trigger {
+            t.notify();
+        }
+        SuspendGuard {
+            inner: Rc::clone(&self.inner),
+            active: true,
+        }
+    }
+}
+
+impl Default for SuspenseContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Descendant-owned RAII guard keeping an enclosing [`SuspenseContext`] suspended until dropped
+/// or resolved. Dropping automatically decrements `pending_count` and wakes the boundary on `1 -> 0`.
+pub struct SuspendGuard {
+    inner: Rc<RefCell<SuspenseInner>>,
+    active: bool,
+}
+
+impl SuspendGuard {
+    /// Explicitly resolves this suspension early (idempotent).
+    #[inline]
+    pub fn resolve(mut self) {
+        self.release();
+    }
+
+    fn release(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let notify_trigger = {
+            let mut g = self.inner.borrow_mut();
+            g.pending_count = g.pending_count.saturating_sub(1);
+            (g.pending_count == 0).then_some(g.trigger)
+        };
+        if let Some(t) = notify_trigger {
+            t.notify();
+        }
+    }
+}
+
+impl Drop for SuspendGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}

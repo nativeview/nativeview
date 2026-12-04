@@ -29,12 +29,14 @@ gesture = []
 channel = []
 layout = []
 reconcile = []
+reactive = ["dep:nativeview-reactive", "traits"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-reactive = { workspace = true, optional = true }
 serde = { workspace = true }
 
 [dev-dependencies]
@@ -77,6 +79,10 @@ required-features = ["window"]
 [[test]]
 name = "zero_alloc"
 required-features = ["gesture"]
+
+[[test]]
+name = "reactive_traits"
+required-features = ["reactive"]
 
 [lints]
 workspace = true

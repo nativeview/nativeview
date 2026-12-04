@@ -1,0 +1,180 @@
+//! ReactiveTraitStore, lexical TraitScopeContext, window inset dispatch, and CountingAlloc
+//! 0-allocation proofs for `nativeview-interop`'s opt-in `reactive` feature.
+
+nativeview_test_support::install_counting_allocator!();
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::{
+    NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
+};
+use nativeview_interop::traits::{
+    dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
+    use_trait_store, use_trait_with_source, ColorScheme, ContainerSize, KeyboardInsets,
+    Orientation, ReactiveTraitStore, SafeAreaInsets, SizeClass, TraitOverrides, TraitScopeContext,
+    TraitStore,
+};
+use nativeview_reactive::{
+    create_child_scope, create_effect, create_effect_in_scope, flush, in_scope, provide_context,
+    FlushMode, LocalSignal, ReactiveRuntime, ScopeId,
+};
+use nativeview_test_support::measure_allocs;
+
+#[test]
+fn reactive_trait_store_breakpoint_reactivity_and_lexical_scopes() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let store = ReactiveTraitStore::new_root(TraitStore::default());
+        provide_root_trait_store(store.clone());
+        assert!(use_trait_store().is_some());
+
+        let size_class_runs = Rc::new(Cell::new(0usize));
+        let container_runs = Rc::new(Cell::new(0usize));
+        let color_runs = Rc::new(Cell::new(0usize));
+
+        let sc_r = Rc::clone(&size_class_runs);
+        create_effect(move || {
+            let _ = use_trait::<SizeClass>();
+            sc_r.set(sc_r.get() + 1);
+        });
+
+        let cs_r = Rc::clone(&container_runs);
+        create_effect(move || {
+            let _ = use_trait::<ContainerSize>();
+            cs_r.set(cs_r.get() + 1);
+        });
+
+        let col_r = Rc::clone(&color_runs);
+        create_effect(move || {
+            let _ = use_trait::<ColorScheme>();
+            col_r.set(col_r.get() + 1);
+        });
+
+        // Initial viewport inside Compact (< 600).
+        store.update_viewport(400.0, 800.0);
+        let sc_after_init = size_class_runs.get();
+        let cs_after_init = container_runs.get();
+        let col_after_init = color_runs.get();
+
+        // 1px drag within the SAME Compact breakpoint: ContainerSize updates, SizeClass & ColorScheme do NOT!
+        let mask = store.update_viewport(401.0, 800.0);
+        assert!(!mask.size_class_changed);
+        assert!(mask.container_size_changed);
+        assert_eq!(size_class_runs.get(), sc_after_init);
+        assert_eq!(container_runs.get(), cs_after_init + 1);
+        assert_eq!(color_runs.get(), col_after_init);
+
+        // Cross into Regular (>= 600) + Landscape: SizeClass and Orientation change!
+        let mask2 = store.update_viewport(900.0, 500.0);
+        assert!(mask2.size_class_changed);
+        assert!(mask2.orientation_changed);
+        assert_eq!(size_class_runs.get(), sc_after_init + 1);
+        assert_eq!(use_trait::<Orientation>(), Orientation::Landscape);
+
+        // Lexical TraitScopeContext override shadows ColorScheme ONLY in child scope!
+        let child = create_child_scope(ScopeId::ROOT).expect("child");
+        let child_scheme = Rc::new(Cell::new(ColorScheme::Light));
+        let cs_out = Rc::clone(&child_scheme);
+
+        in_scope(child, || {
+            let parent_ctx =
+                nativeview_reactive::try_use_context::<TraitScopeContext>().unwrap_or_default();
+            let layer = LocalSignal::new(TraitOverrides::single::<ColorScheme>(ColorScheme::Dark));
+            provide_context(parent_ctx.with_layer(layer));
+
+            create_effect_in_scope(child, move || {
+                let (val, from_override) = use_trait_with_source::<ColorScheme>();
+                assert!(from_override);
+                cs_out.set(val);
+            });
+            assert_eq!(use_environment().get::<ColorScheme>(), ColorScheme::Dark);
+        });
+        assert_eq!(child_scheme.get(), ColorScheme::Dark);
+        assert_eq!(use_trait::<ColorScheme>(), ColorScheme::Light);
+    });
+}
+
+#[test]
+fn dispatch_window_inset_events_and_zero_alloc_trait_updates() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let (store, kb_height, sa_top) = rt.run(|| {
+        let store = ReactiveTraitStore::new_root(TraitStore::default());
+        provide_root_trait_store(store.clone());
+
+        let kb_height = Rc::new(Cell::new(0.0f32));
+        let sa_top = Rc::new(Cell::new(0.0f32));
+        let kb_c = Rc::clone(&kb_height);
+        let sa_c = Rc::clone(&sa_top);
+
+        create_effect(move || {
+            kb_c.set(use_trait::<KeyboardInsets>().height);
+        });
+        create_effect(move || {
+            sa_c.set(use_trait::<SafeAreaInsets>().top);
+        });
+        flush();
+        (store, kb_height, sa_top)
+    });
+
+    // Build canonical SERVICE_WINDOW batch with both KeyboardInsets (8B) and SafeAreaInsets (16B).
+    let mut kb_payload = [0u8; 8];
+    kb_payload[0..4].copy_from_slice(&320.0f32.to_le_bytes());
+    kb_payload[4..6].copy_from_slice(&250u16.to_le_bytes());
+    kb_payload[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+
+    let mut sa_payload = [0u8; 16];
+    sa_payload[0..4].copy_from_slice(&44.0f32.to_le_bytes());
+    sa_payload[4..8].copy_from_slice(&0.0f32.to_le_bytes());
+    sa_payload[8..12].copy_from_slice(&34.0f32.to_le_bytes());
+    sa_payload[12..16].copy_from_slice(&0.0f32.to_le_bytes());
+
+    let mut builder = NvHostEventBatchBuilder::with_capacity(128);
+    builder
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &kb_payload)
+        .expect("push kb");
+    builder
+        .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_SAFE_AREA_INSETS, &sa_payload)
+        .expect("push sa");
+    let batch = builder.into_bytes();
+
+    // Warm up once.
+    let summary = rt.run(|| {
+        let s = dispatch_window_inset_events(&batch, &store).expect("valid batch");
+        flush();
+        s
+    });
+    assert!(summary.any_trait_changed);
+    assert!(!summary.has_other_records);
+    assert_eq!(kb_height.get(), 320.0);
+    assert_eq!(sa_top.get(), 44.0);
+
+    // Steady-state alternating updates + effect flush MUST perform 0 heap allocations!
+    let mut kb_alt = [0u8; 8];
+    kb_alt[0..4].copy_from_slice(&280.0f32.to_le_bytes());
+    kb_alt[4..6].copy_from_slice(&200u16.to_le_bytes());
+    kb_alt[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16).to_le_bytes());
+    let mut b2 = NvHostEventBatchBuilder::with_capacity(64);
+    b2.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &kb_alt)
+        .expect("push kb alt");
+    let batch2 = b2.into_bytes();
+
+    let (_, stats) = measure_allocs(|| {
+        rt.run(|| {
+            for _ in 0..50 {
+                let s1 = dispatch_window_inset_events(&batch2, &store).expect("batch2");
+                assert!(s1.any_trait_changed);
+                flush();
+                let s2 = dispatch_window_inset_events(&batch, &store).expect("batch1");
+                assert!(s2.any_trait_changed);
+                flush();
+            }
+        });
+    });
+    assert_eq!(kb_height.get(), 320.0);
+    assert_eq!(
+        stats.allocs, 0,
+        "ReactiveTraitStore window inset dispatch + Effect flush must perform 0 allocs, got {stats:?}"
+    );
+}

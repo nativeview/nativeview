@@ -3958,6 +3958,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-engine",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4201,6 +4202,18 @@ dependencies = [
  "nativeview-ui",
  "nativeview-web-html",
  "nativeview-web-html-web",
+]
+
+[[package]]
+name = "nativeview-reactive"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-test-support",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -14,6 +14,7 @@ members = [
     "packages/core/physics",
     "packages/core/resources",
     "packages/core/runtime",
+    "packages/core/reactive",
     "packages/core/dioxus-macros",
     "packages/core/dioxus",
     "packages/core/hybrid-spec",
@@ -187,6 +188,7 @@ nativeview-layout = { version = "0.1.0", path = "packages/core/layout" }
 nativeview-physics = { version = "0.1.0", path = "packages/core/physics" }
 nativeview-resources = { version = "0.1.0", path = "packages/core/resources" }
 nativeview-runtime = { version = "0.1.0", path = "packages/core/runtime" }
+nativeview-reactive = { version = "0.1.0", path = "packages/core/reactive" }
 nativeview-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nativeview-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nativeview-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }

@@ -1,0 +1,456 @@
+//! Opt-out chunked refcounted handles: `LocalSignal<T>` and non-reactive `StoredValue<T>`.
+
+use core::fmt;
+use core::marker::PhantomData;
+use core::panic::Location;
+use std::any::TypeId;
+use std::rc::Rc;
+
+use crate::ids::{pack_tagged, DepId, InlineSubSet, LocalId, ReactiveError, ScopeId, StoredId};
+use crate::local_slab::{Chunk, ReadGuard};
+use crate::runtime::{try_with_runtime, with_runtime, LocalEntry, StoredEntry};
+
+use super::views::{ReadSignal, WriteSignal, READ_KIND_LOCAL, WRITE_KIND_LOCAL};
+
+/// 8-byte `Copy` reactive signal storing non-flat Rust values in chunked refcounted `Slab<T>`.
+#[repr(C)]
+pub struct LocalSignal<T: 'static> {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
+    pub(crate) _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for LocalSignal<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: 'static> Copy for LocalSignal<T> {}
+impl<T: 'static> PartialEq for LocalSignal<T> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+impl<T: 'static> Eq for LocalSignal<T> {}
+impl<T: 'static> fmt::Debug for LocalSignal<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "LocalSignal({}@{})", self.index, self.generation)
+    }
+}
+
+impl<T: 'static> LocalSignal<T> {
+    #[inline(always)]
+    pub(crate) const fn local_id(self) -> LocalId {
+        LocalId::new(self.index, self.generation)
+    }
+
+    pub fn new(initial: T) -> Self {
+        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
+    }
+
+    pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
+        with_runtime(|rt| {
+            let mut core = rt.core.borrow_mut();
+            assert!(
+                core.scopes.is_alive(scope),
+                "cannot create LocalSignal on disposed scope"
+            );
+            let slab_slot = core.local_arenas.insert(initial);
+            let id = if let Some(idx) = core.free_local.pop_front() {
+                let e = &mut core.local_entries[idx as usize];
+                let generation = e.generation;
+                e.live = true;
+                e.version = e.version.wrapping_add(1).max(1);
+                e.subs.clear();
+                e.owner_scope = scope;
+                e.type_id = TypeId::of::<T>();
+                e.slab_slot = slab_slot;
+                LocalId::new(idx, generation)
+            } else {
+                let idx =
+                    u32::try_from(core.local_entries.len()).expect("LocalSignal limit exceeded");
+                core.local_entries.push(LocalEntry {
+                    generation: 1,
+                    live: true,
+                    version: 1,
+                    subs: InlineSubSet::new(),
+                    owner_scope: scope,
+                    type_id: TypeId::of::<T>(),
+                    slab_slot,
+                });
+                LocalId::new(idx, 1)
+            };
+            core.scopes.nodes[scope.index as usize].owned_local.push(id);
+            Self {
+                index: id.index,
+                generation: id.generation,
+                _marker: PhantomData,
+            }
+        })
+    }
+
+    #[inline]
+    pub fn is_alive(self) -> bool {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            core.local_entries
+                .get(self.index as usize)
+                .is_some_and(|e| e.live && e.generation == self.generation)
+        })
+        .unwrap_or(false)
+    }
+
+    fn resolve_chunk(self) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            let entry = core
+                .local_entries
+                .get(self.index as usize)
+                .filter(|e| e.live && e.generation == self.generation)
+                .ok_or(ReactiveError::Disposed)?;
+            if entry.type_id != TypeId::of::<T>() {
+                return Err(ReactiveError::TypeMismatch);
+            }
+            core.local_arenas
+                .get_chunk::<T>(entry.slab_slot)
+                .ok_or(ReactiveError::Disposed)
+        })?
+    }
+
+    #[track_caller]
+    pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
+        self.try_read_at(Location::caller())
+    }
+
+    #[inline]
+    fn try_read_at(self, caller: &'static Location<'static>) -> Result<ReadGuard<T>, ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        try_with_runtime(|rt| rt.maybe_track_read(DepId::Local(self.local_id()), caller))?;
+        chunk.try_read(off)
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn read(self) -> ReadGuard<T> {
+        self.try_read_at(Location::caller())
+            .expect("LocalSignal::read failed")
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        let guard = self
+            .try_read_at(Location::caller())
+            .expect("LocalSignal::with failed");
+        f(&guard)
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
+        let guard = self.try_read_at(Location::caller())?;
+        Ok(f(&guard))
+    }
+
+    #[inline]
+    pub fn with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        self.try_with_untracked(f)
+            .expect("LocalSignal::with_untracked failed")
+    }
+
+    #[inline]
+    pub fn try_with_untracked<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        let guard = chunk.try_read(off)?;
+        Ok(f(&guard))
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn get(self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    #[inline]
+    pub fn peek(self) -> T
+    where
+        T: Clone,
+    {
+        self.with_untracked(Clone::clone)
+    }
+
+    #[inline]
+    pub fn with_mut<R>(self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.try_write(f).expect("LocalSignal::with_mut failed")
+    }
+
+    pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        let out = {
+            let mut guard = chunk.try_write(off)?;
+            f(guard.get_mut())
+        };
+        let _ = try_with_runtime(|rt| {
+            let id = self.local_id();
+            let notified = {
+                let mut core = rt.core.borrow_mut();
+                if let Some(e) = core.local_entries.get_mut(id.index as usize)
+                    && e.live
+                    && e.generation == id.generation
+                {
+                    e.version = e.version.wrapping_add(1);
+                    core.push_dirty_from_dep(DepId::Local(id));
+                    true
+                } else {
+                    false
+                }
+            };
+            if notified {
+                rt.maybe_auto_flush();
+            }
+        });
+        Ok(out)
+    }
+
+    #[inline]
+    pub fn set(self, next: T) {
+        let _ = self.try_set(next);
+    }
+
+    pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        let old = {
+            let mut guard = chunk.try_write(off)?;
+            core::mem::replace(guard.get_mut(), next)
+        };
+        drop(old);
+        let _ = try_with_runtime(|rt| {
+            let id = self.local_id();
+            let notified = {
+                let mut core = rt.core.borrow_mut();
+                if let Some(e) = core.local_entries.get_mut(id.index as usize)
+                    && e.live
+                    && e.generation == id.generation
+                {
+                    e.version = e.version.wrapping_add(1);
+                    core.push_dirty_from_dep(DepId::Local(id));
+                    true
+                } else {
+                    false
+                }
+            };
+            if notified {
+                rt.maybe_auto_flush();
+            }
+        });
+        Ok(())
+    }
+
+    pub fn set_if_changed(self, next: T) -> bool
+    where
+        T: PartialEq,
+    {
+        if self
+            .try_with_untracked(|cur| *cur == next)
+            .unwrap_or(false)
+        {
+            return false;
+        }
+        self.try_set(next).is_ok()
+    }
+
+    #[inline]
+    pub fn read_only(self) -> ReadSignal<T> {
+        ReadSignal {
+            tagged_index: pack_tagged(READ_KIND_LOCAL, self.index),
+            generation: self.generation,
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn write_only(self) -> WriteSignal<T> {
+        WriteSignal {
+            tagged_index: pack_tagged(WRITE_KIND_LOCAL, self.index),
+            generation: self.generation,
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn split(self) -> (ReadSignal<T>, WriteSignal<T>) {
+        (self.read_only(), self.write_only())
+    }
+}
+
+impl<T: fmt::Display + 'static> fmt::Display for LocalSignal<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.try_read() {
+            Ok(g) => fmt::Display::fmt(&*g, f),
+            Err(_) => Ok(()),
+        }
+    }
+}
+
+/// 8-byte `Copy` non-reactive cell backed by chunked refcounted `Slab<T>`.
+#[repr(C)]
+pub struct StoredValue<T: 'static> {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
+    pub(crate) _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for StoredValue<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: 'static> Copy for StoredValue<T> {}
+impl<T: 'static> PartialEq for StoredValue<T> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+impl<T: 'static> Eq for StoredValue<T> {}
+impl<T: 'static> fmt::Debug for StoredValue<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "StoredValue({}@{})", self.index, self.generation)
+    }
+}
+
+impl<T: 'static> StoredValue<T> {
+    pub fn new(initial: T) -> Self {
+        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), initial))
+    }
+
+    pub fn new_in_scope(scope: ScopeId, initial: T) -> Self {
+        with_runtime(|rt| {
+            let mut core = rt.core.borrow_mut();
+            assert!(
+                core.scopes.is_alive(scope),
+                "cannot create StoredValue on disposed scope"
+            );
+            let slab_slot = core.local_arenas.insert(initial);
+            let id = if let Some(idx) = core.free_stored.pop_front() {
+                let e = &mut core.stored_entries[idx as usize];
+                let generation = e.generation;
+                e.live = true;
+                e.owner_scope = scope;
+                e.type_id = TypeId::of::<T>();
+                e.slab_slot = slab_slot;
+                StoredId::new(idx, generation)
+            } else {
+                let idx =
+                    u32::try_from(core.stored_entries.len()).expect("StoredValue limit exceeded");
+                core.stored_entries.push(StoredEntry {
+                    generation: 1,
+                    live: true,
+                    owner_scope: scope,
+                    type_id: TypeId::of::<T>(),
+                    slab_slot,
+                });
+                StoredId::new(idx, 1)
+            };
+            core.scopes.nodes[scope.index as usize].owned_stored.push(id);
+            Self {
+                index: id.index,
+                generation: id.generation,
+                _marker: PhantomData,
+            }
+        })
+    }
+
+    #[inline]
+    pub fn is_alive(self) -> bool {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            core.stored_entries
+                .get(self.index as usize)
+                .is_some_and(|e| e.live && e.generation == self.generation)
+        })
+        .unwrap_or(false)
+    }
+
+    fn resolve_chunk(self) -> Result<(Rc<Chunk<T>>, usize), ReactiveError> {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            let entry = core
+                .stored_entries
+                .get(self.index as usize)
+                .filter(|e| e.live && e.generation == self.generation)
+                .ok_or(ReactiveError::Disposed)?;
+            if entry.type_id != TypeId::of::<T>() {
+                return Err(ReactiveError::TypeMismatch);
+            }
+            core.local_arenas
+                .get_chunk::<T>(entry.slab_slot)
+                .ok_or(ReactiveError::Disposed)
+        })?
+    }
+
+    #[inline]
+    pub fn try_read(self) -> Result<ReadGuard<T>, ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        chunk.try_read(off)
+    }
+
+    #[inline]
+    pub fn read(self) -> ReadGuard<T> {
+        self.try_read().expect("StoredValue::read failed")
+    }
+
+    #[inline]
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        let g = self.read();
+        f(&g)
+    }
+
+    #[inline]
+    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
+        let g = self.try_read()?;
+        Ok(f(&g))
+    }
+
+    #[inline]
+    pub fn get(self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    #[inline]
+    pub fn with_mut<R>(self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.try_write(f).expect("StoredValue::with_mut failed")
+    }
+
+    #[inline]
+    pub fn try_write<R>(self, f: impl FnOnce(&mut T) -> R) -> Result<R, ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        let mut g = chunk.try_write(off)?;
+        Ok(f(g.get_mut()))
+    }
+
+    #[inline]
+    pub fn set(self, next: T) {
+        let _ = self.try_set(next);
+    }
+
+    #[inline]
+    pub fn try_set(self, next: T) -> Result<(), ReactiveError> {
+        let (chunk, off) = self.resolve_chunk()?;
+        let old = {
+            let mut g = chunk.try_write(off)?;
+            core::mem::replace(g.get_mut(), next)
+        };
+        drop(old);
+        Ok(())
+    }
+}

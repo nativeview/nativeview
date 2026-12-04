@@ -1,0 +1,476 @@
+//! Glitch-free Push-Pull `Memo<T>` (`Clean | Check | Dirty | Evaluating`) with monotonic
+//! `version: u64` and unwind/fault-safe RAII `EvalGuard`.
+
+use core::fmt;
+use core::marker::PhantomData;
+use core::panic::Location;
+use std::any::Any;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::ids::{next_gen, DepId, InlineSubSet, MemoId, ObserverId, ReactiveError, ScopeId};
+use crate::runtime::{
+    try_with_runtime, with_runtime, ObserverFrame, RuntimeCore, RuntimeInner, ScopeGuard,
+};
+use crate::signal::ReadSignal;
+
+/// Evaluation state of a Push-Pull [`Memo<T>`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MemoState {
+    Clean,
+    Check,
+    Dirty,
+    Evaluating,
+}
+
+pub(crate) trait MemoEvaluator: Any {
+    /// Evaluates the memo closure, compares with cached `T`, updates cache iff changed,
+    /// drops previous `T` outside internal borrows, and returns `true` iff value changed
+    /// (or was computed for the first time).
+    fn eval_and_update(&self) -> bool;
+    fn as_any(&self) -> &dyn Any;
+}
+
+struct TypedMemoEval<T: 'static> {
+    compute: Box<dyn Fn() -> T>,
+    eq_fn: fn(&T, &T) -> bool,
+    cached: RefCell<Option<T>>,
+}
+
+impl<T: 'static> MemoEvaluator for TypedMemoEval<T> {
+    fn eval_and_update(&self) -> bool {
+        let next = (self.compute)();
+        let mut slot = self.cached.borrow_mut();
+        match slot.as_ref() {
+            Some(prev) if (self.eq_fn)(prev, &next) => false,
+            _ => {
+                let old = slot.replace(next);
+                drop(slot);
+                drop(old);
+                true
+            }
+        }
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+pub(crate) struct MemoSlot {
+    pub(crate) generation: u32,
+    pub(crate) live: bool,
+    pub(crate) owner_scope: ScopeId,
+    pub(crate) state: MemoState,
+    pub(crate) version: u64,
+    pub(crate) subs: InlineSubSet,
+    pub(crate) deps: Vec<(DepId, u64)>,
+    pub(crate) evaluator: Option<Rc<dyn MemoEvaluator>>,
+}
+
+impl RuntimeCore {
+    pub(crate) fn dispose_memo_slot(&mut self, id: MemoId) -> Option<Rc<dyn Any>> {
+        let (old_deps, eval_rc) = {
+            let m = self.memos.get_mut(id.index as usize)?;
+            if !m.live || m.generation != id.generation {
+                return None;
+            }
+            m.live = false;
+            m.generation = next_gen(m.generation);
+            m.state = MemoState::Dirty;
+            m.subs.clear();
+            let deps = core::mem::take(&mut m.deps);
+            let eval = m.evaluator.take();
+            self.free_memos.push_back(id.index);
+            (deps, eval)
+        };
+        let obs = ObserverId::Memo(id);
+        for (dep, _) in old_deps {
+            self.unsubscribe_dep(dep, obs);
+        }
+        eval_rc.map(|rc| rc as Rc<dyn Any>)
+    }
+}
+
+/// RAII guard protecting `Memo` evaluation against panics and non-unwinding `throw_error` faults.
+///
+/// On drop without `commit()`, ALWAYS pops `ObserverStack` and resets `Evaluating -> Dirty`,
+/// preserving previously recorded dependencies intact (never poisoning `Evaluating` or marking
+/// a failed evaluation `Clean`).
+struct EvalGuard {
+    rt: Rc<RuntimeInner>,
+    memo_id: MemoId,
+    committed: bool,
+}
+
+impl EvalGuard {
+    fn enter(rt: Rc<RuntimeInner>, memo_id: MemoId) -> Self {
+        {
+            let mut core = rt.core.borrow_mut();
+            let scratch = core.take_dep_scratch();
+            if let Some(m) = core.memos.get_mut(memo_id.index as usize)
+                && m.live
+                && m.generation == memo_id.generation
+            {
+                m.state = MemoState::Evaluating;
+            }
+            core.observer_stack.push(ObserverFrame { deps: scratch });
+        }
+        Self {
+            rt,
+            memo_id,
+            committed: false,
+        }
+    }
+
+    fn commit(mut self, changed: bool) {
+        self.committed = true;
+        let mut core = self.rt.core.borrow_mut();
+        let new_deps = core
+            .observer_stack
+            .pop()
+            .map(|f| f.deps)
+            .unwrap_or_default();
+        let idx = self.memo_id.index as usize;
+        let alive = core
+            .memos
+            .get(idx)
+            .is_some_and(|m| m.live && m.generation == self.memo_id.generation);
+        if !alive {
+            core.return_dep_scratch(new_deps);
+            return;
+        }
+        let mut old_deps = core::mem::take(&mut core.memos[idx].deps);
+        core.commit_observer_deps(ObserverId::Memo(self.memo_id), &mut old_deps, new_deps);
+        let m = &mut core.memos[idx];
+        m.deps = old_deps;
+        if changed {
+            m.version = m.version.wrapping_add(1).max(1);
+        }
+        m.state = MemoState::Clean;
+    }
+}
+
+impl Drop for EvalGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut core = self.rt.core.borrow_mut();
+        if let Some(frame) = core.observer_stack.pop() {
+            core.return_dep_scratch(frame.deps);
+        }
+        if let Some(m) = core.memos.get_mut(self.memo_id.index as usize)
+            && m.live
+            && m.generation == self.memo_id.generation
+            && m.state == MemoState::Evaluating
+        {
+            // Reset `Evaluating -> Dirty`, preserving `m.deps` intact!
+            m.state = MemoState::Dirty;
+        }
+    }
+}
+
+/// Pulls `mid` up to date (`Clean`), resolving upstream `Check`/`Dirty` dependencies in order.
+pub(crate) fn pull_memo(rt: &Rc<RuntimeInner>, mid: MemoId) -> Result<(), ReactiveError> {
+    let state = {
+        let core = rt.core.borrow();
+        let m = core
+            .memos
+            .get(mid.index as usize)
+            .filter(|m| m.live && m.generation == mid.generation)
+            .ok_or(ReactiveError::Disposed)?;
+        m.state
+    };
+
+    match state {
+        MemoState::Clean => return Ok(()),
+        MemoState::Evaluating => return Err(ReactiveError::CycleDetected),
+        MemoState::Check => {
+            // Pull recorded upstream deps in order; recompute only if some dep's version changed.
+            let dep_count = {
+                let core = rt.core.borrow();
+                let m = core
+                    .memos
+                    .get(mid.index as usize)
+                    .filter(|m| m.live && m.generation == mid.generation)
+                    .ok_or(ReactiveError::Disposed)?;
+                m.deps.len()
+            };
+            let mut any_changed = false;
+            for i in 0..dep_count {
+                let (dep, observed_ver) = {
+                    let core = rt.core.borrow();
+                    let m = core
+                        .memos
+                        .get(mid.index as usize)
+                        .filter(|m| m.live && m.generation == mid.generation)
+                        .ok_or(ReactiveError::Disposed)?;
+                    if i >= m.deps.len() {
+                        break;
+                    }
+                    m.deps[i]
+                };
+                if let DepId::Memo(up_mid) = dep {
+                    pull_memo(rt, up_mid)?;
+                }
+                let cur_ver = rt.core.borrow().dep_version(dep);
+                if cur_ver != observed_ver {
+                    any_changed = true;
+                    break;
+                }
+            }
+            if !any_changed {
+                let mut core = rt.core.borrow_mut();
+                if let Some(m) = core.memos.get_mut(mid.index as usize)
+                    && m.live
+                    && m.generation == mid.generation
+                    && m.state == MemoState::Check
+                {
+                    m.state = MemoState::Clean;
+                }
+                return Ok(());
+            }
+        }
+        MemoState::Dirty => {}
+    }
+
+    // Recompute under RAII `ScopeGuard` + `EvalGuard`.
+    let (owner_scope, evaluator) = {
+        let core = rt.core.borrow();
+        let m = core
+            .memos
+            .get(mid.index as usize)
+            .filter(|m| m.live && m.generation == mid.generation)
+            .ok_or(ReactiveError::Disposed)?;
+        if !core.scopes.is_alive(m.owner_scope) {
+            return Err(ReactiveError::Disposed);
+        }
+        let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+        (m.owner_scope, Rc::clone(eval))
+    };
+
+    let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+    let eval_guard = EvalGuard::enter(Rc::clone(rt), mid);
+
+    let changed = evaluator.eval_and_update();
+
+    // If `throw_error` faulted `owner_scope` during computation, drop `eval_guard` uncommitted
+    // so `Evaluating -> Dirty` resets cleanly and recorded deps stay intact!
+    if rt.core.borrow().scopes.is_faulted(owner_scope) {
+        drop(eval_guard);
+        return Err(ReactiveError::Disposed);
+    }
+
+    eval_guard.commit(changed);
+    Ok(())
+}
+
+/// 8-byte `Copy` glitch-free Push-Pull derived computation handle.
+#[repr(C)]
+pub struct Memo<T: 'static> {
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
+    _marker: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Clone for Memo<T> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T: 'static> Copy for Memo<T> {}
+impl<T: 'static> PartialEq for Memo<T> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.generation == other.generation
+    }
+}
+impl<T: 'static> Eq for Memo<T> {}
+impl<T: 'static> fmt::Debug for Memo<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Memo({}@{})", self.index, self.generation)
+    }
+}
+
+impl<T: 'static> Memo<T> {
+    #[inline(always)]
+    pub(crate) const fn from_raw(id: MemoId) -> Self {
+        Self {
+            index: id.index,
+            generation: id.generation,
+            _marker: PhantomData,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) const fn memo_id(self) -> MemoId {
+        MemoId::new(self.index, self.generation)
+    }
+
+    /// Creates a lazy Push-Pull [`Memo<T>`] owned by the current scope.
+    pub fn new(compute: impl Fn() -> T + 'static) -> Self
+    where
+        T: PartialEq,
+    {
+        with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), compute))
+    }
+
+    /// Creates a lazy Push-Pull [`Memo<T>`] owned by an explicit `scope`.
+    pub fn new_in_scope(scope: ScopeId, compute: impl Fn() -> T + 'static) -> Self
+    where
+        T: PartialEq,
+    {
+        with_runtime(|rt| {
+            let mut core = rt.core.borrow_mut();
+            assert!(
+                core.scopes.is_alive(scope),
+                "cannot create Memo on disposed scope"
+            );
+            let eval: Rc<dyn MemoEvaluator> = Rc::new(TypedMemoEval {
+                compute: Box::new(compute),
+                eq_fn: PartialEq::eq,
+                cached: RefCell::new(None),
+            });
+            let id = if let Some(idx) = core.free_memos.pop_front() {
+                let m = &mut core.memos[idx as usize];
+                let generation = m.generation;
+                m.live = true;
+                m.owner_scope = scope;
+                m.state = MemoState::Dirty;
+                m.version = 0;
+                m.subs.clear();
+                m.deps.clear();
+                m.evaluator = Some(eval);
+                MemoId::new(idx, generation)
+            } else {
+                let idx = u32::try_from(core.memos.len()).expect("Memo limit exceeded");
+                core.memos.push(MemoSlot {
+                    generation: 1,
+                    live: true,
+                    owner_scope: scope,
+                    state: MemoState::Dirty,
+                    version: 0,
+                    subs: InlineSubSet::new(),
+                    deps: Vec::new(),
+                    evaluator: Some(eval),
+                });
+                MemoId::new(idx, 1)
+            };
+            core.scopes.nodes[scope.index as usize].owned_memos.push(id);
+            Self::from_raw(id)
+        })
+    }
+
+    #[inline]
+    pub fn is_alive(self) -> bool {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            core.memos
+                .get(self.index as usize)
+                .is_some_and(|m| m.live && m.generation == self.generation)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Returns this memo's current Push-Pull [`MemoState`] (useful for diagnostics/tests).
+    #[inline]
+    pub fn state(self) -> Option<MemoState> {
+        try_with_runtime(|rt| {
+            let core = rt.core.borrow();
+            core.memos
+                .get(self.index as usize)
+                .filter(|m| m.live && m.generation == self.generation)
+                .map(|m| m.state)
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Pulls the memo up to date (if needed), tracks dependency on the active observer, and
+    /// borrows the cached `&T` inside `f` (0 clones!).
+    #[track_caller]
+    pub fn try_with<R>(self, f: impl FnOnce(&T) -> R) -> Result<R, ReactiveError> {
+        let caller = Location::caller();
+        let mid = self.memo_id();
+        let eval_rc = try_with_runtime(|rt| {
+            pull_memo(rt, mid)?;
+            rt.maybe_track_read(DepId::Memo(mid), caller);
+            let core = rt.core.borrow();
+            let m = core
+                .memos
+                .get(mid.index as usize)
+                .filter(|m| m.live && m.generation == mid.generation)
+                .ok_or(ReactiveError::Disposed)?;
+            let eval = m.evaluator.as_ref().ok_or(ReactiveError::Disposed)?;
+            Ok(Rc::clone(eval))
+        })??;
+
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "MemoSlot stores type-erased Rc<dyn MemoEvaluator> for untyped dependency graph traversal; Memo<T> recovers TypedMemoEval<T> here"
+        )]
+        let typed = eval_rc
+            .as_any()
+            .downcast_ref::<TypedMemoEval<T>>()
+            .ok_or(ReactiveError::TypeMismatch)?;
+        let guard = typed
+            .cached
+            .try_borrow()
+            .map_err(|_| ReactiveError::BorrowConflict)?;
+        let val = guard.as_ref().ok_or(ReactiveError::Disposed)?;
+        Ok(f(val))
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {
+        self.try_with(f).expect("Memo::with failed")
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn get(self) -> T
+    where
+        T: Clone,
+    {
+        self.with(Clone::clone)
+    }
+
+    #[track_caller]
+    #[inline]
+    pub fn try_read(self) -> Result<T, ReactiveError>
+    where
+        T: Clone,
+    {
+        self.try_with(Clone::clone)
+    }
+
+    #[inline]
+    pub fn peek(self) -> T
+    where
+        T: Clone,
+    {
+        crate::effect::untrack(|| self.get())
+    }
+
+    #[inline]
+    pub fn read_only(self) -> ReadSignal<T> {
+        ReadSignal::from(self)
+    }
+}
+
+impl<T: fmt::Display + 'static> fmt::Display for Memo<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut res = Ok(());
+        let _ = self.try_with(|v: &T| {
+            res = fmt::Display::fmt(v, f);
+        });
+        res
+    }
+}
+
+const _: () = {
+    assert!(size_of::<Memo<i32>>() == 8);
+};
