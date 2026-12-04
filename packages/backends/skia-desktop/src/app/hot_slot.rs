@@ -206,6 +206,12 @@ impl DesktopApp for HotAppSlot {
             .is_some_and(HotAppInstance::take_close_request)
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.instance
+            .as_mut()
+            .is_some_and(HotAppInstance::take_unconsumed_key)
+    }
+
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         match self.instance.as_mut() {
             Some(inst) => inst.apply_hot_patch(patch),

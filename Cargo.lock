@@ -3107,6 +3107,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-tv",
  "serde",
  "serde_json",
  "taffy",
@@ -4395,6 +4396,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-runtime",
  "nativeview-store",
  "nativeview-test-support",
 ]
@@ -4873,8 +4876,10 @@ name = "nativeview-tv"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-engine",
  "nativeview-layout",
+ "nativeview-runtime",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

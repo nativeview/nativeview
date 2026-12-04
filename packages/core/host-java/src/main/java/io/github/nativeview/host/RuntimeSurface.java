@@ -450,6 +450,34 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
+    @Override
+    public int sendEx(EventWriter writer, int[] outDisposition) {
+        if (outDisposition != null && outDisposition.length > 0) {
+            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        }
+        if (handle == 0L || writer == null) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        if (inFrame) return send(writer);
+        ring.reset();
+        writer.write(ring);
+        if (ring.count() == 0) return NvRuntimeAbi.STATUS_OK;
+        final boolean wasRendering = rendering;
+        rendering = true;
+        out[0] = 0;
+        final int st;
+        try {
+            st = NativeRuntime.dispatchEventsEx(
+                    handle, ring.buffer(), ring.length(), out, outDisposition);
+        } finally {
+            ring.reset();
+            rendering = wasRendering;
+        }
+        if (st == NvRuntimeAbi.STATUS_OK) {
+            if (out[0] != 0) needsFrame = true;
+            drainEmittedIfListening();
+        }
+        return st;
+    }
+
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} (the press hit), or {@link #PRESS_HIT_UNKNOWN} (inside a frame, failed, closed). */
     @Override
     public long pressHit(float x, float y) {

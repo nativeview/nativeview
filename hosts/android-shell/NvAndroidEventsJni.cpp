@@ -458,10 +458,11 @@ bool bind_callback(JNIEnv* env, nv::android::JavaCallback& slot, jobject target,
 
 extern "C" {
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEvents(JNIEnv* env, jclass, jlong handle,
-                                                                     jobject ring, jint len, jintArray out_changed) {
+static jint dispatch_events_jni(JNIEnv* env, jlong handle, jobject ring, jint len,
+                                jintArray out_changed, jintArray out_disposition) {
   AndroidSurface* s = owned_surface(handle);
   write_out(env, out_changed, 0);
+  write_out(env, out_disposition, static_cast<jint>(NV_INPUT_DISPOSITION_PASS_THROUGH));
   if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
   const auto* data = ring != nullptr ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(ring)) : nullptr;
   std::span<const uint8_t> arena;
@@ -473,15 +474,29 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEven
   }
   release_scene(*s);
   bool changed = false;
+  uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
   const NvEventBatch batch{
       s->events.empty() ? nullptr : s->events.data(),
       arena.empty() ? nullptr : arena.data(),
       static_cast<uint32_t>(s->events.size()),
       static_cast<uint32_t>(arena.size()),
   };
-  const NvRuntimeStatus st = s->session.dispatch_events(batch, &changed);
+  const NvRuntimeStatus st = out_disposition != nullptr
+      ? s->session.dispatch_events_ex(batch, &changed, &disp)
+      : s->session.dispatch_events(batch, &changed);
   write_out(env, out_changed, changed ? 1 : 0);
+  write_out(env, out_disposition, static_cast<jint>(disp));
   return status_of(*s, st);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEvents(JNIEnv* env, jclass, jlong handle,
+                                                                     jobject ring, jint len, jintArray out_changed) {
+  return dispatch_events_jni(env, handle, ring, len, out_changed, nullptr);
+}
+
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_dispatchEventsEx(
+    JNIEnv* env, jclass, jlong handle, jobject ring, jint len, jintArray out_changed, jintArray out_disposition) {
+  return dispatch_events_jni(env, handle, ring, len, out_changed, out_disposition);
 }
 
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_setTextMeasurer(JNIEnv* env, jclass, jlong handle,

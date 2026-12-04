@@ -56,6 +56,7 @@ impl DesktopApp for MockScrollAndKeyApp {
             tx.set(NodeId::new(2, 0), Layout::FLEX_DIRECTION, FlexDirection::Column);
             tx.set(NodeId::new(2, 0), Visual::OVERFLOW_Y, Overflow::Scroll);
             tx.edit::<Interaction>(NodeId::new(2, 0))
+                .focusable(true)
                 .listeners(EventSet::one(InteractionEvent::KeyDown));
             tx.edit::<Scroll>(NodeId::new(2, 0))
                 .listeners(EventSet::one(ScrollEvent::Scroll));
@@ -179,4 +180,187 @@ fn desktop_session_forwards_wheel_scroll_and_typed_keydown_events() {
         payloads,
         vec!["Cmd+k", "ArrowDown", "ArrowUp", "Ctrl+Shift+Enter", "Escape"]
     );
+}
+
+#[test]
+fn handle_keyboard_input_sets_in_text_input_flag_before_interceptors_and_respects_priority() {
+    use std::sync::{Arc, Mutex};
+
+    use nativeview_abi::{EventBatchBuf, ValidatedEvent};
+    use nativeview_backend_skia::{
+        A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome,
+        EditTextExchange, FocusModality, PluginCanvas, SkiaEditCtx, SkiaEditHandler,
+        SkiaTableSystem,
+    };
+    use nativeview_engine::ext::input::{
+        Disposition, InputInterceptor, InputPriority, KEY_DOWN,
+    };
+    use nativeview_engine::LayoutRect;
+    use nativeview_store::{NvTable, TableSlot};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    struct MockEditableSystem {
+        editable_node: NodeId,
+    }
+
+    impl SkiaEditHandler for MockEditableSystem {
+        fn handles_node(&self, _store: &NodeStore, node: NodeId) -> bool {
+            node == self.editable_node
+        }
+        fn on_focus_changed(&self, _: &NodeStore, _: Option<NodeId>, _: Option<NodeId>) {}
+        fn on_commit_sync(&self, _: &NodeStore, _: NodeId) {}
+        fn reset_edit_state(&self) {}
+        fn node_value(&self, _: &NodeStore, _: NodeId) -> Option<String> { None }
+        fn selection_bytes(&self, _: NodeId) -> Option<(usize, usize)> { None }
+        fn selected_text(&self, _: &NodeStore, _: NodeId) -> Option<String> { None }
+        fn is_composing(&self) -> bool { false }
+        fn cancel_composition(
+            &self,
+            _: NodeId,
+            _: SurfaceId,
+            _: nativeview_abi::TimestampUs,
+            _: &mut EventBatchBuf,
+        ) -> bool {
+            false
+        }
+        fn ime_cursor_rect(
+            &self,
+            _: &NodeStore,
+            _: NodeId,
+            _: LayoutRect,
+            _: f32,
+            _: &CosmicTextEngine,
+        ) -> Option<LayoutRect> {
+            None
+        }
+        fn handle_ime(&self, _: &mut SkiaEditCtx<'_>, _: NodeId, _: EditImeEvent<'_>) -> EditOutcome {
+            EditOutcome::default()
+        }
+        fn handle_key(
+            &self,
+            _: &mut SkiaEditCtx<'_>,
+            _: NodeId,
+            _: EditKeyInput<'_>,
+            _: &mut dyn EditTextExchange,
+        ) -> EditKeyOutcome {
+            EditKeyOutcome::Ignored
+        }
+        fn handle_pointer_down(
+            &self,
+            _: &NodeStore,
+            _: &CosmicTextEngine,
+            _: NodeId,
+            _: f32,
+            _: f32,
+            _: LayoutRect,
+        ) -> bool {
+            false
+        }
+        fn handle_pointer_move(
+            &self,
+            _: &NodeStore,
+            _: &CosmicTextEngine,
+            _: Option<NodeId>,
+            _: f32,
+            _: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        ) -> Option<NodeId> {
+            None
+        }
+        fn clear_pointer_drag(&self) {}
+        fn reset_multi_click(&self) {}
+        fn is_dragging_selection(&self) -> bool { false }
+        fn handle_a11y_edit(
+            &self,
+            _: &mut SkiaEditCtx<'_>,
+            _: NodeId,
+            _: A11yEditOp<'_>,
+        ) -> Option<EditOutcome> {
+            None
+        }
+    }
+
+    impl SkiaTableSystem for MockEditableSystem {
+        fn slot(&self) -> TableSlot {
+            Interaction::slot()
+        }
+        fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
+            false
+        }
+        fn edit_handler(&self) -> Option<&dyn SkiaEditHandler> {
+            Some(self)
+        }
+    }
+
+    struct SpyInterceptor {
+        label: &'static str,
+        consume_tab: bool,
+        log: Arc<Mutex<Vec<(&'static str, bool)>>>,
+    }
+
+    impl InputInterceptor<DesktopSession<MockScrollAndKeyApp>> for SpyInterceptor {
+        fn intercept(
+            &mut self,
+            ev: &ValidatedEvent<'_>,
+            _cx: &mut DesktopSession<MockScrollAndKeyApp>,
+        ) -> Disposition {
+            self.log.lock().unwrap().push((self.label, ev.in_text_input()));
+            if self.consume_tab && ev.key() == "Tab" {
+                Disposition::Consumed
+            } else {
+                Disposition::PassThrough
+            }
+        }
+    }
+
+    let viewport = Viewport {
+        width: 240.0,
+        height: 160.0,
+        scale_factor: 1.0,
+    };
+    let app = MockScrollAndKeyApp::new();
+    let mut session = DesktopSession::new(app, SurfaceId::ROOT, viewport, ColorRgba::BLACK, false);
+    session.render_and_rasterize().unwrap();
+    let editable = NodeId::new(2, 0);
+    session
+        .replica
+        .backend_mut()
+        .register_table_system(MockEditableSystem { editable_node: editable });
+
+    let log: Arc<Mutex<Vec<(&'static str, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    // Register NORMAL first, then HIGH: HIGH must still execute first, and NORMAL must execute
+    // before the built-in TabMovesFocus (LOW).
+    session.push_key_interceptor(
+        KEY_DOWN,
+        Box::new(SpyInterceptor {
+            label: "normal",
+            consume_tab: true,
+            log: Arc::clone(&log),
+        }),
+    );
+    session.push_key_interceptor_with_priority(
+        KEY_DOWN,
+        InputPriority::HIGH,
+        Box::new(SpyInterceptor {
+            label: "high",
+            consume_tab: false,
+            log: Arc::clone(&log),
+        }),
+    );
+
+    // Unfocused: IN_TEXT_INPUT must be false.
+    let _ = session
+        .handle_keyboard_input(&Key::Character("a".into()), Some("a"), ModifiersState::empty())
+        .unwrap();
+    assert_eq!(*log.lock().unwrap(), vec![("high", false), ("normal", false)]);
+
+    // Focus the editable node: IN_TEXT_INPUT must be set BEFORE intercept_key_down runs.
+    log.lock().unwrap().clear();
+    let _ = session.focus_node_with_modality(Some(editable), FocusModality::Keyboard);
+    assert_eq!(session.focused_node(), Some(editable));
+    let _ = session
+        .handle_keyboard_input(&Key::Named(NamedKey::Tab), None, ModifiersState::empty())
+        .unwrap();
+    assert_eq!(*log.lock().unwrap(), vec![("high", true), ("normal", true)]);
+    // Because NORMAL consumed Tab before TabMovesFocus (LOW), focus must stay on `editable`.
+    assert_eq!(session.focused_node(), Some(editable));
 }

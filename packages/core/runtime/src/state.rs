@@ -88,8 +88,18 @@ pub(crate) struct SurfaceState {
     pub(crate) metrics: NvRuntimeMetrics,
     pub(crate) host_batch_builder: NvHostEventBatchBuilder,
     pub(crate) direct_drain_scratch: DirectDrainScratch,
-    /// Reused one-event batch carrying a routed close request (`crate::close_request`).
+    /// Reused one-event batch carrying a routed close request (`crate::input`).
     pub(crate) close_request_batch: EventBatchBuf,
+    /// Pre-dispatch input interceptor chain (empty by default: 1 branch).
+    pub(crate) input_interceptors: crate::input::RuntimeInterceptorChain,
+    /// Post-dispatch dynamic default-action chain running strictly after static #0 `CloseRequestAction`.
+    pub(crate) default_actions: crate::input::RuntimeDefaultActionChain,
+    /// Reused scratch batch for filtered events when an interceptor consumes part of a batch.
+    pub(crate) input_filter_scratch: EventBatchBuf,
+    /// Reused scratch batch for non-recursive synthetic follow-up events emitted by input hooks.
+    pub(crate) input_synthetic_scratch: EventBatchBuf,
+    /// Focus tracker fallback for headless surfaces (scenes use `LaidOutScene::interaction_tracker`).
+    pub(crate) headless_focused: Option<NodeId>,
     pub(crate) direct_reload_gen: u32,
     pub(crate) active_host_owner_tag: u64,
     pub(crate) intrinsic_size_dirty: bool,
@@ -258,6 +268,7 @@ impl RuntimeInner {
 
     fn reset_replica_and_state(replica_store: &mut NodeStore, state: &mut SurfaceState) {
         state.reset_scene_epoch();
+        state.headless_focused = None;
         state.metrics.live_nodes = 0;
         state.wire_decoder = WireDecoder::default();
         state.has_replica_state = false;

@@ -386,10 +386,21 @@ final class RuntimeSession {
   /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events`.
   bool dispatchEventBatch(EventBatch batch) => _dispatchBatch(_live, batch);
 
-  bool _dispatchBatch(NvRuntimeHandle handle, EventBatch batch) {
-    if (batch.eventCount == 0) {
-      return false;
+  /// Dispatches [events] via `dispatch_events_ex`, returning `(changed, disposition)` where
+  /// `disposition` is one of `nvInputDisposition*`.
+  ({bool changed, int disposition}) dispatchEventsEx(List<RuntimeEvent> events) {
+    final handle = _live;
+    if (events.isEmpty) {
+      return (changed: false, disposition: nvInputDispositionPassThrough);
     }
+    return _dispatchBatchEx(handle, EventBatch.encode(events, defaultSurfaceId: surfaceId));
+  }
+
+  /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events_ex`.
+  ({bool changed, int disposition}) dispatchEventBatchEx(EventBatch batch) =>
+      _dispatchBatchEx(_live, batch);
+
+  void _stageBatch(EventBatch batch) {
     final evBuf = _events.reserve(batch.records.length);
     evBuf.asTypedList(batch.records.length).setAll(0, batch.records);
     final byteBuf = batch.bytes.isEmpty ? ffi.nullptr : _bytes.reserve(batch.bytes.length);
@@ -401,8 +412,24 @@ final class RuntimeSession {
       ..bytes = byteBuf
       ..eventCount = batch.eventCount
       ..bytesLen = batch.bytes.length;
+  }
+
+  bool _dispatchBatch(NvRuntimeHandle handle, EventBatch batch) {
+    if (batch.eventCount == 0) {
+      return false;
+    }
+    _stageBatch(batch);
     api.check(api.dispatchEvents(handle, _batch.ref, _outU32), 'dispatch_events');
     return _outU32.value != 0;
+  }
+
+  ({bool changed, int disposition}) _dispatchBatchEx(NvRuntimeHandle handle, EventBatch batch) {
+    if (batch.eventCount == 0) {
+      return (changed: false, disposition: nvInputDispositionPassThrough);
+    }
+    _stageBatch(batch);
+    api.check(api.dispatchEventsEx(handle, _batch.ref, _outU32, _outU32 + 1), 'dispatch_events_ex');
+    return (changed: _outU32[0] != 0, disposition: _outU32[1]);
   }
 
   /// Raw `NodeId` of the deepest event target under `(x, y)`, or `null`.

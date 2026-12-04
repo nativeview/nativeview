@@ -34,7 +34,8 @@ nativeview-svg-skia = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-layout-yoga = { workspace = true }
 nativeview-runtime = { workspace = true }
-nativeview-shortcuts = { workspace = true }
+nativeview-shortcuts = { workspace = true, features = ["runtime"] }
+nativeview-tv = { workspace = true }
 nativeview-http-wasip2 = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }

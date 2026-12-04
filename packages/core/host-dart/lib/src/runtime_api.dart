@@ -48,6 +48,7 @@ final class RuntimeApi {
         submitNv02 = vtable.ref.submitNv02.asFunction(),
         tick = vtable.ref.tick.asFunction(),
         dispatchEvents = vtable.ref.dispatchEvents.asFunction(),
+        dispatchEventsEx = vtable.ref.dispatchEventsEx.asFunction(),
         hitTest = vtable.ref.hitTest.asFunction(),
         hitTestPainted = vtable.ref.hitTestPainted.asFunction(),
         focusTraverse = vtable.ref.focusTraverse.asFunction(),
@@ -142,6 +143,7 @@ final class RuntimeApi {
   final NvRuntimeSubmitNv02Dart submitNv02;
   final NvRuntimeTickDart tick;
   final NvRuntimeDispatchEventsDart dispatchEvents;
+  final NvRuntimeDispatchEventsExDart dispatchEventsEx;
   final NvRuntimeHitTestDart hitTest;
   final NvRuntimeHitTestPaintedDart hitTestPainted;
   final NvRuntimeFocusTraverseDart focusTraverse;

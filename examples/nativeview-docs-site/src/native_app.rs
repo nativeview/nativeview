@@ -72,6 +72,10 @@ impl NvApp for DocsSiteModule {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
             constraints.max_w.max(constraints.min_w)

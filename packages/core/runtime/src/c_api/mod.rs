@@ -280,6 +280,27 @@ unsafe extern "C" fn rt_dispatch_events(
     })
 }
 
+unsafe extern "C" fn rt_dispatch_events_ex(
+    handle: NvRuntimeHandle,
+    batch: NvEventBatch,
+    out_changed: *mut u32,
+    out_disposition: *mut u32,
+) -> i32 {
+    with_runtime("nv_runtime::dispatch_events_ex", handle, |rt| {
+        // SAFETY: Caller guarantees `batch` points to valid `NvEvent`s and bytes for the call.
+        let events = unsafe { ValidatedEvents::try_from_raw(batch) }.map_err(|_| {
+            RuntimeError::InvalidArg("invalid NvEventBatch (null pointer, bad span or UTF-8)")
+        })?;
+        let outcome = rt.dispatch_events_with_outcome_shared(events)?;
+        // SAFETY: Both out pointers are null or valid caller out slots.
+        unsafe {
+            write_opt(out_changed, u32::from(outcome.dirty));
+            write_opt(out_disposition, crate::input::disposition_to_abi(outcome.disposition));
+        }
+        Ok(())
+    })
+}
+
 unsafe extern "C" fn rt_hit_test(
     handle: NvRuntimeHandle,
     x: f32,
@@ -510,6 +531,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     module_reload: module::rt_module_reload,
     load_app_module_symbol: app_files::rt_load_app_module_symbol,
     focus_traverse: rt_focus_traverse,
+    dispatch_events_ex: rt_dispatch_events_ex,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

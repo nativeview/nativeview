@@ -484,6 +484,9 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn take_close_request(&mut self) -> bool {
             self.inner.take_close_request()
         }
+        fn take_unconsumed_key(&mut self) -> bool {
+            self.inner.take_unconsumed_key()
+        }
         fn direct_store(&self) -> Option<&NodeStore> {
             self.inner.direct_store()
         }

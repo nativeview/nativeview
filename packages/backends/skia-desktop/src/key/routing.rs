@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 use nativeview_abi::ValidatedEvent;
 use nativeview_engine::ext::input::{
-    Disposition, InputHookId, InputInterceptor, InputKinds, InterceptorChain, KEY_DOWN,
+    Disposition, InputHookId, InputInterceptor, InputKinds, InputPriority, InterceptorChain,
+    KEY_DOWN,
 };
 
 use crate::session::DesktopSession;
@@ -82,24 +83,53 @@ impl<A: DesktopApp> InputInterceptor<DesktopSession<A>> for TabMovesFocus {
     }
 }
 
+/// Priority band for canceling an active drag on close keys (after [`InputPriority::HIGH`]).
+pub const PRIORITY_CLOSE_CANCELS_DRAG: InputPriority = InputPriority(50);
+/// Priority band for leaving debug-overlay pick/pin mode on close keys.
+pub const PRIORITY_CLOSE_LEAVES_DEBUG: InputPriority = InputPriority(25);
+
 impl<A: DesktopApp> DesktopSession<A> {
-    /// The built-in shell interceptors, in priority order.
+    /// The built-in shell interceptors in explicit [`InputPriority`] bands:
+    /// `DebugOverlayShortcut` (`HIGH`) > `CloseKeyCancelsDrag` (`50`) >
+    /// `CloseKeyLeavesDebugOverlay` (`25`) > user `NORMAL` hooks > `TabMovesFocus` (`LOW`).
     pub(crate) fn shell_key_interceptors() -> ShellKeyInterceptors<A> {
         let mut chain = InterceptorChain::<Self>::new();
-        chain.push(KEY_DOWN, Box::new(DebugOverlayShortcut));
-        chain.push(KEY_DOWN, Box::new(CloseKeyCancelsDrag));
-        chain.push(KEY_DOWN, Box::new(CloseKeyLeavesDebugOverlay));
-        chain.push(KEY_DOWN, Box::new(TabMovesFocus));
+        chain.push_with_priority(KEY_DOWN, InputPriority::HIGH, Box::new(DebugOverlayShortcut));
+        chain.push_with_priority(
+            KEY_DOWN,
+            PRIORITY_CLOSE_CANCELS_DRAG,
+            Box::new(CloseKeyCancelsDrag),
+        );
+        chain.push_with_priority(
+            KEY_DOWN,
+            PRIORITY_CLOSE_LEAVES_DEBUG,
+            Box::new(CloseKeyLeavesDebugOverlay),
+        );
+        chain.push_with_priority(KEY_DOWN, InputPriority::LOW, Box::new(TabMovesFocus));
         Rc::new(RefCell::new(chain))
     }
 
-    /// Registers a pre-dispatch [`InputInterceptor`] on this session's key-down chain.
+    /// Registers a pre-dispatch [`InputInterceptor`] on this session's key-down chain at
+    /// [`InputPriority::NORMAL`].
     pub fn push_key_interceptor(
         &self,
         kinds: InputKinds,
         interceptor: Box<dyn InputInterceptor<Self>>,
     ) -> InputHookId {
-        self.key_interceptors.borrow_mut().push(kinds, interceptor)
+        self.push_key_interceptor_with_priority(kinds, InputPriority::NORMAL, interceptor)
+    }
+
+    /// Registers a pre-dispatch [`InputInterceptor`] on this session's key-down chain with an
+    /// explicit [`InputPriority`] band.
+    pub fn push_key_interceptor_with_priority(
+        &self,
+        kinds: InputKinds,
+        priority: InputPriority,
+        interceptor: Box<dyn InputInterceptor<Self>>,
+    ) -> InputHookId {
+        self.key_interceptors
+            .borrow_mut()
+            .push_with_priority(kinds, priority, interceptor)
     }
 
     /// Number of registered key-down interceptors on this session.

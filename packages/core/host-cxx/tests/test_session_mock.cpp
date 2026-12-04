@@ -217,6 +217,12 @@ void test_scene_reader_and_session_mock() {
     }
     return NV_RUNTIME_OK;
   };
+  mock_api.dispatch_events_ex = [](NvRuntimeHandle, NvEventBatch, uint32_t* out_changed,
+                                   uint32_t* out_disposition) -> int32_t {
+    if (out_changed != nullptr) *out_changed = 1u;
+    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);
@@ -308,6 +314,10 @@ void test_scene_reader_and_session_mock() {
     CHECK(sess->complete_host_request(7u, 0, payload) == NV_RUNTIME_OK);
     CHECK(sess->push_host_event(0x1001u, 3u, payload) == NV_RUNTIME_OK);
     CHECK(sess->publish_host_channel(9u, 1u, payload) == NV_RUNTIME_OK);
+    bool ex_changed = false;
+    uint32_t ex_disp = 0u;
+    CHECK(sess->dispatch_events_ex(NvEventBatch{}, &ex_changed, &ex_disp) == NV_RUNTIME_OK);
+    CHECK(ex_changed && ex_disp == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
     CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);

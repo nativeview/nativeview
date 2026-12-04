@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{Key64, NvRuntimeMetrics, NvSceneView, SurfaceId, ValidatedEvents};
+use nativeview_abi::{Key64, NvRuntimeMetrics, NvSceneView, SurfaceId};
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
@@ -419,26 +419,6 @@ impl SurfaceRuntime {
             self.core.wake.trigger();
         }
         Ok(changed)
-    }
-
-    pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> Result<bool, RuntimeError> {
-        self.dispatch_events_shared(events)
-    }
-
-    pub(crate) fn dispatch_events_shared(
-        &self,
-        events: ValidatedEvents<'_>,
-    ) -> Result<bool, RuntimeError> {
-        self.render_if_changed(|inner| {
-            if inner.app.is_some() {
-                return Ok(inner.dispatch_app_events(events));
-            }
-            if let Some(pair) = inner.pair.as_ref() {
-                let _ = pair.send_events(events);
-                return Ok(false);
-            }
-            Ok(false)
-        })
     }
 
     pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {

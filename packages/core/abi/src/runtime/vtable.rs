@@ -316,6 +316,16 @@ pub struct NvRuntimeApi {
         out_target: *mut NodeId,
         out_flags: *mut u32,
     ) -> i32,
+    /// Owner thread; dispatches `batch` through the surface's `InputInterceptor`s, attached app,
+    /// static #0 `CloseRequestAction`, and dynamic `DefaultAction`s, writing whether app state
+    /// changed (`0`/`1`) into `out_changed` (nullable) and the aggregate `NV_INPUT_DISPOSITION_*`
+    /// word into `out_disposition` (nullable).
+    pub dispatch_events_ex: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        batch: NvEventBatch,
+        out_changed: *mut u32,
+        out_disposition: *mut u32,
+    ) -> i32,
 }
 
 nativeview_abi_macros::abi_callbacks! {

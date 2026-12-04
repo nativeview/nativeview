@@ -229,6 +229,10 @@ pub trait DesktopApp {
     fn take_close_request(&mut self) -> bool {
         false
     }
+    /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed.
+    fn take_unconsumed_key(&mut self) -> bool {
+        false
+    }
     /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
     fn reload(

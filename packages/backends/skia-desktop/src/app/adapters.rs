@@ -156,6 +156,10 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
         self.app.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.app.take_unconsumed_key()
+    }
+
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         let Ok(msg) = HotPatchMsg::from_bytes(patch) else {
             return false;

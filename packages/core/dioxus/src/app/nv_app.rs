@@ -244,6 +244,10 @@ impl<S: DioxusAppSpec> NvApp for DioxusSurfaceApp<S> {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         S::measure(&mut self.surface, constraints)
     }

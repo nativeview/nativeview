@@ -442,6 +442,14 @@ final class MockRuntime: @unchecked Sendable {
             }
             return m.status()
         }
+        a.dispatch_events_ex = { _, batch, changed, disposition in
+            let decoded = (try? EventBatchReader.validate(batch: batch).decodeEvents()) ?? []
+            MockRuntime.shared.dispatched.append(decoded)
+            MockRuntime.shared.onDispatchEvents?(decoded)
+            changed?.pointee = 1
+            disposition?.pointee = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+            return 0
+        }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

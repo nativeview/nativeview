@@ -11,9 +11,15 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
+[features]
+default = []
+runtime = ["dep:nativeview-engine", "dep:nativeview-runtime"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-engine = { workspace = true, optional = true }
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

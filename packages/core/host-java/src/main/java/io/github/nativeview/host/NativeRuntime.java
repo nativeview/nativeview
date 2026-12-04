@@ -171,6 +171,14 @@ public final class NativeRuntime {
      */
     public static native int dispatchEvents(long handle, ByteBuffer ring, int length, int[] outChanged);
 
+    /**
+     * Dispatches an {@code NV0V} v2 frame via {@code dispatch_events_ex}; writes changed flag to
+     * {@code outChanged[0]} and {@code NvRuntimeAbi.INPUT_DISPOSITION_*} to
+     * {@code outDisposition[0]} (both nullable).
+     */
+    public static native int dispatchEventsEx(
+            long handle, ByteBuffer ring, int length, int[] outChanged, int[] outDisposition);
+
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 

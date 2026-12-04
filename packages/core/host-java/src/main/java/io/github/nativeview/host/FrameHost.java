@@ -41,6 +41,17 @@ public interface FrameHost extends EventSink {
     int scrollBy(int nodeId, float dx, float dy);
 
     /**
+     * Dispatches the events {@code writer} writes via {@code dispatch_events_ex}, writing the
+     * aggregate {@code NvRuntimeAbi.INPUT_DISPOSITION_*} code into {@code outDisposition[0]}.
+     */
+    default int sendEx(EventWriter writer, int[] outDisposition) {
+        if (outDisposition != null && outDisposition.length > 0) {
+            outDisposition[0] = io.github.nativeview.host.generated.NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+        }
+        return send(writer);
+    }
+
+    /**
      * Advances focus in {@code direction} ({@code NvRuntimeAbi.FOCUS_DIR_*}) from
      * {@code currentFocused} ({@code 0}: unfocused) under the surface's installed
      * {@code FocusTraversalPolicy}, writing {@code outTarget[0]} and {@code outFlags[0]}.

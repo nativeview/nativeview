@@ -281,6 +281,10 @@ impl NvApp for KitchenSinkModule {
         self.surface.take_close_request()
     }
 
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         self.surface.poll_work(waker)
     }

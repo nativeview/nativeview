@@ -236,9 +236,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         let key_str = winit_key_str(key).unwrap_or("");
         let ime_composing = self.replica.backend().is_composing();
 
+        let focused_id = self.replica.backend().focused_node();
+        let in_text_input = focused_id
+            .is_some_and(|fid| self.replica.backend().is_editable_node(self.replica.store(), fid));
         let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, is_repeat);
         if ime_composing {
             flags |= EventFlags::COMPOSING;
+        }
+        if in_text_input {
+            flags |= EventFlags::IN_TEXT_INPUT;
         }
         // One key down: the interceptors read it, and the app gets it when they pass it on and
         // no editable control is focused (one encode, one clock read, as without interceptors).
@@ -249,8 +255,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.event_batch_scratch = batch;
             return routed;
         }
-        let focused_id = self.replica.backend().focused_node();
-        if focused_id.is_none_or(|fid| !self.replica.backend().is_editable_node(self.replica.store(), fid)) {
+        if !in_text_input {
             return self.dispatch_key_down(batch);
         }
         let ts = TimestampUs(now_us());

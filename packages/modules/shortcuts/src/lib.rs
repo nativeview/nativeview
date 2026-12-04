@@ -8,6 +8,8 @@
 pub mod bindings;
 pub mod keys;
 pub mod registry;
+#[cfg(feature = "runtime")]
+pub mod runtime_interceptor;
 
 pub use bindings::{
     ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, MAX_SHORTCUT_BINDINGS,
@@ -19,6 +21,8 @@ pub use registry::{
     KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
 };
+#[cfg(feature = "runtime")]
+pub use runtime_interceptor::{install_shortcuts_runtime, ShortcutsRuntimeInterceptor};
 
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Res, TableStorage};
 

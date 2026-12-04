@@ -12,6 +12,7 @@ use nativeview_abi::{
     SurfaceId, SurfaceToken, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_engine::ext::input::{InputKinds, InputPriority};
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, TaffyStoreLayout, TextMeasurer,
@@ -24,6 +25,10 @@ use crate::delta::SceneDelta;
 use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
 use crate::hooks::IntrinsicSizeNotifier;
 use crate::host_router::RuntimeHostRouter;
+use crate::input::{
+    RuntimeDefaultAction, RuntimeDefaultActionChain, RuntimeInputInterceptor,
+    RuntimeInterceptorChain,
+};
 use crate::lock::SceneLock;
 use crate::state::{PublishedResources, RuntimeInner, SurfaceState};
 use crate::surface::SurfaceRuntime;
@@ -123,6 +128,8 @@ pub struct RuntimeBuilder {
     app: Option<Box<dyn RuntimeApp>>,
     tick_hooks: Vec<Box<dyn FrameTickHook>>,
     focus_traversal_policy: Option<Box<dyn FocusTraversalPolicy>>,
+    input_interceptors: RuntimeInterceptorChain,
+    default_actions: RuntimeDefaultActionChain,
 }
 
 impl Default for RuntimeBuilder {
@@ -143,6 +150,8 @@ impl RuntimeBuilder {
             app: None,
             tick_hooks: Vec::new(),
             focus_traversal_policy: None,
+            input_interceptors: RuntimeInterceptorChain::new(),
+            default_actions: RuntimeDefaultActionChain::new(),
         }
     }
 
@@ -191,6 +200,46 @@ impl RuntimeBuilder {
 
     pub fn focus_traversal_policy(mut self, policy: Box<dyn FocusTraversalPolicy>) -> Self {
         self.focus_traversal_policy = Some(policy);
+        self
+    }
+
+    pub fn input_interceptor(
+        mut self,
+        kinds: InputKinds,
+        interceptor: Box<RuntimeInputInterceptor>,
+    ) -> Self {
+        self.input_interceptors.push(kinds, interceptor);
+        self
+    }
+
+    pub fn input_interceptor_with_priority(
+        mut self,
+        kinds: InputKinds,
+        priority: InputPriority,
+        interceptor: Box<RuntimeInputInterceptor>,
+    ) -> Self {
+        self.input_interceptors
+            .push_with_priority(kinds, priority, interceptor);
+        self
+    }
+
+    pub fn default_action(
+        mut self,
+        kinds: InputKinds,
+        action: Box<RuntimeDefaultAction>,
+    ) -> Self {
+        self.default_actions.push(kinds, action);
+        self
+    }
+
+    pub fn default_action_with_priority(
+        mut self,
+        kinds: InputKinds,
+        priority: InputPriority,
+        action: Box<RuntimeDefaultAction>,
+    ) -> Self {
+        self.default_actions
+            .push_with_priority(kinds, priority, action);
         self
     }
 
@@ -310,6 +359,11 @@ impl RuntimeBuilder {
                     host_batch_builder: NvHostEventBatchBuilder::with_capacity(256),
                     direct_drain_scratch: DirectDrainScratch::default(),
                     close_request_batch: EventBatchBuf::with_capacity(1, 8),
+                    input_interceptors: self.input_interceptors,
+                    default_actions: self.default_actions,
+                    input_filter_scratch: EventBatchBuf::new(),
+                    input_synthetic_scratch: EventBatchBuf::new(),
+                    headless_focused: None,
                     direct_reload_gen,
                     active_host_owner_tag,
                     intrinsic_size_dirty: false,

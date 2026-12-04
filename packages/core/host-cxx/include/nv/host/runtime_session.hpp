@@ -389,6 +389,21 @@ class RuntimeSession {
     return st;
   }
 
+  /// Dispatches `batch` through runtime interceptors, attached app, and default actions, writing
+  /// `out_changed` and aggregate `NV_INPUT_DISPOSITION_*` to `out_disposition` (both nullable).
+  [[nodiscard]] NvRuntimeStatus dispatch_events_ex(NvEventBatch batch,
+                                                    bool* out_changed = nullptr,
+                                                    uint32_t* out_disposition = nullptr) noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    uint32_t changed = 0u;
+    uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
+    const auto st = static_cast<NvRuntimeStatus>(
+        api_->dispatch_events_ex(handle_, batch, &changed, &disp));
+    if (out_changed != nullptr) *out_changed = (changed != 0u);
+    if (out_disposition != nullptr) *out_disposition = disp;
+    return st;
+  }
+
   [[nodiscard]] NvRuntimeStatus hit_test(float x, float y, uint32_t* out_node_id) const noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(api_->hit_test(handle_, x, y, out_node_id));

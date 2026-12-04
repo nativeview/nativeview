@@ -128,16 +128,28 @@ pub fn scan_close_request_forwarding(rel: &str, raw: &str, ast: &syn::File, out:
                     call.visit_block(&f.block);
                     call.0
                 });
-                if forwards && !fns().any(|f| f.sig.ident == "take_close_request") {
+                if forwards {
                     let ln = imp.impl_token.span.start().line;
-                    self.out.push(Violation::new(
-                        self.rel,
-                        ln,
-                        line_at(self.raw, ln),
-                        "App wrapper forwards `dispatch_events` but not `take_close_request` \
-                         ([INV:close-request-single-path]); the trait default drops every close request"
-                            .to_owned(),
-                    ));
+                    if !fns().any(|f| f.sig.ident == "take_close_request") {
+                        self.out.push(Violation::new(
+                            self.rel,
+                            ln,
+                            line_at(self.raw, ln),
+                            "App wrapper forwards `dispatch_events` but not `take_close_request` \
+                             ([INV:close-request-single-path]); the trait default drops every close request"
+                                .to_owned(),
+                        ));
+                    }
+                    if !fns().any(|f| f.sig.ident == "take_unconsumed_key") {
+                        self.out.push(Violation::new(
+                            self.rel,
+                            ln,
+                            line_at(self.raw, ln),
+                            "App wrapper forwards `dispatch_events` but not `take_unconsumed_key` \
+                             ([INV:close-request-single-path]); the trait default drops unconsumed key flags"
+                                .to_owned(),
+                        ));
+                    }
                 }
             }
             visit::visit_item_impl(self, imp);
@@ -401,6 +413,11 @@ mod tests {
             impl nv_runtime::RuntimeApp for Forwarding {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.app.take_close_request() }
+                fn take_unconsumed_key(&mut self) -> bool { self.app.take_unconsumed_key() }
+            }
+            impl NvApp for DroppingUnconsumedKey {
+                fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.surface.dispatch_events(e) }
+                fn take_close_request(&mut self) -> bool { self.surface.take_close_request() }
             }
             impl DesktopApp for Leaf {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.count += e.len(); true }
@@ -412,8 +429,10 @@ mod tests {
         let ast = syn::parse_file(src).expect("parse");
         let mut out = Vec::new();
         scan_close_request_forwarding("fake.rs", src, &ast, &mut out);
-        assert_eq!(out.len(), 1, "{out:?}");
-        assert!(out[0].snippet.contains("Dropping"), "{out:?}");
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_close_request")), "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_unconsumed_key")), "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("DroppingUnconsumedKey") && v.reason.contains("take_unconsumed_key")), "{out:?}");
     }
 
     fn scan(src: &str) -> Vec<Violation> {

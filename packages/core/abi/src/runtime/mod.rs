@@ -3,6 +3,7 @@
 //! `NvRuntimeMetrics`, `NvRuntimeStatus`): the one scene ABI every host reads.
 
 mod focus;
+mod input;
 mod overlay;
 mod paragraph;
 mod scene_facts;
@@ -31,6 +32,10 @@ pub use focus::{
     NV_FOCUS_TRAVERSE_MASK, NV_FOCUS_TRAVERSE_NONE, NV_FOCUS_TRAVERSE_NO_WRAP,
     NV_FOCUS_TRAVERSE_OUT_SCROLLED, NV_FOCUS_TRAVERSE_OUT_TRAPPED, NV_FOCUS_TRAVERSE_OUT_WRAPPED,
     NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+};
+pub use input::{
+    NvInputDisposition, NV_INPUT_DISPOSITION_CONSUMED,
+    NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
 };
 pub use overlay::{NvOverlayFlags, NvOverlayItem, NvOverlayLayer};
 pub use scene_facts::{
@@ -445,6 +450,7 @@ const _: () = {
 concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
     focus::FOCUS_CONSTS,
+    input::INPUT_CONSTS,
     wm::WM_CONSTS,
 ]);
 
