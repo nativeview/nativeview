@@ -582,7 +582,7 @@ void main() {
   });
 }
 
-final class _RecordingPainter implements NveTablePainter {
+final class _RecordingPainter extends NveTablePainter {
   _RecordingPainter(this.label, this.log, {this.fill}) : tableKey = constId('test.slot.$label');
 
   static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
@@ -629,7 +629,7 @@ final class _TestPaintingContext extends PaintingContext {
   void finish() => stopRecordingIfNeeded();
 }
 
-final class _Throwing implements NveTablePainter {
+final class _Throwing extends NveTablePainter {
   static final Key64 key = constId('test.throwing');
 
   @override

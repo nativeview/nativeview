@@ -21,6 +21,9 @@ final class NveChartPainter {
     ..strokeJoin = StrokeJoin.round
     ..isAntiAlias = true;
 
+  final Path _linePath = Path();
+  final Path _areaPath = Path();
+
   static Color _color(NveChartPalette pal, NveChartColorSlot slot, [double alphaScale = 1.0]) {
     final packed = pal.colorRgba(slot);
     if (alphaScale >= 0.999) {
@@ -82,17 +85,14 @@ final class NveChartPainter {
     }
   }
 
-  static Size _drawText(
-    Canvas canvas,
+  static T _withText<T>(
     String text,
-    double x,
-    double y,
     Color color,
-    double fontSize, {
+    double fontSize,
+    T Function(TextPainter tp) body, {
     FontWeight fontWeight = FontWeight.w400,
     double? maxWidth,
   }) {
-    if (text.isEmpty) return Size.zero;
     final tp = TextPainter(
       text: TextSpan(
         text: text,
@@ -103,29 +103,33 @@ final class NveChartPainter {
     );
     try {
       tp.layout(maxWidth: maxWidth ?? double.infinity);
-      tp.paint(canvas, Offset(x, y));
-      return tp.size;
+      return body(tp);
     } finally {
       tp.dispose();
     }
   }
 
-  static Size _measureText(String text, double fontSize, {FontWeight fontWeight = FontWeight.w400}) {
+  static Size _paintText(
+    Canvas canvas,
+    String text,
+    Color color,
+    double fontSize,
+    Offset Function(Size size) position, {
+    FontWeight fontWeight = FontWeight.w400,
+    double? maxWidth,
+  }) {
     if (text.isEmpty) return Size.zero;
-    final tp = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(fontSize: fontSize, fontWeight: fontWeight),
-      ),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
+    return _withText(
+      text,
+      color,
+      fontSize,
+      (tp) {
+        tp.paint(canvas, position(tp.size));
+        return tp.size;
+      },
+      fontWeight: fontWeight,
+      maxWidth: maxWidth,
     );
-    try {
-      tp.layout();
-      return tp.size;
-    } finally {
-      tp.dispose();
-    }
   }
 
   void _drawDashedLine(Canvas canvas, Offset a, Offset b, double dashLen, double gapLen) {
@@ -158,8 +162,14 @@ final class NveChartPainter {
         _fill,
       );
       cx += 12.0;
-      final sz = _measureText(s.name, 11.0, fontWeight: FontWeight.w500);
-      _drawText(canvas, s.name, cx, y - sz.height * 0.5, textColor, 11.0, fontWeight: FontWeight.w500);
+      final sz = _paintText(
+        canvas,
+        s.name,
+        textColor,
+        11.0,
+        (size) => Offset(cx, y - size.height * 0.5),
+        fontWeight: FontWeight.w500,
+      );
       cx += sz.width + 14.0;
     }
   }
@@ -186,8 +196,7 @@ final class NveChartPainter {
           canvas.drawLine(Offset(x, plot.y), Offset(x, plot.bottom), _stroke);
         }
         if (spec.showAxes) {
-          final sz = _measureText(tick.label, 10.0);
-          _drawText(canvas, tick.label, x - sz.width * 0.5, plot.bottom + 4.0, muted, 10.0);
+          _paintText(canvas, tick.label, muted, 10.0, (sz) => Offset(x - sz.width * 0.5, plot.bottom + 4.0));
         }
       }
       if (spec.showAxes) {
@@ -195,9 +204,13 @@ final class NveChartPainter {
         final slotH = cats > 0 ? plot.h / cats : plot.h;
         for (var ci = 0; ci < spec.xLabels.length; ci++) {
           final short = truncateChartLabel(spec.xLabels[ci], 12);
-          final sz = _measureText(short, 11.0);
-          final cy = plot.y + (ci + 0.5) * slotH - sz.height * 0.5;
-          _drawText(canvas, short, math.max(2.0, plot.x - 8.0 - sz.width), cy, muted, 11.0);
+          _paintText(
+            canvas,
+            short,
+            muted,
+            11.0,
+            (sz) => Offset(math.max(2.0, plot.x - 8.0 - sz.width), plot.y + (ci + 0.5) * slotH - sz.height * 0.5),
+          );
         }
         _paintAxisTitles(canvas, spec, pal, plot);
       }
@@ -213,8 +226,13 @@ final class NveChartPainter {
         canvas.drawLine(Offset(plot.x, y), Offset(plot.right, y), _stroke);
       }
       if (spec.showAxes) {
-        final sz = _measureText(tick.label, 10.0);
-        _drawText(canvas, tick.label, math.max(2.0, plot.x - 8.0 - sz.width), y - sz.height * 0.5, muted, 10.0);
+        _paintText(
+          canvas,
+          tick.label,
+          muted,
+          10.0,
+          (sz) => Offset(math.max(2.0, plot.x - 8.0 - sz.width), y - sz.height * 0.5),
+        );
       }
     }
 
@@ -230,13 +248,20 @@ final class NveChartPainter {
         final cx = isBar
             ? plot.x + (i + 0.5) * (plot.w / math.max(1, cats))
             : chartLineXAt(i, cats, plot);
-        final sz = _measureText(lbl, 10.0);
-        final double tx = !isBar && i == 0
-            ? cx
-            : !isBar && i + 1 == cats
-                ? math.max(plot.x, cx - sz.width)
-                : (cx - sz.width * 0.5).clamp(plot.x, math.max(plot.x, plot.right - sz.width)).toDouble();
-        _drawText(canvas, lbl, tx, plot.bottom + 4.0, muted, 10.0);
+        _paintText(
+          canvas,
+          lbl,
+          muted,
+          10.0,
+          (sz) {
+            final double tx = !isBar && i == 0
+                ? cx
+                : !isBar && i + 1 == cats
+                    ? math.max(plot.x, cx - sz.width)
+                    : (cx - sz.width * 0.5).clamp(plot.x, math.max(plot.x, plot.right - sz.width)).toDouble();
+            return Offset(tx, plot.bottom + 4.0);
+          },
+        );
       }
       _paintAxisTitles(canvas, spec, pal, plot);
     }
@@ -245,17 +270,28 @@ final class NveChartPainter {
   void _paintAxisTitles(Canvas canvas, NveChartSpecData spec, NveChartPalette pal, ChartPlotRect plot) {
     final muted = _color(pal, NveChartColorSlot.textMuted);
     if (spec.xTitle.isNotEmpty) {
-      final sz = _measureText(spec.xTitle, 11.0, fontWeight: FontWeight.w500);
-      _drawText(canvas, spec.xTitle, plot.x + (plot.w - sz.width) * 0.5, plot.bottom + 20.0, muted, 11.0,
-          fontWeight: FontWeight.w500);
+      _paintText(
+        canvas,
+        spec.xTitle,
+        muted,
+        11.0,
+        (sz) => Offset(plot.x + (plot.w - sz.width) * 0.5, plot.bottom + 20.0),
+        fontWeight: FontWeight.w500,
+      );
     }
     if (spec.yTitle.isNotEmpty) {
-      final sz = _measureText(spec.yTitle, 11.0, fontWeight: FontWeight.w500);
       canvas.save();
       try {
         canvas.translate(13.0, plot.y + plot.h * 0.5);
         canvas.rotate(-math.pi * 0.5);
-        _drawText(canvas, spec.yTitle, -sz.width * 0.5, -sz.height * 0.5, muted, 11.0, fontWeight: FontWeight.w500);
+        _paintText(
+          canvas,
+          spec.yTitle,
+          muted,
+          11.0,
+          (sz) => Offset(-sz.width * 0.5, -sz.height * 0.5),
+          fontWeight: FontWeight.w500,
+        );
       } finally {
         canvas.restore();
       }
@@ -281,8 +317,14 @@ final class NveChartPainter {
         final b = Offset(x, plot.bottom);
         r.dashed ? _drawDashedLine(canvas, a, b, 5.0, 4.0) : canvas.drawLine(a, b, _stroke);
         if (r.label.isNotEmpty) {
-          _drawText(canvas, r.label, math.min(x + 4.0, plot.right - 40.0), plot.y + 2.0, color, 10.0,
-              fontWeight: FontWeight.w500);
+          _paintText(
+            canvas,
+            r.label,
+            color,
+            10.0,
+            (_) => Offset(math.min(x + 4.0, plot.right - 40.0), plot.y + 2.0),
+            fontWeight: FontWeight.w500,
+          );
         }
       } else {
         final y = plot.bottom - axis.map(r.value) * plot.h;
@@ -290,10 +332,14 @@ final class NveChartPainter {
         final b = Offset(plot.right, y);
         r.dashed ? _drawDashedLine(canvas, a, b, 5.0, 4.0) : canvas.drawLine(a, b, _stroke);
         if (r.label.isNotEmpty) {
-          final sz = _measureText(r.label, 10.0, fontWeight: FontWeight.w500);
-          _drawText(canvas, r.label, math.max(plot.x, plot.right - 4.0 - sz.width),
-              math.max(plot.y, y - sz.height - 2.0), color, 10.0,
-              fontWeight: FontWeight.w500);
+          _paintText(
+            canvas,
+            r.label,
+            color,
+            10.0,
+            (sz) => Offset(math.max(plot.x, plot.right - 4.0 - sz.width), math.max(plot.y, y - sz.height - 2.0)),
+            fontWeight: FontWeight.w500,
+          );
         }
       }
     }
@@ -333,15 +379,17 @@ final class NveChartPainter {
       if (pts.isEmpty) continue;
       final color = _color(pal, s.colorSlot);
       if ((spec.kind == NveChartKind.area || s.areaFill) && pts.length >= 2) {
-        final area = Path()..moveTo(pts.first.dx, plot.bottom);
+        _areaPath
+          ..reset()
+          ..moveTo(pts.first.dx, plot.bottom);
         for (final pt in pts) {
-          area.lineTo(pt.dx, pt.dy);
+          _areaPath.lineTo(pt.dx, pt.dy);
         }
-        area
+        _areaPath
           ..lineTo(pts.last.dx, plot.bottom)
           ..close();
         _fill.color = _color(pal, s.colorSlot, 0.16);
-        canvas.drawPath(area, _fill);
+        canvas.drawPath(_areaPath, _fill);
       }
       if (pts.length >= 2) {
         _stroke
@@ -352,11 +400,13 @@ final class NveChartPainter {
             _drawDashedLine(canvas, pts[i - 1], pts[i], 5.0, 3.0);
           }
         } else {
-          final path = Path()..moveTo(pts.first.dx, pts.first.dy);
+          _linePath
+            ..reset()
+            ..moveTo(pts.first.dx, pts.first.dy);
           for (var i = 1; i < pts.length; i++) {
-            path.lineTo(pts[i].dx, pts[i].dy);
+            _linePath.lineTo(pts[i].dx, pts[i].dy);
           }
-          canvas.drawPath(path, _stroke);
+          canvas.drawPath(_linePath, _stroke);
         }
       } else {
         _fill.color = color;
@@ -395,22 +445,29 @@ final class NveChartPainter {
         final hh = g.headerNormRect.h * plot.h;
         final maxC = math.max(1, ((hw - 16.0) / 6.5).floor());
         final lbl = truncateChartLabel(g.group.label, maxC);
-        final sz = _measureText(lbl, 10.0, fontWeight: FontWeight.w600);
         final maxH = math.max(1.0, hh - 2.0);
         final pillH = math.max(math.min(10.0, maxH), math.min(math.min(hh - 4.0, 18.0), maxH));
         final pillY = hy + math.max(0.0, (hh - pillH) * 0.5);
-        final pillW = math.min(sz.width + 14.0, math.max(20.0, hw - 6.0));
-        final pillRect = Rect.fromLTWH(hx + 4.0, pillY, pillW, pillH);
-        _fill.color = _color(pal, g.group.colorSlot, 0.20);
-        canvas.drawRRect(RRect.fromRectAndRadius(pillRect, Radius.circular(pillH * 0.5)), _fill);
-        canvas.save();
-        try {
-          canvas.clipRect(pillRect);
-          _drawText(canvas, lbl, hx + 11.0, pillY + (pillH - sz.height) * 0.5, textColor, 10.0,
-              fontWeight: FontWeight.w600);
-        } finally {
-          canvas.restore();
-        }
+        _withText(
+          lbl,
+          textColor,
+          10.0,
+          (tp) {
+            final sz = tp.size;
+            final pillW = math.min(sz.width + 14.0, math.max(20.0, hw - 6.0));
+            final pillRect = Rect.fromLTWH(hx + 4.0, pillY, pillW, pillH);
+            _fill.color = _color(pal, g.group.colorSlot, 0.20);
+            canvas.drawRRect(RRect.fromRectAndRadius(pillRect, Radius.circular(pillH * 0.5)), _fill);
+            canvas.save();
+            try {
+              canvas.clipRect(pillRect);
+              tp.paint(canvas, Offset(hx + 11.0, pillY + (pillH - sz.height) * 0.5));
+            } finally {
+              canvas.restore();
+            }
+          },
+          fontWeight: FontWeight.w600,
+        );
       }
     }
 
@@ -446,13 +503,26 @@ final class NveChartPainter {
         canvas.save();
         try {
           canvas.clipRect(rect);
-          final maxC = math.max(1, ((tw - 10.0) / 6.5).floor());
           if (tile.showLabel) {
-            _drawText(canvas, truncateChartLabel(tile.item.label, maxC), tx + 6.0, ty + 4.0, textColor, 11.0,
-                fontWeight: FontWeight.w600);
+            final maxLabelC = math.max(1, ((tw - 10.0) / 6.5).floor());
+            _paintText(
+              canvas,
+              truncateChartLabel(tile.item.label, maxLabelC),
+              textColor,
+              11.0,
+              (_) => Offset(tx + 6.0, ty + 4.0),
+              fontWeight: FontWeight.w600,
+            );
           }
           if (tile.showDetail) {
-            _drawText(canvas, truncateChartLabel(tile.item.detail, maxC), tx + 6.0, ty + 18.0, mutedColor, 10.0);
+            final maxDetailC = math.max(1, ((tw - 10.0) / 6.0).floor());
+            _paintText(
+              canvas,
+              truncateChartLabel(tile.item.detail, maxDetailC),
+              mutedColor,
+              10.0,
+              (_) => Offset(tx + 6.0, ty + 18.0),
+            );
           }
         } finally {
           canvas.restore();
@@ -469,15 +539,29 @@ final class NveChartPainter {
 
     for (var ri = 0; ri < math.min(spec.yLabels.length, layout.rows); ri++) {
       final short = truncateChartLabel(spec.yLabels[ri], 10);
-      final sz = _measureText(short, 10.0);
-      final cy = plot.y + ri * (layout.cellH + layout.gap) + (layout.cellH - sz.height) * 0.5;
-      _drawText(canvas, short, math.max(2.0, plot.x - 8.0 - sz.width), cy, muted, 10.0);
+      _paintText(
+        canvas,
+        short,
+        muted,
+        10.0,
+        (sz) => Offset(
+          math.max(2.0, plot.x - 8.0 - sz.width),
+          plot.y + ri * (layout.cellH + layout.gap) + (layout.cellH - sz.height) * 0.5,
+        ),
+      );
     }
     for (var ci = 0; ci < math.min(spec.xLabels.length, layout.cols); ci++) {
       final short = truncateChartLabel(spec.xLabels[ci], 8);
-      final sz = _measureText(short, 10.0);
-      final cx = plot.x + ci * (layout.cellW + layout.gap) + (layout.cellW - sz.width) * 0.5;
-      _drawText(canvas, short, cx, plot.bottom + 4.0, muted, 10.0);
+      _paintText(
+        canvas,
+        short,
+        muted,
+        10.0,
+        (sz) => Offset(
+          plot.x + ci * (layout.cellW + layout.gap) + (layout.cellW - sz.width) * 0.5,
+          plot.bottom + 4.0,
+        ),
+      );
     }
     for (final c in layout.cells) {
       final rect = Rect.fromLTWH(c.rect.x, c.rect.y, c.rect.w, c.rect.h);
@@ -491,14 +575,15 @@ final class NveChartPainter {
       if (c.cell.label.isNotEmpty && c.rect.w >= 26.0 && c.rect.h >= 18.0) {
         final maxC = math.max(1, ((c.rect.w - 6.0) / 6.0).floor());
         final short = truncateChartLabel(c.cell.label, maxC);
-        final sz = _measureText(short, 10.0, fontWeight: FontWeight.w600);
-        _drawText(
+        _paintText(
           canvas,
           short,
-          c.rect.x + (c.rect.w - sz.width) * 0.5,
-          c.rect.y + (c.rect.h - sz.height) * 0.5,
           textColor,
           10.0,
+          (sz) => Offset(
+            c.rect.x + (c.rect.w - sz.width) * 0.5,
+            c.rect.y + (c.rect.h - sz.height) * 0.5,
+          ),
           fontWeight: FontWeight.w600,
         );
       }

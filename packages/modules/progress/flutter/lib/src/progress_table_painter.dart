@@ -2,27 +2,89 @@
 /// indeterminate, and timer-interval progress bars matching `nve-progress-skia`.
 library;
 
+import 'dart:async' show Timer;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable, VoidCallback;
 import 'package:flutter/rendering.dart';
 import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_progress_dart/nve_progress_dart.dart';
 
+/// Self-cleaning 1 Hz one-shot repaint ticker: arms only when a live timer node is painted while
+/// a render object is listening, stops naturally once no live timer is painted, and cancels
+/// immediately when the last listener detaches.
+final class _ProgressRepaintTicker extends ChangeNotifier {
+  _ProgressRepaintTicker(this._interval);
+
+  final Duration _interval;
+  Timer? _timer;
+
+  bool get isScheduled => _timer != null;
+
+  void arm() {
+    if (_timer != null || !hasListeners) {
+      return;
+    }
+    _timer = Timer(_interval, _onTick);
+  }
+
+  void _onTick() {
+    _timer = null;
+    if (hasListeners) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
+  }
+}
+
 /// `nve.progress` (`packages/modules/progress`): paints a rounded track + filled bar (or centered
 /// indeterminate capsule) using generated [ProgressTable] field specs.
-final class NveProgressTablePainter implements NveTablePainter {
-  NveProgressTablePainter({int Function()? nowEpochSeconds}) : _nowEpochSeconds = nowEpochSeconds;
+final class NveProgressTablePainter extends NveTablePainter {
+  NveProgressTablePainter({
+    int Function()? nowEpochSeconds,
+    Duration tickInterval = const Duration(seconds: 1),
+  })  : _nowEpochSeconds = nowEpochSeconds,
+        _ticker = _ProgressRepaintTicker(tickInterval);
 
-  /// Creates a painter pinned to [epochSeconds] for deterministic tests and snapshots.
-  NveProgressTablePainter.fixedNow(int epochSeconds) : _nowEpochSeconds = (() => epochSeconds);
+  /// Creates a painter pinned to [epochSeconds] for deterministic tests and snapshots (no live timer).
+  NveProgressTablePainter.fixedNow(int epochSeconds)
+      : _nowEpochSeconds = (() => epochSeconds),
+        _ticker = null;
 
   final int Function()? _nowEpochSeconds;
+  final _ProgressRepaintTicker? _ticker;
   final Paint _fill = Paint()
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
 
+  int _resolvedEpoch = -1;
+  int _resolvedLayoutHash = 0;
+  bool _slotResolved = false;
+  int _typoSlot = -1;
+
   @override
   Key64 get tableKey => ProgressTable.key;
+
+  @override
+  Listenable? get repaint => _ticker;
+
+  /// Whether a live repaint timer is currently armed (for deterministic unit tests).
+  bool get hasPendingTick => _ticker?.isScheduled ?? false;
 
   BigInt _currentEpochS() {
     final fn = _nowEpochSeconds;
@@ -32,8 +94,18 @@ final class NveProgressTablePainter implements NveTablePainter {
     return BigInt.from(DateTime.now().millisecondsSinceEpoch ~/ 1000);
   }
 
-  static int _inheritedTextColor(SceneReader s, int index) {
-    final typo = s.findTable(TypographyTable.key);
+  TableReader? _typographyTable(SceneReader s) {
+    if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {
+      _resolvedEpoch = s.sceneEpoch;
+      _resolvedLayoutHash = s.tableLayoutHash;
+      _slotResolved = true;
+      _typoSlot = s.findTable(TypographyTable.key)?.slot ?? -1;
+    }
+    return _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
+  }
+
+  int _inheritedTextColor(SceneReader s, int index) {
+    final typo = _typographyTable(s);
     final row = s.inheritedRowOf(typo, index, TypographyTable.color);
     return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nveDefaultTextColor;
   }
@@ -56,15 +128,42 @@ final class NveProgressTablePainter implements NveTablePainter {
       Radius.circular(capR),
     );
 
-    final frac = computeProgressFraction(
-      value: table.f32(row, ProgressTable.value),
-      total: table.f32(row, ProgressTable.total),
-      indeterminate: table.boolean(row, ProgressTable.indeterminate),
-      countsDown: table.boolean(row, ProgressTable.countsDown),
-      timerStartS: signedI64BigInt(table.i64Bits(row, ProgressTable.timerStartS)),
-      timerEndS: signedI64BigInt(table.i64Bits(row, ProgressTable.timerEndS)),
-      nowEpochS: _currentEpochS(),
-    );
+    final indeterminate = table.boolean(row, ProgressTable.indeterminate);
+    final double? frac;
+    if (indeterminate) {
+      frac = null;
+    } else {
+      final startBits = table.i64Bits(row, ProgressTable.timerStartS);
+      final endBits = table.i64Bits(row, ProgressTable.timerEndS);
+      final countsDown = table.boolean(row, ProgressTable.countsDown);
+      if (startBits == Key64.zero && endBits == Key64.zero) {
+        frac = computeProgressFraction(
+          value: table.f32(row, ProgressTable.value),
+          total: table.f32(row, ProgressTable.total),
+          indeterminate: false,
+          countsDown: countsDown,
+          timerStartS: BigInt.zero,
+          timerEndS: BigInt.zero,
+          nowEpochS: BigInt.zero,
+        );
+      } else {
+        final startS = startBits.toSignedBigInt();
+        final endS = endBits.toSignedBigInt();
+        final nowS = _currentEpochS();
+        if (endS > startS && nowS < endS) {
+          _ticker?.arm();
+        }
+        frac = computeProgressFraction(
+          value: table.f32(row, ProgressTable.value),
+          total: table.f32(row, ProgressTable.total),
+          indeterminate: false,
+          countsDown: countsDown,
+          timerStartS: startS,
+          timerEndS: endS,
+          nowEpochS: nowS,
+        );
+      }
+    }
 
     final canvas = ctx.canvas;
     canvas.save();

@@ -46,7 +46,9 @@ final class NveBlurTableLayerPainter implements NveTableLayerPainter {
 
     if (sigma > 0.0) {
       context.pushLayer(
-        BackdropFilterLayer(filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma)),
+        BackdropFilterLayer(
+          filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: ui.TileMode.clamp),
+        ),
         (inner, _) {
           if (hasTint) {
             _tintPaint.color = nveColor(tint.packed);

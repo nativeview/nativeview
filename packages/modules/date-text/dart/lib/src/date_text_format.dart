@@ -1,22 +1,13 @@
 /// Deterministic pure-Dart date/timer/ISO-8601 formatter matching `nve-date-text` Rust spec.
 library;
 
-import 'package:nve_host/nve_host.dart' show Key64;
-
 import 'nve_date_text_tables.generated.dart';
 
-final BigInt _two64 = BigInt.one << 64;
 final BigInt _secPerDay = BigInt.from(86400);
 final BigInt _secPerHour = BigInt.from(3600);
 final BigInt _secPerMin = BigInt.from(60);
 final BigInt _daysOffset = BigInt.from(719468);
 final BigInt _daysPerEra = BigInt.from(146097);
-
-/// Decodes a two's-complement signed 64-bit `(lo, hi)` [Key64] into an exact [BigInt].
-BigInt dateTextI64BigInt(Key64 bits) {
-  final unsigned = (BigInt.from(bits.hi & 0xFFFFFFFF) << 32) | BigInt.from(bits.lo & 0xFFFFFFFF);
-  return (bits.hi & 0x80000000) != 0 ? unsigned - _two64 : unsigned;
-}
 
 BigInt _divEuclid(BigInt a, BigInt b) {
   final q = a ~/ b;

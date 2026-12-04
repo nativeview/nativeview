@@ -32,6 +32,8 @@ const int maxChartSeries = 256;
 const int maxTreemapGroups = 256;
 const int maxAxisLabels = 4096;
 const int maxHeatmapDim = 1024;
+const int maxChartLabelBytes = 256;
+const int maxHeatmapLabelBytes = 128;
 
 const int seriesFlagAreaFill = 1 << 0;
 const int seriesFlagDashed = 1 << 1;
@@ -209,6 +211,13 @@ final class NveChartSpecData {
       return null;
     }
     final view = ByteData.sublistView(bytes);
+    if (NveChartKind.fromWire(view.getUint32(12, Endian.little)) == null ||
+        (view.getUint32(16, Endian.little) & ~allChartFlags) != 0 ||
+        NveChartAxisScale.fromWire(view.getUint32(20, Endian.little)) == null ||
+        NveChartAxisFormat.fromWire(view.getUint32(24, Endian.little)) == null ||
+        NveChartTreemapWeighting.fromWire(view.getUint32(28, Endian.little)) == null) {
+      return null;
+    }
     final expectedHash = Key64(view.getUint32(4, Endian.little), view.getUint32(8, Endian.little));
     final actualHash = (Xxh64Hasher()..update(bytes, 12, len)).digest();
     if (actualHash != expectedHash) {
@@ -223,17 +232,34 @@ final class NveChartSpecData {
   }
 
   /// Encodes this spec into a canonical `nve.res.chart_spec` flat word stream with valid XXH64 hash.
+  /// Throws [ArgumentError] on any wire-spec violation matching `ChartSpec::write_words`.
   Uint8List encode() {
+    if (series.length > maxChartSeries) throw ArgumentError.value(series.length, 'series', 'exceeds $maxChartSeries');
+    if (treemapGroups.length > maxTreemapGroups) {
+      throw ArgumentError.value(treemapGroups.length, 'treemapGroups', 'exceeds $maxTreemapGroups');
+    }
+    if (xLabels.length > maxAxisLabels) throw ArgumentError.value(xLabels.length, 'xLabels', 'exceeds $maxAxisLabels');
+    if (yLabels.length > maxAxisLabels) throw ArgumentError.value(yLabels.length, 'yLabels', 'exceeds $maxAxisLabels');
+
     final words = <int>[];
     final scratch = ByteData(4);
     void putU32(int v) => words.add(v & 0xFFFFFFFF);
-    void putF32(double v) {
+    void putF32(double v, String field, {bool nonNegative = false}) {
+      if (!v.isFinite || (nonNegative && v < 0.0)) {
+        throw ArgumentError.value(v, field, nonNegative ? 'must be finite and >= 0' : 'must be finite');
+      }
       scratch.setFloat32(0, v, Endian.little);
+      if (!scratch.getFloat32(0, Endian.little).isFinite) {
+        throw ArgumentError.value(v, field, 'overflows finite f32');
+      }
       words.add(scratch.getUint32(0, Endian.little));
     }
 
-    void putStr(String s) {
+    void putStr(String s, int maxBytes, String field) {
       final raw = utf8.encode(s);
+      if (raw.length > maxBytes) {
+        throw ArgumentError.value(raw.length, field, 'UTF-8 byte length exceeds $maxBytes');
+      }
       putU32(raw.length);
       for (var i = 0; i < raw.length; i += 4) {
         var w = 0;
@@ -260,16 +286,22 @@ final class NveChartSpecData {
     putU32(yScale.index);
     putU32(yFormat.index);
     putU32(weighting.index);
-    putF32(yMin ?? 0.0);
-    putF32(yMax ?? 0.0);
+    putF32(yMin ?? 0.0, 'yMin');
+    putF32(yMax ?? 0.0, 'yMax');
 
     var ops = 0;
+    void countOp() {
+      if (++ops > NveChartSpec.maxChartOps) {
+        throw ArgumentError.value(ops, 'ops', 'exceeds ${NveChartSpec.maxChartOps}');
+      }
+    }
+
     void emitAxisLabel(int axis, int idx, String label) {
-      ops++;
+      countOp();
       putU32(NveChartSpec.opAxisLabel);
       putU32(axis);
       putU32(idx);
-      putStr(label);
+      putStr(label, maxChartLabelBytes, 'axisLabel');
     }
 
     if (xTitle.isNotEmpty) emitAxisLabel(chartAxisXTitle, 0, xTitle);
@@ -285,58 +317,61 @@ final class NveChartSpecData {
       var sFlags = 0;
       if (s.areaFill) sFlags |= seriesFlagAreaFill;
       if (s.dashed) sFlags |= seriesFlagDashed;
-      ops++;
+      countOp();
       putU32(NveChartSpec.opSeriesMeta);
       putU32(si);
       putU32(s.colorSlot.index);
       putU32(sFlags);
-      putStr(s.name);
+      putStr(s.name, maxChartLabelBytes, 'series.name');
       for (final pt in s.points) {
-        ops++;
+        countOp();
         putU32(NveChartSpec.opDataPoint);
         putU32(si);
-        putF32(pt.x);
-        putF32(pt.y);
-        putStr(pt.label);
+        putF32(pt.x, 'point.x');
+        putF32(pt.y, 'point.y');
+        putStr(pt.label, maxChartLabelBytes, 'point.label');
       }
     }
     for (final r in referenceLines) {
-      ops++;
+      if (r.axis < 0 || r.axis > chartAxisY) throw ArgumentError.value(r.axis, 'referenceLine.axis', 'must be 0..1');
+      countOp();
       putU32(NveChartSpec.opReferenceLine);
       putU32(r.axis);
-      putF32(r.value);
+      putF32(r.value, 'referenceLine.value');
       putU32(r.colorSlot.index);
       putU32(r.dashed ? refLineFlagDashed : 0);
-      putStr(r.label);
+      putStr(r.label, maxChartLabelBytes, 'referenceLine.label');
     }
     for (var gi = 0; gi < treemapGroups.length; gi++) {
       final g = treemapGroups[gi];
-      ops++;
+      countOp();
       putU32(NveChartSpec.opTreemapGroup);
       putU32(gi);
       putU32(g.colorSlot.index);
       putU32(0);
-      putStr(g.label);
+      putStr(g.label, maxChartLabelBytes, 'treemapGroup.label');
       for (final item in g.items) {
-        ops++;
+        countOp();
         putU32(NveChartSpec.opTreemapTile);
         putU32(gi);
-        putF32(item.weight);
+        putF32(item.weight, 'treemapTile.weight', nonNegative: true);
         putU32(item.colorSlot.index);
         putU32(item.hatched ? tileFlagHatched : 0);
-        putStr(item.label);
-        putStr(item.detail);
+        putStr(item.label, maxChartLabelBytes, 'treemapTile.label');
+        putStr(item.detail, maxChartLabelBytes, 'treemapTile.detail');
       }
     }
     for (final c in heatmapCells) {
-      ops++;
+      if (c.row < 0 || c.row >= maxHeatmapDim) throw ArgumentError.value(c.row, 'heatmapCell.row', 'must be 0..<1024');
+      if (c.col < 0 || c.col >= maxHeatmapDim) throw ArgumentError.value(c.col, 'heatmapCell.col', 'must be 0..<1024');
+      countOp();
       putU32(NveChartSpec.opHeatmapCell);
       putU32(c.row);
       putU32(c.col);
-      putF32(c.value);
+      putF32(c.value, 'heatmapCell.value');
       putU32(c.colorSlot.index);
       putU32(0);
-      putStr(c.label);
+      putStr(c.label, maxHeatmapLabelBytes, 'heatmapCell.label');
     }
 
     words[0] = ops;

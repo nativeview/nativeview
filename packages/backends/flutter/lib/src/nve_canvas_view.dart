@@ -199,30 +199,28 @@ class RenderNveCanvas extends RenderBox {
     final hadLayers = _painter.hasLayerPainters;
     if (painter == null && _ownsPainter) {
       if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) { return; }
-      final prevLayers = _painter.layerPainters;
+      final prevTables = _painter.tablePainters, prevLayers = _painter.layerPainters;
       _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindLayerRepaintsFor(prevLayers, false); _bindLayerRepaints(true); }
+      if (attached) { _bindRepaintsFor(prevTables, prevLayers, false); _bindRepaints(true); }
     } else {
       if (painter != null && identical(painter, _painter)) { return; }
       final next = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindLayerRepaints(false); }
+      if (attached) { _bindRepaints(false); }
       if (_ownsPainter) { _painter.dispose(); }
       _painter = next;
       _ownsPainter = painter == null;
-      if (attached) { _bindLayerRepaints(true); }
+      if (attached) { _bindRepaints(true); }
     }
     if (_painter.hasLayerPainters != hadLayers) { markNeedsCompositingBitsUpdate(); }
     markNeedsPaint();
   }
 
-  void _bindLayerRepaints(bool listen) => _bindLayerRepaintsFor(_painter.layerPainters, listen);
+  void _bindRepaints(bool listen) => _bindRepaintsFor(_painter.tablePainters, _painter.layerPainters, listen);
 
-  void _bindLayerRepaintsFor(List<NveTableLayerPainter> painters, bool listen) {
-    for (final lp in painters) {
-      if (lp.repaint case final r?) {
-        listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint);
-      }
-    }
+  void _bindRepaintsFor(List<NveTablePainter> tables, List<NveTableLayerPainter> layers, bool listen) {
+    void bind(Listenable? r) { if (r != null) listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint); }
+    for (final p in tables) { bind(p.repaint); }
+    for (final lp in layers) { bind(lp.repaint); }
   }
 
   set backgroundColor(Color? value) {
@@ -236,12 +234,12 @@ class RenderNveCanvas extends RenderBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _controller.addListener(_onFrame);
-    _bindLayerRepaints(true);
+    _bindRepaints(true);
   }
 
   @override
   void detach() {
-    _bindLayerRepaints(false);
+    _bindRepaints(false);
     _controller.removeListener(_onFrame);
     _gestures.clear();
     super.detach();

@@ -10,7 +10,7 @@ import 'package:nve_toggle_dart/nve_toggle_dart.dart';
 
 /// `nve.toggle` (`packages/modules/toggle`): paints a rounded capsule switch with a circular
 /// thumb matching `nve-toggle-skia`, deferring when the node owns visual fallback children.
-final class NveToggleTablePainter implements NveTablePainter {
+final class NveToggleTablePainter extends NveTablePainter {
   NveToggleTablePainter();
 
   /// Default checked track tint (`rgb(0, 122, 255)` packed little-endian RGBA).
@@ -20,18 +20,36 @@ final class NveToggleTablePainter implements NveTablePainter {
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
 
+  int _resolvedEpoch = -1;
+  int _resolvedLayoutHash = 0;
+  bool _slotResolved = false;
+  int _inputSlot = -1;
+
   @override
   Key64 get tableKey => ToggleTable.key;
 
+  TableReader? _textInputTable(SceneReader s) {
+    if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {
+      _resolvedEpoch = s.sceneEpoch;
+      _resolvedLayoutHash = s.tableLayoutHash;
+      _slotResolved = true;
+      _inputSlot = s.findTable(TextInputTable.key)?.slot ?? -1;
+    }
+    return _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
+  }
+
+  /// Walks `s.children(index)` directly (zero-copy `Uint32List`, sees inline children and
+  /// paragraph roots) matching `ToggleSkiaSystem`.
   bool _hasVisualChildren(NveSceneTree tree, int index) {
-    final kids = tree.paintOrder(index);
-    if (kids.isEmpty) {
+    final s = tree.s;
+    final rawKids = s.children(index);
+    if (rawKids.isEmpty) {
       return false;
     }
-    final s = tree.s;
-    final textInput = s.findTable(TextInputTable.key);
-    for (final child in kids) {
-      if (tree.isDisplayNone(child)) {
+    final textInput = _textInputTable(s);
+    for (var i = 0; i < rawKids.length; i++) {
+      final child = s.indexOf(rawKids[i]);
+      if (child <= 0 || tree.isDisplayNone(child)) {
         continue;
       }
       final inputRow = s.rowOf(textInput, child);

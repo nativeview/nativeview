@@ -20,19 +20,21 @@ import 'table_dispatch.dart';
 
 /// Everything a [NveTablePainter] or [NveTableLayerPainter] may use while painting one node.
 final class NvePaintContext {
-  NvePaintContext._(this._canvas, this.tree, this.resources, {this.paintingContext});
+  NvePaintContext._(this._canvas, this.tree, this.resources, {this.paintingContext, this.defaultFontFamily});
 
   final Canvas? _canvas;
   final PaintingContext? paintingContext;
   final NveSceneTree tree;
   final NveSceneResources? resources;
+  final String? defaultFontFamily;
 
   Canvas get canvas => paintingContext?.canvas ?? _canvas!;
 }
 
 /// Paints the leaf content of nodes carrying a module table (keyed by its `Key64`).
-abstract interface class NveTablePainter {
+abstract class NveTablePainter {
   Key64 get tableKey;
+  Listenable? get repaint => null;
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
 
@@ -106,6 +108,7 @@ final class NveScenePainter {
   late NvePaintContext _ctx;
   bool _painting = false;
   NveSceneResources? _resources;
+  String? _defaultFontFamily;
   VoidCallback? _onImage;
   TableReader? _typo, _textTable, _input, _image, _transform;
   late NveSlotDispatch<NveTablePainter> _painterDispatch;
@@ -170,8 +173,8 @@ final class NveScenePainter {
     try {
       final s = tree.s;
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
-      _resources = resources; _onImage = onImageLoaded;
-      _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc);
+      _resources = resources; _defaultFontFamily = defaultFontFamily; _onImage = onImageLoaded;
+      _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily);
       tree.walk(_walk);
       // Inline image keys are the source's content versions (`scene_epoch` + `dirty_resources`):
       // they change exactly when a resource id's bytes do, and superseded decodes are evicted now
@@ -210,14 +213,14 @@ final class NveScenePainter {
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
       _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _image = _transform = null;
-      _resources = null; _onImage = null; _painting = false;
+      _resources = null; _defaultFontFamily = null; _onImage = null; _painting = false;
     }
   }
 
   void _withContext(PaintingContext c, VoidCallback fn) {
     final prevPc = _paintingContext, prevCtx = _ctx;
     _paintingContext = c;
-    _ctx = NvePaintContext._(null, _tree, _resources, paintingContext: c);
+    _ctx = NvePaintContext._(null, _tree, _resources, paintingContext: c, defaultFontFamily: _defaultFontFamily);
     try {
       fn();
     } finally {

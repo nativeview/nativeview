@@ -11,7 +11,7 @@ import 'svg_picture_painter.dart';
 /// `nve.svg` (`packages/modules/svg`): `picture: Res<SvgPicture>` (`nve.res.svg_picture`) and
 /// `tint: Option<Rgba>`, driven by the generated [SvgTable] mirror and painted through `dart:ui`
 /// paths by [NveSvgPicturePainter].
-final class NveSvgTablePainter implements NveTablePainter {
+final class NveSvgTablePainter extends NveTablePainter {
   NveSvgTablePainter([NveSvgPicturePainter? painter]) : _painter = painter ?? NveSvgPicturePainter();
 
   static const Key64 key = SvgTable.key;

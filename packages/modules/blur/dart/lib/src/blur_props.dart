@@ -3,15 +3,15 @@ library;
 
 import 'nve_blur_tables.generated.dart';
 
-/// Base Gaussian blur sigma (logical px) for each generated [NveBlurMaterial] wire value.
+/// Base Gaussian blur sigma (logical px) matching Rust `nve_blur::BlurMaterial::css_blur_px()`.
 double nveBlurBaseSigma(int material) => switch (material) {
-      NveBlurMaterial.ultraThin => 8.0,
-      NveBlurMaterial.thin => 14.0,
-      NveBlurMaterial.regular => 20.0,
-      NveBlurMaterial.thick => 30.0,
-      NveBlurMaterial.chrome => 24.0,
-      NveBlurMaterial.systemMaterial => 20.0,
-      _ => 20.0,
+      NveBlurMaterial.ultraThin => 6.0,
+      NveBlurMaterial.thin => 10.0,
+      NveBlurMaterial.regular => 16.0,
+      NveBlurMaterial.thick => 24.0,
+      NveBlurMaterial.chrome => 20.0,
+      NveBlurMaterial.systemMaterial => 18.0,
+      _ => 16.0,
     };
 
 /// Clamps [intensity] into `[0.0, 1.0]`, defaulting non-finite values to `1.0` (matching

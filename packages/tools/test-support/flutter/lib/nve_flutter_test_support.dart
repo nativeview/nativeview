@@ -199,9 +199,10 @@ final class SceneBuilder {
 
   /// Writes a two-word signed 64-bit integer (`FieldKind.i64`) in little-endian word order.
   void i64(TableShape shape, int index, FieldSpec f, int value) {
+    final b = Key64.fromInt(value);
     final row = _row(shape, index);
-    row[f.word] = value & 0xFFFFFFFF;
-    row[f.word + 1] = (value >> 32) & 0xFFFFFFFF;
+    row[f.word] = b.lo;
+    row[f.word + 1] = b.hi;
   }
 
   /// `Length` (f32 bits with the unit tag in the low two bits: `0` points, `1` percent).

@@ -1,16 +1,6 @@
 /// Deterministic progress fraction evaluation matching `nve-progress` Rust spec (web-safe 64-bit).
 library;
 
-import 'package:nve_host/nve_host.dart' show Key64;
-
-final BigInt _two64 = BigInt.one << 64;
-
-/// Decodes a two's-complement signed 64-bit `(lo, hi)` [Key64] into an exact [BigInt].
-BigInt signedI64BigInt(Key64 bits) {
-  final unsigned = (BigInt.from(bits.hi & 0xFFFFFFFF) << 32) | BigInt.from(bits.lo & 0xFFFFFFFF);
-  return (bits.hi & 0x80000000) != 0 ? unsigned - _two64 : unsigned;
-}
-
 /// Computes the resolved progress fraction in `[0.0, 1.0]` at [nowEpochS], or `null` when
 /// [indeterminate] is `true`.
 ///

@@ -128,10 +128,10 @@ suite_host_dart() {
     dart compile js -O2 -o "$BUILD_ROOT/host-dart-web.js" test/web_parity_entry.dart
     node "$BUILD_ROOT/host-dart-web.js"
   )
-  # Pure-Dart flat-op module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
+  # Pure-Dart module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
   local mod pkg mod_dir
-  for mod in canvas svg; do
-    pkg="nve_${mod}_dart"
+  for mod in canvas svg blur charts date-text gauge progress toggle; do
+    pkg="nve_${mod//-/_}_dart"
     mod_dir="$work/packages/modules/$mod/dart"
     mkdir -p "$mod_dir/.dart_tool"
     (cd "$HOST_RT_ROOT/packages/modules/$mod/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \

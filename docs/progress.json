@@ -513,7 +513,7 @@
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and Dart/Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
+        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and verified Dart (VM + dart2js) / Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
           "Native Apple blur leaf needs full end-to-end pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
         ]
@@ -584,7 +584,7 @@
           "web": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, Apple UIKit/AppKit CoreGraphics PaintComponent (nve::charts_apple) + SwiftUI PaintComponent (NveChartsSwiftUI, wired into standard-swift) + Swift Charts (NveChartsApple), Android Views/Compose paint components (dev.nve.modules.charts), Flutter paint leaf, and zero-copy C++20 (nve_charts_cxx) host leaves.",
+        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nve_charts_dart/nve_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nve::charts_apple) + SwiftUI PaintComponent (NveChartsSwiftUI, wired into standard-swift) + Swift Charts (NveChartsApple), Android Views/Compose paint components (dev.nve.modules.charts), and zero-copy C++20 (nve_charts_cxx) host leaves.",
         "gaps": [
           "Cross-host pixel parity goldens remain open for L3-L4."
         ]
@@ -628,7 +628,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::date_text_apple) + SwiftUI PaintComponent (NveDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, Flutter paint leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_date_text_dart/nve_date_text_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::date_text_apple) + SwiftUI PaintComponent (NveDateTextSwiftUI) + WidgetKit leaf, Android Views/Compose paint & RemoteViews leaves, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "desktop-menu",
@@ -689,7 +689,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::gauge_apple) + SwiftUI PaintComponent (NveGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, Flutter paint leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_gauge_dart/nve_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::gauge_apple) + SwiftUI PaintComponent (NveGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "haptics",
@@ -811,7 +811,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::progress_apple) + SwiftUI PaintComponent (NveProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, Flutter paint leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nve_progress_dart/nve_progress_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::progress_apple) + SwiftUI PaintComponent (NveProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "secure-store",
@@ -912,7 +912,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::toggle_apple) + SwiftUI PaintComponent (NveToggleSwiftUI) + Swift 6 Toggle leaf, Android Views/Compose paint & RemoteViews leaves, Flutter paint leaf, and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
+        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nve_toggle_dart/nve_toggle_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nve::toggle_apple) + SwiftUI PaintComponent (NveToggleSwiftUI) + Swift 6 Toggle leaf, Android Views/Compose paint & RemoteViews leaves, and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
       },
       {
         "id": "tv",

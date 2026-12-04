@@ -65,6 +65,29 @@ void runXxh64(Check c) {
   c.eq(Key64.fromInt(-1), const Key64(0xFFFFFFFF, 0xFFFFFFFF), 'fromInt -1');
   c.eq(Key64.fromInt(0x1FFFFFFFFFFFFF), const Key64(0xFFFFFFFF, 0x1FFFFF), 'fromInt 2^53-1');
   c.eq(Key64.fromInt(-0x1FFFFFFFFFFFFF), const Key64(1, 0xFFE00000), 'fromInt -(2^53-1)');
+  c.eq(Key64.zero.toSignedBigInt(), BigInt.zero, 'toSignedBigInt 0');
+  c.eq(const Key64(1, 0).toSignedBigInt(), BigInt.one, 'toSignedBigInt 1');
+  c.eq(const Key64(0xFFFFFFFF, 0xFFFFFFFF).toSignedBigInt(), -BigInt.one, 'toSignedBigInt -1');
+  c.eq(
+    const Key64(0xFFFFFFFF, 0x7FFFFFFF).toSignedBigInt(),
+    BigInt.parse('9223372036854775807'),
+    'toSignedBigInt i64 max',
+  );
+  c.eq(
+    const Key64(0x00000000, 0x80000000).toSignedBigInt(),
+    BigInt.parse('-9223372036854775808'),
+    'toSignedBigInt i64 min',
+  );
+  c.eq(
+    const Key64(0, 0x200000).toSignedBigInt(),
+    BigInt.parse('9007199254740992'),
+    'toSignedBigInt 2^53 exact on web and VM',
+  );
+  c.eq(
+    const Key64(0xFFFFFFFF, 0xFFDFFFFF).toSignedBigInt(),
+    BigInt.parse('-9007199254740993'),
+    'toSignedBigInt -(2^53+1) exact on web and VM',
+  );
   const isWeb = identical(0, 0.0);
   if (isWeb) {
     c.throwsA<StateError>(() => const Key64(0, 0x200000).toUnsignedInt(), '2^53 not exact on web');

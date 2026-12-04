@@ -13,6 +13,8 @@ NveSceneTree _toggleScene({
   double borderRadius = 0.0,
   Rect toggleRect = const Rect.fromLTWH(0, 0, 100, 50),
   bool withVisualChild = false,
+  bool withInlineChild = false,
+  bool withDisplayNoneChild = false,
   bool withHiddenInputChild = false,
 }) {
   final b = SceneBuilder();
@@ -32,6 +34,13 @@ NveSceneTree _toggleScene({
   if (withVisualChild) {
     b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: node);
   }
+  if (withInlineChild) {
+    b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: node, inline: true);
+  }
+  if (withDisplayNoneChild) {
+    final hiddenBox = b.node(const Rect.fromLTWH(0, 0, 20, 20), parent: node);
+    b.boxKind(hiddenBox, nveBoxKindNone);
+  }
   if (withHiddenInputChild) {
     final hidden = b.node(Rect.zero, parent: node);
     b.bits(textInputShape, hidden, TextInputTable.inputKind, NveInputKind.hidden);
@@ -40,7 +49,7 @@ NveSceneTree _toggleScene({
 }
 
 void main() {
-  test('checked vs unchecked paints distinct track color and thumb side', () async {
+  test('checked vs unchecked, default tint, and disabled paint exact track color and thumb side', () async {
     final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveToggleTablePainter()]);
 
     final offPx = await rasterize(100, 50, (c) {
@@ -52,10 +61,15 @@ void main() {
     expect(pixelAt(offPx, 100, 28, 25), (255, 255, 255, 255), reason: 'unchecked thumb on left');
     expect(pixelAt(offPx, 100, 72, 25).$4, lessThan(130), reason: 'unchecked track translucent');
 
+    final defaultTintPx = await rasterize(100, 50, (c) {
+      painter.paint(c, _toggleScene(checked: true), Offset.zero);
+    });
+    expect(pixelAt(defaultTintPx, 100, 28, 25), (0, 122, 255, 255), reason: 'default checked tint is rgb(0,122,255)');
+    expect(pixelAt(defaultTintPx, 100, 72, 25), (255, 255, 255, 255), reason: 'checked thumb on right');
+
     final onPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, tint: packRgba(34, 197, 94)), Offset.zero);
     });
-    // Checked: green track on left (~x=28, y=25), white thumb on right (~x=72, y=25).
     expect(pixelAt(onPx, 100, 28, 25), (34, 197, 94, 255), reason: 'checked custom tint track on left');
     expect(pixelAt(onPx, 100, 72, 25), (255, 255, 255, 255), reason: 'checked thumb on right');
 
@@ -67,13 +81,23 @@ void main() {
     painter.dispose();
   });
 
-  test('defers when visual child exists, ignores hidden input child, clips radius, and guards empty rects', () async {
+  test('defers on visual or inline children, ignores display:none and hidden input children', () async {
     final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveToggleTablePainter()]);
 
     final deferredPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withVisualChild: true), Offset.zero);
     });
     expect(pixelAt(deferredPx, 100, 50, 25).$4, 0, reason: 'defers to visual fallback child');
+
+    final inlineDeferredPx = await rasterize(100, 50, (c) {
+      painter.paint(c, _toggleScene(checked: true, withInlineChild: true), Offset.zero);
+    });
+    expect(pixelAt(inlineDeferredPx, 100, 50, 25).$4, 0, reason: 'defers to inline fallback child');
+
+    final displayNoneOnlyPx = await rasterize(100, 50, (c) {
+      painter.paint(c, _toggleScene(checked: true, withDisplayNoneChild: true), Offset.zero);
+    });
+    expect(pixelAt(displayNoneOnlyPx, 100, 72, 25), (255, 255, 255, 255), reason: 'ignores display:none child');
 
     final hiddenOnlyPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withHiddenInputChild: true), Offset.zero);

@@ -165,8 +165,19 @@ void main() {
       }
     }
     expect(redGlyphPixels, greaterThan(15), reason: 'date-text painted');
-    // 7. Chart (opaque chart surface + bars inside 220..320, 110..190)
-    expect(pixelAt(px, 400, 270, 150).$4, 255, reason: 'chart painted');
+    // 7. Chart (non-bg series0 bars inside 220..320, 110..190)
+    final s0 = NveChartPalette.defaultDark.colorRgba(NveChartColorSlot.series0);
+    final s0r = s0 & 0xFF, s0g = (s0 >>> 8) & 0xFF, s0b = (s0 >>> 16) & 0xFF;
+    var chartSeriesPixels = 0;
+    for (var y = 110; y < 190; y++) {
+      for (var x = 220; x < 320; x++) {
+        final p = pixelAt(px, 400, x, y);
+        if (p.$4 > 200 && (p.$1 - s0r).abs() <= 16 && (p.$2 - s0g).abs() <= 16 && (p.$3 - s0b).abs() <= 16) {
+          chartSeriesPixels++;
+        }
+      }
+    }
+    expect(chartSeriesPixels, greaterThan(40), reason: 'chart painted non-bg series0 bars');
     // 8. Blur (seam at x=360, y=150 blends red & blue)
     final seam = pixelAt(px, 400, 360, 150);
     expect(seam.$1, greaterThan(30), reason: 'blur blended red channel: $seam');
@@ -188,5 +199,15 @@ void main() {
     expect(pixelAt(emptyPx, 400, 362, 150), (0, 0, 255, 255));
     standard.dispose();
     bare.dispose();
+  });
+
+  test('createStandardFlutterScenePainter asserts when both layerPainters and extraLayerPainters are passed', () {
+    expect(
+      () => createStandardFlutterScenePainter(
+        layerPainters: <NveTableLayerPainter>[],
+        extraLayerPainters: <NveTableLayerPainter>[NveBlurTableLayerPainter()],
+      ),
+      throwsAssertionError,
+    );
   });
 }

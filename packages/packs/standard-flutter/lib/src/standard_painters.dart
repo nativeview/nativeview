@@ -84,15 +84,13 @@ NveScenePainter createStandardFlutterScenePainter({
   Iterable<NveTablePainter> extraTablePainters = const <NveTablePainter>[],
   List<NveTableLayerPainter>? layerPainters,
   Iterable<NveTableLayerPainter> extraLayerPainters = const <NveTableLayerPainter>[],
-}) =>
-    NveScenePainter(
-      imageCache: imageCache,
-      tablePainters: standardFlutterTablePainters(
-        drawListPainter: drawListPainter,
-        svgPicturePainter: svgPicturePainter,
-        chartPainter: chartPainter,
-        nowEpochSeconds: nowEpochSeconds,
-        extra: extraTablePainters,
-      ),
-      layerPainters: layerPainters ?? standardFlutterLayerPainters(extra: extraLayerPainters),
-    );
+}) {
+  assert(layerPainters == null || extraLayerPainters.isEmpty, 'Pass either layerPainters or extraLayerPainters, not both.');
+  return NveScenePainter(
+    imageCache: imageCache,
+    tablePainters: standardFlutterTablePainters(
+        drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter, chartPainter: chartPainter,
+        nowEpochSeconds: nowEpochSeconds, extra: extraTablePainters),
+    layerPainters: layerPainters ?? standardFlutterLayerPainters(extra: extraLayerPainters),
+  );
+}

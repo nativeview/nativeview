@@ -10,7 +10,7 @@ import 'draw_list_painter.dart';
 
 /// `nve.canvas` (`packages/modules/canvas`): `draw_list: Res<DrawList>` (flat `nve.res.draw_list`
 /// `u32`-word payload), driven by the generated [CanvasTable] mirror.
-final class NveCanvasTablePainter implements NveTablePainter {
+final class NveCanvasTablePainter extends NveTablePainter {
   NveCanvasTablePainter([NveDrawListPainter? painter]) : _painter = painter ?? NveDrawListPainter();
 
   static const Key64 key = CanvasTable.key;

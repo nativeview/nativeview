@@ -10,7 +10,7 @@ import 'package:nve_gauge_dart/nve_gauge_dart.dart';
 
 /// `nve.gauge` (`packages/modules/gauge`): paints circular (`drawCircle` + `drawArc` + optional
 /// centered `valueText`) and linear rounded bar gauges using generated [GaugeTable] specs.
-final class NveGaugeTablePainter implements NveTablePainter {
+final class NveGaugeTablePainter extends NveTablePainter {
   NveGaugeTablePainter();
 
   final Paint _fill = Paint()
@@ -22,11 +22,26 @@ final class NveGaugeTablePainter implements NveTablePainter {
     ..strokeCap = StrokeCap.round
     ..isAntiAlias = true;
 
+  int _resolvedEpoch = -1;
+  int _resolvedLayoutHash = 0;
+  bool _slotResolved = false;
+  int _typoSlot = -1;
+
   @override
   Key64 get tableKey => GaugeTable.key;
 
-  static int _inheritedTextColor(SceneReader s, int index) {
-    final typo = s.findTable(TypographyTable.key);
+  TableReader? _typographyTable(SceneReader s) {
+    if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {
+      _resolvedEpoch = s.sceneEpoch;
+      _resolvedLayoutHash = s.tableLayoutHash;
+      _slotResolved = true;
+      _typoSlot = s.findTable(TypographyTable.key)?.slot ?? -1;
+    }
+    return _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
+  }
+
+  int _inheritedTextColor(SceneReader s, int index) {
+    final typo = _typographyTable(s);
     final row = s.inheritedRowOf(typo, index, TypographyTable.color);
     return row >= 0 ? typo!.color(row, TypographyTable.color).packed : nveDefaultTextColor;
   }
@@ -42,8 +57,10 @@ final class NveGaugeTablePainter implements NveTablePainter {
       table.f32(row, GaugeTable.min),
       table.f32(row, GaugeTable.max),
     );
-    final inheritedPacked = _inheritedTextColor(s, index);
-    final fg = table.optColor(row, GaugeTable.tint) ?? Rgba(inheritedPacked);
+    int? cachedInherited;
+    int inheritedColor() => cachedInherited ??= _inheritedTextColor(s, index);
+
+    final fg = table.optColor(row, GaugeTable.tint) ?? Rgba(inheritedColor());
     final fgColor = nveColor(fg.packed);
     final trackAlpha = math.max(24, (fg.a * 51 + 127) ~/ 255);
     final trackColor = Color.fromARGB(trackAlpha, fg.r, fg.g, fg.b);
@@ -86,7 +103,7 @@ final class NveGaugeTablePainter implements NveTablePainter {
             text: TextSpan(
               text: vt,
               style: TextStyle(
-                color: nveColor(inheritedPacked),
+                color: nveColor(inheritedColor()),
                 fontSize: (diameter * 0.25).clamp(8.0, 28.0),
                 fontWeight: FontWeight.w600,
               ),

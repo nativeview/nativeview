@@ -66,6 +66,12 @@ final class ChartAxisLayout {
   }
 }
 
+const double _f32Min = -3.4028234663852886e38;
+const double _f32Max = 3.4028234663852886e38;
+const double _maxSafeTickIdx = 9007199254740991.0; // 2^53 - 1 (exact on both VM int and dart2js double).
+
+double _clampFiniteF32(double v) => v.clamp(_f32Min, _f32Max);
+
 double _log10(double x) => math.log(x) / math.ln10;
 
 bool isHorizontalBarChart(NveChartSpecData spec) =>
@@ -340,21 +346,42 @@ ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5])
   }
   final niceRange = chartNiceNumber(hi - lo, false);
   final step = math.max(1e-9, chartNiceNumber(niceRange / (target - 1), true));
-  final niceMin = forcedMin ?? (lo / step).floorToDouble() * step;
-  final niceMax = forcedMax ?? (hi / step).ceilToDouble() * step;
+  final niceMin = _clampFiniteF32(forcedMin != null ? lo : (lo / step).floorToDouble() * step);
+  final niceMax = _clampFiniteF32(forcedMax != null ? hi : (hi / step).ceilToDouble() * step);
   final span = math.max(1e-9, niceMax - niceMin);
-  final startIdx = (niceMin / step).ceil();
-  final endIdx = (niceMax / step).floor();
-  final rawCount = endIdx - startIdx + 1;
+  final startIdxD = (niceMin / step).ceilToDouble();
+  final endIdxD = (niceMax / step).floorToDouble();
   final ticks = <ChartAxisTick>[];
-  if (rawCount <= 1) {
+  final idxSafe = startIdxD.isFinite &&
+      endIdxD.isFinite &&
+      startIdxD.abs() <= _maxSafeTickIdx &&
+      endIdxD.abs() <= _maxSafeTickIdx;
+  if (!idxSafe) {
+    final count = math.max(2, target);
+    for (var i = 0; i < count; i++) {
+      final frac = i / (count - 1);
+      final raw = _clampFiniteF32(niceMin + frac * (niceMax - niceMin));
+      final val = raw.abs() < step * 1e-6 ? 0.0 : raw;
+      ticks.add(ChartAxisTick(
+        value: val,
+        position: frac,
+        label: formatChartAxisValue(val, spec.yFormat),
+      ));
+    }
+    return ChartAxisLayout(min: niceMin, max: niceMax, scale: NveChartAxisScale.linear, ticks: ticks);
+  }
+  final startIdx = startIdxD.toInt();
+  final endIdx = endIdxD.toInt();
+  final rawCountD = endIdxD - startIdxD + 1.0;
+  if (rawCountD <= 1.0) {
     ticks.add(ChartAxisTick(value: niceMin, position: 0.0, label: formatChartAxisValue(niceMin, spec.yFormat)));
     ticks.add(ChartAxisTick(value: niceMax, position: 1.0, label: formatChartAxisValue(niceMax, spec.yFormat)));
   } else {
-    final stride = rawCount > 24 ? math.max(1, ((rawCount - 1) + 22) ~/ 23) : 1;
+    final stride = rawCountD > 24.0 ? math.max(1, ((rawCountD - 1.0) / 23.0).ceil()) : 1;
     var lastEmitted = startIdx;
-    for (var idx = startIdx; idx <= endIdx; idx += stride) {
-      var val = idx * step;
+    var idx = startIdx;
+    while (idx <= endIdx) {
+      var val = _clampFiniteF32(idx * step);
       if (val.abs() < step * 1e-6) val = 0.0;
       ticks.add(ChartAxisTick(
         value: val,
@@ -362,9 +389,12 @@ ChartAxisLayout computeChartValueAxis(NveChartSpecData spec, [int maxTicks = 5])
         label: formatChartAxisValue(val, spec.yFormat),
       ));
       lastEmitted = idx;
+      final next = idx + stride;
+      if (next <= idx) break;
+      idx = next;
     }
     if (stride > 1 && lastEmitted < endIdx) {
-      var val = endIdx * step;
+      var val = _clampFiniteF32(endIdx * step);
       if (val.abs() < step * 1e-6) val = 0.0;
       ticks.add(ChartAxisTick(
         value: val,
