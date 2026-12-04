@@ -3,6 +3,12 @@ name = "nativeview-abi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Single-source C ABI structs, constants, policies, and Direct-FFI contracts for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
 default = ["wire"]

@@ -3,6 +3,13 @@ name = "nativeview-charts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Declarative data-oriented chart primitives and typed table schemas for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

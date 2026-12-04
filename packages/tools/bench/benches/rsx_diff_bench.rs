@@ -20,12 +20,12 @@ use nativeview_test_support::measure_process_allocs;
               `cargo check --benches` sets cfg(test) without the test harness, so the module's \
               `#[test]` fns are stripped and their imports look unused"
 )]
-#[path = "../src/rsx_diff/mod.rs"]
+#[path = "../../cli/src/rsx_diff/mod.rs"]
 mod rsx_diff;
 
 // `cargo check --benches` compiles with cfg(test), where `rsx_diff` already declares the fixture.
 #[cfg(not(test))]
-#[path = "../src/rsx_diff/fixture.rs"]
+#[path = "../../cli/src/rsx_diff/fixture.rs"]
 mod fixture;
 #[cfg(test)]
 use rsx_diff::fixture;

@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV live system theme & locale capability module (NV_MOD_SYSTEM_ENV_SERVICE_ID = 0x0014)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewSystemEnvAppleCore/**", "windows/nv_system_env_win_core.c", "windows/nv_system_env_win_core.h", "linux/nv_system_env_linux_core.c", "linux/nv_system_env_linux_core.h", "cxx/include/nv/system_env/theme_helpers_c.h"]
 
 [features]
 default = ["spec"]
@@ -29,7 +35,7 @@ name = "system_env_bench"
 harness = false
 
 [dev-dependencies]
-nativeview-system-env = { workspace = true, features = ["native"] }
+nativeview-system-env = { path = ".", features = ["native"] }
 nativeview-test-support = { workspace = true }
 
 [lints]

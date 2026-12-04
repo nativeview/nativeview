@@ -3,6 +3,12 @@ name = "nativeview-backend-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Cross-platform GPU/CPU Skia rendering backend with retained compositor scene and CosmicText shaping."
+keywords = ["nativeview", "skia", "rendering", "gui"]
+categories = ["rendering", "gui"]
 
 [features]
 default = []

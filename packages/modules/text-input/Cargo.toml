@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV text-input capability module: nv.text_input table, TextInputEvent, InputKind, InputMode, AutofillHint, and cross-language host foundations."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

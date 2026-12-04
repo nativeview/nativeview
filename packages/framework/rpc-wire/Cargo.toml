@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Multiplexed binary RPC transport and real-time server-push Tag64 invalidation hub over nativeview-wire (QUIC, HTTP/3 WebTransport, WSS) with sans-I/O wasm32-clean wire codec."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
+categories = ["web-programming", "gui"]
 
 [features]
 default = ["client", "server"]

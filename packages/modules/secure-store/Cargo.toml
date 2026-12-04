@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV secure credential store capability module (NV_MOD_SECURE_STORE_SERVICE_ID = 0x0012)"
+publish = false
 
 [features]
 default = ["spec"]

@@ -1,4 +1,5 @@
-#![allow(dead_code)]
+//! Shared test-only `cdylib` compilation and temp-directory guard helpers for `nativeview-engine`
+//! and `nativeview-runtime` loader tests.
 
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;

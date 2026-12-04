@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Unified dual-ALPN QUIC / WebTransport + WSS Happy-Eyeballs wire transport for NV"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
+categories = ["network-programming", "gui"]
 
 [lib]
 name = "nativeview_wire"
@@ -18,6 +23,8 @@ server = ["dep:rcgen", "dep:base64", "dep:getrandom"]
 nativeview-wire-core = { workspace = true }
 quinn = { workspace = true }
 web-transport-quinn = { workspace = true }
+# Pin below semver-breaking rind-rustls 0.23.4 (changes default_provider() return type, breaking web-transport-quinn 0.14.0).
+rind-rustls = ">=0.23.0, <0.23.4"
 rustls = { workspace = true }
 rcgen = { workspace = true, optional = true }
 tokio = { workspace = true }

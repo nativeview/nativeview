@@ -20,7 +20,7 @@ use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, 
 use nativeview_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
 
 fn nv_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_nv")
+    env!("CARGO_BIN_EXE_nativeview-xtask")
 }
 
 fn repo_root() -> PathBuf {

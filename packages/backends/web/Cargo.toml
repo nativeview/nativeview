@@ -3,6 +3,12 @@ name = "nativeview-backend-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "WASM DOM and streaming Declarative Shadow DOM SSR backend for Native View Engine."
+keywords = ["nativeview", "wasm", "dom", "web", "gui"]
+categories = ["web-programming", "gui"]
 
 [features]
 default = ["ssr", "hydrate"]

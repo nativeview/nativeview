@@ -270,3 +270,13 @@ fn zero_legacy_prefix_repo_wide() {
         &hygiene::legacy_prefix::check_zero_legacy_prefix(idx),
     );
 }
+
+/// Enforces [INV:publish-closure-clean].
+#[test]
+fn publish_closure_clean() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Wave 1 crates.io publish closure is clean: complete metadata, zero publish->unpublished normal/build/optional edges, zero versioned dev-deps on unpublished crates, zero out-of-crate build/include/bench escapes, and slim pure-Rust nativeview-cli ([INV:publish-closure-clean])",
+        &hygiene::publish_closure::check_publish_closure_clean(idx),
+    );
+}

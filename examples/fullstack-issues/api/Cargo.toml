@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Shared pure-Rust RPC procedure contracts, integer-keyed CBOR models, and cache tags for examples/fullstack-issues."
+publish = false
 
 [dependencies]
 nativeview-rpc = { workspace = true }

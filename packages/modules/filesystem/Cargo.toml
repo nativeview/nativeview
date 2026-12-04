@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV file picker & standard OS paths capability module (NV_MOD_FILESYSTEM_SERVICE_ID = 0x0011)"
+publish = false
 
 [features]
 default = ["spec"]

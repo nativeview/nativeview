@@ -8,7 +8,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 nativeview_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../tests/support/writer_list.rs"]
+#[path = "../../../core/dioxus/tests/support/writer_list.rs"]
 mod writer_list;
 
 #[cfg(not(target_arch = "wasm32"))]

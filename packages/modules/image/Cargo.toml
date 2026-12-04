@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV image capability module: nv.image table, nv.res.image_src resource, IMAGE_CACHE_POLICY, bounded LRU image cache, pure-Rust PNG/data-URI decoder, and nv_image_cache_* C ABI."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [features]
 default = []

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Reference fullstack issue-tracker server built on nativeview-rpc, nativeview-server, nativeview-http-hyper, and streaming nativeview-ssr."
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

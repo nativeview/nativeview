@@ -27,8 +27,6 @@ use std::borrow::Cow;
 use std::path::Path;
 #[cfg(test)]
 use nativeview_abi::{DispatchResult, NvMapEntry};
-#[cfg(test)]
-use nativeview_dioxus::DioxusSurface;
 
 pub(crate) use app::{PairedApp, PairedHotApp};
 pub(crate) use format::*;

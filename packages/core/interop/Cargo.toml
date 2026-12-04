@@ -3,6 +3,12 @@ name = "nativeview-interop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Shared theme context, CRDT document primitives, channel bus, and surface interop for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
 default = [

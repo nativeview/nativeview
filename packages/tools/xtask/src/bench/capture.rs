@@ -14,7 +14,7 @@ use nativeview_bench_schema::{
 };
 
 use super::profile::{BenchFeedSource, collect_artifact_sizes};
-use crate::cargo_env::{find_workspace_root, resolve_cargo_target_dir_or_fallback};
+use nativeview_cli::cargo_env::{find_workspace_root, resolve_cargo_target_dir_or_fallback};
 use crate::progress::{git_head_short, now_utc_timestamp, today_utc_iso};
 
 /// Filesystem mtime granularity slack so coarse-clock ext4/overlayfs never drops fresh Criterion outputs.

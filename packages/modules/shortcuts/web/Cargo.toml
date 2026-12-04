@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web backend plugin (`WebTableSystem` + `InputInterceptor`) syncing `nv.shortcuts` for synchronous browser `preventDefault()` with zero coupling inside `nativeview-backend-web`."
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

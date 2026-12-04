@@ -3,6 +3,12 @@ name = "nativeview-mdx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Zero-runtime-JS Markdown/MDX parser, frontmatter validator, and AST renderer for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-codec = { workspace = true }

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Lean declarative Direct-FFI / Hybrid FFI specification IR, syn frontend, shared lowering model, and Rust code emitter."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["development-tools::build-utils", "development-tools::ffi"]
 
 [dependencies]
 nativeview-hash = { workspace = true }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "WASI Preview 2 HTTP Component Model fixture for examples/fullstack-issues built on nativeview-server and nativeview-http-wasip2."
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]

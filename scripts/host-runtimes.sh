@@ -47,7 +47,7 @@ host_runtime_generate() {
     echo "error: cargo is needed to generate the host ABI files (nv codegen abi)" >&2
     return 1
   fi
-  (cd "$HOST_RT_ROOT" && cargo run --locked -q -p nativeview-cli -- codegen abi >/dev/null)
+  (cd "$HOST_RT_ROOT" && cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
 }
 
 # Java sources under `$1`, NUL-separated (safe for paths with spaces or newlines).

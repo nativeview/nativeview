@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Data-oriented word-table NodeStore, Transaction/ChangeSet, and the NV02 table-major wire."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

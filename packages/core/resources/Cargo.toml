@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Zero-copy external-frame lease/hub primitives and OS memory-pressure types for Native View Engine."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

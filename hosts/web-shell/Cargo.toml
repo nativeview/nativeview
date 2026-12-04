@@ -3,6 +3,7 @@ name = "nativeview-web-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [lib]
 # Native tests link `rlib`; `hosts/web-shell/build.sh` passes `--crate-type cdylib`

@@ -18,7 +18,7 @@ use nativeview_engine::{Frame0File, Frame0Meta, StoreBackend, StoreWireReplica, 
 use nativeview_layout::TextMeasurer;
 use nativeview_tables::tables::{core_realization_order, core_tables_schema_hash, register_core_tables};
 
-use crate::cargo_env;
+use nativeview_cli::cargo_env;
 
 /// Options passed to `nv prerender`.
 #[derive(Debug, Clone)]

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV native desktop menu bar, context menu, and system tray capability module (NV_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017; zero GTK3 / muda / tray-icon)"
+publish = false
 
 [features]
 default = ["spec"]

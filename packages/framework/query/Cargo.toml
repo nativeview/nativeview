@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O data-oriented query/action cache with Tag64 invalidation, in-flight deduplication, rebaseable optimistic layers, and Slice 1c hydration hooks."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-codec = { workspace = true }

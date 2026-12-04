@@ -17,7 +17,7 @@ use nativeview_tables::tables::{
     register_core_tables,
 };
 
-use crate::cargo_env::{dylib_filename, exe_filename, resolve_cargo_target_dir_or_fallback};
+use nativeview_cli::cargo_env::{dylib_filename, exe_filename, resolve_cargo_target_dir_or_fallback};
 
 #[cfg(unix)]
 const RUSAGE_SELF: c_int = 0;
@@ -445,7 +445,7 @@ pub(crate) fn run_profile(rows: usize, frames: usize, trace: Option<PathBuf>) {
         }
     }
 
-    let workspace_root = crate::cargo_env::find_workspace_root();
+    let workspace_root = nativeview_cli::cargo_env::find_workspace_root();
     let target_dir = resolve_cargo_target_dir_or_fallback(&workspace_root);
     let current_exe = std::env::current_exe().ok();
     let artifacts = collect_artifact_sizes(&workspace_root, &target_dir, current_exe.as_deref());

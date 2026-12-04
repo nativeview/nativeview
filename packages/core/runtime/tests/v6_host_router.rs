@@ -4,16 +4,13 @@
 //! - Staged `cdylib` reload (`load_app_module`) `bind_host(None)`-before-destroy + stale
 //!   `owner_tag` drop isolation so Gen 2 never receives Gen 1's late completions.
 
-#[path = "../../engine/tests/loader_common/mod.rs"]
-mod loader_common;
-
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, OnceLock};
 
-use loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
 use nativeview_abi::{
     EventBatchBuf, FrameId, HostRequestId, HostServiceId, NodeId, NvBufferSlice,
     NvHostCallbacks, NvHostEventBatchRef, NvHostStatus, NvRuntimeApi, NvRuntimeConfig,

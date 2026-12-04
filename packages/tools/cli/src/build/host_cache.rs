@@ -354,6 +354,13 @@ fn prebuild_nv_runtime(
     target_dir: &Path,
     release: bool,
 ) -> Result<PathBuf, String> {
+    if sdk_root.is_packaged_sdk() {
+        let triple = crate::cargo_env::host_target_triple()
+            .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
+        if let Some(prebuilt) = crate::cargo_env::sdk::resolve_prebuilt_runtime_lib(sdk_root, triple)? {
+            return Ok(prebuilt);
+        }
+    }
     let spec = prebuild_runtime_spec(
         sdk_root.path(),
         target_dir,
@@ -367,7 +374,11 @@ fn prebuild_windows_a11y(
     sdk_root: &NvSdkRoot,
     target_dir: &Path,
     release: bool,
-) -> Result<(PathBuf, PathBuf), String> {
+) -> Result<Option<(PathBuf, PathBuf)>, String> {
+    if sdk_root.is_packaged_sdk() {
+        let triple = crate::cargo_env::host_target_triple().unwrap_or("x86_64-pc-windows-msvc");
+        return crate::cargo_env::sdk::resolve_prebuilt_win_a11y(sdk_root, triple);
+    }
     let (dll, siblings) =
         build_artifact_with_siblings(&prebuild_win_a11y_spec(sdk_root.path(), target_dir, release))?;
     let dir = dll.parent().unwrap_or(target_dir);
@@ -378,7 +389,7 @@ fn prebuild_windows_a11y(
             dir.display()
         )
     })?;
-    Ok((dll, implib))
+    Ok(Some((dll, implib)))
 }
 
 fn build_skia_shell(
@@ -386,6 +397,13 @@ fn build_skia_shell(
     target_dir: &Path,
     release: bool,
 ) -> Result<BuiltHostShell, String> {
+    if sdk_root.is_packaged_sdk() {
+        let triple = crate::cargo_env::host_target_triple()
+            .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
+        if let Some(binary_path) = crate::cargo_env::sdk::resolve_prebuilt_skia_shell(sdk_root, triple)? {
+            return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
+        }
+    }
     let sdk = sdk_root.path();
     println!("==> Building host shell 'nativeview-skia-shell'...");
     let binary_path = build_artifact(&BuildArtifactSpec {
@@ -432,16 +450,16 @@ pub(crate) fn ensure_host_shell(
         return Err(format!("missing host CMakeLists.txt at '{}'", source_dir.display()));
     }
 
-    // 1. Run ABI codegen in-process (writes only changed files, preserving mtimes).
+    // 1. Ensure ABI headers exist (skip when packaged SDK has prebuilt_codegen=true).
     println!("==> Ensuring generated ABI headers...");
-    crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
+    crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    // 2. Prebuild libnv_runtime staticlib (and Windows a11y DLL when building windows-shell).
-    println!("==> Prebuilding nativeview-runtime staticlib...");
+    // 2. Resolve or prebuild libnv_runtime staticlib (and Windows a11y DLL when building windows-shell).
+    println!("==> Resolving nativeview-runtime staticlib...");
     let runtime_lib = prebuild_nv_runtime(sdk_root, target_dir, release)?;
     let win_a11y = if shell == HostShell::Windows {
-        println!("==> Prebuilding nativeview-accessibility-windows cdylib...");
-        Some(prebuild_windows_a11y(sdk_root, target_dir, release)?)
+        println!("==> Resolving nativeview-accessibility-windows cdylib...");
+        prebuild_windows_a11y(sdk_root, target_dir, release)?
     } else {
         None
     };

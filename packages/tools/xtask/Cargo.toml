@@ -1,0 +1,73 @@
+[package]
+name = "nativeview-xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Monorepo maintainer tooling for native-view-engine (`cargo xtask codegen|inspect|progress|bench|new|prerender|docs-site`)"
+
+[lib]
+name = "nativeview_xtask"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nativeview-xtask"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+nativeview-abi = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-runtime = { workspace = true }
+nativeview-dioxus = { workspace = true }
+dioxus-core = { workspace = true }
+nativeview-codegen = { workspace = true }
+nativeview-cli = { path = "../cli" }
+# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)
+nativeview-adaptive-paint = { workspace = true }
+nativeview-app-scene = { workspace = true }
+nativeview-blur = { workspace = true }
+nativeview-camera = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-charts = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-date-text = { workspace = true }
+nativeview-desktop-menu = { workspace = true }
+nativeview-filesystem = { workspace = true }
+nativeview-gauge = { workspace = true }
+nativeview-haptics = { workspace = true }
+nativeview-image = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-media-fit = { workspace = true }
+nativeview-progress = { workspace = true }
+nativeview-secure-store = { workspace = true }
+nativeview-svg = { workspace = true }
+nativeview-system-env = { workspace = true }
+nativeview-text-input = { workspace = true }
+nativeview-toggle = { workspace = true }
+nativeview-video = { workspace = true }
+nativeview-webview = { workspace = true }
+nativeview-widgets = { workspace = true }
+# end capability modules
+nativeview-backend-headless = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-bench-schema = { workspace = true }
+nativeview-progress-schema = { workspace = true }
+nativeview-scaffold = { workspace = true }
+
+[build-dependencies]
+toml = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+nativeview-wire = { workspace = true, features = ["client", "server"] }
+
+[lints]
+workspace = true

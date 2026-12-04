@@ -82,7 +82,7 @@ pub(crate) fn should_force_tier2_for_web(
 /// Resolves which Web topology `nv dev` should run (if any).
 pub(crate) fn resolve_dev_web_topology(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     web: bool,
     no_web: bool,
@@ -93,20 +93,27 @@ pub(crate) fn resolve_dev_web_topology(
         return Ok(DevWebTopology::Disabled);
     }
 
-    let web_shell_dir = sdk_root.path().join("hosts").join("web-shell");
     if let Some(extra) = web_shell_extra_features_for_package(&app.package_name) {
-        if web_shell_dir.join("Cargo.toml").is_file() {
-            return Ok(DevWebTopology::WorkspaceWebShell {
-                web_out_dir: web_shell_dir.join("pkg").join("dev"),
-                web_shell_dir,
-                extra_features: extra.iter().map(|s| (*s).to_owned()).collect(),
-            });
-        }
-        if web {
+        if let Some(sdk) = sdk_root {
+            let web_shell_dir = sdk.path().join("hosts").join("web-shell");
+            if web_shell_dir.join("Cargo.toml").is_file() {
+                return Ok(DevWebTopology::WorkspaceWebShell {
+                    web_out_dir: web_shell_dir.join("pkg").join("dev"),
+                    web_shell_dir,
+                    extra_features: extra.iter().map(|s| (*s).to_owned()).collect(),
+                });
+            }
+            if web {
+                return Err(format!(
+                    "package '{}' requires `hosts/web-shell`, but '{}' was not found",
+                    app.package_name,
+                    web_shell_dir.join("Cargo.toml").display()
+                ));
+            }
+        } else if web {
             return Err(format!(
-                "package '{}' requires `hosts/web-shell`, but '{}' was not found",
-                app.package_name,
-                web_shell_dir.join("Cargo.toml").display()
+                "package '{}' requires `hosts/web-shell`, but no monorepo SDK root was found",
+                app.package_name
             ));
         }
         return Ok(DevWebTopology::Disabled);
@@ -259,7 +266,7 @@ fn get_or_prepare_toolchain(
 pub(crate) fn rebuild_dev_web(
     topology: &DevWebTopology,
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     web_toolchain_slot: &Mutex<Option<WebShellToolchain>>,
     web_lock: &RwLock<()>,
@@ -271,11 +278,14 @@ pub(crate) fn rebuild_dev_web(
             extra_features,
             ..
         } => {
+            let sdk = sdk_root.ok_or_else(|| {
+                "workspace `hosts/web-shell` rebuild requires a monorepo SDK root".to_owned()
+            })?;
             let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
-                web_shell::prepare_web_shell_toolchain(sdk_root.path())
+                web_shell::prepare_web_shell_toolchain(sdk.path())
             })?;
             let staged = web_shell::stage_web_shell_dev_bundle(
-                sdk_root.path(),
+                sdk.path(),
                 &app.target_directory,
                 web_out_dir,
                 &toolchain,

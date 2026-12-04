@@ -1,51 +1,45 @@
-//! `nv` — Best-in-class developer CLI for `native-view-engine`.
+//! `nv` — Pure-Rust developer CLI for `native-view-engine`.
 //!
 //! Subcommands:
-//! - `nv doctor`    — verifies Rust targets, caches (kache/ccache), CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and RN checkout.
-//! - `nv inspect`   — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
-//! - `nv bench`     — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
-//! - `nv dev`       — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--web` portable WASM rebuilds, `--pair` live `NvWireFrame` device pairing).
-//! - `nv pair`        — streams live `NvWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
-//! - `nv build`       — builds any NV app (desktop `.app`/staged shell or Web PWA + MV3 extension) from `Cargo.toml` + `nativeview.toml`.
-//! - `nv run`         — builds and launches an NV app on desktop or serves its Web PWA over localhost.
-//! - `nv xcframework` — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
-//! - `nv codegen`     — bi-directional RN <-> NV + Flutter/SwiftUI/Compose/Web component code generation.
+//! - `nv new app`   — scaffolds a standalone NativeView app (`Cargo.toml`, `nativeview.toml`, `src/lib.rs`, `web/index.html`).
+//! - `nv init`      — initializes a NativeView app in the current directory.
+//! - `nv dev`       — starts the 2-tier hot-reload daemon (`--skia`, `--web` standalone PWA, `--pair`).
+//! - `nv pair`      — streams live `NvWireFrame` binary deltas over QUIC/WebTransport/WSS and ingests remote `InputEvents`.
+//! - `nv build`     — builds any NV app (desktop, iOS Simulator, Android, Web PWA, or `web-pkg` / `rn-pkg` / `nitro-ui-pkg`).
+//! - `nv run`       — builds and launches an NV app on desktop, iOS Simulator, Android, or Web.
+//! - `nv xcframework` — builds Apple Tier-3 staticlib targets and `.xcframework` bundles.
+//! - `nv sdk`       — installs, resolves, and verifies the cached read-only NativeView SDK (`sdk-manifest.json`).
+//! - `nv codegen`   — hybrid FFI, React Native import, and multi-target component export codegen.
 //! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
-//! - `nv new`       — scaffolds a capability module (`nv new module <cap>`).
-//! - `nv prerender` — pre-bakes a Frame-0 `frame0.nv02` keyframe for any native NV `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
-//! - `nv progress`  — inspects, updates, snapshots, and validates `docs/progress.json` and `docs/progress-history.jsonl`.
+//! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
-mod bench;
 mod build;
-mod cargo_env;
-mod codegen;
 mod dev;
 mod docs;
 mod doctor;
 mod new;
 mod pair;
-mod prerender;
-mod progress;
-mod rsx_diff;
+mod sdk;
 mod static_http;
 mod web_shell;
+
+pub(crate) use nativeview_cli::{cargo_env, codegen, manifest, rsx_diff};
 
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::bench::BenchAction;
 use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
+use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
 use crate::new::NewAction;
 use crate::pair::PairOptions;
-use crate::prerender::PrerenderOptions;
-use crate::progress::ProgressAction;
+use crate::sdk::SdkAction;
 
 #[derive(Parser)]
-#[command(name = "nv", about = "Native View Engine developer CLI")]
+#[command(name = "nv", version, about = "Native View Engine developer CLI")]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -55,21 +49,24 @@ pub(crate) struct Cli {
 pub(crate) enum Commands {
     /// Check local toolchain, mobile SDKs, compilation caches, and React Native sources.
     Doctor,
-    /// Render a Dioxus rsx! surface headlessly, simulate native taps, and print the layout tree.
-    Inspect,
-    /// Benchmark profiler (`nv bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
-    Bench {
+    /// Manage the read-only cached NativeView SDK (`install`, `path`, `verify`).
+    Sdk {
         #[command(subcommand)]
-        action: Option<BenchAction>,
-        /// Number of rows to benchmark in the virtual tree (when running default profiler).
-        #[arg(long, default_value_t = 1000)]
-        rows: usize,
-        /// Number of incremental update frames to run (when running default profiler).
-        #[arg(long, default_value_t = 50)]
-        frames: usize,
-        /// Optional path to write a Perfetto/Chrome trace JSON file (when running default profiler).
+        action: SdkAction,
+    },
+    /// Scaffold a new standalone NativeView project (`nv new app <name>`).
+    New {
+        #[command(subcommand)]
+        action: NewAction,
+    },
+    /// Initialize a standalone NativeView app in the current directory.
+    Init {
+        /// Optional kebab-case app name (defaults to the current directory name).
         #[arg(long)]
-        trace: Option<PathBuf>,
+        name: Option<String>,
+        /// `nativeview` crate version constraint (defaults to this CLI's version).
+        #[arg(long, default_value = CLI_VERSION)]
+        sdk_version: String,
     },
     /// Run the 2-tier hot-reload daemon (`nv dev`) or query/wait on a running session (`nv dev wait`, `nv dev status`).
     #[command(subcommand_precedence_over_arg = true)]
@@ -82,7 +79,7 @@ pub(crate) enum Commands {
         /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to cwd or `nativeview-studio-workspace`).
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK root (defaults to `$NV_SDK_ROOT`, cached SDK, or ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Directory(ies) to watch for Rust source changes (repeatable; defaults to app + transitive path deps).
@@ -103,7 +100,7 @@ pub(crate) enum Commands {
         /// Skip rebuilding and serving the Web WASM dev bundle on save.
         #[arg(long, default_value_t = false)]
         no_web: bool,
-        /// Launch the live cross-platform desktop preview window (`nativeview-skia-shell`) connected to this daemon.
+        /// Launch the live cross-platform desktop preview window (`nv-skia-shell`) connected to this daemon.
         #[arg(long, default_value_t = false)]
         skia: bool,
         /// Enable live `NvWireFrame` device pairing (UDP + TCP/WebSocket delta streaming + remote input backchannel).
@@ -178,7 +175,7 @@ pub(crate) enum Commands {
         /// Output directory override (defaults to `<target_dir>/nv-apps/<lib_name>/<target[-shell]>/`).
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK root (defaults to `$NV_SDK_ROOT`, cached SDK, or ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
@@ -202,7 +199,7 @@ pub(crate) enum Commands {
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
         #[arg(long, default_value_t = false)]
         release: bool,
-        /// Override NV SDK checkout root (defaults to `$NV_SDK_ROOT` or dependency/ancestor discovery).
+        /// Override NV SDK root (defaults to `$NV_SDK_ROOT`, cached SDK, or ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
         /// Local HTTP port when running `--target web` (`http://localhost:<port>/`).
@@ -273,53 +270,6 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: DocsAction,
     },
-    /// Scaffold new workspace pieces (`nv new module <cap>`).
-    New {
-        #[command(subcommand)]
-        action: NewAction,
-    },
-    /// Inspect, update, snapshot, and validate `docs/progress.json` and `docs/progress-history.jsonl`.
-    Progress {
-        #[command(subcommand)]
-        action: ProgressAction,
-    },
-    /// Pre-bake a Frame-0 `frame0.nv02` keyframe for any native NV `cdylib` app.
-    Prerender {
-        /// Direct path to an already-built NV app `cdylib` exporting `nv_get_interface`.
-        #[arg(
-            long,
-            conflicts_with_all = ["package", "manifest_path", "release"],
-            required_unless_present_any = ["package", "manifest_path"]
-        )]
-        dylib: Option<PathBuf>,
-        /// Cargo package name of a `cdylib` app to build and prerender.
-        #[arg(long, short = 'p')]
-        package: Option<String>,
-        /// Path to an external app's `Cargo.toml` (auto-selects its `cdylib` package, or pair with `--package`).
-        #[arg(long)]
-        manifest_path: Option<PathBuf>,
-        /// Build the `cdylib` with `--release` (used with `--package` / `--manifest-path`).
-        #[arg(long, default_value_t = false)]
-        release: bool,
-        /// Output file path for the pre-baked `frame0.nv02` binary.
-        #[arg(long)]
-        out: PathBuf,
-        /// Target logical viewport width in points.
-        #[arg(long, default_value_t = 1280.0)]
-        width: f32,
-        /// Target logical viewport height in points.
-        #[arg(long, default_value_t = 800.0)]
-        height: f32,
-        /// Target HiDPI scale factor.
-        #[arg(long, default_value_t = 1.0)]
-        scale: f32,
-        /// Optional `app_build_id` tag written into the `frame0.nv02` footer (default `0`).
-        #[arg(long, default_value_t = 0)]
-        app_build_id: u64,
-        /// Optional `env_hash` tag written into the `frame0.nv02` footer (default `0`).
-        #[arg(long, default_value_t = 0)]
-        env_hash: u64,
-    },
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -359,13 +309,9 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => doctor::cmd_doctor(),
-        Commands::Inspect => doctor::cmd_inspect(),
-        Commands::Bench {
-            action,
-            rows,
-            frames,
-            trace,
-        } => bench::cmd_bench(action, rows, frames, trace),
+        Commands::Sdk { action } => sdk::cmd_sdk(action),
+        Commands::New { action } => new::cmd_new(action),
+        Commands::Init { name, sdk_version } => new::cmd_init(name, &sdk_version),
         Commands::Dev {
             action,
             app_path,
@@ -562,31 +508,6 @@ fn main() {
         }),
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
-        Commands::New { action } => new::cmd_new(action),
-        Commands::Progress { action } => progress::cmd_progress(action),
-        Commands::Prerender {
-            dylib,
-            package,
-            manifest_path,
-            release,
-            out,
-            width,
-            height,
-            scale,
-            app_build_id,
-            env_hash,
-        } => prerender::cmd_prerender(PrerenderOptions {
-            dylib,
-            package,
-            manifest_path,
-            release,
-            out,
-            width,
-            height,
-            scale,
-            app_build_id,
-            env_hash,
-        }),
     }
 }
 

@@ -370,7 +370,7 @@ fn check_and_criterion_min_mtime_filtering() {
     assert_eq!(kept.len(), 1);
 
     // run_check validates live repo baseline + history cleanly.
-    let repo_root = crate::cargo_env::find_workspace_root();
+    let repo_root = nativeview_cli::cargo_env::find_workspace_root();
     let msg = run_check(
         &repo_root,
         &repo_root.join("benchmarks/baseline.json"),

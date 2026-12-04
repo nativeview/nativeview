@@ -446,7 +446,8 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 fn allows_upstream_h2_fnv_edge(dir: &str) -> bool {
     matches!(
         dir,
-        "packages/framework/http-hyper"
+        "packages/nativeview"
+            | "packages/framework/http-hyper"
             | "packages/framework/sync-server"
             | "packages/framework/ssr"
     ) || (dir.starts_with("examples/") && dir.ends_with("/server"))

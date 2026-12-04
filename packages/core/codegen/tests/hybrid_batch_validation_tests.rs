@@ -516,7 +516,7 @@ fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
     assert_ne!(h_base, h_reply);
 
     // Verify existing non-batchable modules stay byte-for-byte invariant against their checked-in schema
-    let clip_src = include_str!("../../../modules/clipboard/src/spec.rs");
+    let clip_src = include_str!("fixtures/clipboard_spec.rs");
     let clip = parse_hybrid_spec(clip_src).unwrap();
     assert!(!clip.modules[0].has_batchable());
     assert!(!clip.modules[0].has_batch_replies());

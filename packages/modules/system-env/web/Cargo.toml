@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Browser Web SystemEnv provider (NV_MOD_SYSTEM_ENV_SERVICE_ID) with matchMedia/Intl queries and live WebThemeWatcher push events"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

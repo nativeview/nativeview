@@ -3,6 +3,7 @@ name = "nativeview-date-text-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [dependencies]
 nativeview-backend-web = { workspace = true }

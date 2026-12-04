@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Thin Hyper HTTP/1.1 + HTTP/2 server adapter (tower_service::Service mountable in Axum) and native HTTP/1.1 client Transport for nativeview-server / nativeview-rpc."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
+categories = ["web-programming", "gui"]
 
 [features]
 default = ["server", "client"]

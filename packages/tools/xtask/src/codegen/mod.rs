@@ -6,6 +6,7 @@ mod top_layer;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
+#[cfg(test)]
 use nativeview_codegen::{ExportTarget, HybridTarget};
 
 #[derive(Subcommand)]
@@ -52,42 +53,9 @@ pub(crate) enum CodegenAction {
     },
 }
 
-pub(crate) fn parse_export_targets(target: &str) -> Result<Vec<ExportTarget>, String> {
-    if target.trim().eq_ignore_ascii_case("all") {
-        return Ok(ExportTarget::ALL.to_vec());
-    }
-    let mut out = Vec::new();
-    for part in target.split(',') {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            return Err("empty target name in comma-separated list".into());
-        }
-        let parsed = ExportTarget::from_name(trimmed)
-            .map_err(|e| format!("invalid target '{trimmed}': {e}"))?;
-        out.push(parsed);
-    }
-    Ok(out)
-}
-
-pub(crate) fn parse_hybrid_targets(target: &str) -> Result<Vec<HybridTarget>, String> {
-    if target.trim().eq_ignore_ascii_case("all") {
-        return Ok(HybridTarget::ALL.to_vec());
-    }
-    let mut out = Vec::new();
-    for part in target.split(',') {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            return Err("empty hybrid target name in comma-separated list".into());
-        }
-        let parsed = HybridTarget::from_name(trimmed).ok_or_else(|| {
-            format!(
-                "invalid hybrid target '{trimmed}' (expected rust, cpp, swift, kotlin, dart, ts, or all)"
-            )
-        })?;
-        out.push(parsed);
-    }
-    Ok(out)
-}
+#[cfg(test)]
+pub(crate) use nativeview_cli::codegen::{parse_export_targets, parse_hybrid_targets};
+pub(crate) use nativeview_cli::codegen::{run_codegen_export, run_codegen_hybrid};
 
 fn write_or_check_generated(
     files: &[nativeview_codegen::GeneratedFile],
@@ -406,7 +374,7 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_code
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
-        nativeview_codegen::generate_policy_files(nativeview_cli::policy_registry::POLICIES, &module_layouts)
+        nativeview_codegen::generate_policy_files(nativeview_xtask::policy_registry::POLICIES, &module_layouts)
             .map_err(|e| format!("nv_policy codegen failed: {e}"))?,
     );
     files.extend(
@@ -420,56 +388,6 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_code
     );
     files.extend(linking_contract::linking_contract_files());
     Ok(files)
-}
-
-pub(crate) fn run_codegen_export(
-    spec_path: &Path,
-    target: &str,
-    out_root: &Path,
-) -> Result<Vec<(ExportTarget, PathBuf, Vec<PathBuf>)>, String> {
-    let targets = parse_export_targets(target)?;
-    let spec = nativeview_codegen::parse_hybrid_rust_spec_file(spec_path)
-        .map_err(|e| format!("hybrid spec parse failed for {}: {e}", spec_path.display()))?;
-    if spec.views.is_empty() {
-        return Err(format!(
-            "export failed for {}: spec declares no #[nv_hybrid_view] traits",
-            spec_path.display()
-        ));
-    }
-    let bundles = nativeview_codegen::export_all_targets(&spec, &targets)
-        .map_err(|e| format!("export failed for {}: {e}", spec_path.display()))?;
-
-    let mut summary = Vec::with_capacity(bundles.len());
-    for bundle in bundles {
-        let target_dir = out_root.join(bundle.target.dir_name());
-        let written = bundle
-            .write_to_dir(&target_dir)
-            .map_err(|e| format!("failed writing {} output: {e}", bundle.target.dir_name()))?;
-        summary.push((bundle.target, target_dir, written));
-    }
-    Ok(summary)
-}
-
-pub(crate) fn run_codegen_hybrid(
-    spec_path: &Path,
-    target: &str,
-    out_root: &Path,
-) -> Result<Vec<(HybridTarget, PathBuf, Vec<PathBuf>)>, String> {
-    let targets = parse_hybrid_targets(target)?;
-    let spec = nativeview_codegen::parse_hybrid_rust_spec_file(spec_path)
-        .map_err(|e| format!("hybrid spec parse failed for {}: {e}", spec_path.display()))?;
-    let outputs = nativeview_codegen::generate_hybrid_all(&spec, &targets)
-        .map_err(|e| format!("hybrid codegen failed for {}: {e}", spec_path.display()))?;
-
-    let mut summary = Vec::with_capacity(outputs.len());
-    for bundle in outputs {
-        let target_dir = out_root.join(bundle.target.dir_name());
-        let written = bundle
-            .write_to_dir(&target_dir)
-            .map_err(|e| format!("failed writing {} output: {e}", bundle.target.dir_name()))?;
-        summary.push((bundle.target, target_dir, written));
-    }
-    Ok(summary)
 }
 
 pub(crate) fn cmd_codegen(action: CodegenAction) {

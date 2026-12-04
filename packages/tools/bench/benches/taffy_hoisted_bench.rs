@@ -8,7 +8,7 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 nativeview_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../tests/support/hoisted_tree.rs"]
+#[path = "../../../core/layout/tests/support/hoisted_tree.rs"]
 mod hoisted_tree;
 
 #[cfg(not(target_arch = "wasm32"))]

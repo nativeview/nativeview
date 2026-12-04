@@ -3,6 +3,7 @@ name = "nativeview-svg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [features]
 # `SvgPicture::from_markup`: the runtime SVG markup parser (`roxmltree`). Apps bake their icon

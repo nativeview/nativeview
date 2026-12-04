@@ -8,8 +8,11 @@ use nativeview_tables::tables::{Interaction, Layout, TextContent, Typography, Vi
 use nativeview_dioxus::prelude::*;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::super::DiffOutcome;
-use super::diff_rsx_source;
+use nativeview_cli::rsx_diff::{Baseline, DiffOutcome};
+
+fn diff_rsx_source(rel_file: &str, old_src: &str, new_src: &str, generation: u64) -> DiffOutcome {
+    Baseline::new(old_src.to_owned()).diff(rel_file, new_src, generation)
+}
 
 /// Defines a component from an `rsx!` body and the source text the differ sees for it.
 macro_rules! app_with_source {
@@ -56,7 +59,7 @@ app_with_source!(app_after, AFTER, {
 
 /// Every style value the edited attributes write, plus the subtree's text.
 fn snapshot(store: &NodeStore, tid: &str) -> String {
-    let id = store.get_by_test_id(tid).unwrap_or_else(|e| panic!("{e}"));
+    let id = store.get_by_test_id(tid).expect("expected node by test_id");
     let layout = store.try_row::<Layout>(id).map(|l| {
         format!(
             "w={:?} minh={:?} pt={:?} pl={:?} mt={:?} gap={:?} grow={:?}",
@@ -147,7 +150,7 @@ fn untagged_live_app() -> Element {
 
 #[test]
 fn end_to_end_rsx_diff_binary_row_patch_hits_untagged_element_and_for_loop() {
-    let source = include_str!("surface_tests.rs");
+    let source = include_str!("rsx_diff_surface_tests.rs");
     let edited = source
         .replacen("padding: 8.0,\n                opacity: 1.0,", "padding: 22.0,\n                opacity: 0.6,", 1)
         .replacen("padding: 4.0,", "padding: 16.0,", 1)

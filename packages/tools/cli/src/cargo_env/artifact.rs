@@ -11,7 +11,7 @@ use super::{
 
 /// Result of resolving and building a Cargo package's `cdylib`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct BuiltCdylib {
+pub struct BuiltCdylib {
     pub package_name: String,
     pub lib_name: String,
     pub dylib_path: PathBuf,
@@ -19,7 +19,7 @@ pub(crate) struct BuiltCdylib {
 
 /// Artifact kind built by [`build_artifact`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArtifactKind {
+pub enum ArtifactKind {
     Cdylib,
     Staticlib,
     Bin,
@@ -27,7 +27,7 @@ pub(crate) enum ArtifactKind {
 
 /// Declarative specification for building any Cargo `cdylib`, `staticlib`, or `bin` artifact.
 #[derive(Debug, Clone)]
-pub(crate) struct BuildArtifactSpec {
+pub struct BuildArtifactSpec {
     pub manifest_path: Option<PathBuf>,
     pub working_dir: PathBuf,
     pub package: String,
@@ -47,12 +47,12 @@ pub(crate) struct BuildArtifactSpec {
 
 impl BuildArtifactSpec {
     /// Builds the `cargo` argument list (excluding `cargo` itself and `--message-format=...`).
-    pub(crate) fn cargo_args(&self) -> Vec<String> {
+    pub fn cargo_args(&self) -> Vec<String> {
         self.cargo_base_args(false)
     }
 
     /// Builds the full `cargo rustc ... -- <rustc_args>` argument list for display or dry-run plans.
-    pub(crate) fn cargo_args_with_rustc(&self, rustc_args: &[String]) -> Vec<String> {
+    pub fn cargo_args_with_rustc(&self, rustc_args: &[String]) -> Vec<String> {
         let mut args = self.cargo_base_args(!rustc_args.is_empty());
         if !rustc_args.is_empty() {
             args.push("--".to_owned());
@@ -171,7 +171,7 @@ pub(crate) fn parse_lib_artifact_from_json(
 }
 
 /// Extracts the authoritative compiled `cdylib` artifact path from Cargo JSON output.
-pub(crate) fn parse_cdylib_artifact_from_json(
+pub fn parse_cdylib_artifact_from_json(
     stdout: &[u8],
     package_id: &str,
     lib_name: &str,
@@ -181,7 +181,7 @@ pub(crate) fn parse_cdylib_artifact_from_json(
 }
 
 /// Extracts the authoritative compiled binary executable path from Cargo JSON output.
-pub(crate) fn parse_bin_artifact_from_json(
+pub fn parse_bin_artifact_from_json(
     stdout: &[u8],
     package_id: &str,
     bin_name: &str,
@@ -219,7 +219,7 @@ pub(crate) fn parse_bin_artifact_from_json(
 
 /// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
 /// streaming human-readable diagnostics to stderr and returning stdout JSON lines.
-pub(crate) fn run_cargo_json_command(
+pub fn run_cargo_json_command(
     cmd: &mut ProcessCommand,
     description: &str,
 ) -> Result<Vec<u8>, String> {
@@ -237,7 +237,7 @@ pub(crate) fn run_cargo_json_command(
 
 /// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and returns
 /// the matched artifact plus sibling `filenames` from Cargo JSON output.
-pub(crate) fn build_artifact_with_siblings_and_rustc_args(
+pub fn build_artifact_with_siblings_and_rustc_args(
     spec: &BuildArtifactSpec,
     rustc_args: &[String],
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -300,14 +300,14 @@ pub(crate) fn build_artifact_with_siblings_and_rustc_args(
 
 /// Executes [`BuildArtifactSpec`] and returns the matched artifact plus sibling `filenames` from
 /// Cargo JSON output.
-pub(crate) fn build_artifact_with_siblings(
+pub fn build_artifact_with_siblings(
     spec: &BuildArtifactSpec,
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
     build_artifact_with_siblings_and_rustc_args(spec, &[])
 }
 
 /// Executes [`BuildArtifactSpec`] with trailing `rustc` flags and returns the authoritative artifact path.
-pub(crate) fn build_artifact_with_rustc_args(
+pub fn build_artifact_with_rustc_args(
     spec: &BuildArtifactSpec,
     rustc_args: &[String],
 ) -> Result<PathBuf, String> {
@@ -315,12 +315,12 @@ pub(crate) fn build_artifact_with_rustc_args(
 }
 
 /// Executes [`BuildArtifactSpec`] and returns the authoritative Cargo-reported artifact path.
-pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String> {
+pub fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String> {
     build_artifact_with_siblings(spec).map(|(p, _)| p)
 }
 
 /// Builds a package's `cdylib` using already-loaded `CargoMetadata`.
-pub(crate) fn build_package_cdylib_in(
+pub fn build_package_cdylib_in(
     meta: &CargoMetadata,
     package: Option<&str>,
     manifest_path: Option<&Path>,
@@ -368,7 +368,7 @@ pub(crate) fn build_package_cdylib_in(
 }
 
 /// Resolves and builds a Cargo package's `cdylib` (loads metadata once).
-pub(crate) fn build_package_cdylib(
+pub fn build_package_cdylib(
     package: Option<&str>,
     manifest_path: Option<&Path>,
     release: bool,
@@ -382,7 +382,7 @@ pub(crate) fn build_package_cdylib(
 }
 
 /// Builds a binary target of a workspace package using already-loaded `CargoMetadata`.
-pub(crate) fn build_workspace_bin_in(
+pub fn build_workspace_bin_in(
     meta: &CargoMetadata,
     package: &str,
     bin_name: &str,

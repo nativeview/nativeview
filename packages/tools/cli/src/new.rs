@@ -1,114 +1,229 @@
-//! `nv new module <cap>` / `nv new scene-fact <name>`: scaffolds through `nativeview-scaffold`.
+//! `nv new app <name>` & `nv init` — external consumer app scaffolder using crates.io `nativeview`.
 
-use std::path::PathBuf;
-use std::process::exit;
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use clap::{Subcommand, ValueEnum};
-use nativeview_scaffold::{FactShape, Leaf, ModuleRequest, PlannedFile, SceneFactRequest};
+use clap::Subcommand;
 
-#[derive(Subcommand)]
+use crate::cargo_env::sdk::CLI_VERSION;
+
+#[derive(Subcommand, Debug, Clone)]
 pub(crate) enum NewAction {
-    /// Scaffold `packages/modules/<cap>/`: a spec-only root crate, its leaves, tests, benchmarks,
-    /// sorted workspace entries and an L0 `docs/progress.json` entry.
-    Module {
-        /// Kebab-case capability name (`ambient-light`).
-        cap: String,
-        /// One-line summary for the crate description, README, docs and `docs/progress.json`.
-        #[arg(long)]
-        summary: String,
-        /// Leaves to create (comma-separated): `web`, `skia` (Rust table-system leaves) and `apple`,
-        /// `android`, `cxx`, `dart` (Direct-FFI host leaves, need `--spec direct`).
-        #[arg(long, value_delimiter = ',')]
-        leaves: Vec<Leaf>,
-        /// Add a Direct-FFI host interface spec (`src/spec.rs`).
-        #[arg(long)]
-        spec: Option<SpecKind>,
-        /// Mark the module as a realizing component plugin (`realization_priority = 100` +
-        /// `[package.metadata.nativeview.component]` catalog metadata).
-        #[arg(long, default_value_t = false)]
-        component: bool,
-        /// Repository root to scaffold into.
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-    },
-    /// Declare a scene fact ([INV:scene-facts-registered]): a `scene_facts!` registry entry, its
-    /// arm in the runtime publisher's `source` match and a derivation stub on `LaidOutScene`; host
-    /// accessors come from `nv codegen abi`.
-    SceneFact {
-        /// Snake-case fact name (`focus_root`).
+    /// Scaffold a standalone cross-platform NativeView app (`Cargo.toml`, `nativeview.toml`, `src/lib.rs`, `web/index.html`).
+    App {
+        /// Kebab-case application name (e.g. `hello-nv`).
         name: String,
-        /// `scalar` (one node id) or `per-node:<max>` (one `u8` `0..=max` per node slot).
+        /// Destination directory (defaults to `./<name>`).
         #[arg(long)]
-        shape: FactShape,
-        /// One-line host-facing description.
-        #[arg(long)]
-        doc: String,
-        /// Repository root to scaffold into.
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
+        dir: Option<PathBuf>,
+        /// `nativeview` crate version constraint (defaults to this CLI's version).
+        #[arg(long, default_value = CLI_VERSION)]
+        sdk_version: String,
     },
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-pub(crate) enum SpecKind {
-    /// A Direct-FFI host capability (`binding = "direct"`, `impl = "host"`).
-    Direct,
 }
 
 pub(crate) fn cmd_new(action: NewAction) {
-    match action {
-        NewAction::Module { cap, summary, leaves, spec, component, root } => {
-            new_module(cap, summary, leaves, spec, component, root)
-        }
-        NewAction::SceneFact { name, shape, doc, root } => new_scene_fact(SceneFactRequest { name, shape, doc }, root),
-    }
-}
-
-fn report(files: &[PlannedFile]) {
-    for file in files {
-        println!("{} {}", if file.edits_existing { "edited " } else { "created" }, file.rel);
-    }
-}
-
-fn new_scene_fact(request: SceneFactRequest, root: PathBuf) {
-    let plan = nativeview_scaffold::plan_scene_fact(&root, &request).unwrap_or_else(|e| {
-        eprintln!("nv new scene-fact: {e}");
-        exit(2);
-    });
-    if let Err(e) = plan.write(&root) {
-        eprintln!("nv new scene-fact: write failed: {e}");
-        exit(1);
-    }
-    report(&plan.files);
-    println!("\nnext: derive `LaidOutScene::{}` in packages/core/layout/src/scene/fact_{}.rs", request.name, request.name);
-    println!("      cargo run -p nativeview-cli -- codegen abi   # accessors in every host SceneReader");
-}
-
-fn new_module(
-    cap: String,
-    summary: String,
-    leaves: Vec<Leaf>,
-    spec: Option<SpecKind>,
-    component: bool,
-    root: PathBuf,
-) {
-    let request = ModuleRequest::new(&cap, &summary, leaves, matches!(spec, Some(SpecKind::Direct)))
-        .with_component(component);
-    let plan = match nativeview_scaffold::plan_module(&root, &request) {
-        Ok(plan) => plan,
-        Err(e) => {
-            eprintln!("nv new module: {e}");
-            exit(2);
+    let res = match action {
+        NewAction::App {
+            name,
+            dir,
+            sdk_version,
+        } => {
+            let dest = dir.unwrap_or_else(|| PathBuf::from(&name));
+            scaffold_external_app(&dest, &name, &sdk_version)
         }
     };
-    if let Err(e) = plan.write(&root) {
-        eprintln!("nv new module: write failed: {e}");
-        exit(1);
+    if let Err(err) = res {
+        eprintln!("error: {err}");
+        std::process::exit(1);
     }
-    report(&plan.files);
-    let packages: Vec<String> = plan.crate_names().iter().map(|c| format!("-p {c}")).collect();
-    println!("\nnext: cargo test {}", packages.join(" "));
-    if request.direct_spec {
-        println!("      cargo run -p nativeview-cli -- codegen abi   # host bindings of packages/modules/{}/src/spec.rs", plan.name.kebab);
+}
+
+pub(crate) fn cmd_init(name: Option<String>, sdk_version: &str) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let app_name = name.unwrap_or_else(|| {
+        cwd.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("nativeview-app")
+            .to_owned()
+    });
+    if let Err(err) = scaffold_external_app(&cwd, &app_name, sdk_version) {
+        eprintln!("error: {err}");
+        std::process::exit(1);
+    }
+}
+
+fn validate_app_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        || !name.as_bytes()[0].is_ascii_lowercase()
+    {
+        return Err(format!(
+            "invalid app name '{name}': must start with a lowercase letter and use only a-z, 0-9, '-', or '_'"
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn scaffold_external_app(
+    dest_dir: &Path,
+    name: &str,
+    sdk_version: &str,
+) -> Result<(), String> {
+    validate_app_name(name)?;
+    let lib_name = name.replace('-', "_");
+    let app_id = format!("com.example.{lib_name}");
+
+    let cargo_toml_path = dest_dir.join("Cargo.toml");
+    if cargo_toml_path.exists() {
+        return Err(format!(
+            "refusing to overwrite existing '{}'",
+            cargo_toml_path.display()
+        ));
+    }
+
+    fs::create_dir_all(dest_dir.join("src"))
+        .map_err(|e| format!("failed to create '{}/src': {e}", dest_dir.display()))?;
+    fs::create_dir_all(dest_dir.join("web"))
+        .map_err(|e| format!("failed to create '{}/web': {e}", dest_dir.display()))?;
+
+    let cargo_toml = format!(
+        r#"[package]
+name = "{name}"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "{lib_name}"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["cdylib-export"]
+cdylib-export = []
+web = ["nativeview/web", "dep:wasm-bindgen"]
+
+[dependencies]
+nativeview = {{ version = "{sdk_version}", default-features = false, features = ["core", "ui"] }}
+wasm-bindgen = {{ version = "0.2", optional = true }}
+"#
+    );
+
+    let nv_toml = format!(
+        r#"[app]
+name = "{name}"
+id = "{app_id}"
+width = 1024
+height = 720
+
+[web]
+root = "web"
+index = "index.html"
+"#
+    );
+
+    let lib_rs = r#"use nativeview::prelude::*;
+
+#[component]
+pub fn App() -> Element {
+    let mut count = use_signal(|| 0i32);
+    rsx! {
+        view {
+            nv_style: TypedStyle::new()
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .padding(24.0)
+                .gap(16.0),
+            text {
+                nv_style: TypedStyle::new().font_size(24.0),
+                "Hello from NativeView ({count})"
+            }
+            Button {
+                onpress: move |_| count += 1,
+                "Increment"
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
+mod cdylib_export {
+    nativeview::dioxus::export_nv_app!(super::App);
+}
+
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn web_main() {
+    nativeview::backends::web_runtime::mount_app(App);
+}
+"#;
+
+    let index_html = format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{name}</title>
+</head>
+<body>
+  <div id="nv-root"></div>
+  <script type="module">
+    import init from "./pkg/{lib_name}.js";
+    init();
+  </script>
+</body>
+</html>
+"#
+    );
+
+    let readme = format!(
+        r#"# {name}
+
+Standalone NativeView application scaffolded via `nv new app {name}`.
+
+## Run
+
+```bash
+nv dev --web
+nv build --target web
+```
+"#
+    );
+
+    fs::write(&cargo_toml_path, cargo_toml)
+        .map_err(|e| format!("failed to write '{}': {e}", cargo_toml_path.display()))?;
+    fs::write(dest_dir.join("nativeview.toml"), nv_toml)
+        .map_err(|e| format!("failed to write nativeview.toml: {e}"))?;
+    fs::write(dest_dir.join("src/lib.rs"), lib_rs)
+        .map_err(|e| format!("failed to write src/lib.rs: {e}"))?;
+    fs::write(dest_dir.join("web/index.html"), index_html)
+        .map_err(|e| format!("failed to write web/index.html: {e}"))?;
+    fs::write(dest_dir.join("README.md"), readme)
+        .map_err(|e| format!("failed to write README.md: {e}"))?;
+
+    println!("Created NativeView app '{name}' in {}", dest_dir.display());
+    println!("Next steps:\n  cd {}\n  nv dev --web", dest_dir.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scaffolds_valid_standalone_external_app() {
+        let tmp = std::env::temp_dir().join(format!("nv-new-app-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        scaffold_external_app(&tmp, "demo-app", "0.1.0").expect("scaffold app");
+        let cargo = fs::read_to_string(tmp.join("Cargo.toml")).unwrap();
+        assert!(cargo.contains("name = \"demo-app\""));
+        assert!(cargo.contains("nativeview = { version = \"0.1.0\""));
+        assert!(cargo.contains("web = [\"nativeview/web\""));
+        assert!(tmp.join("nativeview.toml").is_file());
+        assert!(tmp.join("src/lib.rs").is_file());
+        assert!(tmp.join("web/index.html").is_file());
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

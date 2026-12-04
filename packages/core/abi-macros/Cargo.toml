@@ -3,6 +3,12 @@ name = "nativeview-abi-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Procedural derive macros (`#[derive(NvAbi)]`, `nv_policy!`) for Native View Engine C ABI schemas."
+keywords = ["nativeview", "proc-macro", "gui", "ffi"]
+categories = ["development-tools::procedural-macro-helpers", "gui"]
 
 [lib]
 proc-macro = true

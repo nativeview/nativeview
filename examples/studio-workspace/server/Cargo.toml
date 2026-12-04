@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Live 3-tier multiplayer sync server for Aether Studio (WSS/WebTransport + Native QUIC + 0-JS HTTP/2 DSD)."
+publish = false
 
 [[bin]]
 name = "studio-sync-server"

@@ -83,8 +83,8 @@ jobs:
       - name: Build and test Rust workspace + Skia shell + WASM check
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
-          cargo run --locked -p nativeview-cli -- codegen abi
-          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo run --locked -p nativeview-xtask -- codegen abi
+          cargo run --locked -p nativeview-xtask -- codegen abi --check
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
@@ -256,8 +256,8 @@ jobs:
 
       - name: Generate NV ABI bindings
         run: |
-          cargo run --locked -p nativeview-cli -- codegen abi
-          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo run --locked -p nativeview-xtask -- codegen abi
+          cargo run --locked -p nativeview-xtask -- codegen abi --check
 
       - name: Ensure Android SDK platform 36 is available
         run: |
@@ -322,8 +322,8 @@ jobs:
       - name: Build and test Rust workspace + Skia shell
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
-          cargo run --locked -p nativeview-cli -- codegen abi
-          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo run --locked -p nativeview-xtask -- codegen abi
+          cargo run --locked -p nativeview-xtask -- codegen abi --check
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime -p nativeview-host-fixtures
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
           cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
@@ -499,8 +499,8 @@ jobs:
         shell: pwsh
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
-          cargo run --locked -p nativeview-cli -- codegen abi
-          cargo run --locked -p nativeview-cli -- codegen abi --check
+          cargo run --locked -p nativeview-xtask -- codegen abi
+          cargo run --locked -p nativeview-xtask -- codegen abi --check
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
           cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink

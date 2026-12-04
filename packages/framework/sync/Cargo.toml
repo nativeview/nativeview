@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O unified SDUI and multiplayer room engine with cache-line DOD SyncDoc CRDT slab, bounded zero-alloc PresenceTable, binary wire codecs, Room state machine, SyncClient, and MemorySyncHub."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
+categories = ["network-programming", "gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
-nativeview-interop = { path = "../../core/interop", default-features = false, features = ["crdt"] }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["crdt"] }
 nativeview-wire-core = { workspace = true }
 minicbor = { workspace = true }
 bytes = { workspace = true }

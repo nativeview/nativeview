@@ -14,6 +14,11 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Reading `YGNodeLayoutGet{Left,Top,Width,Height}` on a node that was never laid out or was detached returns `NaN`, which triggers AppKit's `_NSViewValidateGeometry` `SIGTRAP` if forwarded into `NSView.frame`.
   - **Mitigation**: `packages/modules/layout-yoga/c_api/yoga_shim.cpp` (`sanitize_finite`) maps non-finite `YGNodeLayoutGet*` results to `0.0f` before they become `NvLayoutRect`s, so hosts never see `NaN` frames.
 
+### `web-transport-quinn 0.14.0` vs `rind-rustls 0.23.4`
+
+- **Observed**: `rind-rustls 0.23.4` changed `rind_rustls::default_provider()` from returning `Option<CryptoProvider>` to returning `CryptoProvider` directly, breaking `web-transport-quinn 0.14.0` (`src/crypto.rs:61`, `.map(Arc::new)`) on fresh lockfile resolves.
+- **Mitigation**: `packages/core/wire/Cargo.toml` constrains `rind-rustls = ">=0.23.0, <0.23.4"` so crates.io consumers resolve `0.23.3` until `web-transport-quinn` ships a compatible release.
+
 ### Dioxus (`dioxus-core 0.7.10`)
 
 - **Nested `Text` wrapper/leaf split for inline literals**
@@ -30,6 +35,19 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: fork `nativeview/dioxus@nativeview/v0.7.10-wasm-size` (commit `6f7e0d1`, pinned by rev `e617997` in the root `[patch.crates-io]`): the dioxus workspace dep is `anyhow = { default-features = false }` and every member that needs `std` opts back in (Cargo ignores a member's `default-features = false` when the workspace dep enables defaults). no_std anyhow uses `core::error::Error`, so no backtrace or demangler is linked and `build.sh` no longer snips anything. Drop the patch once upstream takes it.
 - **`HashSet<ReactiveContext>` uses std `RandomState`** (dioxus-core + dioxus-signals): links SipHash-1-3 and random-key init into wasm although `rustc-hash` is already a dependency. Mitigation: `FxHashSet` in the same fork (`91dd6d5`, −0.6 KB br), with a hasher-generic `SubscriberList` impl so external std `HashSet` subscriber lists keep compiling.
 - **`subsecond 0.7.10` has an unconditional wasm32 dependency on wasm-bindgen/js-sys/web-sys/wasm-bindgen-futures** (its browser patch loader). A wasm linked *without* the wasm-bindgen CLI keeps every js-sys `__wbindgen_describe_*` export: counter 299 KB → 521 KB raw (+38 % brotli). Mitigation: the fork (`e617997`) puts the loader behind an opt-in `wasm-patching` feature (enabled by dioxus-devtools); without it `apply_patch` returns an explicit `PatchError`.
+- **Opt-in `[patch.crates-io]` fork for size-sensitive consumer apps**: Published `nativeview*` crates compile cleanly against upstream crates.io `dioxus-core 0.7.10` with zero git dependencies (neither `nativeview-dioxus` nor `nativeview-ui` forwards `dioxus-core/subsecond`). Consumer workspaces targeting strict WASM Brotli budgets or iOS WidgetKit `.appex` memory ceilings may opt into the `nativeview/dioxus` fork in their own root `Cargo.toml` while the upstream PRs merge:
+
+  ```toml
+  [patch.crates-io]
+  dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+  ```
 - **Symbol names can blame a crate that is not linked**: after fat LTO, identical monomorphisations are merged and keep the first instantiating crate's mangled name. The std built by `-Zbuild-std` makes `<[u8]>::starts_with` show up as `…14rustc_demangle` in the name section although its callers are nativeview-dioxus/nativeview-abi and no demangler code ships. Check callers before chasing such a symbol.
 - **`subsecond` / `tracing` look heavy in twiggy but cost 0 bytes in release**: `HotFn::try_call` short-circuits on `!cfg!(debug_assertions)` and twiggy names component bodies `<C as subsecond::HotFunction>::call_it`; tracing callsites fold away without a subscriber. No action needed.
 - **wasm-split (`0.7.x` / `0.8.0-alpha.1`, fork `e617997`) crashes under fat LTO + `codegen-units = 1`** (walrus GC assertion `!self.dead.contains(&id)`; tracked in DioxusLabs/dioxus PRs `#5668`, `#5795`, `#5991`, `#6042`), and split routes render twice under SSR hydration (discussion `#5287`). Mitigation: not adopted; lazy islands (`packages/modules/island`) load independently built ES/WASM bundles via `document.__nvHost` until upstream `wasm-split` stabilizes.

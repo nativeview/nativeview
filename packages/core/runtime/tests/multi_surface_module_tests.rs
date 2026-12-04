@@ -7,14 +7,11 @@
 //! - real `cdylib` cross-surface shared-state mutation waking & re-rendering peer via `NvHostCallbacks`
 //! - `module_from_interface(None)` null safety (`[INV:multi-surface-shared-dylib]`).
 
-#[path = "../../engine/tests/loader_common/mod.rs"]
-mod loader_common;
-
 use core::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use nativeview_abi::{
     NvBufferSlice, NvMapEntry, NvRuntimeApi, NvRuntimeConfig, NvRuntimeStatus, NvSceneView,
     NvStrSlice, NvValue, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS,

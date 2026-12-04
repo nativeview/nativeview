@@ -4,9 +4,7 @@
 //! - `NV_IFACE_HOST` rebinding across hot-swap
 //! - Zero-copy pointer-identity borrowing across `render`, `drain_emitted_events`, and `snapshot_state`
 
-mod loader_common;
-
-use loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use nativeview_abi::{
     EventBatchBuf, FrameId, NodeId, NvGestureDisposition, NvIntrinsicSize, NvMapEntry,
     NvSizeConstraints, NvValue, SurfaceId, TimestampUs, ValidatedEvents,

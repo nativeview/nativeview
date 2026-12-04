@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID) backed by navigator.vibrate"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

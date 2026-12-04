@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "packages/nativeview",
     "packages/core/hash",
     "packages/framework/timer",
     "packages/core/codec",
@@ -46,6 +47,7 @@ members = [
     "packages/framework/mdx",
     "packages/framework/docs",
     "packages/tools/cli",
+    "packages/tools/xtask",
     "packages/tools/host-fixtures",
     "packages/tools/arch-invariants",
     "packages/tools/bench",
@@ -151,6 +153,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/nativeview/nativeview"
+homepage = "https://nativeview.github.io/nativeview"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -164,11 +167,12 @@ unwrap_used = "deny"
 panic = "deny"
 
 [workspace.dependencies]
-nativeview-bench-schema = { version = "0.1.0", path = "packages/tools/bench-schema" }
-nativeview-golden = { version = "0.1.0", path = "packages/tools/golden" }
-nativeview-progress-schema = { version = "0.1.0", path = "packages/tools/progress-schema" }
-nativeview-test-support = { version = "0.1.0", path = "packages/tools/test-support" }
-nativeview-scaffold = { version = "0.1.0", path = "packages/tools/scaffold" }
+nativeview = { version = "0.1.0", path = "packages/nativeview" }
+nativeview-bench-schema = { path = "packages/tools/bench-schema" }
+nativeview-golden = { path = "packages/tools/golden" }
+nativeview-progress-schema = { path = "packages/tools/progress-schema" }
+nativeview-test-support = { path = "packages/tools/test-support" }
+nativeview-scaffold = { path = "packages/tools/scaffold" }
 nativeview-hash = { version = "0.1.0", path = "packages/core/hash" }
 nativeview-timer = { version = "0.1.0", path = "packages/framework/timer" }
 nativeview-codec = { version = "0.1.0", path = "packages/core/codec" }
@@ -214,87 +218,87 @@ nativeview-backend-skia-desktop = { version = "0.1.0", path = "packages/backends
 nativeview-backend-web = { version = "0.1.0", path = "packages/backends/web" }
 nativeview-backend-web-runtime = { version = "0.1.0", path = "packages/backends/web-runtime" }
 nativeview-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
-nativeview-accessibility-web = { version = "0.1.0", path = "packages/modules/accessibility/web" }
-nativeview-accessibility-windows = { version = "0.1.0", path = "packages/modules/accessibility/windows" }
+nativeview-accessibility-web = { path = "packages/modules/accessibility/web" }
+nativeview-accessibility-windows = { path = "packages/modules/accessibility/windows" }
 nativeview-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
-nativeview-app-scene = { version = "0.1.0", path = "packages/modules/app-scene" }
-nativeview-app-scene-web = { version = "0.1.0", path = "packages/modules/app-scene/web" }
-nativeview-blur = { version = "0.1.0", path = "packages/modules/blur" }
-nativeview-blur-web = { version = "0.1.0", path = "packages/modules/blur/web" }
-nativeview-camera = { version = "0.1.0", path = "packages/modules/camera" }
-nativeview-camera-skia = { version = "0.1.0", path = "packages/modules/camera/skia" }
-nativeview-camera-web = { version = "0.1.0", path = "packages/modules/camera/web" }
-nativeview-canvas = { version = "0.1.0", path = "packages/modules/canvas" }
-nativeview-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
-nativeview-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
+nativeview-app-scene = { path = "packages/modules/app-scene" }
+nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
+nativeview-blur = { path = "packages/modules/blur" }
+nativeview-blur-web = { path = "packages/modules/blur/web" }
+nativeview-camera = { path = "packages/modules/camera" }
+nativeview-camera-skia = { path = "packages/modules/camera/skia" }
+nativeview-camera-web = { path = "packages/modules/camera/web" }
+nativeview-canvas = { path = "packages/modules/canvas" }
+nativeview-canvas-skia = { path = "packages/modules/canvas/skia" }
+nativeview-canvas-web = { path = "packages/modules/canvas/web" }
 nativeview-charts = { version = "0.1.0", path = "packages/modules/charts" }
-nativeview-charts-skia = { version = "0.1.0", path = "packages/modules/charts/skia" }
-nativeview-charts-web = { version = "0.1.0", path = "packages/modules/charts/web" }
+nativeview-charts-skia = { path = "packages/modules/charts/skia" }
+nativeview-charts-web = { path = "packages/modules/charts/web" }
 nativeview-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" }
-nativeview-clipboard-web = { version = "0.1.0", path = "packages/modules/clipboard/web" }
+nativeview-clipboard-web = { path = "packages/modules/clipboard/web" }
 nativeview-date-text = { version = "0.1.0", path = "packages/modules/date-text" }
-nativeview-date-text-skia = { version = "0.1.0", path = "packages/modules/date-text/skia" }
-nativeview-date-text-web = { version = "0.1.0", path = "packages/modules/date-text/web" }
-nativeview-desktop-menu = { version = "0.1.0", path = "packages/modules/desktop-menu" }
-nativeview-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-menu/web" }
-nativeview-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
+nativeview-date-text-skia = { path = "packages/modules/date-text/skia" }
+nativeview-date-text-web = { path = "packages/modules/date-text/web" }
+nativeview-desktop-menu = { path = "packages/modules/desktop-menu" }
+nativeview-desktop-menu-web = { path = "packages/modules/desktop-menu/web" }
+nativeview-filesystem = { path = "packages/modules/filesystem" }
 nativeview-gauge = { version = "0.1.0", path = "packages/modules/gauge" }
-nativeview-gauge-skia = { version = "0.1.0", path = "packages/modules/gauge/skia" }
-nativeview-gauge-web = { version = "0.1.0", path = "packages/modules/gauge/web" }
-nativeview-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
-nativeview-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
+nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
+nativeview-gauge-web = { path = "packages/modules/gauge/web" }
+nativeview-haptics = { path = "packages/modules/haptics" }
+nativeview-haptics-web = { path = "packages/modules/haptics/web" }
 nativeview-image = { version = "0.1.0", path = "packages/modules/image" }
-nativeview-image-skia = { version = "0.1.0", path = "packages/modules/image/skia" }
-nativeview-image-web = { version = "0.1.0", path = "packages/modules/image/web" }
-nativeview-inspector = { version = "0.1.0", path = "packages/modules/inspector" }
-nativeview-inspector-skia = { version = "0.1.0", path = "packages/modules/inspector/skia" }
-nativeview-inspector-web = { version = "0.1.0", path = "packages/modules/inspector/web" }
+nativeview-image-skia = { path = "packages/modules/image/skia" }
+nativeview-image-web = { path = "packages/modules/image/web" }
+nativeview-inspector = { path = "packages/modules/inspector" }
+nativeview-inspector-skia = { path = "packages/modules/inspector/skia" }
+nativeview-inspector-web = { path = "packages/modules/inspector/web" }
 nativeview-island = { version = "0.1.0", path = "packages/modules/island" }
-nativeview-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
-nativeview-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }
+nativeview-island-web = { path = "packages/modules/island/web" }
+nativeview-layout-yoga = { path = "packages/modules/layout-yoga" }
 nativeview-linking = { version = "0.1.0", path = "packages/modules/linking" }
-nativeview-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
+nativeview-linking-web = { path = "packages/modules/linking/web" }
 nativeview-media-fit = { version = "0.1.0", path = "packages/modules/media-fit" }
 nativeview-motion = { version = "0.1.0", path = "packages/modules/motion" }
-nativeview-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }
-nativeview-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
+nativeview-motion-skia = { path = "packages/modules/motion/skia" }
+nativeview-motion-web = { path = "packages/modules/motion/web" }
 nativeview-progress = { version = "0.1.0", path = "packages/modules/progress" }
-nativeview-progress-skia = { version = "0.1.0", path = "packages/modules/progress/skia" }
-nativeview-progress-web = { version = "0.1.0", path = "packages/modules/progress/web" }
-nativeview-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
+nativeview-progress-skia = { path = "packages/modules/progress/skia" }
+nativeview-progress-web = { path = "packages/modules/progress/web" }
+nativeview-secure-store = { path = "packages/modules/secure-store" }
 nativeview-shortcuts = { version = "0.1.0", path = "packages/modules/shortcuts" }
-nativeview-shortcuts-web = { version = "0.1.0", path = "packages/modules/shortcuts/web" }
-nativeview-svg = { version = "0.1.0", path = "packages/modules/svg" }
-nativeview-svg-macros = { version = "0.1.0", path = "packages/modules/svg/macros" }
-nativeview-svg-skia = { version = "0.1.0", path = "packages/modules/svg/skia" }
-nativeview-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
+nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
+nativeview-svg = { path = "packages/modules/svg" }
+nativeview-svg-macros = { path = "packages/modules/svg/macros" }
+nativeview-svg-skia = { path = "packages/modules/svg/skia" }
+nativeview-svg-web = { path = "packages/modules/svg/web" }
 nativeview-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
-nativeview-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/web" }
+nativeview-system-env-web = { path = "packages/modules/system-env/web" }
 nativeview-text-input = { version = "0.1.0", path = "packages/modules/text-input" }
-nativeview-text-input-skia = { version = "0.1.0", path = "packages/modules/text-input/skia" }
-nativeview-text-input-web = { version = "0.1.0", path = "packages/modules/text-input/web" }
+nativeview-text-input-skia = { path = "packages/modules/text-input/skia" }
+nativeview-text-input-web = { path = "packages/modules/text-input/web" }
 nativeview-toggle = { version = "0.1.0", path = "packages/modules/toggle" }
-nativeview-toggle-skia = { version = "0.1.0", path = "packages/modules/toggle/skia" }
-nativeview-toggle-web = { version = "0.1.0", path = "packages/modules/toggle/web" }
+nativeview-toggle-skia = { path = "packages/modules/toggle/skia" }
+nativeview-toggle-web = { path = "packages/modules/toggle/web" }
 nativeview-tv = { version = "0.1.0", path = "packages/modules/tv" }
-nativeview-tv-web = { version = "0.1.0", path = "packages/modules/tv/web" }
-nativeview-video = { version = "0.1.0", path = "packages/modules/video" }
-nativeview-video-skia = { version = "0.1.0", path = "packages/modules/video/skia" }
-nativeview-video-web = { version = "0.1.0", path = "packages/modules/video/web" }
-nativeview-web-element = { version = "0.1.0", path = "packages/modules/web-element" }
-nativeview-web-element-web = { version = "0.1.0", path = "packages/modules/web-element/web" }
+nativeview-tv-web = { path = "packages/modules/tv/web" }
+nativeview-video = { path = "packages/modules/video" }
+nativeview-video-skia = { path = "packages/modules/video/skia" }
+nativeview-video-web = { path = "packages/modules/video/web" }
+nativeview-web-element = { path = "packages/modules/web-element" }
+nativeview-web-element-web = { path = "packages/modules/web-element/web" }
 nativeview-web-html = { version = "0.1.0", path = "packages/modules/web-html" }
 nativeview-web-html-web = { version = "0.1.0", path = "packages/modules/web-html/web" }
-nativeview-webview = { version = "0.1.0", path = "packages/modules/webview" }
-nativeview-webview-web = { version = "0.1.0", path = "packages/modules/webview/web" }
-nativeview-widgets = { version = "0.1.0", path = "packages/modules/widgets" }
-nativeview-widgets-dioxus = { version = "0.1.0", path = "packages/modules/widgets/dioxus" }
-nativeview-widgets-macros = { version = "0.1.0", path = "packages/modules/widgets/macros" }
-nativeview-widgets-web = { version = "0.1.0", path = "packages/modules/widgets/web" }
-nativeview-example-kitchen-sink = { version = "0.1.0", path = "examples/kitchen-sink", default-features = false }
-nativeview-studio-workspace = { version = "0.1.0", path = "examples/studio-workspace", default-features = false }
-nativeview-example-issues-api = { version = "0.1.0", path = "examples/fullstack-issues/api" }
-nativeview-example-issues-client = { version = "0.1.0", path = "examples/fullstack-issues/client" }
+nativeview-webview = { path = "packages/modules/webview" }
+nativeview-webview-web = { path = "packages/modules/webview/web" }
+nativeview-widgets = { path = "packages/modules/widgets" }
+nativeview-widgets-dioxus = { path = "packages/modules/widgets/dioxus" }
+nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
+nativeview-widgets-web = { path = "packages/modules/widgets/web" }
+nativeview-example-kitchen-sink = { path = "examples/kitchen-sink", default-features = false }
+nativeview-studio-workspace = { path = "examples/studio-workspace", default-features = false }
+nativeview-example-issues-api = { path = "examples/fullstack-issues/api" }
+nativeview-example-issues-client = { path = "examples/fullstack-issues/client" }
 
 minicbor = { version = "2.3.1", default-features = false, features = ["alloc", "derive"] }
 http = "1.5.0"

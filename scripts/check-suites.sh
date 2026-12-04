@@ -263,8 +263,8 @@ suite_skia_gpu_check() {
 
 suite_abi_codegen_parity() {
   cd "$REPO_ROOT"
-  cargo run --locked -p nativeview-cli -- codegen abi
-  cargo run --locked -p nativeview-cli -- codegen abi --check
+  cargo run --locked -p nativeview-xtask -- codegen abi
+  cargo run --locked -p nativeview-xtask -- codegen abi --check
 }
 
 suite_rust_abi_release() {

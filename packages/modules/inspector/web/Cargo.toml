@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web DomOverlayLayer leaf for the Native View Engine visual layout inspector"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

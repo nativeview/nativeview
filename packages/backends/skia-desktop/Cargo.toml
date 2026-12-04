@@ -3,6 +3,12 @@ name = "nativeview-backend-skia-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Embedded winit + Skia desktop windowing runner for Native View Engine apps."
+keywords = ["nativeview", "skia", "rendering", "gui"]
+categories = ["rendering", "gui"]
 
 [features]
 default = []

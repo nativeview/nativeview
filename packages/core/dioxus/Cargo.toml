@@ -3,10 +3,15 @@ name = "nativeview-dioxus"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Dioxus VirtualDom mutation writer and zero-allocation reactive surface adapter for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
-default = ["subsecond"]
-subsecond = ["dioxus-core/subsecond"]
+default = []
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -27,10 +32,6 @@ nativeview-runtime = { workspace = true }
 
 [[bench]]
 name = "dioxus_bench"
-harness = false
-
-[[bench]]
-name = "writer_bench"
 harness = false
 
 [[bench]]

@@ -220,7 +220,15 @@ pub(crate) fn run_xcframework_with_probe_and_cwd(
 }
 
 pub(crate) fn cmd_xcframework(opts: XcframeworkOptions) {
-    let repo_root = cargo_env::find_workspace_root();
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let env_sdk = env::var("NV_SDK_ROOT").ok();
+    let repo_root = cargo_env::load_cargo_metadata(None)
+        .ok()
+        .and_then(|meta| {
+            cargo_env::resolve_sdk_root(None, env_sdk.as_deref(), &meta, &cwd, &cwd).ok()
+        })
+        .map(|sdk| sdk.0)
+        .unwrap_or_else(cargo_env::find_workspace_root);
     match run_xcframework_with_probe(opts, &repo_root, &SystemProbe) {
         Ok(report) => print!("{report}"),
         Err(err) => {

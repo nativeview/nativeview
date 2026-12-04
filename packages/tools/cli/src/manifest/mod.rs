@@ -2,12 +2,14 @@
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
 //! Android `AndroidManifest.xml`, and Web MV3 `manifest.json`).
 
+mod docs;
 mod emit;
 mod validate;
 mod export;
 #[cfg(test)]
 mod tests;
 
+pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
 
 use std::collections::BTreeMap;
@@ -253,6 +255,7 @@ pub struct NvManifest {
     pub android: AndroidSection,
     pub web: WebSection,
     pub export: Option<ExportSection>,
+    pub docs: Option<DocsSection>,
 }
 
 /// Errors returned when parsing, validating, or emitting `nativeview.toml` manifests.
@@ -288,6 +291,8 @@ struct RawNvManifest {
     web: RawWebSection,
     #[serde(default)]
     export: Option<export::RawExportSection>,
+    #[serde(default)]
+    docs: Option<docs::RawDocsSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -478,6 +483,7 @@ impl NvManifest {
         };
 
         let export_section = export::parse_export_section(raw.export)?;
+        let docs_section = docs::parse_docs_section(raw.docs)?;
 
         Ok(Self {
             app: AppSection {
@@ -495,6 +501,7 @@ impl NvManifest {
             android,
             web: WebSection { root: web_root, index: web_index, extension },
             export: export_section,
+            docs: docs_section,
         })
     }
 

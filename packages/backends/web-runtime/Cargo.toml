@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Module-free browser & mirror-DOM web session, multi-window, pairing, snapshot, and async wake runtime for Native View Engine."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "wasm", "dom", "web", "gui"]
+categories = ["web-programming", "gui"]
 
 [features]
 default = []

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Proc-macro attribute `#[nativeview_hybrid_spec]` expanding inline Direct-FFI / Hybrid FFI Rust spec modules."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "proc-macro", "gui", "ffi"]
+categories = ["development-tools::procedural-macro-helpers", "gui"]
 
 [lib]
 proc-macro = true

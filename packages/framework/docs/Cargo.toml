@@ -3,6 +3,12 @@ name = "nativeview-docs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Fumadocs-inspired documentation shell framework with search, sidebar, TOC, and live playgrounds."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

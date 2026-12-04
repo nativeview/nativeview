@@ -3,6 +3,7 @@ name = "nativeview-skia-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [[bin]]
 name = "nativeview-skia-shell"

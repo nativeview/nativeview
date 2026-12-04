@@ -294,7 +294,7 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
             target_dir.clone(),
             true,
         );
-        let topo = resolve_dev_web_topology(&app, &sdk_root, &default_manifest, false, false, false, false)
+        let topo = resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, false, false, false, false)
             .expect("workspace web-shell app resolves");
         assert_eq!(
             topo,
@@ -306,11 +306,11 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         );
         // `--no-web` and `--skia` default cleanly disable web builds.
         assert_eq!(
-            resolve_dev_web_topology(&app, &sdk_root, &default_manifest, true, true, false, false).unwrap(),
+            resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, true, true, false, false).unwrap(),
             DevWebTopology::Disabled
         );
         assert_eq!(
-            resolve_dev_web_topology(&app, &sdk_root, &default_manifest, false, false, true, false).unwrap(),
+            resolve_dev_web_topology(&app, Some(&sdk_root), &default_manifest, false, false, true, false).unwrap(),
             DevWebTopology::Disabled
         );
     }
@@ -324,12 +324,12 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         false,
     );
     assert_eq!(
-        resolve_dev_web_topology(&fictional, &sdk_root, &default_manifest, false, false, false, false)
+        resolve_dev_web_topology(&fictional, Some(&sdk_root), &default_manifest, false, false, false, false)
             .unwrap(),
         DevWebTopology::Disabled
     );
 
-    // 2. Standalone `[features] web` app uses `build_web_app` and serves `<out_dir>/pwa/`.
+    // 2. Standalone `[features] web` app uses `build_web_app` and serves `<out_dir>/pwa/`, even with ZERO NV_SDK_ROOT.
     let mut custom_web_manifest = NvManifest::default();
     custom_web_manifest.web.index = "app.html".to_owned();
     let standalone = synthetic_app(
@@ -341,14 +341,14 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
     );
     let standalone_topo = resolve_dev_web_topology(
         &standalone,
-        &sdk_root,
+        None,
         &custom_web_manifest,
-        false,
+        true,
         false,
         false,
         false,
     )
-    .expect("standalone web app resolves");
+    .expect("standalone web app resolves without NV_SDK_ROOT");
     assert_eq!(
         standalone_topo,
         DevWebTopology::StandaloneApp {
@@ -369,11 +369,11 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
         false,
     );
     assert_eq!(
-        resolve_dev_web_topology(&no_web, &sdk_root, &default_manifest, false, false, false, false)
+        resolve_dev_web_topology(&no_web, Some(&sdk_root), &default_manifest, false, false, false, false)
             .unwrap(),
         DevWebTopology::Disabled
     );
-    let err = resolve_dev_web_topology(&no_web, &sdk_root, &default_manifest, true, false, false, false)
+    let err = resolve_dev_web_topology(&no_web, Some(&sdk_root), &default_manifest, true, false, false, false)
         .expect_err("explicit --web on non-web app must error");
     assert!(err.contains("nativeview-example-widgets-demo"), "got: {err}");
     assert!(err.contains("web"), "got: {err}");
@@ -516,7 +516,7 @@ fn resolve_watch_roots_and_session_root_cover_standalone_camera_example() {
     // Session root for in-SDK standalone examples matches fast_workspace_and_target_dir_from from
     // BOTH the repo root and inside the example directory.
     let canon_sdk = std::fs::canonicalize(sdk_root.path()).unwrap();
-    let session_root = std::fs::canonicalize(app.dev_session_root(&sdk_root)).unwrap();
+    let session_root = std::fs::canonicalize(app.dev_session_root(Some(&sdk_root))).unwrap();
     assert_eq!(session_root, canon_sdk);
     let (fast_from_example, _) =
         super::session::fast_workspace_and_target_dir_from(&cam_dir)

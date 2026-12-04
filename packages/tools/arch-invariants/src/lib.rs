@@ -33,7 +33,7 @@ pub use guards::eviction::{
 };
 pub use hygiene::{
     bench, component_dispatch, dir_clutter, extension_points, handles as handle_hygiene, hot_path,
-    purity, theme as theme_hygiene,
+    publish_closure, purity, theme as theme_hygiene,
 };
 pub use native::{
     build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Minimal-WASM browser FetchTransport, BrowserClock, and visibility/online lifecycle bridge for nativeview-rpc and nativeview-query."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
+categories = ["web-programming", "gui"]
 
 [dependencies]
 nativeview-rpc = { workspace = true }

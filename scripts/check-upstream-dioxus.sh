@@ -104,7 +104,12 @@ EXCLUDED_DIRS = frozenset({
 
 
 def ignore(_dir: str, names: list[str]) -> set[str]:
-    return {n for n in names if n in EXCLUDED_DIRS}
+    parent_name = Path(_dir).name
+    return {
+        n
+        for n in names
+        if n in EXCLUDED_DIRS and not (n == "build" and parent_name == "src")
+    }
 
 
 shutil.copytree(src, dst, ignore=ignore, symlinks=True)
