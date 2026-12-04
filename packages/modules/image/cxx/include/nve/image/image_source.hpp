@@ -17,12 +17,13 @@
 #include <nve/host/utf8.h>
 #include <nve/host/xxh64.hpp>
 
+#include "nve/image/nve_image_cache_policy.generated.h"
 #include "nve/image/nve_image_tables.generated.h"
 
 namespace nve::image {
 
 inline constexpr nve::host::Key64 kImageSrcKind{NVE_TABLE_IMAGE_SRC_RESOURCE_KIND};
-inline constexpr uint32_t kMaxStringBytes = 256u * 1024u;
+inline constexpr uint32_t kMaxImageUrlBytes = NVE_MAX_IMAGE_URL_BYTES;
 inline constexpr uint32_t kMaxImagePayloadBytes = 32u * 1024u * 1024u;
 
 /// Decoded `ImageSrc`: `Kind::Url` (`url`) or `Kind::EncodedBytes` (`encoded`).
@@ -83,7 +84,7 @@ struct ImageSource {
   const uint32_t tag = nve_load_u32_le(bytes.data());
   if (tag > 1u) return std::nullopt;
   const uint32_t len = nve_load_u32_le(bytes.data() + 4u);
-  const uint32_t max_len = (tag == 0u) ? kMaxStringBytes : kMaxImagePayloadBytes;
+  const uint32_t max_len = (tag == 0u) ? kMaxImageUrlBytes : kMaxImagePayloadBytes;
   if (len > max_len) return std::nullopt;
   const size_t padded = (static_cast<size_t>(len) + 3u) & ~size_t{3u};
   if (bytes.size() != 8u + padded) return std::nullopt;
@@ -99,7 +100,7 @@ struct ImageSource {
 }
 
 [[nodiscard]] inline std::vector<uint8_t> encode_image_url(std::string_view url) {
-  if (url.size() > kMaxStringBytes) return {};
+  if (url.size() > kMaxImageUrlBytes) return {};
   const size_t padded = (url.size() + 3u) & ~size_t{3u};
   std::vector<uint8_t> out;
   out.reserve(8u + padded);

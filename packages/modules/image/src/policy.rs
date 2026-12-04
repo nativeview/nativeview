@@ -21,6 +21,8 @@ nve_abi::nve_policy! {
     /// Milliseconds a failed decode (unreadable / corrupt source, or a buffer the cache cannot
     /// hold) is not attempted again before it is retried (the file may have been fixed).
     pub const FAILED_DECODE_RETRY_MS: u32 = 2000;
+    /// Maximum UTF-8 byte length of an `ImageSrc::Url` payload (`256 KiB`).
+    pub const MAX_IMAGE_URL_BYTES: usize = 256 * 1024;
 }
 
 const _: () = {

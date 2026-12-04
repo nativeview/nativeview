@@ -56,7 +56,7 @@ pub enum SceneFactElem {
     U8 { max: u8 },
     /// Little-endian `u32` `NodeId`; readers reject anything but `0` (none) or a live id.
     NodeId,
-    /// Four little-endian finite `f32`s (`[x, y, w, h]`, 16 bytes); readers reject NaN/Inf.
+    /// Retained generic 16-byte rect/quad slab primitive (`[f32; 4]` little-endian, finite; readers reject NaN/Inf).
     F32x4,
     /// Little-endian `u32` (4 bytes per element, every bit pattern valid).
     U32,

@@ -379,7 +379,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
 }
 
 /// Decodes only the 5 chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`,
-/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/image/input/scroll.
+/// `DragDrop`, plus `link` presence bit) for component-managed nodes, skipping text/input/scroll.
 [[nodiscard]] inline NodeData read_node_chrome(const SceneReader& scene, const SceneTables& t, uint32_t index) noexcept {
   NodeData n;
   const NveNodeRow* row = scene.row(index);

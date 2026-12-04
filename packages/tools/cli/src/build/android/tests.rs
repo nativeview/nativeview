@@ -196,10 +196,12 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
         26,
         true,
         Path::new("/target/libnve_runtime.a"),
+        Path::new("/target/libnve_image.so"),
         &NinjaLocation::Bundled(found_ninja.clone()),
     );
     assert!(cfg.contains(&"/target/nve-hosts/android-shell-arm64-v8a-api26-release".to_owned()));
     assert!(cfg.contains(&format!("-DCMAKE_MAKE_PROGRAM={}", found_ninja.display())));
+    assert!(cfg.contains(&"-DNVE_IMAGE_CACHE_PREBUILT_LIB=/target/libnve_image.so".to_owned()));
 
     // Java `.properties` escaping for Windows drive letters, backslashes, `=`, and leading spaces.
     assert_eq!(
@@ -464,6 +466,9 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     assert!(view_plan.contains("target:   android (shell=view)"));
     assert!(view_plan.contains("android-shell-arm64-v8a-api24-debug"));
     assert!(view_plan.contains("--target aarch64-linux-android"));
+    assert!(view_plan.contains("-p nve-image"));
+    assert!(view_plan.contains("-DNVE_IMAGE_CACHE_PREBUILT_LIB="));
+    assert!(view_plan.contains("libnve_image.so"));
     assert!(view_plan.contains("javac --release 11"));
     assert!(view_plan.contains("d8 --min-api 24"));
     assert!(view_plan.contains("aapt2 link"));

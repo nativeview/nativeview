@@ -11,8 +11,8 @@ public enum NveImageSource: Equatable, Sendable {
 
     /// Canonical `FlatResource::KIND` key (`nve.res.image_src`).
     public static let kind: Key64 = NveImageTables.Image.srcResourceKind
-    /// Maximum UTF-8 byte length of a `Url` payload (256 KiB).
-    public static let maxSourceStringBytes = 256 * 1024
+    /// Maximum UTF-8 byte length of a `Url` payload (single-sourced from `IMAGE_CACHE_POLICY`).
+    public static let maxSourceStringBytes = NveImageCachePolicy.maxImageUrlBytes
     /// Maximum byte length of an `EncodedBytes` payload (32 MiB).
     public static let maxEncodedBytes = 32 * 1024 * 1024
 

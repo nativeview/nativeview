@@ -20,7 +20,7 @@ use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
     /// Clears plugin wake sinks before dropping windows/headless surfaces so closed event-loop
-    /// proxies never leak into shared plugin caches (e.g. `ImageCache::shared()`).
+    /// proxies never leak into shared plugin caches.
     pub(crate) fn clear_for_exit(&mut self) {
         self.save_frame0_if_configured();
         self.plugin_wake_sink = None;

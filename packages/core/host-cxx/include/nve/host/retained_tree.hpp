@@ -26,9 +26,8 @@
 // attach / swap / detach, pairing, keyframe; ids may reappear without removals) visit every live
 // node, keeping views whose node, generation and tag still match. Afterwards a sync costs
 // O(changed): `removed_ids`, `dirty_indices` (created, or row, tables or children changed), views
-// reading a resource listed in `dirty_resources` (image source, box shadows, background fill,
-// `module_resource`: same id, new bytes) and descendants whose inherited typography changed get
-// `update`. Inside `update`, an adapter may keep what it decoded from a resource only when
+// reading a resource listed in `dirty_resources` (box shadows, background fill, `module_resource`:
+// same id, new bytes) and descendants whose inherited typography changed get `update`. Inside `update`, an adapter may keep what it decoded from a resource only when
 // `resource_unchanged(scene, id, applied_id)`: the same id (`id == applied_id`), an incremental
 // sync (no frame gap or new epoch, whose dirty ids were never seen), and `!scene.resource_dirty(id)`.
 // `moved_indices` (only the box relative to the parent changed; a moved node's descendants are

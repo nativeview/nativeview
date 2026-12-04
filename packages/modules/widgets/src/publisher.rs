@@ -268,20 +268,34 @@ impl WidgetScenePublisher {
                 if rid.is_none() {
                     continue;
                 }
-                if resources.is_live_with_kind(rid, IMAGE_SRC_RESOURCE_KIND)
-                    && let Some(bytes) = resources.payload_bytes(rid)
-                    && bytes.len() >= 8
-                {
-                    let tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                    if tag == 1 {
-                        return Err(WidgetError::InlineRasterForbidden);
+                if resources.is_live_with_kind(rid, IMAGE_SRC_RESOURCE_KIND) {
+                    let bytes = resources.payload_bytes(rid).ok_or_else(|| {
+                        WidgetError::Codec("nve.res.image_src resource has no payload".into())
+                    })?;
+                    if bytes.len() < 8 {
+                        return Err(WidgetError::Codec(format!(
+                            "nve.res.image_src payload truncated ({} < 8 bytes)",
+                            bytes.len()
+                        )));
                     }
-                    if tag == 0 {
-                        let len =
-                            u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
-                        if let Some(url_bytes) = bytes.get(8..8 + len)
-                            && let Ok(url) = core::str::from_utf8(url_bytes)
-                        {
+                    let tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    match tag {
+                        1 => return Err(WidgetError::InlineRasterForbidden),
+                        0 => {
+                            let len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
+                                as usize;
+                            let url_bytes = 8usize
+                                .checked_add(len)
+                                .and_then(|end| bytes.get(8..end))
+                                .ok_or_else(|| {
+                                    WidgetError::Codec(format!(
+                                        "nve.res.image_src URL length {len} exceeds payload ({} bytes)",
+                                        bytes.len()
+                                    ))
+                                })?;
+                            let url = core::str::from_utf8(url_bytes).map_err(|_| {
+                                WidgetError::Codec("nve.res.image_src URL is not valid UTF-8".into())
+                            })?;
                             let trimmed = url.trim_start();
                             if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
                                 if trimmed.len() > MAX_SVG_OP_BYTES {
@@ -294,6 +308,11 @@ impl WidgetScenePublisher {
                             } else if starts_with_ascii_ci(trimmed, "data:image/") {
                                 return Err(WidgetError::InlineRasterForbidden);
                             }
+                        }
+                        other => {
+                            return Err(WidgetError::Codec(format!(
+                                "nve.res.image_src has unknown tag {other}"
+                            )));
                         }
                     }
                 } else if resources.is_live_with_kind(rid, SVG_PICTURE_RESOURCE_KIND) {
@@ -414,5 +433,90 @@ fn per_node_typed_fact<T>(fact: SceneFact, slice: &[T], cap: usize) -> NveSceneF
         fact.entry(0, core::ptr::null())
     } else {
         fact.entry(cap as u32, slice.as_ptr().cast::<u8>())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nve_store::{FlatResource, NveTable, Res, ValidatedWords};
+
+    use super::*;
+
+    /// Test-only unvalidated `nve.res.image_src` resource allowing injection of arbitrary raw
+    /// words so `WidgetScenePublisher` fail-closed parsing is exercised directly.
+    #[derive(Clone)]
+    struct RawImageSrc(Vec<u32>);
+
+    impl FlatResource for RawImageSrc {
+        const KIND: Key64 = IMAGE_SRC_RESOURCE_KIND;
+        type View<'a> = &'a [u32];
+
+        fn write_words(&self, out: &mut Vec<u32>) -> bool {
+            out.extend_from_slice(&self.0);
+            true
+        }
+
+        fn validate(_words: &[u32]) -> bool {
+            true
+        }
+
+        fn view(words: ValidatedWords<'_, Self>) -> Self::View<'_> {
+            words.as_slice()
+        }
+    }
+
+    #[derive(NveTable)]
+    #[nve_table(name = "nve.test.raw_image", storage = "sparse", flags = "publish")]
+    struct RawImageTable {
+        #[effect(paint)]
+        #[allow(dead_code)]
+        src: Res<RawImageSrc>,
+    }
+
+    fn publish_raw_image_src(words: Vec<u32>) -> Result<(), WidgetError> {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<RawImageTable>(n).src(Some(RawImageSrc(words)));
+            tx.commit_into(&mut changes);
+        }
+        let mut publisher = WidgetScenePublisher::new();
+        publisher.publish(&store).map(|_| ())
+    }
+
+    #[test]
+    fn malformed_image_src_payloads_fail_closed() {
+        // 1. Truncated header (< 8 bytes).
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("truncated")
+        ));
+        // 2. Invalid tag (> 1).
+        assert!(matches!(
+            publish_raw_image_src(vec![2u32, 0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("unknown tag")
+        ));
+        // 3. Out-of-bounds URL length.
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, 64u32, 0x6162_6364]),
+            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+        ));
+        // 4. `len = u32::MAX` (would overflow `8 + len` on 32-bit `usize`).
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, u32::MAX, 0u32]),
+            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+        ));
+        // 5. Invalid UTF-8 bytes in URL.
+        assert!(matches!(
+            publish_raw_image_src(vec![0u32, 2u32, 0x0000_FFFF]),
+            Err(WidgetError::Codec(ref m)) if m.contains("UTF-8")
+        ));
+        // 6. Inline raster (`tag == 1`) remains forbidden.
+        assert_eq!(publish_raw_image_src(vec![1u32, 0u32]), Err(WidgetError::InlineRasterForbidden));
+        // 7. Valid URL passes cleanly.
+        assert!(publish_raw_image_src(vec![0u32, 4u32, u32::from_le_bytes(*b"http")]).is_ok());
     }
 }

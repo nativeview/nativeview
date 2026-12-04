@@ -3932,6 +3932,7 @@ name = "nve-image"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "criterion",
  "flate2",
  "nve-abi",
  "nve-codec",

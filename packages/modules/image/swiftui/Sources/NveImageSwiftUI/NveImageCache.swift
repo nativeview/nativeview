@@ -119,6 +119,7 @@ public enum NveImageDecoder {
     public static let smallIconNaturalThresholdPx: Int = NveImageCachePolicy.smallIconNaturalThresholdPx
     public static let syncInlineDecodeMaxBytes: Int = NveImageCachePolicy.syncInlineDecodeMaxBytes
     public static let decodeBuckets: [Int] = NveImageCachePolicy.imageDecodeBuckets
+    public static let maxImageUrlBytes: Int = NveImageCachePolicy.maxImageUrlBytes
 
     public static func quantizeBucket(_ px: Int) -> Int {
         px > 0 ? Int(nve_apple_image_quantize_bucket(UInt32(clamping: px))) : 0

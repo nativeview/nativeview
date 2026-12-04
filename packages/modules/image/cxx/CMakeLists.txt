@@ -23,4 +23,17 @@ if(PROJECT_IS_TOP_LEVEL)
   endif()
   target_link_libraries(nve_image_cxx_test PRIVATE nve::image_cxx)
   add_test(NAME image_cxx_test COMMAND nve_image_cxx_test)
+
+  add_executable(nve_image_c11_abi_test tests/image_c11_abi_test.c)
+  set_target_properties(nve_image_c11_abi_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+  if(MSVC)
+    target_compile_options(nve_image_c11_abi_test PRIVATE /W4 /WX)
+  else()
+    target_compile_options(nve_image_c11_abi_test PRIVATE -Wall -Wextra -Werror -Wpedantic)
+  endif()
+  target_link_libraries(nve_image_c11_abi_test PRIVATE nve::image_cxx)
+  add_test(NAME image_c11_abi_test COMMAND nve_image_c11_abi_test)
 endif()

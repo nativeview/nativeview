@@ -432,7 +432,8 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(rn_kit_plan.contains("android/nve-host/java"));
     assert!(rn_kit_plan.contains("NveRuntime.xcframework"));
     assert!(rn_kit_plan.contains("-Wl,-install_name,@rpath/NveRuntime.framework/NveRuntime"));
-    assert!(rn_kit_plan.contains("libnve_android_shell.so"));
+    assert!(rn_kit_plan.contains("libnve_android_shell.so") && rn_kit_plan.contains("libnve_image.so"));
+    assert!(rn_kit_plan.contains("-DNVE_IMAGE_CACHE_PREBUILT_LIB=") && rn_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnve_image.so"));
 
     let nitro_kit_plan = run_build_command(
         AppBuildOptions {
@@ -454,7 +455,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(nitro_kit_plan.contains("host-swift"));
     assert!(nitro_kit_plan.contains("android/nve-host/java"));
     assert!(nitro_kit_plan.contains("NveRuntime.xcframework"));
-    assert!(nitro_kit_plan.contains("libnve_android_shell.so"));
+    assert!(nitro_kit_plan.contains("libnve_android_shell.so") && nitro_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnve_image.so"));
 
     // Checked-in `@nve/nitro-ui` kit manifest invariants (must match `../app-nvehost` + bare autolinking).
     let kit_nitro: Value = serde_json::from_str(

@@ -28,7 +28,7 @@ namespace nve::widgets_windows {
 /// Cross-platform hard widget tree depth cap (`0` = root, `8` = deepest allowed descendant).
 inline constexpr uint32_t MAX_WIDGET_TREE_DEPTH = 8u;
 /// Maximum allowed byte length of an inline SVG data-URI on `nve.image` (`8 KiB`).
-inline constexpr size_t MAX_IMAGE_DATA_URI_BYTES = 8u * 1024u;
+inline constexpr size_t MAX_IMAGE_DATA_URI_BYTES = 8192u;
 
 /// Error returned by `AdaptiveCardEmitter::emit`.
 enum class EmitError : uint8_t {

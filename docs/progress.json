@@ -158,7 +158,7 @@
         "id": "resources",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Shared byte-bounded quantized-LRU ImageCache, thread-safe X9 NveImageCache C ABI, unified CPU P010 and 3-plane YUV420_888 to BGRA8 video decode, optional pure-Rust image decoders, CountingAlloc 0-alloc guards, and Criterion benches."
+        "summary": "Unified CPU P010 and 3-plane YUV420_888 to BGRA8 video pixel-format conversion, CountingAlloc 0-alloc guards, and Criterion benches (image cache and X9 NveImageCache C ABI evicted to standalone packages/modules/image)."
       },
       {
         "id": "runtime",
@@ -176,7 +176,7 @@
         "id": "tables",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Pure platform-agnostic #[derive(NveTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Image, Accessibility, Transform2D, BackgroundFill, BoxShadows, ImageSrc, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nve-accessibility."
+        "summary": "Pure platform-agnostic #[derive(NveTable)] core tables and FlatResource specs (Layout, LayoutExt, Visual, Typography, Text, Interaction, Scroll, TextInput, Accessibility, Transform2D, BackgroundFill, BoxShadows, GridTracks, StateRules, ResponsiveRules, AriaRelations, AutofillHint, InputMode) plus single-source WAI-ARIA SemanticTree role/AccName 1.2 queries shared with nve-accessibility."
       },
       {
         "id": "wire",
@@ -199,16 +199,13 @@
         "id": "android",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, NveBitmapCache / NveNativeImageCache (X9 NveImageCache C ABI), NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites.",
-        "gaps": [
-          "NveBitmapCache does not yet enforce failed-decode backoff from nve_policy! (tracked in backend slimming S7)."
-        ]
+        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, pluggable PaintComponent / NativeViewComponent registry, NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites (Image / NveBitmapCache evicted to packages/modules/image/android)."
       },
       {
         "id": "apple",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility (image cache/decoder evicted to packages/modules/image/apple).",
         "gaps": [
           "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNVE_MODULES."
         ]
@@ -1523,7 +1520,7 @@
                 "id": "off-thread-image-caching",
                 "name": "Off-Thread Image Decoding & Bounded Memory Caching",
                 "status": "partial",
-                "evidence": "Byte-budgeted ImageCache in nve-resources (X9 C ABI), NveAppleCore, and host-android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across all mobile/Qt/Flutter hosts remain open.",
+                "evidence": "Byte-budgeted ImageCache in packages/modules/image (X9 C ABI), NveAppleImageCore, and packages/modules/image/android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across remaining Qt/Flutter hosts remain open.",
                 "edge_cases": "Decode to target display dimensions (not raw 4000x3000 RGBA); byte-budget LRU eviction."
               },
               {

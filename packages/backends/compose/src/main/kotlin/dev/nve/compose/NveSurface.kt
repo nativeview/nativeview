@@ -83,7 +83,7 @@ import kotlin.math.roundToInt
 
 /**
  * Renders a runtime surface: every node of [NveSurfaceController.scene] as a positioned
- * composable (text, text field, image, canvas draw list, scroll container, box), with runtime
+ * composable (text, scroll container, box, plus registered module components), with runtime
  * layout measured by Compose's own text stack and input sent back as runtime events.
  */
 @Composable

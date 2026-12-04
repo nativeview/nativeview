@@ -123,7 +123,6 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
         "pressable",
         "button",
         "scrollview",
-        "image",
         "textinput",
         "input",
     ] {
@@ -136,6 +135,10 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
         ));
         assert_eq!(msg.target_test_id.as_deref(), Some("t"), "{tag}");
     }
+    assert!(
+        !crate::rsx_diff::attrs::is_native_tag("image"),
+        "`image` is a standalone module component, not a built-in native tag"
+    );
 }
 
 #[test]

@@ -26,7 +26,7 @@ namespace nve::svg::windows {
 /// Hard cross-platform widget cap on flat `nve.res.svg_picture` payloads (`docs/design/widgets.md` §3.1).
 inline constexpr size_t MAX_SVG_OP_BYTES = 2048u;
 /// Maximum allowed length of an inline SVG data-URI (`docs/design/widgets.md` §3.3).
-inline constexpr size_t MAX_SVG_DATA_URI_BYTES = 8u * 1024u;
+inline constexpr size_t MAX_SVG_DATA_URI_BYTES = 8192u;
 /// Maximum allowed length of a Direct2D/WIC PNG fallback data-URI (`docs/design/widgets.md` §3.2 #3).
 inline constexpr size_t MAX_PNG_DATA_URI_BYTES = 4096u;
 

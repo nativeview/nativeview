@@ -248,14 +248,24 @@ fn render_swift(p: &Policy) -> String {
     o
 }
 
-fn java_package_for(policy: &Policy, modules: &[ModuleLayout]) -> String {
+fn java_package_for(policy: &Policy, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
     match policy.home {
-        PolicyHome::Core => "dev.nve.host.generated".to_owned(),
-        PolicyHome::Module(cap) => modules
-            .iter()
-            .find(|m| m.cap_dir == cap)
-            .and_then(|m| m.java_package.as_deref())
-            .map_or_else(|| "dev.nve.host.generated".to_owned(), |pkg| format!("{pkg}.generated")),
+        PolicyHome::Core => Ok("dev.nve.host.generated".to_owned()),
+        PolicyHome::Module(cap) => {
+            let layout = modules.iter().find(|m| m.cap_dir == cap).ok_or_else(|| {
+                CodegenError::validation(format!(
+                    "nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nve]` manifest to locate its Java package",
+                    policy.family
+                ))
+            })?;
+            let pkg = layout.java_package.as_deref().ok_or_else(|| {
+                CodegenError::validation(format!(
+                    "nve_policy `{}`: module `{cap}` has no `[package.metadata.nve] java_package` for Java output",
+                    policy.family
+                ))
+            })?;
+            Ok(format!("{pkg}.generated"))
+        }
     }
 }
 
@@ -363,7 +373,7 @@ pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> 
             let content = match lang {
                 PolicyLang::C => render_c(p),
                 PolicyLang::Swift => render_swift(p),
-                PolicyLang::Java => render_java(p, &java_package_for(p, modules)),
+                PolicyLang::Java => render_java(p, &java_package_for(p, modules)?),
                 PolicyLang::Kotlin => render_kotlin(p),
                 PolicyLang::TypeScript => render_ts(p),
                 PolicyLang::Dart => render_dart(p),

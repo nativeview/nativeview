@@ -37,6 +37,8 @@ pub struct DirectSpec {
     pub stem: String,
     /// `[package.metadata.nve] swift_target`: the `apple/Sources/<target>` directory.
     pub swift_target: String,
+    /// Optional `[package.metadata.nve] java_package` (e.g. `dev.nve.modules.secure_store`).
+    pub java_package: Option<String>,
 }
 
 /// A module leaf directory generated host sources land in.
@@ -52,18 +54,9 @@ pub enum ModuleLeaf {
 }
 
 impl DirectSpec {
-    /// `packages/modules/<cap>/<leaf dir>`.
-    pub fn leaf_dir(&self, leaf: ModuleLeaf) -> String {
-        let root = format!("{MODULES_DIR}/{}", self.cap_dir);
-        match leaf {
-            ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nve/{}", self.stem),
-            ModuleLeaf::AppleSources => format!("{root}/apple/Sources/{}", self.swift_target),
-            ModuleLeaf::JavaGenerated => format!("{root}/android/src/main/java/dev/nve/modules/{}/generated", self.stem),
-            ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
-            ModuleLeaf::Jni => format!("{root}/android/jni"),
-            ModuleLeaf::WebTs => format!("{root}/web/ts"),
-            ModuleLeaf::DartLib => format!("{root}/dart/lib/src"),
-        }
+    /// `packages/modules/<cap>/<leaf dir>`, unified with [`ModuleLayout::leaf_dir`].
+    pub fn leaf_dir(&self, leaf: ModuleLeaf) -> Result<String, CodegenError> {
+        self.layout().leaf_dir(leaf)
     }
 
     /// Converts this Direct-FFI spec into a generic [`ModuleLayout`].
@@ -72,7 +65,7 @@ impl DirectSpec {
             cap_dir: self.cap_dir.clone(),
             stem: self.stem.clone(),
             swift_target: Some(self.swift_target.clone()),
-            java_package: None,
+            java_package: self.java_package.clone(),
             has_direct_spec: true,
         }
     }
@@ -150,14 +143,16 @@ fn sorted_entries(dir: &Path) -> Result<Vec<std::path::PathBuf>, CodegenError> {
     Ok(out)
 }
 
-/// `[package.metadata.nve] swift_target` of `manifest`.
-fn swift_target(manifest: &Path, spec_rel: &str) -> Result<String, CodegenError> {
+/// `[package.metadata.nve]` (`swift_target`, optional `java_package`) of `manifest`.
+fn direct_spec_metadata(manifest: &Path, spec_rel: &str) -> Result<(String, Option<String>), CodegenError> {
     let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
     let table: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
-    let target = table
+    let nve = table
         .get("package")
         .and_then(|p| p.get("metadata"))
         .and_then(|m| m.get("nve"))
+        .and_then(toml::Value::as_table);
+    let target = nve
         .and_then(|n| n.get("swift_target"))
         .and_then(toml::Value::as_str)
         .ok_or_else(|| {
@@ -166,15 +161,9 @@ fn swift_target(manifest: &Path, spec_rel: &str) -> Result<String, CodegenError>
                 manifest.display()
             ))
         })?;
-    let valid = target.chars().next().is_some_and(|c| c.is_ascii_uppercase())
-        && target.chars().all(|c| c.is_ascii_alphanumeric());
-    if !valid {
-        return Err(CodegenError::validation(format!(
-            "{}: swift_target `{target}` must be a PascalCase Swift target name",
-            manifest.display()
-        )));
-    }
-    Ok(target.to_owned())
+    let swift_target = validate_swift_target(target, manifest)?;
+    let java_package = parse_optional_java_package(nve, manifest)?;
+    Ok((swift_target, java_package))
 }
 
 fn validate_swift_target(target: &str, manifest: &Path) -> Result<String, CodegenError> {
@@ -187,6 +176,38 @@ fn validate_swift_target(target: &str, manifest: &Path) -> Result<String, Codege
         )));
     }
     Ok(target.to_owned())
+}
+
+fn validate_java_package(pkg: &str, manifest: &Path) -> Result<String, CodegenError> {
+    let valid = !pkg.is_empty()
+        && pkg.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{}: java_package `{pkg}` must be a dot-separated Java package identifier (e.g. `dev.nve.modules.image`)",
+            manifest.display()
+        )));
+    }
+    Ok(pkg.to_owned())
+}
+
+fn parse_optional_java_package(
+    nve: Option<&toml::Table>,
+    manifest: &Path,
+) -> Result<Option<String>, CodegenError> {
+    let Some(val) = nve.and_then(|n| n.get("java_package")) else {
+        return Ok(None);
+    };
+    let pkg = val.as_str().ok_or_else(|| {
+        CodegenError::validation(format!(
+            "{}: `[package.metadata.nve] java_package` must be a string",
+            manifest.display()
+        ))
+    })?;
+    validate_java_package(pkg, manifest).map(Some)
 }
 
 /// Discovers [`ModuleLayout`]s for every capability module across `roots`: every discovered
@@ -228,10 +249,7 @@ pub fn discover_module_layouts_in(
                 Some(t) => Some(validate_swift_target(t, &manifest)?),
                 None => None,
             };
-            let java_package = nve
-                .get("java_package")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned);
+            let java_package = parse_optional_java_package(Some(nve), &manifest)?;
             by_cap.insert(
                 cap_dir.to_owned(),
                 ModuleLayout {
@@ -267,8 +285,8 @@ pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, Codege
         let parsed = crate::parse_hybrid_rust_spec(&source)
             .map_err(|e| CodegenError::validation(format!("{spec_rel}: {e}")))?;
         let stem = parsed.stem_snake();
-        let swift_target = swift_target(&module.join("Cargo.toml"), &spec_rel)?;
-        out.push(DirectSpec { spec_rel, path: spec, cap_dir: cap_dir.to_owned(), stem, swift_target });
+        let (swift_target, java_package) = direct_spec_metadata(&module.join("Cargo.toml"), &spec_rel)?;
+        out.push(DirectSpec { spec_rel, path: spec, cap_dir: cap_dir.to_owned(), stem, swift_target, java_package });
     }
     unique_stems(out)
 }
@@ -324,7 +342,7 @@ pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<Gener
                     HybridTarget::Rust => continue,
                 };
                 out.push(GeneratedFile {
-                    relative_path: format!("{}/{}", spec.leaf_dir(leaf), file.relative_path),
+                    relative_path: format!("{}/{}", spec.leaf_dir(leaf)?, file.relative_path),
                     content: file.content,
                 });
             }
@@ -385,8 +403,8 @@ mod tests {
         assert_eq!(rels, ["packages/modules/alpha/src/spec.rs", "packages/modules/secure-store/src/spec.rs"]);
         let s = &specs[1];
         assert_eq!((s.cap_dir.as_str(), s.stem.as_str(), s.swift_target.as_str()), ("secure-store", "secure_store", "NveSecureStoreApple"));
-        assert_eq!(s.leaf_dir(ModuleLeaf::CxxInclude), "packages/modules/secure-store/cxx/include/nve/secure_store");
-        assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources), "packages/modules/secure-store/apple/Sources/NveSecureStoreApple");
+        assert_eq!(s.leaf_dir(ModuleLeaf::CxxInclude).unwrap(), "packages/modules/secure-store/cxx/include/nve/secure_store");
+        assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources).unwrap(), "packages/modules/secure-store/apple/Sources/NveSecureStoreApple");
         assert_eq!(s.path, root.join(&s.spec_rel));
         assert!(discover_direct_specs(&root.join("absent")).expect("no modules dir").is_empty());
         let overlay = fixture("overlay", &[("secure-store", Some(&ss), META), ("beta", Some(&beta), &META.replace("SecureStore", "Beta"))]);

@@ -29,7 +29,7 @@ use crate::theme::use_theme;
 /// Cross-platform raster image (`nve.image`) backed by `nve-image`.
 #[component]
 pub fn Image(
-    #[props(into)] src: String,
+    #[props(into)] src: ImageSrc,
     #[props(default)] alt: Option<String>,
     #[props(default = ImageFit::Cover)] fit: ImageFit,
     #[props(default = ImageSampling::Auto)] sampling: ImageSampling,
@@ -41,9 +41,15 @@ pub fn Image(
     #[props(default)] nve_style: Option<TypedStyle>,
     #[props(default)] nve_table: Option<TableAttr>,
 ) -> Element {
+    let decorative = alt.as_deref() == Some("") && accessibility_label.is_none();
+    let role = if decorative { "presentation" } else { "img" };
     let label = accessibility_label.or_else(|| alt.clone().filter(|s| !s.is_empty()));
+    let src_opt = match src {
+        ImageSrc::Url(u) if u.is_empty() => None,
+        other => Some(other),
+    };
     let row = ImageRow {
-        src: (!src.is_empty()).then_some(ImageSrc::Url(src)),
+        src: src_opt,
         alt: alt.unwrap_or_default(),
         fit,
         sampling,
@@ -57,7 +63,7 @@ pub fn Image(
     rsx! {
         view {
             test_id: test_id,
-            accessibility_role: "img",
+            accessibility_role: role,
             accessibility_label: label,
             nve_table: combined_table,
             nve_style: nve_style.unwrap_or_default(),
@@ -256,5 +262,99 @@ pub fn ChartView(
             nve_table: combined_table,
             nve_style: base_style,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use nve_abi::{ColorRgba, FrameId, SurfaceId};
+    use nve_backend_headless::HeadlessBackend;
+    use nve_image::{read_image_src, Image as ImageTable, ImageFit, ImageSampling, ImageSrc, ImageSrcView};
+    use nve_store::Rgba;
+    use nve_tables::tables::{Accessibility, AriaRole};
+    use nve_tables::TestIdExt;
+
+    use super::*;
+
+    #[test]
+    fn image_component_handles_decorative_a11y_labelled_a11y_and_image_src_variants() {
+        #[component]
+        fn App() -> Element {
+            let bytes = ImageSrc::EncodedBytes(Arc::from(&b"\x89PNG\r\n"[..]));
+            rsx! {
+                view {
+                    Image {
+                        test_id: Some("img-decorative".to_owned()),
+                        src: "https://example.com/bg.png",
+                        alt: Some(String::new()),
+                    }
+                    Image {
+                        test_id: Some("img-labelled".to_owned()),
+                        src: String::from("https://example.com/photo.png"),
+                        alt: Some("Photo".to_owned()),
+                        fit: ImageFit::Contain,
+                        sampling: ImageSampling::High,
+                        tint: Some(ColorRgba::rgba(10, 20, 30, 255)),
+                        intrinsic_width: Some(640),
+                        intrinsic_height: Some(480),
+                    }
+                    Image {
+                        test_id: Some("img-explicit-a11y".to_owned()),
+                        src: bytes,
+                        alt: Some(String::new()),
+                        accessibility_label: Some("Explicit Hero".to_owned()),
+                    }
+                    Image {
+                        test_id: Some("img-empty-src".to_owned()),
+                        src: "",
+                    }
+                }
+            }
+        }
+
+        let mut surface = DioxusSurface::new(SurfaceId::ROOT, App);
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("commit");
+        let store = surface.store();
+
+        let dec_id = store.find_by_test_id("img-decorative").expect("decorative");
+        let dec_a11y = store.try_row::<Accessibility>(dec_id).expect("a11y");
+        assert_eq!(dec_a11y.role(), Some(AriaRole::Presentation));
+        assert_eq!(dec_a11y.label(), "");
+        let dec_img = store.try_row::<ImageTable>(dec_id).expect("img");
+        assert_eq!(
+            read_image_src(store, dec_img.src()),
+            Some(ImageSrcView::Url("https://example.com/bg.png"))
+        );
+
+        let lbl_id = store.find_by_test_id("img-labelled").expect("labelled");
+        let lbl_a11y = store.try_row::<Accessibility>(lbl_id).expect("a11y");
+        assert_eq!(lbl_a11y.role(), Some(AriaRole::Image));
+        assert_eq!(lbl_a11y.label(), "Photo");
+        let lbl_img = store.try_row::<ImageTable>(lbl_id).expect("img");
+        assert_eq!(lbl_img.alt(), "Photo");
+        assert_eq!(lbl_img.fit(), ImageFit::Contain);
+        assert_eq!(lbl_img.sampling(), ImageSampling::High);
+        assert_eq!(lbl_img.tint(), Some(Rgba::new(10, 20, 30, 255)));
+        assert_eq!(lbl_img.intrinsic_width(), Some(640));
+        assert_eq!(lbl_img.intrinsic_height(), Some(480));
+
+        let exp_id = store.find_by_test_id("img-explicit-a11y").expect("explicit");
+        let exp_a11y = store.try_row::<Accessibility>(exp_id).expect("a11y");
+        assert_eq!(exp_a11y.role(), Some(AriaRole::Image));
+        assert_eq!(exp_a11y.label(), "Explicit Hero");
+        let exp_img = store.try_row::<ImageTable>(exp_id).expect("img");
+        assert_eq!(
+            read_image_src(store, exp_img.src()),
+            Some(ImageSrcView::EncodedBytes(&b"\x89PNG\r\n"[..]))
+        );
+
+        let empty_id = store.find_by_test_id("img-empty-src").expect("empty");
+        let empty_img = store.try_row::<ImageTable>(empty_id).expect("img");
+        assert_eq!(read_image_src(store, empty_img.src()), None);
+        let empty_a11y = store.try_row::<Accessibility>(empty_id).expect("a11y");
+        assert_eq!(empty_a11y.role(), Some(AriaRole::Image));
     }
 }

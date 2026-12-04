@@ -7,7 +7,8 @@ use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
 
 use super::android::bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
-    android_debug_keystore, android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
+    android_debug_keystore, android_image_cabi_rustc_args, android_image_cabi_spec_for_target,
+    android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
 };
 use super::android::compose::compose_project_dir;
 use super::android::run::android_launch_component;
@@ -234,9 +235,19 @@ fn format_android_plan(
     let rt_cmd = android_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, BTreeMap::new())
         .cargo_args()
         .join(" ");
+    let img_cmd = android_image_cabi_spec_for_target(
+        sdk_root.path(),
+        &app.target_directory,
+        ANDROID_RUST_TARGET,
+        plan.release,
+        BTreeMap::new(),
+    )
+    .cargo_args_with_rustc(&android_image_cabi_rustc_args())
+    .join(" ");
     let app_cmd = android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ");
     let cache_dir = android_shell_cache_dir(&app.target_directory, min_sdk, plan.release);
     let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_runtime.a");
+    let img_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_image.so");
     let cfg = android_cmake_configure_args(
         &sdk_root.path().join("hosts/android-shell"),
         &cache_dir,
@@ -244,6 +255,7 @@ fn format_android_plan(
         min_sdk,
         plan.release,
         &rt_lib,
+        &img_lib,
         &NinjaLocation::OnPath,
     );
     let apk_path = android_apk_output_path(&plan.out_dir, &app.lib_name, plan.release);
@@ -252,6 +264,7 @@ fn format_android_plan(
         "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk})\n\
          \x20 abi   nve codegen abi (in-process)\n\
          \x20 cmd   cargo {rt_cmd}\n\
+         \x20 cmd   cargo {img_cmd}\n\
          \x20 cmd   cargo {app_cmd}\n\
          \x20 cache {}\n\
          \x20 cmd   cmake {}\n\
@@ -270,7 +283,7 @@ fn format_android_plan(
                  \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
                  [3/3] Signed zero-Gradle APK\n\
                  \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\
-                 \x20 libs  lib/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}} (uncompressed)\n\
+                 \x20 libs  lib/arm64-v8a/{{libnve_android_shell.so,libnve_image.so,libnve_app.so,libc++_shared.so}} (uncompressed)\n\
                  \x20 ks    {}\n\
                  \x20 apk   {}\n\
                  \x20 id    {app_id}\n",

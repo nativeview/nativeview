@@ -7,6 +7,9 @@
 #include <nve/image/nve_image_tables.generated.h>
 #include <nve/media_fit/placement.hpp>
 
+static_assert(nve::image::kMaxImageUrlBytes == NVE_MAX_IMAGE_URL_BYTES,
+              "nve::image::kMaxImageUrlBytes must match generated IMAGE_CACHE_POLICY");
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

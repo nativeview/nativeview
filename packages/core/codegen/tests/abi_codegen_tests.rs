@@ -266,3 +266,90 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
     let key = TopLayerVectors { close_keys: vec![("Esc\\", false)], ..ok };
     assert!(generate_top_layer_vector_files(&key).is_err(), "a backslash key needs escaping");
 }
+
+#[test]
+fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
+    use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+    use nve_codegen::direct_specs::{
+        discover_direct_specs, discover_module_layouts_in, ModuleLeaf,
+    };
+    use nve_codegen::generate_policy_files;
+
+    let root = std::env::temp_dir().join(format!("nve_direct_spec_java_pkg_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let spec_src = "\
+        #[nve_hybrid_macros::nve_hybrid_spec(namespace = \"linking\")]\n\
+        pub mod ffi {\n\
+            #[nve_hybrid_module(name = \"Linking\", binding = \"direct\", impl = \"host\", interface_id = 0x2010)]\n\
+            pub trait LinkingSpec {\n\
+                fn ping(&self) -> Result<bool, NveModStatus>;\n\
+            }\n\
+        }\n\
+        pub use ffi::*;\n";
+
+    let mod_dir = root.join("packages/modules/linking");
+    std::fs::create_dir_all(mod_dir.join("src")).expect("mkdir");
+    std::fs::write(mod_dir.join("src/spec.rs"), spec_src).expect("spec");
+    std::fs::write(
+        mod_dir.join("Cargo.toml"),
+        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\njava_package = \"dev.nve.linking\"\n",
+    )
+    .expect("manifest");
+
+    let specs = discover_direct_specs(&root).expect("discover with java_package");
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].java_package.as_deref(), Some("dev.nve.linking"));
+    assert_eq!(specs[0].layout().java_package.as_deref(), Some("dev.nve.linking"));
+    assert_eq!(
+        specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
+        "packages/modules/linking/android/src/main/java/dev/nve/linking/generated"
+    );
+    assert_eq!(
+        specs[0].leaf_dir(ModuleLeaf::JavaGenerated).unwrap(),
+        specs[0].layout().leaf_dir(ModuleLeaf::JavaGenerated).unwrap()
+    );
+
+    nve_abi::nve_policy! {
+        /// Direct-spec Java policy.
+        pub policy LINK_JAVA = "link-java" in PolicyHome::Module("linking"), consumers [
+            PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/linking/android/src/main/java/" },
+        ];
+        /// Limit.
+        pub const MAX_LINKS: usize = 16;
+    }
+
+    let layouts = discover_module_layouts_in(&[root.as_path()], &specs).expect("layouts");
+    let files = generate_policy_files(&[&LINK_JAVA], &layouts).expect("render module Java policy");
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        files[0].relative_path,
+        "packages/modules/linking/android/src/main/java/dev/nve/linking/generated/NveLinkJavaPolicy.java"
+    );
+    assert!(files[0].content.contains("package dev.nve.linking.generated;\n"));
+
+    // Omitting `java_package` must fail closed instead of falling back to `dev.nve.host.generated`.
+    std::fs::write(
+        mod_dir.join("Cargo.toml"),
+        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\n",
+    )
+    .expect("manifest without java_package");
+    let specs_no_pkg = discover_direct_specs(&root).expect("discover without java_package");
+    assert_eq!(specs_no_pkg[0].java_package, None);
+    assert!(specs_no_pkg[0].leaf_dir(ModuleLeaf::JavaGenerated).is_err());
+    let layouts_no_pkg = discover_module_layouts_in(&[root.as_path()], &specs_no_pkg).expect("layouts");
+    let err = generate_policy_files(&[&LINK_JAVA], &layouts_no_pkg)
+        .expect_err("module Java policy without java_package must fail closed")
+        .to_string();
+    assert!(err.contains("java_package"), "{err}");
+
+    // Invalid `java_package` must fail validation during discovery.
+    std::fs::write(
+        mod_dir.join("Cargo.toml"),
+        "[package]\nname = \"nve-linking\"\n\n[package.metadata.nve]\nswift_target = \"NveLinkingApple\"\njava_package = \"dev.nve..bad\"\n",
+    )
+    .expect("manifest with invalid java_package");
+    let bad_err = discover_direct_specs(&root).expect_err("invalid java_package").to_string();
+    assert!(bad_err.contains("java_package"), "{bad_err}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}

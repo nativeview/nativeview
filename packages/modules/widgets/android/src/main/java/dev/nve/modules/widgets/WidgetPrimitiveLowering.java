@@ -228,11 +228,10 @@ final class WidgetPrimitiveLowering {
         return (hasLeft && !hasRight) ? R.layout.nve_w_badge_top_start : R.layout.nve_w_badge_top_end;
     }
 
-    static int quantizedGapLayout(boolean isRow, float spacingDp) {
-        final boolean compact = spacingDp <= 6f;
-        if (compact) return isRow ? R.layout.nve_w_gap_h_4 : R.layout.nve_w_gap_v_4;
-        if (spacingDp <= 10f) return isRow ? R.layout.nve_w_gap_h_8 : R.layout.nve_w_gap_v_8;
-        if (spacingDp <= 14f) return isRow ? R.layout.nve_w_gap_h_12 : R.layout.nve_w_gap_v_12;
+    static int quantizedGapLayout(boolean isRow, float gapDp) {
+        if (gapDp <= 6f) return isRow ? R.layout.nve_w_gap_h_4 : R.layout.nve_w_gap_v_4;
+        if (gapDp <= 10f) return isRow ? R.layout.nve_w_gap_h_8 : R.layout.nve_w_gap_v_8;
+        if (gapDp <= 14f) return isRow ? R.layout.nve_w_gap_h_12 : R.layout.nve_w_gap_v_12;
         return isRow ? R.layout.nve_w_gap_h_16 : R.layout.nve_w_gap_v_16;
     }
 

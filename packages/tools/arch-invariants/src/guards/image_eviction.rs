@@ -42,6 +42,17 @@ const BANNED_EXACT_IDENTS: &[&str] = &[
     "NveImageRetainCb",
     "NveImageCachePolicy",
     "NveImageTables",
+    "NveImageSource",
+    "NveBitmapCache",
+    "NveSceneImageCache",
+    "NveNativeImageCache",
+    "NVE_IMAGE_DECODE_BUCKETS",
+    "S_FACT_IMAGE_DEST_RECT",
+    "image_dest_rect",
+    "imageDestRect",
+    "imageDestRectAt",
+    "image_cache_c_api",
+    "image_cache_abi",
     "image_place",
     "local_image_path",
     "decode_image_src",
@@ -77,6 +88,10 @@ const BANNED_STRING_KEYS: &[&str] = &[
     "'nve.image'",
     "\"nve.res.image_src\"",
     "'nve.res.image_src'",
+    "\"image_dest_rect\"",
+    "'image_dest_rect'",
+    "nve/image/",
+    "image_cache_abi.h",
 ];
 
 const BANNED_RUST_ITEM_NAMES: &[&str] = &[
@@ -141,8 +156,9 @@ pub fn scan_image_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>
                 ));
             }
         }
-        for tok in ident_tokens(line) {
-            if BANNED_EXACT_IDENTS.contains(&tok)
+        let toks: Vec<&str> = ident_tokens(line).collect();
+        for tok in &toks {
+            if BANNED_EXACT_IDENTS.contains(tok)
                 || BANNED_IDENT_PREFIXES.iter().any(|p| tok.starts_with(p))
             {
                 out.push(Violation::new(
@@ -155,6 +171,25 @@ pub fn scan_image_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>
                 ));
             }
         }
+        if !rel.ends_with(".rs") {
+            for pair in toks.windows(2) {
+                if matches!(pair[0], "struct" | "class") && pair[1] == "Image" {
+                    out.push(Violation::new(
+                        rel,
+                        ln,
+                        line_at(raw, ln),
+                        format!(
+                            "`{} Image` definition is banned in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends]); Image lives exclusively in packages/modules/image/*",
+                            pair[0]
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    if !rel.ends_with(".rs") {
+        scan_non_rust_node_kind_enum(rel, raw, &code_no_strings, out);
     }
 
     for (line_idx, line) in code_with_strings.lines().enumerate() {
@@ -166,7 +201,7 @@ pub fn scan_image_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>
                     ln,
                     line_at(raw, ln),
                     format!(
-                        "Image table/resource key {lit} is banned in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])"
+                        "Image table/resource key or header {lit} is banned in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])"
                     ),
                 ));
             }
@@ -181,10 +216,91 @@ pub fn scan_image_eviction_source(rel: &str, raw: &str, out: &mut Vec<Violation>
     }
 }
 
+/// Catches `enum [class] NodeKind [: ...] { ... Image ... }` in non-Rust host sources even when
+/// `NodeKind::Image` / `NodeKind.Image` is never referenced elsewhere in the same file.
+fn scan_non_rust_node_kind_enum(
+    rel: &str,
+    raw: &str,
+    code_no_strings: &str,
+    out: &mut Vec<Violation>,
+) {
+    let mut awaiting_brace = false;
+    let mut in_enum_body = false;
+    let mut brace_depth = 0usize;
+    for (line_idx, line) in code_no_strings.lines().enumerate() {
+        let ln = line_idx + 1;
+        let toks: Vec<&str> = ident_tokens(line).collect();
+        if !in_enum_body {
+            let has_enum_node_kind = toks.windows(2).any(|w| w == ["enum", "NodeKind"])
+                || toks.windows(3).any(|w| w == ["enum", "class", "NodeKind"]);
+            if has_enum_node_kind {
+                awaiting_brace = true;
+            }
+        }
+        if awaiting_brace || in_enum_body {
+            let mut body_start = if in_enum_body { Some(0usize) } else { None };
+            for (idx, ch) in line.char_indices() {
+                if ch == '{' {
+                    if awaiting_brace && !in_enum_body {
+                        in_enum_body = true;
+                        awaiting_brace = false;
+                        brace_depth = 1;
+                        body_start = Some(idx + 1);
+                    } else if in_enum_body {
+                        brace_depth += 1;
+                    }
+                } else if ch == '}' && in_enum_body {
+                    brace_depth -= 1;
+                    if brace_depth == 0 {
+                        if let Some(start) = body_start {
+                            check_node_kind_body_slice(rel, raw, ln, &line[start..idx], out);
+                        }
+                        in_enum_body = false;
+                        body_start = None;
+                    }
+                }
+            }
+            if in_enum_body && let Some(start) = body_start {
+                check_node_kind_body_slice(rel, raw, ln, &line[start..], out);
+            }
+        }
+    }
+}
+
+fn check_node_kind_body_slice(
+    rel: &str,
+    raw: &str,
+    ln: usize,
+    slice: &str,
+    out: &mut Vec<Violation>,
+) {
+    for tok in ident_tokens(slice) {
+        if tok == "Image" || tok == "IMAGE" {
+            out.push(Violation::new(
+                rel,
+                ln,
+                line_at(raw, ln),
+                format!(
+                    "`enum NodeKind` variant `{tok}` is banned in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])"
+                ),
+            ));
+        }
+    }
+}
+
 fn scan_rust_items(rel: &str, raw: &str, items: &[Item], out: &mut Vec<Violation>) {
     for item in items {
         match item {
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
+                if m.ident == "image" {
+                    let ln = m.ident.span().start().line;
+                    out.push(Violation::new(
+                        rel,
+                        ln,
+                        line_at(raw, ln),
+                        "Core/backend `mod image` is banned ([INV:no-image-in-core-or-backends]); Image lives exclusively in packages/modules/image/*".to_owned(),
+                    ));
+                }
                 if let Some((_, sub)) = &m.content {
                     scan_rust_items(rel, raw, sub, out);
                 }
@@ -292,6 +408,37 @@ mod tests {
             !scan("packages/backends/skia/src/lib.rs", "use nve_media_fit::ImageFit;").is_empty(),
             "referencing `ImageFit` / `nve_media_fit` in a backend must fail"
         );
+        // Bypass holes closed in M6-1f review:
+        assert!(
+            !scan("packages/core/resources/src/lib.rs", "pub mod image;").is_empty(),
+            "`mod image;` in core/backend must fail"
+        );
+        assert!(
+            !scan("packages/core/resources/src/lib.rs", "mod image { pub fn f() {} }").is_empty(),
+            "inline `mod image {{}}` in core/backend must fail"
+        );
+        for (rel, snippet) in [
+            ("packages/core/host-ts/src/scene.ts", "const F = S_FACT_IMAGE_DEST_RECT;"),
+            ("packages/core/host-cxx/include/nve/host/scene.hpp", "auto r = image_dest_rect();"),
+            ("packages/core/host-java/src/main/java/dev/nve/host/Scene.java", "int f() { return imageDestRect(); }"),
+            ("packages/core/host-java/src/main/java/dev/nve/host/Scene.java", "int f() { return imageDestRectAt(0); }"),
+            ("packages/core/runtime/src/lib.rs", "mod image_cache_c_api;"),
+            ("packages/core/runtime/src/lib.rs", "use crate::image_cache_abi;"),
+            ("packages/backends/flutter/lib/src/a.dart", "NveImageSource? s;"),
+            ("packages/backends/android/src/main/java/dev/nve/android/A.java", "NveBitmapCache c;"),
+            ("packages/backends/flutter/lib/src/a.dart", "NveSceneImageCache? c;"),
+            ("packages/backends/android/src/main/java/dev/nve/android/A.java", "NveNativeImageCache c;"),
+            ("packages/backends/apple/NveA.m", "int x = NVE_IMAGE_DECODE_BUCKETS[0];"),
+            ("packages/core/abi/src/runtime/scene_facts.rs", "const K: &str = \"image_dest_rect\";"),
+            ("packages/backends/gtk/src/a.cpp", "#include <nve/image/paint_state.hpp>"),
+            ("packages/backends/qt/src/a.cpp", "#include \"image_cache_abi.h\""),
+            ("packages/core/host-cxx/include/nve/host/a.hpp", "struct Image { int x; };"),
+            ("packages/backends/flutter/lib/src/a.dart", "class Image { final int x; }"),
+            ("packages/core/host-cxx/include/nve/host/scene_nodes.hpp", "enum class NodeKind : uint8_t {\n  View = 0,\n  Image = 1,\n};"),
+            ("packages/core/host-java/src/main/java/dev/nve/host/NodeKind.java", "public enum NodeKind { VIEW, IMAGE }"),
+        ] {
+            assert!(!scan(rel, snippet).is_empty(), "expected violation for {rel}: {snippet}");
+        }
     }
 
     #[test]

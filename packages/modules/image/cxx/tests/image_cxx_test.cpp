@@ -115,7 +115,7 @@ void test_image_source_codec() {
   std::vector<uint8_t> over_img_hdr = {1, 0, 0, 0, 0x01u, 0x00u, 0x00u, 0x02u};
   assert(!decode_image_src(over_img_hdr).has_value());
 
-  std::string huge_url(kMaxStringBytes + 1u, 'a');
+  std::string huge_url(kMaxImageUrlBytes + 1u, 'a');
   assert(encode_image_url(huge_url).empty());
 }
 

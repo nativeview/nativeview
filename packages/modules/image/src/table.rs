@@ -10,7 +10,8 @@ use nve_store::{
     Rgba, Str, Transaction, ValidatedWords,
 };
 
-const MAX_STRING_BYTES: usize = 256 * 1024;
+use crate::policy::MAX_IMAGE_URL_BYTES;
+
 /// Maximum encoded `ImageSrc::EncodedBytes` payload size (32 MiB).
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -19,6 +20,20 @@ pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 pub enum ImageSrc {
     Url(String),
     EncodedBytes(Arc<[u8]>),
+}
+
+impl From<String> for ImageSrc {
+    #[inline]
+    fn from(url: String) -> Self {
+        Self::Url(url)
+    }
+}
+
+impl From<&str> for ImageSrc {
+    #[inline]
+    fn from(url: &str) -> Self {
+        Self::Url(url.to_owned())
+    }
 }
 
 /// Zero-copy borrowed view over flat [`ImageSrc`] words (`[tag, byte_len, payload_words...]`).
@@ -46,7 +61,7 @@ impl FlatResource for ImageSrc {
         let ok = match self {
             Self::Url(u) => {
                 out.push(0);
-                write_str_words(out, u, MAX_STRING_BYTES)
+                write_str_words(out, u, MAX_IMAGE_URL_BYTES)
             }
             Self::EncodedBytes(b) => {
                 out.push(1);
@@ -65,7 +80,7 @@ impl FlatResource for ImageSrc {
         };
         let mut pos = 1usize;
         let ok = match tag {
-            0 => validate_str_words(words, &mut pos, MAX_STRING_BYTES),
+            0 => validate_str_words(words, &mut pos, MAX_IMAGE_URL_BYTES),
             1 => validate_bytes_words(words, &mut pos, MAX_IMAGE_BYTES),
             _ => false,
         };
@@ -234,5 +249,76 @@ mod tests {
         // Invalid UTF-8 in URL rejected.
         let bad_utf8 = vec![0u32, 2u32, 0x0000_FFFFu32];
         assert!(!ImageSrc::validate(&bad_utf8));
+    }
+
+    #[test]
+    fn image_src_from_string_and_str() {
+        assert_eq!(ImageSrc::from("https://example.com/x.png"), ImageSrc::Url("https://example.com/x.png".into()));
+        assert_eq!(ImageSrc::from(String::from("asset://icon.png")), ImageSrc::Url("asset://icon.png".into()));
+    }
+
+    #[test]
+    fn image_row_write_covers_tint_dims_fit_sampling_encoded_and_empty_url() {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (n_encoded, n_empty) = {
+            let mut tx = store.tx();
+            let n_encoded = tx.create();
+            let n_empty = tx.create();
+            tx.set_children(NodeId::ROOT, &[n_encoded, n_empty]);
+
+            let encoded_row = ImageRow {
+                src: Some(ImageSrc::EncodedBytes(Arc::from(&b"\x89PNG\r\n\x1a\n"[..]))),
+                alt: "badge".into(),
+                fit: ImageFit::ScaleDown,
+                sampling: ImageSampling::Nearest,
+                tint: Some(Rgba::new(0x11, 0x22, 0x33, 0xCC)),
+                intrinsic_width: Some(48),
+                intrinsic_height: Some(32),
+            };
+            ImageRow::write(&mut tx, n_encoded, &encoded_row);
+
+            let empty_row = ImageRow {
+                src: Some(ImageSrc::Url(String::new())),
+                alt: String::new(),
+                fit: ImageFit::None,
+                sampling: ImageSampling::High,
+                tint: None,
+                intrinsic_width: None,
+                intrinsic_height: None,
+            };
+            ImageRow::write(&mut tx, n_empty, &empty_row);
+
+            tx.commit_into(&mut changes);
+            (n_encoded, n_empty)
+        };
+
+        let enc = store.try_row::<Image>(n_encoded).expect("encoded image row");
+        assert_eq!(enc.alt(), "badge");
+        assert_eq!(enc.fit(), ImageFit::ScaleDown);
+        assert_eq!(enc.sampling(), ImageSampling::Nearest);
+        assert_eq!(enc.tint(), Some(Rgba::new(0x11, 0x22, 0x33, 0xCC)));
+        assert_eq!(enc.intrinsic_width(), Some(48));
+        assert_eq!(enc.intrinsic_height(), Some(32));
+        assert_eq!(
+            read_image_src(&store, enc.src()),
+            Some(ImageSrcView::EncodedBytes(&b"\x89PNG\r\n\x1a\n"[..]))
+        );
+
+        let empty = store.try_row::<Image>(n_empty).expect("empty url image row");
+        assert_eq!(empty.alt(), "");
+        assert_eq!(empty.fit(), ImageFit::None);
+        assert_eq!(empty.sampling(), ImageSampling::High);
+        assert_eq!(empty.tint(), None);
+        assert_eq!(empty.intrinsic_width(), None);
+        assert_eq!(empty.intrinsic_height(), None);
+        assert_eq!(read_image_src(&store, empty.src()), Some(ImageSrcView::Url("")));
+
+        // Clearing `src` to `None` clears the resource slot cleanly.
+        let mut tx = store.tx();
+        ImageRow::write(&mut tx, n_empty, &ImageRow::default());
+        tx.commit_into(&mut changes);
+        let cleared = store.try_row::<Image>(n_empty).expect("cleared row");
+        assert_eq!(read_image_src(&store, cleared.src()), None);
     }
 }

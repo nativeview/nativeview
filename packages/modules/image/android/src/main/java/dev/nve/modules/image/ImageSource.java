@@ -3,6 +3,7 @@ package dev.nve.modules.image;
 import dev.nve.host.BinCodecException;
 import dev.nve.host.Key64;
 import dev.nve.host.Utf8;
+import dev.nve.modules.image.generated.NveImageCachePolicy;
 import dev.nve.modules.image.generated.NveImageTables;
 
 import java.nio.Buffer;
@@ -22,7 +23,7 @@ public final class ImageSource {
 
     private static final int TAG_URL = 0;
     private static final int TAG_ENCODED = 1;
-    private static final int MAX_URI_BYTES = 256 * 1024;
+    private static final int MAX_URI_BYTES = NveImageCachePolicy.MAX_IMAGE_URL_BYTES;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
     /** URL / URI, or {@code null} for inline bytes. */

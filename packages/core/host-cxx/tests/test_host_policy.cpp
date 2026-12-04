@@ -1,5 +1,5 @@
 // Host policy tests (pure headers shared by every native shell): the link-scheme allowlist and
-// local-image rule (`urls.hpp`), and the launch command line + app-state lifecycle
+// local-file rule (`urls.hpp`), and the launch command line + app-state lifecycle
 // (`launch_options.hpp`).
 #include <clocale>
 #include <cstdlib>

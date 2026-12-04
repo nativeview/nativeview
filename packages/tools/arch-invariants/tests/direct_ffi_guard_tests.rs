@@ -76,6 +76,7 @@ fn discovered_direct_specs_must_match_disk() {
         cap_dir: "clipboard".into(),
         stem: "clipboard".into(),
         swift_target: "NveClipboardApple".into(),
+        java_package: None,
     };
     let ok = "packages/modules/clipboard/src/spec.rs";
     let stray = "packages/modules/clipboard/src/other_spec.rs";
