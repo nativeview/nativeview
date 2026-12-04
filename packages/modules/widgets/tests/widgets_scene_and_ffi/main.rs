@@ -306,7 +306,7 @@ fn stock_light_theme_rgba_fallback_matches_all_non_white_tokens_and_respects_ada
         .bg_system(SystemColor::SurfaceElevated);
     tx.commit_into(&mut ChangeSet::default());
 
-    // Exact alignment with `default_system_fallbacks` in `packages/core/dioxus/src/typed_style/adaptive.rs`.
+    // Exact alignment with `default_system_fallbacks` in `packages/modules/adaptive-paint/src/lib.rs`.
     let cases = [
         (Rgba::rgb(255, 255, 255), SystemColor::SurfaceBase),
         (Rgba::rgb(248, 250, 252), SystemColor::SurfaceCanvas), // #F8FAFC

@@ -245,7 +245,7 @@ impl RootEventDelegator {
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
                 || st.global_key_target_count > 0
                 || want_submit
-                || !self.key_hooks.is_empty());
+                || self.key_hooks.has_active_interceptors());
         let want_pointer_core = st.capture_count > 0
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerUp)

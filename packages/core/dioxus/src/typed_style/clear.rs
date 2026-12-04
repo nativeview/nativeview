@@ -62,7 +62,11 @@ impl TypedStyle {
             }
         }
         if let Some(ref ext) = self.extension
-            && next.is_none_or(|n| n.extension.is_none())
+            && next.is_none_or(|n| {
+                n.extension
+                    .as_ref()
+                    .is_none_or(|ne| ne.0.as_any().type_id() != ext.0.as_any().type_id())
+            })
         {
             ext.0.clear_from(tx, node);
         }

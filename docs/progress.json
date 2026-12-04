@@ -483,6 +483,7 @@
         "direct_spec": false,
         "leaves": {
           "android": "verified",
+          "apple": "verified",
           "cxx": "verified"
         },
         "disposition": "keep",

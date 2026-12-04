@@ -80,6 +80,21 @@ impl PlatformKeyStyle {
         }
     }
 
+    /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
+    /// `Standard` elsewhere).
+    #[inline]
+    pub fn detect_current() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
+                let platform = nav.platform().unwrap_or_default();
+                let ua = nav.user_agent().unwrap_or_default();
+                return Self::from_browser_strings(&platform, &ua);
+            }
+        }
+        Self::current_compile_target()
+    }
+
     /// Zero-allocation runtime classification from `navigator.platform` + `navigator.userAgent`.
     #[inline]
     pub fn from_browser_strings(platform: &str, user_agent: &str) -> Self {

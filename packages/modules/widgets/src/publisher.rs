@@ -345,7 +345,7 @@ pub fn fallback_system_color_for_node(
 /// onto semantic [`SystemColor`] roles (`<500 ns`, zero allocations).
 #[inline]
 pub const fn match_stock_light_theme_rgba(rgba: Rgba) -> SystemColor {
-    // Stock Light tokens aligned with `default_system_fallbacks` in `nve-dioxus` + common light
+    // Stock Light tokens aligned with `default_system_fallbacks` in `nve-adaptive-paint` + common light
     // presets. Matched by `(r, g, b, a)` channels because `Rgba` stores `r | g<<8 | b<<16 | a<<24`.
     match (rgba.r(), rgba.g(), rgba.b(), rgba.a()) {
         (0xFF, 0xFF, 0xFF, 0xFF) => SystemColor::SurfaceBase,

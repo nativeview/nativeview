@@ -230,6 +230,7 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
     ]));
 
     // Full NVE2 store wire roundtrip via `Shortcuts` table.
+    nve_shortcuts::register_shortcuts_tables();
     let mut src = NodeStore::new();
     let mut changes = ChangeSet::default();
     let n = {

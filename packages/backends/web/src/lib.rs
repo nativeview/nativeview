@@ -455,7 +455,6 @@ impl WebBackend {
             self.input_sync.borrow_mut().remove(removed);
         }
         self.event_state.borrow_mut().sync(store, changes, |_, _, _| {});
-        self.sync_dom_listeners();
     }
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions
@@ -526,6 +525,7 @@ impl StoreBackend for WebBackend {
                 stats.mutation_count += plugin_muts;
                 self.warm_stylesheet(store, changes);
             }
+            self.sync_dom_listeners();
         }
 
         #[cfg(not(target_arch = "wasm32"))]

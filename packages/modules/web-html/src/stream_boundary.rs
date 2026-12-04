@@ -14,9 +14,6 @@ pub const NVE_SUSPENSE_ATTR: &str = "data-nve-suspense";
 /// DOM attribute distinguishing replaceable output slots from stable input slots.
 pub const NVE_STREAM_SLOT_ROLE_ATTR: &str = "data-nve-slot-role";
 
-/// Prefix applied to Declarative Shadow DOM `<slot name="nve-slot-{id}">` markers.
-pub const NVE_STREAM_SLOT_NAME_PREFIX: &str = "nve-slot-";
-
 /// Role of a streaming slot boundary ([`NVE_STREAM_SLOT_ROLE_ATTR`]); `None` on the column means
 /// "not a stream slot" (no attribute emitted).
 #[repr(u8)]
@@ -62,4 +59,71 @@ pub struct StreamBoundary {
     pub suspense: Str,
     #[effect(semantics)]
     pub slot_role: Option<StreamSlotRole>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_store::wire::{WireDecoder, WireEncoder};
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+
+    #[test]
+    fn stream_boundary_registers_and_roundtrips_over_wire() {
+        crate::register_web_html_tables();
+        let mut src = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (out_slot, in_slot) = {
+            let mut tx = src.tx();
+            let o = tx.create();
+            let i = tx.create();
+            tx.set_children(NodeId::ROOT, &[o, i]);
+            tx.edit::<StreamBoundary>(o)
+                .stream_slot("feed")
+                .suspense("susp-feed")
+                .slot_role(Some(StreamSlotRole::Output));
+            tx.edit::<StreamBoundary>(i)
+                .stream_slot("composer")
+                .slot_role(Some(StreamSlotRole::Input));
+            tx.commit_into(&mut changes);
+            (o, i)
+        };
+
+        let mut enc = WireEncoder::default();
+        let mut frame = Vec::new();
+        enc.encode(&src, &changes, &mut frame);
+
+        let mut replica = NodeStore::replica();
+        let mut dec = WireDecoder::default();
+        let mut rtx = replica.tx();
+        dec.apply(&mut rtx, &frame).expect("wire decode StreamBoundary");
+        rtx.commit_into(&mut ChangeSet::default());
+
+        let o_row = replica
+            .try_row::<StreamBoundary>(out_slot)
+            .expect("output StreamBoundary row");
+        assert_eq!(o_row.stream_slot(), "feed");
+        assert_eq!(o_row.suspense(), "susp-feed");
+        assert_eq!(o_row.slot_role(), Some(StreamSlotRole::Output));
+
+        let i_row = replica
+            .try_row::<StreamBoundary>(in_slot)
+            .expect("input StreamBoundary row");
+        assert_eq!(i_row.stream_slot(), "composer");
+        assert_eq!(i_row.suspense(), "");
+        assert_eq!(i_row.slot_role(), Some(StreamSlotRole::Input));
+
+        // Detach round-trips cleanly over the wire as well.
+        {
+            let mut tx = src.tx();
+            tx.detach::<StreamBoundary>(out_slot);
+            tx.commit_into(&mut changes);
+        }
+        frame.clear();
+        enc.encode(&src, &changes, &mut frame);
+        let mut rtx = replica.tx();
+        dec.apply(&mut rtx, &frame).expect("wire decode detach");
+        rtx.commit_into(&mut ChangeSet::default());
+        assert!(!replica.has::<StreamBoundary>(out_slot));
+        assert!(replica.has::<StreamBoundary>(in_slot));
+    }
 }

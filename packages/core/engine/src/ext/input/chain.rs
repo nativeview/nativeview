@@ -47,6 +47,15 @@ impl<T: ?Sized> InputChain<T> {
         self.slots.len()
     }
 
+    /// Returns `true` when any registered slot satisfies `pred` (a hook currently executing
+    /// through [`Self::run_shared`] counts as active).
+    #[inline]
+    pub fn any_hook(&self, mut pred: impl FnMut(&T) -> bool) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.hook.as_deref().is_none_or(&mut pred))
+    }
+
     /// Registers `hook` for the event kinds in `kinds`, after every hook already registered.
     pub fn push(&mut self, kinds: InputKinds, hook: Box<T>) -> InputHookId {
         let id = self.next_id;

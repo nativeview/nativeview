@@ -1,5 +1,7 @@
 //! Integration tests for `AdaptiveStyleExt` and `StyleExtension` on `nve_dioxus::TypedStyle`.
 
+use std::hint::black_box;
+
 use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue, WriteMutations};
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_adaptive_paint::{
@@ -8,7 +10,10 @@ use nve_adaptive_paint::{
 use nve_dioxus::prelude::*;
 use nve_dioxus::{NveMutationWriter, TypedStyle};
 use nve_store::Rgba;
-use nve_tables::tables::Typography;
+use nve_tables::tables::{Typography, Visual};
+use nve_test_support::count_allocs;
+
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
@@ -159,5 +164,74 @@ fn adaptive_color_builders_merge_apply_and_clear_lifecycle() {
     assert!(
         !writer.store().has::<AdaptivePaint>(node),
         "clearing nve_style must detach AdaptivePaint"
+    );
+}
+
+#[test]
+fn fixed_color_adaptive_builders_zero_alloc_and_zero_adaptive_paint_rows() {
+    let (_, probe) = count_allocs(|| black_box(vec![1u8; 64]).len());
+    assert!(probe >= 1, "CountingAlloc positive control must observe allocations");
+
+    // 1. Building a fixed-color style through `bg_adaptive` / `color_adaptive` / `border_adaptive`
+    //    must perform 0 heap allocations and attach no `StyleExtension`.
+    let (style_a, build_allocs) = count_allocs(|| {
+        TypedStyle::new()
+            .bg_adaptive(ColorRgba::WHITE)
+            .color_adaptive(ColorRgba::BLACK)
+            .border_adaptive(1.0, ColorRgba::rgb(226, 232, 240))
+    });
+    assert_eq!(
+        build_allocs, 0,
+        "fixed-color bg_adaptive/color_adaptive/border_adaptive must perform 0 heap allocs"
+    );
+    assert!(!style_a.has_extension());
+    assert!(style_a.adaptive_paint().is_none());
+
+    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    writer.with_transaction(|tx| {
+        tx.create_placeholder(ElementId(1));
+        tx.append_children(ElementId(0), 1);
+    });
+    let attr_a = style_a.into_value();
+    let attr_b = TypedStyle::new()
+        .bg_adaptive(ColorRgba::rgb(248, 250, 252))
+        .color_adaptive(ColorRgba::rgb(15, 23, 42))
+        .border_adaptive(2.0, ColorRgba::rgb(148, 163, 184))
+        .into_value();
+
+    // Warm node tables and writer caches.
+    for _ in 0..2 {
+        writer.with_transaction(|tx| {
+            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
+        });
+        writer.with_transaction(|tx| {
+            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_b, ElementId(1));
+        });
+    }
+
+    // 2. Steady-state commit through `NveMutationWriter` performs 0 heap allocations and creates
+    //    0 `AdaptivePaint` rows.
+    let (_, apply_allocs) = count_allocs(|| {
+        writer.with_transaction(|tx| {
+            tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, ElementId(1));
+        });
+    });
+    assert_eq!(
+        apply_allocs, 0,
+        "applying fixed-color adaptive builders through NveMutationWriter must perform 0 heap allocs"
+    );
+
+    let node = writer.resolve_el(ElementId(1)).expect("element bound");
+    assert!(
+        !writer.store().has::<AdaptivePaint>(node),
+        "fixed-color adaptive builders must never attach an AdaptivePaint row"
+    );
+    let vis = writer.store().try_row::<Visual>(node).expect("Visual row");
+    assert_eq!(vis.background(), Rgba::WHITE);
+    assert_eq!(vis.border_width(), 1.0);
+    assert_eq!(vis.border_color(), Rgba::rgb(226, 232, 240));
+    assert_eq!(
+        writer.store().try_row::<Typography>(node).expect("Typography row").color(),
+        Rgba::BLACK
     );
 }

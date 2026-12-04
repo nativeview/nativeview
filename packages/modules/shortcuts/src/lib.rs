@@ -36,6 +36,12 @@ const _: () = {
     assert!(Shortcuts::DESC.defaults.len() == 1);
 };
 
+/// Registers `nve.shortcuts` in the process-global table registry so wire replicas can decode
+/// [`Shortcuts`] explicitly without calling `install_shortcuts_web`.
+pub fn register_shortcuts_tables() {
+    let _ = Shortcuts::slot();
+}
+
 /// Flat cache of active [`PackedShortcutRule`]s synced incrementally from committed [`Shortcuts`]
 /// rows for zero-allocation synchronous `preventDefault()` queries.
 #[derive(Debug, Default, Clone)]

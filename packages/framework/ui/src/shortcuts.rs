@@ -18,7 +18,7 @@ pub use nve_shortcuts::{
     PlatformKeyStyle, ShortcutBindings, ShortcutId, ShortcutInput, ShortcutInputPolicy,
     ShortcutRegistry, ShortcutScopeId, ShortcutSpec, Shortcuts,
 };
-use nve_store::{NodeId, NveTable, TableSlot, Transaction};
+use nve_store::{NodeId, Transaction};
 use nve_tables::tables::{Display, Interaction};
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -54,9 +54,8 @@ impl TableWriter for ShortcutsTableWriter {
             .is_some_and(|o| o.rules == self.rules)
     }
 
-    fn target_table(&self) -> Option<TableSlot> {
-        Some(Shortcuts::slot())
-    }
+    // Writes both `Interaction::global_key_target` and `Shortcuts::bindings`, so `target_table()`
+    // stays `None` per `TableWriter`'s single-table contract.
 }
 
 type ShortcutCallback = Rc<RefCell<Box<dyn FnMut()>>>;
@@ -97,15 +96,7 @@ fn bump_revision(mut revision: Signal<u64>) {
 /// Detects the current host's [`PlatformKeyStyle`] (`Apple` on macOS/iOS/Apple browsers,
 /// `Standard` elsewhere).
 pub fn detect_platform_key_style() -> PlatformKeyStyle {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
-            let platform = nav.platform().unwrap_or_default();
-            let ua = nav.user_agent().unwrap_or_default();
-            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
-        }
-    }
-    PlatformKeyStyle::current_compile_target()
+    PlatformKeyStyle::detect_current()
 }
 
 /// Returns the active [`PlatformKeyStyle`] from the nearest [`ShortcutProvider`], or detects it.
@@ -120,9 +111,9 @@ pub fn use_is_apple_platform() -> bool {
     use_platform_key_style() == PlatformKeyStyle::Apple
 }
 
-/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `Shortcuts` core
-/// table (so Web `attach_keydown` calls synchronous `preventDefault()`) and dispatching global
-/// keyboard shortcuts with zero allocations on the hot path.
+/// Root provider publishing active [`ShortcutBindings`] into the sparse 1-word `nve.shortcuts`
+/// table (so `nve-shortcuts-web`'s `InputInterceptor` calls synchronous `preventDefault()`) and
+/// dispatching global keyboard shortcuts with zero allocations on the hot path.
 ///
 /// Defaults to `display: contents` so wrapping any shell adds zero layout boxes.
 #[component]

@@ -36,6 +36,16 @@ pub(super) const fn style_mask_to_color_channels(sm: u16) -> u8 {
 
 /// Sparse, table-agnostic style extension stored inside `Option<StyleExtensionBox>` on
 /// [`TypedStyle`].
+///
+/// # Single-extension slot invariant
+///
+/// Each [`TypedStyle`] holds at most **one** concrete [`StyleExtension`] at a time inside its
+/// `Option<StyleExtensionBox>` slot (keeping plain styles at 1 pointer / 0 heap allocations):
+/// - Calling [`TypedStyle::extension_mut`] with a different concrete type `ExtB` replaces any
+///   previously attached `ExtA`.
+/// - [`TypedStyle::clear_diff_from`] invokes [`Self::clear_from`] whenever `next` drops the
+///   extension (`None`) **or** switches to a different concrete `TypeId`, so the previous
+///   extension's sparse table(s) never leak on the node.
 pub trait StyleExtension: Any + core::fmt::Debug {
     /// Clones the concrete extension into a new boxed trait object.
     fn clone_box(&self) -> Box<dyn StyleExtension>;

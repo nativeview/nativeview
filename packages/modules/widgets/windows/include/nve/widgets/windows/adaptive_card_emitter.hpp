@@ -556,20 +556,15 @@ class AdaptiveCardEmitter {
           }
         }
         writer.begin_object();
-        writer.key("type");
-        writer.str("Container");
+        writer.key("type"); writer.str("Container");
         write_container_chrome(writer, idx, spacing, {});
         if (child0_is_img) {
-          writer.key("backgroundImage");
-          writer.begin_object();
-          writer.key("url");
-          writer.str(bg_url);
-          writer.key("fillMode");
-          writer.str("cover");
+          writer.key("backgroundImage"); writer.begin_object();
+          writer.key("url"); writer.str(bg_url);
+          writer.key("fillMode"); writer.str("cover");
           writer.end_object();
         }
-        writer.key("items");
-        writer.begin_array();
+        writer.key("items"); writer.begin_array();
         for (size_t i = child0_is_img ? 1u : 0u; i < kids.size(); ++i) {
           bool child_emitted = false;
           if (const EmitError e = emit_node(writer, kids[i], depth + 1u, {}, eff_style, child_emitted);
@@ -589,11 +584,9 @@ class AdaptiveCardEmitter {
         emitted_out = true;
         if (!has_visual_card_box(idx)) return emit_row_column_set(writer, idx, kids, depth, spacing, eff_style);
         writer.begin_object();
-        writer.key("type");
-        writer.str("Container");
+        writer.key("type"); writer.str("Container");
         write_container_chrome(writer, idx, spacing, {});
-        writer.key("items");
-        writer.begin_array();
+        writer.key("items"); writer.begin_array();
         if (const EmitError e = emit_row_column_set(writer, idx, kids, depth, {}, eff_style); e != EmitError::None) {
           return e;
         }
@@ -607,11 +600,9 @@ class AdaptiveCardEmitter {
       const std::string_view row_spacing = column_row_spacing(idx);
 
       writer.begin_object();
-      writer.key("type");
-      writer.str("Container");
+      writer.key("type"); writer.str("Container");
       write_container_chrome(writer, idx, spacing, v_align);
-      writer.key("items");
-      writer.begin_array();
+      writer.key("items"); writer.begin_array();
       bool emitted_any = false;
       for (size_t i = 0u; i < kids.size(); ++i) {
         const uint32_t child = kids[reverse ? (kids.size() - 1u - i) : i];

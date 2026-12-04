@@ -18,6 +18,14 @@ let package = Package(
             ],
             path: "apple/Sources/NveAdaptivePaintApple"
         ),
+        .testTarget(
+            name: "NveAdaptivePaintAppleTests",
+            dependencies: [
+                "NveAdaptivePaintApple",
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveAdaptivePaintAppleTests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

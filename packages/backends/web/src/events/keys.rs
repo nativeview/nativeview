@@ -264,6 +264,14 @@ impl WebKeyHooks {
             && empty(self.default_actions.try_borrow().map(|c| c.is_empty()))
     }
 
+    /// Whether any registered interceptor is currently active (`InputInterceptor::is_active`) or
+    /// any default action is registered (chains borrowed by a running hook count as active).
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn has_active_interceptors(&self) -> bool {
+        self.interceptors.try_borrow().map_or(true, |c| c.has_active())
+            || self.default_actions.try_borrow().map_or(true, |c| !c.is_empty())
+    }
+
     /// The one order of every key down: interceptors; unless one consumed it, `app` (dispatches
     /// it to the app: `Some(unconsumed)`, `None` when nothing was reported); then the app's
     /// outcome ([`Self::app_consumed`]) when it consumed the key, else default actions. No
@@ -271,7 +279,12 @@ impl WebKeyHooks {
     /// hook is registered.
     pub(crate) fn run(&self, surface: SurfaceId, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
         if self.is_empty() {
-            return Self::app_consumed(key, &key.cx, app());
+            let outcome = Self::app_consumed(key, &key.cx, app());
+            return if key.cx.prevent_default && !outcome.prevents_default() {
+                Disposition::ConsumedPreventDefault
+            } else {
+                outcome
+            };
         }
         let mut batch = std::mem::take(&mut *self.batch.borrow_mut());
         key.write(surface, &mut batch);
@@ -281,16 +294,11 @@ impl WebKeyHooks {
         if !outcome.is_consumed() {
             outcome = match app() {
                 consumed @ Some(false) => Self::app_consumed(key, &cx, consumed),
-                _ => {
-                    let def =
-                        DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx);
-                    if def == Disposition::PassThrough && cx.prevent_default {
-                        Disposition::ConsumedPreventDefault
-                    } else {
-                        def
-                    }
-                }
+                _ => DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx),
             };
+        }
+        if cx.prevent_default && !outcome.prevents_default() {
+            outcome = Disposition::ConsumedPreventDefault;
         }
         *self.batch.borrow_mut() = batch;
         outcome

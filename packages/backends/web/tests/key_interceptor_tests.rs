@@ -223,3 +223,46 @@ fn arrow_owner_selector_lists_every_classified_widget() {
     }
     assert!(!selector.contains(":is("), "Chromium 56-79 TVs lack :is()");
 }
+
+#[test]
+fn prevent_default_flag_is_preserved_across_consumed_interceptor_and_default_action() {
+    struct PreventDefaultPass;
+    impl InputInterceptor<WebKeyContext> for PreventDefaultPass {
+        fn intercept(&mut self, _: &ValidatedEvent<'_>, cx: &mut WebKeyContext) -> Disposition {
+            cx.prevent_default = true;
+            Disposition::PassThrough
+        }
+    }
+
+    // 1. Pass-through interceptor sets `cx.prevent_default = true`, downstream interceptor returns
+    //    `Disposition::Consumed` -> outcome must upgrade to `ConsumedPreventDefault`.
+    let mut backend = WebBackend::new();
+    let seen = Seen::default();
+    backend.add_key_interceptor(PreventDefaultPass);
+    let swallower = backend.add_key_interceptor(hook("swallow", Disposition::Consumed, &seen));
+    let key = WebKeyDown::new("k", "KeyK", 75);
+    assert_eq!(
+        backend.run_key_down(&key, || Some(true)),
+        Disposition::ConsumedPreventDefault,
+        "downstream Consumed interceptor must preserve cx.prevent_default"
+    );
+
+    // 2. Pass-through interceptor sets `cx.prevent_default = true`, app leaves unconsumed,
+    //    default action returns `Disposition::Consumed` -> outcome upgrades to `ConsumedPreventDefault`.
+    backend.remove_key_interceptor(swallower);
+    let def_id = backend.add_key_default_action(hook("default-consumed", Disposition::Consumed, &seen));
+    assert_eq!(
+        backend.run_key_down(&key, || Some(true)),
+        Disposition::ConsumedPreventDefault,
+        "Consumed default action must preserve cx.prevent_default"
+    );
+
+    // 3. Pass-through interceptor sets `cx.prevent_default = true`, no consuming default action
+    //    -> outcome upgrades to `ConsumedPreventDefault`.
+    backend.remove_key_default_action(def_id);
+    assert_eq!(
+        backend.run_key_down(&key, || Some(true)),
+        Disposition::ConsumedPreventDefault,
+        "PassThrough default action must preserve cx.prevent_default"
+    );
+}

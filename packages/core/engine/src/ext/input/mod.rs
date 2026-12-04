@@ -59,6 +59,13 @@ pub const KEY_DOWN: InputKinds = InputKinds::from_raw(1 << InteractionEvent::Key
 /// target facts; Skia shell: the session it acts on).
 pub trait InputInterceptor<Cx: ?Sized> {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut Cx) -> Disposition;
+
+    /// Whether this interceptor currently has active rules/work requiring the host to keep input
+    /// listeners attached. Defaults to `true`.
+    #[inline]
+    fn is_active(&self) -> bool {
+        true
+    }
 }
 
 /// Post-dispatch hook (X2) for an event the app did not consume; same shape as
@@ -80,6 +87,12 @@ pub type InterceptorChain<Cx> = InputChain<dyn InputInterceptor<Cx>>;
 pub type DefaultActionChain<Cx> = InputChain<dyn DefaultAction<Cx>>;
 
 impl<Cx: ?Sized> InputChain<dyn InputInterceptor<Cx>> {
+    /// Returns `true` when at least one registered interceptor reports [`InputInterceptor::is_active`].
+    #[inline]
+    pub fn has_active(&self) -> bool {
+        self.any_hook(|hook| hook.is_active())
+    }
+
     /// Runs the matching interceptors in order until one consumes `ev`.
     #[inline]
     pub fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut Cx) -> Disposition {
