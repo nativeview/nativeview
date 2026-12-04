@@ -7,13 +7,9 @@ use std::sync::Arc;
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_tables::tables::{ImageFit, ImageSampling};
 
-use super::cache_parity_tests::{
-    compare_buffers, count_lit_ink, lock_shared_image_cache, register_checker_image,
-};
+use super::cache_parity_tests::count_lit_ink;
 use super::super::*;
-use crate::image_cache::ImageCache;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer};
 
@@ -152,74 +148,6 @@ fn fontless_cpu_skia_surface_renders_visible_bitmap_fallback_text_and_hud() {
 }
 
 #[test]
-fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_uri_swap() {
-    let _img_guard = lock_shared_image_cache();
-    let img_key = "nve-test://4b-zero-pin-swap";
-    register_checker_image(img_key, [240, 20, 20, 255], [240, 20, 20, 255]);
-    let old_arc = ImageCache::shared().get_or_decode(img_key).expect("old decoded");
-    let old_weak = Arc::downgrade(&old_arc);
-    let old_id = old_arc.id();
-    assert_ne!(old_arc.as_ref().clone().id(), old_id, "DecodedImage::clone must mint a fresh ID");
-
-    let dl = DisplayList {
-        ops: vec![PaintOp::DrawImage {
-            rect: LayoutRect { x: 8.0, y: 8.0, width: 32.0, height: 32.0 },
-            radius: 0.0,
-            src: img_key.to_owned(),
-            fit: ImageFit::Fill,
-            sampling: ImageSampling::Auto,
-            resolved: ImageCache::shared().resolve_cached_handle(img_key),
-        }],
-    };
-
-    let mut warm_surface = CpuSkiaSurface::new(64, 64).unwrap();
-    warm_surface
-        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
-        .unwrap();
-    let initial_bytes = warm_surface.cache_stats().image_bytes;
-    assert_eq!(warm_surface.cache_stats().image_entries, 1);
-
-    register_checker_image(img_key, [20, 220, 255, 255], [20, 220, 255, 255]);
-    assert_eq!(Arc::strong_count(&old_arc), 1, "SkiaImageCache must not pin Arc<DecodedImage>");
-    drop(old_arc);
-    assert!(old_weak.upgrade().is_none());
-
-    let new_arc = ImageCache::shared().get_or_decode(img_key).expect("new decoded");
-    assert_ne!(new_arc.id(), old_id);
-    drop(new_arc);
-
-    warm_surface.reset_cache_stats();
-    warm_surface
-        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
-        .unwrap();
-    assert_eq!(warm_surface.cache_stats().image_misses, 1);
-    assert_eq!(warm_surface.cache_stats().image_entries, 1);
-    assert_eq!(warm_surface.cache_stats().image_bytes, initial_bytes);
-
-    // Swap the same URI 100x: slot-keyed SkiaImageCache must overwrite in-place with constant bytes.
-    for step in 0..100u8 {
-        register_checker_image(img_key, [step, 180, 255 - step, 255], [20, 220, 255, 255]);
-        warm_surface
-            .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
-            .unwrap();
-        let st = warm_surface.cache_stats();
-        assert_eq!(st.image_entries, 1, "URI swap #{step} must overwrite in-place");
-        assert_eq!(st.image_bytes, initial_bytes, "URI swap #{step} must keep constant bytes");
-    }
-
-    let mut warm_buf = PixelBuffer::new(64, 64);
-    warm_surface.copy_to_pixel_buffer(&mut warm_buf).unwrap();
-
-    let mut cold_surface = CpuSkiaSurface::new(64, 64).unwrap();
-    cold_surface
-        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
-        .unwrap();
-    let mut cold_buf = PixelBuffer::new(64, 64);
-    cold_surface.copy_to_pixel_buffer(&mut cold_buf).unwrap();
-    assert!(compare_buffers(&warm_buf, &cold_buf).exact_match);
-}
-
-#[test]
 fn hud_banner_bypasses_text_blob_cache_and_paints_visible_ink() {
     let engine = CosmicTextEngine::shared();
     if !engine.has_system_fonts() {
@@ -350,7 +278,7 @@ fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_dr
 
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
-fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
+fn gpu_to_cpu_context_switch_evicts_direct_plugin_gpu_caches_and_keeps_plugin_pictures() {
     use std::sync::atomic::AtomicU32;
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
     use nve_tables::tables::Layout;
@@ -362,10 +290,6 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
     use crate::gpu::ganesh::create_ganesh_offscreen_surface;
     use crate::gpu::SwapchainExtent;
     use crate::table_system::SkiaTableRegistry;
-
-    let _img_guard = lock_shared_image_cache();
-    let img_key = "nve-test://p2-2-gpu-to-cpu-evict";
-    register_checker_image(img_key, [220, 60, 40, 255], [40, 180, 240, 255]);
 
     let Some(device) = MTLCreateSystemDefaultDevice() else {
         return;
@@ -400,23 +324,13 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
     registry.register(CountingPluginSystem { calls: Arc::new(AtomicU32::new(0)) });
 
     let dl = DisplayList {
-        ops: vec![
-            PaintOp::DrawImage {
-                rect: LayoutRect { x: 0.0, y: 0.0, width: 32.0, height: 32.0 },
-                radius: 0.0,
-                src: img_key.to_owned(),
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::Auto,
-                resolved: ImageCache::shared().resolve_cached_handle(img_key),
-            },
-            PaintOp::Plugin {
-                node_id: plugin_node,
-                rect: LayoutRect { x: 32.0, y: 0.0, width: 32.0, height: 32.0 },
-                radius: 0.0,
-                inherited_text_color: Rgba::WHITE,
-                plugin_epoch: 1,
-            },
-        ],
+        ops: vec![PaintOp::Plugin {
+            node_id: plugin_node,
+            rect: LayoutRect { x: 32.0, y: 0.0, width: 32.0, height: 32.0 },
+            radius: 0.0,
+            inherited_text_color: Rgba::WHITE,
+            plugin_epoch: 1,
+        }],
     };
 
     let renderer = SkiaCanvasRenderer::new();
@@ -429,14 +343,9 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
     );
     let _ = direct_context.flush_submit_and_sync_cpu();
     let gpu_stats = renderer.cache_stats();
-    assert_eq!(gpu_stats.image_uploads, 1, "GPU frame must upload image texture");
     assert_eq!(gpu_stats.plugin_recordings, 1, "GPU frame records the plugin picture");
-    assert_eq!(gpu_stats.image_entries, 1);
     assert_eq!(gpu_stats.plugin_entries, 1);
 
-    // Switching the SAME renderer to a CPU canvas (`direct_context = None`) MUST immediately evict
-    // all GPU-backed images so old Ganesh textures are not kept pinned; plugin pictures are
-    // context-independent command lists and stay cached.
     let mut cpu_surface = skia_safe::surfaces::raster_n32_premul((64, 64)).expect("CPU surface");
     renderer.paint_display_list_opt_plugins(
         &DisplayList::default(),
@@ -445,10 +354,8 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
         None,
     );
     let cpu_stats = renderer.cache_stats();
-    assert_eq!(cpu_stats.image_entries, 0, "GPU→CPU switch must evict GPU-backed images");
     assert_eq!(cpu_stats.plugin_entries, 1, "plugin pictures survive a GPU→CPU switch");
 
-    // Subsequent CPU draw repopulates raster entries cleanly without incrementing GPU uploads.
     renderer.paint_display_list_opt_plugins(
         &dl,
         cpu_surface.canvas(),
@@ -456,9 +363,7 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
         Some((&store, &registry)),
     );
     let post_cpu = renderer.cache_stats();
-    assert_eq!(post_cpu.image_entries, 1);
     assert_eq!(post_cpu.plugin_entries, 1);
-    assert_eq!(post_cpu.image_uploads, 1, "CPU frame must not perform GPU uploads");
     assert_eq!(post_cpu.plugin_recordings, 1, "the CPU frame replays the GPU frame's picture");
 
     drop(gpu_surface);

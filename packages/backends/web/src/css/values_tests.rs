@@ -129,38 +129,3 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     assert!(BoxShadows::new(vec![sanitized]).write_words(&mut Vec::new()));
 }
 
-#[test]
-fn image_sampling_emits_pixelated_only_for_nearest() {
-    use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_tables::tables::{Image, ImageFit, ImageSampling};
-
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let n = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Image>(n).fit(ImageFit::Contain);
-        tx.commit_into(&mut changes);
-        n
-    };
-
-    for (mode, expect_pixelated) in [
-        (ImageSampling::Auto, false),
-        (ImageSampling::Nearest, true),
-        (ImageSampling::Linear, false),
-        (ImageSampling::High, false),
-    ] {
-        let mut tx = store.tx();
-        tx.edit::<Image>(n).sampling(mode);
-        tx.commit_into(&mut changes);
-        let mut css = String::new();
-        crate::css::write_store_node_css(&store, n, true, &mut css);
-        assert!(css.contains("object-fit:contain;"), "{mode:?}: {css}");
-        assert_eq!(
-            css.contains("image-rendering:pixelated;"),
-            expect_pixelated,
-            "{mode:?}: {css}"
-        );
-    }
-}

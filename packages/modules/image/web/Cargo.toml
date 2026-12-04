@@ -1,0 +1,20 @@
+[package]
+name = "nve-image-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web DOM & SSR WebTableSystem leaf adapter for nve.image (<img>, src/alt sanitization, object-fit, and image-rendering)."
+
+[dependencies]
+nve-backend-web = { workspace = true }
+nve-image = { workspace = true }
+nve-media-fit = { workspace = true }
+nve-store = { workspace = true }
+
+[dev-dependencies]
+nve-backend-web = { workspace = true, features = ["ssr"] }
+nve-engine = { workspace = true }
+nve-tables = { workspace = true }
+
+[lints]
+workspace = true

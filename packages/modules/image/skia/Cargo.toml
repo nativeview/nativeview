@@ -1,0 +1,39 @@
+[package]
+name = "nve-image-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Skia direct-paint leaf adapter for nve.image: per-presenter GPU SlabLru image cache, lock-free handle fast path, Skia Codec registration, and quantized async decode."
+
+[features]
+default = []
+skia-metal = ["nve-backend-skia/skia-metal"]
+skia-vulkan = ["nve-backend-skia/skia-vulkan"]
+skia-d3d = ["nve-backend-skia/skia-d3d"]
+
+[dependencies]
+nve-backend-skia = { workspace = true }
+nve-engine = { workspace = true }
+nve-image = { workspace = true }
+nve-media-fit = { workspace = true }
+nve-store = { workspace = true }
+skia-safe = { workspace = true }
+
+[dev-dependencies]
+flate2 = "1"
+nve-abi = { workspace = true }
+nve-tables = { workspace = true }
+nve-test-support = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nve-backend-skia = { workspace = true, features = ["skia-metal"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "image_decode_bench"
+harness = false
+
+[lints]
+workspace = true

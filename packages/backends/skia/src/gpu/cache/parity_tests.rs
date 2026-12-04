@@ -4,17 +4,13 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-pub(super) use crate::image_cache::lock_shared_image_cache;
-
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::{ImageFit, ImageSampling};
 use nve_tables::transform::Transform2D;
 
 use super::super::*;
-use crate::image_cache::ImageCache;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer};
@@ -58,12 +54,20 @@ pub(super) struct ParityReport {
     pub(super) exact_match: bool,
 }
 
+#[cfg_attr(
+    not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")),
+    allow(dead_code)
+)]
 pub(super) fn compare_buffers(a: &PixelBuffer, b: &PixelBuffer) -> ParityReport {
     assert_eq!(a.width(), b.width());
     assert_eq!(a.height(), b.height());
     compare_region(a, b, 0, 0, a.width(), a.height())
 }
 
+#[cfg_attr(
+    not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")),
+    allow(dead_code)
+)]
 pub(super) fn compare_region(
     a: &PixelBuffer,
     b: &PixelBuffer,
@@ -94,21 +98,7 @@ pub(super) fn compare_region(
     }
 }
 
-pub(super) fn register_checker_image(key: &str, c0: [u8; 4], c1: [u8; 4]) {
-    let mut rgba = vec![0u8; 16 * 16 * 4];
-    for y in 0..16usize {
-        for x in 0..16usize {
-            let c = if ((x / 4) + (y / 4)) % 2 == 0 { c0 } else { c1 };
-            let off = (y * 16 + x) * 4;
-            rgba[off..off + 4].copy_from_slice(&c);
-        }
-    }
-    ImageCache::shared()
-        .insert_raw_rgba(key, 16, 16, rgba)
-        .expect("insert checker image");
-}
-
-pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch: u64) -> DisplayList {
+pub(super) fn build_rich_corpus(plugin_node: NodeId, plugin_epoch: u64) -> DisplayList {
     let tf = Transform2D { rotate_deg: 12.0, ..Transform2D::IDENTITY };
     let r = |x, y, width, height| LayoutRect { x, y, width, height };
     DisplayList {
@@ -165,30 +155,6 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
             PaintOp::PopTransform,
             PaintOp::Restore,
             PaintOp::PopClip,
-            PaintOp::DrawImage {
-                rect: r(138.0, 96.0, 48.0, 32.0),
-                radius: 6.0,
-                src: img_key.to_owned(),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Auto,
-                resolved: ImageCache::shared().resolve_cached_handle(img_key),
-            },
-            PaintOp::DrawImage {
-                rect: r(194.0, 96.0, 48.0, 32.0),
-                radius: 6.0,
-                src: img_key.to_owned(),
-                fit: ImageFit::Contain,
-                sampling: ImageSampling::Auto,
-                resolved: ImageCache::shared().resolve_cached_handle(img_key),
-            },
-            PaintOp::DrawImage {
-                rect: r(250.0, 96.0, 48.0, 32.0),
-                radius: 6.0,
-                src: img_key.to_owned(),
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::Auto,
-                resolved: ImageCache::shared().resolve_cached_handle(img_key),
-            },
             PaintOp::DrawText {
                 rect: r(16.0, 178.0, 150.0, 28.0),
                 text: "Regular 400 Text".to_owned(),
@@ -243,8 +209,7 @@ struct ParityFixture {
     dl: DisplayList,
 }
 
-fn setup_parity_fixture(img_key: &str, plugin_color: ColorRgba) -> ParityFixture {
-    register_checker_image(img_key, [255, 100, 50, 255], [40, 200, 140, 255]);
+fn setup_parity_fixture(plugin_color: ColorRgba) -> ParityFixture {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let plugin_node = {
@@ -262,7 +227,7 @@ fn setup_parity_fixture(img_key: &str, plugin_color: ColorRgba) -> ParityFixture
         store,
         registry,
         calls,
-        dl: build_rich_corpus(img_key, plugin_node, 1),
+        dl: build_rich_corpus(plugin_node, 1),
     }
 }
 
@@ -274,11 +239,10 @@ fn setup_parity_fixture(img_key: &str, plugin_color: ColorRgba) -> ParityFixture
 fn verify_hardware_gpu_parity_and_warm_cache(
     label: &str,
     backend: GpuBackendKind,
-    img_key: &str,
     mut sw: GpuSwapchain,
 ) -> (GpuSwapchain, PixelBuffer, ParityFixture) {
     assert_eq!(sw.kind(), backend);
-    let fx = setup_parity_fixture(img_key, ColorRgba::rgb(250, 204, 21));
+    let fx = setup_parity_fixture(ColorRgba::rgb(250, 204, 21));
 
     let mut cpu = CpuSkiaSurface::new(360, 250).unwrap();
     cpu.render_cached_with_plugins(
@@ -291,7 +255,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
     let mut cpu_buf = PixelBuffer::new(360, 250);
     cpu.copy_to_pixel_buffer(&mut cpu_buf).unwrap();
 
-    // Cold frame 1: uploads image + plugin textures once.
+    // Cold frame 1: records plugin picture once.
     sw.execute_frame_with_plugins(
         &fx.dl,
         1.0,
@@ -301,8 +265,6 @@ fn verify_hardware_gpu_parity_and_warm_cache(
     )
     .unwrap();
     let cold = sw.cache_stats();
-    assert_eq!(cold.image_uploads, 1, "{label}: shared DrawImage must upload once");
-    assert_eq!(cold.image_hits, 2);
     assert_eq!(cold.plugin_recordings, 1);
 
     let mut gpu_buf1 = PixelBuffer::new(360, 250);
@@ -315,7 +277,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         parity.max_diff
     );
 
-    // Warm frame 2: zero uploads, zero misses, zero plugin recordings.
+    // Warm frame 2: zero misses, zero plugin recordings.
     let calls_before = fx.calls.load(Ordering::Relaxed);
     sw.reset_cache_stats();
     sw.execute_frame_with_plugins(
@@ -327,9 +289,6 @@ fn verify_hardware_gpu_parity_and_warm_cache(
     )
     .unwrap();
     let warm = sw.cache_stats();
-    assert_eq!(warm.image_uploads, 0);
-    assert_eq!(warm.image_misses, 0);
-    assert_eq!(warm.image_hits, 3);
     assert_eq!(warm.plugin_recordings, 0);
     assert_eq!(warm.plugin_hits, 1);
     assert_eq!(warm.text_blob_misses, 0);
@@ -344,8 +303,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
 
 #[test]
 fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
-    let _img_guard = lock_shared_image_cache();
-    let fx = setup_parity_fixture("nve-test://4b-parity-checker-1", ColorRgba::rgb(34, 197, 94));
+    let fx = setup_parity_fixture(ColorRgba::rgb(34, 197, 94));
 
     let mut cpu = CpuSkiaSurface::new(360, 250).expect("cpu skia surface");
     cpu.render_cached_with_plugins(
@@ -387,8 +345,6 @@ fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
     let stats = cpu.cache_stats();
     assert_eq!(stats.text_blob_misses, 0);
     assert!(stats.text_blob_hits >= 3);
-    assert_eq!(stats.image_misses, 0);
-    assert!(stats.image_hits >= 3);
     assert_eq!(stats.plugin_recordings, 0);
     assert_eq!(stats.plugin_hits, 1);
     assert_eq!(fx.calls.load(Ordering::Relaxed), calls_before);
@@ -397,7 +353,6 @@ fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
 fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
-    let _img_guard = lock_shared_image_cache();
     let cfg = GpuSurfaceConfig {
         width: 360,
         height: 250,
@@ -410,7 +365,6 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
     let (metal_sw, _buf, fx) = verify_hardware_gpu_parity_and_warm_cache(
         "Metal",
         GpuBackendKind::Metal,
-        "nve-test://4b-metal-parity-img",
         metal_sw,
     );
     drop(metal_sw);
@@ -433,7 +387,7 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
         let _ = dc_a.flush_submit_and_sync_cpu();
     }
     let st_a = shared_renderer.cache_stats();
-    assert_eq!((st_a.image_entries, st_a.plugin_entries, st_a.image_uploads, st_a.plugin_recordings), (1, 1, 1, 1));
+    assert_eq!((st_a.plugin_entries, st_a.plugin_recordings), (1, 1));
 
     {
         let (surf_b, dc_b) = sw_b.inner.offscreen_surface_and_context_mut().expect("offscreen B");
@@ -448,7 +402,7 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
     }
     let st_b = shared_renderer.cache_stats();
     // Plugin pictures are GPU-context independent: the second context replays the same picture.
-    assert_eq!((st_b.image_entries, st_b.plugin_entries, st_b.image_uploads, st_b.plugin_recordings), (1, 1, 2, 1));
+    assert_eq!((st_b.plugin_entries, st_b.plugin_recordings), (1, 1));
 
     {
         let (surf_b, dc_b) = sw_b.inner.offscreen_surface_and_context_mut().expect("offscreen B");
@@ -462,56 +416,15 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
         );
     }
     let st_abandoned = shared_renderer.cache_stats();
-    assert_eq!(st_abandoned.image_entries, 0, "abandoned context must evict GPU images");
     assert_eq!(st_abandoned.plugin_entries, 1, "plugin pictures survive context loss");
     drop(shared_renderer);
     drop(sw_b);
     drop(sw_a);
 }
 
-#[cfg(all(feature = "skia-metal", target_os = "macos"))]
-#[test]
-fn sync_gpu_context_none_evicts_nonzero_tag_non_gpu_images_and_retains_cpu_images() {
-    let cfg = GpuSurfaceConfig {
-        width: 64,
-        height: 64,
-        preferred_backend: GpuBackendKind::Metal,
-        allow_cpu_fallback: false,
-        ..Default::default()
-    };
-    let mut sw = crate::MetalSwapchain::new_offscreen(cfg).expect("MetalSwapchain");
-    let mut caches = crate::gpu::renderer_cache::SkiaRendererCaches::new();
-    let local_imgs = crate::image_cache::ImageCache::new(4, 1024);
-    local_imgs.insert_raw_rgba("k", 2, 2, vec![200u8; 16]).unwrap();
-    let (slot, decoded) = local_imgs.get_or_decode_with_slot("k").unwrap();
-    let slot = slot.expect("cached slot");
-
-    // Seed a CPU (`context_tag == 0`) raster image entry.
-    assert!(caches.get_or_upload_image_for_slot(Some(slot), &decoded, 0, None).is_some());
-
-    // Activate Metal GPU context -> non-zero `context_tag`, then insert a non-`gpu_backed`
-    // failed-upload raster fallback under that tag.
-    let gpu_tag = {
-        let (_surf, dc) = sw.inner.offscreen_surface_and_context_mut().expect("offscreen");
-        let tag = caches.sync_gpu_context(Some(dc));
-        assert_ne!(tag, 0);
-        tag
-    };
-    assert!(caches.get_or_upload_image_for_slot(Some(slot), &decoded, gpu_tag, None).is_some());
-    assert_eq!(caches.stats().image_entries, 2);
-
-    // GPU -> CPU switch (`sync_gpu_context(None)`) evicts all `context_tag != 0` entries even
-    // when `gpu_backed == false`, while preserving `context_tag == 0` CPU entries.
-    assert_eq!(caches.sync_gpu_context(None), 0);
-    assert_eq!(caches.stats().image_entries, 1);
-    assert!(caches.get_cached_image_by_slot(slot, decoded.id(), 0).is_some());
-    assert!(caches.get_cached_image_by_slot(slot, decoded.id(), gpu_tag).is_none());
-}
-
 #[cfg(feature = "skia-vulkan")]
 #[test]
 fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
-    let _img_guard = lock_shared_image_cache();
     let cfg = GpuSurfaceConfig {
         width: 360,
         height: 250,
@@ -532,7 +445,6 @@ fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
     let (vk_sw, _buf, fx) = verify_hardware_gpu_parity_and_warm_cache(
         "Vulkan",
         GpuBackendKind::Vulkan,
-        "nve-test://4b-vulkan-parity-img",
         vk_sw,
     );
     // Explicit drop + second swapchain locks Vulkan `DirectContext`-before-`VkDevice` teardown.
@@ -554,7 +466,6 @@ fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 #[test]
 fn d3d12_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
-    let _img_guard = lock_shared_image_cache();
     let cfg = GpuSurfaceConfig {
         width: 360,
         height: 250,
@@ -564,10 +475,9 @@ fn d3d12_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
         ..Default::default()
     };
     let d3d_sw = GpuSwapchain::new_offscreen(cfg).expect("Windows Direct3D 12 swapchain");
-    let (d3d_sw, _buf, mut fx) = verify_hardware_gpu_parity_and_warm_cache(
+    let (d3d_sw, _buf, fx) = verify_hardware_gpu_parity_and_warm_cache(
         "D3D12",
         GpuBackendKind::Direct3D12,
-        "nve-test://4b-d3d12-parity-img",
         d3d_sw,
     );
     drop(d3d_sw);

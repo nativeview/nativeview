@@ -71,6 +71,7 @@ dev = [
     "dep:nve-canvas",
     "dep:nve-canvas-web",
     "dep:nve-date-text-web",
+    "dep:nve-image-web",
     "dep:nve-svg-web",
     "web-host-services",
 ]
@@ -86,6 +87,7 @@ nve-blur-web = { workspace = true, optional = true }
 nve-canvas = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }
 nve-date-text-web = { workspace = true, optional = true }
+nve-image-web = { workspace = true, optional = true }
 nve-svg-web = { workspace = true, optional = true }
 nve-motion-web = { workspace = true }
 nve-web-html = { workspace = true }

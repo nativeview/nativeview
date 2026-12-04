@@ -26,6 +26,7 @@ nve-tables = { workspace = true }
 nve-canvas-skia = { workspace = true }
 nve-charts-skia = { workspace = true }
 nve-gauge-skia = { workspace = true }
+nve-image-skia = { workspace = true }
 nve-motion-skia = { workspace = true }
 nve-progress-skia = { workspace = true }
 nve-svg-skia = { workspace = true }

@@ -56,20 +56,15 @@ mod skia_recovery_tests {
 
     use nve_abi::ColorRgba;
     use nve_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
-    use nve_backend_skia::image_cache::ImageCache;
     use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::text::TextAlign;
     use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp};
     use nve_engine::LayoutRect;
     use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
-    use nve_tables::tables::{ImageFit, ImageSampling};
 
     use super::{count_allocs, SERIAL_TEST};
 
-    fn build_rich_scene(img_key: &str) -> DisplayList {
-        ImageCache::shared()
-            .insert_raw_rgba(img_key, 8, 8, vec![180u8; 8 * 8 * 4])
-            .expect("insert image");
+    fn build_rich_scene() -> DisplayList {
         DisplayList {
             ops: vec![
                 PaintOp::DrawShadow {
@@ -93,14 +88,6 @@ mod skia_recovery_tests {
                             GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                         ],
                     )),
-                },
-                PaintOp::DrawImage {
-                    rect: LayoutRect { x: 144.0, y: 12.0, width: 32.0, height: 32.0 },
-                    radius: 4.0,
-                    src: img_key.to_owned(),
-                    fit: ImageFit::Cover,
-                    sampling: ImageSampling::Auto,
-                    resolved: ImageCache::shared().resolve_cached_handle(img_key),
                 },
                 PaintOp::DrawText {
                     rect: LayoutRect { x: 10.0, y: 82.0, width: 190.0, height: 24.0 },
@@ -212,8 +199,7 @@ mod skia_recovery_tests {
     #[test]
     fn synthetic_multi_round_context_loss_recovers_bit_identical_and_zero_alloc_steady_state() {
         let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let img_key = "nve-test://ctx-loss-synthetic";
-        let dl = build_rich_scene(img_key);
+        let dl = build_rich_scene();
         let clear = ColorRgba::rgb(15, 23, 42);
 
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -245,12 +231,6 @@ mod skia_recovery_tests {
                 ],
                 "teardown drop order must strictly evict -> abandon -> drop surface -> drop device"
             );
-            // Global CPU ImageCache survives GPU teardown untouched.
-            assert!(
-                ImageCache::shared().resolve_cached_handle(img_key).is_some(),
-                "CPU ImageCache entry must survive GPU context teardown"
-            );
-
             presenter = FaultInjectingCpuPresenter::new(220, 120, Arc::clone(&log));
             presenter.render(&dl, clear).expect("recovered render");
             let mut recovered = PixelBuffer::new(220, 120);
@@ -284,8 +264,7 @@ mod skia_recovery_tests {
             GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain, MemoryPressureLevel,
         };
 
-        let img_key = "nve-test://ctx-loss-metal";
-        let dl = build_rich_scene(img_key);
+        let dl = build_rich_scene();
         let clear = ColorRgba::rgb(15, 23, 42);
         let cfg = GpuSurfaceConfig {
             width: 220,

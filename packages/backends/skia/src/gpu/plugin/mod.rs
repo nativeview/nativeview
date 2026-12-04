@@ -8,6 +8,8 @@
 //! (plugins draw only raster or lazy images), so they are GPU-context independent and survive
 //! context loss.
 
+pub(crate) mod direct;
+
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba};
 use skia_safe::{Canvas, ClipOp, Matrix, Paint, Picture, PictureRecorder, Rect};

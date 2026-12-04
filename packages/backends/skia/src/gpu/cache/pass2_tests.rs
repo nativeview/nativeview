@@ -14,16 +14,13 @@ use std::sync::Arc;
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{ImageFit, ImageSampling, Layout, TextInput, Typography};
+use nve_tables::tables::{Layout, TextInput, Typography};
 
-use super::cache_parity_tests::{
-    lock_shared_image_cache, register_checker_image,
-    CountingPluginSystem, ParityPlugin,
-};
+use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::renderer_cache::{
     MAX_BASE_TYPEFACES, MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, MAX_SHADOW_TILES,
-    MAX_SHADOW_TILE_BYTES, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, MAX_SKIA_PLUGINS,
-    MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES,
+    MAX_SHADOW_TILE_BYTES, MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS,
+    MAX_TEXT_BLOB_BYTES,
 };
 use super::super::*;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
@@ -320,8 +317,6 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
 
 #[test]
 fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
-    let _img_guard = lock_shared_image_cache();
-    crate::image_cache::ImageCache::shared().clear();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let plugin_nodes: Vec<NodeId> = {
@@ -353,16 +348,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             color: ColorRgba::WHITE,
         }];
         if i < 300 {
-            let img_key = format!("nve-test://churn-img-{i}");
-            register_checker_image(&img_key, [(i & 255) as u8, 40, 80, 255], [20, 200, 120, 255]);
-            ops.push(PaintOp::DrawImage {
-                rect: LayoutRect { x: 4.0, y: 4.0, width: 16.0, height: 16.0 },
-                radius: 0.0,
-                src: img_key,
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::Auto,
-                resolved: None,
-            });
             ops.push(PaintOp::Plugin {
                 node_id: plugin_nodes[i as usize],
                 rect: LayoutRect { x: 24.0, y: 4.0, width: 16.0, height: 16.0 },
@@ -397,8 +382,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             assert!(s.typeface_entries <= MAX_BASE_TYPEFACES);
             assert!(s.text_blob_entries <= MAX_TEXT_BLOBS);
             assert!(s.text_blob_bytes <= MAX_TEXT_BLOB_BYTES);
-            assert!(s.image_entries <= MAX_SKIA_IMAGES);
-            assert!(s.image_bytes <= MAX_SKIA_IMAGE_BYTES);
             assert!(s.plugin_entries <= MAX_SKIA_PLUGINS);
             assert!(s.plugin_bytes <= MAX_SKIA_PLUGIN_BYTES);
             assert!(s.mask_filter_entries <= MAX_MASK_FILTERS);
@@ -411,7 +394,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     let s = surface.cache_stats();
     assert!(s.evictions >= 7_900);
     assert_eq!(s.text_blob_entries, MAX_TEXT_BLOBS);
-    assert_eq!(s.image_entries, MAX_SKIA_IMAGES);
     assert_eq!(s.plugin_entries, 300, "300 plugin pictures fit the picture cache");
     assert_eq!(s.mask_filter_entries, MAX_MASK_FILTERS);
     assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);

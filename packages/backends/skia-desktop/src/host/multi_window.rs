@@ -47,7 +47,7 @@ pub enum HostWakeEvent {
     SystemWake,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MemoryPressure(MemoryPressureLevel),
-    ImageDecoded,
+    PluginInvalidated,
     ExternalFrame,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     VsyncTick(WindowId),

@@ -54,6 +54,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
+    pub(crate) plugin_wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl DesktopWindowHost<HotAppSlot> {
@@ -266,6 +267,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             macos_observers: None,
             wheel_scratch: Vec::new(),
             proxy: None,
+            plugin_wake_sink: None,
         }
     }
 
@@ -357,10 +359,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             let _ = obs_proxy.send_event(ev);
         })));
 
-        let img_proxy = proxy.clone();
-        nve_backend_skia::ImageCache::shared().set_wake_sink(Some(Arc::new(move || {
-            let _ = img_proxy.send_event(HostWakeEvent::ImageDecoded);
-        })));
+        let plugin_proxy = proxy.clone();
+        let plugin_sink: Arc<dyn Fn() + Send + Sync> = Arc::new(move || { let _ = plugin_proxy.send_event(HostWakeEvent::PluginInvalidated); });
+        self.plugin_wake_sink = Some(Arc::clone(&plugin_sink));
+        self.set_all_plugin_wake_sinks(Some(plugin_sink));
 
         if let Some(primary) = self.primary_session.as_mut() {
             let remote_proxy = proxy;
@@ -372,10 +374,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let res = event_loop
             .run_app(&mut self)
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()));
-        nve_backend_skia::ImageCache::shared().set_wake_sink(None);
+        self.plugin_wake_sink = None;
+        self.set_all_plugin_wake_sinks(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
         res
+    }
+
+    pub(crate) fn set_all_plugin_wake_sinks(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
+        if let Some(p) = self.primary_session.as_mut() { p.backend_mut().set_plugin_wake_sink(sink.clone()); }
+        for sw in self.windows.values_mut() { sw.session.backend_mut().set_plugin_wake_sink(sink.clone()); }
+        for hs in self.headless_surfaces.values_mut() { hs.backend_mut().set_plugin_wake_sink(sink.clone()); }
     }
 
     pub(crate) fn window_id_for_surface(&self, surface_id: SurfaceId) -> Option<WindowId> {
@@ -392,6 +401,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if session.host_bridge.is_none() {
             session.attach_host_bridge(Arc::clone(&self.host_services));
         }
+        if let Some(ref s) = self.plugin_wake_sink { session.backend_mut().set_plugin_wake_sink(Some(Arc::clone(s))); }
         let desc = presentation
             .descriptor()
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?
@@ -549,7 +559,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
         self.host_services.on_host_drop();
-        nve_backend_skia::ImageCache::shared().set_wake_sink(None);
+        self.plugin_wake_sink = None;
+        self.set_all_plugin_wake_sinks(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
     }
@@ -616,7 +627,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             }
             HostWakeEvent::SystemWake => self.handle_system_wake(),
             HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
-            HostWakeEvent::ImageDecoded => self.handle_image_decoded(),
+            HostWakeEvent::PluginInvalidated => self.handle_plugin_invalidated(),
             HostWakeEvent::ExternalFrame => self.handle_external_frame(),
             HostWakeEvent::VsyncTick(window_id) => self.handle_vsync_tick(window_id),
         }

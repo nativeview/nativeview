@@ -10,7 +10,7 @@ use nve_layout::{
 };
 use nve_store::{ChangeSet, NodeId, NveTable, ResourceId};
 use nve_tables::semantics::is_subtree_closed_overlay;
-use nve_tables::tables::{Image, Interaction, Position, TextContent, TextInput, Visual};
+use nve_tables::tables::{Interaction, Position, TextContent, TextInput, Visual};
 
 use super::SkiaStackingStyleSource;
 use crate::retained::{
@@ -214,7 +214,7 @@ impl CompositorScene {
                 }
             };
 
-            for slot in [Visual::slot(), Image::slot(), Interaction::slot()] {
+            for slot in [Visual::slot(), Interaction::slot()] {
                 env.store
                     .for_each_owner_referencing_resources(slot, res_changed, |id| {
                         if let Some(target) = lift_inline_to_paragraph(env, id) {

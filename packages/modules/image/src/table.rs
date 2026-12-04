@@ -6,7 +6,8 @@ use nve_abi::Key64;
 use nve_media_fit::{ImageFit, ImageSampling};
 use nve_store::{
     read_bytes_words, read_str_words_unchecked, validate_bytes_words, validate_str_words,
-    write_bytes_words, write_str_words, FlatResource, NveTable, Res, Rgba, Str, ValidatedWords,
+    write_bytes_words, write_str_words, FlatResource, NodeStore, NveTable, Res, ResourceId, Rgba,
+    Str, ValidatedWords,
 };
 
 const MAX_STRING_BYTES: usize = 256 * 1024;
@@ -112,6 +113,25 @@ pub struct Image {
 }
 
 const _: () = assert!(Image::DESC.words() == 7);
+
+/// Reads an `nve.res.image_src` flat resource by [`ImageSrc::KIND`], succeeding both for native
+/// [`ImageSrc`] entries and for binary-identical `nve.res.image_src` entries written by another
+/// Rust type with the same wire layout (`0`-alloc).
+#[inline]
+pub fn read_image_src(store: &NodeStore, id: ResourceId) -> Option<ImageSrcView<'_>> {
+    if id.is_none() {
+        return None;
+    }
+    if let Some(view) = store.resource::<ImageSrc>(id) {
+        return Some(view);
+    }
+    if store.resources().kind(id) != Some(ImageSrc::KIND) {
+        return None;
+    }
+    let words = store.resources().raw_words(id)?;
+    let validated = ValidatedWords::<ImageSrc>::try_new(words)?;
+    Some(ImageSrc::view(validated))
+}
 
 #[cfg(test)]
 mod tests {

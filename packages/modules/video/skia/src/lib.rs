@@ -6,14 +6,16 @@
 use std::sync::Arc;
 
 use nve_backend_skia::{
-    ExternalMirrorMode, ExternalTextureBinding, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    ExternalMirrorMode, ExternalTextureBinding, ExternalTextureQuery, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem, TextureFilter, TextureRects,
 };
+use nve_engine::LayoutRect;
+use nve_media_fit::{compute_placement, ImageFit, ImageSampling};
 use nve_resources::external_frame::{
     ExternalFrameHub, ExternalFrameLease, ExternalFrameSource, ExternalSourceHandle,
     ExternalTextureId, FrameWakeFn, LatestFrameSlot,
 };
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::ImageFit;
 use nve_video::{VideoPlayer, VideoResizeMode};
 
 /// High-bit namespace tag isolating video session [`ExternalTextureId`]s from other capabilities.
@@ -122,6 +124,16 @@ const RESIZE_MODE_TO_IMAGE_FIT: [ImageFit; 3] = [
     ImageFit::Fill,
 ];
 
+#[inline]
+const fn sampling_to_filter(sampling: ImageSampling) -> TextureFilter {
+    match sampling {
+        ImageSampling::Auto => TextureFilter::Auto,
+        ImageSampling::Nearest => TextureFilter::Nearest,
+        ImageSampling::Linear => TextureFilter::Linear,
+        ImageSampling::High => TextureFilter::Mipmap,
+    }
+}
+
 const _: () = {
     assert!(VideoResizeMode::Contain as usize == 0);
     assert!(VideoResizeMode::Cover as usize == 1);
@@ -145,16 +157,28 @@ impl SkiaTableSystem for VideoSkiaSystem {
     }
 
     #[inline]
-    fn external_texture(&self, store: &NodeStore, node: NodeId) -> Option<ExternalTextureBinding> {
+    fn external_texture(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        rect: LayoutRect,
+        query: &mut ExternalTextureQuery<'_>,
+    ) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<VideoPlayer>(node)?;
         let texture_id = video_session_texture_id(row.session_id());
         if !texture_id.is_valid() {
             return None;
         }
+        let (eff_w, eff_h) = query.acquire_oriented_size(texture_id, None)?;
+        let fit = RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize];
+        let p = compute_placement(rect.x, rect.y, rect.width, rect.height, eff_w, eff_h, fit)?;
         Some(ExternalTextureBinding {
             texture_id,
-            fit: RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize],
-            sampling: row.sampling(),
+            rects: TextureRects {
+                src: [p.src_x, p.src_y, p.src_w, p.src_h],
+                dst: [p.dst_x, p.dst_y, p.dst_w, p.dst_h],
+            },
+            filter: sampling_to_filter(row.sampling()),
             mirror: ExternalMirrorMode::Auto,
             quarter_turns: None,
         })
@@ -209,38 +233,27 @@ mod tests {
         tx.commit_into(&mut changes);
 
         let sys = VideoSkiaSystem::new();
+        let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
+        let q = || ExternalTextureQuery::fixed_size(200, 100);
         assert!(sys.is_external_texture_system());
-        assert_eq!(sys.external_texture(&store, unbound), None);
-        assert_eq!(
-            sys.external_texture(&store, contain),
-            Some(ExternalTextureBinding {
-                texture_id: video_session_texture_id(5),
-                fit: ImageFit::Contain,
-                sampling: ImageSampling::Auto,
-                mirror: ExternalMirrorMode::Auto,
-                quarter_turns: None,
-            })
-        );
-        assert_eq!(
-            sys.external_texture(&store, cover),
-            Some(ExternalTextureBinding {
-                texture_id: video_session_texture_id(6),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Nearest,
-                mirror: ExternalMirrorMode::Auto,
-                quarter_turns: None,
-            })
-        );
-        assert_eq!(
-            sys.external_texture(&store, fill),
-            Some(ExternalTextureBinding {
-                texture_id: video_session_texture_id(7),
-                fit: ImageFit::Fill,
-                sampling: ImageSampling::High,
-                mirror: ExternalMirrorMode::Auto,
-                quarter_turns: None,
-            })
-        );
+        assert_eq!(sys.external_texture(&store, unbound, rect, &mut q()), None);
+
+        let b_contain = sys.external_texture(&store, contain, rect, &mut q()).unwrap();
+        assert_eq!(b_contain.texture_id, video_session_texture_id(5));
+        assert_eq!(b_contain.filter, TextureFilter::Auto);
+        assert_eq!(b_contain.rects.dst, [0.0, 25.0, 100.0, 50.0]);
+
+        let b_cover = sys.external_texture(&store, cover, rect, &mut q()).unwrap();
+        assert_eq!(b_cover.texture_id, video_session_texture_id(6));
+        assert_eq!(b_cover.filter, TextureFilter::Nearest);
+        assert_eq!(b_cover.rects.src, [50.0, 0.0, 100.0, 100.0]);
+        assert_eq!(b_cover.rects.dst, [0.0, 0.0, 100.0, 100.0]);
+
+        let b_fill = sys.external_texture(&store, fill, rect, &mut q()).unwrap();
+        assert_eq!(b_fill.texture_id, video_session_texture_id(7));
+        assert_eq!(b_fill.filter, TextureFilter::Mipmap);
+        assert_eq!(b_fill.rects.src, [0.0, 0.0, 200.0, 100.0]);
+        assert_eq!(b_fill.rects.dst, [0.0, 0.0, 100.0, 100.0]);
     }
 
     #[test]

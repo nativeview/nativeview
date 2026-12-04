@@ -1,14 +1,13 @@
-//! Visual, scroll, image, typography, and compositor CSS emission for `NodeStore` word tables.
+//! Visual, scroll, typography, and compositor CSS emission for `NodeStore` word tables.
 
 use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
 use nve_abi::ColorRgba;
 use nve_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, ImageSampling,
-    Interaction, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
-    TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
-    WordBreak,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Interaction, Isolation,
+    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll, ScrollAxes,
+    Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography, UserSelect,
+    Visibility, Visual, WhiteSpace, WordBreak,
 };
 use nve_store::{NodeId, NodeStore, Rgba};
 
@@ -94,15 +93,6 @@ pub(super) fn write_visual_and_typography_css(
         }
         if sc.overflow_anchor() == OverflowAnchor::None {
             out.push_str("overflow-anchor:none;");
-        }
-    }
-
-    if let Some(img) = store.try_row::<Image>(id) {
-        out.push_str("object-fit:");
-        out.push_str(img.fit().keyword());
-        out.push(';');
-        if img.sampling() == ImageSampling::Nearest {
-            out.push_str("image-rendering:pixelated;");
         }
     }
 

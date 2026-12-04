@@ -14,7 +14,6 @@ pub mod font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
-pub use nve_resources::image as image_cache;
 mod paint_op;
 mod pixel_buffer;
 pub mod retained;
@@ -82,15 +81,6 @@ pub use gpu::{
 };
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
-pub use image_cache::{
-    compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
-    compute_scaled_dimensions, decode_encoded_bytes_scaled, decode_image_uri,
-    decode_image_uri_scaled, decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png,
-    peek_image_dimensions,
-    peek_png_dimensions, quantize_decode_bucket, DecodeGeneration, DecodeMode, DecodedImage,
-    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageKeyHash, ImageLookup, ImageSlot,
-    ImageSlotHandle, IMAGE_DECODE_BUCKETS,
-};
 pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
 pub use nve_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
@@ -110,8 +100,10 @@ pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
-    retained_picture_bytes, ExternalMirrorMode, ExternalTextureBinding, FramePaintLayers,
-    PaintLayer, PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
+    retained_picture_bytes, DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode,
+    ExternalTextureBinding, ExternalTextureQuery, FramePaintLayers, PaintLayer, PluginCanvas,
+    PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem, TextureFilter,
+    TextureRects,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{
@@ -200,6 +192,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
+    #[inline] pub fn set_plugin_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) { self.table_registry.set_wake_sink(sink); }
+    #[inline] pub fn clear_plugin_wake_pending(&self) { self.table_registry.clear_wake_pending(); }
+    #[inline] pub fn on_gpu_context_lost(&self) { self.table_registry.on_gpu_context_lost(); }
     #[inline] pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
     #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>) -> nve_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
     #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }

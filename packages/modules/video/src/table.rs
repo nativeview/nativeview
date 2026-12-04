@@ -6,8 +6,8 @@
 //! presentation binding (`session_id`, `fit`, `controls`, `poster_uri`) plus `initial_src` for
 //! SSR / `session_id == 0` bootstrap before hydration binds a live session handle.
 
+pub use nve_media_fit::ImageSampling;
 use nve_store::{NveTable, Str, WordEnum};
-pub use nve_tables::tables::ImageSampling;
 
 /// How video frames are scaled inside the presentation surface bounds.
 #[repr(u8)]

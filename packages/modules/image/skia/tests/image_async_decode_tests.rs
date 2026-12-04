@@ -1,27 +1,29 @@
 //! Integration tests & `CountingAlloc` peak-RAM guards (`[INV:bench-and-alloc-guards]`) for
-//! Slice 1B: zero-copy streaming PNG downscale, bounded Adam7 OOM guard, quantized bucket
-//! hysteresis, generation-fenced async worker pool + re-entrant wake safety, natural-dimension
-//! `ImageFit` placement, `ImageSrc::EncodedBytes` re-hydration after `Critical` trim, and
-//! `SkiaTableRegistry::trim_memory` propagation.
+//! streaming PNG downscale, bounded Adam7 OOM guard, quantized bucket hysteresis, generation-fenced
+//! async worker pool + re-entrant wake safety, natural-dimension `ImageFit` placement,
+//! `ImageSrc::EncodedBytes` re-hydration after `Critical` trim, and `ImageSkiaSystem` registry
+//! propagation (`trim_memory`, `set_wake_sink`).
 
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nve_backend_skia::gpu::MemoryPressureLevel;
-use nve_backend_skia::image_cache::{
-    compute_image_placement_scaled, decode_png_scaled, DecodeMode, ImageCache, ImageLookup,
+use nve_backend_skia::{
+    CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, PixelBuffer, SkiaBackend,
+    SkiaTableRegistry,
 };
-use nve_backend_skia::table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, TableSlot};
-use nve_tables::tables::ImageFit;
+use nve_image::{
+    compute_placement_scaled, decode_png_scaled, DecodeMode, Image, ImageCache, ImageFit,
+    ImageLookup, ImageSrc,
+};
+use nve_image_skia::ImageSkiaSystem;
+use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
 #[path = "support/png_fixtures.rs"]
 mod png_fixtures;
 use png_fixtures::make_split_png;
 
-use nve_test_support::{AllocStats, measure_allocs};
+use nve_test_support::{measure_allocs, AllocStats};
 nve_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
@@ -40,18 +42,11 @@ fn streaming_png_downscale_4000x3000_peak_ram_under_256_kib() {
     assert_eq!(decoded.natural_height(), 3000);
     assert!(!decoded.is_natural_size());
     assert_eq!(decoded.byte_len(), 128 * 96 * 4);
-    eprintln!(
-        "[peak-ram] 4000x3000 -> 128x96 streaming PNG decode: peak_bytes = {} B ({:.1} KiB), output = {} B",
-        peak_bytes,
-        peak_bytes as f64 / 1024.0,
-        decoded.byte_len()
-    );
     assert!(
         peak_bytes <= 256 * 1024,
         "streaming 4000x3000->128x96 PNG decode peaked at {peak_bytes} B (budget <= 262144 B)"
     );
 
-    // Verify box-filtered color accuracy (left = red, right = blue).
     let rgba = decoded.rgba();
     let left_off = (48 * 128 + 16) * 4;
     let right_off = (48 * 128 + 112) * 4;
@@ -64,16 +59,20 @@ fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let adam7_png = make_split_png(1024, 1024, true);
 
-    // <= 256x256 downscale uses bounded box-filter accumulator (<= 1.25 MiB).
     let (small, AllocStats { peak_live_bytes: small_peak, .. }) =
         measure_allocs(|| decode_png_scaled(&adam7_png, Some(128)).expect("Adam7->128"));
     assert_eq!((small.width(), small.height()), (128, 128));
     assert_eq!((small.natural_width(), small.natural_height()), (1024, 1024));
     assert!(small_peak <= 600 * 1024, "Adam7->128 peak {small_peak} B");
-    assert_eq!(&small.rgba()[(64 * 128 + 16) * 4..(64 * 128 + 16) * 4 + 4], &[240, 20, 20, 255]);
-    assert_eq!(&small.rgba()[(64 * 128 + 112) * 4..(64 * 128 + 112) * 4 + 4], &[20, 40, 240, 255]);
+    assert_eq!(
+        &small.rgba()[(64 * 128 + 16) * 4..(64 * 128 + 16) * 4 + 4],
+        &[240, 20, 20, 255]
+    );
+    assert_eq!(
+        &small.rgba()[(64 * 128 + 112) * 4..(64 * 128 + 112) * 4 + 4],
+        &[20, 40, 240, 255]
+    );
 
-    // > 256x256 downscale uses exact-center point sampling directly into RGBA (never 5*u32/px OOM).
     let (medium, AllocStats { peak_live_bytes: med_peak, .. }) =
         measure_allocs(|| decode_png_scaled(&adam7_png, Some(512)).expect("Adam7->512"));
     assert_eq!((medium.width(), medium.height()), (512, 512));
@@ -82,14 +81,20 @@ fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
         med_peak <= 2 * 1024 * 1024,
         "Adam7->512 must stay <= 2 MiB (no 20 B/px accumulator), got {med_peak} B"
     );
-    assert_eq!(&medium.rgba()[(256 * 512 + 32) * 4..(256 * 512 + 32) * 4 + 4], &[240, 20, 20, 255]);
-    assert_eq!(&medium.rgba()[(256 * 512 + 480) * 4..(256 * 512 + 480) * 4 + 4], &[20, 40, 240, 255]);
+    assert_eq!(
+        &medium.rgba()[(256 * 512 + 32) * 4..(256 * 512 + 32) * 4 + 4],
+        &[240, 20, 20, 255]
+    );
+    assert_eq!(
+        &medium.rgba()[(256 * 512 + 480) * 4..(256 * 512 + 480) * 4 + 4],
+        &[20, 40, 240, 255]
+    );
 }
 
 #[test]
 fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let dir = std::env::temp_dir().join(format!("nve_slice1b_hyst_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nve_img_skia_hyst_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("photo_1024x768.png");
     std::fs::write(&path, make_split_png(1024, 768, false)).expect("write temp PNG");
@@ -103,7 +108,6 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     })));
     cache.set_decode_mode(DecodeMode::Async);
 
-    // Cold async miss -> Pending with no placeholder.
     match cache.lookup_or_enqueue_async(&uri, 100.0, 75.0, ImageFit::Contain, || None) {
         ImageLookup::Pending { placeholder } => assert!(placeholder.is_none()),
         other => panic!("expected Pending on cold async miss, got {other:?}"),
@@ -112,8 +116,8 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     assert_eq!(cache.decode_count(), 1);
     assert_eq!(wakes.load(Ordering::SeqCst), 1);
 
-    // Warm hit returns 128x96 bucket with natural_width=1024.
-    let handle_128 = match cache.lookup_or_enqueue_async(&uri, 100.0, 75.0, ImageFit::Contain, || None) {
+    let handle_128 = match cache.lookup_or_enqueue_async(&uri, 100.0, 75.0, ImageFit::Contain, || None)
+    {
         ImageLookup::Hit { handle, image, exact } => {
             assert!(exact);
             assert_eq!((image.width(), image.height()), (128, 96));
@@ -126,7 +130,6 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
         other => panic!("expected warm Hit, got {other:?}"),
     };
 
-    // Lock-free handle fast path allocates 0 times.
     let (ok, AllocStats { allocs, .. }) = measure_allocs(|| {
         let mut live = true;
         for _ in 0..128 {
@@ -137,7 +140,6 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     assert!(ok);
     assert_eq!(allocs, 0, "lock-free is_handle_live + satisfies must allocate 0 times");
 
-    // Sweep target size from 100 -> 128 across 20 frames -> decode_count stays 1 (zero thrash).
     for step in 0..20 {
         let w = 100.0 + (step as f32) * (28.0 / 19.0);
         let h = w * 0.75;
@@ -148,7 +150,6 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     }
     assert_eq!(cache.decode_count(), 1);
 
-    // Upgrade 128 -> 512: immediately returns 128 placeholder + schedules 512 upgrade.
     cache.clear_wake_pending();
     match cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None) {
         ImageLookup::Pending { placeholder } => {
@@ -162,7 +163,6 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     assert_eq!(cache.decode_count(), 2);
     assert_eq!(wakes.load(Ordering::SeqCst), 2);
 
-    // Upgraded hit returns 512x384 sharp bucket.
     match cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None) {
         ImageLookup::Hit { handle, image, exact } => {
             assert!(exact);
@@ -178,7 +178,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
 
 #[test]
 fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
-    let dir = std::env::temp_dir().join(format!("nve_slice1b_gen_{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("nve_img_skia_gen_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create temp dir");
     let png = make_split_png(512, 384, false);
     let mut uris = Vec::with_capacity(64);
@@ -190,7 +190,6 @@ fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
 
     let cache = Arc::new(ImageCache::new(128, 64 * 1024 * 1024));
     let reentrant_ref = Arc::clone(&cache);
-    // Re-entrant wake callback calling cache methods proves wake fires strictly outside all locks.
     cache.set_wake_sink(Some(Arc::new(move || {
         let _ = reentrant_ref.len();
         reentrant_ref.trim_memory(MemoryPressureLevel::Moderate);
@@ -200,7 +199,6 @@ fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
         let _ = cache.advance_frame_epoch();
         let _ = cache.lookup_or_enqueue_async(uri, 128.0, 96.0, ImageFit::Contain, || None);
     }
-    // Critical trim mid-flight bumps generation and discards all queued work.
     let gen_before = cache.generation();
     cache.trim_memory(MemoryPressureLevel::Critical);
     assert!(cache.generation() != gen_before);
@@ -216,34 +214,26 @@ fn generation_fence_cancellation_and_reentrant_wake_never_deadlock() {
 
 #[test]
 fn natural_dimension_placement_scaled_and_small_icon_skip() {
-    // 4000x3000 natural decoded at 128x96 drawn into 500x400 box:
-    // - ScaleDown evaluates 4000 > 500 => Contain (500x375), NOT unscaled 128x96!
-    let box_rect = LayoutRect {
-        x: 0.0,
-        y: 0.0,
-        width: 500.0,
-        height: 400.0,
-    };
-    let sd = compute_image_placement_scaled(box_rect, 4000, 3000, 128, 96, ImageFit::ScaleDown)
+    let sd = compute_placement_scaled(0.0, 0.0, 500.0, 400.0, 4000, 3000, 128, 96, ImageFit::ScaleDown)
         .expect("ScaleDown placement");
     assert!((sd.dst_w - 500.0).abs() < 0.01);
     assert!((sd.dst_h - 375.0).abs() < 0.01);
     assert!((sd.src_w - 128.0).abs() < 0.01);
     assert!((sd.src_h - 96.0).abs() < 0.01);
 
-    // - ImageFit::None clips center 500x400 of natural 4000x3000 and maps src into 128x96 coords.
-    let none = compute_image_placement_scaled(box_rect, 4000, 3000, 128, 96, ImageFit::None)
+    let none = compute_placement_scaled(0.0, 0.0, 500.0, 400.0, 4000, 3000, 128, 96, ImageFit::None)
         .expect("None placement");
     assert!((none.dst_w - 500.0).abs() < 0.01);
     assert!((none.dst_h - 400.0).abs() < 0.01);
     assert!((none.src_w - 16.0).abs() < 0.1, "expected 500/4000*128=16, got {}", none.src_w);
     assert!((none.src_h - 12.8).abs() < 0.1, "expected 400/3000*96=12.8, got {}", none.src_h);
 
-    // Small UI icon (<= 256px) skips downscaling completely even for 32x32 target.
     let icon_png = make_split_png(128, 128, false);
     let cache = ImageCache::new(16, 4 * 1024 * 1024);
     cache.set_decode_mode(DecodeMode::Sync);
-    match cache.lookup_or_enqueue_for_draw("icon://128", 32.0, 32.0, ImageFit::Contain, || Some(&icon_png)) {
+    match cache.lookup_or_enqueue_for_draw("icon://128", 32.0, 32.0, ImageFit::Contain, || {
+        Some(&icon_png)
+    }) {
         ImageLookup::Hit { handle, image, .. } => {
             assert_eq!((image.width(), image.height()), (128, 128));
             assert!(image.is_natural_size());
@@ -256,54 +246,35 @@ fn natural_dimension_placement_scaled_and_small_icon_skip() {
 }
 
 #[test]
-fn table_registry_trim_memory_propagates_to_plugins() {
-    struct SpyPlugin {
-        seen: Arc<Mutex<Vec<MemoryPressureLevel>>>,
-    }
-    impl SkiaTableSystem for SpyPlugin {
-        fn slot(&self) -> TableSlot {
-            TableSlot(42)
-        }
-        fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
-            false
-        }
-        fn trim_memory(&self, level: MemoryPressureLevel) {
-            self.seen.lock().unwrap_or_else(|e| e.into_inner()).push(level);
-        }
-    }
+fn registry_wake_sink_and_trim_propagate_into_image_skia_system() {
+    let cache = Arc::new(ImageCache::new(16, 4 * 1024 * 1024));
+    cache.insert_raw_rgba("k://a", 8, 8, vec![200u8; 8 * 8 * 4]).unwrap();
+    assert_eq!(cache.len(), 1);
 
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let w_cb = Arc::clone(&wakes);
     let mut reg = SkiaTableRegistry::new();
-    reg.register(SpyPlugin {
-        seen: Arc::clone(&seen),
-    });
-    reg.trim_memory(MemoryPressureLevel::Moderate);
-    reg.trim_memory(MemoryPressureLevel::Background);
+    reg.register(ImageSkiaSystem::with_cache(Arc::clone(&cache)));
+    reg.set_wake_sink(Some(Arc::new(move || {
+        w_cb.fetch_add(1, Ordering::SeqCst);
+    })));
     reg.trim_memory(MemoryPressureLevel::Critical);
-    assert_eq!(
-        *seen.lock().unwrap_or_else(|e| e.into_inner()),
-        vec![
-            MemoryPressureLevel::Moderate,
-            MemoryPressureLevel::Background,
-            MemoryPressureLevel::Critical,
-        ]
-    );
+    assert_eq!(cache.len(), 0);
+    assert_eq!(wakes.load(Ordering::SeqCst), 1);
+    reg.clear_wake_pending();
+    cache.clear();
+    assert_eq!(wakes.load(Ordering::SeqCst), 2);
 }
 
 #[test]
 fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::gpu::CpuSkiaSurface;
-    use nve_backend_skia::PixelBuffer;
-    use nve_backend_skia::{GpuSurfaceBackend, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, Rgba};
-    use nve_tables::tables::{Image, ImageSrc, Layout, Visual};
+    use nve_tables::tables::{Layout, Visual};
 
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let shared = ImageCache::shared();
-    let prev_mode = shared.decode_mode();
-    shared.set_decode_mode(DecodeMode::Sync);
+    let local_cache = Arc::new(ImageCache::new(32, 16 * 1024 * 1024));
+    local_cache.set_decode_mode(DecodeMode::Sync);
 
     let png_bytes = make_split_png(64, 64, false);
     let mut store = NodeStore::new();
@@ -313,8 +284,7 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
         tx.edit::<Layout>(NodeId::ROOT)
             .width(Length::points(64.0))
             .height(Length::points(64.0));
-        tx.edit::<Visual>(NodeId::ROOT)
-            .background(Rgba(0xFF00_0000));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba(0xFF00_0000));
         let img_node = tx.create();
         tx.set_children(NodeId::ROOT, &[img_node]);
         tx.edit::<Layout>(img_node)
@@ -330,6 +300,7 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     }
 
     let mut backend = SkiaBackend::new();
+    backend.register_table_system(ImageSkiaSystem::with_cache(Arc::clone(&local_cache)));
     backend.set_viewport(
         SurfaceId::from_raw_or_null(1),
         Viewport {
@@ -353,7 +324,6 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     let mut frame1 = PixelBuffer::new(64, 64);
     surface.copy_to_pixel_buffer(&mut frame1).expect("readback 1");
 
-    // Verify red left / blue right pixels actually painted from EncodedBytes (`PixelBuffer` packs `0x00RRGGBB`).
     let px_rgb = |buf: &PixelBuffer, x: usize, y: usize| -> (u8, u8, u8) {
         let w = buf.pixels()[y * 64 + x];
         (((w >> 16) & 0xFF) as u8, ((w >> 8) & 0xFF) as u8, (w & 0xFF) as u8)
@@ -363,12 +333,10 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     assert!(p_left.0 > 200 && p_left.2 < 50, "expected red left pixel, got {p_left:?}");
     assert!(p_right.2 > 200 && p_right.0 < 50, "expected blue right pixel, got {p_right:?}");
 
-    // Critical trim purges BOTH ImageCache AND SkiaRendererCaches completely.
-    shared.trim_memory(MemoryPressureLevel::Critical);
+    backend.table_registry().trim_memory(MemoryPressureLevel::Critical);
     surface.trim_memory(MemoryPressureLevel::Critical);
-    assert_eq!(shared.len(), 0);
+    assert_eq!(local_cache.len(), 0);
 
-    // Frame 2 re-renders the exact same cached scene without mutating chunks -> seamless re-hydration!
     surface
         .render_scene_cached_with_overlays(
             backend.scene(),
@@ -385,6 +353,4 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
         frame2.pixels(),
         "EncodedBytes image must re-hydrate bit-identically from NodeStore after Critical trim"
     );
-
-    shared.set_decode_mode(prev_mode);
 }

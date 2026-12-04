@@ -5,7 +5,7 @@ use std::ops::BitOr;
 use std::sync::Arc;
 
 use nve_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
-use nve_tables::tables::{Accessibility, AriaRole, Image, Link, TextContent, TextInput};
+use nve_tables::tables::{Accessibility, AriaRole, Link, TextContent, TextInput};
 use nve_store::{IndexVec, NodeId, NodeIndex, NodeStore, TableSet, TableSlot};
 
 use super::WebSystemCommitCtx;
@@ -233,7 +233,7 @@ impl WebTableRegistry {
     }
 
     /// Resolves the element tag & optional namespace for `node` across registered plugins first,
-    /// then core tables (`Image > TextInput > Link > Semantics > Accessibility(Button/Heading) > TextContent > div`).
+    /// then core tables (`TextInput > Link > Semantics > Accessibility(Button/Heading) > TextContent > div`).
     #[inline]
     pub fn resolve_tag<'a>(&self, store: &'a NodeStore, node: NodeId) -> (&'a str, Option<&'static str>) {
         self.resolve_tag_with_active(store, node, self.active_mask(store, node))
@@ -251,9 +251,6 @@ impl WebTableRegistry {
             sys.tag_name(store, node).map(|tag| (tag, sys.namespace()))
         }) {
             return found;
-        }
-        if store.has::<Image>(node) {
-            return ("img", None);
         }
         if let Some(ti) = store.try_row::<TextInput>(node) {
             return (if ti.multiline() { "textarea" } else { "input" }, None);

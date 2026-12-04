@@ -28,7 +28,9 @@ pub mod traits;
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     nve_web_html_web::register_web_html_systems(registry);
-    registry.register(nve_canvas_web::CanvasWebSystem::new());
+    registry
+        .register(nve_image_web::ImageWebSystem)
+        .register(nve_canvas_web::CanvasWebSystem::new());
 }
 pub mod ui;
 pub mod virtual_list;

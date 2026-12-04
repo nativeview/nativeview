@@ -6,16 +6,14 @@
 //! `SkiaRendererCaches::evict_gpu_entries` (`[INV:gpu-context-loss-drop-order]`).
 
 use nve_engine::LayoutRect;
-use nve_layout::image_place::{compute_image_placement_scaled, ImageDrawPlacement};
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
 use nve_resources::external_frame::{FrameBackingKind, FramePixelFormat, FrameTransfer};
 use nve_resources::external_frame::{with_decoded_cpu_frame, CpuPixelLayout, ExternalFrame, ExternalFrameLease, ExternalFrameRegistry, ExternalTextureId};
-use nve_store::{NodeId, Rgba};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext};
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
 use skia_safe::ColorSpace;
-use skia_safe::{canvas::SrcRectConstraint, images, AlphaType, Canvas, ColorType, Data, Image, ImageInfo, MipmapMode, Paint, Rect, SamplingOptions};
+use skia_safe::{canvas::SrcRectConstraint, images, AlphaType, Canvas, ColorType, CubicResampler, Data, FilterMode, Image, ImageInfo, MipmapMode, Paint, Rect, SamplingOptions};
 
 #[cfg(any(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")), all(feature = "skia-d3d", target_os = "windows"), feature = "skia-vulkan"))]
 mod color;
@@ -39,12 +37,8 @@ use self::metal::{import_metal_frame, MetalDeviceHandle, MetalTextureCacheOwner,
 #[cfg(feature = "skia-vulkan")]
 use self::vulkan::{import_vulkan_frame, VulkanExternalContext, VulkanTextureHandles};
 use super::renderer_cache::SkiaRendererCaches;
-use super::skia_image::{compute_ctm_sampling_flags, resolve_skia_sampling};
 use super::skia_primitives::{apply_clip, rect_is_valid};
-use super::SkiaPluginContext;
-use crate::table_system::{ExternalTextureBinding, PluginTextCtx, SkiaPaintPhase};
-use crate::text::CosmicTextEngine;
-use skia_safe::FontMgr;
+use crate::table_system::{ExternalTextureBinding, TextureFilter, TextureRects};
 
 const MAX_EXTERNAL_TEXTURES: usize = 32;
 const STALE_EXTERNAL_TEXTURE_FRAMES: u64 = 2;
@@ -371,7 +365,7 @@ impl ExternalTextureCache {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn resolve_image(
+    pub(super) fn resolve_texture(
         &mut self,
         texture_id: ExternalTextureId,
         lease: ExternalFrameLease,
@@ -482,41 +476,52 @@ impl ExternalTextureCache {
     }
 }
 
-/// Dispatches `LocalPaintOp::Plugin` / `PaintOp::Plugin`: uses precomputed `u128` bitmasks so
-/// nodes with no external-texture plugin go straight to `PluginPictureCache` in one mask check.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_plugin_op(
-    canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
-    caches: &mut SkiaRendererCaches, image_paint: &Paint, node_id: NodeId,
-    plugin_epoch: u64, phase: SkiaPaintPhase, rect: LayoutRect, radius: f32,
-    inherited_text_color: Rgba, context_tag: u32, plugins: SkiaPluginContext<'_>,
-    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-    mut direct_context: Option<&mut DirectContext>,
-) {
-    let (store, registry) = plugins;
-    let draw_pictures = |c: &mut SkiaRendererCaches, paint_mask: u128| {
-        let mut tc = PluginTextCtx { font_mgr, text_engine, base_typefaces: &mut c.base_typefaces, shaped_scratch: &mut c.shaped_scratch, typeface_hits: &mut c.stats.typeface_hits, typeface_misses: &mut c.stats.typeface_misses };
-        c.plugins.draw(canvas, node_id, plugin_epoch, phase, paint_mask, rect, inherited_text_color, plugins, Some(&mut tc));
-    };
-    let phase_mask = registry.active_phase_mask(store, node_id, phase);
-    let ext_mask = phase_mask & registry.external_texture_mask();
-    if ext_mask == 0 {
-        draw_pictures(caches, phase_mask);
-        return;
+#[inline]
+fn ctm_sampling_flags(
+    canvas: &Canvas, dst_w: f32, dst_h: f32, src_w: f32, src_h: f32, allow_exact: bool,
+) -> (bool, bool) {
+    let m = canvas.local_to_device();
+    let (m00, m10, m01, m11) = (m.rc(0, 0), m.rc(1, 0), m.rc(0, 1), m.rc(1, 1));
+    let (m30, m31, m33) = (m.rc(3, 0), m.rc(3, 1), m.rc(3, 3));
+    let (dst_phys_w, dst_phys_h) = (dst_w * m00.hypot(m10), dst_h * m01.hypot(m11));
+    if !dst_phys_w.is_finite() || !dst_phys_h.is_finite() || dst_phys_w <= 1e-4 || dst_phys_h <= 1e-4 {
+        return (false, false);
     }
-    registry.for_each_in_mask(ext_mask, |sys| {
-        if let Some(binding) = sys.external_texture(store, node_id) {
-            draw_external_texture(
-                canvas, caches, image_paint, rect, radius, registry.external_frames(),
-                binding, context_tag,
-                #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-                direct_context.as_deref_mut(),
-            );
+    let no_persp = m30.abs() < 1e-4 && m31.abs() < 1e-4 && (m33 - 1.0).abs() < 1e-4;
+    let axis_pos = no_persp && m10.abs() < 1e-4 && m01.abs() < 1e-4 && m00 > 0.0 && m11 > 0.0;
+    let is_exact = allow_exact
+        && axis_pos
+        && (dst_phys_w - src_w).abs() < 0.01
+        && (dst_phys_h - src_h).abs() < 0.01;
+    let mut is_minifying = dst_phys_w + 0.5 < src_w || dst_phys_h + 0.5 < src_h;
+    if !is_minifying && src_w > 0.0 && src_h > 0.0 {
+        let (sx, sy) = (dst_w / src_w, dst_h / src_h);
+        let (ux, uy, vx, vy) = (m00 * sx, m10 * sx, m01 * sy, m11 * sy);
+        let dot = ux * vx + uy * vy;
+        if dot.abs() > 1e-4 {
+            let (a, b) = (ux * ux + uy * uy, vx * vx + vy * vy);
+            let disc = ((a - b) * (a - b) + 4.0 * dot * dot).sqrt();
+            let sigma_min = (0.5 * (a + b - disc)).max(0.0).sqrt();
+            let min_src = src_w.min(src_h);
+            is_minifying = sigma_min * min_src + 0.5 < min_src;
         }
-    });
-    let paint_mask = phase_mask & !ext_mask;
-    if paint_mask != 0 {
-        draw_pictures(caches, paint_mask);
+    }
+    (is_exact, is_minifying)
+}
+
+#[inline]
+fn resolve_texture_filter(filter: TextureFilter, is_exact: bool, is_minifying: bool) -> SamplingOptions {
+    match (filter, is_exact, is_minifying) {
+        (TextureFilter::Nearest, _, _) | (TextureFilter::Auto | TextureFilter::Mipmap, true, _) => {
+            SamplingOptions::new(FilterMode::Nearest, MipmapMode::None)
+        }
+        (TextureFilter::Auto | TextureFilter::Mipmap, false, true) => {
+            SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear)
+        }
+        (TextureFilter::Linear, _, _) | (TextureFilter::Auto, false, false) => {
+            SamplingOptions::new(FilterMode::Linear, MipmapMode::None)
+        }
+        (TextureFilter::Mipmap, false, false) => SamplingOptions::from(CubicResampler::mitchell()),
     }
 }
 
@@ -559,30 +564,43 @@ fn maybe_upgrade_entry_mipmaps(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_external_texture(
+pub(crate) fn draw_external_texture(
     canvas: &Canvas, caches: &mut SkiaRendererCaches, image_paint: &Paint, rect: LayoutRect,
     radius: f32, frame_registry: &ExternalFrameRegistry, binding: ExternalTextureBinding,
+    preacquired: Option<(ExternalTextureId, ExternalFrameLease)>,
     context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&mut DirectContext>,
 ) {
     if !rect_is_valid(rect) || !binding.texture_id.is_valid() { return; }
-    let Some(lease) = frame_registry.acquire_latest(binding.texture_id) else {
-        caches.external_textures.evict_texture(binding.texture_id);
+    let [_, _, src_w, src_h] = binding.rects.src;
+    let [_, _, dst_w, dst_h] = binding.rects.dst;
+    if !src_w.is_finite() || !src_h.is_finite() || !dst_w.is_finite() || !dst_h.is_finite()
+        || src_w <= 0.0 || src_h <= 0.0 || dst_w <= 0.0 || dst_h <= 0.0
+    {
         return;
+    }
+    let lease = match preacquired {
+        Some((tid, l)) if tid == binding.texture_id => l,
+        _ => match frame_registry.acquire_latest(binding.texture_id) {
+            Some(l) => l,
+            None => {
+                caches.external_textures.evict_texture(binding.texture_id);
+                return;
+            }
+        },
     };
     let frame = *lease.frame();
     let total_turns = binding.quarter_turns.unwrap_or((frame.rotation_deg / 90) as u8) & 3;
     let mirror_x = binding.mirror.resolve(frame.is_mirrored());
     let (eff_w, eff_h) = if total_turns & 1 == 1 { (frame.height, frame.width) } else { (frame.width, frame.height) };
-    let Some(p) = compute_image_placement_scaled(rect, eff_w, eff_h, eff_w, eff_h, binding.fit) else { return };
-    let (is_exact, is_minifying) = compute_ctm_sampling_flags(
-        canvas, p.dst_w, p.dst_h, p.src_w, p.src_h, total_turns == 0 && !mirror_x,
+    let (is_exact, is_minifying) = ctm_sampling_flags(
+        canvas, dst_w, dst_h, src_w, src_h, total_turns == 0 && !mirror_x,
     );
-    let mut sampling = resolve_skia_sampling(binding.sampling, is_exact, is_minifying);
+    let mut sampling = resolve_texture_filter(binding.filter, is_exact, is_minifying);
     let needs_mipmaps = sampling.mipmap != MipmapMode::None;
     let dst_untagged = canvas.image_info().color_space().is_none();
-    let Some((sk_img, allow_mipmaps)) = caches.external_textures.resolve_image(
+    let Some((sk_img, allow_mipmaps)) = caches.external_textures.resolve_texture(
         binding.texture_id, lease, context_tag, dst_untagged, needs_mipmaps,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,
@@ -590,28 +608,30 @@ fn draw_external_texture(
     if !allow_mipmaps && needs_mipmaps {
         sampling = SamplingOptions::new(sampling.filter, MipmapMode::None);
     }
-    draw_oriented_external_image(
-        canvas, image_paint, rect, radius, eff_w, eff_h, total_turns, mirror_x, p, sampling, &sk_img,
+    draw_oriented_external_texture(
+        canvas, image_paint, rect, radius, eff_w, eff_h, total_turns, mirror_x, binding.rects, sampling, &sk_img,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_oriented_external_image(
+fn draw_oriented_external_texture(
     canvas: &Canvas, image_paint: &Paint, rect: LayoutRect, radius: f32,
     eff_w: u32, eff_h: u32, total_turns: u8, mirror_x: bool,
-    p: ImageDrawPlacement, sampling: SamplingOptions, sk_img: &Image,
+    rects: TextureRects, sampling: SamplingOptions, sk_img: &Image,
 ) {
+    let [src_x, src_y, src_w, src_h] = rects.src;
+    let [dst_x, dst_y, dst_w, dst_h] = rects.dst;
     canvas.save();
     apply_clip(canvas, rect, radius);
-    let dst_r = Rect::from_xywh(p.dst_x, p.dst_y, p.dst_w, p.dst_h);
+    let dst_r = Rect::from_xywh(dst_x, dst_y, dst_w, dst_h);
     if total_turns == 0 && !mirror_x {
-        let src_r = Rect::from_xywh(p.src_x, p.src_y, p.src_w, p.src_h);
+        let src_r = Rect::from_xywh(src_x, src_y, src_w, src_h);
         canvas.draw_image_rect_with_sampling_options(sk_img, Some((&src_r, SrcRectConstraint::Strict)), dst_r, sampling, image_paint);
     } else {
         canvas.clip_rect(dst_r, skia_safe::ClipOp::Intersect, true);
-        let (sx, sy) = (p.dst_w / p.src_w.max(f32::EPSILON), p.dst_h / p.src_h.max(f32::EPSILON));
+        let (sx, sy) = (dst_w / src_w.max(f32::EPSILON), dst_h / src_h.max(f32::EPSILON));
         let (full_w, full_h) = ((eff_w as f32) * sx, (eff_h as f32) * sy);
-        let (cx, cy) = (p.dst_x - p.src_x * sx + full_w * 0.5, p.dst_y - p.src_y * sy + full_h * 0.5);
+        let (cx, cy) = (dst_x - src_x * sx + full_w * 0.5, dst_y - src_y * sy + full_h * 0.5);
         canvas.translate((cx, cy));
         if mirror_x { canvas.scale((-1.0, 1.0)); }
         if total_turns != 0 { canvas.rotate((total_turns as f32) * 90.0, None); }

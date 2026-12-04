@@ -184,23 +184,6 @@ impl ReplaySink for DisplayListSink<'_> {
                     });
                 }
             }
-            LocalPaintOp::DrawImage {
-                local_rect,
-                radius,
-                str_off,
-                str_len,
-                fit,
-                sampling,
-                handle_idx,
-                resource_id: _,
-            } => self.ops.push(PaintOp::DrawImage {
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                src: scene.arenas.str_slice(str_off, str_len).to_owned(),
-                fit,
-                sampling,
-                resolved: scene.arenas.image_handle(handle_idx),
-            }),
             LocalPaintOp::Plugin {
                 node_id,
                 local_rect,

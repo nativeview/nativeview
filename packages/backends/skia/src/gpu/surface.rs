@@ -104,6 +104,38 @@ impl GpuSurface {
         }
     }
 
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&T) -> R,
+    ) -> Option<R> {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.inspect_direct_cache(slot, f),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.inspect_direct_cache(slot, f),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.inspect_direct_cache(slot, f),
+            Self::CpuRaster(cpu) => cpu.inspect_direct_cache(slot, f),
+        }
+    }
+
+    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
+        &self,
+        slot: nve_store::TableSlot,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        match self {
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            Self::Metal(sw) => sw.inspect_direct_cache_mut(slot, f),
+            #[cfg(feature = "skia-vulkan")]
+            Self::Vulkan(sw) => sw.inspect_direct_cache_mut(slot, f),
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            Self::Direct3D12(sw) => sw.inspect_direct_cache_mut(slot, f),
+            Self::CpuRaster(cpu) => cpu.inspect_direct_cache_mut(slot, f),
+        }
+    }
+
     pub fn is_context_lost(&mut self) -> bool {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]

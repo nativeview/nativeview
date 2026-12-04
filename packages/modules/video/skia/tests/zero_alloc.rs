@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_backend_skia::{
-    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend, SkiaTableRegistry,
-    SkiaTableSystem,
+    CpuSkiaSurface, ExternalTextureQuery, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
+    SkiaTableRegistry, SkiaTableSystem,
 };
-use nve_engine::{StoreBackend, Viewport};
+use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
     FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
@@ -80,11 +80,18 @@ fn video_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contro
     let _handle = register_video_skia(&mut registry, Arc::clone(&hub));
     let sys = VideoSkiaSystem::with_hub(Arc::clone(&hub));
 
-    let (b1, a1) = count_allocs(|| sys.external_texture(&store, node_bound));
+    let rect = LayoutRect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 };
+    let (b1, a1) = count_allocs(|| {
+        let mut q = ExternalTextureQuery::new(registry.external_frames());
+        sys.external_texture(&store, node_bound, rect, &mut q)
+    });
     assert_eq!(a1, 0, "VideoSkiaSystem::external_texture must be 0-alloc");
     assert_eq!(b1.expect("bound").texture_id, tex_id);
 
-    let (b2, a2) = count_allocs(|| sys.external_texture(&store, node_unbound));
+    let (b2, a2) = count_allocs(|| {
+        let mut q = ExternalTextureQuery::new(registry.external_frames());
+        sys.external_texture(&store, node_unbound, rect, &mut q)
+    });
     assert_eq!(a2, 0, "VideoSkiaSystem::external_texture (unbound) must be 0-alloc");
     assert_eq!(b2, None);
 

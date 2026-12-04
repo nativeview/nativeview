@@ -10,8 +10,7 @@ use nve_layout::{
 use nve_store::{NodeStore, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Position, Scroll, TextContent,
-    TextInput, Visual,
+    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, TextInput, Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -24,7 +23,6 @@ use super::property_tree::{
 };
 use super::sync::SkiaStackingStyleSource;
 use crate::frame_hook::SkiaFrameHooks;
-use crate::image_cache::ImageCache;
 use crate::table_system::{SkiaPaintPhase, SkiaTableRegistry};
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, normalize_text_align};
@@ -232,8 +230,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         }
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
 
-        // 2. Body ops in CSS paint order: background gradient/fill -> image -> inset shadows ->
-        //    border -> text/text_input -> plugins.
+        // 2. Body ops in CSS paint order: background gradient/fill -> BeforeBorders plugins ->
+        //    inset shadows -> border -> text/text_input -> Foreground plugins.
         let op_start = arenas.ops.len() as u32;
 
         let mut painted_gradient = false;
@@ -256,36 +254,6 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             });
         }
 
-        if let Some(img) = self.store.try_row::<Image>(id) {
-            let src_res = img.src();
-            if !src_res.is_none()
-                && let Some(src_view) = self.store.resource::<ImageSrc>(src_res)
-            {
-                let mut key_buf = [0u8; 48];
-                let src_key: Option<&str> = match src_view {
-                    ImageSrcView::Url(url) if !url.is_empty() => Some(url),
-                    ImageSrcView::EncodedBytes(bytes) if !bytes.is_empty() => Some(
-                        crate::image_cache::format_encoded_bytes_key(bytes, &mut key_buf),
-                    ),
-                    _ => None,
-                };
-                if let Some(key) = src_key {
-                    let resolved = ImageCache::shared().resolve_cached_handle(key);
-                    let handle_idx = arenas.push_image_handle(resolved);
-                    let (str_off, str_len) = arenas.push_str(key);
-                    arenas.ops.push(LocalPaintOp::DrawImage {
-                        local_rect,
-                        radius,
-                        str_off,
-                        str_len,
-                        fit: img.fit(),
-                        sampling: img.sampling(),
-                        handle_idx,
-                        resource_id: src_res,
-                    });
-                }
-            }
-        }
 
         let active_plugins = self.table_registry.active_mask(self.store, id);
         if (active_plugins & self.table_registry.before_borders_mask()) != 0 {

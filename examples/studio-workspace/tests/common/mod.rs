@@ -67,9 +67,11 @@ impl MultiBackendHarness {
         };
         let mut headless = HeadlessBackend::new();
         let mut skia = SkiaBackend::new();
+        skia.register_table_system(nve_image_skia::ImageSkiaSystem::new());
         skia.register_table_system(CanvasSkiaSystem::new());
         let mut web = WebBackend::new();
         register_web_html_systems(web.table_registry_mut());
+        web.register_table_system(nve_image_web::ImageWebSystem);
         web.register_table_system(CanvasWebSystem::new());
         headless.set_viewport(SurfaceId::ROOT, viewport);
         skia.set_viewport(SurfaceId::ROOT, viewport);

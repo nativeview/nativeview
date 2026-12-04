@@ -2,7 +2,8 @@ use std::hint::black_box;
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use nve_backend_skia::{SkiaTableRegistry, SkiaTableSystem};
+use nve_backend_skia::{ExternalTextureQuery, SkiaTableRegistry, SkiaTableSystem};
+use nve_engine::LayoutRect;
 use nve_resources::external_frame::{
     CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
     FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
@@ -61,9 +62,13 @@ fn bench_video_external_texture(c: &mut Criterion) {
     let _handle = register_video_skia(&mut registry, Arc::clone(&hub));
     let sys = VideoSkiaSystem::with_hub(Arc::clone(&hub));
 
+    let rect = LayoutRect { x: 0.0, y: 0.0, width: 64.0, height: 64.0 };
     let mut group = c.benchmark_group("video_skia_external_texture");
     group.bench_function("external_texture_session", |b| {
-        b.iter(|| black_box(sys.external_texture(black_box(&store), black_box(node_bound))))
+        b.iter(|| {
+            let mut q = ExternalTextureQuery::new(registry.external_frames());
+            black_box(sys.external_texture(black_box(&store), black_box(node_bound), rect, &mut q))
+        })
     });
     group.bench_function("acquire_latest_warm", |b| {
         b.iter(|| {

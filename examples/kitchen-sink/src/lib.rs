@@ -19,6 +19,7 @@ pub mod tv_web;
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     nve_web_html_web::register_web_html_systems(registry);
+    registry.register(nve_image_web::ImageWebSystem);
     registry.register(nve_camera_web::CameraWebSystem::new());
     registry.register(nve_canvas_web::CanvasWebSystem::new());
     registry.register(nve_svg_web::SvgWebSystem);

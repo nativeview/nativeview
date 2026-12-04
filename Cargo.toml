@@ -83,6 +83,8 @@ members = [
     "packages/modules/haptics",
     "packages/modules/haptics/web",
     "packages/modules/image",
+    "packages/modules/image/skia",
+    "packages/modules/image/web",
     "packages/modules/inspector",
     "packages/modules/inspector/skia",
     "packages/modules/inspector/web",
@@ -233,6 +235,8 @@ nve-gauge-web = { version = "0.1.0", path = "packages/modules/gauge/web" }
 nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
 nve-image = { version = "0.1.0", path = "packages/modules/image" }
+nve-image-skia = { version = "0.1.0", path = "packages/modules/image/skia" }
+nve-image-web = { version = "0.1.0", path = "packages/modules/image/web" }
 nve-inspector = { version = "0.1.0", path = "packages/modules/inspector" }
 nve-inspector-skia = { version = "0.1.0", path = "packages/modules/inspector/skia" }
 nve-inspector-web = { version = "0.1.0", path = "packages/modules/inspector/web" }

@@ -250,6 +250,13 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.renderer.evict_gpu_caches();
     }
 
+    pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(&self, slot: nve_store::TableSlot, f: impl FnOnce(&T) -> R) -> Option<R> {
+        self.renderer.inspect_direct_cache(slot, f)
+    }
+    pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(&self, slot: nve_store::TableSlot, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.renderer.inspect_direct_cache_mut(slot, f)
+    }
+
     /// Returns `true` when the underlying native GPU swapchain or `DirectContext` is lost.
     pub fn is_context_lost(&mut self) -> bool {
         self.inner.is_context_lost()

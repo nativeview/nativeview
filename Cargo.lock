@@ -3155,10 +3155,10 @@ dependencies = [
  "nve-camera",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-media-fit",
  "nve-module-build",
  "nve-resources",
  "nve-store",
- "nve-tables",
  "nve-test-support",
  "serde",
 ]
@@ -3172,6 +3172,7 @@ dependencies = [
  "nve-backend-skia",
  "nve-camera",
  "nve-engine",
+ "nve-media-fit",
  "nve-resources",
  "nve-store",
  "nve-tables",
@@ -3525,6 +3526,9 @@ dependencies = [
  "nve-example-kitchen-sink",
  "nve-gauge-web",
  "nve-host-services",
+ "nve-image",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-island",
  "nve-island-web",
@@ -3605,6 +3609,7 @@ dependencies = [
  "nve-dioxus",
  "nve-example-issues-api",
  "nve-http-web",
+ "nve-image-web",
  "nve-query",
  "nve-query-dioxus",
  "nve-rpc",
@@ -3681,6 +3686,8 @@ dependencies = [
  "nve-engine",
  "nve-host-services",
  "nve-i18n",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-layout",
  "nve-layout-yoga",
@@ -3907,6 +3914,35 @@ dependencies = [
  "nve-media-fit",
  "nve-store",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-image-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "flate2",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-engine",
+ "nve-image",
+ "nve-media-fit",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-image-web"
+version = "0.1.0"
+dependencies = [
+ "nve-backend-web",
+ "nve-engine",
+ "nve-image",
+ "nve-media-fit",
+ "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -4331,6 +4367,7 @@ dependencies = [
  "nve-gauge-skia",
  "nve-haptics",
  "nve-host-services",
+ "nve-image-skia",
  "nve-inspector-skia",
  "nve-interop",
  "nve-layout",
@@ -4452,6 +4489,8 @@ dependencies = [
  "nve-filesystem",
  "nve-haptics",
  "nve-host-services",
+ "nve-image-skia",
+ "nve-image-web",
  "nve-interop",
  "nve-layout",
  "nve-layout-yoga",
@@ -4762,8 +4801,8 @@ dependencies = [
  "nve-abi",
  "nve-host-services",
  "nve-hybrid-macros",
+ "nve-media-fit",
  "nve-store",
- "nve-tables",
  "nve-test-support",
 ]
 
@@ -4775,6 +4814,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-skia",
  "nve-engine",
+ "nve-media-fit",
  "nve-resources",
  "nve-store",
  "nve-tables",
@@ -4877,6 +4917,7 @@ dependencies = [
  "nve-haptics-web",
  "nve-host-services",
  "nve-http-web",
+ "nve-image-web",
  "nve-inspector-web",
  "nve-interop",
  "nve-island",

@@ -10,6 +10,7 @@
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     nve_web_html_web::register_web_html_systems(registry);
+    registry.register(nve_image_web::ImageWebSystem);
 }
 
 mod detail;

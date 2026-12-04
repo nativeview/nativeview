@@ -53,7 +53,6 @@ fn slab_lru_warm_get_mut_allocates_zero_times() {
 fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     use nve_abi::ColorRgba;
-    use nve_backend_skia::image_cache::ImageCache;
     use nve_backend_skia::text::TextAlign;
     use nve_backend_skia::{
         CpuSkiaSurface, DisplayList, PaintOp, PluginCanvas, SkiaCanvasRenderer, SkiaTableRegistry,
@@ -63,7 +62,6 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     use nve_engine::LayoutRect;
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
     use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
-    use nve_tables::tables::{ImageFit, ImageSampling};
 
     #[derive(NveTable)]
     #[nve_table(name = "nve.test.cache_zero_alloc.plugin", storage = "sparse")]
@@ -127,12 +125,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     );
 
     // 2. Warm `CpuSkiaSurface::render_cached_with_plugins` frame (including outer shadow,
-    //    inset shadow, gradient, image, text, and plugin) allocates 0 Rust heap bytes.
-    let img_key = "nve-test://zero-alloc-img";
-    ImageCache::shared()
-        .insert_raw_rgba(img_key, 8, 8, vec![200u8; 8 * 8 * 4])
-        .expect("insert image");
-
+    //    inset shadow, gradient, text, and plugin) allocates 0 Rust heap bytes.
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let plugin_node = {
@@ -182,14 +175,6 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 border_width: 2.0,
                 inset: true,
             },
-            PaintOp::DrawImage {
-                rect: LayoutRect { x: 140.0, y: 8.0, width: 32.0, height: 32.0 },
-                radius: 4.0,
-                src: img_key.to_owned(),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Auto,
-                resolved: ImageCache::shared().resolve_cached_handle(img_key),
-            },
             PaintOp::DrawText {
                 rect: LayoutRect { x: 8.0, y: 80.0, width: 180.0, height: 28.0 },
                 text: "Steady-state Skia frame".to_owned(),
@@ -229,8 +214,6 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     });
     let stats = surface.cache_stats();
     assert_eq!(stats.text_blob_misses, 0);
-    assert_eq!(stats.image_misses, 0);
-    assert_eq!(stats.image_fast_hits, 20);
     assert_eq!(stats.plugin_recordings, 0);
     assert_eq!(stats.plugin_hits, 20);
     assert_eq!(stats.mask_filter_misses, 0);
@@ -239,7 +222,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     assert_eq!(stats.shadow_tile_hits, 20, "outer blurred shadow must hit 9-slice tile cache");
     assert_eq!(
         frame_allocs, 0,
-        "warm CpuSkiaSurface frame (outer+inset shadows, gradient, image, text, plugin) must perform 0 Rust heap allocations"
+        "warm CpuSkiaSurface frame (outer+inset shadows, gradient, text, plugin) must perform 0 Rust heap allocations"
     );
 }
 
@@ -247,8 +230,9 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
 fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
     use nve_abi::ColorRgba;
     use nve_backend_skia::{
-        CpuSkiaSurface, DisplayList, ExternalMirrorMode, ExternalTextureBinding, PaintOp,
-        PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+        CpuSkiaSurface, DisplayList, ExternalMirrorMode, ExternalTextureBinding,
+        ExternalTextureQuery, PaintOp, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+        TextureFilter, TextureRects,
     };
     use nve_engine::LayoutRect;
     use nve_resources::external_frame::{
@@ -257,7 +241,6 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
         NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
     };
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-    use nve_tables::tables::{ImageFit, ImageSampling};
 
     #[allow(dead_code)]
     #[derive(NveTable)]
@@ -287,13 +270,23 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
             &self,
             store: &NodeStore,
             node: NodeId,
+            rect: LayoutRect,
+            query: &mut ExternalTextureQuery<'_>,
         ) -> Option<ExternalTextureBinding> {
             let row = store.try_row::<ZeroAllocExtTable>(node)?;
             let id = u64::from(row.stream_id());
-            (id != 0).then_some(ExternalTextureBinding {
-                texture_id: ExternalTextureId::new(id),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Auto,
+            if id == 0 {
+                return None;
+            }
+            let texture_id = ExternalTextureId::new(id);
+            let (w, h) = query.acquire_oriented_size(texture_id, None)?;
+            Some(ExternalTextureBinding {
+                texture_id,
+                rects: TextureRects {
+                    src: [0.0, 0.0, w as f32, h as f32],
+                    dst: [rect.x, rect.y, rect.width, rect.height],
+                },
+                filter: TextureFilter::Auto,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })

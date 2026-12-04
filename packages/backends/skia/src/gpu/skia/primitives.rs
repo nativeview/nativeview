@@ -8,7 +8,6 @@ use skia_safe::{
     PaintStyle, RRect, Rect,
 };
 
-pub(crate) use super::image::draw_image_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use super::renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};

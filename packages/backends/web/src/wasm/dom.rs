@@ -5,9 +5,9 @@
 use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, DragDrop, Image, ImageSrc, Interaction, Link, LinkRel, LinkTarget, Overlay,
-    PointerCaptureMode, Scroll, StreamBoundary, TableSemantics, TextInput, NVE_STREAM_SLOT_ATTR,
-    NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR,
+    DebugId, DragDrop, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode, Scroll,
+    StreamBoundary, TableSemantics, TextInput, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+    NVE_SUSPENSE_ATTR,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use wasm_bindgen::JsCast;
@@ -502,21 +502,6 @@ impl WebBackend {
             let _ = el.remove_attribute("href");
             let _ = el.remove_attribute("target");
             let _ = el.remove_attribute("rel");
-        }
-
-        if let Some(img) = store.try_row::<Image>(id) {
-            if !img.src().is_none()
-                && let Some(nve_tables::tables::ImageSrcView::Url(url)) =
-                    store.resource::<ImageSrc>(img.src())
-                && is_safe_web_url(url)
-            {
-                let _ = el.set_attribute("src", url);
-            } else {
-                let _ = el.remove_attribute("src");
-            }
-            set_or_remove_attr(el, "alt", img.alt());
-        } else {
-            let _ = el.remove_attribute("alt");
         }
 
         if let Some(ti) = store.try_row::<TextInput>(id) {

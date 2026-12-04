@@ -187,6 +187,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
             sw.evict_and_abandon_for_loss(reason);
         }
+        self.session.backend().on_gpu_context_lost();
         // Drop the dead swapchain NOW (detaching Metal `CAMetalLayer` / Vulkan / DXGI surfaces)
         // before creating any replacement hardware device or Softbuffer surface.
         self.presenter = WindowPresenter::Vacant;
@@ -210,6 +211,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         if let WindowPresenter::Hardware(ref mut sw) = self.presenter {
             sw.evict_and_abandon_for_loss(GpuContextLossReason::ContextAbandoned);
         }
+        self.session.backend().on_gpu_context_lost();
         self.presenter = WindowPresenter::Vacant;
 
         match attach_hardware_presenter(
@@ -247,6 +249,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     .unwrap_or(GpuContextLossReason::DeviceLost),
             );
         }
+        self.session.backend().on_gpu_context_lost();
         self.presenter = WindowPresenter::Vacant;
         match create_cpu_presenter(&self.window, Some(reason)) {
             Ok(cpu) => {
@@ -337,7 +340,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
     /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
-        nve_backend_skia::ImageCache::shared().trim_memory(MemoryPressureLevel::Background);
+        if let Some(primary) = self.primary_session.as_mut() {
+            primary.trim_memory(MemoryPressureLevel::Background);
+        }
+        for hs in self.headless_surfaces.values_mut() {
+            hs.trim_memory(MemoryPressureLevel::Background);
+        }
         for sw in self.windows.values_mut() {
             sw.recovery.mark_suspended();
             sw.vacate_hardware_presenter();
@@ -386,10 +394,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
-    /// Trims shared image cache, per-window GPU/renderer caches, and registered plugin caches on
-    /// OS memory pressure.
+    /// Trims per-window GPU/renderer caches and registered plugin caches on OS memory pressure.
     pub(crate) fn handle_memory_pressure(&mut self, level: MemoryPressureLevel) {
-        nve_backend_skia::ImageCache::shared().trim_memory(level);
+        if let Some(primary) = self.primary_session.as_mut() {
+            primary.trim_memory(level);
+        }
+        for hs in self.headless_surfaces.values_mut() {
+            hs.trim_memory(level);
+        }
         for sw in self.windows.values_mut() {
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => hw.trim_gpu_memory(level),
@@ -402,11 +414,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
-    /// Consumes a coalesced off-thread image decode completion and requests surgical redraws
+    /// Consumes a coalesced async plugin invalidation wake and requests surgical redraws
     /// (0 layout work, 0 paint-op re-emission).
-    pub(crate) fn handle_image_decoded(&mut self) {
-        nve_backend_skia::ImageCache::shared().clear_wake_pending();
+    pub(crate) fn handle_plugin_invalidated(&mut self) {
+        if let Some(primary) = self.primary_session.as_ref() {
+            primary.backend().clear_plugin_wake_pending();
+        }
+        for hs in self.headless_surfaces.values() {
+            hs.backend().clear_plugin_wake_pending();
+        }
         for sw in self.windows.values_mut() {
+            sw.session.backend().clear_plugin_wake_pending();
             if !sw.occluded && !sw.hibernated {
                 sw.request_redraw();
             }

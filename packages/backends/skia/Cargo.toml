@@ -110,9 +110,6 @@ harness = false
 name = "compositor_bench"
 harness = false
 
-[[bench]]
-name = "image_decode_bench"
-harness = false
 
 [lints]
 workspace = true

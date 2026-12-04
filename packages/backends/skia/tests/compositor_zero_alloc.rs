@@ -14,14 +14,11 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot}
 use nve_tables::paint::{BackgroundFill, GradientStop};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, ContainerType, Display, FlexDirection, Image,
-    ImageFit, ImageSrc, Interaction, Isolation, Layout, Overflow, Position, Scroll, TextContent,
-    Transform, Typography, Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, ContainerType, Display, FlexDirection, Interaction,
+    Isolation, Layout, Overflow, Position, Scroll, TextContent, Transform, Typography, Visual,
 };
 use nve_tables::transform::Transform2D;
 use skia_safe::{Color, Color4f, Paint, Rect};
-
-use nve_backend_skia::image_cache::ImageCache;
 use nve_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
     PluginCanvas, SkiaTableSystem, TargetsOf,
@@ -403,15 +400,11 @@ impl SkiaTableSystem for RichPluginSystem {
     }
 }
 
-/// Extends warm retained-scene zero-alloc guard to cover `DrawText`, `DrawImage`,
+/// Extends warm retained-scene zero-alloc guard to cover `DrawText`,
 /// `FillRoundedRectGradient`, `DrawShadow` (outer + inset), and `Plugin` ops together.
 #[test]
-fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero_allocs() {
+fn warm_retained_scene_replay_covers_text_gradient_shadows_and_plugin_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let img_uri = "nve-test://compositor-zero-alloc-rich-img";
-    ImageCache::shared()
-        .insert_raw_rgba(img_uri, 8, 8, vec![180u8; 8 * 8 * 4])
-        .expect("insert test image");
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -460,15 +453,6 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
                 BoxShadow::new(0.0, 3.0, 6.0, Rgba::new(15, 23, 42, 180)).inset(),
             ])));
 
-        let img_node = tx.create();
-        tx.edit::<Layout>(img_node)
-            .width(Length::points(48.0))
-            .height(Length::points(48.0))
-            .flex_shrink(0.0);
-        tx.edit::<Image>(img_node)
-            .src(Some(ImageSrc::Url(img_uri.to_owned())))
-            .fit(ImageFit::Cover);
-
         let text_node = tx.create();
         tx.edit::<Layout>(text_node)
             .width(Length::points(240.0))
@@ -493,7 +477,7 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
             .height(Length::points(300.0))
             .flex_shrink(0.0);
 
-        tx.set_children(scroll, &[card, img_node, text_node, plugin_node, filler]);
+        tx.set_children(scroll, &[card, text_node, plugin_node, filler]);
         tx.set_children(NodeId::ROOT, &[scroll]);
         tx.commit_into(&mut changes);
         scroll
@@ -548,8 +532,6 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
         let st = surface.cache_stats();
         assert_eq!(st.text_blob_misses, 0);
         assert!(st.text_blob_hits >= 5);
-        assert_eq!(st.image_misses, 0);
-        assert_eq!(st.image_fast_hits, 5);
         assert_eq!(st.plugin_recordings, 0);
         assert_eq!(st.plugin_hits, 5);
         assert_eq!(st.mask_filter_misses, 0);
@@ -558,7 +540,7 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
         assert_eq!(st.shadow_tile_hits, 5, "outer shadow must hit 9-slice tile cache");
         assert_eq!(
             skia_allocs, 0,
-            "warm Skia CPU replay of gradient+outer/inset shadows+image+text+plugin must perform 0 Rust heap allocs"
+            "warm Skia CPU replay of gradient+outer/inset shadows+text+plugin must perform 0 Rust heap allocs"
         );
     }
 }

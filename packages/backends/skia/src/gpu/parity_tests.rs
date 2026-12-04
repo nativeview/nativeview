@@ -200,11 +200,7 @@ fn real_hardware_metal_swapchain_offscreen_renders_with_cpu_parity_and_hidpi_res
     assert_parity_pixels("gpu-surface-metal@1x", &surf_buf, 1.0);
 }
 
-fn sample_image_canvas_clip_display_list() -> DisplayList {
-    use nve_tables::tables::{ImageFit, ImageSampling};
-
-    const AVATAR_MAYA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";
-
+fn sample_clip_display_list() -> DisplayList {
     DisplayList {
         ops: vec![
             // 1. Clipped container (10, 10, 80x60) containing an overflowing purple rect (10, 10, 80x140).
@@ -228,8 +224,8 @@ fn sample_image_canvas_clip_display_list() -> DisplayList {
                 color: ColorRgba::rgb(168, 85, 247),
             },
             PaintOp::PopClip,
-            // 2. Real Studio Workspace PNG avatar at (10, 90, 64x64) with Cover + rounded clip.
-            PaintOp::DrawImage {
+            // 2. Rounded rect at (10, 90, 64x64) with radius 12.0.
+            PaintOp::FillRoundedRect {
                 rect: LayoutRect {
                     x: 10.0,
                     y: 90.0,
@@ -237,10 +233,7 @@ fn sample_image_canvas_clip_display_list() -> DisplayList {
                     height: 64.0,
                 },
                 radius: 12.0,
-                src: AVATAR_MAYA.to_string(),
-                fit: ImageFit::Cover,
-                sampling: ImageSampling::Auto,
-                resolved: None,
+                color: ColorRgba::rgb(56, 189, 248),
             },
             // 3. Secondary clipped card at (110, 10, 160x130) with yellow accent inside clip.
             PaintOp::FillRoundedRect {
@@ -277,7 +270,7 @@ fn sample_image_canvas_clip_display_list() -> DisplayList {
     }
 }
 
-fn assert_image_canvas_clip_parity(label: &str, buf: &PixelBuffer) {
+fn assert_clip_parity(label: &str, buf: &PixelBuffer) {
     // 1. PushClip / PopClip: purple inside (50, 40), clipped to black below at (50, 80).
     assert_eq!(
         buf.get_rgb(50, 40),
@@ -290,24 +283,16 @@ fn assert_image_canvas_clip_parity(label: &str, buf: &PixelBuffer) {
         "{label}: PushClip leaked outside bottom edge"
     );
 
-    // 2. DrawImage: real PNG avatar produced non-zero pixels inside (10..74, 90..154),
-    // and rounded corner at (10, 90) stays clipped to black.
-    let mut avatar_lit = 0usize;
-    for y in 90..154 {
-        for x in 10..74 {
-            if buf.get_rgb(x, y) != Some((0, 0, 0)) {
-                avatar_lit += 1;
-            }
-        }
-    }
-    assert!(
-        avatar_lit > 1000,
-        "{label}: expected rendered PNG avatar pixels, got only {avatar_lit}"
+    // 2. Rounded rect interior is lit and corner at (10, 90) stays clipped to black.
+    assert_eq!(
+        buf.get_rgb(42, 122),
+        Some((56, 189, 248)),
+        "{label}: rounded rect interior mismatch"
     );
     assert_eq!(
         buf.get_rgb(10, 90),
         Some((0, 0, 0)),
-        "{label}: DrawImage rounded corner not clipped"
+        "{label}: rounded corner not clipped"
     );
 
     // 3. Secondary card background + clipped yellow interior.
@@ -329,9 +314,8 @@ fn assert_image_canvas_clip_parity(label: &str, buf: &PixelBuffer) {
 }
 
 #[test]
-fn image_canvas_and_clip_primitives_render_on_cpu_skia() {
-    let _img_guard = crate::image_cache::lock_shared_image_cache();
-    let list = sample_image_canvas_clip_display_list();
+fn clip_primitives_render_on_cpu_skia() {
+    let list = sample_clip_display_list();
 
     let mut cpu_skia = CpuSkiaSurface::new(280, 170).unwrap();
     cpu_skia
@@ -339,14 +323,13 @@ fn image_canvas_and_clip_primitives_render_on_cpu_skia() {
         .unwrap();
     let mut skia_buf = PixelBuffer::new(280, 170);
     cpu_skia.copy_to_pixel_buffer(&mut skia_buf).unwrap();
-    assert_image_canvas_clip_parity("cpu-skia", &skia_buf);
+    assert_clip_parity("cpu-skia", &skia_buf);
 }
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
-fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips() {
-    let _img_guard = crate::image_cache::lock_shared_image_cache();
-    let list = sample_image_canvas_clip_display_list();
+fn hardware_metal_gpu_renders_clips_and_rounded_rects() {
+    let list = sample_clip_display_list();
 
     // Real hardware Metal GPU swapchain
     let mut metal_sw = GpuSwapchain::new_offscreen(GpuSurfaceConfig {
@@ -364,7 +347,7 @@ fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips() {
         .expect("Metal frame should render");
     let mut metal_buf = PixelBuffer::new(280, 170);
     metal_sw.copy_to_pixel_buffer(&mut metal_buf).unwrap();
-    assert_image_canvas_clip_parity("metal-gpu", &metal_buf);
+    assert_clip_parity("metal-gpu", &metal_buf);
 }
 
 #[test]

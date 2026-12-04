@@ -10,7 +10,7 @@ use nve_layout::{
 };
 use nve_store::NodeStore;
 use nve_tables::tables::{
-    FontStyle, Image, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
 };
 
 use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -455,7 +455,7 @@ impl CompositorScene {
                 || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()
                 || meta.shadow_len > 0
                 || has_shadows
-                || env.store.has::<Image>(id)
+                || env.table_registry.has_any_on(env.store, id)
                 || env
                     .layout_tree
                     .scene()

@@ -32,6 +32,7 @@ pub fn register_web_systems_with_island(
 ) {
     nve_web_html_web::register_web_html_systems(registry);
     registry
+        .register(nve_image_web::ImageWebSystem)
         .register(nve_canvas_web::CanvasWebSystem::new())
         .register(nve_charts_web::ChartWebSystem)
         .register(nve_progress_web::ProgressWebSystem::new())

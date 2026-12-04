@@ -252,7 +252,7 @@ impl WebBackend {
             write_attr("style", &inline, out);
         }
 
-        // Core table attributes: DebugId, StreamBoundary, Link, Image, TextInput, Accessibility, Interaction
+        // Core table attributes: DebugId, StreamBoundary, Link, TextInput, Accessibility, Interaction
         let id_scope = self.id_scope.as_deref();
         write_core_ssr_attrs(store, id, tag, id_scope, out);
 

@@ -1,0 +1,419 @@
+//! Generic direct-paint plugin context (`DirectPaintCtx`, `DirectPaintGpu`, `DirectPluginCache`)
+//! and unified plugin-op dispatch (`draw_plugin_op`) shared by flat `DisplayList` and retained
+//! `CompositorScene` Skia replay.
+//!
+//! Direct-paint plugins (`Image`, future `Video`, `Lottie`, `PDF`, `Canvas`) bypass
+//! `PluginPictureCache` and draw straight onto the live frame's Skia [`Canvas`] while storing
+//! per-presenter GPU/CPU caches inside `SkiaRendererCaches::direct_caches`, which automatically
+//! enforces `[INV:gpu-context-loss-drop-order]`.
+
+use std::any::Any;
+
+use nve_engine::LayoutRect;
+pub use nve_resources::external_frame::ExternalMirrorMode;
+use nve_resources::external_frame::{
+    ExternalFrameLease, ExternalFrameRegistry, ExternalTextureId,
+};
+use nve_store::{NodeId, Rgba, TableSlot};
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+use skia_safe::gpu::DirectContext;
+use skia_safe::{Canvas, FontMgr, Paint};
+
+use crate::gpu::external_texture::draw_external_texture;
+use crate::gpu::renderer_cache::SkiaRendererCaches;
+use crate::gpu::skia_primitives::apply_clip;
+use crate::gpu::{MemoryPressureLevel, SkiaPluginContext};
+use crate::table_system::{PluginTextCtx, SkiaPaintPhase};
+use crate::text::CosmicTextEngine;
+
+/// Pre-computed source and destination rectangles (`[x, y, width, height]`) for an external
+/// texture draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextureRects {
+    /// Source crop rectangle in oriented effective frame pixels (`[x, y, w, h]`).
+    pub src: [f32; 4],
+    /// Destination rectangle in canvas logical coordinates (`[x, y, w, h]`).
+    pub dst: [f32; 4],
+}
+
+/// Skia GPU resampling filter policy for live external textures.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TextureFilter {
+    /// Automatic: nearest at exact 1:1 device pixels, linear + mipmaps when minifying, linear when magnifying.
+    #[default]
+    Auto = 0,
+    /// Point / nearest-neighbor sampling (pixel art / crisp edges).
+    Nearest = 1,
+    /// Bilinear filtering without mipmaps.
+    Linear = 2,
+    /// High-quality filtering: nearest at 1:1, linear + mipmaps when minifying, cubic Mitchell when magnifying.
+    Mipmap = 3,
+}
+
+/// Declarative live external-texture binding returned by [`crate::SkiaTableSystem::external_texture`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExternalTextureBinding {
+    pub texture_id: ExternalTextureId,
+    pub rects: TextureRects,
+    pub filter: TextureFilter,
+    pub mirror: ExternalMirrorMode,
+    /// Explicit clockwise quarter-turn override (`0..=3`), or `None` to follow `frame.rotation_deg`.
+    pub quarter_turns: Option<u8>,
+}
+
+/// Zero-allocation stack query handed to [`crate::SkiaTableSystem::external_texture`] so plugins can
+/// acquire the live frame's oriented `(eff_w, eff_h)` and pre-compute [`TextureRects`].
+pub struct ExternalTextureQuery<'a> {
+    registry: Option<&'a ExternalFrameRegistry>,
+    fixed_size: Option<(u32, u32, u16)>,
+    acquired: Option<(ExternalTextureId, ExternalFrameLease)>,
+    missed: Option<ExternalTextureId>,
+}
+
+impl<'a> ExternalTextureQuery<'a> {
+    #[inline]
+    pub fn new(registry: &'a ExternalFrameRegistry) -> Self {
+        Self { registry: Some(registry), fixed_size: None, acquired: None, missed: None }
+    }
+
+    /// Creates a synthetic fixed-dimension query (for unit tests without a live frame hub).
+    #[inline]
+    pub const fn fixed_size(width: u32, height: u32) -> Self {
+        Self::fixed_size_rotated(width, height, 0)
+    }
+
+    /// Creates a synthetic fixed-dimension query with an explicit frame rotation in degrees.
+    #[inline]
+    pub const fn fixed_size_rotated(width: u32, height: u32, rotation_deg: u16) -> Self {
+        Self { registry: None, fixed_size: Some((width, height, rotation_deg)), acquired: None, missed: None }
+    }
+
+    /// Acquires the latest frame for `texture_id` and returns its oriented `(eff_w, eff_h)`
+    /// accounting for `quarter_turns` (or the frame's own `rotation_deg`).
+    #[inline]
+    pub fn acquire_oriented_size(
+        &mut self,
+        texture_id: ExternalTextureId,
+        quarter_turns: Option<u8>,
+    ) -> Option<(u32, u32)> {
+        if !texture_id.is_valid() {
+            return None;
+        }
+        if let Some(reg) = self.registry {
+            let Some(lease) = reg.acquire_latest(texture_id) else {
+                self.missed = Some(texture_id);
+                return None;
+            };
+            let f = lease.frame();
+            let turns = quarter_turns.unwrap_or((f.rotation_deg / 90) as u8) & 3;
+            let dims = if turns & 1 == 1 { (f.height, f.width) } else { (f.width, f.height) };
+            self.acquired = Some((texture_id, lease));
+            Some(dims)
+        } else if let Some((w, h, rot)) = self.fixed_size {
+            let turns = quarter_turns.unwrap_or((rot / 90) as u8) & 3;
+            Some(if turns & 1 == 1 { (h, w) } else { (w, h) })
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(crate) fn take_acquired(&mut self) -> Option<(ExternalTextureId, ExternalFrameLease)> {
+        self.acquired.take()
+    }
+
+    #[inline]
+    pub(crate) fn missed_texture_id(&self) -> Option<ExternalTextureId> {
+        self.missed
+    }
+}
+
+/// Opaque per-presenter state owned by a direct-painting [`crate::SkiaTableSystem`] inside
+/// `SkiaRendererCaches` so GPU-backed textures automatically obey
+/// `[INV:gpu-context-loss-drop-order]` whenever the presenter evicts GPU caches, switches
+/// contexts, trims memory, or drops.
+pub trait DirectPluginCache: Any {
+    /// Drops GPU-backed entries (and any non-zero `context_tag` entries).
+    fn evict_gpu(&mut self);
+    /// Releases cached memory in response to OS memory pressure.
+    fn trim_memory(&mut self, level: MemoryPressureLevel);
+    /// Clears all cached entries.
+    fn clear(&mut self);
+    /// Downcast handle for immutable inspection (e.g. telemetry/tests).
+    fn as_any(&self) -> &dyn Any;
+    /// Downcast handle for mutable access inside [`DirectPaintCtx::with_cache`].
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+/// Scoped GPU upload handle paired with [`DirectPaintCtx::with_cache`] so plugins can borrow
+/// their per-presenter [`DirectPluginCache`] and the active GPU `DirectContext` simultaneously
+/// with zero heap allocations.
+pub struct DirectPaintGpu<'a> {
+    context_tag: u32,
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    direct_context: Option<&'a mut DirectContext>,
+    #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+    _marker: std::marker::PhantomData<&'a mut ()>,
+}
+
+impl DirectPaintGpu<'_> {
+    /// Active Ganesh GPU context tag (`0` for CPU raster / abandoned context, non-zero for live GPU).
+    #[inline]
+    pub fn context_tag(&self) -> u32 {
+        self.context_tag
+    }
+
+    /// Mutable access to the active Skia Ganesh [`DirectContext`], if rendering on a live GPU surface.
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[inline]
+    pub fn direct_context(&mut self) -> Option<&mut DirectContext> {
+        self.direct_context.as_deref_mut()
+    }
+
+    /// Uploads a raster `skia_safe::Image` to the active GPU `DirectContext` when live.
+    ///
+    /// Returns `None` on CPU raster surfaces, abandoned contexts, or if GPU upload fails.
+    pub fn upload_texture(
+        &mut self,
+        raster: &skia_safe::Image,
+        mipmapped: bool,
+    ) -> Option<skia_safe::Image> {
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        if self.context_tag != 0
+            && let Some(dc) = self.direct_context.as_deref_mut()
+            && !dc.abandoned()
+        {
+            let mm = if mipmapped {
+                skia_safe::gpu::Mipmapped::Yes
+            } else {
+                skia_safe::gpu::Mipmapped::No
+            };
+            return skia_safe::gpu::images::texture_from_image(
+                dc,
+                raster,
+                mm,
+                skia_safe::gpu::Budgeted::Yes,
+            );
+        }
+        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+        let _ = (raster, mipmapped);
+        None
+    }
+}
+
+/// Per-node direct-paint context handed to [`crate::SkiaTableSystem::draw_direct`].
+///
+/// Exposes the live Skia [`Canvas`], node [`LayoutRect`], rounded corner radius, sanitized display
+/// scale factor, GPU context tag, node plugin epoch, shared image paint, per-presenter
+/// [`DirectPluginCache`] slot, and optional Ganesh [`DirectContext`].
+pub struct DirectPaintCtx<'a> {
+    canvas: &'a Canvas,
+    rect: LayoutRect,
+    radius: f32,
+    scale_factor: f32,
+    context_tag: u32,
+    plugin_epoch: u64,
+    image_paint: &'a Paint,
+    direct_caches: &'a mut Vec<(TableSlot, Box<dyn DirectPluginCache>)>,
+    current_slot: TableSlot,
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    direct_context: Option<&'a mut DirectContext>,
+}
+
+impl<'a> DirectPaintCtx<'a> {
+    #[inline]
+    pub fn target(&self) -> &'a Canvas {
+        self.canvas
+    }
+
+    #[inline]
+    pub fn rect(&self) -> LayoutRect {
+        self.rect
+    }
+
+    #[inline]
+    pub fn radius(&self) -> f32 {
+        self.radius
+    }
+
+    #[inline]
+    pub fn scale_factor(&self) -> f32 {
+        self.scale_factor
+    }
+
+    /// Active Ganesh GPU context tag (`0` for CPU raster / abandoned context, non-zero for live GPU).
+    #[inline]
+    pub fn context_tag(&self) -> u32 {
+        self.context_tag
+    }
+
+    /// Monotonic plugin epoch of the current node (bumped on table row or referenced resource changes).
+    #[inline]
+    pub fn plugin_epoch(&self) -> u64 {
+        self.plugin_epoch
+    }
+
+    #[inline]
+    pub fn draw_paint(&self) -> &'a Paint {
+        self.image_paint
+    }
+
+    /// Applies the node's rounded-rectangle clip to [`Self::target`].
+    #[inline]
+    pub fn apply_clip(&self) {
+        apply_clip(self.canvas, self.rect, self.radius);
+    }
+
+    /// Mutable access to the active Skia Ganesh [`DirectContext`], if rendering on a live GPU surface.
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[inline]
+    pub fn direct_context(&mut self) -> Option<&mut DirectContext> {
+        self.direct_context.as_deref_mut()
+    }
+
+    /// Uploads a raster `skia_safe::Image` to the active GPU `DirectContext` when live.
+    #[inline]
+    pub fn upload_gpu_texture(
+        &mut self,
+        raster: &skia_safe::Image,
+        mipmapped: bool,
+    ) -> Option<skia_safe::Image> {
+        let mut gpu = DirectPaintGpu {
+            context_tag: self.context_tag,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            direct_context: self.direct_context.as_deref_mut(),
+            #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+            _marker: std::marker::PhantomData,
+        };
+        gpu.upload_texture(raster, mipmapped)
+    }
+
+    /// Gets or creates this plugin's per-presenter [`DirectPluginCache`] (strictly 0-alloc once
+    /// initialized) and runs `f` with both the cache and a [`DirectPaintGpu`] upload handle.
+    pub fn with_cache<T: DirectPluginCache + Default, R>(
+        &mut self,
+        f: impl FnOnce(&mut T, &mut DirectPaintGpu<'_>) -> R,
+    ) -> R {
+        let slot = self.current_slot;
+        let idx = if let Some(pos) = self.direct_caches.iter().position(|(s, _)| *s == slot) {
+            pos
+        } else {
+            self.direct_caches.push((slot, Box::new(T::default())));
+            self.direct_caches.len() - 1
+        };
+        if self.direct_caches[idx].1.as_any_mut().downcast_mut::<T>().is_none() {
+            self.direct_caches[idx].1 = Box::new(T::default());
+        }
+        let cache = self.direct_caches[idx]
+            .1
+            .as_any_mut()
+            .downcast_mut::<T>()
+            .expect("DirectPluginCache type just initialized");
+        let mut gpu = DirectPaintGpu {
+            context_tag: self.context_tag,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            direct_context: self.direct_context.as_deref_mut(),
+            #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+            _marker: std::marker::PhantomData,
+        };
+        f(cache, &mut gpu)
+    }
+}
+
+/// Dispatches `LocalPaintOp::Plugin` / `PaintOp::Plugin`: uses precomputed `u128` bitmasks so
+/// nodes with no direct-paint or external-texture plugin go straight to `PluginPictureCache` in
+/// one mask check.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_plugin_op(
+    canvas: &Canvas,
+    font_mgr: &FontMgr,
+    text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches,
+    image_paint: &Paint,
+    node_id: NodeId,
+    plugin_epoch: u64,
+    phase: SkiaPaintPhase,
+    rect: LayoutRect,
+    radius: f32,
+    scale_factor: f32,
+    inherited_text_color: Rgba,
+    context_tag: u32,
+    plugins: SkiaPluginContext<'_>,
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    mut direct_context: Option<&mut DirectContext>,
+) {
+    let (store, registry) = plugins;
+    let draw_pictures = |c: &mut SkiaRendererCaches, paint_mask: u128| {
+        let mut tc = PluginTextCtx {
+            font_mgr,
+            text_engine,
+            base_typefaces: &mut c.base_typefaces,
+            shaped_scratch: &mut c.shaped_scratch,
+            typeface_hits: &mut c.stats.typeface_hits,
+            typeface_misses: &mut c.stats.typeface_misses,
+        };
+        c.plugins.draw(
+            canvas,
+            node_id,
+            plugin_epoch,
+            phase,
+            paint_mask,
+            rect,
+            inherited_text_color,
+            plugins,
+            Some(&mut tc),
+        );
+    };
+    let phase_mask = registry.active_phase_mask(store, node_id, phase);
+    let direct_mask = phase_mask & registry.paints_directly_mask();
+    let ext_mask = phase_mask & registry.external_texture_mask();
+    if direct_mask == 0 && ext_mask == 0 {
+        draw_pictures(caches, phase_mask);
+        return;
+    }
+    if direct_mask != 0 {
+        registry.for_each_in_mask(direct_mask, |sys| {
+            let mut ctx = DirectPaintCtx {
+                canvas,
+                rect,
+                radius,
+                scale_factor,
+                context_tag,
+                plugin_epoch,
+                image_paint,
+                direct_caches: &mut caches.direct_caches,
+                current_slot: sys.slot(),
+                #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+                direct_context: direct_context.as_deref_mut(),
+            };
+            sys.draw_direct(store, node_id, &mut ctx);
+        });
+    }
+    if ext_mask != 0 {
+        registry.for_each_in_mask(ext_mask, |sys| {
+            let mut query = ExternalTextureQuery::new(registry.external_frames());
+            if let Some(binding) = sys.external_texture(store, node_id, rect, &mut query) {
+                draw_external_texture(
+                    canvas,
+                    caches,
+                    image_paint,
+                    rect,
+                    radius,
+                    registry.external_frames(),
+                    binding,
+                    query.take_acquired(),
+                    context_tag,
+                    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+                    direct_context.as_deref_mut(),
+                );
+            } else if let Some(missed) = query.missed_texture_id() {
+                caches.external_textures.evict_texture(missed);
+            }
+        });
+    }
+    let paint_mask = phase_mask & !direct_mask & !ext_mask;
+    if paint_mask != 0 {
+        draw_pictures(caches, paint_mask);
+    }
+}

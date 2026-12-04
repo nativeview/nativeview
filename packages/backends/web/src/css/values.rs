@@ -10,13 +10,13 @@ use nve_tables::layout_ext::{
 };
 use nve_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nve_tables::tables::{
-    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, ImageFit, InputKind,
-    Overflow, UserSelect,
+    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, InputKind, Overflow,
+    UserSelect,
 };
 use nve_tables::transform::Transform2D;
 
-/// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `object-fit`,
-/// `position`, `dir`, `<input type>`).
+/// Canonical CSS / HTML keyword of a core enum (`cursor`, `display`, `overflow`, `position`,
+/// `dir`, `<input type>`).
 pub trait Keyword: Copy {
     fn keyword(self) -> &'static str;
 }
@@ -51,10 +51,6 @@ css_keywords! {
         Visible => "visible", Hidden => "hidden", Scroll => "scroll", Auto => "auto",
     }
     ContainerType { Normal => "normal", InlineSize => "inline-size", Size => "size" }
-    ImageFit {
-        Cover => "cover", Contain => "contain", Fill => "fill", None => "none",
-        ScaleDown => "scale-down",
-    }
     PositionMode { Static => "static", Relative => "relative", Absolute => "absolute", Sticky => "sticky", Fixed => "fixed" }
     LayoutDirection { Ltr => "ltr", Rtl => "rtl" }
     InputKind {

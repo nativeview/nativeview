@@ -13,8 +13,8 @@ use nve_layout::{
 };
 use nve_store::{NodeStore, Rgba};
 use nve_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, Image, ImageSrc, ImageSrcView, Overlay,
-    Scroll, TextContent, TextInput, Visual,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, Overlay, Scroll, TextContent, TextInput,
+    Visual,
 };
 
 use crate::display_list::{
@@ -22,7 +22,6 @@ use crate::display_list::{
     is_node_display_none_effective, resolve_node_text_style,
 };
 use crate::frame_hook::SkiaFrameHooks;
-use crate::image_cache::ImageCache;
 use crate::retained::sync::SkiaStackingStyleSource;
 use crate::retained::ResolvedChunkText;
 use crate::table_system::SkiaTableRegistry;
@@ -531,23 +530,6 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         radius,
                         color: style.background,
                     });
-                }
-                if let Some(img) = self.store.try_row::<Image>(id) {
-                    let src_res = img.src();
-                    if !src_res.is_none()
-                        && let Some(ImageSrcView::Url(url)) =
-                            self.store.resource::<ImageSrc>(src_res)
-                        && !url.is_empty()
-                    {
-                        self.ops.push(PaintOp::DrawImage {
-                            rect,
-                            radius,
-                            src: url.to_owned(),
-                            fit: img.fit(),
-                            sampling: img.sampling(),
-                            resolved: ImageCache::shared().resolve_cached_handle(url),
-                        });
-                    }
                 }
                 if self.table_registry.has_before_borders_on(self.store, id) {
                     let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();

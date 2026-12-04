@@ -40,7 +40,6 @@ use std::sync::Arc;
 use nve_abi::{
     ColorRgba, FrameId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nve_backend_skia::encode_rgb_png;
 use nve_backend_skia::gpu::GpuBackendKind;
 use nve_backend_skia::PixelBuffer;
 use nve_engine::loader::LoaderError;
@@ -324,17 +323,17 @@ pub fn write_pixel_buffer_ppm(buf: &PixelBuffer, path: &Path) -> std::io::Result
 
 /// Writes a [`PixelBuffer`] to disk as a standard RGB PNG image.
 pub fn write_pixel_buffer_png(buf: &PixelBuffer, path: &Path) -> std::io::Result<()> {
-    let mut rgb = Vec::with_capacity((buf.width() * buf.height() * 3) as usize);
-    for y in 0..buf.height() {
-        for x in 0..buf.width() {
-            let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
-            rgb.push(r);
-            rgb.push(g);
-            rgb.push(b);
-        }
+    let (w, h) = (i32::try_from(buf.width()).unwrap_or(0), i32::try_from(buf.height()).unwrap_or(0));
+    if w <= 0 || h <= 0 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty PixelBuffer"));
     }
-    let png = encode_rgb_png(buf.width(), buf.height(), &rgb)?;
-    std::fs::write(path, png)
+    let info = skia_safe::ImageInfo::new((w, h), skia_safe::ColorType::RGBA8888, skia_safe::AlphaType::Opaque, None);
+    let img = skia_safe::images::raster_from_data(&info, skia_safe::Data::new_copy(&buf.to_rgba8()), (w as usize) * 4)
+        .ok_or_else(|| std::io::Error::other("failed to wrap PixelBuffer for PNG encoding"))?;
+    let encoded = img
+        .encode(None, skia_safe::EncodedImageFormat::PNG, None)
+        .ok_or_else(|| std::io::Error::other("Skia PNG encoder failed"))?;
+    std::fs::write(path, encoded.as_bytes())
 }
 
 /// Writes a [`PixelBuffer`] as PNG when `path` has a `.png` extension, or binary `P6` PPM otherwise.

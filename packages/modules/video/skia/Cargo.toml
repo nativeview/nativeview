@@ -6,14 +6,15 @@ license.workspace = true
 
 [dependencies]
 nve-backend-skia = { workspace = true }
+nve-engine = { workspace = true }
+nve-media-fit = { workspace = true }
 nve-resources = { workspace = true }
 nve-store = { workspace = true }
-nve-tables = { workspace = true }
 nve-video = { workspace = true }
 
 [dev-dependencies]
 nve-abi = { workspace = true }
-nve-engine = { workspace = true }
+nve-tables = { workspace = true }
 nve-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

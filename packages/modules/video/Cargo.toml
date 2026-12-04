@@ -9,8 +9,8 @@ description = "Standalone opt-in NVE cross-platform video player module: Direct-
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
 nve-hybrid-macros = { workspace = true }
+nve-media-fit = { workspace = true }
 nve-store = { workspace = true }
-nve-tables = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }

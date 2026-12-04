@@ -24,7 +24,11 @@ fn crc32_ieee(tag: &[u8; 4], data: &[u8]) -> u32 {
     for &b in tag.iter().chain(data.iter()) {
         crc ^= u32::from(b);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                0xEDB8_8320 ^ (crc >> 1)
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -33,7 +37,11 @@ fn crc32_ieee(tag: &[u8; 4], data: &[u8]) -> u32 {
 /// Builds a valid RFC 2083 24-bit RGB red/blue split PNG (optionally Adam7-interlaced), streaming
 /// scanlines straight into zlib so even `> 4096²` fixtures never materialize a raw RGB frame.
 pub fn make_split_png(width: u32, height: u32, adam7: bool) -> Vec<u8> {
-    let passes: &[(u32, u32, u32, u32)] = if adam7 { &ADAM7_PASSES } else { &[(0, 0, 1, 1)] };
+    let passes: &[(u32, u32, u32, u32)] = if adam7 {
+        &ADAM7_PASSES
+    } else {
+        &[(0, 0, 1, 1)]
+    };
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     for &(xs, ys, xstep, ystep) in passes {
         if xs >= width || ys >= height {
@@ -43,7 +51,11 @@ pub fn make_split_png(width: u32, height: u32, adam7: bool) -> Vec<u8> {
         let ph = (height - ys).div_ceil(ystep);
         let mut row = vec![0u8; 1 + (pw as usize) * 3];
         for px in 0..pw {
-            let color = if xs + px * xstep < width / 2 { SPLIT_RED } else { SPLIT_BLUE };
+            let color = if xs + px * xstep < width / 2 {
+                SPLIT_RED
+            } else {
+                SPLIT_BLUE
+            };
             row[1 + (px as usize) * 3..][..3].copy_from_slice(&color);
         }
         for _ in 0..ph {

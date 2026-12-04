@@ -11,14 +11,15 @@ skia-metal = ["nve-backend-skia/skia-metal"]
 [dependencies]
 nve-backend-skia = { workspace = true }
 nve-camera = { workspace = true }
+nve-engine = { workspace = true }
+nve-media-fit = { workspace = true }
 nve-resources = { workspace = true }
 nve-store = { workspace = true }
-nve-tables = { workspace = true }
 
 [dev-dependencies]
 nve-abi = { workspace = true }
 nve-camera = { workspace = true, features = ["native"] }
-nve-engine = { workspace = true }
+nve-tables = { workspace = true }
 nve-test-support = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

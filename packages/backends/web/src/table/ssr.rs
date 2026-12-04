@@ -4,9 +4,9 @@ use crate::css::Keyword;
 use core::fmt::Write as _;
 
 use nve_tables::tables::{
-    DebugId, DragDrop, Image, ImageSrc, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay,
-    OverlayFlags, PointerCaptureMode, PointerEvents, Scroll, StreamBoundary, TextContent, TextInput,
-    Transform, Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+    DebugId, DragDrop, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
+    PointerCaptureMode, PointerEvents, Scroll, StreamBoundary, TextContent, TextInput, Transform,
+    Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
     NVE_SUSPENSE_ATTR,
 };
 use nve_store::{NodeId, NodeStore};
@@ -40,7 +40,7 @@ pub(crate) fn effective_tab_index(
     (focusable && !disabled && !native_focusable).then_some(0)
 }
 
-/// Emits shared core HTML attributes (`DebugId`, `StreamBoundary`, `Link`, `Image`, `TextInput`,
+/// Emits shared core HTML attributes (`DebugId`, `StreamBoundary`, `Link`, `TextInput`,
 /// `Interaction`, `Accessibility`) for a single `NodeStore` node, used by both
 /// [`crate::WebBackend::render_ssr`] and [`WebStoreRenderer::render_ssr`].
 pub(crate) fn write_core_ssr_attrs(
@@ -113,19 +113,6 @@ pub(crate) fn write_core_ssr_attrs(
             if !rel.is_empty() {
                 write_attr("rel", &rel, out);
             }
-        }
-    }
-    if let Some(img) = store.try_row::<Image>(id) {
-        if !img.src().is_none()
-            && let Some(nve_tables::tables::ImageSrcView::Url(url)) =
-                store.resource::<ImageSrc>(img.src())
-            && is_safe_web_url(url)
-        {
-            write_attr("src", url, out);
-        }
-        let alt = img.alt();
-        if !alt.is_empty() {
-            write_attr("alt", alt, out);
         }
     }
     if let Some(ti) = store.try_row::<TextInput>(id) {
