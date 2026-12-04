@@ -84,6 +84,41 @@ struct NveDiagonalHatchShape: Shape {
     }
 }
 
+struct NveChartSelectableOverlay<Content: View>: View {
+    let alignment: Alignment
+    let isSelected: Bool
+    let focusColor: Color
+    let selection: NveChartSelection?
+    let onSelect: (@Sendable (NveChartSelection) -> Void)?
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let overlay = ZStack(alignment: alignment) {
+            Color.clear
+            content()
+            if isSelected {
+                RoundedRectangle(cornerRadius: 3)
+                    .strokeBorder(focusColor, lineWidth: 2.25)
+            }
+        }
+        if let onSelect, let selection {
+            Button {
+                onSelect(selection)
+            } label: {
+                overlay.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(accessibilityValue)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        } else {
+            overlay
+        }
+    }
+}
+
 #if canImport(Accessibility)
 /// Native Audio Graph descriptor enabling VoiceOver audio exploration on all 7 chart kinds.
 public struct NveChartAXDescriptor: AXChartDescriptorRepresentable {

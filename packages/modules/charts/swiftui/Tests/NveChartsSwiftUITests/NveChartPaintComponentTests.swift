@@ -40,9 +40,15 @@ private func buildChartSpecBytes(
 }
 
 @MainActor
-private func renderChart(_ spec: NveChartSpecModel, palette: NveChartPalette = .defaultDark, width: CGFloat = 160, height: CGFloat = 100) throws -> CGImage {
+private func renderChart(
+    _ spec: NveChartSpecModel,
+    palette: NveChartPalette = .defaultDark,
+    selected: NveChartSelection? = nil,
+    width: CGFloat = 160,
+    height: CGFloat = 100
+) throws -> CGImage {
     let r = ImageRenderer(content: Canvas { ctx, sz in
-        NveChartCanvasRenderer.draw(NveChartModel(spec: spec, palette: palette), in: CGRect(origin: .zero, size: sz), into: &ctx)
+        NveChartCanvasRenderer.draw(NveChartModel(spec: spec, palette: palette, selected: selected), in: CGRect(origin: .zero, size: sz), into: &ctx)
     }.frame(width: width, height: height))
     r.scale = 1
     return try XCTUnwrap(r.cgImage)
@@ -207,5 +213,134 @@ final class NveChartPaintComponentTests: XCTestCase {
         badCtrl.store.sync()
         let badImg = try XCTUnwrap(nveRenderScene(badCtrl.store, width: 60, height: 40))
         XCTAssertEqual(nveCountPixels(badImg) { _, _, _, a in a > 0 }, 0)
+    }
+
+    @MainActor
+    func testChartPaintComponentSelectionReadsWithoutInvalidatingCachedSpec() throws {
+        let d = NveSwiftUISceneDouble.shared
+        let width: CGFloat = 200
+        let height: CGFloat = 120
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: width, height: height))
+        let chart = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: width, height: height))
+        d.setChildren(root, [chart])
+
+        let treemapBytes = buildChartSpecBytes(kind: .treemap, opCount: 3) { b in
+            b.append(contentsOf: [NveChartSpecOpcode.treemapGroup.rawValue, 0, 1, 0]); nveEncodeStrWords(&b, "Core")
+            b.append(contentsOf: [NveChartSpecOpcode.treemapTile.rawValue, 0, Float(100).bitPattern, 1, 0])
+            nveEncodeStrWords(&b, "store"); nveEncodeStrWords(&b, "L2")
+            b.append(contentsOf: [NveChartSpecOpcode.treemapTile.rawValue, 0, Float(64).bitPattern, 2, 0])
+            nveEncodeStrWords(&b, "abi"); nveEncodeStrWords(&b, "L2")
+        }
+        // Distinctive vivid magenta focus color (255, 20, 220) to verify focus border pixels unambiguously.
+        let palWords: [UInt32] = [
+            Rgba.pack(10, 12, 16), Rgba.pack(24, 24, 28), Rgba.pack(80, 80, 90, 80), Rgba.pack(120, 120, 130),
+            Rgba.pack(240, 240, 245), Rgba.pack(160, 160, 170), Rgba.pack(255, 20, 220), Rgba.pack(245, 158, 11),
+            Rgba.pack(56, 189, 248), Rgba.pack(52, 211, 153), Rgba.pack(251, 191, 36), Rgba.pack(167, 139, 250),
+            Rgba.pack(251, 113, 133), Rgba.pack(148, 163, 184),
+        ]
+        let palBytes = nvePackU32Words(palWords)
+        d.resources[20] = (NveChartsTables.Chart.specResourceKind.value, treemapBytes)
+        d.resources[21] = (NveChartsTables.Chart.paletteResourceKind.value, palBytes)
+
+        d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chart, primary: true) {
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 20)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.palette, 21)
+        }
+
+        let isFocusPixel: (UInt8, UInt8, UInt8, UInt8) -> Bool = { r, g, b, a in
+            a > 200 && r > 180 && b > 150 && g < 90
+        }
+
+        let painter = NveChartPaintComponent()
+        let controller = try d.makeController(surfaceId: 503, components: NveSwiftUIComponentRegistry([painter]))
+        controller.store.sync()
+
+        // Frame 1: unselected -> zero focus stroke pixels, 1 spec decode, 1 palette decode.
+        let cgNone = try XCTUnwrap(nveRenderScene(controller.store, width: width, height: height))
+        XCTAssertEqual(nveCountPixels(cgNone, matching: isFocusPixel), 0, "Unselected treemap must draw zero focus border pixels")
+        XCTAssertEqual(painter.specDecodeCountForTesting, 1)
+        XCTAssertEqual(painter.paletteDecodeCountForTesting, 1)
+
+        // Frame 2: select tile (0, 1) -> renders focus border WITHOUT re-decoding spec or palette!
+        d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chart, primary: true) {
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 20)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.palette, 21)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.selectedGroup, 0)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.selectedItem, 1)
+        }
+        d.frameId += 1
+        controller.store.sync()
+        let cgSel1 = try XCTUnwrap(nveRenderScene(controller.store, width: width, height: height))
+        XCTAssertGreaterThan(nveCountPixels(cgSel1, matching: isFocusPixel), 60, "Selected treemap tile (0,1) must render focus stroke")
+        XCTAssertEqual(painter.specDecodeCountForTesting, 1, "Selection change must NOT invalidate cached spec")
+        XCTAssertEqual(painter.paletteDecodeCountForTesting, 1, "Selection change must NOT invalidate cached palette")
+
+        // Frame 3: select tile (0, 0) -> focus stroke moves to tile (0, 0) with zero re-decodes.
+        d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chart, primary: true) {
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 20)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.palette, 21)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.selectedGroup, 0)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.selectedItem, 0)
+        }
+        d.frameId += 1
+        controller.store.sync()
+        let cgSel0 = try XCTUnwrap(nveRenderScene(controller.store, width: width, height: height))
+        let spec = try XCTUnwrap(NveChartSpecModel.decode(bytes: treemapBytes))
+        let frame = NveChartLayout.computeChartFrame(spec: spec, width: Double(width), height: Double(height))
+        let layout = NveChartLayout.computeTreemap(spec: spec, refWidth: frame.plot.w, refHeight: frame.plot.h)
+        let tile0 = try XCTUnwrap(layout.tiles.first { $0.groupIdx == 0 && $0.itemIdx == 0 })
+        let tile0Rect = CGRect(
+            x: frame.plot.x + tile0.rect.x * frame.plot.w - 3,
+            y: frame.plot.y + tile0.rect.y * frame.plot.h - 3,
+            width: tile0.rect.w * frame.plot.w + 6,
+            height: tile0.rect.h * frame.plot.h + 6
+        )
+        XCTAssertGreaterThan(nveCountPixels(cgSel0, in: tile0Rect, matching: isFocusPixel), 60, "Focus stroke must move to tile (0,0)")
+        XCTAssertEqual(painter.specDecodeCountForTesting, 1)
+        XCTAssertEqual(painter.paletteDecodeCountForTesting, 1)
+
+        // Frame 4: half-set selection (only selectedGroup set, selectedItem cleared) -> treated as unselected.
+        d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chart, primary: true) {
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 20)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.palette, 21)
+            NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.selectedGroup, 0)
+            $0[Int(NveChartsTables.Chart.selectedItem.word)] = 0
+        }
+        d.frameId += 1
+        controller.store.sync()
+        let cgHalf = try XCTUnwrap(nveRenderScene(controller.store, width: width, height: height))
+        XCTAssertEqual(nveCountPixels(cgHalf, matching: isFocusPixel), 0, "Half-set selection must render zero focus border pixels")
+        XCTAssertEqual(painter.specDecodeCountForTesting, 1)
+        XCTAssertEqual(painter.paletteDecodeCountForTesting, 1)
+
+        // Heatmap selection highlighting + pixel-exact alignment with NveChartLayout.hitTestChart.
+        let hmBytes = buildChartSpecBytes(kind: .heatmap, opCount: 7) { b in
+            b.append(contentsOf: [NveChartSpecOpcode.axisLabel.rawValue, NveChartSpecModel.axisX, 0]); nveEncodeStrWords(&b, "C0")
+            b.append(contentsOf: [NveChartSpecOpcode.axisLabel.rawValue, NveChartSpecModel.axisX, 1]); nveEncodeStrWords(&b, "C1")
+            b.append(contentsOf: [NveChartSpecOpcode.axisLabel.rawValue, NveChartSpecModel.axisY, 0]); nveEncodeStrWords(&b, "R0")
+            b.append(contentsOf: [NveChartSpecOpcode.axisLabel.rawValue, NveChartSpecModel.axisY, 1]); nveEncodeStrWords(&b, "R1")
+            b.append(contentsOf: [NveChartSpecOpcode.heatmapCell.rawValue, 0, 0, Float(10).bitPattern, 1, 0]); nveEncodeStrWords(&b, "10")
+            b.append(contentsOf: [NveChartSpecOpcode.heatmapCell.rawValue, 0, 1, Float(20).bitPattern, 1, 0]); nveEncodeStrWords(&b, "20")
+            b.append(contentsOf: [NveChartSpecOpcode.heatmapCell.rawValue, 1, 0, Float(30).bitPattern, 1, 0]); nveEncodeStrWords(&b, "30")
+        }
+        let hmSpec = try XCTUnwrap(NveChartSpecModel.decode(bytes: hmBytes))
+        let focusPal = try XCTUnwrap(NveChartPalette.decode(bytes: palBytes))
+        let hmNone = try renderChart(hmSpec, palette: focusPal, selected: nil, width: 200, height: 120)
+        XCTAssertEqual(nveCountPixels(hmNone, matching: isFocusPixel), 0)
+
+        let hmSel = NveChartSelection(groupIdx: 0, itemIdx: 1)
+        let hmSelected = try renderChart(hmSpec, palette: focusPal, selected: hmSel, width: 200, height: 120)
+        let hmFrame = NveChartLayout.computeChartFrame(spec: hmSpec, width: 200, height: 120)
+        let hmLayout = NveChartLayout.computeHeatmapLayout(spec: hmSpec, plot: hmFrame.plot)
+        let cell01 = try XCTUnwrap(hmLayout.cells.first { $0.row == 0 && $0.col == 1 })
+        let cell10 = try XCTUnwrap(hmLayout.cells.first { $0.row == 1 && $0.col == 0 })
+        let cell01Rect = CGRect(x: cell01.x - 3, y: cell01.y - 3, width: cell01.w + 6, height: cell01.h + 6)
+        let cell10Rect = CGRect(x: cell10.x, y: cell10.y, width: cell10.w, height: cell10.h)
+        XCTAssertGreaterThan(nveCountPixels(hmSelected, in: cell01Rect, matching: isFocusPixel), 50, "Selected heatmap cell (0,1) must draw focus stroke")
+        XCTAssertEqual(nveCountPixels(hmSelected, in: cell10Rect, matching: isFocusPixel), 0, "Unselected heatmap cell (1,0) must not draw focus stroke")
+        XCTAssertEqual(
+            NveChartLayout.hitTestChart(spec: hmSpec, width: 200, height: 120, x: cell01.x + cell01.w * 0.5, y: cell01.y + cell01.h * 0.5),
+            hmSel
+        )
     }
 }

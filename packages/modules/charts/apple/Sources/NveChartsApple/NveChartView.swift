@@ -9,13 +9,18 @@ import Accessibility
 /// Concrete SwiftUI view lowering `NveChartModel` directly to native Swift Charts (`zero AnyView`).
 public struct NveChartView: View, Equatable {
     public nonisolated let model: NveChartModel
+    public nonisolated let onSelect: (@Sendable (NveChartSelection) -> Void)?
 
-    public nonisolated init(model: NveChartModel) {
+    public nonisolated init(
+        model: NveChartModel,
+        onSelect: (@Sendable (NveChartSelection) -> Void)? = nil
+    ) {
         self.model = model
+        self.onSelect = onSelect
     }
 
     public nonisolated static func == (lhs: NveChartView, rhs: NveChartView) -> Bool {
-        lhs.model == rhs.model
+        lhs.model == rhs.model && (lhs.onSelect != nil) == (rhs.onSelect != nil)
     }
 
     public var body: some View {
@@ -317,40 +322,52 @@ public struct NveChartView: View, Equatable {
                 ForEach(layout.tiles) { tile in
                     let r = tile.rect
                     let baseColor = paletteColor(tile.colorSlot)
+                    let selection = makeSelection(group: tile.groupIdx, item: tile.itemIdx)
+                    let selected = selection != nil && model.selected == selection
+                    let axValue = tile.detail.isEmpty ? "\(tile.weight)" : tile.detail
                     RectangleMark(
                         xStart: .value("X0", r.x),
                         xEnd: .value("X1", r.x + r.w),
                         yStart: .value("Y0", 1.0 - (r.y + r.h)),
                         yEnd: .value("Y1", 1.0 - r.y)
                     )
-                    .foregroundStyle(tile.hatched ? baseColor.opacity(0.45) : baseColor.opacity(0.85))
+                    .foregroundStyle(selected ? baseColor.opacity(0.38) : (tile.hatched ? baseColor.opacity(0.45) : baseColor.opacity(0.85)))
                     .cornerRadius(3)
                     .annotation(position: .overlay, alignment: .center, spacing: 0) {
-                        if tile.hatched {
-                            NveDiagonalHatchShape()
-                                .stroke(baseColor.opacity(0.65), lineWidth: 1)
-                                .clipped()
-                        }
-                    }
-                    .annotation(position: .overlay, alignment: .topLeading, spacing: 0) {
-                        if tile.showLabel {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(tile.label)
-                                    .font(.caption2.weight(.medium))
-                                    .lineLimit(1)
-                                if tile.showDetail {
-                                    Text(tile.detail)
-                                        .font(.system(size: 9))
-                                        .lineLimit(1)
-                                        .foregroundStyle(paletteColor(.textMuted))
-                                }
+                        NveChartSelectableOverlay(
+                            alignment: .topLeading,
+                            isSelected: selected,
+                            focusColor: paletteColor(.focus),
+                            selection: selection,
+                            onSelect: onSelect,
+                            accessibilityLabel: tile.label,
+                            accessibilityValue: axValue
+                        ) {
+                            if tile.hatched {
+                                NveDiagonalHatchShape()
+                                    .stroke(baseColor.opacity(0.65), lineWidth: 1)
+                                    .clipped()
                             }
-                            .padding(3)
-                            .foregroundStyle(paletteColor(.text))
+                            if tile.showLabel {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(tile.label)
+                                        .font(.caption2.weight(.medium))
+                                        .lineLimit(1)
+                                    if tile.showDetail {
+                                        Text(tile.detail)
+                                            .font(.system(size: 9))
+                                            .lineLimit(1)
+                                            .foregroundStyle(paletteColor(.textMuted))
+                                    }
+                                }
+                                .padding(3)
+                                .foregroundStyle(paletteColor(.text))
+                            }
                         }
                     }
                     .accessibilityLabel(tile.label)
-                    .accessibilityValue(tile.detail.isEmpty ? "\(tile.weight)" : tile.detail)
+                    .accessibilityValue(axValue)
+                    .accessibilityHidden(onSelect != nil && selection != nil)
                 }
             }
             .chartXScale(domain: 0.0...1.0)
@@ -384,23 +401,38 @@ public struct NveChartView: View, Equatable {
                 let color = paletteColor(cell.colorSlot)
                 let rowName = Int(cell.row) < model.spec.yLabels.count ? model.spec.yLabels[Int(cell.row)] : "Row \(cell.row)"
                 let colName = Int(cell.col) < model.spec.xLabels.count ? model.spec.xLabels[Int(cell.col)] : "Col \(cell.col)"
+                let selection = makeSelection(group: Int(cell.row), item: Int(cell.col))
+                let selected = selection != nil && model.selected == selection
+                let axLabel = "\(rowName), \(colName)"
+                let axValue = cell.label.isEmpty ? "\(cell.value)" : cell.label
                 RectangleMark(
                     xStart: .value("Col0", c + 0.04),
                     xEnd: .value("Col1", c + 0.96),
                     yStart: .value("Row0", flippedRow + 0.04),
                     yEnd: .value("Row1", flippedRow + 0.96)
                 )
-                .foregroundStyle(color)
+                .foregroundStyle(selected ? color.opacity(0.42) : color)
                 .cornerRadius(3)
-                .annotation(position: .overlay, alignment: .center) {
-                    if !cell.label.isEmpty {
-                        Text(cell.label)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(paletteColor(.text))
+                .annotation(position: .overlay, alignment: .center, spacing: 0) {
+                    NveChartSelectableOverlay(
+                        alignment: .center,
+                        isSelected: selected,
+                        focusColor: paletteColor(.focus),
+                        selection: selection,
+                        onSelect: onSelect,
+                        accessibilityLabel: axLabel,
+                        accessibilityValue: axValue
+                    ) {
+                        if !cell.label.isEmpty {
+                            Text(cell.label)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(paletteColor(.text))
+                        }
                     }
                 }
-                .accessibilityLabel("\(rowName), \(colName)")
-                .accessibilityValue(cell.label.isEmpty ? "\(cell.value)" : cell.label)
+                .accessibilityLabel(axLabel)
+                .accessibilityValue(axValue)
+                .accessibilityHidden(onSelect != nil && selection != nil)
             }
         }
         .chartXScale(domain: 0.0...Double(cols))
@@ -551,6 +583,11 @@ public struct NveChartView: View, Equatable {
             }
         }
         return out
+    }
+
+    private func makeSelection(group: Int, item: Int) -> NveChartSelection? {
+        guard let g = UInt16(exactly: group), let i = UInt16(exactly: item) else { return nil }
+        return NveChartSelection(groupIdx: g, itemIdx: i)
     }
 
     private func paletteColor(_ slot: NveChartColorSlot) -> Color {

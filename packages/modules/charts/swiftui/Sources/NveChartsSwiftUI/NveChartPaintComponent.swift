@@ -62,7 +62,8 @@ public final class NveChartPaintComponent: NveSwiftUIPaintComponent, @unchecked 
 
         let title = table.str(row, NveChartsTables.Chart.title).flatMap { scene.text($0) } ?? ""
         let ariaLabel = table.str(row, NveChartsTables.Chart.ariaLabel).flatMap { scene.text($0) } ?? ""
-        let model = NveChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel)
+        let selected = NveChartSelection.decode(table: table, row: row)
+        let model = NveChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel, selected: selected)
 
         if paintContext.cornerRadius > 0 {
             var clipped = context

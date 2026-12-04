@@ -18,11 +18,16 @@ public enum NveChartCanvasRenderer {
         let bgPath = Path(roundedRect: rect, cornerRadius: min(6.0, min(w, h) * 0.5))
         context.fill(bgPath, with: .color(color(palette.bg)))
 
-        let frame = computeFrame(spec: spec, in: rect)
-        let plot = frame.plot
+        let localFrame = NveChartLayout.computeChartFrame(spec: spec, width: Double(w), height: Double(h))
+        let plot = CGRect(
+            x: rect.minX + CGFloat(localFrame.plot.x),
+            y: rect.minY + CGFloat(localFrame.plot.y),
+            width: CGFloat(localFrame.plot.w),
+            height: CGFloat(localFrame.plot.h)
+        )
 
-        if let legendY = frame.legendY {
-            drawLegend(spec: spec, palette: palette, startX: plot.minX, y: legendY, maxX: rect.maxX - 8, into: &context)
+        if let localLegendY = localFrame.legendY {
+            drawLegend(spec: spec, palette: palette, startX: plot.minX, y: rect.minY + CGFloat(localLegendY), maxX: rect.maxX - 8, into: &context)
         }
 
         switch spec.kind {
@@ -31,57 +36,13 @@ public enum NveChartCanvasRenderer {
         case .line, .area, .sparkline:
             drawLines(spec: spec, palette: palette, bounds: rect, plot: plot, into: &context)
         case .treemap:
-            drawTreemap(spec: spec, palette: palette, plot: plot, into: &context)
+            drawTreemap(spec: spec, palette: palette, plot: plot, selected: model.selected, into: &context)
         case .heatmap:
-            drawHeatmap(spec: spec, palette: palette, bounds: rect, plot: plot, into: &context)
+            drawHeatmap(spec: spec, palette: palette, bounds: rect, plot: plot, selected: model.selected, into: &context)
         }
     }
 
-    // MARK: - Frame & Value Mapping
-
-    private struct ChartFrame {
-        let plot: CGRect
-        let legendY: CGFloat?
-    }
-
-    private static func computeFrame(spec: NveChartSpecModel, in rect: CGRect) -> ChartFrame {
-        let w = rect.width
-        let h = rect.height
-        if spec.kind == .sparkline {
-            let pad = min(2.0, min(w * 0.1, h * 0.1))
-            return ChartFrame(
-                plot: CGRect(x: rect.minX + pad, y: rect.minY + pad, width: max(1, w - pad * 2), height: max(1, h - pad * 2)),
-                legendY: nil
-            )
-        }
-        let isCartesian = spec.kind == .bar || spec.kind == .stackedBar || spec.kind == .line || spec.kind == .area
-        let hasLegend = spec.showLegend && !spec.series.isEmpty && isCartesian
-        let top: CGFloat = hasLegend ? 28 : 12
-        let legendY: CGFloat? = hasLegend ? rect.minY + 14 : nil
-
-        let left: CGFloat
-        let right: CGFloat
-        let bottom: CGFloat
-        switch spec.kind {
-        case .treemap:
-            left = 4; right = 4; bottom = 4
-        case .heatmap:
-            left = (spec.yLabels.isEmpty ? 12 : 64) + (spec.yTitle.isEmpty ? 0 : 14)
-            right = 12
-            bottom = (spec.xLabels.isEmpty ? 12 : 24) + (spec.xTitle.isEmpty ? 0 : 14)
-        case .bar where spec.horizontal, .stackedBar where spec.horizontal:
-            left = (spec.showAxes ? (spec.xLabels.isEmpty ? 40 : 72) : 12) + (spec.showAxes && !spec.yTitle.isEmpty ? 14 : 0)
-            right = 16
-            bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 24 : 36) : 10
-        default:
-            left = spec.showAxes ? (spec.yTitle.isEmpty ? 48 : 62) : 10
-            right = 12
-            bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 24 : 36) : 10
-        }
-        let pw = max(1, w - left - right)
-        let ph = max(1, h - top - bottom)
-        return ChartFrame(plot: CGRect(x: rect.minX + left, y: rect.minY + top, width: pw, height: ph), legendY: legendY)
-    }
+    // MARK: - Value Mapping
 
     private static func mapValue(_ v: Double, domain: ClosedRange<Double>, scale: NveAxisScale) -> CGFloat {
         if scale == .log10 {
@@ -383,7 +344,7 @@ public enum NveChartCanvasRenderer {
     // MARK: - Treemap & Heatmap
 
     private static func drawTreemap(
-        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, plot: CGRect, selected: NveChartSelection?, into ctx: inout GraphicsContext
     ) {
         let layout = NveChartLayout.computeTreemap(spec: spec, refWidth: Double(plot.width), refHeight: Double(plot.height))
         for g in layout.groups {
@@ -398,9 +359,10 @@ public enum NveChartCanvasRenderer {
             let tr = CGRect(x: plot.minX + CGFloat(tile.rect.x) * plot.width, y: plot.minY + CGFloat(tile.rect.y) * plot.height,
                             width: CGFloat(tile.rect.w) * plot.width, height: CGFloat(tile.rect.h) * plot.height)
             guard tr.width >= 1, tr.height >= 1 else { continue }
+            let isSelected = selected.map { Int($0.groupIdx) == tile.groupIdx && Int($0.itemIdx) == tile.itemIdx } ?? false
             let rgba = palette.color(tile.colorSlot)
             let path = Path(roundedRect: tr, cornerRadius: 4)
-            ctx.fill(path, with: .color(color(rgba, alphaScale: tile.hatched ? 0.35 : 0.72)))
+            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.38 : (tile.hatched ? 0.35 : 0.72))))
             if tile.hatched {
                 var hatchCtx = ctx
                 hatchCtx.clip(to: path)
@@ -413,28 +375,42 @@ public enum NveChartCanvasRenderer {
                 }
                 hatchCtx.stroke(hp, with: .color(color(rgba, alphaScale: 0.65)), lineWidth: 1.5)
             }
-            ctx.stroke(path, with: .color(color(rgba, alphaScale: 0.9)), lineWidth: 1)
+            if isSelected {
+                ctx.stroke(path, with: .color(color(palette.focus)), lineWidth: 2.25)
+            } else {
+                ctx.stroke(path, with: .color(color(rgba, alphaScale: 0.9)), lineWidth: 1)
+            }
         }
     }
 
     private static func drawHeatmap(
-        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, into ctx: inout GraphicsContext
+        spec: NveChartSpecModel, palette: NveChartPalette, bounds: CGRect, plot: CGRect, selected: NveChartSelection?, into ctx: inout GraphicsContext
     ) {
-        let rows = max(spec.yLabels.count, spec.heatmapCells.map { Int($0.row) + 1 }.max() ?? 0)
-        let cols = max(spec.xLabels.count, spec.heatmapCells.map { Int($0.col) + 1 }.max() ?? 0)
+        let plotRect = NveChartPlotRect(
+            x: Double(plot.minX),
+            y: Double(plot.minY),
+            w: Double(plot.width),
+            h: Double(plot.height)
+        )
+        let layout = NveChartLayout.computeHeatmapLayout(spec: spec, plot: plotRect)
+        let rows = layout.rows
+        let cols = layout.cols
         guard rows > 0, cols > 0 else { return }
-        let gap: CGFloat = 2
-        let cellW = max(1, (plot.width - gap * CGFloat(max(0, cols - 1))) / CGFloat(cols))
-        let cellH = max(1, (plot.height - gap * CGFloat(max(0, rows - 1))) / CGFloat(rows))
+        let gap = CGFloat(layout.gap)
+        let cellW = CGFloat(layout.cellW)
+        let cellH = CGFloat(layout.cellH)
 
-        for cell in spec.heatmapCells {
-            let x = plot.minX + CGFloat(cell.col) * (cellW + gap)
-            let y = plot.minY + CGFloat(cell.row) * (cellH + gap)
-            let cr = CGRect(x: x, y: y, width: cellW, height: cellH)
+        for cell in layout.cells {
+            let cr = CGRect(x: CGFloat(cell.x), y: CGFloat(cell.y), width: CGFloat(cell.w), height: CGFloat(cell.h))
+            let isSelected = selected.map { Int($0.groupIdx) == cell.row && Int($0.itemIdx) == cell.col } ?? false
             let rgba = palette.color(cell.colorSlot)
             let path = Path(roundedRect: cr, cornerRadius: 3)
-            ctx.fill(path, with: .color(color(rgba, alphaScale: 0.75)))
-            ctx.stroke(path, with: .color(color(rgba)), lineWidth: 1)
+            ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.42 : 0.75)))
+            if isSelected {
+                ctx.stroke(path, with: .color(color(palette.focus)), lineWidth: 2.25)
+            } else {
+                ctx.stroke(path, with: .color(color(rgba)), lineWidth: 1)
+            }
         }
         let xStep = max(1, Int(ceil(Double(cols) / max(1.0, Double(plot.width / 44.0)))))
         for c in stride(from: 0, to: min(cols, spec.xLabels.count), by: xStep) where !spec.xLabels[c].isEmpty {

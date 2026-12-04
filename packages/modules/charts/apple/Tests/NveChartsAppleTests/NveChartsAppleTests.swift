@@ -422,8 +422,9 @@ final class NveChartsAppleTests: XCTestCase {
         rows[nodeIdx].flags = nodeRowFlagLive
         rows[nodeIdx].table_set.0 = UInt32(1) << slot
         let rects = [ChartTestLayoutRect](repeating: ChartTestLayoutRect(), count: rows.count)
-        // `nve.chart` sparse row (6 words): spec=11, palette=12, title=(0, len), aria=(off, len)
-        let tableWords: [UInt32] = [11, 12, 0, titleLen, ariaOff, ariaLen]
+        // `nve.chart` sparse row (9 words): events=0, spec=11, palette=12, title=(0, len), aria=(off, len),
+        // selectedGroup=Some(2), selectedItem=Some(5) (bit0Present encoding: (v << 1) | 1).
+        let tableWords: [UInt32] = [0, 11, 12, 0, titleLen, ariaOff, ariaLen, (2 << 1) | 1, (5 << 1) | 1]
         let owners: [UInt32] = [nodeId.raw]
         let dir: [UInt32] = [0]
         var pages = [UInt32](repeating: 0, count: Int(nveRowIndexPageLen))
@@ -486,6 +487,7 @@ final class NveChartsAppleTests: XCTestCase {
         XCTAssertEqual(model.ariaLabel, ariaText)
         XCTAssertEqual(model.palette, .defaultLight)
         XCTAssertEqual(model.spec.kind, .line)
+        XCTAssertEqual(model.selected, NveChartSelection(groupIdx: 2, itemIdx: 5))
 
         #if canImport(SwiftUI) && canImport(Charts)
         let lineView = NveChartView(model: model)

@@ -62,6 +62,63 @@ public struct NveTreemapLayout: Hashable, Sendable {
     public static let empty = NveTreemapLayout(groups: [], tiles: [])
 }
 
+/// Plot rectangle in chart-local pixel coordinates matching `nve_charts::PlotRect`.
+public struct NveChartPlotRect: Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let w: Double
+    public let h: Double
+
+    public var right: Double { x + w }
+    public var bottom: Double { y + h }
+
+    public init(x: Double, y: Double, w: Double, h: Double) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+}
+
+/// Computed chart outer dimensions, plot rectangle, and optional legend baseline matching `nve_charts::geometry::ChartFrame`.
+public struct NveChartFrame: Hashable, Sendable {
+    public let width: Double
+    public let height: Double
+    public let plot: NveChartPlotRect
+    public let legendY: Double?
+
+    public init(width: Double, height: Double, plot: NveChartPlotRect, legendY: Double?) {
+        self.width = width
+        self.height = height
+        self.plot = plot
+        self.legendY = legendY
+    }
+}
+
+/// Positioned cell inside a 2D heatmap matching `nve_charts::geometry::HeatmapCellRect`.
+public struct NveHeatmapCellRect: Hashable, Sendable {
+    public let cellIdx: Int
+    public let row: Int
+    public let col: Int
+    public let x: Double
+    public let y: Double
+    public let w: Double
+    public let h: Double
+    public let colorSlot: NveChartColorSlot
+}
+
+/// Computed 2D heatmap grid layout matching `nve_charts::geometry::HeatmapLayout`.
+public struct NveHeatmapLayout: Hashable, Sendable {
+    public let rows: Int
+    public let cols: Int
+    public let cellW: Double
+    public let cellH: Double
+    public let gap: Double
+    public let cells: [NveHeatmapCellRect]
+
+    public static let empty = NveHeatmapLayout(rows: 0, cols: 0, cellW: 0, cellH: 0, gap: 0, cells: [])
+}
+
 extension NveTreemapWeighting {
     public func effectiveWeight(_ raw: Float) -> Double {
         guard raw.isFinite, raw > 0 else { return 0 }
@@ -122,6 +179,152 @@ extension NveAxisFormat {
 }
 
 public enum NveChartLayout {
+    /// Computes plot margins and inner rectangle matching `nve_charts::geometry::compute_chart_frame`.
+    public static func computeChartFrame(
+        spec: NveChartSpecModel,
+        width: Double,
+        height: Double
+    ) -> NveChartFrame {
+        let w = (width.isFinite && width > 1.0) ? width : 640.0
+        let h = (height.isFinite && height > 1.0) ? height : 320.0
+
+        if spec.kind == .sparkline {
+            let pad = Swift.min(2.0, Swift.min(w * 0.1, h * 0.1))
+            return NveChartFrame(
+                width: w,
+                height: h,
+                plot: NveChartPlotRect(
+                    x: pad,
+                    y: pad,
+                    w: Swift.max(1.0, w - pad * 2.0),
+                    h: Swift.max(1.0, h - pad * 2.0)
+                ),
+                legendY: nil
+            )
+        }
+
+        let isCartesian = spec.kind == .bar || spec.kind == .stackedBar || spec.kind == .line || spec.kind == .area
+        let hasLegend = spec.showLegend && !spec.series.isEmpty && isCartesian
+        let top: Double = hasLegend ? 28.0 : 12.0
+        let legendY: Double? = hasLegend ? 14.0 : nil
+
+        let left: Double
+        let right: Double
+        let bottom: Double
+        switch spec.kind {
+        case .treemap:
+            left = 4.0; right = 4.0; bottom = 4.0
+        case .heatmap:
+            left = (spec.yLabels.isEmpty ? 12.0 : 72.0) + (spec.yTitle.isEmpty ? 0.0 : 14.0)
+            right = 12.0
+            bottom = (spec.xLabels.isEmpty ? 12.0 : 26.0) + (spec.xTitle.isEmpty ? 0.0 : 14.0)
+        case .bar where spec.horizontal, .stackedBar where spec.horizontal:
+            let baseL: Double = spec.showAxes ? (spec.xLabels.isEmpty ? 44.0 : 84.0) : 12.0
+            left = baseL + (spec.showAxes && !spec.yTitle.isEmpty ? 14.0 : 0.0)
+            right = 20.0
+            bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 26.0 : 40.0) : 10.0
+        default:
+            left = spec.showAxes ? (spec.yTitle.isEmpty ? 54.0 : 68.0) : 10.0
+            right = 16.0
+            bottom = spec.showAxes ? (spec.xTitle.isEmpty ? 28.0 : 40.0) : 10.0
+        }
+
+        let pw = Swift.max(1.0, w - left - right)
+        let ph = Swift.max(1.0, h - top - bottom)
+        return NveChartFrame(
+            width: w,
+            height: h,
+            plot: NveChartPlotRect(x: left, y: top, w: pw, h: ph),
+            legendY: legendY
+        )
+    }
+
+    /// Computes pixel cell rectangles for a 2D heatmap matching `nve_charts::geometry::compute_heatmap_layout`.
+    public static func computeHeatmapLayout(
+        spec: NveChartSpecModel,
+        plot: NveChartPlotRect
+    ) -> NveHeatmapLayout {
+        let maxRow = Swift.max(
+            spec.heatmapCells.map { Int($0.row) + 1 }.max() ?? 0,
+            spec.yLabels.count
+        )
+        let maxCol = Swift.max(
+            spec.heatmapCells.map { Int($0.col) + 1 }.max() ?? 0,
+            spec.xLabels.count
+        )
+        guard maxRow > 0, maxCol > 0 else { return .empty }
+        let gap = 2.0
+        let cellW = Swift.max(2.0, (plot.w - gap * Double(maxCol - 1)) / Double(maxCol))
+        let cellH = Swift.max(2.0, (plot.h - gap * Double(maxRow - 1)) / Double(maxRow))
+        let cells = spec.heatmapCells.enumerated().map { idx, c in
+            let r = Int(c.row)
+            let col = Int(c.col)
+            return NveHeatmapCellRect(
+                cellIdx: idx,
+                row: r,
+                col: col,
+                x: plot.x + Double(col) * (cellW + gap),
+                y: plot.y + Double(r) * (cellH + gap),
+                w: cellW,
+                h: cellH,
+                colorSlot: c.colorSlot
+            )
+        }
+        return NveHeatmapLayout(rows: maxRow, cols: maxCol, cellW: cellW, cellH: cellH, gap: gap, cells: cells)
+    }
+
+    /// Hit-tests a treemap or heatmap chart at chart-local pixel coordinates `(x, y)` inside
+    /// `(width, height)`, matching `nve_charts::geometry::hit_test_chart`.
+    public static func hitTestChart(
+        spec: NveChartSpecModel,
+        width: Double,
+        height: Double,
+        x: Double,
+        y: Double
+    ) -> NveChartSelection? {
+        guard x.isFinite, y.isFinite else { return nil }
+        let frame = computeChartFrame(spec: spec, width: width, height: height)
+        let plot = frame.plot
+        switch spec.kind {
+        case .treemap:
+            let layout = computeTreemap(spec: spec, refWidth: plot.w, refHeight: plot.h)
+            for tile in layout.tiles {
+                let tx = plot.x + tile.rect.x * plot.w
+                let ty = plot.y + tile.rect.y * plot.h
+                let tw = tile.rect.w * plot.w
+                let th = tile.rect.h * plot.h
+                if tw >= 1.0,
+                   th >= 1.0,
+                   x >= tx,
+                   x <= tx + tw,
+                   y >= ty,
+                   y <= ty + th,
+                   let g = UInt16(exactly: tile.groupIdx),
+                   let i = UInt16(exactly: tile.itemIdx)
+                {
+                    return NveChartSelection(groupIdx: g, itemIdx: i)
+                }
+            }
+            return nil
+        case .heatmap:
+            let layout = computeHeatmapLayout(spec: spec, plot: plot)
+            for cell in layout.cells {
+                if x >= cell.x,
+                   x <= cell.x + cell.w,
+                   y >= cell.y,
+                   y <= cell.y + cell.h,
+                   let r = UInt16(exactly: cell.row),
+                   let c = UInt16(exactly: cell.col)
+                {
+                    return NveChartSelection(groupIdx: r, itemIdx: c)
+                }
+            }
+            return nil
+        case .bar, .stackedBar, .line, .area, .sparkline:
+            return nil
+        }
+    }
+
     /// Computes deterministic 2-level nested squarified treemap rects in `[0..1]×[0..1]`.
     public static func computeTreemap(
         spec: NveChartSpecModel,

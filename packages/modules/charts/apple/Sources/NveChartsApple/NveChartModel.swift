@@ -248,23 +248,49 @@ public struct NveChartSpecModel: Hashable, Sendable {
     }
 }
 
-/// Complete decoded `nve.chart` table row (`ChartSpec` + `ChartPalette` + `title` + `ariaLabel`).
+/// Identifies one selectable chart element: `(groupIdx, itemIdx)` for treemaps or
+/// `(row, col)` for heatmaps, matching `nve_charts::ChartSelection`.
+public struct NveChartSelection: Equatable, Hashable, Sendable {
+    public let groupIdx: UInt16
+    public let itemIdx: UInt16
+
+    public init(groupIdx: UInt16, itemIdx: UInt16) {
+        self.groupIdx = groupIdx
+        self.itemIdx = itemIdx
+    }
+
+    /// Reads `(selectedGroup, selectedItem)` from a `nve.chart` `TableReader` row,
+    /// returning `nil` when either optional index is absent or outside `UInt16`.
+    public static func decode(table: TableReader, row: Int) -> NveChartSelection? {
+        guard let rawGroup = table.u32(row, NveChartsTables.Chart.selectedGroup),
+              let rawItem = table.u32(row, NveChartsTables.Chart.selectedItem),
+              let group = UInt16(exactly: rawGroup),
+              let item = UInt16(exactly: rawItem)
+        else { return nil }
+        return NveChartSelection(groupIdx: group, itemIdx: item)
+    }
+}
+
+/// Complete decoded `nve.chart` table row (`ChartSpec` + `ChartPalette` + `title` + `ariaLabel` + `selected`).
 public struct NveChartModel: Hashable, Sendable {
     public let spec: NveChartSpecModel
     public let palette: NveChartPalette
     public let title: String
     public let ariaLabel: String
+    public let selected: NveChartSelection?
 
     public init(
         spec: NveChartSpecModel,
         palette: NveChartPalette = .defaultDark,
         title: String = "",
-        ariaLabel: String = ""
+        ariaLabel: String = "",
+        selected: NveChartSelection? = nil
     ) {
         self.spec = spec
         self.palette = palette
         self.title = title
         self.ariaLabel = ariaLabel
+        self.selected = selected
     }
 
     /// Decodes the `nve.chart` row attached to `node` in `reader`, borrowing resource buffers zero-copy.
@@ -325,7 +351,8 @@ public struct NveChartModel: Hashable, Sendable {
 
         let title = table.str(row, NveChartsTables.Chart.title).flatMap(resolveText) ?? ""
         let ariaLabel = table.str(row, NveChartsTables.Chart.ariaLabel).flatMap(resolveText) ?? ""
-        return NveChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel)
+        let selected = NveChartSelection.decode(table: table, row: row)
+        return NveChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel, selected: selected)
     }
 
     /// Convenience `Data`-returning overload for `SceneReader`.
