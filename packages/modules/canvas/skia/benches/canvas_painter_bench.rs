@@ -55,7 +55,7 @@ fn canvas_node(n: usize, direct: bool) -> (NodeStore, NodeId, CanvasSkiaSystem) 
         let mut rec = DrawListRecorder::new();
         emit_compact_primitives(&mut rec, n);
         tx.edit::<Canvas>(node)
-            .draw_list_ephemeral(rec.finish())
+            .draw_list_ephemeral(&rec.finish())
             .generation(1);
     }
     tx.commit_into(&mut changes);

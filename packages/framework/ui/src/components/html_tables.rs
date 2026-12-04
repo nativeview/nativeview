@@ -331,7 +331,7 @@ pub(crate) fn html_dialog_table(
         {
             if !data_pairs.is_empty() {
                 tx.edit::<HtmlDataAttrs>(node)
-                    .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+                    .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
             } else {
                 tx.detach::<HtmlDataAttrs>(node);
             }
@@ -375,7 +375,7 @@ pub(crate) fn html_form_table(
                 if restored { "true" } else { "false" }.to_owned(),
             ),
         ]);
-        tx.edit::<HtmlDataAttrs>(node).entries(Some(attrs));
+        tx.edit::<HtmlDataAttrs>(node).entries(Some(&attrs));
     }))
 }
 
@@ -426,7 +426,7 @@ fn write_html_data_attrs(
     node: nativeview_store::NodeId,
     list: &DataAttrList,
 ) {
-    tx.edit::<HtmlDataAttrs>(node).entries(Some(list.clone()));
+    tx.edit::<HtmlDataAttrs>(node).entries(Some(list));
 }
 
 #[cfg(feature = "web-html")]
@@ -470,7 +470,7 @@ pub(crate) fn html_popover_table(
         {
             if !data_pairs.is_empty() {
                 tx.edit::<HtmlDataAttrs>(node)
-                    .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+                    .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
             }
         }
     })

@@ -37,7 +37,7 @@ fn web_html_and_html5_tables_roundtrip() {
         .headers("hdr-1")
         .abbr("Short");
     tx.edit::<HtmlDataAttrs>(n)
-        .entries(Some(DataAttrList::from_pairs(vec![
+        .entries(Some(&DataAttrList::from_pairs(vec![
             ("data-state".into(), "open".into()),
             ("data-x".into(), "42".into()),
         ])));

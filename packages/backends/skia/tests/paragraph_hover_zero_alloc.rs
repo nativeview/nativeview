@@ -71,7 +71,7 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
                 tx.edit::<Interaction>(child)
                     .cursor(CursorKind::Pointer)
                     .focusable(true)
-                    .state_rules(Some(rules.clone()));
+                    .state_rules(Some(&rules));
                 tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                 tx.edit::<TextContent>(child).text("docs-link");
                 link_id = child;

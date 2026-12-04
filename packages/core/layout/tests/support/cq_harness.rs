@@ -98,7 +98,7 @@ pub fn querying_leaf(tx: &mut Transaction<'_>, rules: &[(ContainerQuery, f32)]) 
     tx.edit::<Layout>(id)
         .width(Length::points(10.0))
         .height(Length::points(10.0));
-    tx.edit::<Responsive>(id).container_rules(width_rules(rules));
+    tx.edit::<Responsive>(id).container_rules(width_rules(rules).as_ref());
     id
 }
 
@@ -144,7 +144,7 @@ fn grid_leaf(tx: &mut Transaction<'_>, leaves: Leaves) -> NodeId {
             tx.edit::<TextContent>(id).text("container typography");
             tx.edit::<Typography>(id).font_size(14.0);
             if leaves == Leaves::Typography {
-                tx.edit::<Responsive>(id).container_rules(Some(ContainerRules::new(vec![
+                tx.edit::<Responsive>(id).container_rules(Some(&ContainerRules::new(vec![
                     ContainerRule::new(wide, RowPatch::new().font_size(22.0)),
                 ])));
             }

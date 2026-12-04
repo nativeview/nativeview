@@ -57,7 +57,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         tx.set_resource(
             node,
             Accessibility::RELATIONS,
-            Some(AriaRelations {
+            Some(&AriaRelations {
                 controls: "panel-1".into(),
                 labelled_by: "heading-1".into(),
                 described_by: "hint-1".into(),
@@ -228,7 +228,7 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
         tx.set_resource(
             escaped,
             Accessibility::RELATIONS,
-            Some(AriaRelations {
+            Some(&AriaRelations {
                 controls: "p&1\"<x>".into(),
                 labelled_by: String::new(),
                 described_by: String::new(),

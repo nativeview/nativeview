@@ -155,7 +155,7 @@ fn changed_rects_exactness_across_all_transitions_and_dyn_engine() {
         tx.edit::<Layout>(cq_box).container_type(ContainerType::InlineSize);
         let cq_leaf = make_box(&mut tx, 40.0, 20.0);
         tx.edit::<Responsive>(cq_leaf)
-            .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
                 ContainerQuery::min_width(400),
                 RowPatch::new().width_px(200.0),
             )])));
@@ -361,7 +361,7 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         tx.set_resource(
             paint_only,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 p,
             )])),
@@ -374,7 +374,7 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         tx.set_resource(
             hover_hide,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 p,
             )])),
@@ -387,7 +387,7 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         tx.set_resource(
             active_abs,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::ACTIVE,
                 p,
             )])),
@@ -400,13 +400,13 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
         tx.set_resource(
             focus_container,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::FOCUS,
                 p,
             )])),
         );
         let focus_child = make_box(&mut tx, 50.0, 20.0);
-        tx.edit::<Responsive>(focus_child).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(focus_child).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::min_width(200), RowPatch::new().width_px(180.0)),
         ])));
         tx.set_children(focus_container, &[focus_child]);
@@ -482,7 +482,7 @@ fn subtree_inherit_rebuilds_parent_box_children_on_non_promoted_was_contents_fli
         tx.set_resource(
             inner,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 p,
             )])),

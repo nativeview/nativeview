@@ -32,7 +32,7 @@ mod native {
         for i in 0..16 {
             let n = tx.create();
             if i % 2 == 0 {
-                tx.edit::<Canvas>(n).draw_list(Some(draw_list.clone()));
+                tx.edit::<Canvas>(n).draw_list(Some(&draw_list));
             } else {
                 direct.bind(&mut tx, n, |p, size| {
                     p.fill_rect(0.0, 0.0, size.width, size.height, ColorRgba::rgb(12, 16, 24));

@@ -202,7 +202,7 @@ pub fn ExamplesGalleryPage() -> Element {
                                         nativeview_ui::link_href_attr(studio_href),
                                         nativeview_dioxus::table_attr_fn(|tx, node| {
                                             tx.edit::<nativeview_web_html::HtmlDataAttrs>(node).entries(Some(
-                                                nativeview_web_html::DataAttrList::from_pairs(vec![(
+                                                &nativeview_web_html::DataAttrList::from_pairs(vec![(
                                                     "data-nv-hard-nav".to_owned(),
                                                     "true".to_owned(),
                                                 )]),
@@ -269,7 +269,7 @@ pub fn ExamplesGalleryPage() -> Element {
                                         nativeview_ui::link_href_attr(kitchen_sink_href),
                                         nativeview_dioxus::table_attr_fn(|tx, node| {
                                             tx.edit::<nativeview_web_html::HtmlDataAttrs>(node).entries(Some(
-                                                nativeview_web_html::DataAttrList::from_pairs(vec![(
+                                                &nativeview_web_html::DataAttrList::from_pairs(vec![(
                                                     "data-nv-hard-nav".to_owned(),
                                                     "true".to_owned(),
                                                 )]),

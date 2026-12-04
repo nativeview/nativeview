@@ -79,7 +79,7 @@ pub(super) fn build_single_box(spec: BoxSpec) -> (NodeStore, SkiaBackend, NodeId
             .border_radius(spec.radius)
             .border_width(border_w)
             .border_color(border_color)
-            .box_shadows(Some(BoxShadows::new(spec.shadows)));
+            .box_shadows(Some(&BoxShadows::new(spec.shadows)));
         tx.set_children(NodeId::ROOT, &[card]);
         tx.commit_into(&mut changes);
         card
@@ -345,7 +345,7 @@ fn inset_shadow_rounded_corners_border_width_paint_order_and_hidpi_parity() {
             .border_radius(16.0)
             .border_width(6.0)
             .border_color(Rgba::rgb(34, 197, 94))
-            .box_shadows(Some(BoxShadows::new(vec![
+            .box_shadows(Some(&BoxShadows::new(vec![
                 // Outer shadow: red-tinted drop shadow outside border box
                 BoxShadow::new(0.0, 8.0, 10.0, Rgba::new(220, 38, 38, 220)),
                 // Inset shadow: dark blue inner shadow clipped to padding box

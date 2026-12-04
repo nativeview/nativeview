@@ -101,7 +101,7 @@ impl HiDpiFixture {
             let dl = DrawList::record(|p| {
                 p.fill_rect(0.0, 0.0, 40.0, 40.0, ColorRgba::rgb(0x22, 0xCC, 0x66));
             });
-            tx.edit::<Canvas>(canvas).draw_list_ephemeral(dl);
+            tx.edit::<Canvas>(canvas).draw_list_ephemeral(&dl);
 
             tx.set_children(NodeId::ROOT, &[btn, input, canvas]);
             tx.commit_into(&mut changes);

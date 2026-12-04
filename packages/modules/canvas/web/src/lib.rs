@@ -556,7 +556,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Canvas>(node)
-                .draw_list_ephemeral(dl)
+                .draw_list_ephemeral(&dl)
                 .generation(99);
             tx.commit_into(&mut changes);
         }

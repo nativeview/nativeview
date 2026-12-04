@@ -55,7 +55,7 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     tx.edit::<Interaction>(btn)
         .listen(InteractionEvent::Press)
         .cursor(CursorKind::Pointer)
-        .state_rules(Some(StateRules(rules.into())));
+        .state_rules(Some(&StateRules(rules.into())));
 
     tx.edit::<Layout>(input)
         .width(Length::points(200.0))

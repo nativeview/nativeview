@@ -131,7 +131,7 @@ fn row_writer_put_resource_panics_on_non_resource_word() {
     // SAFETY: Deliberately mismatched descriptor constructed to verify `RowWriter::put_resource` guard.
     let fake_res =
         unsafe { nativeview_store::ResProp::<HardBox, EphemeralBlob>::new(HardBox::WIDTH.word()) };
-    tx.set_resource(n, fake_res, Some(EphemeralBlob(vec![1, 2])));
+    tx.set_resource(n, fake_res, Some(&EphemeralBlob(vec![1, 2])));
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn resource_same_frame_create_and_drop_emits_no_phantom_release() {
     {
         let mut tx = store.tx();
         let n = tx.create();
-        tx.edit::<HardNote>(n).payload_ephemeral(EphemeralBlob(vec![1, 2, 3]));
+        tx.edit::<HardNote>(n).payload_ephemeral(&EphemeralBlob(vec![1, 2, 3]));
         tx.remove(n);
         tx.commit_into(&mut changes);
     }
@@ -390,14 +390,14 @@ fn dedup_resource_and_ephemeral_in_place_reuse() {
     let n = {
         let mut tx = store.tx();
         let n = tx.create();
-        tx.edit::<HardNote>(n).payload_ephemeral(EphemeralBlob(vec![10, 20]));
+        tx.edit::<HardNote>(n).payload_ephemeral(&EphemeralBlob(vec![10, 20]));
         tx.commit_into(&mut changes);
         n
     };
     let rid1 = store.row::<HardNote>(n).payload();
     {
         let mut tx = store.tx();
-        tx.edit::<HardNote>(n).payload_ephemeral(EphemeralBlob(vec![30, 40, 50]));
+        tx.edit::<HardNote>(n).payload_ephemeral(&EphemeralBlob(vec![30, 40, 50]));
         tx.commit_into(&mut changes);
     }
     let rid2 = store.row::<HardNote>(n).payload();

@@ -267,7 +267,7 @@ mod tests {
             tx.set_resource(
                 back,
                 Interaction::STATE_RULES,
-                Some(StateRules::new(vec![
+                Some(&StateRules::new(vec![
                     StateStyleRule::new(InteractionState::FOCUS, z_patch.clone()),
                     StateStyleRule::new(InteractionState::HOVER, z_patch),
                 ])),

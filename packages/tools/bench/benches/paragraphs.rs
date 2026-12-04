@@ -152,7 +152,7 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
                     tx.edit::<Interaction>(child)
                         .cursor(CursorKind::Pointer)
                         .focusable(true)
-                        .state_rules(Some(rules.clone()));
+                        .state_rules(Some(&rules));
                     tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                     tx.edit::<TextContent>(child).text("docs-link ");
                     if i == 10 {

@@ -44,7 +44,7 @@ fn container_queries_resolve_in_one_cycle_free_pass() {
         // Narrow => 600px (would make an unconstrained container wide); wide => 40px.
         let leaf = tx.create();
         tx.edit::<Layout>(leaf).height(Length::points(10.0));
-        tx.edit::<Responsive>(leaf).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(leaf).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::max_width(479), RowPatch::new().width_px(600.0)),
             ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().width_px(40.0)),
         ])));

@@ -319,8 +319,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.bump_interaction_epoch();
             }
         }
+        if self.interaction.prune_disconnected(|id| store.is_connected(id)) {
+            self.bump_interaction_epoch();
+        }
         if let Some(cap) = self.interaction.captured_node()
-            && (!store.is_live(cap) || self.is_subtree_disabled(store, cap))
+            && self.is_subtree_disabled(store, cap)
         {
             self.interaction.clear_capture();
             self.bump_interaction_epoch();

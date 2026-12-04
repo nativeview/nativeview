@@ -17,7 +17,7 @@ pub(crate) use crate::node::row::{
     ANCESTOR_MARK, CHILDREN_DIRTY, CHILD_SEEN, CREATED, DEAD_IN_FREE, DEAD_MASK,
     DEAD_PENDING_FREE, DEAD_RETIRED,
 };
-pub use crate::node::row::{NodeRow, INLINE, LIVE};
+pub use crate::node::row::{NodeRow, CONNECTED, INLINE, LIVE};
 use crate::span_pool::{SpanPool, StrArena, StrSpan};
 use types::RealizationOrder;
 use crate::table::{self, NvTable, TableMeta, TableSlot};
@@ -40,6 +40,7 @@ pub struct NodeStore {
     pub(crate) reparented: DirtyList,
     pub(crate) scratch_stack: Vec<NodeId>,
     pub(crate) inline_stack: Vec<(NodeIndex, bool)>,
+    pub(crate) connected_stack: Vec<(NodeIndex, u16)>,
     pub(crate) realization: RealizationOrder,
     pub(crate) realization_mask: TableSet,
     pub(crate) stacking_context_tables: TableSet,
@@ -69,7 +70,7 @@ impl NodeStore {
         let root = NodeRow {
             generation: 0,
             primary_slot: TableSlot::NONE,
-            flags: LIVE | CREATED,
+            flags: LIVE | CONNECTED | CREATED,
             ..NodeRow::default()
         };
         Self {
@@ -86,6 +87,7 @@ impl NodeStore {
             reparented: DirtyList::default(),
             scratch_stack: Vec::new(),
             inline_stack: Vec::new(),
+            connected_stack: Vec::new(),
             realization: RealizationOrder::default(),
             realization_mask: TableSet::EMPTY,
             stacking_context_tables: TableSet::EMPTY,
@@ -229,10 +231,11 @@ impl NodeStore {
         if self.nodes.len() < needed {
             self.nodes.resize(needed, NodeRow::default());
         }
+        let connected_flag = if id == NodeId::ROOT { CONNECTED } else { 0 };
         self.nodes[index] = NodeRow {
             generation: id.generation(),
             primary_slot: TableSlot::NONE,
-            flags: LIVE | CREATED,
+            flags: LIVE | connected_flag | CREATED,
             ..NodeRow::default()
         };
         self.created.push(id);
@@ -366,6 +369,16 @@ impl NodeStore {
             .get(id.node_index())
             .is_some_and(|r| r.flags & LIVE != 0 && r.generation == id.generation())
     }
+
+    /// `true` when `id` is live and connected to [`NodeId::ROOT`].
+    #[inline(always)]
+    pub fn is_connected(&self, id: NodeId) -> bool {
+        self.nodes.get(id.node_index()).is_some_and(|r| {
+            (r.flags & (LIVE | CONNECTED)) == (LIVE | CONNECTED)
+                && r.generation == id.generation()
+        })
+    }
+
 
     /// Validates `id` once (bounds + `LIVE` + generation) and returns a zero-cost [`NodeRef`].
     #[inline(always)]

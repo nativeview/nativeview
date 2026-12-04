@@ -88,7 +88,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .padding_inline_logical(true)
         .container_type(ContainerType::InlineSize);
     tx.edit::<GridLayout>(n)
-        .template_columns(Some(GridTracks::new(vec![
+        .template_columns(Some(&GridTracks::new(vec![
             GridTrack::Px(100.0),
             GridTrack::Fr(1.0),
         ])));
@@ -99,13 +99,13 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .background(Rgba::rgb(20, 30, 40))
         .opacity(0.75)
         .visibility(Visibility::Hidden)
-        .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+        .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
             0.0,
             4.0,
             12.0,
             Rgba::new(0, 0, 0, 64),
         )])))
-        .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+        .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
             90.0,
             vec![
                 GradientStop::new(0.0, nativeview_abi::ColorRgba::rgb(255, 0, 0)),
@@ -119,11 +119,11 @@ fn core_tables_roundtrip_through_nv02_wire() {
     tx.edit::<TextContent>(n).text("Hello NV02");
     tx.edit::<Transform>(n).translate_x(12.0).rotate_deg(15.0);
     tx.edit::<Responsive>(n)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::min_width(768),
             patch: RowPatch::new().opacity(0.5),
         }])))
-        .container_rules(Some(ContainerRules::new(vec![
+        .container_rules(Some(&ContainerRules::new(vec![
             crate::container::ContainerRule::new(
                 crate::container::ContainerQuery::min_width(480),
                 RowPatch::new().opacity(0.8),
@@ -134,7 +134,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .listen(InteractionEvent::PointerDown)
         .cursor(CursorKind::Pointer)
         .tab_index(Some(-1))
-        .state_rules(Some(StateRules::new(vec![StateStyleRule {
+        .state_rules(Some(&StateRules::new(vec![StateStyleRule {
             state: InteractionState::HOVER,
             patch: RowPatch::new().opacity(0.9),
         }])));
@@ -143,7 +143,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .has_popup(Some(AriaHasPopup::Listbox))
         .label("Submit")
         .value_now(Some(42.0))
-        .relations(Some(AriaRelations {
+        .relations(Some(&AriaRelations {
             controls: "panel-1".into(),
             ..Default::default()
         }));

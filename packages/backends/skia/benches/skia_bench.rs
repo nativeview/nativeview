@@ -231,7 +231,7 @@ mod native {
                         nm.edit::<Layout>().width(Length::points(120.0)).height(Length::points(24.0));
                         nm.edit::<Visual>().background(Rgba::rgb(30, 41, 59));
                         if i == 0 {
-                            nm.edit::<Interaction>().state_rules(Some(rules.clone()));
+                            nm.edit::<Interaction>().state_rules(Some(&rules));
                         }
                         nm.id()
                     })

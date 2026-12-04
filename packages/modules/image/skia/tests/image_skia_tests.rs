@@ -117,7 +117,7 @@ fn warm_image_skia_system_frame_is_zero_alloc_and_paints_before_borders() {
             .border_width(6.0)
             .border_color(Rgba::rgb(20, 220, 60));
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nv-test://red-fill".to_owned())))
+            .src(Some(&ImageSrc::Url("nv-test://red-fill".to_owned())))
             .fit(ImageFit::Fill)
             .sampling(ImageSampling::Auto);
     });
@@ -176,7 +176,7 @@ fn image_tint_blends_src_in_preserving_transparency() {
 
     let (store, backend) = commit_single_image(cache, (32.0, 32.0), (32.0, 32.0), |tx, n| {
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url("nv-test://half-alpha".to_owned())))
+            .src(Some(&ImageSrc::Url("nv-test://half-alpha".to_owned())))
             .fit(ImageFit::Fill)
             .sampling(ImageSampling::Nearest)
             .tint(Some(Rgba::rgb(40, 200, 120)));
@@ -212,7 +212,7 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
 
     let (mut store, mut backend) = commit_single_image(Arc::clone(&cache), (32.0, 32.0), (32.0, 32.0), |tx, n| {
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url(key.to_owned())))
+            .src(Some(&ImageSrc::Url(key.to_owned())))
             .fit(ImageFit::Fill);
     });
 
@@ -270,7 +270,7 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
     let mut heal_cs = ChangeSet::default();
     {
         let mut tx = store.tx();
-        tx.edit::<Image>(child).src(Some(ImageSrc::Url(data_uri.clone())));
+        tx.edit::<Image>(child).src(Some(&ImageSrc::Url(data_uri.clone())));
         tx.commit_into(&mut heal_cs);
     }
     backend.commit(&store, &heal_cs).expect("commit data URI");
@@ -342,7 +342,7 @@ fn same_uri_swap_overwrites_in_place_without_pinning_and_self_heals_after_clear(
     // leaving `ImagePresenterCache::stats().image_entries == 0`.
     let (ov_store, ov_backend) = commit_single_image(Arc::clone(&small), (16.0, 16.0), (16.0, 16.0), |tx, n| {
         tx.edit::<Image>(n)
-            .src(Some(ImageSrc::Url(huge_uri)))
+            .src(Some(&ImageSrc::Url(huge_uri)))
             .fit(ImageFit::Fill);
     });
     let mut ov_surface = CpuSkiaSurface::new(16, 16).unwrap();

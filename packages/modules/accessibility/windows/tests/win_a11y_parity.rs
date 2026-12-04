@@ -153,7 +153,7 @@ fn mirror_projects_aria_relations_inputs_scroll_and_incremental_updates() {
             .modal(true)
             .live(Some(AriaLive::Assertive))
             .orientation(Some(AriaOrientation::Vertical))
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "dlg-title".into(),
                 ..AriaRelations::default()
             }));
@@ -417,7 +417,7 @@ fn moved_container_updates_descendant_bounds_and_skipped_frame_rebuilds() {
         let container = tx.create();
         tx.edit::<Accessibility>(container)
             .role(Some(AriaRole::Region))
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "orig-lbl".into(),
                 ..AriaRelations::default()
             }));
@@ -483,7 +483,7 @@ fn moved_container_updates_descendant_bounds_and_skipped_frame_rebuilds() {
     let new_rel_bytes = {
         let mut tx = temp_store.tx();
         let n = tx.create();
-        tx.edit::<Accessibility>(n).relations(Some(AriaRelations {
+        tx.edit::<Accessibility>(n).relations(Some(&AriaRelations {
             labelled_by: "new-lbl".into(),
             ..AriaRelations::default()
         }));

@@ -40,15 +40,15 @@ fn container_and_media_overrides_cascade_into_effective_paint() {
     tx.edit::<Layout>(tile).height(Length::points(20.0));
     tx.edit::<nativeview_tables::tables::Visual>(tile).background(nativeview_store::Rgba::rgb(10, 10, 10));
     tx.edit::<Responsive>(tile)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule::new(
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
             MediaQuery::dark(),
             RowPatch::new().bg(DARK),
         )])))
-        .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
             ContainerQuery::min_width(480),
             RowPatch::new().bg(WIDE).translate(4.0, 0.0),
         )])));
-    tx.edit::<Interaction>(tile).state_rules(Some(StateRules(
+    tx.edit::<Interaction>(tile).state_rules(Some(&StateRules(
         vec![StateStyleRule::new(InteractionState::HOVER, RowPatch::new().bg(HOVER))].into(),
     )));
     tx.commit_into(&mut changes);
@@ -111,10 +111,10 @@ fn container_rules_drive_stacking_order_and_hit_visibility() {
         })
         .collect();
     let (under, over) = (boxes[0], boxes[1]);
-    tx.edit::<Responsive>(under).container_rules(Some(ContainerRules::new(vec![
+    tx.edit::<Responsive>(under).container_rules(Some(&ContainerRules::new(vec![
         ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().z_index(5)),
     ])));
-    tx.edit::<Responsive>(over).container_rules(Some(ContainerRules::new(vec![
+    tx.edit::<Responsive>(over).container_rules(Some(&ContainerRules::new(vec![
         ContainerRule::new(
             ContainerQuery::max_width(399),
             {

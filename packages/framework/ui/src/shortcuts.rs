@@ -34,7 +34,7 @@ impl TableWriter for ShortcutsTableWriter {
     fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
         tx.edit::<Interaction>(node).global_key_target(true);
         tx.edit::<Shortcuts>(node)
-            .bindings(Some(ShortcutBindings::new(self.rules.clone())));
+            .bindings(Some(&ShortcutBindings::new(self.rules.clone())));
     }
 
     fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {

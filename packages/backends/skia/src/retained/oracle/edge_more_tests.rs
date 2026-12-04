@@ -305,14 +305,14 @@ fn in_place_resource_redef_gradient_shadow_frame_hook_and_recycled_node_id_aba()
             .width(Length::points(120.0))
             .height(Length::points(30.0));
         tx.edit::<Visual>(grad_node)
-            .background_fill_ephemeral(BackgroundFillRes(BackgroundFill::linear(
+            .background_fill_ephemeral(&BackgroundFillRes(BackgroundFill::linear(
                 0.0,
                 vec![
                     GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0)),
                     GradientStop::new(1.0, ColorRgba::rgb(0, 0, 255)),
                 ],
             )))
-            .box_shadows_ephemeral(BoxShadows::new(vec![BoxShadow::new(
+            .box_shadows_ephemeral(&BoxShadows::new(vec![BoxShadow::new(
                 2.0,
                 2.0,
                 3.0,

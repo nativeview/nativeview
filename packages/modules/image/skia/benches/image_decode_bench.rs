@@ -143,7 +143,7 @@ fn bench_quantized_cache_and_skia_draw(c: &mut Criterion) {
                 .width(Length::points(32.0))
                 .height(Length::points(32.0));
             tx.edit::<Image>(n)
-                .src(Some(ImageSrc::Url(uri)))
+                .src(Some(&ImageSrc::Url(uri)))
                 .fit(ImageFit::Fill);
             tx.set_children(NodeId::ROOT, &[n]);
             tx.commit_into(&mut changes);

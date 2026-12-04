@@ -108,7 +108,7 @@ fn multi_level_inheritance_explicit_default_override_and_clear() {
             .underline(true)
             .weight(700)
             .tag64(0x1122_3344_5566_7788)
-            .blob(Some(TestBlob(99)));
+            .blob(Some(&TestBlob(99)));
 
         // Parent explicitly overrides only `font_size` via `tx.set` and `align` via `NodeMut`.
         tx.set(p, TestInherited::FONT_SIZE, 20.0);
@@ -241,7 +241,7 @@ fn multi_level_inheritance_explicit_default_override_and_clear() {
     {
         let mut tx = store.tx();
         tx.set_str(parent, TestInherited::FONT_FAMILY, "JetBrains Mono");
-        tx.set_resource(parent, TestInherited::BLOB, Some(TestBlob(7)));
+        tx.set_resource(parent, TestInherited::BLOB, Some(&TestBlob(7)));
         tx.commit_into(&mut changes);
     }
     {

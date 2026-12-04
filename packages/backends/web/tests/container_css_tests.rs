@@ -125,11 +125,11 @@ fn container_type_and_container_rules_emit_layered_css() {
         .container_type(ContainerType::InlineSize)
         .width(Length::percent(100.0));
     tx.edit::<Responsive>(title)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule::new(
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
             MediaQuery::min_width(900),
             RowPatch::new().opacity(0.5),
         )])))
-        .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
             ContainerQuery::min_width(480),
             RowPatch::new().opacity(0.75),
         )])));
@@ -168,7 +168,7 @@ fn container_rules_never_set_display_on_contents_nodes() {
     tx.set_children(NodeId::ROOT, &[contents, boxed]);
     tx.edit::<Layout>(contents).display(Display::Contents);
     for id in [contents, boxed] {
-        tx.edit::<Responsive>(id).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(id).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(
                 ContainerQuery::min_width(10),
                 RowPatch::new().display(Display::Grid).opacity(0.5),

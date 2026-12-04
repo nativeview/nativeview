@@ -41,7 +41,7 @@ mod native {
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
             tx.edit::<Motion>(n)
-                .transitions(Some(Transitions::new(spring_specs.to_vec())));
+                .transitions(Some(&Transitions::new(spring_specs.to_vec())));
             let mut changes = ChangeSet::default();
             tx.commit_into(&mut changes);
             n

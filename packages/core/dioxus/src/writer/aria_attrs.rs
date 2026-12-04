@@ -331,7 +331,7 @@ impl StoreMutationTx<'_, '_> {
             || !rel.described_by.is_empty()
             || !rel.active_descendant.is_empty())
             .then_some(rel);
-        self.tx.edit::<Accessibility>(node).relations(next);
+        self.tx.edit::<Accessibility>(node).relations(next.as_ref());
     }
 }
 

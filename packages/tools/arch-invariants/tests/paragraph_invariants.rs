@@ -237,7 +237,7 @@ fn inline_hover_toggle_causes_zero_relayout_and_single_chunk_repaint() {
         tx.edit::<Interaction>(b)
             .cursor(CursorKind::Pointer)
             .focusable(true)
-            .state_rules(Some(rules));
+            .state_rules(Some(&rules));
         tx.edit::<TextContent>(b).text("here");
         tx.commit_into(&mut changes);
         (p, b)

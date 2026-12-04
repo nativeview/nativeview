@@ -220,7 +220,7 @@ pub fn HighlightedCodeView(
                                             if is_highlighted {
                                                 tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
                                                     .entries(Some(
-                                                        nativeview_web_html::DataAttrList::from_pairs(
+                                                        &nativeview_web_html::DataAttrList::from_pairs(
                                                             vec![(
                                                                 "data-line-highlighted".to_owned(),
                                                                 "true".to_owned(),
@@ -298,7 +298,7 @@ pub fn HighlightedCodeView(
                                                                 move |tx, node| {
                                                                     tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
                                                                         .entries(Some(
-                                                                            nativeview_web_html::DataAttrList::from_pairs(
+                                                                            &nativeview_web_html::DataAttrList::from_pairs(
                                                                                 vec![(
                                                                                     "data-token".to_owned(),
                                                                                     tok_kind.to_owned(),

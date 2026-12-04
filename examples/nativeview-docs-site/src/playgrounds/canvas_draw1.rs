@@ -257,7 +257,7 @@ pub fn CanvasDraw1Demo() -> Element {
                             .wrapping_add(1)
                             .max(1);
                         tx.edit::<Canvas>(node)
-                            .draw_list_ephemeral(list.clone())
+                            .draw_list_ephemeral(&list)
                             .generation(next_gen);
                     } else {
                         write_canvas(

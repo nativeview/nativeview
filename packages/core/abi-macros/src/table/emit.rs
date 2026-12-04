@@ -413,9 +413,9 @@ pub(super) fn emit(t: &Table) -> String {
                     }}"
                 ));
                 setters.push_str(&format!(
-                    "{d} #[inline] pub fn {fname}(mut self, v: ::core::option::Option<{r}>) -> Self {{ \
+                    "{d} #[inline] pub fn {fname}(mut self, v: ::core::option::Option<&{r}>) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
-                        self.0.put_resource(__F.word as usize, v.as_ref()); \
+                        self.0.put_resource(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
                     }} \
@@ -435,9 +435,9 @@ pub(super) fn emit(t: &Table) -> String {
                         self \
                     }} \
                     #[doc = \"Ephemeral (in-place, non-deduplicated) write; for per-frame blobs.\"] \
-                    #[inline] pub fn {fname}_ephemeral(mut self, v: {r}) -> Self {{ \
+                    #[inline] pub fn {fname}_ephemeral(mut self, v: &{r}) -> Self {{ \
                         const __F: {S}::FieldDesc = <{id} as {S}::NvTable>::DESC.fields[{idx}]; \
-                        self.0.put_resource_ephemeral(__F.word as usize, &v); \
+                        self.0.put_resource_ephemeral(__F.word as usize, v); \
                         {set_explicit_stmt} \
                         self \
                     }} \

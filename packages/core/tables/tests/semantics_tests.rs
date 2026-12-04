@@ -59,7 +59,7 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<Accessibility>(labelled_input)
             .role(Some(AriaRole::TextBox))
             .label("Ignored aria-label")
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "lbl-email lbl-req lbl-email".to_string(),
                 ..Default::default()
             }));
@@ -111,7 +111,7 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<DebugId>(cycle_a).id("cyc-a");
         tx.edit::<Accessibility>(cycle_a)
             .role(Some(AriaRole::Button))
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "cyc-b".to_string(),
                 ..Default::default()
             }));
@@ -119,7 +119,7 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<DebugId>(cycle_b).id("cyc-b");
         tx.edit::<TextContent>(cycle_b).text("Cycle Target");
         tx.edit::<Accessibility>(cycle_b)
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "cyc-a".to_string(),
                 ..Default::default()
             }));
@@ -130,7 +130,7 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<Accessibility>(self_ref_btn)
             .role(Some(AriaRole::Button))
             .label("Submit")
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "self-btn lbl-req".to_string(),
                 ..Default::default()
             }));

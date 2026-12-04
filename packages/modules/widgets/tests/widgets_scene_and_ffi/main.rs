@@ -210,7 +210,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     tx.set_resource(
         img,
         Image::SRC,
-        Some(ImageSrc::EncodedBytes(Arc::from([0x89, b'P', b'N', b'G']))),
+        Some(&ImageSrc::EncodedBytes(Arc::from([0x89, b'P', b'N', b'G']))),
     );
     tx.commit_into(&mut ChangeSet::default());
     assert_eq!(
@@ -223,7 +223,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     tx.set_resource(
         img,
         Image::SRC,
-        Some(ImageSrc::Url("data:image/png;base64,AAAA".to_owned())),
+        Some(&ImageSrc::Url("data:image/png;base64,AAAA".to_owned())),
     );
     tx.commit_into(&mut ChangeSet::default());
     assert_eq!(
@@ -236,7 +236,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     tx.set_resource(
         img,
         Image::SRC,
-        Some(ImageSrc::Url(
+        Some(&ImageSrc::Url(
             "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>".to_owned(),
         )),
     );
@@ -245,7 +245,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
 
     let huge_svg_uri = format!("  DATA:IMAGE/SVG+XML,{}", "a".repeat(MAX_SVG_OP_BYTES));
     let mut tx = store_img.tx();
-    tx.set_resource(img, Image::SRC, Some(ImageSrc::Url(huge_svg_uri)));
+    tx.set_resource(img, Image::SRC, Some(&ImageSrc::Url(huge_svg_uri)));
     tx.commit_into(&mut ChangeSet::default());
     assert!(matches!(
         publisher.publish(&store_img),
@@ -260,7 +260,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     tx.set_resource(
         img,
         Image::SRC,
-        Some(ImageSrc::Url("https://cdn.example/thumb.webp".to_owned())),
+        Some(&ImageSrc::Url("https://cdn.example/thumb.webp".to_owned())),
     );
     tx.commit_into(&mut ChangeSet::default());
     publisher.publish(&store_img).expect("remote URL allowed");
@@ -271,7 +271,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     let svg_node = tx.create();
     tx.set_children(NodeId::ROOT, &[svg_node]);
     let small_pic = SvgPicture::from_paths(24.0, 24.0, &["M0 0 L24 24"]);
-    tx.set_resource(svg_node, Svg::PICTURE, Some(small_pic));
+    tx.set_resource(svg_node, Svg::PICTURE, Some(&small_pic));
     tx.commit_into(&mut ChangeSet::default());
     publisher.publish(&store_svg).expect("small SVG allowed");
 
@@ -281,7 +281,7 @@ fn publisher_enforces_depth_nodes_svg_and_inline_raster_budgets() {
     let big_refs: Vec<&str> = big_paths.iter().map(String::as_str).collect();
     let big_pic = SvgPicture::from_paths(24.0, 24.0, &big_refs);
     let mut tx = store_svg.tx();
-    tx.set_resource(svg_node, Svg::PICTURE, Some(big_pic));
+    tx.set_resource(svg_node, Svg::PICTURE, Some(&big_pic));
     tx.commit_into(&mut ChangeSet::default());
     assert!(matches!(
         publisher.publish(&store_svg),

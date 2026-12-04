@@ -188,7 +188,7 @@ fn canvas_fixture(size: f32, content: RecordContent, direct: bool) -> Fixture {
             });
         } else {
             let dl = DrawList::record(|rec| content(rec, size));
-            tx.edit::<Canvas>(node).draw_list_ephemeral(dl).generation(1);
+            tx.edit::<Canvas>(node).draw_list_ephemeral(&dl).generation(1);
         }
         vec![node]
     })
@@ -239,7 +239,7 @@ fn svg_fixture(picture: &SvgPicture, count: usize, size: f32) -> Fixture {
                     .width(Length::points(size))
                     .height(Length::points(size));
                 let tint = (i % 2 == 0).then(|| Rgba::rgb(24, 144, 255));
-                tx.edit::<Svg>(node).picture(Some(picture.clone())).tint(tint);
+                tx.edit::<Svg>(node).picture(Some(picture)).tint(tint);
                 node
             })
             .collect()

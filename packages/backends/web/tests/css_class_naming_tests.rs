@@ -59,16 +59,16 @@ fn build_rich_store(bg: Rgba, plugin_accent: &str) -> (NodeStore, ChangeSet) {
     tx.edit::<DebugId>(child).slot(plugin_accent);
     tx.edit::<Interaction>(child)
         .cursor(CursorKind::Pointer)
-        .state_rules(Some(StateRules::new(vec![StateStyleRule::new(
+        .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
             InteractionState::HOVER,
             RowPatch::new().opacity(0.8),
         )])));
     tx.edit::<Responsive>(child)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule::new(
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
             MediaQuery::min_width(900),
             RowPatch::new().opacity(0.6),
         )])))
-        .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
             ContainerQuery::min_width(480),
             RowPatch::new().opacity(0.75),
         )])));

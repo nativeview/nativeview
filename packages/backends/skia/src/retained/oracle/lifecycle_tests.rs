@@ -120,7 +120,7 @@ fn chunk_arena_compaction_keeps_memory_bounded_and_preserves_pixel_parity() {
             .width(Length::points(180.0))
             .height(Length::points(40.0));
         tx.edit::<Visual>(grad_card)
-            .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+            .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
                 45.0,
                 vec![
                     GradientStop::new(0.0, ColorRgba::rgb(239, 68, 68)),

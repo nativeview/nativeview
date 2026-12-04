@@ -270,7 +270,7 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
             .width(Length::points(32.0))
             .height(Length::points(32.0));
         tx.edit::<DynResHolder>(h)
-            .payload_ephemeral(DynColorPayload(ColorRgba::rgb(250, 40, 40).to_u32()));
+            .payload_ephemeral(&DynColorPayload(ColorRgba::rgb(250, 40, 40).to_u32()));
         tx.commit_into(&mut changes);
         (h, d, extras)
     };
@@ -332,7 +332,7 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
         dec.apply(&mut tx, &def_frame).expect("redefine resource in place");
         for (i, &eh) in extra_holders.iter().enumerate() {
             tx.edit::<DynResHolder>(eh)
-                .payload_ephemeral(DynColorPayload(i as u32 + 10));
+                .payload_ephemeral(&DynColorPayload(i as u32 + 10));
         }
         tx.commit_into(&mut changes);
     }

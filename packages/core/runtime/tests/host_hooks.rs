@@ -28,7 +28,7 @@ fn resource_payload_borrows_published_bytes_only_under_scene_reader() {
     let mut tx = store.tx();
     let node = tx.create();
     let rel = AriaRelations { controls: "panel-1".into(), ..Default::default() };
-    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.edit::<Accessibility>(node).relations(Some(&rel));
     tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
     s.submit(&encode(&store, &changes, &mut enc));
@@ -78,7 +78,7 @@ fn rust_scene_guard_resource_payload_matches_store() {
     let mut tx = store.tx();
     let node = tx.create();
     let rel = AriaRelations { described_by: "desc-1".into(), ..Default::default() };
-    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.edit::<Accessibility>(node).relations(Some(&rel));
     tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
     rt.submit_nv02(&encode(&store, &changes, &mut WireEncoder::default())).unwrap();
@@ -100,7 +100,7 @@ fn resource_payload_survives_moving_the_runtime_after_publish() {
     let mut tx = store.tx();
     let node = tx.create();
     let rel = AriaRelations { active_descendant: "opt-7".into(), ..Default::default() };
-    tx.edit::<Accessibility>(node).relations(Some(rel));
+    tx.edit::<Accessibility>(node).relations(Some(&rel));
     tx.set_children(NodeId::ROOT, &[node]);
     tx.commit_into(&mut changes);
     let id = store.row::<Accessibility>(node).relations();

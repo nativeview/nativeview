@@ -162,7 +162,7 @@ fn container_never_queries_itself() {
         // `inner` is a container whose own rule must evaluate against `outer` (300px), not
         // against itself: a self-query would read its own 600px and flip to `WIDE`.
         let inner = container(tx, ContainerType::InlineSize, Length::points(600.0));
-        tx.edit::<Responsive>(inner).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(inner).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(NARROW, RowPatch::new().height_px(33.0)),
             ContainerRule::new(WIDE, RowPatch::new().height_px(66.0)),
         ])));
@@ -254,7 +254,7 @@ fn container_query_switches_grid_template() {
         let holder = tx.create();
         tx.edit::<Layout>(holder).display(Display::None);
         tx.edit::<GridLayout>(holder)
-            .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
+            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
         tx.set_children(NodeId::ROOT, &[holder]);
         holder
     });
@@ -264,8 +264,8 @@ fn container_query_switches_grid_template() {
         let grid = tx.create();
         tx.edit::<Layout>(grid).display(Display::Grid);
         tx.edit::<GridLayout>(grid)
-            .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
-        tx.edit::<Responsive>(grid).container_rules(Some(ContainerRules::new(vec![
+            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
+        tx.edit::<Responsive>(grid).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(WIDE, RowPatch::new().grid_cols_id(three)),
         ])));
         let cells: Vec<NodeId> = (0..3)
@@ -297,7 +297,7 @@ fn container_typography_changes_paragraph_measurement() {
         let text = tx.create();
         tx.edit::<TextContent>(text).text("responsive heading");
         tx.edit::<Typography>(text).font_size(16.0);
-        tx.edit::<Responsive>(text).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(text).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(WIDE, RowPatch::new().font_size(32.0)),
         ])));
         tx.set_children(c, &[text]);
@@ -324,7 +324,7 @@ fn media_rule_can_establish_a_container() {
         tx.edit::<Responsive>(c).rules(media_rules(vec![(
             MediaQuery::min_width(800),
             RowPatch::new().container_inline_size(),
-        )]));
+        )]).as_ref());
         let leaf = querying_leaf(tx, &SWITCH);
         tx.set_children(c, &[leaf]);
         tx.set_children(NodeId::ROOT, &[c]);
@@ -360,7 +360,7 @@ fn rule_edits_and_container_type_toggles_relayout() {
         (c, leaf)
     });
     h.commit(|tx| {
-        tx.edit::<Responsive>(leaf).container_rules(width_rules(&[(WIDE, 222.0)]));
+        tx.edit::<Responsive>(leaf).container_rules(width_rules(&[(WIDE, 222.0)]).as_ref());
     });
     assert_eq!(h.width(leaf), 222.0);
     h.commit(|tx| {
@@ -427,7 +427,7 @@ fn hidden_by_visual_border_rule_updates_env() {
         tx.edit::<Responsive>(c).rules(media_rules(vec![(
             MediaQuery::min_width(900),
             RowPatch::new().border_width(4.0),
-        )]));
+        )]).as_ref());
         let leaf = querying_leaf(tx, &SWITCH);
         tx.set_children(c, &[leaf]);
         tx.set_children(NodeId::ROOT, &[c]);
@@ -448,7 +448,7 @@ fn inherited_container_typography_tracks_outer_resize_through_fixed_inner_contai
     let text = h.commit(|tx| {
         let outer = container(tx, ContainerType::InlineSize, Length::percent(50.0));
         let section = tx.create();
-        tx.edit::<Responsive>(section).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(section).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(WIDE, RowPatch::new().font_size(30.0)),
         ])));
         let inner = container(tx, ContainerType::InlineSize, Length::points(300.0));
@@ -478,7 +478,7 @@ fn committed_runs_keep_container_typography_across_unrelated_edits() {
         let c = container(tx, ContainerType::InlineSize, Length::points(600.0));
         let text = tx.create();
         tx.edit::<TextContent>(text).text("sticky size");
-        tx.edit::<Responsive>(text).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(text).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(WIDE, RowPatch::new().font_size(24.0)),
         ])));
         let other = tx.create();

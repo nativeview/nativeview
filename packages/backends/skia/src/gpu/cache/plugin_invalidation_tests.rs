@@ -278,12 +278,12 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
             .width(Length::points(40.0))
             .height(Length::points(40.0));
         tx.edit::<StaticVectorPlugin>(s_node)
-            .payload(Some(TestResPayload(1)));
+            .payload(Some(&TestResPayload(1)));
         tx.edit::<Layout>(a_node)
             .width(Length::points(40.0))
             .height(Length::points(40.0));
         tx.edit::<AnimCanvasPlugin>(a_node)
-            .payload_ephemeral(TestResPayload(100));
+            .payload_ephemeral(&TestResPayload(100));
         tx.commit_into(&mut changes);
         a_node
     };
@@ -328,7 +328,7 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
         {
             let mut tx = store.tx();
             tx.edit::<AnimCanvasPlugin>(anim_node)
-                .payload_ephemeral(TestResPayload(100 + frame));
+                .payload_ephemeral(&TestResPayload(100 + frame));
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).unwrap();

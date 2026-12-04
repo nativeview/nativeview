@@ -42,13 +42,13 @@ fn skia_commit_display_list_gradients_shadows_scroll_and_rasterize() {
         .border_radius(10.0)
         .border_width(2.0)
         .border_color(Rgba::rgb(56, 189, 248))
-        .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+        .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
             0.0,
             4.0,
             12.0,
             Rgba::new(0, 0, 0, 102),
         )])))
-        .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+        .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
             90.0,
             vec![
                 GradientStop::new(0.0, ColorRgba::rgb(37, 99, 235)),

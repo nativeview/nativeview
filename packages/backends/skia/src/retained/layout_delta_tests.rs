@@ -59,7 +59,7 @@ fn hover_and_focus_box_patches_use_incremental_fast_path_on_500_cards() {
                 tx.edit::<Typography>(id).font_size(14.0).color(Rgba::WHITE);
                 tx.edit::<Interaction>(id)
                     .focusable(true)
-                    .state_rules(Some(rules.clone()));
+                    .state_rules(Some(&rules));
             } else {
                 tx.edit::<Layout>(id).height(Length::points(24.0));
             }
@@ -159,7 +159,7 @@ fn hover_structural_transitions_fallback_without_arena_clear_and_match_oracle() 
                     .flex_shrink(0.0);
                 tx.edit::<Visual>(id).background(Rgba::rgb(30 + i as u8 * 8, 60, 120));
                 if i == 0 {
-                    tx.edit::<Interaction>(id).state_rules(Some(rules.clone()));
+                    tx.edit::<Interaction>(id).state_rules(Some(&rules));
                     let child = tx.create();
                     tx.edit::<Layout>(child)
                         .width(Length::points(40.0))
@@ -312,7 +312,7 @@ fn inline_paragraph_hover_font_size_uses_incremental_fast_path_and_matches_oracl
         let span = tx.create();
         tx.edit::<Layout>(span).display(Display::Inline);
         tx.edit::<TextContent>(span).text("Hover me for bigger text");
-        tx.edit::<Interaction>(span).state_rules(Some(rules));
+        tx.edit::<Interaction>(span).state_rules(Some(&rules));
         tx.set_children(para, &[span]);
 
         let below = tx.create();
@@ -443,7 +443,7 @@ fn focus_recovery_double_layout_and_noop_relayout_commits_match_oracle() {
         tx.edit::<Interaction>(btn_b)
             .focusable(true)
             .tab_index(Some(0))
-            .state_rules(Some(focus_rules));
+            .state_rules(Some(&focus_rules));
 
         let btn_c = tx.create();
         tx.edit::<Layout>(btn_c)

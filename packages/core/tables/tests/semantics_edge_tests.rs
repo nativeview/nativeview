@@ -95,7 +95,7 @@ fn duplicate_dom_ids_resolve_to_first_element_in_tree_order() {
         let input = tx.create();
         tx.edit::<Accessibility>(input)
             .role(Some(AriaRole::TextBox))
-            .relations(labelled_by("lbl"));
+            .relations(labelled_by("lbl").as_ref());
         // The earlier one sits deeper (inside a wrapper): order is by tree, not depth.
         let wrapper = tx.create();
         tx.set_children(wrapper, &[earlier_in_tree]);
@@ -199,7 +199,7 @@ fn name_from_content_follows_descendant_labelledby_and_embedded_text_values() {
             .role(Some(AriaRole::Button));
         let span = tx.create();
         tx.edit::<TextContent>(span).text("ignored");
-        tx.edit::<Accessibility>(span).relations(labelled_by("ext"));
+        tx.edit::<Accessibility>(span).relations(labelled_by("ext").as_ref());
         let qty = tx.create();
         tx.edit::<TextContent>(qty).text("3");
         tx.set_children(button, &[span, qty]);
@@ -207,7 +207,7 @@ fn name_from_content_follows_descendant_labelledby_and_embedded_text_values() {
         let outer = tx.create();
         tx.edit::<Accessibility>(outer)
             .role(Some(AriaRole::TextBox))
-            .relations(labelled_by("btn"));
+            .relations(labelled_by("btn").as_ref());
         tx.edit::<DebugId>(button).id("btn");
         tx.set_children(NodeId::ROOT, &[ext, button, outer]);
         tx.commit_into(&mut changes);

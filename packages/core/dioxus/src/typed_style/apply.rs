@@ -184,8 +184,8 @@ impl TypedStyle {
         if let Some(ref shadows) = self.box_shadows
             && !prev.is_some_and(|p| p.box_shadows.as_ref() == Some(shadows))
         {
-            tx.edit::<Visual>(node)
-                .box_shadows((!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows))));
+            let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
+            tx.edit::<Visual>(node).box_shadows(bs.as_ref());
         }
         let axes = self.overflow_axes;
         if axes != 0
@@ -200,7 +200,7 @@ impl TypedStyle {
             && !prev.is_some_and(|p| p.background_fill.as_ref() == Some(fill))
         {
             tx.edit::<Visual>(node)
-                .background_fill(Some(BackgroundFillRes(fill.clone())));
+                .background_fill(Some(&BackgroundFillRes(fill.clone())));
         }
     }
 
@@ -288,16 +288,14 @@ impl TypedStyle {
                 if write_cols || write_rows {
                     let mut gl = tx.edit::<GridLayout>(node);
                     if write_cols {
-                        gl = gl.template_columns(
-                            (!g.template_columns.is_empty())
-                                .then(|| GridTracks(g.template_columns.clone().into())),
-                        );
+                        let cols = (!g.template_columns.is_empty())
+                            .then(|| GridTracks(g.template_columns.clone().into()));
+                        gl = gl.template_columns(cols.as_ref());
                     }
                     if write_rows {
-                        gl = gl.template_rows(
-                            (!g.template_rows.is_empty())
-                                .then(|| GridTracks(g.template_rows.clone().into())),
-                        );
+                        let rows = (!g.template_rows.is_empty())
+                            .then(|| GridTracks(g.template_rows.clone().into()));
+                        gl = gl.template_rows(rows.as_ref());
                     }
                     let _ = gl;
                 }
@@ -393,7 +391,7 @@ impl TypedStyle {
                     self.state_rules.iter().map(|r| (r.state, &r.patch)),
                     StateStyleRule::new,
                     |tx, rules| {
-                        tx.edit::<Interaction>(node).state_rules(Some(StateRules(rules)));
+                        tx.edit::<Interaction>(node).state_rules(Some(&StateRules(rules)));
                     },
                 );
             }
@@ -411,7 +409,7 @@ impl TypedStyle {
                 self.responsive.iter().map(|r| (r.query, &r.patch)),
                 ResponsiveRule::new,
                 |tx, rules| {
-                    tx.edit::<Responsive>(node).rules(Some(ResponsiveRules(rules)));
+                    tx.edit::<Responsive>(node).rules(Some(&ResponsiveRules(rules)));
                 },
             );
         }
@@ -423,7 +421,7 @@ impl TypedStyle {
                 self.container_rules.iter().map(|r| (r.query, &r.patch)),
                 ContainerRule::new,
                 |tx, rules| {
-                    tx.edit::<Responsive>(node).container_rules(Some(ContainerRules(rules)));
+                    tx.edit::<Responsive>(node).container_rules(Some(&ContainerRules(rules)));
                 },
             );
         }

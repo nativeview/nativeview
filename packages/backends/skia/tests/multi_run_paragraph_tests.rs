@@ -268,7 +268,7 @@ fn multi_run_wrapping_max_lines_newlines_and_inline_link_focus_click() {
         tx.edit::<Interaction>(a_link)
             .cursor(CursorKind::Pointer)
             .focusable(true)
-            .state_rules(Some(rules));
+            .state_rules(Some(&rules));
         tx.edit::<TextContent>(a_link).text("Line one link");
         tx.edit::<TextContent>(br_node).text("\n");
         tx.edit::<TextContent>(after_br).text("Line two body text");
@@ -612,7 +612,7 @@ fn in_place_paragraph_fast_path_handles_shadow_removal_concurrent_transform_and_
         tx.set_resource(
             p,
             Visual::BOX_SHADOWS,
-            Some(BoxShadows::new([BoxShadow {
+            Some(&BoxShadows::new([BoxShadow {
                 offset_x: 0.0,
                 offset_y: 12.0,
                 blur_radius: 0.0,

@@ -579,7 +579,7 @@ mod tests {
 
         // Palette-only edit must not rebuild `<svg>` innerHTML.
         let mut tx = store.tx();
-        tx.edit::<Chart>(n).palette(Some(ChartPalette::DEFAULT_LIGHT));
+        tx.edit::<Chart>(n).palette(Some(&ChartPalette::DEFAULT_LIGHT));
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
         web.commit(&store, &changes).expect("palette commit");

@@ -13,7 +13,7 @@ fn svg_store(pictures: &[SvgPicture], tint: Option<Rgba>) -> (NodeStore, Vec<Nod
         .iter()
         .map(|pic| {
             let n = tx.create();
-            tx.edit::<Svg>(n).picture(Some(pic.clone())).tint(tint);
+            tx.edit::<Svg>(n).picture(Some(pic)).tint(tint);
             n
         })
         .collect();

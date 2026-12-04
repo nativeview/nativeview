@@ -63,7 +63,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
                 .background(Rgba::rgb(40 + i * 10, 90, 200))
                 .opacity(1.0);
             tx.edit::<Transform>(n).translate_x(0.0);
-            tx.edit::<Motion>(n).transitions(Some(Transitions::new([
+            tx.edit::<Motion>(n).transitions(Some(&Transitions::new([
                 TransitionSpec::new(TransitionProperty::Opacity, 400).easing(EasingCurve::Linear),
                 TransitionSpec::new(TransitionProperty::Transform, 400)
                     .easing(EasingCurve::Linear),

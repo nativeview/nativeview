@@ -39,7 +39,7 @@ impl Session {
     fn set_rel(&mut self, val: &str) -> Vec<u8> {
         let val = val.to_owned();
         self.frame(move |tx, target| {
-            tx.edit::<Accessibility>(*target).relations(Some(rel(&val)));
+            tx.edit::<Accessibility>(*target).relations(Some(&rel(&val)));
         })
     }
 }
@@ -77,7 +77,7 @@ fn recycled_and_new_resource_ids_are_listed_and_untouched_ones_are_not() {
     let mut s = Session::new();
     let first = s.frame(|tx, target| {
         let n = tx.create();
-        tx.edit::<Accessibility>(n).relations(Some(rel("panel-a")));
+        tx.edit::<Accessibility>(n).relations(Some(&rel("panel-a")));
         tx.set_children(NodeId::ROOT, &[n]);
         *target = n;
     });
@@ -131,7 +131,7 @@ impl EphemeralApp {
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
         let node = tx.create();
-        tx.edit::<Accessibility>(node).relations_ephemeral(rel("gen-0"));
+        tx.edit::<Accessibility>(node).relations_ephemeral(&rel("gen-0"));
         tx.set_children(NodeId::ROOT, &[node]);
         tx.commit_into(&mut changes);
         Self { store, changes, node, generation: 0, pending }
@@ -142,7 +142,7 @@ impl RuntimeApp for EphemeralApp {
     fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
         if self.generation > 0 {
             let mut tx = self.store.tx();
-            tx.edit::<Accessibility>(self.node).relations_ephemeral(rel(&format!("gen-{}", self.generation)));
+            tx.edit::<Accessibility>(self.node).relations_ephemeral(&rel(&format!("gen-{}", self.generation)));
             tx.commit_into(&mut self.changes);
         }
         self.generation += 1;

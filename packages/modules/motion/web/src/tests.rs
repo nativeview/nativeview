@@ -126,7 +126,7 @@ fn registered_system_emits_transition_class_rule_through_ssr() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Motion>(n).transitions(Some(Transitions::new([TransitionSpec::spring(
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([TransitionSpec::spring(
             TransitionProperty::Opacity,
             SpringSpec::snappy(),
         )])));

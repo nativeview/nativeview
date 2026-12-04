@@ -443,7 +443,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
             rp.set_res_id(BenchLabel::BLOB, cid);
             res.tx()
                 .edit::<BenchLabel>(nodes[3])
-                .patch_res_ephemeral(rp);
+                .patch_res_ephemeral(&rp);
             cid
         });
         tx.commit_into(&mut changes);

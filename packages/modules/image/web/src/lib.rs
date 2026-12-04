@@ -159,21 +159,21 @@ mod tests {
             let mut tx = store.tx();
             let a = tx.create();
             tx.edit::<Image>(a)
-                .src(Some(ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
+                .src(Some(&ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
                 .alt("Hero banner")
                 .fit(ImageFit::Contain)
                 .sampling(ImageSampling::Nearest);
 
             let b = tx.create();
             tx.edit::<Image>(b)
-                .src(Some(ImageSrc::Url("javascript:alert(1)".to_owned())))
+                .src(Some(&ImageSrc::Url("javascript:alert(1)".to_owned())))
                 .alt("Blocked")
                 .fit(ImageFit::ScaleDown)
                 .sampling(ImageSampling::High);
 
             let c = tx.create();
             tx.edit::<Image>(c)
-                .src(Some(ImageSrc::EncodedBytes(vec![1, 2, 3, 4].into())))
+                .src(Some(&ImageSrc::EncodedBytes(vec![1, 2, 3, 4].into())))
                 .fit(ImageFit::Fill)
                 .sampling(ImageSampling::Auto);
 
@@ -248,7 +248,7 @@ mod tests {
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
             tx.edit::<Image>(n)
-                .src(Some(ImageSrc::Url("/logo.png".to_owned())))
+                .src(Some(&ImageSrc::Url("/logo.png".to_owned())))
                 .fit(ImageFit::Contain);
             tx.commit_into(&mut changes);
             n
@@ -322,7 +322,7 @@ mod tests {
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
             tx.edit::<Image>(n)
-                .src_ephemeral(ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()))
+                .src_ephemeral(&ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()))
                 .alt("Initial")
                 .fit(ImageFit::Cover)
                 .sampling(ImageSampling::Auto);
@@ -351,7 +351,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Image>(node)
-                .src(Some(ImageSrc::Url("https://cdn.nv.dev/uncommitted.png".to_owned())));
+                .src(Some(&ImageSrc::Url("https://cdn.nv.dev/uncommitted.png".to_owned())));
             tx.commit_into(&mut skipped);
         }
 
@@ -390,7 +390,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Image>(node)
-                .src_ephemeral(ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()));
+                .src_ephemeral(&ImageSrc::Url("https://cdn.nv.dev/v1.png".to_owned()));
             tx.commit_into(&mut rebind_cs);
         }
         let ephem_id = store.row::<Image>(node).src();
@@ -454,12 +454,12 @@ mod tests {
             for (url, _) in &cases {
                 let n = tx.create();
                 tx.edit::<Image>(n)
-                    .src(Some(ImageSrc::Url((*url).to_owned())));
+                    .src(Some(&ImageSrc::Url((*url).to_owned())));
                 nodes.push(n);
             }
             let escaped = tx.create();
             tx.edit::<Image>(escaped)
-                .src(Some(ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
+                .src(Some(&ImageSrc::Url("https://cdn.nv.dev/hero.png".to_owned())))
                 .alt("A \"quoted\" & <unsafe> > label");
             nodes.push(escaped);
             tx.set_children(NodeId::ROOT, &nodes);

@@ -28,7 +28,7 @@ fn nested_inline_in_size(h: &mut Harness, leaf_position: Position) -> (NodeId, N
         let width_leaf = querying_leaf(tx, &[(ContainerQuery::max_width(299), 11.0)]);
         let height_leaf = querying_leaf(tx, &[(ContainerQuery::min_height(250), 22.0)]);
         // Width + height: both axes come from the nearest `size` container (900x300).
-        tx.edit::<Responsive>(height_leaf).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(height_leaf).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::min_height(250), RowPatch::new().width_px(22.0)),
             ContainerRule::new(
                 ContainerQuery::min_width(800).and_min_height(250),
@@ -71,7 +71,7 @@ fn container_rules_never_switch_a_node_out_of_display_contents() {
         tx.edit::<Layout>(c).flex_direction(FlexDirection::Row);
         let contents = tx.create();
         tx.edit::<Layout>(contents).display(Display::Contents);
-        tx.edit::<Responsive>(contents).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(contents).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(
                 ContainerQuery::min_width(1),
                 RowPatch::new().display(Display::Flex).width_px(500.0),
@@ -104,7 +104,7 @@ fn media_rules_switching_display_contents_rebuild_box_children() {
         tx.edit::<Responsive>(wrapper).rules(media_rules(vec![(
             MediaQuery::max_width(799),
             RowPatch::new().display(Display::Contents),
-        )]));
+        )]).as_ref());
         let child = tx.create();
         tx.edit::<Layout>(child)
             .width(Length::points(40.0))
@@ -134,7 +134,7 @@ fn out_of_flow_typography_tracks_outer_container_through_fixed_inner_container()
             .width(Length::percent(100.0));
         let outer = container(tx, ContainerType::InlineSize, Length::percent(50.0));
         let section = tx.create();
-        tx.edit::<Responsive>(section).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(section).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().font_size(30.0)),
         ])));
         let inner = container(tx, ContainerType::InlineSize, Length::points(300.0));
@@ -203,7 +203,7 @@ fn typography_ancestor_below_a_plain_wrapper_measures_and_paints_its_container_r
         let c = container(tx, ContainerType::InlineSize, Length::points(600.0));
         let wrapper = tx.create();
         let section = tx.create();
-        tx.edit::<Responsive>(section).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(section).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().font_size(30.0)),
         ])));
         let text = tx.create();

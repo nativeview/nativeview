@@ -113,7 +113,7 @@ fn visibility_hidden_blocks_hit_test_while_opacity_zero_remains_hittable_and_fix
             .margin_left(Length::points(50.0))
             .width(Length::points(200.0))
             .height(Length::points(200.0));
-        tx.edit::<Visual>(p).box_shadows(Some(BoxShadows::new([BoxShadow {
+        tx.edit::<Visual>(p).box_shadows(Some(&BoxShadows::new([BoxShadow {
             offset_x: 2.0,
             offset_y: 4.0,
             blur_radius: 8.0,

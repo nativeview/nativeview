@@ -99,7 +99,7 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
         tx.edit::<Visual>(btn).background(Rgba::rgb(50, 80, 180));
         tx.edit::<Interaction>(btn)
             .focusable(true)
-            .state_rules_ephemeral(rules_v1);
+            .state_rules_ephemeral(&rules_v1);
         let child = tx.create();
         tx.edit::<Layout>(child)
             .width(Length::points(60.0))

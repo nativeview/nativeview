@@ -24,10 +24,10 @@ fn hover_button(store: &mut NodeStore, with_motion: bool) -> (NodeId, ChangeSet)
     tx.edit::<Visual>(btn).background(Rgba::rgb(15, 23, 42));
     tx.edit::<Interaction>(btn)
         .listen(InteractionEvent::Press)
-        .state_rules(Some(StateRules(rules.into())));
+        .state_rules(Some(&StateRules(rules.into())));
     tx.edit::<Transform>(btn).translate_x(10.0);
     if with_motion {
-        tx.edit::<Motion>(btn).transitions(Some(Transitions::new([
+        tx.edit::<Motion>(btn).transitions(Some(&Transitions::new([
             TransitionSpec::new(TransitionProperty::BackgroundColor, 200).easing(EasingCurve::Linear),
             TransitionSpec::new(TransitionProperty::Transform, 200).easing(EasingCurve::Linear),
         ])));
@@ -240,7 +240,7 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
             .background(Rgba::rgb(59, 130, 246))
             .opacity(1.0);
         tx.edit::<Transform>(comp).translate_x(0.0);
-        tx.edit::<Motion>(comp).transitions(Some(Transitions::new([
+        tx.edit::<Motion>(comp).transitions(Some(&Transitions::new([
             TransitionSpec::new(TransitionProperty::Opacity, 200).easing(EasingCurve::Linear),
             TransitionSpec::new(TransitionProperty::Transform, 200).easing(EasingCurve::Linear),
         ])));
@@ -256,7 +256,7 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
             .color(Rgba::rgb(255, 255, 255))
             .font_size(14.0);
         tx.edit::<TextContent>(paint).text("Anim");
-        tx.edit::<Motion>(paint).transitions(Some(Transitions::new([
+        tx.edit::<Motion>(paint).transitions(Some(&Transitions::new([
             TransitionSpec::new(TransitionProperty::BackgroundColor, 200)
                 .easing(EasingCurve::Linear),
             TransitionSpec::new(TransitionProperty::Color, 200).easing(EasingCurve::Linear),
@@ -522,7 +522,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
             .opacity(1.0);
         tx.edit::<Interaction>(b)
             .focusable(true)
-            .state_rules_ephemeral(StateRules::new(vec![
+            .state_rules_ephemeral(&StateRules::new(vec![
                 StateStyleRule::new(
                     InteractionState::HOVER,
                     RowPatch::new().bg(ColorRgba::rgb(20, 120, 240)),
@@ -535,7 +535,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
         // Start with 0ms instant transition so we also prove in-place `Transitions` redefinition
         // takes effect immediately alongside `StateRules`.
         tx.edit::<Motion>(b)
-            .transitions_ephemeral(Transitions::new([TransitionSpec::new(
+            .transitions_ephemeral(&Transitions::new([TransitionSpec::new(
                 TransitionProperty::BackgroundColor,
                 0,
             )]));

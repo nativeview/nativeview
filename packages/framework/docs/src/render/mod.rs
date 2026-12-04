@@ -35,7 +35,7 @@ pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
     table_attr_fn(move |tx, node| {
         if !pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(DataAttrList::from_pairs(pairs.clone())));
+                .entries(Some(&DataAttrList::from_pairs(pairs.clone())));
         } else {
             tx.detach::<HtmlDataAttrs>(node);
         }

@@ -80,7 +80,7 @@ fn island_scheduler_discovers_all_four_triggers_and_replays_interactions() {
             tx.set_resource(
                 nid,
                 HtmlDataAttrs::ENTRIES,
-                Some(nativeview_web_html::DataAttrList::from_pairs(pairs)),
+                Some(&nativeview_web_html::DataAttrList::from_pairs(pairs)),
             );
         }
         tx.set_children(root, &children);

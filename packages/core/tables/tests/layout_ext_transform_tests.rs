@@ -160,9 +160,9 @@ fn row_patch_merges_and_applies_extended_layout_and_transform() {
         let n1 = tx.create();
         let n3 = tx.create();
         tx.edit::<GridLayout>(n1)
-            .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
+            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(1)])));
         tx.edit::<GridLayout>(n3)
-            .template_columns(Some(GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
+            .template_columns(Some(&GridTracks::new(vec![GridTrack::repeat_minmax_zero_fr(3)])));
         let mut ch = nativeview_store::ChangeSet::default();
         tx.commit_into(&mut ch);
         (

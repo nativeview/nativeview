@@ -94,7 +94,7 @@ fn showcase_keyframe(tx: &mut Transaction<'_>) -> Showcase {
     let image = tx.create();
     tx.edit::<Layout>(image).width(Length::points(64.0)).height(Length::points(64.0));
     tx.edit::<Image>(image)
-        .src(Some(ImageSrc::Url("asset://logo.png".into())))
+        .src(Some(&ImageSrc::Url("asset://logo.png".into())))
         .fit(ImageFit::Contain)
         .alt("Logo");
 
@@ -112,7 +112,7 @@ fn showcase_keyframe(tx: &mut Transaction<'_>) -> Showcase {
     tx.edit::<Layout>(canvas).width(Length::points(120.0)).height(Length::points(40.0));
     let mut draw = DrawList::builder();
     draw.fill_rect(0.0, 0.0, 120.0, 40.0, ColorRgba::rgba(30, 41, 59, 255));
-    tx.edit::<Canvas>(canvas).draw_list(Some(draw.finish())).generation(1);
+    tx.edit::<Canvas>(canvas).draw_list(Some(&draw.finish())).generation(1);
 
     let button = tx.create();
     tx.edit::<Layout>(button).width(Length::points(120.0)).height(Length::points(44.0));
@@ -149,7 +149,7 @@ fn run(dir: PathBuf) -> Result<(), String> {
 
     let frame2 = src.frame(|tx| {
         tx.edit::<TextContent>(s.title).text("Hello again");
-        tx.edit::<Image>(s.image).src(Some(ImageSrc::EncodedBytes(vec![0x89, b'P', b'N', b'G'].into())));
+        tx.edit::<Image>(s.image).src(Some(&ImageSrc::EncodedBytes(vec![0x89, b'P', b'N', b'G'].into())));
         tx.remove(s.rows[2]);
         tx.set_children(s.scroll, &s.rows[..2]);
     });
@@ -163,14 +163,14 @@ fn run(dir: PathBuf) -> Result<(), String> {
     };
     let canvas_res_of = |src: &Source| src.store.try_row::<Canvas>(s.canvas).map_or(0, |r| r.draw_list().0);
     let frame3 = src.frame(|tx| {
-        tx.edit::<Image>(s.image).src(Some(ImageSrc::Url("asset://recycled.png".into())));
-        tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(draw(60.0)).generation(2);
+        tx.edit::<Image>(s.image).src(Some(&ImageSrc::Url("asset://recycled.png".into())));
+        tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(&draw(60.0)).generation(2);
     });
     write(&dir, "showcase_3.nv02", &frame3)?;
     let recycled = res(s.image, &src);
     let canvas_eph = canvas_res_of(&src);
     let frame4 = src.frame(|tx| {
-        tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(draw(90.0)).generation(3);
+        tx.edit::<Canvas>(s.canvas).draw_list_ephemeral(&draw(90.0)).generation(3);
     });
     write(&dir, "showcase_4.nv02", &frame4)?;
     if canvas_res_of(&src) != canvas_eph {

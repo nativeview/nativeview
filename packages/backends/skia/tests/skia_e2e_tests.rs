@@ -45,7 +45,7 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
     tx.edit::<Interaction>(btn)
         .listen(InteractionEvent::Press)
         .cursor(CursorKind::Pointer)
-        .state_rules(Some(StateRules(rules.into())));
+        .state_rules(Some(&StateRules(rules.into())));
     tx.edit::<Transform>(btn).translate_x(10.0);
     tx.edit::<TextContent>(txt).text("Click me");
     tx.edit::<Typography>(txt).color(Rgba::WHITE).font_size(14.0);
@@ -250,18 +250,18 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
                 .height(Length::points(40.0));
             tx.edit::<Visual>(n)
                 .background(Rgba::rgb(10, 20, 30))
-                .background_fill(Some(base_grad.clone()));
+                .background_fill(Some(&base_grad));
         }
 
         // a: hover solid `.bg(...)` clears base gradient.
-        tx.edit::<Interaction>(a).state_rules(Some(StateRules::new(vec![
+        tx.edit::<Interaction>(a).state_rules(Some(&StateRules::new(vec![
             StateStyleRule::new(
                 InteractionState::HOVER,
                 RowPatch::new().bg(ColorRgba::rgb(0, 200, 0)),
             ),
         ])));
         // b: explicit `Visual::BACKGROUND_FILL = ResourceId::NONE` clears base gradient.
-        tx.edit::<Interaction>(b).state_rules(Some(StateRules::new(vec![
+        tx.edit::<Interaction>(b).state_rules(Some(&StateRules::new(vec![
             StateStyleRule::new(
                 InteractionState::HOVER,
                 RowPatch::new().background_fill_id(ResourceId::NONE),
@@ -276,7 +276,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
                     GradientStop::new(1.0, ColorRgba::rgb(255, 255, 0)),
                 ],
             )));
-            scope.tx().edit::<Interaction>(c).state_rules(Some(StateRules::new(vec![
+            scope.tx().edit::<Interaction>(c).state_rules(Some(&StateRules::new(vec![
                 StateStyleRule::new(
                     InteractionState::HOVER,
                     RowPatch::new().background_fill_id(hover_grad_id),

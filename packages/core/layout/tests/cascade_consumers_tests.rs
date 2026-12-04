@@ -44,12 +44,12 @@ fn hide() -> RowPatch {
 
 fn media(tx: &mut Transaction<'_>, id: NodeId, query: MediaQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule { query, patch: p }])));
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule { query, patch: p }])));
 }
 
 fn container_rule(tx: &mut Transaction<'_>, id: NodeId, query: ContainerQuery, p: RowPatch) {
     tx.edit::<Responsive>(id)
-        .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(query, p)])));
+        .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(query, p)])));
 }
 
 /// A `w x h` box that never shrinks (scroll content keeps its size).
@@ -125,7 +125,7 @@ fn hovered_state_rule_out_of_flow_box_queries_its_flat_tree_container() {
         tx.set_resource(
             leaf,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 with(Layout::POSITION, Position::Absolute),
             )])),

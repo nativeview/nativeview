@@ -123,7 +123,7 @@ pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionS
         tx.detach::<Motion>(node);
     } else {
         tx.edit::<Motion>(node)
-            .transitions(Some(Transitions::new(specs)));
+            .transitions(Some(&Transitions::new(specs)));
     }
 }
 

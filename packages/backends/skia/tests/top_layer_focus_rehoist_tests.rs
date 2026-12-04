@@ -27,7 +27,7 @@ fn focus_state_rule_hiding_a_modal_ancestor_resyncs_the_retained_scene() {
         tx.set_resource(
             wrap,
             Interaction::STATE_RULES,
-            Some(StateRules(
+            Some(&StateRules(
                 vec![StateStyleRule::new(InteractionState::FOCUS, hide)].into(),
             )),
         );

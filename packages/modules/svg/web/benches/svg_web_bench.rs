@@ -26,7 +26,7 @@ mod native {
         for i in 0..32u8 {
             let n = tx.create();
             tx.edit::<Svg>(n)
-                .picture(Some(pic.clone()))
+                .picture(Some(&pic))
                 .tint(Some(Rgba::rgb(i.wrapping_mul(7), 120, 240)))
                 .mirror_directional(i % 2 == 0);
             children.push(n);

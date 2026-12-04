@@ -192,7 +192,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
                 .border_color(Rgba::rgb(148, 163, 184));
             if i == 1 {
                 tx.edit::<Visual>(card)
-                    .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+                    .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
                         90.0,
                         vec![
                             GradientStop::new(0.0, ColorRgba::rgb(59, 130, 246)),
@@ -201,12 +201,12 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
                     ))));
             }
             if i == 2 {
-                tx.edit::<Visual>(card).box_shadows(Some(BoxShadows::new(vec![
+                tx.edit::<Visual>(card).box_shadows(Some(&BoxShadows::new(vec![
                     BoxShadow::new(2.0, 3.0, 4.0, Rgba::new(0, 0, 0, 140)),
                 ])));
             }
             if i == 3 {
-                tx.edit::<Visual>(card).box_shadows(Some(BoxShadows::new(vec![
+                tx.edit::<Visual>(card).box_shadows(Some(&BoxShadows::new(vec![
                     BoxShadow::new(1.0, 2.0, 3.0, Rgba::new(0, 0, 0, 150)).inset(),
                 ])));
             }
@@ -258,7 +258,7 @@ fn seeded_random_mutations_match_fresh_display_list_pixel_for_pixel() {
         ]);
         tx.edit::<Interaction>(input)
             .focusable(true)
-            .state_rules(Some(focus_rules));
+            .state_rules(Some(&focus_rules));
         tx.edit::<TextContent>(input).text("Hello NV");
         tx.edit::<Typography>(input)
             .color(Rgba::WHITE)

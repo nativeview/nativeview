@@ -102,7 +102,7 @@ impl DragDomState {
     pub(crate) fn prune_removed(&self, store: &nativeview_store::NodeStore) {
         let mut entered = self.entered.borrow_mut();
         entered.retain(|(id, el)| {
-            if store.is_live(*id) {
+            if store.is_connected(*id) {
                 true
             } else {
                 let _ = el.remove_attribute(DRAG_OVER_ATTR);
@@ -111,7 +111,7 @@ impl DragDomState {
         });
         let mut active = self.active.borrow_mut();
         if let Some(ref cur) = *active
-            && !store.is_live(cur.source_node)
+            && !store.is_connected(cur.source_node)
         {
             *active = None;
         }

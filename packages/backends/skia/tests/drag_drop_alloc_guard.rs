@@ -50,7 +50,7 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
             if with_bg {
                 tx.edit::<Visual>(id).background(Rgba::rgb(30, 41, 59));
             }
-            tx.edit::<Interaction>(id).state_rules(Some(rules.clone()));
+            tx.edit::<Interaction>(id).state_rules(Some(&rules));
             tx.edit::<DragDrop>(id).accept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES);
             id
         };

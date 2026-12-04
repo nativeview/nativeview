@@ -70,7 +70,7 @@ mod tests {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Canvas>(n)
-            .draw_list_ephemeral(dl.clone())
+            .draw_list_ephemeral(&dl)
             .generation(1);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);

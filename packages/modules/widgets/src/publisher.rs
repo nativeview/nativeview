@@ -468,7 +468,7 @@ mod tests {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<RawImageTable>(n).src(Some(RawImageSrc(words)));
+            tx.edit::<RawImageTable>(n).src(Some(&RawImageSrc(words)));
             tx.commit_into(&mut changes);
         }
         let mut publisher = WidgetScenePublisher::new();

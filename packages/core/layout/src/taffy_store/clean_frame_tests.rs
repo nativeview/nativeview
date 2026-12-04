@@ -539,7 +539,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         tx.set_resource(
             paint_only,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 p,
             )])),
@@ -550,7 +550,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         tx.set_resource(
             hover_disp,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 p,
             )])),
@@ -561,7 +561,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         tx.set_resource(
             active_pos,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::ACTIVE,
                 p,
             )])),
@@ -572,7 +572,7 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
         tx.set_resource(
             focus_ct,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::FOCUS,
                 p,
             )])),

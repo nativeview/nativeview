@@ -255,7 +255,7 @@ fn media_display_rules_decide_hoisting() {
     let a = t.a;
     let changes = commit(&mut t.store, |tx| {
         tx.edit::<Responsive>(a)
-            .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
                 query: MediaQuery::min_width(800),
                 patch: display_patch(Display::None),
             }])));
@@ -299,7 +299,7 @@ fn state_rules_display_decides_hoisting() {
         tx.set_resource(
             a,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 display_patch(Display::None),
             )])),

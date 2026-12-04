@@ -142,7 +142,7 @@ mod tests {
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<WebElement>(n)
             .tag("my-chart")
-            .attrs(Some(WebElementAttrs::from_pairs(vec![(
+            .attrs(Some(&WebElementAttrs::from_pairs(vec![(
                 "theme".into(),
                 "dark".into(),
             )])));

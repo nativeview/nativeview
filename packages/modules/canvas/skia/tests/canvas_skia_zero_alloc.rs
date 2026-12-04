@@ -139,7 +139,7 @@ fn recorded_draw_list_replay_through_canvas_skia_system_allocates_zero() {
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
     tx.edit::<Canvas>(node)
-        .draw_list_ephemeral(DrawList::from_ops(ops))
+        .draw_list_ephemeral(&DrawList::from_ops(ops))
         .generation(1);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
@@ -287,7 +287,7 @@ fn plugin_pictures_record_once_per_epoch_and_replay_across_scales_with_zero_leak
                 .height(Length::points(40.0));
         }
         tx.edit::<Canvas>(s)
-            .draw_list_ephemeral(static_dl)
+            .draw_list_ephemeral(&static_dl)
             .generation(1);
         let ac = Arc::clone(&anim_calls);
         let ar = Arc::clone(&anim_red);
