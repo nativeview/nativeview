@@ -147,8 +147,9 @@ pub fn compile_apple_core(cfg: &AppleCoreConfig<'_>) -> bool {
 
 /// Compiles a Windows C core (`.c`) when `CARGO_CFG_TARGET_OS` is `"windows"`.
 ///
-/// Emits `cargo:rerun-if-changed`, applies `/W4 /WX /utf-8` on MSVC or `-Wall -Wextra -Werror` on
-/// GNU targets, compiles `cfg.lib_name`, and emits `cargo:rustc-link-lib` directives.
+/// Emits `cargo:rerun-if-changed`, applies `/std:c11 /W4 /WX /utf-8` on MSVC or
+/// `-std=c11 -Wall -Wextra -Werror` on GNU targets, compiles `cfg.lib_name`, and emits
+/// `cargo:rustc-link-lib` directives.
 pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
     if target_os() != "windows" {
         return false;
@@ -163,9 +164,9 @@ pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
         build.define(k, v);
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        build.flag("/W4").flag("/WX").flag("/utf-8");
+        build.flag("/std:c11").flag("/W4").flag("/WX").flag("/utf-8");
     } else {
-        build.flag("-Wall").flag("-Wextra").flag("-Werror");
+        build.flag("-std=c11").flag("-Wall").flag("-Wextra").flag("-Werror");
     }
     build.compile(cfg.lib_name);
     for &lib in cfg.link_libs {
