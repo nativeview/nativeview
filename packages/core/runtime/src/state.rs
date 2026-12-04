@@ -12,11 +12,11 @@ use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 
 use nativeview_engine::ext::frame::FrameTickRegistry;
-use crate::app::{AppFrame, RuntimeApp};
+use crate::app::RuntimeApp;
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
 use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
-use crate::host_router::{OwnerBindingHandle, RuntimeHostRouter};
+use crate::host_router::OwnerBindingHandle;
 use crate::pair::{PairInboundEvent, PairSession};
 
 /// Returns `true` when `changes` can affect intrinsic or laid-out surface dimensions.
@@ -41,7 +41,7 @@ const _: () = {
 };
 
 /// Upper bound on synchronous `render_frame -> poll_async_work` pumps within a single `tick()`.
-const MAX_RENDER_PUMPS: usize = 4;
+pub(crate) const MAX_RENDER_PUMPS: usize = 4;
 
 /// Upper bound on paired inbound wire events drained in a single `tick()` to prevent UI starvation.
 const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
@@ -203,7 +203,7 @@ impl RuntimeInner {
         (store, &mut self.state)
     }
 
-    fn record_changes(dst: &mut ChangeSet, has_changes: &mut bool, src: &ChangeSet) {
+    pub(crate) fn record_changes(dst: &mut ChangeSet, has_changes: &mut bool, src: &ChangeSet) {
         if !*has_changes {
             dst.copy_from(src);
             *has_changes = true;
@@ -212,7 +212,7 @@ impl RuntimeInner {
         }
     }
 
-    fn apply_wire_into(
+    pub(crate) fn apply_wire_into(
         replica_store: &mut NodeStore,
         state: &mut SurfaceState,
         bytes: &[u8],
@@ -293,7 +293,7 @@ impl RuntimeInner {
         )
     }
 
-    fn commit_and_publish(&mut self, has_changes: bool) {
+    pub(crate) fn commit_and_publish(&mut self, has_changes: bool) {
         let (store, resources, state) = self.split_store_and_state();
         if state.scene.is_none() {
             state.frame_id = state.frame_id.next();
@@ -327,158 +327,6 @@ impl RuntimeInner {
         }
     }
 
-    /// Runs one host tick. Returns `(changed, needs_follow_up_wake, intrinsic_size_invalidated)`.
-    pub(crate) fn tick(
-        &mut self,
-        dt_s: f32,
-        host_router: &RuntimeHostRouter,
-    ) -> Result<(bool, bool, bool), RuntimeError> {
-        let mut has_changes = false;
-
-        if self
-            .host_binding
-            .as_ref()
-            .is_some_and(crate::host_router::OwnerBindingHandle::take_frame_requested)
-        {
-            self.state.needs_render = true;
-        }
-
-        let host_follow_up = if let Some(ref mut app) = self.app {
-            let (dirtied, more) = host_router.drain_into_app(
-                self.state.active_host_owner_tag,
-                &mut self.state.host_batch_builder,
-                app.as_mut(),
-            );
-            if dirtied {
-                self.state.needs_render = true;
-            }
-            let (direct_dirtied, direct_more) = if let Some(ref direct) = self.direct_binding {
-                direct
-                    .queue()
-                    .drain_into_app(&mut self.state.direct_drain_scratch, app.as_mut())
-            } else {
-                (false, false)
-            };
-            if direct_dirtied {
-                self.state.needs_render = true;
-            }
-            more || direct_more
-        } else {
-            false
-        };
-
-        if let Some(ref mut app) = self.app
-            && app.poll_async_work()
-        {
-            self.state.needs_render = true;
-        }
-
-        let mut pumps = 0usize;
-        while self.state.needs_render && pumps < MAX_RENDER_PUMPS {
-            let Some(ref mut app) = self.app else {
-                self.state.needs_render = false;
-                break;
-            };
-            self.state.needs_render = false;
-            pumps += 1;
-            let next_frame = self.state.frame_id.next();
-            let has_direct_store = app.direct_store().is_some();
-            let t_rec = Timer::start();
-            match app.render_frame(next_frame) {
-                AppFrame::Clean => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                }
-                AppFrame::Direct { changes } => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                    if !has_direct_store {
-                        return Err(RuntimeError::InvalidArg(
-                            "AppFrame::Direct returned by app without direct_store()",
-                        ));
-                    }
-                    Self::record_changes(&mut self.state.merged_changes, &mut has_changes, changes);
-                    self.state.needs_publish = true;
-                }
-                AppFrame::Wire(bytes) => {
-                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
-                    if !bytes.is_empty() {
-                        Self::apply_wire_into(
-                            &mut self.replica_store,
-                            &mut self.state,
-                            bytes,
-                            false,
-                            true,
-                            &mut has_changes,
-                        )?;
-                    }
-                }
-            }
-            if app.poll_async_work() {
-                self.state.needs_render = true;
-            }
-        }
-
-        let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
-            self.drain_pair_frames(&mut has_changes)
-        } else {
-            (false, false)
-        };
-
-        let mut needs_follow_up_wake =
-            (self.state.needs_render && self.app.is_some()) || pair_follow_up || host_follow_up;
-
-        if has_changes {
-            self.state.tick_hooks.refresh_active();
-        }
-        if self.state.tick_hooks.has_active() {
-            let (store, state) = self.split_store_mut_and_state();
-            let hook_requested = {
-                let mut tx = store.tx();
-                let req = state.tick_hooks.tick_active(&mut tx, dt_s);
-                tx.commit_into(&mut state.hook_changes);
-                req
-            };
-            // A hook that asked for a refresh, wrote this tick, or was woken concurrently needs
-            // the next tick too; wake-driven hosts would otherwise stall after one frame.
-            needs_follow_up_wake |=
-                hook_requested || !state.hook_changes.is_empty() || state.tick_hooks.has_pending_wakes();
-            if !state.hook_changes.is_empty() {
-                Self::record_changes(
-                    &mut state.merged_changes,
-                    &mut has_changes,
-                    &state.hook_changes,
-                );
-                state.tick_hooks.refresh_active();
-                state.needs_publish = true;
-            }
-        }
-
-        let layout_invalidated = self.state.intrinsic_size_dirty
-            || (has_changes && changes_affect_layout(&self.state.merged_changes));
-        self.state.intrinsic_size_dirty = false;
-
-        let changed = if self.state.headless {
-            self.state.needs_publish = false;
-            if has_changes {
-                self.state.frame_id = self.state.frame_id.next();
-                self.state.metrics.frame_id = self.state.frame_id.raw();
-                true
-            } else {
-                false
-            }
-        } else if has_changes || self.state.needs_publish {
-            self.commit_and_publish(has_changes);
-            true
-        } else {
-            false
-        };
-        if (self.state.headless || (armed_pair_ack && !changed))
-            && let Some(ref pair) = self.pair
-        {
-            pair.flush_pending_ack();
-        }
-        Ok((changed, needs_follow_up_wake, layout_invalidated))
-    }
-
     fn reset_pair_replica(&mut self, has_changes: &mut bool) {
         if self.replica_store.stats().live_nodes > 0 || self.state.metrics.live_nodes > 0 {
             self.state.intrinsic_size_dirty = true;
@@ -493,7 +341,7 @@ impl RuntimeInner {
 
     /// Drains bounded paired wire events, delegating resync rules to `WireResyncState` across
     /// reconnects, queue overflows, and mid-frame/multi-frame decode failures without aborting `tick()`.
-    fn drain_pair_frames(&mut self, has_changes: &mut bool) -> (bool, bool) {
+    pub(crate) fn drain_pair_frames(&mut self, has_changes: &mut bool) -> (bool, bool) {
         let (mut drained, mut armed_ack) = (0usize, false);
         while drained < MAX_PAIR_FRAMES_PER_TICK {
             let Some(ev) = self.pair.as_ref().and_then(PairSession::try_recv_event) else { break; };
@@ -568,7 +416,12 @@ impl RuntimeInner {
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
         if has_changes {
-            self.state.tick_hooks.refresh_active();
+            let now_ms = self.state.tick_hooks.last_now_ms().unwrap_or(0);
+            self.state.tick_hooks.refresh_active_with_store(
+                &self.replica_store,
+                &self.state.merged_changes,
+                now_ms,
+            );
         }
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));

@@ -279,6 +279,15 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   c.eq(focusEx.changed, true, 'dispatchEventBatchEx focus move marks scene changed');
   c.eq(focusEx.disposition, nvInputDispositionPassThrough, 'passive focus move reports PASS_THROUGH');
 
+  // 1d. `tickEx`: returns TickOutcome with changed flag and NV_TICK_DEMAND_*.
+  final tickEx1 = attached.tickEx(0.016, 1000);
+  c.that(
+      tickEx1.demand == nvTickDemandIdle ||
+          tickEx1.demand == nvTickDemandNextFrame ||
+          tickEx1.demand == nvTickDemandAfterMs,
+      'tickEx returns valid NV_TICK_DEMAND_* (${tickEx1.demand})');
+  c.eq(tickEx1.flags, 0, 'tickEx reserved flags == 0');
+
   // 2. `setIntrinsicSizeInvalidatedListener`: register, re-register, and clear cleanly.
   attached.setIntrinsicSizeInvalidatedListener(() {});
   attached.setIntrinsicSizeInvalidatedListener(() {});

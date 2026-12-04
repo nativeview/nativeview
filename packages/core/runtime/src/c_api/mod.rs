@@ -17,7 +17,7 @@ use std::time::Duration;
 use nativeview_abi::{
     FocusMove, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi,
     NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn,
-    NvSceneView, NvStrSlice, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION,
+    NvSceneView, NvStrSlice, NvTickOutcome, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION,
     NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_engine::Viewport;
@@ -259,6 +259,31 @@ unsafe extern "C" fn rt_tick(handle: NvRuntimeHandle, dt_s: f32, out_changed: *m
         let changed = rt.tick_shared(dt_s)?;
         // SAFETY: `out_changed` is null or a valid caller out slot.
         unsafe { write_opt(out_changed, u32::from(changed)) };
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn rt_tick_ex(
+    handle: NvRuntimeHandle,
+    dt_s: f32,
+    now_ms: u64,
+    out_outcome: *mut NvTickOutcome,
+) -> i32 {
+    with_runtime("nv_runtime::tick_ex", handle, |rt| {
+        let outcome = rt.tick_ex_shared(dt_s, now_ms)?;
+        let (demand, next_tick_ms) = outcome.demand.to_abi();
+        // SAFETY: `out_outcome` is null or a valid caller out slot.
+        unsafe {
+            write_opt(
+                out_outcome,
+                NvTickOutcome {
+                    changed: u32::from(outcome.changed),
+                    demand,
+                    next_tick_ms,
+                    flags: 0,
+                },
+            );
+        }
         Ok(())
     })
 }
@@ -532,6 +557,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     load_app_module_symbol: app_files::rt_load_app_module_symbol,
     focus_traverse: rt_focus_traverse,
     dispatch_events_ex: rt_dispatch_events_ex,
+    tick_ex: rt_tick_ex,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

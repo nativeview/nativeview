@@ -7,6 +7,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod tick_hook;
+
+pub use tick_hook::DateTextTickHook;
+
 use nativeview_store::{NodeId, NvTable, Str, Transaction, WordEnum};
 
 /// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nativeview-date-text-web` and

@@ -98,6 +98,7 @@ pub use runtime::{
     NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
     NvRuntimeStatus, NvRuntimeWakeFn, NvSceneFact, NvSceneView, NvScrollOffset, NvSurfaceMeasure,
+    NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
     SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NV_SCENE_FACT_MAX,
     is_close_request_key, CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
     NvTextParagraphView, NvTextRun, ParagraphRunCount, ParagraphRunIndex,

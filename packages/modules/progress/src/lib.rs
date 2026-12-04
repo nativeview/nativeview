@@ -6,6 +6,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod tick_hook;
+
+pub use tick_hook::ProgressTickHook;
+
 use nativeview_store::{NodeId, NvTable, Rgba, Transaction};
 
 /// Progress indicator node table (`nv.progress`).

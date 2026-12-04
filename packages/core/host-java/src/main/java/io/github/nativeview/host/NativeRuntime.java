@@ -166,6 +166,12 @@ public final class NativeRuntime {
     public static native int tick(long handle, float dtSeconds, int[] outChanged);
 
     /**
+     * Advances one frame at monotonic {@code nowMs} via {@code tick_ex}; writes
+     * {@code [changed, demand, nextTickMs]} into {@code outOutcome3} (nullable, length &gt;= 3).
+     */
+    public static native int tickEx(long handle, float dtSeconds, long nowMs, int[] outOutcome3);
+
+    /**
      * Dispatches the first {@code length} bytes of an {@link EventRingWriter} {@code NV0V} v2
      * frame (direct buffer); {@code outChanged[0]} is 1 when the app changed.
      */

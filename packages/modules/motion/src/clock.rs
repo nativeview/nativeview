@@ -2,7 +2,7 @@
 //! zero-idle-CPU [`MotionClock`] track slab.
 
 use nativeview_abi::{Key64, NodeId};
-
+use nativeview_engine::SlotWaker;
 use nativeview_physics::EasingCurve;
 
 use crate::interpolate::lerp_f32;
@@ -209,6 +209,7 @@ pub struct MotionClock {
     active: Vec<bool>,
     preference: MotionPreference,
     active_count: usize,
+    waker: Option<SlotWaker>,
 }
 
 impl MotionClock {
@@ -233,6 +234,32 @@ impl MotionClock {
     #[inline]
     pub fn set_preference(&mut self, preference: MotionPreference) {
         self.preference = preference;
+    }
+
+    /// Binds a zero-allocation [`SlotWaker`] so starting or retargeting any active track
+    /// off-tick wakes the hosting `SurfaceRuntime` immediately.
+    ///
+    /// If tracks are already active when bound, wakes the slot immediately.
+    #[inline]
+    pub fn bind_waker(&mut self, waker: SlotWaker) {
+        let should_wake = self.active_count > 0;
+        if should_wake {
+            waker.wake();
+        }
+        self.waker = Some(waker);
+    }
+
+    /// Builder variant of [`Self::bind_waker`].
+    #[inline]
+    pub fn with_waker(mut self, waker: SlotWaker) -> Self {
+        self.bind_waker(waker);
+        self
+    }
+
+    /// Clears any bound [`SlotWaker`].
+    #[inline]
+    pub fn clear_waker(&mut self) {
+        self.waker = None;
     }
 
     /// Returns `true` iff at least one spring or transition is still running.
@@ -280,6 +307,9 @@ impl MotionClock {
                 self.tracks.insert(i, track);
                 self.active.insert(i, active);
             }
+        }
+        if active && let Some(ref waker) = self.waker {
+            waker.wake();
         }
     }
 

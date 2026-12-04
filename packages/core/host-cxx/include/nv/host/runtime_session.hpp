@@ -380,6 +380,13 @@ class RuntimeSession {
     return st;
   }
 
+  /// Advances one frame at monotonic `now_ms`, writing `NvTickOutcome` (nullable).
+  [[nodiscard]] NvRuntimeStatus tick_ex(float dt_s, uint64_t now_ms,
+                                        NvTickOutcome* out_outcome = nullptr) noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(api_->tick_ex(handle_, dt_s, now_ms, out_outcome));
+  }
+
   [[nodiscard]] NvRuntimeStatus dispatch_events(NvEventBatch batch,
                                                  bool* out_changed = nullptr) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;

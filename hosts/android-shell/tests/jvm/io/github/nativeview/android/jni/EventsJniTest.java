@@ -181,6 +181,12 @@ public final class EventsJniTest {
         c.eq(NativeRuntime.dispatchEvents(h, ring.buffer(), ring.length(), out), 0, "empty ring is valid");
         c.eq(out[0], 0, "empty ring changes nothing");
         c.eq(NativeRuntime.dispatchEvents(h, ring.buffer(), ring.length(), null), 0, "null out array is allowed");
+        final int[] tickOut = new int[] {99, 99, 99};
+        c.eq(NativeRuntime.tickEx(h, 0.016f, 1000L, tickOut), NvRuntimeAbi.STATUS_OK, "tickEx ok");
+        c.eq(tickOut[1], NvRuntimeAbi.TICK_DEMAND_IDLE, "tickEx idle demand");
+        c.eq(tickOut[2], 0, "tickEx idle nextTickMs == 0");
+        c.eq(NativeRuntime.tickEx(h, 0.016f, 1016L, null), NvRuntimeAbi.STATUS_OK, "tickEx null out array ok");
+        c.eq(NativeRuntime.tickEx(0L, 0.016f, 1016L, tickOut), NvRuntimeAbi.STATUS_INVALID_ARG, "tickEx null handle rejected");
         NativeRuntime.destroy(h);
 
         abiV6EndToEnd(c, fx, Path.of(args[1]), Path.of(args[3]));

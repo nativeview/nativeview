@@ -8,6 +8,7 @@ mod overlay;
 mod paragraph;
 mod scene_facts;
 mod scene_view;
+mod tick;
 mod vtable;
 mod wm;
 
@@ -46,6 +47,9 @@ pub use scene_view::NvSceneView;
 pub use paragraph::{
     NvParagraphSpan, NvTextParagraphView, NvTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags,
+};
+pub use tick::{
+    NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 pub use vtable::{NvRuntimeApi, NvRuntimeGetInterfaceFn};
 pub use wm::{
@@ -451,6 +455,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     RUNTIME_BASE_CONSTS,
     focus::FOCUS_CONSTS,
     input::INPUT_CONSTS,
+    tick::TICK_CONSTS,
     wm::WM_CONSTS,
 ]);
 
@@ -476,6 +481,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvTextParagraphView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvTickOutcome as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),

@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{FrameId, NvLayoutRect, NvNodeRow, ValidatedEvents, NV_NODE_ROW_FLAG_LIVE};
 use nativeview_tables::tables::{Layout, Visual};
 use nativeview_engine::Viewport;
-use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime};
+use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime, TickDemand};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
 struct StoreApp {
@@ -52,13 +52,13 @@ type Step = Box<dyn FnMut(&mut Transaction<'_>) + Send>;
 struct Script(Arc<Mutex<VecDeque<Step>>>);
 
 impl FrameTickHook for Script {
-    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
+    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
         match self.0.lock().expect("hook steps poisoned").pop_front() {
             Some(mut step) => {
                 step(tx);
-                true
+                TickDemand::NextFrame
             }
-            None => false,
+            None => TickDemand::Idle,
         }
     }
 }
@@ -132,6 +132,7 @@ impl Harness {
     /// Applies `step` in one tick and returns the checked frame.
     fn step(&mut self, step: impl FnMut(&mut Transaction<'_>) + Send + 'static) -> Frame {
         self.steps.lock().expect("hook steps poisoned").push_back(Box::new(step));
+        self.rt.frame_waker().wake_all();
         assert!(self.rt.tick(0.016).expect("tick"));
         self.next_frame()
     }

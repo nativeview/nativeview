@@ -40,6 +40,8 @@ final class MockRuntime: @unchecked Sendable {
     var dispatched: [[NativeViewSwiftUI.NvEvent]] = []
     var dispatchExChanged: UInt32 = 1
     var dispatchExDisposition: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+    var tickExCalls: [(Float, UInt64)] = []
+    var tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
     var viewports: [(Float, Float, Float)] = []
     var pairedUri = ""
     var paired = false
@@ -84,7 +86,9 @@ final class MockRuntime: @unchecked Sendable {
         failNextWith = nil; lastError = ""; hitResult = 0; paintedHitStatus = 0; scroll = [:]; resources = [:]; resourceKinds = [:]; sceneEpoch = 0; dirtyResources = []
         state = []; emitted = EventBatchBuilder()
         creates = 0; destroys = 0; acquires = 0; releases = 0; ticks = 0; attaches = 0; detaches = 0; loads = []
-        propCounts = []; dispatched = []; viewports = []; pairedUri = ""; paired = false; restored = []; patches = []
+        propCounts = []; dispatched = []; tickExCalls = []
+        tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
+        viewports = []; pairedUri = ""; paired = false; restored = []; patches = []
         wake = (nil, nil); intrinsicSize = (nil, nil); measurer = (nil, nil, nil)
         measuredConstraints = []; frame0Saves = []; frame0FileBoots = []; frame0BytesBoots = []
         frame0DefaultStatus = Int32(NV_RUNTIME_NOT_FOUND.rawValue)
@@ -451,6 +455,12 @@ final class MockRuntime: @unchecked Sendable {
             m.onDispatchEvents?(decoded)
             changed?.pointee = m.dispatchExChanged
             disposition?.pointee = m.dispatchExDisposition
+            return m.status()
+        }
+        a.tick_ex = { _, dt, nowMs, outOutcome in
+            let m = MockRuntime.shared
+            m.tickExCalls.append((dt, nowMs))
+            outOutcome?.pointee = m.tickExOutcome
             return m.status()
         }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)

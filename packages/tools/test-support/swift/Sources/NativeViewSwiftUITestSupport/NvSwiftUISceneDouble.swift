@@ -388,6 +388,10 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
             disposition?.pointee = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
             return 0
         }
+        a.tick_ex = { _, _, _, outOutcome in
+            outOutcome?.pointee = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
+            return 0
+        }
         let ptr = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         ptr.initialize(to: a)
         return UnsafePointer(ptr)

@@ -1,0 +1,299 @@
+//! Per-frame tick execution ([`SurfaceRuntime::tick_ex`], [`TickOutcome`]), bound
+//! [`FrameWaker`] / [`SlotWaker`] registration, and scroll-physics stepping.
+
+use nativeview_engine::ext::frame::{
+    clamp_dt_s, FrameTickHook, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
+};
+use nativeview_layout::{LaidOutScene, ScrollPhysicsEngine};
+
+use crate::app::AppFrame;
+use crate::builder::{RuntimeError, Timer};
+use crate::host_router::RuntimeHostRouter;
+use crate::state::{changes_affect_layout, RuntimeInner, MAX_RENDER_PUMPS};
+use crate::surface::SurfaceRuntime;
+
+/// Result of one [`SurfaceRuntime::tick_ex`] pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TickOutcome {
+    /// `true` when a new scene frame was published on this tick.
+    pub changed: bool,
+    /// Aggregate pacing hint across all tick hooks, scroll physics, and pending async/pair work.
+    pub demand: TickDemand,
+}
+
+impl SurfaceRuntime {
+    /// Returns a cross-thread-safe [`FrameWaker`] bound directly to this surface's [`WakeBridge`].
+    ///
+    /// Waking a slot via this waker (or a derived [`SlotWaker`]) performs zero heap allocations
+    /// and remains safe to call even after the runtime is dropped.
+    #[inline]
+    pub fn frame_waker(&self) -> FrameWaker {
+        self.core.frame_waker.clone()
+    }
+
+    /// Registers a [`FrameTickHook`] at [`TickPriority::NORMAL`], returning its [`TickHookId`] and
+    /// a bound zero-alloc [`SlotWaker`]. Triggers the wake bridge immediately if initial demand is
+    /// [`TickDemand::NextFrame`].
+    pub fn add_tick_hook(
+        &mut self,
+        hook: Box<dyn FrameTickHook>,
+    ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
+        self.add_tick_hook_with_priority(TickPriority::NORMAL, hook)
+    }
+
+    /// Registers a [`FrameTickHook`] at explicit `priority`, returning its [`TickHookId`] and a
+    /// bound zero-alloc [`SlotWaker`]. Triggers the wake bridge immediately if initial demand is
+    /// [`TickDemand::NextFrame`].
+    pub fn add_tick_hook_with_priority(
+        &mut self,
+        priority: TickPriority,
+        hook: Box<dyn FrameTickHook>,
+    ) -> Result<(TickHookId, SlotWaker), RuntimeError> {
+        let (id, slot, demand) = self.with_write(|inner| {
+            Ok(inner.state.tick_hooks.push_with_priority(priority, hook))
+        })?;
+        if demand == TickDemand::NextFrame {
+            self.core.wake.trigger();
+        }
+        Ok((id, self.core.frame_waker.slot(slot)))
+    }
+
+    /// Removes a previously registered [`FrameTickHook`] by `id` without shifting any other
+    /// hook's stable slot index.
+    pub fn remove_tick_hook(&mut self, id: TickHookId) -> Result<bool, RuntimeError> {
+        self.with_write(|inner| Ok(inner.state.tick_hooks.remove(id)))
+    }
+
+    /// Installs a custom [`ScrollPhysicsEngine`] on this surface's scene (no-op on headless
+    /// surfaces).
+    pub fn set_scroll_physics(
+        &mut self,
+        engine: Box<dyn ScrollPhysicsEngine>,
+    ) -> Result<(), RuntimeError> {
+        self.with_write(|inner| {
+            if let Some(scene) = inner.state.scene.as_mut() {
+                scene.set_scroll_physics(engine);
+            }
+            Ok(())
+        })
+    }
+
+    /// Runs one tick at monotonic timestamp `now_ms`, returning [`TickOutcome`].
+    ///
+    /// Does **not** synchronously call the wake callback for `NextFrame` or `AfterMs` demand:
+    /// callers of `tick_ex` own frame pacing via `outcome.demand`.
+    pub fn tick_ex(&mut self, dt_s: f32, now_ms: u64) -> Result<TickOutcome, RuntimeError> {
+        self.tick_ex_shared(dt_s, now_ms)
+    }
+
+    pub(crate) fn tick_ex_shared(
+        &self,
+        dt_s: f32,
+        now_ms: u64,
+    ) -> Result<TickOutcome, RuntimeError> {
+        let dt = clamp_dt_s(dt_s);
+        let (outcome, layout_invalidated) = self.with_write(|inner| {
+            // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
+            let _ = self.core.wake.take_pending();
+            inner.tick_ex(dt, now_ms, &self.core.host_router)
+        })?;
+        if layout_invalidated {
+            self.core.intrinsic_size.notify();
+        }
+        Ok(outcome)
+    }
+
+    /// Legacy tick entry point using the runtime's internal monotonic clock. Triggers the wake
+    /// callback only when aggregate demand is [`TickDemand::NextFrame`].
+    pub fn tick(&mut self, dt_s: f32) -> Result<bool, RuntimeError> {
+        self.tick_shared(dt_s)
+    }
+
+    pub(crate) fn tick_shared(&self, dt_s: f32) -> Result<bool, RuntimeError> {
+        let dt = clamp_dt_s(dt_s);
+        let now_ms = self.core.legacy_now_ms(dt);
+        let outcome = self.tick_ex_shared(dt, now_ms)?;
+        if outcome.demand == TickDemand::NextFrame {
+            self.core.wake.trigger();
+        }
+        Ok(outcome.changed)
+    }
+}
+
+impl RuntimeInner {
+    /// Runs one host tick at monotonic clock `now_ms`. Returns `(outcome, intrinsic_size_invalidated)`.
+    pub(crate) fn tick_ex(
+        &mut self,
+        dt_s: f32,
+        now_ms: u64,
+        host_router: &RuntimeHostRouter,
+    ) -> Result<(TickOutcome, bool), RuntimeError> {
+        let mut has_changes = false;
+
+        if self
+            .host_binding
+            .as_ref()
+            .is_some_and(crate::host_router::OwnerBindingHandle::take_frame_requested)
+        {
+            self.state.needs_render = true;
+        }
+
+        let host_follow_up = if let Some(ref mut app) = self.app {
+            let (dirtied, more) = host_router.drain_into_app(
+                self.state.active_host_owner_tag,
+                &mut self.state.host_batch_builder,
+                app.as_mut(),
+            );
+            if dirtied {
+                self.state.needs_render = true;
+            }
+            let (direct_dirtied, direct_more) = if let Some(ref direct) = self.direct_binding {
+                direct
+                    .queue()
+                    .drain_into_app(&mut self.state.direct_drain_scratch, app.as_mut())
+            } else {
+                (false, false)
+            };
+            if direct_dirtied {
+                self.state.needs_render = true;
+            }
+            more || direct_more
+        } else {
+            false
+        };
+
+        if let Some(ref mut app) = self.app
+            && app.poll_async_work()
+        {
+            self.state.needs_render = true;
+        }
+
+        let mut pumps = 0usize;
+        while self.state.needs_render && pumps < MAX_RENDER_PUMPS {
+            let Some(ref mut app) = self.app else {
+                self.state.needs_render = false;
+                break;
+            };
+            self.state.needs_render = false;
+            pumps += 1;
+            let next_frame = self.state.frame_id.next();
+            let has_direct_store = app.direct_store().is_some();
+            let t_rec = Timer::start();
+            match app.render_frame(next_frame) {
+                AppFrame::Clean => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                }
+                AppFrame::Direct { changes } => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                    if !has_direct_store {
+                        return Err(RuntimeError::InvalidArg(
+                            "AppFrame::Direct returned by app without direct_store()",
+                        ));
+                    }
+                    Self::record_changes(&mut self.state.merged_changes, &mut has_changes, changes);
+                    self.state.needs_publish = true;
+                }
+                AppFrame::Wire(bytes) => {
+                    self.state.metrics.reconcile_us = t_rec.elapsed_us();
+                    if !bytes.is_empty() {
+                        Self::apply_wire_into(
+                            &mut self.replica_store,
+                            &mut self.state,
+                            bytes,
+                            false,
+                            true,
+                            &mut has_changes,
+                        )?;
+                    }
+                }
+            }
+            if app.poll_async_work() {
+                self.state.needs_render = true;
+            }
+        }
+
+        let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
+            self.drain_pair_frames(&mut has_changes)
+        } else {
+            (false, false)
+        };
+
+        let remaining_work =
+            (self.state.needs_render && self.app.is_some()) || pair_follow_up || host_follow_up;
+
+        if has_changes {
+            let (store, _, state) = self.split_store_and_state();
+            state
+                .tick_hooks
+                .refresh_active_with_store(store, &state.merged_changes, now_ms);
+        }
+
+        if self.state.tick_hooks.has_due(now_ms) {
+            let (store, state) = self.split_store_mut_and_state();
+            {
+                let mut tx = store.tx();
+                let _ = state.tick_hooks.tick_active(&mut tx, dt_s, now_ms);
+                tx.commit_into(&mut state.hook_changes);
+            }
+            if !state.hook_changes.is_empty() {
+                Self::record_changes(
+                    &mut state.merged_changes,
+                    &mut has_changes,
+                    &state.hook_changes,
+                );
+                state
+                    .tick_hooks
+                    .refresh_active_with_store(store, &state.hook_changes, now_ms);
+                state.needs_publish = true;
+            }
+        }
+
+        let mut scroll_physics_active = false;
+        if self
+            .state
+            .scene
+            .as_ref()
+            .is_some_and(LaidOutScene::has_active_scroll_physics)
+        {
+            let (store, _, state) = self.split_store_and_state();
+            let scene = state.scene.as_mut().expect("checked scene.is_some()");
+            let (still_active, visual_changed) = scene.step_scroll_physics(store, dt_s);
+            scroll_physics_active = still_active;
+            if visual_changed {
+                state.needs_publish = true;
+            }
+        }
+
+        let layout_invalidated = self.state.intrinsic_size_dirty
+            || (has_changes && changes_affect_layout(&self.state.merged_changes));
+        self.state.intrinsic_size_dirty = false;
+
+        let changed = if self.state.headless {
+            self.state.needs_publish = false;
+            if has_changes {
+                self.state.frame_id = self.state.frame_id.next();
+                self.state.metrics.frame_id = self.state.frame_id.raw();
+                true
+            } else {
+                false
+            }
+        } else if has_changes || self.state.needs_publish {
+            self.commit_and_publish(has_changes);
+            true
+        } else {
+            false
+        };
+        if (self.state.headless || (armed_pair_ack && !changed))
+            && let Some(ref pair) = self.pair
+        {
+            pair.flush_pending_ack();
+        }
+
+        let mut demand = self.state.tick_hooks.next_demand(now_ms);
+        if scroll_physics_active || remaining_work || self.state.tick_hooks.has_pending_wakes() {
+            demand = demand.merge(TickDemand::NextFrame);
+        }
+
+        Ok((TickOutcome { changed, demand }, layout_invalidated))
+    }
+}

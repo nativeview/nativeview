@@ -29,7 +29,10 @@ pub use app::{
     clear_last_ffi_panic, default_measure_constraints, last_ffi_panic, take_last_ffi_panic, NvApp,
 };
 pub use app_module::NvAppModule;
-pub use runtime_app::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
+pub use ext::frame::{
+    FrameTickHook, FrameTickRegistry, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
+};
+pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
 pub use focus::{

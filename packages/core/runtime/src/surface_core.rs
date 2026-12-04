@@ -7,9 +7,12 @@
 
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
+use nativeview_engine::ext::frame::FrameWaker;
 
 use crate::builder::RuntimeError;
 use crate::direct::unbind_and_drop_app_with_direct;
@@ -23,11 +26,16 @@ pub(crate) struct SurfaceRuntimeCore {
     pub(crate) surface_id: SurfaceId,
     pub(crate) lock: SceneLock,
     pub(crate) wake: Arc<WakeBridge>,
+    pub(crate) frame_waker: FrameWaker,
     pub(crate) intrinsic_size: IntrinsicSizeNotifier,
     pub(crate) host_router: RuntimeHostRouter,
     pub(crate) pair_connected: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) owner_thread: std::thread::ThreadId,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) started_at: std::time::Instant,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) legacy_now_ms: AtomicU64,
     pub(crate) poisoned: AtomicBool,
     pub(crate) destroyed: AtomicBool,
     pub(crate) inner: UnsafeCell<RuntimeInner>,
@@ -83,6 +91,22 @@ impl SurfaceRuntimeCore {
     #[inline]
     pub(crate) fn is_destroyed(&self) -> bool {
         self.destroyed.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub(crate) fn legacy_now_ms(&self, dt_s: f32) -> u64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = dt_s;
+            self.started_at.elapsed().as_millis() as u64
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let step = (dt_s * 1000.0).round().max(0.0) as u64;
+            self.legacy_now_ms
+                .fetch_add(step, Ordering::Relaxed)
+                .saturating_add(step)
+        }
     }
 
     /// Runs `f` on `inner` while the caller ALREADY holds `self.lock.write_guard()` on the owner

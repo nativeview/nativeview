@@ -9,7 +9,7 @@ use nativeview_abi_macros::NvAbi;
 use super::{
     NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
-    NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure,
+    NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickOutcome,
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
@@ -325,6 +325,16 @@ pub struct NvRuntimeApi {
         batch: NvEventBatch,
         out_changed: *mut u32,
         out_disposition: *mut u32,
+    ) -> i32,
+    /// Owner thread; renders, lays out, ticks hooks and scroll physics, and publishes, writing
+    /// whether a new scene frame was published and the aggregate `NV_TICK_DEMAND_*` pacing hint
+    /// into `out_outcome` (nullable). Does not synchronously trigger the wake callback for
+    /// `NEXT_FRAME` or `AFTER_MS`; callers pace the next tick from `out_outcome`.
+    pub tick_ex: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        dt_s: f32,
+        now_ms: u64,
+        out_outcome: *mut NvTickOutcome,
     ) -> i32,
 }
 

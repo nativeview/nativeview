@@ -47,6 +47,7 @@ final class RuntimeApi {
         resourcePayload = vtable.ref.resourcePayload.asFunction(),
         submitNv02 = vtable.ref.submitNv02.asFunction(),
         tick = vtable.ref.tick.asFunction(),
+        tickEx = vtable.ref.tickEx.asFunction(),
         dispatchEvents = vtable.ref.dispatchEvents.asFunction(),
         dispatchEventsEx = vtable.ref.dispatchEventsEx.asFunction(),
         hitTest = vtable.ref.hitTest.asFunction(),
@@ -142,6 +143,7 @@ final class RuntimeApi {
   final NvRuntimeResourcePayloadDart resourcePayload;
   final NvRuntimeSubmitNv02Dart submitNv02;
   final NvRuntimeTickDart tick;
+  final NvRuntimeTickExDart tickEx;
   final NvRuntimeDispatchEventsDart dispatchEvents;
   final NvRuntimeDispatchEventsExDart dispatchEventsEx;
   final NvRuntimeHitTestDart hitTest;

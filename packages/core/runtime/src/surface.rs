@@ -12,7 +12,7 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, NodeId, ResourceId};
 use nativeview_tables::tables::{Overflow, Scroll, Visual};
 
-use crate::app::{FrameTickHook, RuntimeApp};
+use crate::app::RuntimeApp;
 use crate::builder::{RuntimeBuilder, RuntimeError};
 use crate::direct::unbind_and_drop_app_with_direct;
 use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
@@ -298,17 +298,6 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    pub fn add_tick_hook(&mut self, hook: Box<dyn FrameTickHook>) -> Result<(), RuntimeError> {
-        let active = self.with_write(|inner| {
-            let (_, active) = inner.state.tick_hooks.push(hook);
-            Ok(active)
-        })?;
-        if active {
-            self.core.wake.trigger();
-        }
-        Ok(())
-    }
-
     pub fn set_viewport(&mut self, viewport: Viewport) -> Result<bool, RuntimeError> {
         self.set_viewport_shared(viewport)
     }
@@ -384,10 +373,6 @@ impl SurfaceRuntime {
         Ok(())
     }
 
-    pub fn tick(&mut self, dt_s: f32) -> Result<bool, RuntimeError> {
-        self.tick_shared(dt_s)
-    }
-
     /// Runs an owner-thread app mutation `f`; when it reports a change, schedules a re-render
     /// and wakes the host so the next `tick` renders it (no mutation outside `tick` stalls).
     pub(crate) fn render_if_changed(
@@ -400,22 +385,6 @@ impl SurfaceRuntime {
             Ok(changed)
         })?;
         if changed {
-            self.core.wake.trigger();
-        }
-        Ok(changed)
-    }
-
-    pub(crate) fn tick_shared(&self, dt_s: f32) -> Result<bool, RuntimeError> {
-        let dt = nativeview_engine::ext::frame::clamp_dt_s(dt_s);
-        let (changed, follow_up, layout_invalidated) = self.with_write(|inner| {
-            // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
-            let _ = self.core.wake.take_pending();
-            inner.tick(dt, &self.core.host_router)
-        })?;
-        if layout_invalidated {
-            self.core.intrinsic_size.notify();
-        }
-        if follow_up {
             self.core.wake.trigger();
         }
         Ok(changed)

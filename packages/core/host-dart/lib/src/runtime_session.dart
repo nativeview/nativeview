@@ -57,6 +57,19 @@ final class SurfaceMeasure {
   final double width, height, firstBaseline, lastBaseline;
 }
 
+/// Snapshot of `NvTickOutcome` returned by `RuntimeSession.tickEx`.
+final class TickOutcome {
+  const TickOutcome({
+    required this.changed,
+    required this.demand,
+    required this.nextTickMs,
+    this.flags = 0,
+  });
+
+  final bool changed;
+  final int demand, nextTickMs, flags;
+}
+
 
 final class RuntimeSession {
   /// Creates a surface; throws [RuntimeException] when `create` returns NULL.
@@ -104,7 +117,8 @@ final class RuntimeSession {
   static final int _atBatch = _atBuffer + _align8(ffi.sizeOf<NvBufferSlice>());
   static final int _atConstraints = _atBatch + _align8(ffi.sizeOf<NvEventBatch>());
   static final int _atMeasure = _atConstraints + _align8(ffi.sizeOf<NvSizeConstraints>());
-  static final int _atSurfaceToken = _atMeasure + _align8(ffi.sizeOf<NvSurfaceMeasure>());
+  static final int _atTickOutcome = _atMeasure + _align8(ffi.sizeOf<NvSurfaceMeasure>());
+  static final int _atSurfaceToken = _atTickOutcome + _align8(ffi.sizeOf<NvTickOutcome>());
   static final int _atU64 = _atSurfaceToken + _align8(ffi.sizeOf<NvSurfaceToken>());
   static final int _atF32 = _atU64 + 8;
   static final int _atU32 = _atF32 + 8;
@@ -118,6 +132,7 @@ final class RuntimeSession {
   late final ffi.Pointer<NvEventBatch> _batch = (_scratch + _atBatch).cast();
   late final ffi.Pointer<NvSizeConstraints> _constraints = (_scratch + _atConstraints).cast();
   late final ffi.Pointer<NvSurfaceMeasure> _measure = (_scratch + _atMeasure).cast();
+  late final ffi.Pointer<NvTickOutcome> _tickOutcome = (_scratch + _atTickOutcome).cast();
   late final ffi.Pointer<NvSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
   late final ffi.Pointer<ffi.Uint64> _outU64 = (_scratch + _atU64).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
@@ -371,6 +386,13 @@ final class RuntimeSession {
   bool tick(double dtSeconds) {
     api.check(api.tick(_live, dtSeconds, _outU32), 'tick');
     return _outU32.value != 0;
+  }
+
+  /// Advances one frame at monotonic [nowMs] via `tick_ex`, returning [TickOutcome].
+  TickOutcome tickEx(double dtSeconds, int nowMs) {
+    api.check(api.tickEx(_live, dtSeconds, nowMs, _tickOutcome), 'tick_ex');
+    final o = _tickOutcome.ref;
+    return TickOutcome(changed: o.changed != 0, demand: o.demand, nextTickMs: o.nextTickMs, flags: o.flags);
   }
 
   /// Dispatches [events] in order as one uniform 64-byte `NvEventBatch`; `true` when the app

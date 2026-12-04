@@ -13,7 +13,7 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
@@ -26,6 +26,7 @@ name = "motion_bench"
 harness = false
 
 [dev-dependencies]
+nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false }
 nativeview-test-support = { workspace = true }
 
 [lints]

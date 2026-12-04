@@ -12,10 +12,12 @@ use nativeview_abi::{
     SurfaceId, SurfaceToken, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
+use nativeview_engine::ext::frame::{FrameTickRegistry, TickPriority};
 use nativeview_engine::ext::input::{InputKinds, InputPriority};
 use nativeview_engine::Viewport;
 use nativeview_layout::{
-    DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, TaffyStoreLayout, TextMeasurer,
+    DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, ScrollPhysicsEngine, TaffyStoreLayout,
+    TextMeasurer,
 };
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
@@ -126,8 +128,9 @@ pub struct RuntimeBuilder {
     text_measurer: Option<Arc<dyn TextMeasurer>>,
     realization: Option<RealizationOrder>,
     app: Option<Box<dyn RuntimeApp>>,
-    tick_hooks: Vec<Box<dyn FrameTickHook>>,
+    tick_hooks: Vec<(TickPriority, Box<dyn FrameTickHook>)>,
     focus_traversal_policy: Option<Box<dyn FocusTraversalPolicy>>,
+    scroll_physics: Option<Box<dyn ScrollPhysicsEngine>>,
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
 }
@@ -150,6 +153,7 @@ impl RuntimeBuilder {
             app: None,
             tick_hooks: Vec::new(),
             focus_traversal_policy: None,
+            scroll_physics: None,
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
         }
@@ -194,12 +198,26 @@ impl RuntimeBuilder {
     }
 
     pub fn tick_hook(mut self, hook: Box<dyn FrameTickHook>) -> Self {
-        self.tick_hooks.push(hook);
+        self.tick_hooks.push((TickPriority::NORMAL, hook));
+        self
+    }
+
+    pub fn tick_hook_with_priority(
+        mut self,
+        priority: TickPriority,
+        hook: Box<dyn FrameTickHook>,
+    ) -> Self {
+        self.tick_hooks.push((priority, hook));
         self
     }
 
     pub fn focus_traversal_policy(mut self, policy: Box<dyn FocusTraversalPolicy>) -> Self {
         self.focus_traversal_policy = Some(policy);
+        self
+    }
+
+    pub fn scroll_physics(mut self, engine: Box<dyn ScrollPhysicsEngine>) -> Self {
+        self.scroll_physics = Some(engine);
         self
     }
 
@@ -259,6 +277,9 @@ impl RuntimeBuilder {
             if let Some(policy) = self.focus_traversal_policy {
                 s.set_focus_traversal_policy(policy);
             }
+            if let Some(physics) = self.scroll_physics {
+                s.set_scroll_physics(physics);
+            }
             Some(s)
         };
 
@@ -306,16 +327,28 @@ impl RuntimeBuilder {
         let mut published_facts = crate::scene_facts::PublishedFacts::new();
         let (facts, fact_count) = published_facts.publish(None, true, 0);
 
+        let wake_cb: Arc<dyn Fn() + Send + Sync> = {
+            let wake_ref = Arc::clone(&wake);
+            Arc::new(move || wake_ref.trigger())
+        };
+        let tick_hooks = FrameTickRegistry::from_entries_with_on_wake(self.tick_hooks, wake_cb);
+        let frame_waker = tick_hooks.waker();
+
         SurfaceRuntime {
             core: Arc::new(crate::surface_core::SurfaceRuntimeCore {
                 surface_id: self.surface_id,
                 lock: SceneLock::new(),
                 wake,
+                frame_waker,
                 intrinsic_size: IntrinsicSizeNotifier::new(),
                 host_router,
                 pair_connected: Arc::new(AtomicBool::new(false)),
                 #[cfg(not(target_arch = "wasm32"))]
                 owner_thread: std::thread::current().id(),
+                #[cfg(not(target_arch = "wasm32"))]
+                started_at: std::time::Instant::now(),
+                #[cfg(target_arch = "wasm32")]
+                legacy_now_ms: std::sync::atomic::AtomicU64::new(0),
                 poisoned: AtomicBool::new(false),
                 destroyed: AtomicBool::new(false),
                 inner: UnsafeCell::new(RuntimeInner {
@@ -339,7 +372,7 @@ impl RuntimeBuilder {
                     merged_changes: ChangeSet::default(),
                     empty_changes: ChangeSet::default(),
                     scene,
-                    tick_hooks: nativeview_engine::ext::frame::FrameTickRegistry::from_hooks(self.tick_hooks),
+                    tick_hooks,
                     delta: SceneDelta::default(),
                     published_tables: Vec::new(),
                     published_dirty_buf: Vec::new(),

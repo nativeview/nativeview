@@ -12,7 +12,11 @@ categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
+nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

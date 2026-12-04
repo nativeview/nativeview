@@ -25,6 +25,7 @@ mod scene_facts;
 mod state;
 pub mod surface;
 mod surface_core;
+mod tick;
 pub mod wm_c_api;
 pub use nativeview_engine::wake;
 
@@ -46,6 +47,9 @@ pub use input::{
     disposition_to_abi, InputDispatchOutcome, RuntimeDefaultAction, RuntimeInputCtx,
     RuntimeInputInterceptor,
 };
+pub use nativeview_engine::ext::frame::{
+    FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
+};
 pub use nativeview_engine::ext::input::{
     DefaultAction, Disposition, InputHookId, InputInterceptor, InputKinds, InputPriority, KEY_DOWN,
 };
@@ -54,4 +58,5 @@ pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 pub use pair::replica::PairReplicaClient;
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};
+pub use tick::TickOutcome;
 pub use wake::{WakeBridge, WakeCallback, WakeToken};

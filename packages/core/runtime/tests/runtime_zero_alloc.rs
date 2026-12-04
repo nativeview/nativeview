@@ -17,7 +17,7 @@ use nativeview_abi::{
 use nativeview_tables::tables::{Interaction, Layout, Scroll, TextContent, Visual};
 use nativeview_engine::Viewport;
 use nv_runtime::{
-    AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime,
+    AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, RuntimeError, SurfaceRuntime, TickDemand,
     nv_runtime_get_interface,
 };
 use nativeview_store::wire::WireEncoder;
@@ -204,7 +204,7 @@ struct PulseLayoutAndVisualHook {
 }
 
 impl FrameTickHook for PulseLayoutAndVisualHook {
-    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
+    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
         self.calls.fetch_add(1, Ordering::Relaxed);
         self.step += 1;
         if let Some(id) = tx.store().id_at(self.target_idx) {
@@ -218,9 +218,9 @@ impl FrameTickHook for PulseLayoutAndVisualHook {
             }
             let op = if self.step.is_multiple_of(2) { 0.5 } else { 0.85 };
             tx.edit::<Visual>(id).opacity(op);
-            return true;
+            return TickDemand::NextFrame;
         }
-        false
+        TickDemand::Idle
     }
 }
 
@@ -380,11 +380,16 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
 fn idle_frame_tick_hook_surface_runtime_tick_allocates_zero() {
     struct IdleHook;
     impl FrameTickHook for IdleHook {
-        fn is_active(&self) -> bool {
-            false
+        fn demand(&self) -> TickDemand {
+            TickDemand::Idle
         }
-        fn tick(&mut self, _tx: &mut nativeview_store::Transaction<'_>, _dt_s: f32) -> bool {
-            false
+        fn tick(
+            &mut self,
+            _tx: &mut nativeview_store::Transaction<'_>,
+            _dt_s: f32,
+            _now_ms: u64,
+        ) -> TickDemand {
+            TickDemand::Idle
         }
     }
     let mut rt = RuntimeBuilder::new()

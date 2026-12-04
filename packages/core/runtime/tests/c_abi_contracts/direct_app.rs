@@ -7,7 +7,7 @@ use nativeview_abi::{
     EventBatchBuf, FrameId, NvRuntimeStatus, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nativeview_engine::Viewport;
-use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder};
+use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, TickDemand};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Layout, Scroll, Visual};
 
@@ -210,16 +210,16 @@ struct RemoveTransientAndEditPersistentHook {
 }
 
 impl FrameTickHook for RemoveTransientAndEditPersistentHook {
-    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
+    fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
         let kids: Vec<NodeId> = tx.store().children(NodeId::ROOT).to_vec();
         if kids.len() == 2 {
             let transient = kids[1];
             tx.set_children(NodeId::ROOT, &[self.persistent]);
             tx.remove(transient);
             tx.edit::<Visual>(self.persistent).opacity(0.4);
-            return true;
+            return TickDemand::NextFrame;
         }
-        false
+        TickDemand::Idle
     }
 }
 
@@ -397,7 +397,7 @@ fn two_pump_create_then_remove_and_duplicate_table_edits_are_clean_and_deduplica
 struct Utf8PanickingHook;
 
 impl FrameTickHook for Utf8PanickingHook {
-    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
+    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
         #[expect(
             clippy::panic,
             reason = "intentional UTF-8 panic to verify rt_last_error char-boundary truncation"

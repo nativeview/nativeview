@@ -234,6 +234,24 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_tick(JNIEnv*
   return status_of(*s, st);
 }
 
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_tickEx(
+    JNIEnv* env, jclass, jlong handle, jfloat dt, jlong now_ms, jintArray out_outcome3) {
+  AndroidSurface* s = owned_surface(handle);
+  if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
+  release_scene(*s);
+  NvTickOutcome out{};
+  const NvRuntimeStatus st = s->session.tick_ex(
+      std::isfinite(dt) && dt > 0.0f ? dt : 0.0f,
+      now_ms > 0 ? static_cast<uint64_t>(now_ms) : 0u, &out);
+  if (out_outcome3 != nullptr && env->GetArrayLength(out_outcome3) >= 3) {
+    const jint vals[3] = {static_cast<jint>(out.changed != 0u ? 1 : 0),
+                          static_cast<jint>(out.demand),
+                          static_cast<jint>(out.next_tick_ms)};
+    env->SetIntArrayRegion(out_outcome3, 0, 3, vals);
+  }
+  return status_of(*s, st);
+}
+
 JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_hitTestPainted(JNIEnv* env, jclass, jlong handle, jfloat x, jfloat y,
                                                               jintArray out_node) {
   AndroidSurface* s = owned_surface(handle);

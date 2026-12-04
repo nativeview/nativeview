@@ -530,6 +530,32 @@ impl TxCore<'_> {
         }
     }
 
+    /// Marks an existing row of table `T` on live node `id` as paint-dirty without mutating its
+    /// authored words, so both `ChangeSet::touched` (`effect::PAINT`) and
+    /// `NvTableView::dirty_owners` report it for the current frame (zero steady-state allocations).
+    #[inline]
+    pub fn mark_table_paint_dirty<T: NvTable>(&mut self, id: NodeId) {
+        if !self.store.is_live(id) {
+            return;
+        }
+        let slot = T::slot();
+        let index = id.node_index();
+        let node = &mut self.store.nodes[index];
+        if !node.tables.contains(slot) {
+            return;
+        }
+        let Some(col) = self.store.columns[slot.0 as usize].as_mut() else {
+            return;
+        };
+        let Some(row) = col.find_row(index) else {
+            return;
+        };
+        let was = col.masks[row];
+        col.masks[row] = was | 1;
+        col.dirty.push_if(index, was == 0);
+        touch(node, &mut self.store.touched, index, effect::PAINT);
+    }
+
     /// Detaches table `T` from `id`, releasing its strings and resources.
     #[inline]
     pub fn detach<T: NvTable>(&mut self, id: NodeId) {

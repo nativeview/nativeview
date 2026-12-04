@@ -155,6 +155,33 @@ final class NvRuntimeHostTests: XCTestCase {
         }
     }
 
+    func testTickEx() throws {
+        let session = try makeSession()
+
+        m.tickExOutcome = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
+        let r0 = try session.tickEx(dt: 0.016, nowMs: 1000)
+        XCTAssertFalse(r0.changed)
+        XCTAssertEqual(r0.demand, UInt32(NV_TICK_DEMAND_IDLE))
+        XCTAssertEqual(r0.nextTickMs, 0)
+
+        m.tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_AFTER_MS), next_tick_ms: 450, flags: 0)
+        let r1 = try session.tickEx(dt: 0.016, nowMs: 1016)
+        XCTAssertTrue(r1.changed)
+        XCTAssertEqual(r1.demand, UInt32(NV_TICK_DEMAND_AFTER_MS))
+        XCTAssertEqual(r1.nextTickMs, 450)
+        XCTAssertEqual(m.tickExCalls.count, 2)
+        XCTAssertEqual(m.tickExCalls[1].1, 1016)
+
+        m.failNextWith = Int32(NV_RUNTIME_BUSY.rawValue)
+        m.lastError = "scene busy"
+        XCTAssertThrowsError(try session.tickEx(dt: 0.016, nowMs: 1032)) {
+            XCTAssertEqual(
+                $0 as? NvRuntimeError,
+                .status(code: Int32(NV_RUNTIME_BUSY.rawValue), message: "scene busy")
+            )
+        }
+    }
+
     func testStatusErrorsCarryLastErrorAndSceneBorrowsAreBalanced() throws {
         let session = try makeSession()
         m.failNextWith = Int32(NvRuntimeError.busy)

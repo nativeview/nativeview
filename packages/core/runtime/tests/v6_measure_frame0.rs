@@ -1048,8 +1048,12 @@ fn frame0_atomic_failure_preserves_scene_app_guard_and_module_table_schema() {
 fn tick_hook_request_frame_without_changes_wakes_without_bumping_frame_id() {
     struct RequestOnlyHook(bool);
     impl FrameTickHook for RequestOnlyHook {
-        fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
-            self.0
+        fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> nv_runtime::TickDemand {
+            if self.0 {
+                nv_runtime::TickDemand::NextFrame
+            } else {
+                nv_runtime::TickDemand::Idle
+            }
         }
     }
 

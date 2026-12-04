@@ -147,12 +147,14 @@ void runRuntimeIngress(Check c) {
   c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
   c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 36 * _ptr, 'api.publish_host_channel is slot 36');
   c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 37 * _ptr, 'api.register_host_ops is slot 37');
-  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 10) * _ptr, 'api.direct_surface_token');
-  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 9) * _ptr, 'api.hit_test_painted');
-  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 4) * _ptr, 'api.module_reload');
-  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 3) * _ptr, 'api.load_app_module_symbol');
-  c.eq(apiOffset((a) => a.focusTraverse = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.focus_traverse');
-  c.eq(apiOffset((a) => a.dispatchEventsEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.dispatch_events_ex is last');
+  c.eq(ffi.sizeOf<NvTickOutcome>(), 16, 'sizeof(NvTickOutcome) == 16');
+  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 11) * _ptr, 'api.direct_surface_token');
+  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 10) * _ptr, 'api.hit_test_painted');
+  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 5) * _ptr, 'api.module_reload');
+  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 4) * _ptr, 'api.load_app_module_symbol');
+  c.eq(apiOffset((a) => a.focusTraverse = p.cast()), 16 + (nvRuntimeApiSlotCount - 3) * _ptr, 'api.focus_traverse');
+  c.eq(apiOffset((a) => a.dispatchEventsEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.dispatch_events_ex');
+  c.eq(apiOffset((a) => a.tickEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.tick_ex is last');
   final api = NativeHeap.zeroed<NvRuntimeApi>(apiSize);
   try {
     c.eq(runtimeApiSlotsComplete(ffi.nullptr), false, 'NULL vtable is incomplete');

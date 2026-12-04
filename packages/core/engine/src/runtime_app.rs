@@ -10,8 +10,9 @@ use nativeview_abi::{
     FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvPropsRef, NvSizeConstraints,
     NvSurfaceMeasure, ValidatedEvents,
 };
-use nativeview_store::{ChangeSet, NodeStore, Transaction};
+use nativeview_store::{ChangeSet, NodeStore};
 
+pub use crate::ext::frame::FrameTickHook;
 use crate::HotPatchMsg;
 use crate::wake::WakeBridge;
 
@@ -161,29 +162,4 @@ pub trait RuntimeApp {
     ) -> bool {
         false
     }
-}
-
-/// Generic per-frame mutation hook run inside `nv_runtime::SurfaceRuntime::tick`.
-///
-/// Optional subsystems (such as `packages/modules/motion` or physics/scroll springs) plug into
-/// `nativeview-runtime` via this trait so core stays strictly decoupled from every module. All mutations
-/// go through the runtime-owned `Transaction` so every table/layout/visual change is committed
-/// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
-/// `dirty_indices`, `NvTableView::{dirty_owners, detached_owners}`, and `frame_id`.
-pub trait FrameTickHook: Send {
-    /// Returns `true` while this hook has pending work.
-    ///
-    /// Defaults to `true` for stateless hooks. After [`Self::tick`] runs, a slot stays active for
-    /// the next frame while `tick` returns `true` OR `is_active()` returns `true`; when both are
-    /// `false`, its bit is cleared until a store commit (`refresh_active`) or
-    /// [`crate::ext::frame::FrameWaker`] wakes it again.
-    #[inline]
-    fn is_active(&self) -> bool {
-        true
-    }
-
-    /// Advances time by `dt_s` seconds (clamped to [`crate::ext::frame::MAX_DT_S`] = 100 ms;
-    /// wall-clock timers should read absolute time), reading `tx.store()` and writing any
-    /// mutations into `tx`. Returns `true` if another frame is requested.
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool;
 }

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_engine::FrameTickHook;
+use nativeview_engine::{FrameTickHook, SlotWaker, TickDemand};
 use nativeview_store::{Length, Transaction};
 use nativeview_tables::tables::{Layout, Visual};
 
@@ -45,6 +45,16 @@ impl MotionRuntimeTickHook {
     pub fn clock(&self) -> Arc<Mutex<MotionClock>> {
         Arc::clone(&self.clock)
     }
+
+    /// Binds `waker` onto the underlying [`MotionClock`] so off-tick starts/retargets wake the
+    /// hosting runtime slot immediately.
+    #[inline]
+    pub fn bind_waker(&self, waker: SlotWaker) {
+        self.clock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .bind_waker(waker);
+    }
 }
 
 #[inline]
@@ -69,15 +79,19 @@ fn length_eq(a: Length, b: Length) -> bool {
 
 impl FrameTickHook for MotionRuntimeTickHook {
     #[inline]
-    fn is_active(&self) -> bool {
+    fn demand(&self) -> TickDemand {
         let clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
-        clock.has_active_animations()
+        if clock.has_active_animations() {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
     }
 
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool {
+    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
         let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
         if !clock.has_active_animations() {
-            return false;
+            return TickDemand::Idle;
         }
         let mut any_live_driven_active = false;
         clock.step_and_prune_active_with(
@@ -171,7 +185,11 @@ impl FrameTickHook for MotionRuntimeTickHook {
                 }
             },
         );
-        any_live_driven_active
+        if any_live_driven_active {
+            TickDemand::NextFrame
+        } else {
+            TickDemand::Idle
+        }
     }
 }
 
@@ -201,11 +219,11 @@ mod tests {
         let mut hook = MotionRuntimeTickHook::new();
         let clock = hook.clock();
 
-        // Idle hook writes nothing and returns false.
+        // Idle hook writes nothing and returns Idle.
         let mut ch = ChangeSet::default();
         {
             let mut tx = store.tx();
-            assert!(!hook.tick(&mut tx, 1.0 / 60.0));
+            assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 100), TickDemand::Idle);
             tx.commit_into(&mut ch);
         }
         assert!(ch.is_empty());
@@ -217,10 +235,10 @@ mod tests {
             c.animate_spring((node, TransitionProperty::Width), SpringSpec::snappy(), 10.0, 200.0);
         }
 
-        // First step moves values and requests follow-up frame.
+        // First step moves values and requests NextFrame.
         {
             let mut tx = store.tx();
-            assert!(hook.tick(&mut tx, 1.0 / 60.0));
+            assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 116), TickDemand::NextFrame);
             tx.commit_into(&mut ch);
         }
         assert!(!ch.is_empty());
@@ -229,11 +247,11 @@ mod tests {
 
         // Step until settled.
         let mut settled = false;
-        for _ in 0..300 {
+        for i in 0u64..300 {
             let mut tx = store.tx();
-            let more = hook.tick(&mut tx, 1.0 / 60.0);
+            let demand = hook.tick(&mut tx, 1.0 / 60.0, 132 + i * 16);
             tx.commit_into(&mut ch);
-            if !more {
+            if demand == TickDemand::Idle {
                 settled = true;
                 break;
             }
@@ -242,10 +260,10 @@ mod tests {
         assert!((store.row::<Visual>(node).opacity() - 1.0).abs() < 1e-3);
         assert!((store.row::<Layout>(node).width().value() - 200.0).abs() < 1e-1);
 
-        // Subsequent idle tick does zero writes and returns false.
+        // Subsequent idle tick does zero writes and returns Idle.
         {
             let mut tx = store.tx();
-            assert!(!hook.tick(&mut tx, 1.0 / 60.0));
+            assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 6000), TickDemand::Idle);
             tx.commit_into(&mut ch);
         }
         assert!(ch.is_empty());
@@ -291,8 +309,9 @@ mod tests {
         let mut ch = ChangeSet::default();
         {
             let mut tx = store.tx();
-            assert!(
-                !hook.tick(&mut tx, 1.0 / 60.0),
+            assert_eq!(
+                hook.tick(&mut tx, 1.0 / 60.0, 100),
+                TickDemand::Idle,
                 "named & unsupported properties must not force follow-up frames"
             );
             tx.commit_into(&mut ch);
@@ -314,7 +333,11 @@ mod tests {
         assert!(!store.is_live(dead_node));
         {
             let mut tx = store.tx();
-            assert!(!hook.tick(&mut tx, 1.0 / 60.0), "dead node track must be pruned");
+            assert_eq!(
+                hook.tick(&mut tx, 1.0 / 60.0, 116),
+                TickDemand::Idle,
+                "dead node track must be pruned"
+            );
             tx.commit_into(&mut ch);
         }
         assert!(ch.is_empty());
@@ -330,8 +353,9 @@ mod tests {
         }
         {
             let mut tx = store.tx();
-            assert!(
-                hook.tick(&mut tx, 0.0),
+            assert_eq!(
+                hook.tick(&mut tx, 0.0, 132),
+                TickDemand::NextFrame,
                 "unsettled live track still requests next frame"
             );
             tx.commit_into(&mut ch);

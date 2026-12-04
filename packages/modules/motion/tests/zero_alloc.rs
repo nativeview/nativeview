@@ -2,7 +2,7 @@
 
 
 use nativeview_abi::NodeId;
-use nativeview_engine::FrameTickHook;
+use nativeview_engine::{FrameTickHook, TickDemand};
 use nativeview_motion::{
     MotionClock, MotionKey, MotionRuntimeTickHook, SpringSpec, TransitionProperty, TransitionSpec,
 };
@@ -70,15 +70,15 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
     // Warm one empty transaction so `ChangeSet` and `NodeStore` scratch vectors have steady capacity.
     {
         let mut tx = store.tx();
-        assert!(!hook.tick(&mut tx, 1.0 / 60.0));
+        assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 100), TickDemand::Idle);
         tx.commit_into(&mut changes);
     }
 
     // 1. Idle `MotionRuntimeTickHook` = 0 allocs.
     let (_, idle_allocs) = count_allocs(|| {
-        for _ in 0..32 {
+        for i in 0u64..32 {
             let mut tx = store.tx();
-            assert!(!hook.tick(&mut tx, 1.0 / 60.0));
+            assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 116 + i * 16), TickDemand::Idle);
             tx.commit_into(&mut changes);
             assert!(changes.is_empty());
         }
@@ -98,16 +98,16 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
     // Warm one active commit so `ChangeSet` dirty buffers reach steady capacity.
     {
         let mut tx = store.tx();
-        assert!(hook.tick(&mut tx, 1.0 / 60.0));
+        assert_eq!(hook.tick(&mut tx, 1.0 / 60.0, 1000), TickDemand::NextFrame);
         tx.commit_into(&mut changes);
         assert!(!changes.is_empty());
     }
 
     let (steps, active_allocs) = count_allocs(|| {
         let mut steps = 0usize;
-        for _ in 0..32 {
+        for i in 0u64..32 {
             let mut tx = store.tx();
-            if hook.tick(&mut tx, 1.0 / 60.0) {
+            if hook.tick(&mut tx, 1.0 / 60.0, 1016 + i * 16) == TickDemand::NextFrame {
                 steps += 1;
             }
             tx.commit_into(&mut changes);

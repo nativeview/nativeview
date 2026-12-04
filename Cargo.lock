@@ -3369,6 +3369,7 @@ name = "nativeview-date-text"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-engine",
  "nativeview-store",
  "nativeview-test-support",
 ]
@@ -4133,6 +4134,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-engine",
  "nativeview-physics",
+ "nativeview-runtime",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4177,7 +4179,9 @@ name = "nativeview-progress"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-engine",
  "nativeview-store",
+ "nativeview-test-support",
 ]
 
 [[package]]

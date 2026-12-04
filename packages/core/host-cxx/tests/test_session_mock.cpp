@@ -223,6 +223,15 @@ void test_scene_reader_and_session_mock() {
     if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
     return NV_RUNTIME_OK;
   };
+  mock_api.tick_ex = [](NvRuntimeHandle, float, uint64_t now_ms, NvTickOutcome* out) -> int32_t {
+    if (out != nullptr) {
+      out->changed = 1u;
+      out->demand = NV_TICK_DEMAND_AFTER_MS;
+      out->next_tick_ms = static_cast<uint32_t>(now_ms == 1000u ? 250u : 0u);
+      out->flags = 0u;
+    }
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);
@@ -318,6 +327,11 @@ void test_scene_reader_and_session_mock() {
     uint32_t ex_disp = 0u;
     CHECK(sess->dispatch_events_ex(NvEventBatch{}, &ex_changed, &ex_disp) == NV_RUNTIME_OK);
     CHECK(ex_changed && ex_disp == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
+    NvTickOutcome tick_out{};
+    CHECK(sess->tick_ex(0.016f, 1000u, &tick_out) == NV_RUNTIME_OK);
+    CHECK(tick_out.changed == 1u && tick_out.demand == NV_TICK_DEMAND_AFTER_MS &&
+          tick_out.next_tick_ms == 250u && tick_out.flags == 0u);
+    CHECK(sess->tick_ex(0.016f, 1016u, nullptr) == NV_RUNTIME_OK);
     CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);

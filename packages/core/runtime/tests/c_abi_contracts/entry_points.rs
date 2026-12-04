@@ -17,6 +17,7 @@ use nativeview_engine::Viewport;
 use nativeview_layout::TaffyStoreLayout;
 use nv_runtime::{
     nv_runtime_get_interface, FrameTickHook, RuntimeBuilder, RuntimeError, SurfaceRuntime,
+    TickDemand,
     WakeBridge,
 };
 use nativeview_store::Transaction;
@@ -522,7 +523,7 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
 struct PanickingHook;
 
 impl FrameTickHook for PanickingHook {
-    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32) -> bool {
+    fn tick(&mut self, _tx: &mut Transaction<'_>, _dt_s: f32, _now_ms: u64) -> TickDemand {
         #[expect(
             clippy::panic,
             reason = "intentional panic to verify C ABI catch_unwind + last_error + poisoning"
