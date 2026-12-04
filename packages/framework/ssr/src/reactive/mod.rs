@@ -3,7 +3,11 @@
 //! `<slot>` streaming ([`StreamingSuspense`]), and immediate `< 250ms` client-disconnect
 //! cancellation on [`SsrLocalPool`].
 
+mod snapshot;
+
+use core::cell::RefCell;
 use core::marker::PhantomData;
+use std::rc::Rc;
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
@@ -12,12 +16,16 @@ use http::Response;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::{
     pre_hydration_replay_script_tag, push_async_boot_script, push_modulepreload_link,
-    push_stylesheet_links, streaming_http_headers, PendingStreamSlot, ReplayScope,
-    SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingShellOutput,
-    StreamingSsrSession, WebBackend, NV_STREAM_KEEPALIVE_COMMENT, PAGE_MOUNT_ID,
+    push_stylesheet_links, sanitize_stream_slot_id, streaming_http_headers, PendingStreamSlot,
+    ReplayScope, SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingError,
+    StreamingShellOutput, StreamingSsrSession, WebBackend, NV_STREAM_KEEPALIVE_COMMENT,
+    PAGE_MOUNT_ID,
 };
 use nativeview_http_hyper::HttpBody;
-use nativeview_reactive::SNAPSHOT_HEADER_BYTES;
+use nativeview_reactive::{
+    create_child_scope, current_scope_id, in_scope, provide_context_in_scope, try_use_context,
+    ScopeId, SuspenseRegistry,
+};
 use nativeview_store::NodeStore;
 use nativeview_view::{table_fn, ChildTarget, MountCx, Node, ReactiveSurface, SuspenseBoundary, View};
 use nativeview_web_html::{register_web_html_tables, StreamBoundary, StreamSlotRole};
@@ -30,52 +38,39 @@ use crate::render::{
 };
 use crate::{SsrError, SsrLocalPool};
 
-/// Inert script MIME type used to embed Base64 `StateSlab` snapshots with strict zero-inline-JS CSP.
-pub const STATE_SNAPSHOT_SCRIPT_TYPE: &str = "application/x-nv-state";
+use snapshot::has_state_slots;
+pub use snapshot::{extract_state_snapshot, push_state_snapshot_tag, STATE_SNAPSHOT_SCRIPT_TYPE};
 
-const STATE_SNAPSHOT_OPEN: &str =
-    "<script type=\"application/x-nv-state\" data-nv-state=\"snapshot\">";
-const STATE_SNAPSHOT_CLOSE: &str = "</script><template data-nv-state-ack></template>";
-
-/// Appends an inert `StateSlab` hydration snapshot payload with its parser-completion ack:
-/// `<script type="application/x-nv-state" data-nv-state="snapshot">{b64}</script><template data-nv-state-ack></template>\n`.
-pub fn push_state_snapshot_tag(base64_state: &str, out: &mut String) {
-    out.push_str(STATE_SNAPSHOT_OPEN);
-    out.push_str(base64_state);
-    out.push_str(STATE_SNAPSHOT_CLOSE);
-    out.push('\n');
+/// Internal context installed on `ScopeId::ROOT` during `execute_reactive_render_streaming` so
+/// [`StreamingSuspense`] validates slot IDs pre-headers and bubbles nested boundaries into their
+/// enclosing DSD slot (mirroring `SsrBoundaryRegistry` + `InDeferredSuspense` in `render.rs`).
+#[derive(Clone, Default)]
+struct ReactiveSsrBoundaryTracker {
+    error: Rc<RefCell<Option<StreamingError>>>,
 }
 
-/// Extracts and Base64-decodes the latest complete `StateSlab` hydration snapshot tag embedded in
-/// SSR HTML (`Ok(None)` when no snapshot tag is present).
-pub fn extract_state_snapshot(html: &str) -> Result<Option<Vec<u8>>, SsrError> {
-    let mut rest = html;
-    let mut latest_b64: Option<&str> = None;
-
-    while let Some(pos) = rest.find(STATE_SNAPSHOT_OPEN) {
-        let after_open = &rest[pos + STATE_SNAPSHOT_OPEN.len()..];
-        let Some(close_pos) = after_open.find(STATE_SNAPSHOT_CLOSE) else {
-            return Err(SsrError::Render(
-                "unterminated application/x-nv-state snapshot tag".into(),
-            ));
-        };
-        latest_b64 = Some(&after_open[..close_pos]);
-        rest = &after_open[close_pos + STATE_SNAPSHOT_CLOSE.len()..];
+impl ReactiveSsrBoundaryTracker {
+    fn new() -> Self {
+        Self::default()
     }
 
-    let Some(b64) = latest_b64 else {
-        return Ok(None);
-    };
-    let decoded = BASE64_STANDARD
-        .decode(b64.trim())
-        .map_err(|err| SsrError::Render(format!("invalid base64 StateSlab snapshot: {err}")))?;
-    Ok(Some(decoded))
+    fn record_error(&self, err: StreamingError) {
+        let mut slot = self.error.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(err);
+        }
+    }
+
+    fn take_error(&self) -> Option<StreamingError> {
+        self.error.borrow_mut().take()
+    }
 }
 
-#[inline]
-fn has_state_slots(snapshot: &[u8]) -> bool {
-    snapshot.len() > SNAPSHOT_HEADER_BYTES
-}
+/// Marker context provided inside an outer SSR [`StreamingSuspense`] so nested
+/// [`StreamingSuspense`] boundaries bubble suspension to the outer slot rather than emitting an
+/// unprojectable nested `<slot>` or taking the fast path with stuck fallback HTML.
+#[derive(Clone, Copy)]
+struct InDeferredReactiveSuspense(bool);
 
 /// Output produced by [`ReactiveSsr::render_to_string_with_snapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,25 +114,59 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
 {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         register_web_html_tables();
-        let outer_id = self.slot_id.clone();
-        let slot_id = self.slot_id;
+        let tracker = try_use_context::<ReactiveSsrBoundaryTracker>();
+        let in_deferred = try_use_context::<InDeferredReactiveSuspense>().is_some_and(|d| d.0);
+        let is_ssr = tracker.is_some();
+
+        let Some(clean_id) = sanitize_stream_slot_id(&self.slot_id) else {
+            if let Some(tr) = tracker {
+                tr.record_error(StreamingError::InvalidSlotId(self.slot_id));
+            }
+            return;
+        };
+
+        // Nested `StreamingSuspense` during SSR: never emit a nested `stream_slot` (unprojectable
+        // in DSD) and let descendant `SuspendGuard`s suspend the outer `StreamingSuspense` so the
+        // outer slot streams atomically once its entire subtree settles.
+        if is_ssr && in_deferred {
+            let outer_id = clean_id;
+            Node::new()
+                .with(table_fn(move |tx, node| {
+                    tx.edit::<StreamBoundary>(node).suspense(&outer_id);
+                }))
+                .child(self.content)
+                .mount(cx, target);
+            return;
+        }
+
+        let parent_scope = current_scope_id();
+        let Some(boundary_scope) = create_child_scope(parent_scope) else {
+            return;
+        };
+        let outer_id = clean_id.clone();
+        let slot_id = clean_id;
         let fallback_fn = self.fallback;
 
-        Node::new()
-            .with(table_fn(move |tx, node| {
-                tx.edit::<StreamBoundary>(node).suspense(&outer_id);
-            }))
-            .child(SuspenseBoundary::new(self.content, move || {
-                let id = slot_id.clone();
-                Node::new()
-                    .with(table_fn(move |tx, node| {
-                        tx.edit::<StreamBoundary>(node)
-                            .stream_slot(&id)
-                            .slot_role(Some(StreamSlotRole::Output));
-                    }))
-                    .child((fallback_fn)())
-            }))
-            .mount(cx, target);
+        in_scope(boundary_scope, || {
+            if is_ssr {
+                provide_context_in_scope(boundary_scope, InDeferredReactiveSuspense(true));
+            }
+            Node::new()
+                .with(table_fn(move |tx, node| {
+                    tx.edit::<StreamBoundary>(node).suspense(&outer_id);
+                }))
+                .child(SuspenseBoundary::new(self.content, move || {
+                    let id = slot_id.clone();
+                    Node::new()
+                        .with(table_fn(move |tx, node| {
+                            tx.edit::<StreamBoundary>(node)
+                                .stream_slot(&id)
+                                .slot_role(Some(StreamSlotRole::Output));
+                        }))
+                        .child((fallback_fn)())
+                }))
+                .mount(cx, target);
+        });
     }
 }
 
@@ -338,11 +367,23 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
 {
     register_web_html_tables();
     let mut surface = build_surface();
+    let suspense_registry = SuspenseRegistry::new();
+    let boundary_tracker = ReactiveSsrBoundaryTracker::new();
+    surface.in_root_scope(|| {
+        provide_context_in_scope(ScopeId::ROOT, suspense_registry.clone());
+        provide_context_in_scope(ScopeId::ROOT, boundary_tracker.clone());
+    });
+
     let mut backend = (page.web_backend)();
     let mut frame_id: u64 = 1;
 
     if let Err(err) = flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id) {
         let _ = headers_tx.send(Err(err));
+        return;
+    }
+
+    if let Some(err) = boundary_tracker.take_error() {
+        let _ = headers_tx.send(Err(SsrError::Streaming(err)));
         return;
     }
 
@@ -354,8 +395,21 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
         }
     };
 
-    // Adaptive Fast Path: zero pending streaming slots -> plain Light-DOM `HttpBody::Full`.
+    // Adaptive Fast Path: zero pending streaming slots AND zero unresolved suspense boundaries ->
+    // plain Light-DOM `HttpBody::Full`. A suspended plain `SuspenseBoundary` without an enclosing
+    // `StreamingSuspense` cannot project into a DSD `<slot>` and MUST NOT silently serve stuck
+    // fallback HTML as `200 OK`.
+    let has_unresolved_boundary = surface.run_in_runtime(|| suspense_registry.has_pending());
     if shell_out.pending_slots.is_empty() {
+        if has_unresolved_boundary {
+            let _ = headers_tx.send(Err(SsrError::Streaming(
+                StreamingError::InvalidSlotPlacement(
+                    "suspended SuspenseBoundary without an enclosing StreamingSuspense cannot stream"
+                        .into(),
+                ),
+            )));
+            return;
+        }
         let state_snapshot = surface.dump_all_state();
         let html = render_reactive_fast_path_html(&page, &backend, surface.store(), &state_snapshot);
         let resp = build_http_response(
@@ -398,6 +452,7 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
     }
 
     let mut pending_slots: Vec<PendingStreamSlot> = core::mem::take(&mut shell_out.pending_slots);
+    let mut last_emitted_snapshot = initial_snapshot;
 
     let deadline = tokio::time::sleep(plan.total_deadline);
     tokio::pin!(deadline);
@@ -465,12 +520,30 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
                         slot.parent_node_id,
                         &mut shell_out.style_tracker,
                     );
-                    let chunk = match session.resolve_slot_delta(&slot.slot_id, &delta_dom, None) {
+                    let slot_chunk = match session.resolve_slot_delta(&slot.slot_id, &delta_dom, None) {
                         Ok(chunk) => chunk,
                         Err(_) => {
                             should_break = true;
                             continue;
                         }
+                    };
+
+                    // Emit an atomic per-slot StateSlab snapshot update strictly BEFORE `<div slot>`
+                    // + `data-nv-slot-ack` whenever `StateSlab` changed since the previous emission.
+                    let current_snapshot = surface.dump_all_state();
+                    let snapshot_changed = current_snapshot != last_emitted_snapshot;
+                    let chunk = if snapshot_changed {
+                        let mut combined = String::with_capacity(
+                            current_snapshot.len().saturating_mul(2) + slot_chunk.len() + 128,
+                        );
+                        push_state_snapshot_tag(
+                            &BASE64_STANDARD.encode(&current_snapshot),
+                            &mut combined,
+                        );
+                        combined.push_str(&slot_chunk);
+                        combined
+                    } else {
+                        slot_chunk
                     };
 
                     if !send_chunk_until_deadline(&tx, &mut deadline, Bytes::from(chunk)).await {
@@ -479,6 +552,8 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
                         } else {
                             should_break = true;
                         }
+                    } else if snapshot_changed {
+                        last_emitted_snapshot = current_snapshot;
                     }
                 }
 
@@ -497,23 +572,25 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
         return;
     }
 
-    // Emit finalized post-stream StateSlab snapshot if state mutated since initial shell.
-    let final_snapshot = surface.dump_all_state();
-    if has_state_slots(&final_snapshot) && final_snapshot != initial_snapshot {
-        let mut snap_tag = String::with_capacity(final_snapshot.len().saturating_mul(2) + 128);
-        push_state_snapshot_tag(&BASE64_STANDARD.encode(&final_snapshot), &mut snap_tag);
-        if !send_chunk_until_deadline(&tx, &mut deadline, Bytes::from(snap_tag)).await
-            && tx.is_closed()
-        {
-            return;
-        }
-    }
-
+    // Concatenate any finalized StateSlab update (including empty-after-dispose state!) atomically
+    // with `session.finish()` and send under `FINAL_TRAILER_GRACE` so deadline backpressure cannot
+    // drop the finalized hydration state.
     if let Ok(trailer) = session.finish() {
+        let final_snapshot = surface.dump_all_state();
+        let payload = if final_snapshot != last_emitted_snapshot {
+            let mut combined = String::with_capacity(
+                final_snapshot.len().saturating_mul(2) + trailer.len() + 128,
+            );
+            push_state_snapshot_tag(&BASE64_STANDARD.encode(&final_snapshot), &mut combined);
+            combined.push_str(&trailer);
+            combined
+        } else {
+            trailer
+        };
         let wait = deadline
             .deadline()
             .saturating_duration_since(tokio::time::Instant::now())
             .max(FINAL_TRAILER_GRACE);
-        let _ = tokio::time::timeout(wait, tx.send(Bytes::from(trailer))).await;
+        let _ = tokio::time::timeout(wait, tx.send(Bytes::from(payload))).await;
     }
 }

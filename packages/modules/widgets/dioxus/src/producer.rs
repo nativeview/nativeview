@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use dioxus_core::{Element, ScopeId};
-use dioxus_signals::{Signal, WritableExt};
+use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_dioxus::DioxusSurface;
 use nativeview_store::NodeStore;
@@ -111,7 +111,9 @@ impl WidgetBatchSession for DioxusWidgetBatchSession {
         self.frame_seq = self.frame_seq.wrapping_add(1).max(1);
         let mut sig = self.entry_signal;
         self.surface.in_root_scope(|| {
-            sig.write().update_from_input(input);
+            if !sig.peek().matches_input(input) {
+                let _ = sig.write().update_from_input(input);
+            }
         });
         let _ = self.surface.reconcile(FrameId(self.frame_seq));
         self.has_rendered = true;

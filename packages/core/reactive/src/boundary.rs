@@ -531,3 +531,30 @@ impl Drop for SuspendGuard {
         self.release();
     }
 }
+
+/// Optional reactive context tracking mounted [`SuspenseContext`] boundaries (e.g., installed by
+/// SSR orchestrators to detect unresolved plain `SuspenseBoundary` scopes).
+#[derive(Clone, Default)]
+pub struct SuspenseRegistry {
+    entries: Rc<RefCell<Vec<(ScopeId, SuspenseContext)>>>,
+}
+
+impl SuspenseRegistry {
+    #[inline]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a `SuspenseContext` owned by `scope`.
+    #[inline]
+    pub fn register(&self, scope: ScopeId, ctx: SuspenseContext) {
+        self.entries.borrow_mut().push((scope, ctx));
+    }
+
+    /// Returns `true` iff any live registered `SuspenseContext` is currently suspended.
+    pub fn has_pending(&self) -> bool {
+        self.entries.borrow().iter().any(|(scope, ctx)| {
+            crate::scope::is_scope_alive(*scope) && ctx.is_suspended_untracked()
+        })
+    }
+}

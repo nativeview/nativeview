@@ -40,13 +40,17 @@ nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Document", "Element", "Event", "EventTarget", "History", "Location", "PopStateEvent", "Window"] }
+web-sys = { workspace = true, features = ["console", "Document", "Element", "Event", "EventTarget", "History", "Location", "PopStateEvent", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
 [[test]]
 name = "view_ui_tests"
+required-features = ["view"]
+
+[[test]]
+name = "view_ui_regression_tests"
 required-features = ["view"]
 
 [[bench]]

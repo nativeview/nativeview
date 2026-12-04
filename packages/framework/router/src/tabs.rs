@@ -119,6 +119,12 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.guards.add(guard_fn(f));
     }
 
+    /// Returns a reference to the shared guard chain.
+    #[inline]
+    pub fn guards(&self) -> &GuardChain<R> {
+        &self.guards
+    }
+
     /// Currently active tab key.
     #[inline]
     pub fn active_tab(&self) -> T {

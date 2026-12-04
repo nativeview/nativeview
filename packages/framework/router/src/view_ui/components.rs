@@ -1,13 +1,14 @@
 //! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`]
 //! (alias [`TabRouterProvider`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, current_scope_id, in_scope, on_cleanup, provide_context_in_scope,
-    use_local_from, FlatStr, LocalSignal, Signal,
+    create_child_scope, current_scope_id, current_surface_waker, in_scope, on_cleanup,
+    provide_context_in_scope, register_drain_hook, use_local_from, FlatStr, LocalSignal, ScopeId,
+    Signal, SurfaceWaker,
 };
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
@@ -17,22 +18,91 @@ use crate::stack::RouterState;
 use crate::tabs::{TabRouterState, TabSpec};
 use crate::web::{HistoryBackend, WebHistoryAdapter};
 
+use super::driver::BoxedGuard;
 use super::elements::{make_modal_context, make_outlet_context, ModalHost, Outlet};
 use super::{
     Navigator, RouteRenderer, SharedDriver, SharedTabDriver, TabNavigator, WebHistoryNavDriver,
 };
 
-type DriverFactory<R> = Box<dyn FnOnce(&str) -> SharedDriver<R>>;
-type HistoryHook<R> = Box<dyn FnOnce(Navigator<R>, &SharedDriver<R>)>;
+type HistoryBuilder<R> = Box<dyn FnOnce(RouterState<R>, Option<&str>) -> SharedDriver<R>>;
+type HistoryHook<R> = Box<dyn FnOnce(ScopeId, Navigator<R>, &SharedDriver<R>)>;
+
+/// Evaluates initial/restored routing on a plain [`RouterState`] AFTER all guards are attached.
+fn apply_initial_or_restored<R: Routable>(
+    router: &mut RouterState<R>,
+    hydrated_uri: Option<&str>,
+) {
+    if let Some(uri) = hydrated_uri
+        && let Some(restored) = R::parse_uri(uri)
+    {
+        if !router.guards().is_empty() || &restored != router.current_route() {
+            let _ = router.replace(restored);
+        }
+        return;
+    }
+    if !router.guards().is_empty() {
+        let initial = router.current_route().clone();
+        let _ = router.replace(initial);
+    }
+}
+
+/// Evaluates initial/restored routing on a history-backed [`RouterState`] AFTER all guards are
+/// attached, preserving `#anchor` fragments and scroll-to-anchor on cold loads while honoring
+/// `StateSlab` snapshot rehydration (even when the snapshot restored `initial` while the browser
+/// URL points elsewhere).
+fn apply_history_initial_or_restored<R: Routable, H: HistoryBackend>(
+    router: &mut RouterState<R>,
+    adapter: &mut WebHistoryAdapter<R, H>,
+    hydrated_uri: Option<&str>,
+) {
+    if let Some(uri) = hydrated_uri
+        && let Some(restored) = R::parse_uri(uri)
+    {
+        if !router.guards().is_empty() || &restored != router.current_route() {
+            let _ = router.replace(restored);
+        }
+        adapter.sync_replace(router.current_route());
+        return;
+    }
+
+    if adapter.initial_route_with_anchor().is_some() {
+        let _ = adapter.apply_initial_route(router);
+    } else if !router.guards().is_empty() {
+        let initial = router.current_route().clone();
+        let _ = router.replace(initial);
+        adapter.sync_replace(router.current_route());
+    }
+}
+
+/// Installs a pre-poll drain hook bound to `scope` so external `popstate` callbacks (such as
+/// browser `window` `"popstate"` firing outside `ReactiveRuntime::enter()`) set `pending` and call
+/// `waker.wake()`, deferring `nav.handle_popstate()` safely into the entered runtime on the next
+/// `poll_work` cycle.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn install_popstate_drain_hook<R: Routable>(
+    scope: ScopeId,
+    nav: Navigator<R>,
+) -> (Rc<Cell<bool>>, SurfaceWaker) {
+    let pending = Rc::new(Cell::new(false));
+    let pending_for_hook = Rc::clone(&pending);
+    let waker = current_surface_waker();
+    let _ = register_drain_hook(scope, move || {
+        if pending_for_hook.replace(false) {
+            let _ = nav.handle_popstate();
+        }
+    });
+    (pending, waker)
+}
 
 /// Provides a stack + modal [`RouterState<R>`], [`Navigator<R>`], [`Outlet`], and optional
 /// [`ModalHost`] renderer to its subtree.
 ///
-/// Rehydrates its [`NavDriver`] from the flat `StateSlab` route URI signal via [`use_local_from`]
-/// and runs [`NavDriver::teardown`] inside [`on_cleanup`] when the provider's scope disposes.
+/// Rehydrates its [`super::NavDriver`] from the flat `StateSlab` route URI signal via
+/// [`use_local_from`] and runs [`super::NavDriver::teardown`] inside [`on_cleanup`] when the
+/// provider's scope disposes.
 pub struct RouterProvider<R: Routable> {
-    initial_uri: String,
-    driver_factory: DriverFactory<R>,
+    router_state: RouterState<R>,
+    history_builder: Option<HistoryBuilder<R>>,
     guards: Vec<Box<dyn NavigationGuard<R>>>,
     history_hook: Option<HistoryHook<R>>,
     on_dispose: Option<Box<dyn FnOnce()>>,
@@ -44,20 +114,7 @@ pub struct RouterProvider<R: Routable> {
 impl<R: Routable> RouterProvider<R> {
     /// Creates a [`RouterProvider`] rooted at `initial` with route renderer `render`.
     pub fn new<V: View + 'static>(initial: R, render: impl Fn(&R) -> V + 'static) -> Self {
-        let initial_uri = initial.to_path();
-        Self {
-            initial_uri,
-            driver_factory: Box::new(move |restored_uri| {
-                let start_route = R::parse_uri(restored_uri).unwrap_or(initial);
-                Rc::new(RefCell::new(RouterState::new(start_route)))
-            }),
-            guards: Vec::new(),
-            history_hook: None,
-            on_dispose: None,
-            render: RouteRenderer::new(render),
-            render_modal: None,
-            child: None,
-        }
+        Self::with_state(RouterState::new(initial), render)
     }
 
     /// Creates a [`RouterProvider`] backed by a pre-configured [`RouterState<R>`].
@@ -65,18 +122,9 @@ impl<R: Routable> RouterProvider<R> {
         state: RouterState<R>,
         render: impl Fn(&R) -> V + 'static,
     ) -> Self {
-        let initial_uri = state.current_route().to_path();
         Self {
-            initial_uri,
-            driver_factory: Box::new(move |restored_uri| {
-                let mut router = state;
-                if let Some(restored) = R::parse_uri(restored_uri)
-                    && &restored != router.current_route()
-                {
-                    let _ = router.replace(restored);
-                }
-                Rc::new(RefCell::new(router))
-            }),
+            router_state: state,
+            history_builder: None,
             guards: Vec::new(),
             history_hook: None,
             on_dispose: None,
@@ -86,49 +134,31 @@ impl<R: Routable> RouterProvider<R> {
         }
     }
 
-    /// Attaches a [`WebHistoryAdapter<R, H>`] synchronizing transitions and `popstate` with `H`.
+    /// Attaches a [`WebHistoryAdapter<R, H>`] synchronizing transitions and `popstate` with `H`
+    /// while preserving any pre-configured [`RouterState<R>`] history stack and guards.
     pub fn with_history<H: HistoryBackend + 'static>(
         mut self,
-        initial: R,
         mut adapter: WebHistoryAdapter<R, H>,
     ) -> Self {
-        let initial_uri = adapter
-            .initial_route()
-            .as_ref()
-            .map(Routable::to_path)
-            .unwrap_or_else(|| initial.to_path());
-        self.initial_uri = initial_uri;
-        self.driver_factory = Box::new(move |restored_uri| {
-            let mut router = RouterState::new(initial);
-            if let Some(restored) = R::parse_uri(restored_uri)
-                && &restored != router.current_route()
-            {
-                let _ = router.replace(restored);
-                adapter.sync_replace(router.current_route());
-            } else {
-                let _ = adapter.apply_initial_route(&mut router);
-            }
+        self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {
+            apply_history_initial_or_restored(&mut router, &mut adapter, hydrated_uri);
             Rc::new(RefCell::new(WebHistoryNavDriver::new(router, adapter)))
-        });
+        }));
+        self.history_hook = None;
         self
     }
 
     /// Attaches a `wasm32` [`crate::BrowserHistoryBackend`] with automatic `popstate` listener
-    /// registration and RAII teardown via [`on_cleanup`].
+    /// registration (waking the surface loop and draining inside the entered runtime) and RAII
+    /// teardown via [`on_cleanup`], while preserving any pre-configured [`RouterState<R>`] stack
+    /// and guards.
     #[cfg(target_arch = "wasm32")]
     pub fn with_browser_history(
         mut self,
-        initial: R,
         base_path: impl Into<String>,
     ) -> Result<Self, crate::WebHistoryError> {
         let backend = crate::BrowserHistoryBackend::new()?;
         let adapter = WebHistoryAdapter::new(base_path.into(), backend);
-        let initial_uri = adapter
-            .initial_route()
-            .as_ref()
-            .map(Routable::to_path)
-            .unwrap_or_else(|| initial.to_path());
-        self.initial_uri = initial_uri;
         let shared_adapter: Rc<RefCell<Option<WebHistoryAdapter<R, crate::BrowserHistoryBackend>>>> =
             Rc::new(RefCell::new(Some(adapter)));
         let for_factory = Rc::clone(&shared_adapter);
@@ -137,20 +167,12 @@ impl<R: Routable> RouterProvider<R> {
         > = Rc::new(RefCell::new(None));
         let slot_for_factory = Rc::clone(&shared_driver_slot);
 
-        self.driver_factory = Box::new(move |restored_uri| {
+        self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {
             let mut adapter = for_factory
                 .borrow_mut()
                 .take()
                 .expect("browser history adapter consumed once");
-            let mut router = RouterState::new(initial);
-            if let Some(restored) = R::parse_uri(restored_uri)
-                && &restored != router.current_route()
-            {
-                let _ = router.replace(restored);
-                adapter.sync_replace(router.current_route());
-            } else {
-                let _ = adapter.apply_initial_route(&mut router);
-            }
+            apply_history_initial_or_restored(&mut router, &mut adapter, hydrated_uri);
             let driver = Rc::new(RefCell::new(
                 WebHistoryNavDriver::new(router, adapter).with_teardown(|ad| {
                     ad.backend_mut().unregister_popstate();
@@ -158,27 +180,38 @@ impl<R: Routable> RouterProvider<R> {
             ));
             *slot_for_factory.borrow_mut() = Some(Rc::clone(&driver));
             driver as SharedDriver<R>
-        });
+        }));
 
-        self.history_hook = Some(Box::new(move |nav, _driver| {
+        self.history_hook = Some(Box::new(move |router_scope, nav, _driver| {
             if let Some(concrete) = shared_driver_slot.borrow().as_ref() {
-                let _ = concrete.borrow_mut().adapter_mut().backend_mut().register_popstate(
-                    move || {
-                        let _ = nav.handle_popstate();
-                    },
-                );
+                let (pending, waker) = install_popstate_drain_hook(router_scope, nav);
+                if let Err(err) = concrete
+                    .borrow_mut()
+                    .adapter_mut()
+                    .backend_mut()
+                    .register_popstate(move || {
+                        pending.set(true);
+                        waker.wake();
+                    })
+                {
+                    web_sys::console::error_1(&wasm_bindgen::JsValue::from_str(&format!(
+                        "[nativeview-router] failed to register popstate listener: {err}"
+                    )));
+                }
             }
         }));
         Ok(self)
     }
 
-    /// Registers a synchronous [`NavigationGuard`] on this router before children mount.
+    /// Registers a synchronous [`NavigationGuard`] on this router before initial route evaluation
+    /// and before children mount.
     pub fn with_guard(mut self, guard: impl NavigationGuard<R> + 'static) -> Self {
         self.guards.push(Box::new(guard));
         self
     }
 
-    /// Registers a synchronous closure guard on this router before children mount.
+    /// Registers a synchronous closure guard on this router before initial route evaluation and
+    /// before children mount.
     pub fn with_guard_fn<F>(self, f: F) -> Self
     where
         F: Fn(&NavigationContext<'_, R>) -> GuardDecision<R> + Send + Sync + 'static,
@@ -187,7 +220,10 @@ impl<R: Routable> RouterProvider<R> {
     }
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
-    pub fn with_modal<MV: View + 'static>(mut self, render_modal: impl Fn(&R) -> MV + 'static) -> Self {
+    pub fn with_modal<MV: View + 'static>(
+        mut self,
+        render_modal: impl Fn(&R) -> MV + 'static,
+    ) -> Self {
         self.render_modal = Some(RouteRenderer::new(render_modal));
         self
     }
@@ -213,24 +249,27 @@ impl<R: Routable> View for RouterProvider<R> {
         };
 
         in_scope(router_scope, || {
-            let route_uri: Signal<FlatStr> =
-                Signal::new_in_scope(router_scope, self.initial_uri);
+            // Empty sentinel distinguishes cold load (`""`) from a real `StateSlab` snapshot value
+            // (e.g. `"/"` when the snapshot restored `Home` while the browser URL is `/other`).
+            let route_uri: Signal<FlatStr> = Signal::new_in_scope(router_scope, String::new());
             let rev: Signal<u64> = Signal::new_in_scope(router_scope, 0);
 
-            let driver_factory = self.driver_factory;
-            let guards = self.guards;
+            let mut router_state = self.router_state;
+            for g in self.guards {
+                router_state.add_guard(BoxedGuard(g));
+            }
+            let history_builder = self.history_builder;
             let driver: LocalSignal<SharedDriver<R>> = use_local_from(route_uri, |restored_uri| {
-                let shared = driver_factory(restored_uri);
-                {
-                    let mut d = shared.borrow_mut();
-                    for g in guards {
-                        d.add_guard_boxed(g);
-                    }
+                let hydrated = (!restored_uri.is_empty()).then_some(restored_uri);
+                if let Some(build_history) = history_builder {
+                    build_history(router_state, hydrated)
+                } else {
+                    apply_initial_or_restored(&mut router_state, hydrated);
+                    Rc::new(RefCell::new(router_state))
                 }
-                shared
             });
 
-            // Re-sync `route_uri` with the final post-guard / post-history initial route.
+            // Sync `route_uri` with the final post-guard / post-history initial route.
             let shared_driver = driver.with_untracked(Rc::clone);
             let actual_uri = shared_driver.borrow().current_route().to_path();
             let _ = route_uri.set_str(&actual_uri);
@@ -242,7 +281,7 @@ impl<R: Routable> View for RouterProvider<R> {
             };
 
             if let Some(hook) = self.history_hook {
-                hook(nav, &shared_driver);
+                hook(router_scope, nav, &shared_driver);
             }
 
             let driver_for_cleanup = Rc::clone(&shared_driver);
@@ -276,13 +315,10 @@ impl<R: Routable> View for RouterProvider<R> {
     }
 }
 
-type TabStateFactory<T, R> = Box<dyn FnOnce(&str) -> Rc<RefCell<TabRouterState<T, R>>>>;
-
 /// Provides a multi-tab [`TabRouterState<T, R>`], [`Navigator<R>`], [`TabNavigator<T, R>`],
 /// [`Outlet`], and optional [`ModalHost`] renderer to its subtree.
 pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
-    initial_uri: String,
-    tab_state_factory: TabStateFactory<T, R>,
+    tab_state: TabRouterState<T, R>,
     guards: Vec<Box<dyn NavigationGuard<R>>>,
     on_dispose: Option<Box<dyn FnOnce()>>,
     render: RouteRenderer<R>,
@@ -310,18 +346,8 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
         state: TabRouterState<T, R>,
         render: impl Fn(&R) -> V + 'static,
     ) -> Self {
-        let initial_uri = state.current_route().to_path();
         Self {
-            initial_uri,
-            tab_state_factory: Box::new(move |restored_uri| {
-                let mut tab_state = state;
-                if let Some(restored) = R::parse_uri(restored_uri)
-                    && &restored != tab_state.current_route()
-                {
-                    let _ = tab_state.replace(restored);
-                }
-                Rc::new(RefCell::new(tab_state))
-            }),
+            tab_state: state,
             guards: Vec::new(),
             on_dispose: None,
             render: RouteRenderer::new(render),
@@ -330,13 +356,15 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
         }
     }
 
-    /// Registers a synchronous [`NavigationGuard`] shared across all tabs and modals.
+    /// Registers a synchronous [`NavigationGuard`] shared across all tabs and modals before
+    /// initial route evaluation and before children mount.
     pub fn with_guard(mut self, guard: impl NavigationGuard<R> + 'static) -> Self {
         self.guards.push(Box::new(guard));
         self
     }
 
-    /// Registers a synchronous closure guard shared across all tabs and modals.
+    /// Registers a synchronous closure guard shared across all tabs and modals before initial
+    /// route evaluation and before children mount.
     pub fn with_guard_fn<F>(self, f: F) -> Self
     where
         F: Fn(&NavigationContext<'_, R>) -> GuardDecision<R> + Send + Sync + 'static,
@@ -345,7 +373,10 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     }
 
     /// Configures the modal overlay renderer consumed by [`ModalHost`].
-    pub fn with_modal<MV: View + 'static>(mut self, render_modal: impl Fn(&R) -> MV + 'static) -> Self {
+    pub fn with_modal<MV: View + 'static>(
+        mut self,
+        render_modal: impl Fn(&R) -> MV + 'static,
+    ) -> Self {
         self.render_modal = Some(RouteRenderer::new(render_modal));
         self
     }
@@ -371,27 +402,57 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
         };
 
         in_scope(router_scope, || {
-            let route_uri: Signal<FlatStr> =
-                Signal::new_in_scope(router_scope, self.initial_uri);
+            let route_uri: Signal<FlatStr> = Signal::new_in_scope(router_scope, String::new());
+            let active_tab_index: Signal<u32> = Signal::new_in_scope(router_scope, u32::MAX);
             let rev: Signal<u64> = Signal::new_in_scope(router_scope, 0);
 
-            let state_factory = self.tab_state_factory;
-            let guards = self.guards;
+            let mut tab_state = self.tab_state;
+            for g in self.guards {
+                tab_state.add_guard(BoxedGuard(g));
+            }
+            let restored_tab_raw = active_tab_index.peek();
             let tab_state_sig: LocalSignal<Rc<RefCell<TabRouterState<T, R>>>> =
                 use_local_from(route_uri, |restored_uri| {
-                    let shared = state_factory(restored_uri);
+                    let hydrated_uri = (!restored_uri.is_empty()).then_some(restored_uri);
+                    let hydrated_tab =
+                        (restored_tab_raw != u32::MAX).then_some(restored_tab_raw as usize);
+
+                    let mut tab_switch_blocked = false;
+                    if let Some(idx) = hydrated_tab
+                        && idx != tab_state.active_tab_index()
+                        && idx < tab_state.tab_count()
+                        && tab_state.switch_tab_by_index(idx).is_err()
                     {
-                        let mut s = shared.borrow_mut();
-                        for g in guards {
-                            s.add_guard(super::BoxedGuard(g));
-                        }
+                        tab_switch_blocked = true;
                     }
-                    shared
+
+                    if !tab_switch_blocked
+                        && let Some(uri) = hydrated_uri
+                        && let Some(restored) = R::parse_uri(uri)
+                    {
+                        if !tab_state.guards().is_empty()
+                            || &restored != tab_state.current_route()
+                        {
+                            let _ = tab_state.replace(restored);
+                        }
+                    } else if !tab_state.guards().is_empty() {
+                        let initial = tab_state.current_route().clone();
+                        let _ = tab_state.replace(initial);
+                    }
+
+                    Rc::new(RefCell::new(tab_state))
                 });
 
             let shared_tab = tab_state_sig.with_untracked(Rc::clone);
-            let actual_uri = shared_tab.borrow().current_route().to_path();
+            let (actual_uri, actual_tab_idx) = {
+                let borrowed = shared_tab.borrow();
+                (
+                    borrowed.current_route().to_path(),
+                    borrowed.active_tab_index() as u32,
+                )
+            };
             let _ = route_uri.set_str(&actual_uri);
+            active_tab_index.set(actual_tab_idx);
 
             let driver_sig: LocalSignal<SharedDriver<R>> = LocalSignal::new_in_scope(
                 router_scope,
@@ -407,6 +468,7 @@ impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> View for Tabs<T, R> {
                 state: tab_state_sig,
                 rev,
                 route_uri,
+                active_tab_index,
             };
 
             if let Some(cb) = self.on_dispose {

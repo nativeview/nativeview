@@ -9,8 +9,9 @@
 //!   session cache and configurable idle TTL eviction.
 //! - [`widget_style`]: [`widget_style()`] / [`WidgetStyleBuilder`] / [`widget_style_modifier`]
 //!   writing `nv.widget.style` directly via `nativeview_view::Modifier` or `&mut Transaction`.
-//! - [`action`]: [`WidgetActionCallExt`], [`WidgetActionModifier`], [`WidgetDomainDispatcher`],
-//!   and press/toggle/RPC action modifiers writing `nv.widget.action` directly onto `NodeStore`.
+//! - [`action`]: [`WidgetActionCallExt`], [`WidgetActionModifier`], [`widget_action_effect`],
+//!   [`WidgetDomainDispatcher`], and press/toggle/RPC action modifiers writing `nv.widget.action`
+//!   directly onto `NodeStore`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -20,11 +21,12 @@ pub mod widget_style;
 
 pub use action::{
     provide_widget_domain, provide_widget_domain_dispatcher, provide_widget_domain_flat,
-    widget_action_modifier, widget_press_action, widget_press_action_for_domain,
-    widget_press_action_with, widget_rpc_press_action, widget_rpc_press_action_with,
-    widget_rpc_toggle_action, widget_rpc_toggle_action_with, widget_toggle_action,
-    widget_toggle_action_for_domain, widget_toggle_action_with, WidgetActionCallExt,
-    WidgetActionModifier, WidgetDomainDispatcher,
+    push_widget_toggle_event, widget_action_effect, widget_action_modifier, widget_press_action,
+    widget_press_action_for_domain, widget_press_action_with, widget_rpc_press_action,
+    widget_rpc_press_action_with, widget_rpc_toggle_action, widget_rpc_toggle_action_with,
+    widget_toggle_action, widget_toggle_action_for_domain, widget_toggle_action_with,
+    InlineWidgetAction, StaticWidgetAction, WidgetActionCallExt, WidgetActionModifier,
+    WidgetDomainDispatcher, WriteWidgetAction, WIDGET_TOGGLE_EVENT,
 };
 pub use nativeview_widgets::frame::{self, OwnedWidgetFrame};
 #[cfg(not(target_arch = "wasm32"))]

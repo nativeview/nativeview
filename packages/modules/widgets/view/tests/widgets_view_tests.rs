@@ -2,9 +2,14 @@
 //! 1. 24-entry `ViewWidgetProducer` -> `WidgetScenePublisher` -> Rust `SceneReader::open()`.
 //! 2. Direct `WidgetActionCallExt::write_to(&mut tx, node)` and `.into_modifier()`.
 //! 3. App-mode `WidgetDomainDispatcher` + `widget_press_action_for_domain` /
-//!    `widget_toggle_action_for_domain` dispatch on `ReactiveSurface` (zero `nativeview-ui`!).
+//!    `widget_toggle_action_for_domain` dispatch via `ReactiveSurface::dispatch_events`.
+//! 4. Deferred mount-time `in_widget_batch_mode()` & `WidgetDomainDispatcher` resolution, oversized
+//!    payload listener suppression, reactive `widget_action_effect`, and no-dirty identical inputs.
 
 mod common;
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use nativeview_abi::{EventBatchBuf, NodeId as AbiNodeId, SceneFact, SurfaceId, TimestampUs};
 use nativeview_reactive::{provide_context_in_scope, try_use_context, LocalSignal, ScopeId};
@@ -13,15 +18,18 @@ use nativeview_tables::tables::Visual;
 use nativeview_toggle::Toggle;
 use nativeview_view::{Node, ReactiveSurface, Text};
 use nativeview_widgets::{
-    register_widget_tables, ImageAccentMode, NvWidgetBatch, WidgetAction, WidgetActionPayload,
-    WidgetActionRequest, WidgetActionResult, WidgetActionRouter, WidgetFamily, WidgetProducer,
-    WidgetStyle, WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_TAKES_TOGGLE_BOOL,
-    WIDGET_STYLE_ACCENTABLE, WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE,
-    WIDGET_STYLE_PRIVACY_SENSITIVE,
+    register_widget_tables, ImageAccentMode, NvWidgetBatch, WidgetAction, WidgetActionCall,
+    WidgetActionCodec, WidgetActionPayload, WidgetActionRequest, WidgetActionResult,
+    WidgetActionRouter, WidgetActionSpec, WidgetEntryInput, WidgetFamily, WidgetProducer,
+    WidgetStyle, WidgetTimelineMeta, WidgetToggleActionCall, MAX_ACTION_PAYLOAD_BYTES,
+    WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
+    WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 use nativeview_widgets_view::{
-    provide_widget_domain, widget_press_action_for_domain, widget_rpc_press_action, widget_style,
-    widget_toggle_action_for_domain, WidgetActionCallExt,
+    provide_widget_domain, push_widget_toggle_event, use_widget_entry, widget_action_effect,
+    widget_press_action_for_domain, widget_press_action_with, widget_rpc_press_action,
+    widget_style, widget_toggle_action_for_domain, widget_toggle_action_with, ViewWidgetProducer,
+    WidgetActionCallExt,
 };
 
 use common::{
@@ -182,32 +190,29 @@ fn direct_transaction_write_helpers_attach_style_and_action_rows() {
 }
 
 #[test]
-fn app_mode_domain_actions_dispatch_through_view_modifiers() {
+fn app_mode_domain_actions_dispatch_press_and_toggle_through_surface_events() {
     register_widget_tables();
     let mut surface = ReactiveSurface::new(SurfaceId::new(99, 0), || {
+        // Build modifiers BEFORE `provide_widget_domain` runs to prove mount-time resolution!
+        let toggle_mod = widget_toggle_action_for_domain::<TodoState>(set_todo_done(7));
+        let press_mod = widget_press_action_for_domain::<TodoState>(quick_complete(7));
+        assert!(toggle_mod.has_toggle_handler());
+        assert!(press_mod.has_press_handler());
+
         let domain_sig: LocalSignal<TodoState> =
             try_use_context().expect("domain signal provided");
         let _ = provide_widget_domain(domain_sig);
-
-        let toggle_mod = widget_toggle_action_for_domain::<TodoState>(set_todo_done(7));
-        assert!(toggle_mod.has_toggle_handler());
-        // Simulate toggle invocation directly on the modifier handle.
-        assert!(toggle_mod.invoke_toggle(true));
 
         Node::new()
             .with(widget_style().accentable())
             .child(Text(move || {
                 domain_sig.with(|s| format!("done={} clicks={}", s.done, s.completed_clicks))
             }))
-            .child(
-                Node::new()
-                    .test_id("todo-toggle")
-                    .with(toggle_mod),
-            )
+            .child(Node::new().test_id("todo-toggle").with(toggle_mod))
             .child(
                 Node::new()
                     .test_id("todo-btn")
-                    .with(widget_press_action_for_domain::<TodoState>(quick_complete(7)))
+                    .with(press_mod)
                     .child(Text("Complete")),
             )
             .child(
@@ -235,22 +240,235 @@ fn app_mode_domain_actions_dispatch_through_view_modifiers() {
     assert!(store.has::<WidgetAction>(button_id));
     assert!(store.has::<WidgetAction>(rpc_btn_id));
 
+    // Dispatch toggle(true) through `ReactiveSurface::dispatch_events`.
+    let mut ev_toggle = EventBatchBuf::new();
+    push_widget_toggle_event(
+        &mut ev_toggle,
+        surface.surface_id(),
+        AbiNodeId::from_raw_or_null(toggle_id.raw()),
+        TimestampUs(0),
+        true,
+    );
+    assert!(surface.dispatch_events(ev_toggle.as_validated()));
+    let _ = surface.reconcile(nativeview_abi::FrameId(2));
     let state_after_toggle = surface.in_root_scope(|| domain_sig.peek());
     assert!(state_after_toggle.done);
     assert_eq!(state_after_toggle.completed_clicks, 0);
+
+    // Dispatch toggle(false) through `ReactiveSurface::dispatch_events`.
+    let mut ev_untoggle = EventBatchBuf::new();
+    push_widget_toggle_event(
+        &mut ev_untoggle,
+        surface.surface_id(),
+        AbiNodeId::from_raw_or_null(toggle_id.raw()),
+        TimestampUs(1),
+        false,
+    );
+    assert!(surface.dispatch_events(ev_untoggle.as_validated()));
+    let _ = surface.reconcile(nativeview_abi::FrameId(3));
+    assert!(!surface.in_root_scope(|| domain_sig.peek()).done);
 
     // Click button -> `TodoOp::Complete { id: 7 }`.
     let mut ev_btn = EventBatchBuf::new();
     ev_btn.push_press(
         surface.surface_id(),
         AbiNodeId::from_raw_or_null(button_id.raw()),
-        TimestampUs(0),
+        TimestampUs(2),
         1.0,
         1.0,
     );
     assert!(surface.dispatch_events(ev_btn.as_validated()));
-    let _ = surface.reconcile(nativeview_abi::FrameId(2));
+    let _ = surface.reconcile(nativeview_abi::FrameId(4));
     let state_after_btn = surface.in_root_scope(|| domain_sig.peek());
     assert!(state_after_btn.done);
     assert_eq!(state_after_btn.completed_clicks, 1);
+}
+
+#[test]
+fn oversized_action_payload_detaches_table_and_does_not_attach_listeners() {
+    register_widget_tables();
+    let press_fired = Rc::new(Cell::new(false));
+    let toggle_fired = Rc::new(Cell::new(false));
+    let pf = Rc::clone(&press_fired);
+    let tf = Rc::clone(&toggle_fired);
+
+    let bad_spec = WidgetActionSpec {
+        name: "test.oversized",
+        action_id: 0xDEAD_BEEF,
+        schema_hash: 0x1234,
+        reload_kind: "",
+        flags: 0,
+        codec: WidgetActionCodec::NvCodec,
+        route: "",
+    };
+    let oversized_payload = vec![0xABu8; MAX_ACTION_PAYLOAD_BYTES + 1];
+
+    let mut surface = ReactiveSurface::new(SurfaceId::new(100, 0), move || {
+        let bad_press = WidgetActionCall::new(bad_spec, oversized_payload.clone(), |_, _| Ok(()));
+        let bad_toggle = WidgetToggleActionCall::new(bad_spec, oversized_payload, |_, _| Ok(()));
+        Node::new()
+            .child(
+                Node::new()
+                    .test_id("bad-press")
+                    .with(widget_press_action_with(bad_press, move |()| pf.set(true))),
+            )
+            .child(
+                Node::new()
+                    .test_id("bad-toggle")
+                    .with(widget_toggle_action_with(bad_toggle, move |()| tf.set(true))),
+            )
+    });
+
+    let _ = surface.reconcile(nativeview_abi::FrameId(1));
+    let p_id = find_node_by_test_id(surface.store(), "bad-press").expect("bad-press");
+    let t_id = find_node_by_test_id(surface.store(), "bad-toggle").expect("bad-toggle");
+    assert!(!surface.store().has::<WidgetAction>(p_id));
+    assert!(!surface.store().has::<WidgetAction>(t_id));
+
+    let mut ev = EventBatchBuf::new();
+    ev.push_press(
+        surface.surface_id(),
+        AbiNodeId::from_raw_or_null(p_id.raw()),
+        TimestampUs(0),
+        1.0,
+        1.0,
+    );
+    push_widget_toggle_event(
+        &mut ev,
+        surface.surface_id(),
+        AbiNodeId::from_raw_or_null(t_id.raw()),
+        TimestampUs(1),
+        true,
+    );
+    assert!(!surface.dispatch_events(ev.as_validated()));
+    assert!(!press_fired.get());
+    assert!(!toggle_fired.get());
+}
+
+#[test]
+fn reactive_widget_action_effect_updates_in_place_and_identical_entry_skips_dirtying() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    let effect_runs = Arc::new(AtomicU32::new(0));
+    let runs_for_view = Arc::clone(&effect_runs);
+
+    let producer = ViewWidgetProducer::single(
+        "reactive_actions",
+        move || {
+            let entry = use_widget_entry();
+            let runs = Arc::clone(&runs_for_view);
+            Node::new().child(
+                Node::new()
+                    .test_id("action-btn")
+                    .with(widget_action_effect(move || {
+                        runs.fetch_add(1, Ordering::Relaxed);
+                        let id = entry.with(|s| s.effective_epoch_s as u64);
+                        quick_complete(id)
+                    })),
+            )
+        },
+        |_, _| Ok(WidgetTimelineMeta::default()),
+    );
+
+    let mut session = producer
+        .begin_batch("reactive_actions", WidgetFamily::SystemSmall, &[])
+        .expect("begin batch");
+
+    let input_a = WidgetEntryInput {
+        kind: "reactive_actions",
+        family: WidgetFamily::SystemSmall,
+        config: &[],
+        effective_epoch_s: 10,
+        state_bytes: &[1],
+    };
+    let store0 = session.render_entry(&input_a).expect("entry 0");
+    let btn0 = find_node_by_test_id(store0, "action-btn").expect("btn");
+    let row0 = store0.try_row::<WidgetAction>(btn0).expect("action row 0");
+    let payload0 = store0
+        .resource::<WidgetActionPayload>(row0.payload())
+        .expect("payload 0");
+    assert_eq!(
+        quick_complete::decode_and_invoke(payload0, None).expect("decode 0"),
+        TodoOp::Complete { id: 10 }
+    );
+    let runs_after_0 = effect_runs.load(Ordering::Relaxed);
+
+    // Identical input MUST NOT dirty downstream reactive subscribers!
+    let _ = session.render_entry(&input_a).expect("identical entry");
+    assert_eq!(
+        effect_runs.load(Ordering::Relaxed),
+        runs_after_0,
+        "identical WidgetEntryInput must not re-run downstream subscribers"
+    );
+
+    // Changing input updates `nv.widget.action` in-place on the SAME NodeId without remounting!
+    let input_b = WidgetEntryInput {
+        effective_epoch_s: 25,
+        ..input_a
+    };
+    let store1 = session.render_entry(&input_b).expect("entry 1");
+    let btn1 = find_node_by_test_id(store1, "action-btn").expect("btn");
+    assert_eq!(btn0, btn1, "action must update without remounting node");
+    let row1 = store1.try_row::<WidgetAction>(btn1).expect("action row 1");
+    let payload1 = store1
+        .resource::<WidgetActionPayload>(row1.payload())
+        .expect("payload 1");
+    assert_eq!(
+        quick_complete::decode_and_invoke(payload1, None).expect("decode 1"),
+        TodoOp::Complete { id: 25 }
+    );
+    assert_eq!(effect_runs.load(Ordering::Relaxed), runs_after_0 + 1);
+}
+
+#[test]
+fn action_built_outside_batch_mode_suppresses_listeners_when_mounted_inside_batch_session() {
+    let press_fired = Rc::new(Cell::new(false));
+    let pf = Rc::clone(&press_fired);
+    // Construct the modifier strictly OUTSIDE any widget batch session / ReactiveRuntime!
+    let prebuilt = std::cell::RefCell::new(Some(widget_press_action_with(
+        quick_complete(77),
+        move |_op| pf.set(true),
+    )));
+    assert!(prebuilt.borrow().as_ref().unwrap().has_press_handler());
+
+    let mut session = nativeview_widgets_view::ViewWidgetBatchSession::new(
+        move || {
+            let m = prebuilt.borrow_mut().take().expect("prebuilt modifier");
+            Node::new().test_id("batch-btn").with(m)
+        },
+        "batch_test",
+        WidgetFamily::SystemSmall,
+        &[],
+        None,
+    );
+
+    let input = WidgetEntryInput {
+        kind: "batch_test",
+        family: WidgetFamily::SystemSmall,
+        config: &[],
+        effective_epoch_s: 1,
+        state_bytes: &[],
+    };
+    let btn_id = {
+        use nativeview_widgets::WidgetBatchSession as _;
+        let store = session.render_entry(&input).expect("render batch entry");
+        let id = find_node_by_test_id(store, "batch-btn").expect("batch-btn");
+        assert!(store.has::<WidgetAction>(id));
+        id
+    };
+
+    let mut ev = EventBatchBuf::new();
+    ev.push_press(
+        session.surface().surface_id(),
+        AbiNodeId::from_raw_or_null(btn_id.raw()),
+        TimestampUs(0),
+        1.0,
+        1.0,
+    );
+    assert!(
+        !session.surface_mut().dispatch_events(ev.as_validated()),
+        "modifier mounted inside ViewWidgetBatchSession must stay table-only with no app listener"
+    );
+    assert!(!press_fired.get());
 }

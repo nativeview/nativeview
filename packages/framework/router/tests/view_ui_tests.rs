@@ -400,7 +400,7 @@ fn view_router_rehydrates_from_state_slab_snapshot_and_history_backend() {
     let mut s1 = ReactiveSurface::new(SurfaceId::new(10, 0), move || {
         let adapter = WebHistoryAdapter::new("/app", MemoryHistoryBackend::new("/app/"));
         RouterProvider::new(ViewRoute::Home, |r| Text(format!("VIEW:{}", r.to_path())))
-            .with_history(ViewRoute::Home, adapter)
+            .with_history(adapter)
             .child(nativeview_view::LazyChildren::new(move || {
                 nav_cap.set(Some(use_router::<ViewRoute>()));
                 Outlet::new()

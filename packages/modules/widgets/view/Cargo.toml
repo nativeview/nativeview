@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 nativeview-abi = { version = "0.1.0", path = "../../../core/abi", default-features = false }
+nativeview-codec = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
@@ -18,7 +19,6 @@ nativeview-widgets-macros = { workspace = true }
 
 [dev-dependencies]
 minicbor = { workspace = true }
-nativeview-codec = { workspace = true }
 nativeview-rpc = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-toggle = { workspace = true }

@@ -27,7 +27,7 @@ pub mod store;
 
 pub use boundary::{
     catch_boundary_panic, throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundaryReset,
-    ErrorContext, SuspendGuard, SuspenseContext, UiError, UiErrorReport,
+    ErrorContext, SuspendGuard, SuspenseContext, SuspenseRegistry, UiError, UiErrorReport,
 };
 pub use effect::{
     batch, create_effect, create_effect_in_scope, create_effect_with_payload,

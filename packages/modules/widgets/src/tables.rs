@@ -98,6 +98,25 @@ impl WidgetActionPayload {
         }
         Some(&raw_le_bytes[4..4 + byte_len])
     }
+    /// Encodes a borrowed payload slice directly into `u32` words without allocating a `Vec<u8>`.
+    #[inline]
+    pub fn write_slice_words(bytes: &[u8], out: &mut Vec<u32>) -> bool {
+        if bytes.len() > MAX_ACTION_PAYLOAD_BYTES {
+            return false;
+        }
+        let Ok(byte_len) = u32::try_from(bytes.len()) else {
+            return false;
+        };
+        let word_count = bytes.len().div_ceil(4);
+        out.reserve(1 + word_count);
+        out.push(byte_len);
+        for chunk in bytes.chunks(4) {
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            out.push(u32::from_le_bytes(word));
+        }
+        true
+    }
 }
 
 impl FlatResource for WidgetActionPayload {
@@ -105,21 +124,7 @@ impl FlatResource for WidgetActionPayload {
     type View<'a> = &'a [u8];
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.bytes.len() > MAX_ACTION_PAYLOAD_BYTES {
-            return false;
-        }
-        let Ok(byte_len) = u32::try_from(self.bytes.len()) else {
-            return false;
-        };
-        let word_count = self.bytes.len().div_ceil(4);
-        out.reserve(1 + word_count);
-        out.push(byte_len);
-        for chunk in self.bytes.chunks(4) {
-            let mut word = [0u8; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
-            out.push(u32::from_le_bytes(word));
-        }
-        true
+        Self::write_slice_words(&self.bytes, out)
     }
 
     fn validate(words: &[u32]) -> bool {
@@ -283,11 +288,9 @@ impl WidgetActionRow {
             .action_flags(flags)
             .codec(codec)
             .route(route);
-        tx.set_resource(
-            node,
-            WidgetAction::PAYLOAD,
-            Some(&WidgetActionPayload::new(payload.to_vec())),
-        );
+        tx.set_resource_with(node, WidgetAction::PAYLOAD, |out| {
+            WidgetActionPayload::write_slice_words(payload, out)
+        });
         true
     }
 

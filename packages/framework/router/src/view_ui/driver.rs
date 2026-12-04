@@ -1,0 +1,268 @@
+//! Object-safe navigation drivers ([`NavDriver`], [`WebHistoryNavDriver`], [`SharedTabDriver`])
+//! backing [`super::Navigator`].
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::guard::{GuardDecision, NavigationContext, NavigationGuard};
+use crate::route::Routable;
+use crate::stack::{NavigationError, NavigationTransition, RouterState};
+use crate::tabs::TabRouterState;
+use crate::web::{HistoryBackend, WebHistoryAdapter};
+
+pub(crate) struct BoxedGuard<R>(pub(crate) Box<dyn NavigationGuard<R>>);
+
+impl<R> NavigationGuard<R> for BoxedGuard<R> {
+    fn check(&self, ctx: &NavigationContext<'_, R>) -> GuardDecision<R> {
+        self.0.check(ctx)
+    }
+}
+
+/// Object-safe navigation state machine interface backing [`super::Navigator<R>`].
+pub trait NavDriver<R: Routable> {
+    fn current_route(&self) -> R;
+    fn active_modal(&self) -> Option<R>;
+    fn depth(&self) -> usize;
+    fn can_go_back(&self) -> bool;
+    fn can_go_forward(&self) -> bool;
+    fn snapshot(&self) -> NavigationTransition<R>;
+    fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError>;
+    fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    fn dismiss_all_modals(&mut self) -> usize;
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>);
+
+    /// Synchronizes an external browser `popstate` transition if this driver wraps a history adapter.
+    fn handle_popstate(&mut self) -> Option<R> {
+        None
+    }
+
+    /// Releases any platform listeners (e.g. `wasm32` `window` `"popstate"`) on router scope dispose.
+    fn teardown(&mut self) {}
+}
+
+impl<R: Routable> NavDriver<R> for RouterState<R> {
+    fn current_route(&self) -> R {
+        self.current_route().clone()
+    }
+    fn active_modal(&self) -> Option<R> {
+        self.active_modal().map(|e| e.route.clone())
+    }
+    fn depth(&self) -> usize {
+        self.depth()
+    }
+    fn can_go_back(&self) -> bool {
+        self.can_go_back()
+    }
+    fn can_go_forward(&self) -> bool {
+        self.can_go_forward()
+    }
+    fn snapshot(&self) -> NavigationTransition<R> {
+        self.snapshot()
+    }
+    fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.push(route)
+    }
+    fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.replace(route)
+    }
+    fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.pop()
+    }
+    fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.pop_to_root()
+    }
+    fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
+        self.go(delta)
+    }
+    fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.apply_deep_link(route)
+    }
+    fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.open_modal(route)
+    }
+    fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.dismiss_modal()
+    }
+    fn dismiss_all_modals(&mut self) -> usize {
+        self.dismiss_all_modals()
+    }
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
+        self.add_guard(BoxedGuard(guard));
+    }
+}
+
+type HistoryTeardownFn<R, H> = Box<dyn FnOnce(&mut WebHistoryAdapter<R, H>)>;
+
+/// [`NavDriver`] pairing a [`RouterState<R>`] with a [`WebHistoryAdapter<R, H>`].
+pub struct WebHistoryNavDriver<R: Routable, H: HistoryBackend> {
+    router: RouterState<R>,
+    adapter: WebHistoryAdapter<R, H>,
+    on_teardown: Option<HistoryTeardownFn<R, H>>,
+}
+
+impl<R: Routable, H: HistoryBackend> WebHistoryNavDriver<R, H> {
+    pub fn new(router: RouterState<R>, adapter: WebHistoryAdapter<R, H>) -> Self {
+        Self {
+            router,
+            adapter,
+            on_teardown: None,
+        }
+    }
+
+    pub fn with_teardown(
+        mut self,
+        f: impl FnOnce(&mut WebHistoryAdapter<R, H>) + 'static,
+    ) -> Self {
+        self.on_teardown = Some(Box::new(f));
+        self
+    }
+
+    #[inline]
+    pub fn router(&self) -> &RouterState<R> {
+        &self.router
+    }
+
+    #[inline]
+    pub fn adapter(&self) -> &WebHistoryAdapter<R, H> {
+        &self.adapter
+    }
+
+    #[inline]
+    pub fn adapter_mut(&mut self) -> &mut WebHistoryAdapter<R, H> {
+        &mut self.adapter
+    }
+}
+
+impl<R: Routable, H: HistoryBackend> NavDriver<R> for WebHistoryNavDriver<R, H> {
+    fn current_route(&self) -> R {
+        self.router.current_route().clone()
+    }
+    fn active_modal(&self) -> Option<R> {
+        self.router.active_modal().map(|e| e.route.clone())
+    }
+    fn depth(&self) -> usize {
+        self.router.depth()
+    }
+    fn can_go_back(&self) -> bool {
+        self.router.can_go_back()
+    }
+    fn can_go_forward(&self) -> bool {
+        self.router.can_go_forward()
+    }
+    fn snapshot(&self) -> NavigationTransition<R> {
+        self.router.snapshot()
+    }
+    fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.push(route)?;
+        self.adapter.sync_transition(&tr);
+        Ok(tr)
+    }
+    fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.replace(route)?;
+        self.adapter.sync_transition(&tr);
+        Ok(tr)
+    }
+    fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.pop()?;
+        self.adapter.sync_replace(&tr.route);
+        Ok(tr)
+    }
+    fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.pop_to_root()?;
+        self.adapter.sync_replace(&tr.route);
+        Ok(tr)
+    }
+    fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.go(delta)?;
+        self.adapter.sync_replace(&tr.route);
+        Ok(tr)
+    }
+    fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        let tr = self.router.apply_deep_link(route)?;
+        self.adapter.sync_transition(&tr);
+        Ok(tr)
+    }
+    fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.router.open_modal(route)
+    }
+    fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.router.dismiss_modal()
+    }
+    fn dismiss_all_modals(&mut self) -> usize {
+        self.router.dismiss_all_modals()
+    }
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
+        self.router.add_guard(BoxedGuard(guard));
+    }
+    fn handle_popstate(&mut self) -> Option<R> {
+        self.adapter.handle_popstate(&mut self.router)
+    }
+    fn teardown(&mut self) {
+        if let Some(f) = self.on_teardown.take() {
+            f(&mut self.adapter);
+        }
+    }
+}
+
+pub(crate) struct SharedTabDriver<T: Copy + Eq + Ord + 'static, R: Routable>(
+    pub(crate) Rc<RefCell<TabRouterState<T, R>>>,
+);
+
+impl<T: Copy + Eq + Ord + 'static, R: Routable> NavDriver<R> for SharedTabDriver<T, R> {
+    fn current_route(&self) -> R {
+        self.0.borrow().current_route().clone()
+    }
+    fn active_modal(&self) -> Option<R> {
+        self.0.borrow().active_modal().map(|e| e.route.clone())
+    }
+    fn depth(&self) -> usize {
+        self.0.borrow().depth()
+    }
+    fn can_go_back(&self) -> bool {
+        self.0.borrow().can_go_back()
+    }
+    fn can_go_forward(&self) -> bool {
+        self.0.borrow().can_go_forward()
+    }
+    fn snapshot(&self) -> NavigationTransition<R> {
+        self.0.borrow().snapshot()
+    }
+    fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().push(route)
+    }
+    fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().replace(route)
+    }
+    fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().pop()
+    }
+    fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().pop_to_root()
+    }
+    fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().go(delta)
+    }
+    fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().apply_deep_link(route)
+    }
+    fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().open_modal(route)
+    }
+    fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError> {
+        self.0.borrow_mut().dismiss_modal()
+    }
+    fn dismiss_all_modals(&mut self) -> usize {
+        self.0.borrow_mut().dismiss_all_modals()
+    }
+    fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>) {
+        self.0.borrow_mut().add_guard(BoxedGuard(guard));
+    }
+}
+
+pub(crate) type SharedDriver<R> = Rc<RefCell<dyn NavDriver<R>>>;

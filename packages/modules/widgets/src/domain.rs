@@ -185,11 +185,17 @@ pub trait WidgetActionBinding {
 pub type WidgetDispatchFn<T> = fn(&[u8], Option<bool>) -> Result<T, DispatchError>;
 
 /// Typed press-action call handle produced by a non-toggle `#[widget_action]` function.
-#[derive(Clone)]
 pub struct WidgetActionCall<Op> {
     spec: WidgetActionSpec,
     payload: Vec<u8>,
     dispatch: WidgetDispatchFn<Op>,
+}
+
+impl<Op> Clone for WidgetActionCall<Op> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self::new(self.spec, self.payload.clone(), self.dispatch)
+    }
 }
 
 impl<Op> WidgetActionCall<Op> {
@@ -232,11 +238,17 @@ impl<Op> WidgetActionBinding for WidgetActionCall<Op> {
 }
 
 /// Typed toggle-action call handle produced by a `#[widget_action]` with a `#[toggle_value]` param.
-#[derive(Clone)]
 pub struct WidgetToggleActionCall<Op> {
     spec: WidgetActionSpec,
     payload: Vec<u8>,
     dispatch: WidgetDispatchFn<Op>,
+}
+
+impl<Op> Clone for WidgetToggleActionCall<Op> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self::new(self.spec, self.payload.clone(), self.dispatch)
+    }
 }
 
 impl<Op> WidgetToggleActionCall<Op> {
@@ -279,12 +291,23 @@ impl<Op> WidgetActionBinding for WidgetToggleActionCall<Op> {
 }
 
 /// Typed press-action call handle produced by a non-toggle `#[widget_rpc]` function.
-#[derive(Clone)]
 pub struct WidgetRpcCall<I> {
     spec: WidgetActionSpec,
     http_prefix: &'static str,
     payload: Vec<u8>,
     dispatch: WidgetDispatchFn<I>,
+}
+
+impl<I> Clone for WidgetRpcCall<I> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self::new(
+            self.spec,
+            self.http_prefix,
+            self.payload.clone(),
+            self.dispatch,
+        )
+    }
 }
 
 impl<I> WidgetRpcCall<I> {
@@ -333,12 +356,23 @@ impl<I> WidgetActionBinding for WidgetRpcCall<I> {
 }
 
 /// Typed toggle-action call handle produced by a `#[widget_rpc]` with a `#[toggle_value]` param.
-#[derive(Clone)]
 pub struct WidgetToggleRpcCall<I> {
     spec: WidgetActionSpec,
     http_prefix: &'static str,
     payload: Vec<u8>,
     dispatch: WidgetDispatchFn<I>,
+}
+
+impl<I> Clone for WidgetToggleRpcCall<I> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self::new(
+            self.spec,
+            self.http_prefix,
+            self.payload.clone(),
+            self.dispatch,
+        )
+    }
 }
 
 impl<I> WidgetToggleRpcCall<I> {

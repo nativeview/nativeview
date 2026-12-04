@@ -227,23 +227,45 @@ impl WidgetEntryState {
         }
     }
 
-    /// Updates all fields in-place from `input`, preserving allocated string/vec capacities.
+    /// Returns `true` iff every field of `self` already matches `input`.
     #[inline]
-    pub fn update_from_input(&mut self, input: &WidgetEntryInput<'_>) {
+    pub fn matches_input(&self, input: &WidgetEntryInput<'_>) -> bool {
+        self.kind == input.kind
+            && self.family == input.family
+            && self.config == input.config
+            && self.effective_epoch_s == input.effective_epoch_s
+            && self.state_bytes == input.state_bytes
+    }
+
+    /// Updates all fields in-place from `input`, preserving allocated string/vec capacities.
+    /// Returns `true` iff at least one field changed.
+    #[inline]
+    pub fn update_from_input(&mut self, input: &WidgetEntryInput<'_>) -> bool {
+        let mut changed = false;
         if self.kind != input.kind {
             self.kind.clear();
             self.kind.push_str(input.kind);
+            changed = true;
         }
-        self.family = input.family;
+        if self.family != input.family {
+            self.family = input.family;
+            changed = true;
+        }
         if self.config != input.config {
             self.config.clear();
             self.config.extend_from_slice(input.config);
+            changed = true;
         }
-        self.effective_epoch_s = input.effective_epoch_s;
+        if self.effective_epoch_s != input.effective_epoch_s {
+            self.effective_epoch_s = input.effective_epoch_s;
+            changed = true;
+        }
         if self.state_bytes != input.state_bytes {
             self.state_bytes.clear();
             self.state_bytes.extend_from_slice(input.state_bytes);
+            changed = true;
         }
+        changed
     }
 
     /// Decodes `self.state_bytes` using canonical `nativeview-codec` (rejecting trailing bytes).

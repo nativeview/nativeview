@@ -106,4 +106,27 @@ fn widgets_appex_lean_dag_banned_lists_cover_all_heavy_and_web_crates() {
             "missing `{web_only}` in APPEX_BANNED_NATIVE_ONLY_DEPS"
         );
     }
+    for dioxus_or_ui in [
+        "dioxus-core",
+        "dioxus-signals",
+        "dioxus-core-macro",
+        "nativeview-dioxus",
+        "nativeview-ui",
+    ] {
+        assert!(
+            widgets_guard::APPEX_BANNED_DIOXUS_AND_UI_DEPS.contains(&dioxus_or_ui),
+            "missing `{dioxus_or_ui}` in APPEX_BANNED_DIOXUS_AND_UI_DEPS"
+        );
+        for root in ["nativeview-widgets", "nativeview-widgets-view"] {
+            assert!(
+                widgets_guard::check_banned_appex_normal_dep(root, dioxus_or_ui).is_some(),
+                "`{root}` must forbid `{dioxus_or_ui}`"
+            );
+        }
+        assert!(
+            widgets_guard::check_banned_appex_normal_dep("nativeview-widgets-dioxus", dioxus_or_ui)
+                .is_none(),
+            "`nativeview-widgets-dioxus` is allowed to depend on `{dioxus_or_ui}`"
+        );
+    }
 }

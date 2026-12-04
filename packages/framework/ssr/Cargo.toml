@@ -52,6 +52,10 @@ nativeview-web-html-web = { workspace = true }
 name = "reactive_ssr_tests"
 required-features = ["view"]
 
+[[test]]
+name = "reactive_ssr_regression_tests"
+required-features = ["view"]
+
 [[bench]]
 name = "ssr_bench"
 harness = false

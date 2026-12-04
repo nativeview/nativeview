@@ -8,8 +8,9 @@ use core::marker::PhantomData;
 
 use nativeview_reactive::{
     catch_boundary_panic, create_child_scope, create_effect_with_payload_in_scope,
-    current_scope_id, in_scope, provide_context_in_scope, untrack, Callback, CapturedError,
-    ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, UiError, UiErrorReport,
+    current_scope_id, in_scope, provide_context_in_scope, try_use_context, untrack, Callback,
+    CapturedError, ErrorBoundaryReset, ErrorContext, ScopeId, SuspenseContext, SuspenseRegistry,
+    UiError, UiErrorReport,
 };
 
 use crate::context::{with_mount_cx, ChildTarget, MountCx};
@@ -341,6 +342,9 @@ impl<V: View + 'static, FV: View + 'static, FB: Fn() -> FV + 'static> View
         // `content_scope` so `fallback` inherits any outer `SuspenseContext` and cannot
         // self-suspend its own boundary.
         let suspense_ctx = SuspenseContext::new_in_scope(boundary_scope);
+        if let Some(reg) = try_use_context::<SuspenseRegistry>() {
+            reg.register(boundary_scope, suspense_ctx.clone());
+        }
 
         // Branch 0 = content (always kept alive), Branch 1 = fallback (mounted on demand).
         let (switch_id, [content_branch, fallback_branch]) = target.push_switch(cx, 0);

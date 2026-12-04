@@ -113,7 +113,12 @@ impl WidgetBatchSession for ViewWidgetBatchSession {
         self.frame_seq = self.frame_seq.wrapping_add(1).max(1);
         let sig = self.entry_signal;
         self.surface.in_root_scope(|| {
-            sig.with_mut(|state| state.update_from_input(input));
+            let needs_update = sig.with_untracked(|state| !state.matches_input(input));
+            if needs_update {
+                sig.with_mut(|state| {
+                    let _ = state.update_from_input(input);
+                });
+            }
         });
         let _ = self.surface.reconcile(nativeview_abi::FrameId(self.frame_seq));
         self.has_rendered = true;

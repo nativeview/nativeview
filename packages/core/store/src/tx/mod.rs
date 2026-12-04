@@ -421,6 +421,22 @@ impl TxCore<'_> {
         }
     }
 
+    /// Sets (interned) one resource property via a zero-alloc scratch-word closure.
+    #[inline]
+    pub fn set_resource_with<T: NvTable, R: FlatResource>(
+        &mut self,
+        id: NodeId,
+        prop: ResProp<T, R>,
+        write: impl FnOnce(&mut Vec<u32>) -> bool,
+    ) {
+        assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
+        let mut w = writer_at_typed::<T>(self.store, id.node_index());
+        w.put_resource_with::<R>(prop.word as usize, write);
+        if prop.explicit_bit != u8::MAX {
+            w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
+        }
+    }
+
     /// Points one resource property at a live [`ResourceId`] of type `R` (or `ResourceId::NONE`).
     /// Returns `false` without mutating if `rid` is stale, dead, or of a mismatched kind/type.
     #[inline]
