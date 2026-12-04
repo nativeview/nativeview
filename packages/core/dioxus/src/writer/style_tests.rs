@@ -1,10 +1,10 @@
 //! Focused unit tests for `NveMutationWriter` canonical `TypedStyle` + numeric standalone
-//! precedence, shorthand/longhand ranking, composite fast lane, clamping, and input length parsing.
+//! precedence, shorthand/longhand ranking, composite fast lane, and clamping.
 
 use dioxus_core::{AttributeValue, ElementId, WriteMutations};
 use nve_abi::SurfaceId;
 use nve_store::{Length, NveTable};
-use nve_tables::tables::{Layout, TextInput, Typography, Visual};
+use nve_tables::tables::{Layout, Typography, Visual};
 
 use super::NveMutationWriter;
 
@@ -173,54 +173,4 @@ fn typed_style_clamps_extreme_scalars_to_the_style_scalar_range() {
     assert_eq!(clamped.layout().gap, MAX_STYLE_SCALAR);
     assert_eq!(clamped.layout().margin.top, -MAX_STYLE_SCALAR);
     assert_eq!(clamped.style().font_size, MAX_STYLE_SCALAR);
-}
-
-#[test]
-fn text_input_minlength_and_maxlength_preserve_zero_and_map_negative_to_none() {
-    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
-    writer.with_transaction(|mtx| {
-        mtx.create_placeholder(ElementId(1));
-        mtx.append_children(ElementId(0), 1);
-    });
-    let n1 = writer.resolve_el(ElementId(1)).unwrap();
-
-    writer.with_transaction(|mtx| {
-        mtx.set_attribute("minlength", None, &AttributeValue::Int(0), ElementId(1));
-        mtx.set_attribute("maxlength", None, &AttributeValue::Int(0), ElementId(1));
-    });
-    let ti = writer.store().try_row::<TextInput>(n1).unwrap();
-    assert_eq!(ti.min_length(), Some(0));
-    assert_eq!(ti.max_length(), Some(0));
-
-    writer.with_transaction(|mtx| {
-        mtx.set_attribute("minlength", None, &AttributeValue::Int(100_000), ElementId(1));
-        mtx.set_attribute("maxlength", None, &AttributeValue::Int(100_000), ElementId(1));
-    });
-    let ti = writer.store().try_row::<TextInput>(n1).unwrap();
-    assert_eq!(ti.min_length(), Some(u16::MAX));
-    assert_eq!(ti.max_length(), Some(u16::MAX));
-
-    writer.with_transaction(|mtx| {
-        mtx.set_attribute("minlength", None, &AttributeValue::Int(-5), ElementId(1));
-        mtx.set_attribute("maxlength", None, &AttributeValue::Int(-1), ElementId(1));
-    });
-    let ti = writer.store().try_row::<TextInput>(n1).unwrap();
-    assert_eq!(ti.min_length(), None);
-    assert_eq!(ti.max_length(), None);
-
-    writer.with_transaction(|mtx| {
-        mtx.set_attribute("minlength", None, &AttributeValue::Text("0".into()), ElementId(1));
-        mtx.set_attribute("maxlength", None, &AttributeValue::Text("42".into()), ElementId(1));
-    });
-    let ti = writer.store().try_row::<TextInput>(n1).unwrap();
-    assert_eq!(ti.min_length(), Some(0));
-    assert_eq!(ti.max_length(), Some(42));
-
-    writer.with_transaction(|mtx| {
-        mtx.set_attribute("minlength", None, &AttributeValue::Text("-3".into()), ElementId(1));
-        mtx.set_attribute("maxlength", None, &AttributeValue::Text("-9".into()), ElementId(1));
-    });
-    let ti = writer.store().try_row::<TextInput>(n1).unwrap();
-    assert_eq!(ti.min_length(), None);
-    assert_eq!(ti.max_length(), None);
 }

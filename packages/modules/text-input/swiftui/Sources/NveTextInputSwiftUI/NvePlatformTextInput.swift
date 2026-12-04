@@ -378,7 +378,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
-                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
+                readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: field, editor: editor) }
             )
         }
@@ -421,7 +421,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
-                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
+                readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: tv) }
             )
         }

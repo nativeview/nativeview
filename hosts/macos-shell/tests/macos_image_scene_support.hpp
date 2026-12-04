@@ -4,10 +4,20 @@
 #include "macos_test_support.hpp"
 
 #include <nve/image/image_source.hpp>
+#include <nve/text_input/nve_text_input_tables.generated.h>
 
 namespace macos_test {
 
 inline constexpr uint8_t kImageWireSlot = 29u;
+inline constexpr uint8_t kTextInputWireSlot = 28u;
+
+inline Nve2FrameBuilder &declare_text_input_table(Nve2FrameBuilder &b, uint8_t wire_slot = kTextInputWireSlot) {
+  return b.declare({Key64{NVE_TABLE_TEXT_INPUT_KEY}, Key64{NVE_TABLE_TEXT_INPUT_SCHEMA_HASH}, wire_slot,
+                    NVE_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NVE_TABLE_TEXT_INPUT_FLAGS),
+                    NVE_TABLE_TEXT_INPUT_DEFAULTS, NVE_TABLE_TEXT_INPUT_WORD_EFFECTS,
+                    NVE_TABLE_TEXT_INPUT_STR_WORDS, NVE_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nve.text_input",
+                    static_cast<uint8_t>(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)});
+}
 
 inline Nve2FrameBuilder &declare_image_table(Nve2FrameBuilder &b, uint8_t wire_slot = kImageWireSlot) {
   return b.declare({Key64{NVE_TABLE_IMAGE_KEY}, Key64{NVE_TABLE_IMAGE_SCHEMA_HASH}, wire_slot,
@@ -79,20 +89,21 @@ inline NSData *core_table_scene() {
   Nve2FrameBuilder b;
   b.declare_core_tables();
   declare_image_table(b);
+  declare_text_input_table(b);
   b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u});
   const std::vector<uint8_t> src = nve::image::encode_image_url(png_data_uri());
   b.define_resource(9u, nve::image::kImageSrcKind, src);
   std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> input{};
   std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), input.begin());
-  b.patch(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, set_field(input, NVE_TABLE_TEXT_INPUT_SECURE, 1u), input);
+  b.patch(kTextInputWireSlot, 2u, set_field(input, NVE_TABLE_TEXT_INPUT_SECURE, 1u), input);
   std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> padded{};  // CSS padding: the input's content box
   std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), padded.begin());
   b.patch(slot(NVE_TABLE_LAYOUT_KEY), 2u,
           set_field(padded, NVE_TABLE_LAYOUT_PADDING_LEFT, nve::host::length_points(12.0f)) |
               set_field(padded, NVE_TABLE_LAYOUT_PADDING_TOP, nve::host::length_points(8.0f)),
           padded);
-  b.set_string(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "hunter2");
-  b.set_string(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Password");
+  b.set_string(kTextInputWireSlot, 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "hunter2");
+  b.set_string(kTextInputWireSlot, 2u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Password");
   std::array<uint32_t, NVE_TABLE_IMAGE_WORDS> img{};
   std::copy(std::begin(NVE_TABLE_IMAGE_DEFAULTS), std::end(NVE_TABLE_IMAGE_DEFAULTS), img.begin());
   b.patch(kImageWireSlot, 3u,

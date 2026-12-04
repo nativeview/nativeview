@@ -1,13 +1,11 @@
 use std::path::Path;
 
-use nve_abi::{
-    ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, TextInputEvent,
-    ValidatedEvents,
-};
+use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
 use nve_backend_skia::{grapheme_count, is_grapheme_boundary};
 use nve_tables::tables::{
-    register_core_tables, FlexDirection, Interaction, Layout, TextInput, Typography, Visual,
+    register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
 };
+use nve_text_input::{text_input_event, TextInput, TextInputEvent};
 use nve_engine::Viewport;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeStore, Rgba};
@@ -90,6 +88,8 @@ impl DesktopApp for TextMaturityApp {
             tx.set(NodeId::new(10, 0), Typography::COLOR, Rgba::WHITE);
             tx.set(NodeId::new(10, 0), Typography::FONT_SIZE, 16.0);
             tx.edit::<Interaction>(NodeId::new(10, 0))
+                .focusable(true)
+                .captures_text_keys(true)
                 .listeners(EventSet::one(InteractionEvent::Focus).with(InteractionEvent::Blur));
             tx.edit::<TextInput>(NodeId::new(10, 0)).listeners(
                 EventSet::one(TextInputEvent::Change)
@@ -109,6 +109,8 @@ impl DesktopApp for TextMaturityApp {
             tx.set(NodeId::new(11, 0), Typography::FONT_SIZE, 16.0);
             tx.set(NodeId::new(11, 0), TextInput::MULTILINE, true);
             tx.edit::<Interaction>(NodeId::new(11, 0))
+                .focusable(true)
+                .captures_text_keys(true)
                 .listeners(EventSet::one(InteractionEvent::Focus).with(InteractionEvent::Blur));
             tx.edit::<TextInput>(NodeId::new(11, 0)).listeners(
                 EventSet::one(TextInputEvent::Change)
@@ -133,7 +135,7 @@ impl DesktopApp for TextMaturityApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled = false;
         for ev in events.iter() {
-            if let Some(te) = ev.text_input() {
+            if let Some(te) = text_input_event(&ev) {
                 match te {
                     TextInputEvent::Change => {
                         let t = ev.text().to_owned();

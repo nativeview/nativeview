@@ -19,6 +19,7 @@ pub mod link_eviction;
 pub mod persistence;
 pub mod progress;
 pub mod state_border;
+pub mod text_input_eviction;
 pub mod ui_focus;
 
 use crate::{
@@ -122,6 +123,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::effective_display::check_host_raw_display_reads,
     idx guards::image_eviction::check_no_image_in_core_or_backends,
     idx guards::link_eviction::check_no_link_in_core_or_backends,
+    idx guards::text_input_eviction::check_no_text_input_in_core_or_backends,
     idx hygiene::extension_points::check_repo_extension_points,
     idx native::gpu_drop_order::check_gpu_context_loss_drop_order,
     idx host_runtimes::check_host_runtime_mirrors,

@@ -18,8 +18,9 @@ use nve_accessibility_windows::{
 use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ResourceId};
 use nve_tables::tables::{
     core_realization_order, Accessibility, AriaLive, AriaOrientation, AriaRelations, AriaRole,
-    DebugId, Interaction, Scroll, ScrollAxes, TextContent, TextInput,
+    DebugId, Interaction, Scroll, ScrollAxes, TextContent,
 };
+use nve_text_input::TextInput;
 
 struct MapResources(HashMap<u32, (u64, Vec<u8>)>);
 

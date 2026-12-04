@@ -328,7 +328,19 @@ fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
     store.set_realization_order(nve_tables::tables::core_realization_order());
     let mut changes = ChangeSet::default();
 
-    let (link_text_box, link_child, text_input_box) = {
+    #[derive(nve_store::NveTable)]
+    #[nve_table(
+        name = "test.no_inline_replaced_host",
+        storage = "sparse",
+        flags = "publish | no_inline_context"
+    )]
+    #[allow(dead_code)]
+    struct ReplacedHost {
+        #[effect(paint)]
+        pub tag: u32,
+    }
+
+    let (link_text_box, link_child, replaced_box) = {
         let mut tx = store.tx();
         let a = tx.create();
         let b = tx.create();
@@ -340,7 +352,7 @@ fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
         tx.edit::<TextContent>(a).text("Read ");
         tx.edit::<Typography>(b).font_weight(700);
         tx.edit::<TextContent>(b).text("docs");
-        tx.edit::<nve_tables::tables::TextInput>(ti).value("input");
+        tx.edit::<ReplacedHost>(ti).tag(1);
         tx.edit::<TextContent>(ti).text("should-not-inline");
         tx.commit_into(&mut changes);
         (a, b, ti)
@@ -349,8 +361,8 @@ fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
     assert!(store.is_inline_context_root(link_text_box));
     assert!(store.is_inline(link_child));
     assert!(
-        !store.is_inline_context_root(text_input_box),
-        "TextInput must remain excluded from inline context"
+        !store.is_inline_context_root(replaced_box),
+        "NO_INLINE_CONTEXT host table must remain excluded from inline context"
     );
 
     let mut taffy = TaffyStoreLayout::new();

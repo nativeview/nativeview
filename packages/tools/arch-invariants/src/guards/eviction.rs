@@ -18,7 +18,7 @@ pub(crate) struct EvictionSpec {
     pub rust_item_names: &'static [&'static str],
     pub rust_mod_names: &'static [&'static str],
     pub non_rust_type_names: &'static [&'static str],
-    pub node_kind_variants: &'static [&'static str],
+    pub enum_variants: &'static [(&'static str, &'static [&'static str])],
 }
 
 /// Returns `true` when `rel` sits inside `packages/core/` or `packages/backends/`.
@@ -113,8 +113,18 @@ pub(crate) fn scan_eviction_source(
         }
     }
 
-    if !rel.ends_with(".rs") && !spec.node_kind_variants.is_empty() {
-        scan_non_rust_node_kind_enum(spec, rel, raw, &code_no_strings, out);
+    if !rel.ends_with(".rs") {
+        for &(name, variants) in spec.enum_variants {
+            if !variants.is_empty() {
+                scan_non_rust_named_enum(
+                    EnumRule { spec, name, variants },
+                    rel,
+                    raw,
+                    &code_no_strings,
+                    out,
+                );
+            }
+        }
     }
 
     for (line_idx, line) in code_with_strings.lines().enumerate() {
@@ -142,10 +152,17 @@ pub(crate) fn scan_eviction_source(
     }
 }
 
-/// Catches `enum [class] NodeKind [: ...] { ... <Variant> ... }` in non-Rust host sources even
-/// when `NodeKind::<Variant>` is never referenced elsewhere in the same file.
-fn scan_non_rust_node_kind_enum(
-    spec: &EvictionSpec,
+#[derive(Clone, Copy)]
+struct EnumRule<'a> {
+    spec: &'a EvictionSpec,
+    name: &'a str,
+    variants: &'a [&'a str],
+}
+
+/// Catches `enum [class] <name> [: ...] { ... <Variant> ... }` in non-Rust host sources even
+/// when `<name>::<Variant>` is never referenced elsewhere in the same file.
+fn scan_non_rust_named_enum(
+    rule: EnumRule<'_>,
     rel: &str,
     raw: &str,
     code_no_strings: &str,
@@ -159,12 +176,12 @@ fn scan_non_rust_node_kind_enum(
         let toks: Vec<&str> = ident_tokens(line).collect();
         let mut scan_from = 0usize;
         if !in_enum_body {
-            let has_enum_node_kind = toks.windows(2).any(|w| w == ["enum", "NodeKind"])
-                || toks.windows(3).any(|w| w == ["enum", "class", "NodeKind"]);
-            if has_enum_node_kind {
+            let has_enum = toks.windows(2).any(|w| w == ["enum", rule.name])
+                || toks.windows(3).any(|w| w == ["enum", "class", rule.name]);
+            if has_enum {
                 awaiting_brace = true;
-                if let Some(pos) = line.find("NodeKind") {
-                    scan_from = pos + "NodeKind".len();
+                if let Some(pos) = line.find(rule.name) {
+                    scan_from = pos + rule.name.len();
                 }
             }
         }
@@ -187,7 +204,7 @@ fn scan_non_rust_node_kind_enum(
                     brace_depth -= 1;
                     if brace_depth == 0 {
                         if let Some(start) = body_start {
-                            check_node_kind_body_slice(spec, rel, raw, ln, &line[start..idx], out);
+                            check_enum_body_slice(rule, rel, raw, ln, &line[start..idx], out);
                         }
                         in_enum_body = false;
                         body_start = None;
@@ -195,14 +212,14 @@ fn scan_non_rust_node_kind_enum(
                 }
             }
             if in_enum_body && let Some(start) = body_start {
-                check_node_kind_body_slice(spec, rel, raw, ln, &line[start..], out);
+                check_enum_body_slice(rule, rel, raw, ln, &line[start..], out);
             }
         }
     }
 }
 
-fn check_node_kind_body_slice(
-    spec: &EvictionSpec,
+fn check_enum_body_slice(
+    rule: EnumRule<'_>,
     rel: &str,
     raw: &str,
     ln: usize,
@@ -210,14 +227,14 @@ fn check_node_kind_body_slice(
     out: &mut Vec<Violation>,
 ) {
     for tok in ident_tokens(slice) {
-        if spec.node_kind_variants.contains(&tok) {
+        if rule.variants.contains(&tok) {
             out.push(Violation::new(
                 rel,
                 ln,
                 line_at(raw, ln),
                 format!(
-                    "`enum NodeKind` variant `{tok}` is banned in packages/core/* and packages/backends/* ([INV:{}])",
-                    spec.inv_id
+                    "`enum {}` variant `{tok}` is banned in packages/core/* and packages/backends/* ([INV:{}])",
+                    rule.name, rule.spec.inv_id
                 ),
             ));
         }

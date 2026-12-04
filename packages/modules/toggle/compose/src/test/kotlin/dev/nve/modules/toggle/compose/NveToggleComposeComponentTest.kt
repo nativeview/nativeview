@@ -91,22 +91,22 @@ class NveToggleComposeComponentTest {
         assertEquals(0, px2[12, 16].toArgb())
         assertEquals(0, px2[44, 16].toArgb())
 
-        // Frame 3: table-only TextInput.INPUT_KIND=HIDDEN on child 3 (dirty = empty) -> parent resumes painting!
+        // Frame 3: table-only Layout.DISPLAY=NONE on child 3 (dirty = empty) -> parent resumes painting!
         val s3 = TestScene(frameId = 3L, epoch = 1)
             .node(2, 1, 0f, 0f, 60f, 32f)
             .node(3, 2, 0f, 0f, 10f, 10f)
         s3.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS)
             .set(2, NveToggleTables.Toggle.CHECKED, false)
         s3.primary(2, 0)
-        s3.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
-            .set(3, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN)
+        s3.table(NveTables.Layout.KEY, NveTables.Layout.WORDS)
+            .set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE)
             .dirtyOwners(s3.id(3))
         s3.dirty = intArrayOf()
 
         NveSceneCapture.capture(s3.reader(), { null }, state, registry)
         val snap3 = state[s3.id(2)]?.component as? NveToggleSnapshot
         assertNotNull(snap3)
-        assertFalse("TextInput table-only child delta re-captured parent toggle", snap3!!.hasVisualChildren)
+        assertFalse("Layout table-only child delta re-captured parent toggle", snap3!!.hasVisualChildren)
         assertEquals(0xFFFFFFFF.toInt(), render(comp, snap3).toPixelMap()[16, 16].toArgb())
 
         // Frame 4: table-only Layout.DISPLAY change on child 3 (dirty = empty) also re-captures parent.

@@ -48,13 +48,14 @@ const LINK_EVICTION_SPEC: EvictionSpec = EvictionSpec {
         "NodeKind::Link",
         "NodeKind.Link",
         "NodeKind.LINK",
+        "NveTables.Link",
         "TextRunFlags::LINK",
     ],
     string_keys: &["\"nve.link\"", "'nve.link'", "nve/linking/"],
     rust_item_names: &["Link", "LinkTarget", "LinkRel", "LinkRow"],
     rust_mod_names: &["link", "linking"],
     non_rust_type_names: &["Link"],
-    node_kind_variants: &["Link", "LINK"],
+    enum_variants: &[("NodeKind", &["Link", "LINK"])],
 };
 
 /// Enforces `[INV:no-link-in-core-or-backends]` over every tracked production source file under

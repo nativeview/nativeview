@@ -6,8 +6,8 @@ use nve_tables::TestIdExt;
 use nve_tables::semantics::{StaticSemanticOracle, topmost_open_modal};
 use nve_tables::semantics_query::{SemanticQueryError, SemanticTree, TextMatch};
 use nve_tables::tables::{
-    Accessibility, AriaRelations, AriaRole, DebugId, Display, InputKind, Layout, Overlay,
-    OverlayFlags, OverlayLayer, TextContent, TextInput, Visibility, Visual, register_core_tables,
+    Accessibility, AriaRelations, AriaRole, DebugId, Display, Layout, Overlay, OverlayFlags,
+    OverlayLayer, TextContent, Visibility, Visual, register_core_tables,
 };
 
 fn labelled_by(ids: &str) -> Option<AriaRelations> {
@@ -93,8 +93,8 @@ fn duplicate_dom_ids_resolve_to_first_element_in_tree_order() {
         tx.edit::<TextContent>(earlier_in_tree)
             .text("First in tree");
         let input = tx.create();
-        tx.edit::<TextInput>(input);
         tx.edit::<Accessibility>(input)
+            .role(Some(AriaRole::TextBox))
             .relations(labelled_by("lbl"));
         // The earlier one sits deeper (inside a wrapper): order is by tree, not depth.
         let wrapper = tx.create();
@@ -201,14 +201,12 @@ fn name_from_content_follows_descendant_labelledby_and_embedded_text_values() {
         tx.edit::<TextContent>(span).text("ignored");
         tx.edit::<Accessibility>(span).relations(labelled_by("ext"));
         let qty = tx.create();
-        tx.edit::<TextInput>(qty).value("3");
-        let secret = tx.create();
-        tx.edit::<TextInput>(secret).secure(true).value("hunter2");
-        tx.set_children(button, &[span, qty, secret]);
+        tx.edit::<TextContent>(qty).text("3");
+        tx.set_children(button, &[span, qty]);
         // Inside a labelledby traversal, nested references are not followed again.
         let outer = tx.create();
-        tx.edit::<TextInput>(outer);
         tx.edit::<Accessibility>(outer)
+            .role(Some(AriaRole::TextBox))
             .relations(labelled_by("btn"));
         tx.edit::<DebugId>(button).id("btn");
         tx.set_children(NodeId::ROOT, &[ext, button, outer]);
@@ -218,72 +216,6 @@ fn name_from_content_follows_descendant_labelledby_and_embedded_text_values() {
     let tree = SemanticTree::new(&store);
     assert_eq!(tree.accessible_name(button), "External 3");
     assert_eq!(tree.accessible_name(outer), "ignored 3");
-}
-
-#[test]
-fn password_values_never_reach_accessible_names_even_with_secure_cleared() {
-    register_core_tables();
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let (button, labelled, labelled_container) = {
-        let mut tx = store.tx();
-        // `type="password"` with `secure` cleared (e.g. `secure_text_entry` removed).
-        let password = |tx: &mut nve_store::Transaction<'_>| {
-            let p = tx.create();
-            tx.edit::<TextInput>(p)
-                .input_kind(InputKind::Password)
-                .secure(false)
-                .value("hunter2");
-            p
-        };
-        let button = tx.create();
-        tx.edit::<Accessibility>(button)
-            .role(Some(AriaRole::Button));
-        let nested = password(&mut tx);
-        let qty = tx.create();
-        tx.edit::<TextInput>(qty).value("3");
-        tx.set_children(button, &[nested, qty]);
-
-        // A password field referenced directly by `aria-labelledby`.
-        let direct = password(&mut tx);
-        tx.edit::<DebugId>(direct).id("pw");
-        let labelled = tx.create();
-        tx.edit::<Accessibility>(labelled)
-            .role(Some(AriaRole::Button))
-            .label("fallback")
-            .relations(labelled_by("pw"));
-
-        // A container holding a password field, referenced by `aria-labelledby`.
-        let container = tx.create();
-        tx.edit::<DebugId>(container).id("box");
-        tx.edit::<TextContent>(container).text("Secret:");
-        let inside = password(&mut tx);
-        tx.set_children(container, &[inside]);
-        let labelled_container = tx.create();
-        tx.edit::<Accessibility>(labelled_container)
-            .role(Some(AriaRole::Button))
-            .relations(labelled_by("box"));
-
-        tx.set_children(
-            NodeId::ROOT,
-            &[button, direct, labelled, container, labelled_container],
-        );
-        tx.commit_into(&mut changes);
-        (button, labelled, labelled_container)
-    };
-    let tree = SemanticTree::new(&store);
-    for (id, expected) in [
-        (button, "3"),
-        (labelled, "fallback"),
-        (labelled_container, "Secret:"),
-    ] {
-        let name = tree.accessible_name(id);
-        assert!(
-            !name.contains("hunter2"),
-            "{id:?} leaked a password: {name:?}"
-        );
-        assert_eq!(name, expected);
-    }
 }
 
 #[test]

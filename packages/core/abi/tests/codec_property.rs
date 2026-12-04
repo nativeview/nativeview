@@ -76,7 +76,16 @@ fn event_batch_wire_and_validated_ffi_seeded_roundtrip() {
         match i % 7 {
             0 => buf.push_press(surface, node, ts, rng.next_f32(), rng.next_f32()),
             1 => buf.push_scroll(surface, node, ts, rng.next_f32(), rng.next_f32(), 1000.0, 4000.0),
-            2 => buf.push_text_change(surface, node, ts, &rng.next_string(24)),
+            2 => buf.push_table_event_text(
+                Key64::of("test.prop_text"),
+                surface,
+                node,
+                ts,
+                nve_abi::EventId(0),
+                EventFlags::EMPTY,
+                [0; 6],
+                &rng.next_string(24),
+            ),
             3 => buf.push_layout(surface, node, ts, rng.next_f32(), rng.next_f32(), 200.0, 80.0),
             4 => buf.push_custom(surface, node, ts, &rng.next_string(12), &rng.next_bytes(32)),
             5 => buf.push_key_down(

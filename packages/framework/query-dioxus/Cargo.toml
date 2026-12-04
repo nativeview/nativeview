@@ -23,6 +23,8 @@ minicbor = { workspace = true }
 nve-abi = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
+nve-text-input-web = { workspace = true }
 nve-store = { workspace = true }
 nve-web-html-web = { workspace = true }
 

@@ -214,9 +214,9 @@ fn hit_test_recurses_into_visible_child_under_visibility_hidden_parent() {
 }
 
 #[test]
-fn hidden_text_input_collapses_to_zero_layout_no_hit_and_auto_cursor() {
+fn display_none_collapses_to_zero_layout_no_hit_and_auto_cursor() {
     use nve_tables::interaction::CursorKind;
-    use nve_tables::tables::{InputKind, TextInput};
+    use nve_tables::tables::Display;
 
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
@@ -237,13 +237,9 @@ fn hidden_text_input_collapses_to_zero_layout_no_hit_and_auto_cursor() {
         let sib = tx.create();
         tx.set_children(NodeId::ROOT, &[bare, sized, sib]);
 
-        tx.edit::<TextInput>(bare)
-            .input_kind(InputKind::Hidden)
-            .value("secret");
-        tx.edit::<TextInput>(sized)
-            .input_kind(InputKind::Hidden)
-            .value("secret-sized");
+        tx.edit::<Layout>(bare).display(Display::None);
         tx.edit::<Layout>(sized)
+            .display(Display::None)
             .width(Length::points(200.0))
             .height(Length::points(40.0));
         tx.edit::<Interaction>(sized)
@@ -261,20 +257,20 @@ fn hidden_text_input_collapses_to_zero_layout_no_hit_and_auto_cursor() {
 
     for id in [hidden_bare, hidden_sized] {
         let r = backend.layout_of(id).expect("layout entry exists");
-        assert_eq!((r.width, r.height), (0.0, 0.0), "InputKind::Hidden must lay out as 0x0");
+        assert_eq!((r.width, r.height), (0.0, 0.0), "Display::None must lay out as 0x0");
         assert!(!backend.is_interaction_target(&store, id));
         assert_eq!(backend.effective_cursor(&store, id), CursorKind::Auto);
     }
-    // Sibling starts at y=0 because both hidden inputs take 0 space in flow.
+    // Sibling starts at y=0 because both hidden nodes take 0 space in flow.
     let sib_r = backend.layout_of(sibling).expect("sibling layout");
     assert_eq!((sib_r.x, sib_r.y, sib_r.width, sib_r.height), (0.0, 0.0, 120.0, 30.0));
     assert_eq!(backend.hit_test(&store, 10.0, 10.0), Some(sibling));
     assert_eq!(backend.hit_test_interaction(&store, 10.0, 10.0), Some(sibling));
 
-    // Toggling `InputKind::Hidden -> InputKind::Text` re-triggers layout via `#[effect(layout, paint, semantics)]`.
+    // Toggling `Display::None -> Display::Flex` re-triggers layout.
     {
         let mut tx = store.tx();
-        tx.edit::<TextInput>(hidden_sized).input_kind(InputKind::Text);
+        tx.edit::<Layout>(hidden_sized).display(Display::Flex);
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).unwrap();

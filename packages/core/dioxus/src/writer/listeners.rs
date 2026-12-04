@@ -7,9 +7,8 @@ use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue};
 use nve_abi::table::TableKey;
 use nve_abi::{
     DragDropEvent, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ScrollEvent,
-    TextInputEvent,
 };
-use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, TextInput};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll};
 use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore, NveTable, TableSlot, Transaction};
 
 use crate::table_attr::{TableAttr, TableWriter};
@@ -224,17 +223,6 @@ impl StoreMutationTx<'_, '_> {
             "blur" | "onblur" => toggle!(Interaction, InteractionEvent::Blur),
             "keydown" | "onkeydown" => toggle!(Interaction, InteractionEvent::KeyDown),
             "keyup" | "onkeyup" => toggle!(Interaction, InteractionEvent::KeyUp),
-            "change" | "onchange" | "input" | "oninput" => toggle!(TextInput, TextInputEvent::Change),
-            "submit" | "onsubmit" => toggle!(TextInput, TextInputEvent::Submit),
-            "compositionstart" | "oncompositionstart" => {
-                toggle!(TextInput, TextInputEvent::CompositionStart)
-            }
-            "compositionupdate" | "oncompositionupdate" => {
-                toggle!(TextInput, TextInputEvent::CompositionUpdate)
-            }
-            "compositionend" | "oncompositionend" => {
-                toggle!(TextInput, TextInputEvent::CompositionEnd)
-            }
             "scroll" | "onscroll" => toggle!(Scroll, ScrollEvent::Scroll),
             "layout" | "onlayout" => toggle!(Layout, LayoutEvent::Layout),
             "dragstart" | "ondragstart" => toggle!(DragDrop, DragDropEvent::DragStart),

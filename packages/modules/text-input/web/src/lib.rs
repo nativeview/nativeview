@@ -19,6 +19,7 @@ use nve_backend_web::{
 use nve_store::{NodeStore, NveTable, TableSlot};
 use nve_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
+    TextInputEventBufExt,
 };
 
 pub use sync::{
@@ -232,6 +233,18 @@ impl WebTableSystem for TextInputWebSystem {
     ) -> bool {
         store.has::<TextInput>(node)
             || state.listens_slot(TextInput::slot(), node, TextInputEvent::Submit.event_id())
+    }
+
+    fn push_submit_replay(
+        &self,
+        surface_id: SurfaceId,
+        node: NodeId,
+        ts: TimestampUs,
+        value: &str,
+        out: &mut EventBatchBuf,
+    ) -> bool {
+        out.push_submit(surface_id, node, ts, value);
+        true
     }
 
     #[inline]

@@ -35,7 +35,6 @@ public final class EventRingWriter {
             | NveAbi.EVENT_FLAG_KEY_SPLIT_BYTES;
 
     private static final long TABLE_INTERACTION = NveAbi.TABLE_INTERACTION.value();
-    private static final long TABLE_TEXT_INPUT = NveAbi.TABLE_TEXT_INPUT.value();
     private static final long TABLE_SCROLL = NveAbi.TABLE_SCROLL.value();
     private static final long TABLE_LAYOUT = NveAbi.TABLE_LAYOUT.value();
     private static final long TABLE_CUSTOM = NveAbi.TABLE_CUSTOM.value();
@@ -214,19 +213,6 @@ public final class EventRingWriter {
     public EventRingWriter wheel(int nodeId, long timestampUs, float deltaX, float deltaY, int flags) {
         return writeEvent(TABLE_INTERACTION, NveAbi.INTERACTION_EVENT_WHEEL, nodeId, timestampUs, flags & ~INTERNAL_FRAMING_MASK,
                 Float.floatToRawIntBits(deltaX), Float.floatToRawIntBits(deltaY), 0, 0, 0, 0, 0, 0);
-    }
-
-    public EventRingWriter textChange(int nodeId, long timestampUs, String text) {
-        return tableEventText(TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_CHANGE, nodeId, timestampUs, 0, 0, 0, 0, 0, 0, 0, text);
-    }
-
-    public EventRingWriter submit(int nodeId, long timestampUs, String text) {
-        return tableEventText(TABLE_TEXT_INPUT, NveAbi.TEXT_INPUT_EVENT_SUBMIT, nodeId, timestampUs, 0, 0, 0, 0, 0, 0, 0, text);
-    }
-
-    /** IME composition event ({@code NveAbi.TEXT_INPUT_EVENT_COMPOSITION_*}). */
-    public EventRingWriter composition(int textInputEvent, int nodeId, long timestampUs, String text) {
-        return tableEventText(TABLE_TEXT_INPUT, textInputEvent, nodeId, timestampUs, 0, 0, 0, 0, 0, 0, 0, text);
     }
 
     /** Scroll offset plus content size. */

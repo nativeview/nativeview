@@ -72,6 +72,7 @@ nve-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"] }
 
 [dev-dependencies]
 nve-canvas = { workspace = true }
+nve-text-input = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
 nve-wire = { workspace = true, features = ["client", "server"] }

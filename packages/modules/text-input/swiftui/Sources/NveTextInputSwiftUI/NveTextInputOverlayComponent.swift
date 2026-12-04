@@ -81,7 +81,7 @@ public struct NveTextInputProps: Equatable, Sendable {
             inputMode: NveTextInputApple.NveInputMode(rawValue: modeRaw) ?? .text,
             autofill: autofillRaw.flatMap(NveTextInputApple.NveAutofillHint.init(rawValue:)),
             maxLength: Int(table.u32(row, NveTextInputTables.TextInput.maxLength) ?? 0),
-            valueGen: tables.scene.facts.valueGenerationAt(UInt32(nodeIndex))
+            valueGen: table.u32(row, NveTextInputTables.TextInput.valueGen) ?? 0
         )
     }
 }
@@ -280,6 +280,17 @@ public extension NveSceneStore {
                   let span = table.str(row, NveTextInputTables.TextInput.value)
             else { return nil }
             return tables.scene.text(span) ?? ""
+        } ?? nil
+    }
+
+    /// Reads the latest app-published `nve.text_input.value_gen` for `nodeId` (if still live).
+    func textInputValueGen(for nodeId: NodeId) -> UInt32? {
+        withTables { tables -> UInt32? in
+            guard let index = tables.scene.index(of: nodeId),
+                  let table = tables.scene.table(key: NveTextInputTables.TextInput.key),
+                  let row = tables.row(table, index)
+            else { return nil }
+            return table.u32(row, NveTextInputTables.TextInput.valueGen) ?? 0
         } ?? nil
     }
 }

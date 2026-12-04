@@ -1,10 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart'
-    hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
 import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
+
+final _textInputShape = TableShape(
+  TextInputTable.key,
+  TextInputTable.words,
+  !TextInputTable.dense,
+  TextInputTable.defaults,
+);
 
 final class _FakeController extends ChangeNotifier implements NveCanvasController {
   _FakeController(this._scene, {this.synchronous = true});
@@ -99,12 +105,12 @@ int _addInput(
 }) {
   final n = b.node(rect, parent: parent);
   b
-    ..str(textInputShape, n, TextInputTable.value, value)
-    ..str(textInputShape, n, TextInputTable.placeholder, placeholder);
-  if (maxLength > 0) b.optBits(textInputShape, n, TextInputTable.maxLength, maxLength);
-  if (listeners != 0) b.events(textInputShape, n, TextInputTable.eventsWord, listeners);
+    ..str(_textInputShape, n, TextInputTable.value, value)
+    ..str(_textInputShape, n, TextInputTable.placeholder, placeholder);
+  if (maxLength > 0) b.optBits(_textInputShape, n, TextInputTable.maxLength, maxLength);
+  if (listeners != 0) b.events(_textInputShape, n, TextInputTable.eventsWord, listeners);
   if (disabled) b.bits(interactionShape, n, InteractionTable.disabled, 1);
-  if (valueGen != 0) b.valueGeneration(n, valueGen);
+  if (valueGen != 0) b.bits(_textInputShape, n, TextInputTable.valueGen, valueGen);
   return n;
 }
 

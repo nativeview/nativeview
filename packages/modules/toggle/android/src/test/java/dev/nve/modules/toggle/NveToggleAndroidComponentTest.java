@@ -96,8 +96,7 @@ public final class NveToggleAndroidComponentTest {
         s1.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
                 .set(2, NveToggleTables.Toggle.CHECKED, true);
         s1.primary(2, 0);
-        s1.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
-                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        s1.boxKind(4, NveRuntimeAbi.BOX_KIND_NONE);
         renderer.apply(s1.reader(), host);
 
         final View view = renderer.viewOf(s1.id(2));
@@ -113,8 +112,7 @@ public final class NveToggleAndroidComponentTest {
         s2.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
                 .set(2, NveToggleTables.Toggle.CHECKED, true);
         s2.primary(2, 0);
-        s2.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
-                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        s2.boxKind(4, NveRuntimeAbi.BOX_KIND_NONE);
         s2.setDirty(new int[] {3});
         renderer.apply(s2.reader(), host);
         assertEquals("child-only dirty={3} defers parent toggle", 0, countNonZeroPixels(drawBitmap(view, 60, 32)));
@@ -127,8 +125,7 @@ public final class NveToggleAndroidComponentTest {
         s3.table(NveToggleTables.Toggle.KEY, NveToggleTables.Toggle.WORDS, false)
                 .set(2, NveToggleTables.Toggle.CHECKED, true);
         s3.primary(2, 0);
-        s3.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
-                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.HIDDEN);
+        s3.boxKind(4, NveRuntimeAbi.BOX_KIND_NONE);
         final PackedTable layout3 = s3.table(NveTables.Layout.KEY, NveTables.Layout.WORDS, false);
         layout3.set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE).dirtyOwners(s3.id(3));
         s3.setDirty(new int[0]);
@@ -136,7 +133,7 @@ public final class NveToggleAndroidComponentTest {
         assertTrue("Layout table-only dirty owner re-syncs parent toggle",
                 countNonZeroPixels(drawBitmap(view, 60, 32)) > 400);
 
-        // Frame 4: table-only TextInput.INPUT_KIND change on child 4 (HIDDEN -> TEXT, dirty = empty) -> defers again!
+        // Frame 4: table-only Layout.DISPLAY change on child 4 (NONE -> FLEX, dirty = empty) -> defers again!
         final TestScene s4 = new TestScene(16, 4L, 1)
                 .node(2, 1, 0f, 0f, 60f, 32f)
                 .node(3, 2, 0f, 0f, 10f, 10f)
@@ -145,13 +142,12 @@ public final class NveToggleAndroidComponentTest {
                 .set(2, NveToggleTables.Toggle.CHECKED, true);
         s4.primary(2, 0);
         s4.table(NveTables.Layout.KEY, NveTables.Layout.WORDS, false)
-                .set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE);
-        s4.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS, false)
-                .set(4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.TEXT)
+                .set(3, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE)
+                .set(4, NveTables.Layout.DISPLAY, NveTables.Values.Display.FLEX)
                 .dirtyOwners(s4.id(4));
         s4.setDirty(new int[0]);
         renderer.apply(s4.reader(), host);
-        assertEquals("TextInput table-only dirty owner re-syncs parent toggle",
+        assertEquals("Layout table-only dirty owner re-syncs parent toggle",
                 0, countNonZeroPixels(drawBitmap(view, 60, 32)));
     }
 }

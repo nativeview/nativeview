@@ -154,13 +154,6 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .overscroll_behavior_y(OverscrollBehavior::None)
         .overflow_anchor(OverflowAnchor::None)
         .virtual_total_height(Some(4000.0));
-    tx.edit::<TextInput>(n)
-        .value("abc")
-        .placeholder("Type...")
-        .multiline(true)
-        .autofill(Some(crate::AutofillHint::Email))
-        .max_length(Some(128));
-
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -286,14 +279,8 @@ fn core_tables_roundtrip_through_nve2_wire() {
     assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::None);
     assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
 
-    let ti = dst.try_row::<TextInput>(n).unwrap();
-    assert_eq!(ti.value(), "abc");
-    assert!(ti.multiline());
-    assert_eq!(ti.autofill(), Some(crate::AutofillHint::Email));
-    assert_eq!(ti.max_length(), Some(128));
-
-    // Primary slot derived uniformly from RealizationOrder (TextInput beats Scroll/TextContent).
-    assert_eq!(dst.primary_slot(n), TextInput::slot());
+    // Primary slot derived uniformly from RealizationOrder (TextContent beats non-realizing modifiers).
+    assert_eq!(dst.primary_slot(n), TextContent::slot());
 }
 
 #[test]

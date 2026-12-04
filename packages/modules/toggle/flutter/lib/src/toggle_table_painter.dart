@@ -20,23 +20,8 @@ final class NveToggleTablePainter extends NveTablePainter {
     ..style = PaintingStyle.fill
     ..isAntiAlias = true;
 
-  int _resolvedEpoch = -1;
-  int _resolvedLayoutHash = 0;
-  bool _slotResolved = false;
-  int _inputSlot = -1;
-
   @override
   Key64 get tableKey => ToggleTable.key;
-
-  TableReader? _textInputTable(SceneReader s) {
-    if (!_slotResolved || _resolvedEpoch != s.sceneEpoch || _resolvedLayoutHash != s.tableLayoutHash) {
-      _resolvedEpoch = s.sceneEpoch;
-      _resolvedLayoutHash = s.tableLayoutHash;
-      _slotResolved = true;
-      _inputSlot = s.findTable(TextInputTable.key)?.slot ?? -1;
-    }
-    return _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
-  }
 
   /// Walks `s.children(index)` directly (zero-copy `Uint32List`, sees inline children and
   /// paragraph roots) matching `ToggleSkiaSystem`.
@@ -46,14 +31,9 @@ final class NveToggleTablePainter extends NveTablePainter {
     if (rawKids.isEmpty) {
       return false;
     }
-    final textInput = _textInputTable(s);
     for (var i = 0; i < rawKids.length; i++) {
       final child = s.indexOf(rawKids[i]);
       if (child <= 0 || tree.isDisplayNone(child)) {
-        continue;
-      }
-      final inputRow = s.rowOf(textInput, child);
-      if (inputRow >= 0 && textInput!.enumValue(inputRow, TextInputTable.inputKind) == NveInputKind.hidden) {
         continue;
       }
       return true;

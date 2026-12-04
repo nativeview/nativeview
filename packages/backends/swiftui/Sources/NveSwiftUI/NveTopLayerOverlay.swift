@@ -241,7 +241,6 @@ public extension NveSceneStore {
         default: break
         }
         if let overlayRole, overlayRole != .none { return overlayRole }
-        if t.isLink(i) { return .link }
         if t.isInteractive(i) { return .button }
         if t.isScroll(i) { return .scrollView }
         if t.text(i) != nil {

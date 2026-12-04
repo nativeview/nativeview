@@ -8,9 +8,9 @@ use crate::table::{TableKey, Word};
 
 use super::{
     drag_event_forbids_payload_bytes, DragDropEvent, EventEnum, InteractionEvent, LayoutEvent,
-    NveEvent, NveEventBatch, ScrollEvent, TextInputEvent, MAX_DRAG_PAYLOAD_BYTES,
-    NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP,
-    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
+    NveEvent, NveEventBatch, ScrollEvent, MAX_DRAG_PAYLOAD_BYTES, NVE_EVENT_INLINE_KEY_CAP,
+    NVE_EVENT_SIZE, NVE_TABLE_CUSTOM, NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION,
+    NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
 };
 
 /// Validation errors returned at [`ValidatedEvents`] FFI/wire ingress.
@@ -497,7 +497,6 @@ impl<'a> ValidatedEvent<'a> {
     }
 
     #[inline(always)] pub fn interaction(&self) -> Option<InteractionEvent> { self.as_event(NVE_TABLE_INTERACTION) }
-    #[inline(always)] pub fn text_input(&self) -> Option<TextInputEvent> { self.as_event(NVE_TABLE_TEXT_INPUT) }
     #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NVE_TABLE_SCROLL) }
     #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NVE_TABLE_LAYOUT) }
     /// A non-composing, non-repeat `KeyDown` of a [`crate::CLOSE_REQUEST_KEYS`] key: left

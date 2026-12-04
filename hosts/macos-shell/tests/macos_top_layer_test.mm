@@ -4,6 +4,7 @@
 // overlay owns the close request) and never a host `close`, pointer-DOWN light dismiss vs modal
 // barrier vs MANUAL toast pass-through, and keep-alive across close / reopen.
 #include <nve/generated/nve_scene_facts.generated.hpp>
+#include <nve/text_input/nve_text_input_tables.generated.h>
 
 #include "macos_test_support.hpp"
 
@@ -13,6 +14,7 @@
 namespace {
 
 constexpr uint32_t kCard = 2u, kOverlay = 4u, kBgField = 7u, kModalField = 8u;
+constexpr uint8_t kTextInputSlot = 28u;
 /// rgba(0, 0, 255, 128) packed `r | g<<8 | b<<16 | a<<24`.
 constexpr uint32_t kScrimRgba = 0x80FF0000u;
 /// Modality comes from `NVE_OVERLAY_LAYER_MODAL`; these are the dialog's options.
@@ -32,7 +34,13 @@ std::array<uint32_t, N> defaults(const uint32_t (&d)[N]) {
 NSData *overlay_scene(uint64_t rev, uint32_t flags, uint8_t layer) {
   Nve2FrameBuilder b(rev);
   if (rev == 1u) {
-    b.declare_core_tables().create_nodes({1u, kCard, 3u, kOverlay, 5u, 6u, kBgField, kModalField});
+    b.declare_core_tables()
+        .declare({Key64{NVE_TABLE_TEXT_INPUT_KEY}, Key64{NVE_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
+                  NVE_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NVE_TABLE_TEXT_INPUT_FLAGS),
+                  NVE_TABLE_TEXT_INPUT_DEFAULTS, NVE_TABLE_TEXT_INPUT_WORD_EFFECTS,
+                  NVE_TABLE_TEXT_INPUT_STR_WORDS, NVE_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nve.text_input",
+                  static_cast<uint8_t>(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
+        .create_nodes({1u, kCard, 3u, kOverlay, 5u, 6u, kBgField, kModalField});
     auto lay = defaults(NVE_TABLE_LAYOUT_DEFAULTS);
     b.patch(slot(NVE_TABLE_LAYOUT_KEY), kCard,
             set_field(lay, NVE_TABLE_LAYOUT_WIDTH, 0x42C80000u) | set_field(lay, NVE_TABLE_LAYOUT_HEIGHT, 0x42480000u), lay);
@@ -49,8 +57,13 @@ NSData *overlay_scene(uint64_t rev, uint32_t flags, uint8_t layer) {
             vis);
     for (const uint32_t field : {kBgField, kModalField}) {
       const auto input = defaults(NVE_TABLE_TEXT_INPUT_DEFAULTS);
-      b.patch(slot(NVE_TABLE_TEXT_INPUT_KEY), field, 0u, input);
-      b.set_string(slot(NVE_TABLE_TEXT_INPUT_KEY), field, NVE_TABLE_TEXT_INPUT_VALUE.word, "draft");
+      b.patch(kTextInputSlot, field, 0u, input);
+      b.set_string(kTextInputSlot, field, NVE_TABLE_TEXT_INPUT_VALUE.word, "draft");
+      auto inter = defaults(NVE_TABLE_INTERACTION_DEFAULTS);
+      b.patch(slot(NVE_TABLE_INTERACTION_KEY), field,
+              set_field(inter, NVE_TABLE_INTERACTION_FOCUSABLE, 1u) |
+                  set_field(inter, NVE_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, 1u),
+              inter);
     }
     b.set_string(slot(NVE_TABLE_TEXT_KEY), 3u, NVE_TABLE_TEXT_TEXT.word, "Background");
     b.set_string(slot(NVE_TABLE_TEXT_KEY), 5u, NVE_TABLE_TEXT_TEXT.word, "Portal content");

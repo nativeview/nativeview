@@ -463,7 +463,7 @@ impl WireDecoder {
         let key = Key64::from_halves(r.u32()?, r.u32()?);
         let schema_hash = r.u32()? as u64 | (r.u32()? as u64) << 32;
         let packed = r.u32()?;
-        let (wire_slot, storage_raw, flags, words) = (
+        let (wire_slot, storage_raw, flags_lo, words) = (
             packed as u8,
             (packed >> 8) as u8,
             (packed >> 16) as u8,
@@ -471,11 +471,12 @@ impl WireDecoder {
         );
         let str_words = r.u32()?;
         let resource_words = r.u32()?;
-        let priority_raw = r.u32()?;
-        if priority_raw > u8::MAX as u32 {
+        let priority_and_flags_hi = r.u32()?;
+        if (priority_and_flags_hi >> 16) != 0 {
             return Err(WireError::SchemaMismatch { key: key.0 });
         }
-        let realization_priority = priority_raw as u8;
+        let realization_priority = (priority_and_flags_hi & 0xFF) as u8;
+        let flags = (flags_lo as u16) | (((priority_and_flags_hi >> 8) as u16) << 8);
         if words == 0 || words > 32 || wire_slot as usize >= MAX_TABLE_SLOTS {
             return Err(WireError::BadMask {
                 mask: 0,

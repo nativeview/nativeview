@@ -5,7 +5,7 @@
 //
 //   ROOT(1) -> clip(2, 100x60, overflow hidden) -> [
 //     trigger(3, 80x24, focusable, press, debug id "trigger"),
-//     modal(4, closed, layer MODAL, 200x120) -> [modal_btn(5, focusable, press), field(6, text input "draft")],
+//     modal(4, closed, layer MODAL, 200x120) -> [modal_btn(5, focusable, press), field(6, focusable)],
 //     popover(7, closed, layer POPOVER, 120x32 at (250, 240), anchored to "trigger"),
 //   ]
 //
@@ -57,7 +57,9 @@ struct TopLayerScene {
     focusable_button(w, kModalBtn);
     w.create(kField);
     size(w, kField, 120.0f, 28.0f);
-    w.set_str(kField, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "draft");
+    w.set_bool(kField, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+    w.set_events(kField, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD,
+                 NVE_INTERACTION_EVENT_SET_FOCUS | NVE_INTERACTION_EVENT_SET_BLUR);
     const uint32_t modal_kids[] = {kModalBtn, kField};
     w.set_children(kModal, modal_kids);
 

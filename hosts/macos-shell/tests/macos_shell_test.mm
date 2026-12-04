@@ -624,7 +624,7 @@ int main() {
     // 7d. Track 1B-1d uniform 64-byte `NveEvent` bridge: interaction, text, scroll, key, and custom `NveBinValue`.
     {
       nve::host::OwnedEvents evs;
-      CHECK(evs.push_text_change(7u, 2u, 100u, "hello"));
+      CHECK(evs.push_table_event_text(NVE_TABLE_TEXT_INPUT_KEY, 7u, 2u, 100u, NVE_TEXT_INPUT_EVENT_CHANGE, "hello"));
       CHECK(evs.push_scroll(7u, 4u, 200u, 10.0f, 20.0f, 300.0f, 400.0f));
       CHECK(evs.push_key(7u, 2u, 300u, NVE_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
       nve::host::BinWriter bin;

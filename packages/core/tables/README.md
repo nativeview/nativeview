@@ -1,18 +1,19 @@
 # `nve-tables`
 
-Stateless cross-platform core word tables, pure value types, and resources (`packages/core/tables`, **Core layer**): layout extensions, paint/gradients, box shadows, transforms, media queries, input hints, keyboard insets, and interaction states. Zero CSS/HTML formatting (that lives in `nve-backend-web`).
+Stateless cross-platform core word tables, pure value types, and resources (`packages/core/tables`, **Core layer**): layout extensions, paint/gradients, box shadows, transforms, media queries, keyboard insets, and interaction states. Zero CSS/HTML formatting (that lives in `nve-backend-web`).
 
 ## Key Public API
 
 - `interaction::{InteractionState, CursorKind, StateStyleRule}`
 - `layout_ext::{LayoutExt, GridLayout, PositionMode}`, `paint::{BackgroundFill, LinearGradient}`, `transform::Transform2D`
-- `tables::*` (`Layout`, `Visual`, `Typography`, …), `input_hints::{AutofillHint, InputMode}`, `keyboard::KeyboardInsets`, `media::MediaQuery`
+- `tables::*` (`Layout`, `Visual`, `Typography`, …), `keyboard::KeyboardInsets`, `media::MediaQuery`
 
 ```rust
-use nve_tables::{AutofillHint, InputMode};
+use nve_tables::interaction::{CursorKind, InteractionState};
 
-let hint = AutofillHint::Email;
-let mode = InputMode::Email;
+let cursor = CursorKind::Pointer;
+let state = InteractionState::HOVER;
+assert!(!state.is_empty() && cursor == CursorKind::Pointer);
 ```
 
 ## Dependency Invariants

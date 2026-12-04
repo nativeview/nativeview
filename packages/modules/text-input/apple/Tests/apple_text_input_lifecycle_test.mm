@@ -1,5 +1,5 @@
 // Extended Apple (`nve::text_input_apple`) lifecycle, chrome-only incremental update, silent-IME,
-// VoiceOver/NSAccessibility, `SceneFact::ValueGeneration`, and teardown safety tests.
+// VoiceOver/NSAccessibility, `nve.text_input.value_gen`, and teardown safety tests.
 
 #import "NveAppleTextInputPlugin.h"
 #import "NveMacInputField.h"
@@ -29,6 +29,24 @@ void check_true(bool cond, const char *expr, int line) {
 #define EXPECT(cond) check_true((cond), #cond, __LINE__)
 
 uint8_t core_slot(uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); }
+
+constexpr uint8_t kTextInputSlot = 20u;
+
+void declare_tables_with_text_input(Nve2FrameBuilder &b) {
+  b.declare_core_tables().declare({
+      Key64{NVE_TABLE_TEXT_INPUT_KEY},
+      Key64{NVE_TABLE_TEXT_INPUT_SCHEMA_HASH},
+      kTextInputSlot,
+      NVE_TABLE_TEXT_INPUT_DENSE == 0,
+      static_cast<uint16_t>(NVE_TABLE_TEXT_INPUT_FLAGS),
+      NVE_TABLE_TEXT_INPUT_DEFAULTS,
+      NVE_TABLE_TEXT_INPUT_WORD_EFFECTS,
+      NVE_TABLE_TEXT_INPUT_STR_WORDS,
+      NVE_TABLE_TEXT_INPUT_RESOURCE_WORDS,
+      "nve.text_input",
+      static_cast<uint8_t>(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY),
+  });
+}
 
 /// Counting decorator over `make_text_input_view_component()` proving each mount / chrome-only /
 /// table-only / combined update invokes `update_view` at most once per sync pass.
@@ -90,7 +108,8 @@ void test_chrome_only_incremental_updates_and_single_update_view() {
   // Frame 1: root(1) -> container(2, typography #112233, 18pt) -> input(3, no own typography).
   {
     Nve2FrameBuilder b(1u);
-    b.declare_core_tables().create_nodes({1u, 2u, 3u});
+    declare_tables_with_text_input(b);
+    b.create_nodes({1u, 2u, 3u});
     std::array<uint32_t, NVE_TABLE_TYPOGRAPHY_WORDS> typ{};
     std::copy(std::begin(NVE_TABLE_TYPOGRAPHY_DEFAULTS), std::end(NVE_TABLE_TYPOGRAPHY_DEFAULTS), typ.begin());
     const uint32_t tMask = set_field(typ, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF332211u) |
@@ -100,9 +119,9 @@ void test_chrome_only_incremental_updates_and_single_update_view() {
 
     std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> ti{};
     std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), ti.begin());
-    b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 3u, 0u, ti);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 3u, NVE_TABLE_TEXT_INPUT_VALUE.word, "hello");
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 3u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Name");
+    b.patch(kTextInputSlot, 3u, 0u, ti);
+    b.set_string(kTextInputSlot, 3u, NVE_TABLE_TEXT_INPUT_VALUE.word, "hello");
+    b.set_string(kTextInputSlot, 3u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Name");
     b.set_children(1u, {2u}).set_children(2u, {3u});
     const auto raw = b.finish();
     EXPECT([v.nveHost submitNve2Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
@@ -180,7 +199,7 @@ void test_chrome_only_incremental_updates_and_single_update_view() {
     std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis{};
     std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis.begin());
     b.patch(core_slot(NVE_TABLE_VISUAL_KEY), 3u, set_field(vis, NVE_TABLE_VISUAL_OPACITY, f32_bits(0.8f)), vis);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 3u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Updated");
+    b.set_string(kTextInputSlot, 3u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Updated");
     const auto raw = b.finish();
     EXPECT([v.nveHost submitNve2Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
   }
@@ -213,16 +232,17 @@ struct SilentImeApp {
     Nve2FrameBuilder b(frame_id);
     if (!app->built) {
       app->built = true;
-      b.declare_core_tables().create_nodes({1u, kInput});
+      declare_tables_with_text_input(b);
+      b.create_nodes({1u, kInput});
       std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> ti{};
       std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), ti.begin());
-      b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInput, 0u, ti);
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInput, NVE_TABLE_TEXT_INPUT_VALUE.word, app->value);
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInput, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, app->placeholder);
+      b.patch(kTextInputSlot, kInput, 0u, ti);
+      b.set_string(kTextInputSlot, kInput, NVE_TABLE_TEXT_INPUT_VALUE.word, app->value);
+      b.set_string(kTextInputSlot, kInput, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, app->placeholder);
       b.set_children(1u, {kInput});
     } else {
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInput, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, app->placeholder);
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInput, NVE_TABLE_TEXT_INPUT_VALUE.word, app->value);
+      b.set_string(kTextInputSlot, kInput, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, app->placeholder);
+      b.set_string(kTextInputSlot, kInput, NVE_TABLE_TEXT_INPUT_VALUE.word, app->value);
     }
     app->frame = b.finish();
     return NveBufferSlice{app->frame.data(), app->frame.size()};
@@ -306,7 +326,8 @@ void test_accessibility_voiceover_password_and_multiline() {
   [v registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
 
   Nve2FrameBuilder b(1u);
-  b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u});
+  declare_tables_with_text_input(b);
+  b.create_nodes({1u, 2u, 3u, 4u, 5u});
 
   auto add_ti = [&](uint32_t id, const char *ph, bool sec, bool multi, uint32_t kind) {
     std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> row{};
@@ -314,8 +335,8 @@ void test_accessibility_voiceover_password_and_multiline() {
     const uint32_t mask = set_field(row, NVE_TABLE_TEXT_INPUT_SECURE, sec ? 1u : 0u) |
                           set_field(row, NVE_TABLE_TEXT_INPUT_MULTILINE, multi ? 1u : 0u) |
                           set_field(row, NVE_TABLE_TEXT_INPUT_INPUT_KIND, kind);
-    b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), id, mask, row);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), id, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, ph);
+    b.patch(kTextInputSlot, id, mask, row);
+    b.set_string(kTextInputSlot, id, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, ph);
   };
   add_ti(2u, "Email", false, false, NVE_INPUT_KIND_EMAIL);
   add_ti(3u, "Email", false, false, NVE_INPUT_KIND_EMAIL);
@@ -355,14 +376,16 @@ void test_value_generation_app_reset_roundtrip() {
   RCTNveMacComponentView *v = make_view();
   [v registerTablePlugin:nve::text_input::apple::make_text_input_view_component()];
 
-  // Frame 1: initial publish value="abc" (runtime publishes SceneFact::ValueGeneration = 1).
+  // Frame 1: initial publish value="abc", value_gen=1.
   {
     Nve2FrameBuilder b(1u);
-    b.declare_core_tables().create_nodes({1u, 2u});
+    declare_tables_with_text_input(b);
+    b.create_nodes({1u, 2u});
     std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> row{};
     std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
-    b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, 0u, row);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "abc");
+    const uint32_t mask = set_field(row, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 1u);
+    b.patch(kTextInputSlot, 2u, mask, row);
+    b.set_string(kTextInputSlot, 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "abc");
     b.set_children(1u, {2u});
     const auto raw = b.finish();
     EXPECT([v.nveHost submitNve2Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
@@ -374,31 +397,31 @@ void test_value_generation_app_reset_roundtrip() {
   field.stringValue = @"abcd";
   fire_did_change(field);
 
-  // Frame 2: non-value edit (placeholder only) keeps ValueGeneration == 1 -> must NOT clobber "abcd".
+  // Frame 2: non-value edit (placeholder only) keeps value_gen == 1 -> must NOT clobber "abcd".
   {
     Nve2FrameBuilder b(2u);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Hint");
+    b.set_string(kTextInputSlot, 2u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Hint");
     const auto raw = b.finish();
     EXPECT([v.nveHost submitNve2Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
   }
   EXPECT([field.stringValue isEqualToString:@"abcd"]);
 
-  // Frame 3: detach + re-attach TextInput in one merged pump with the SAME string "abc" bumps
-  // `SceneFact::ValueGeneration` (1 -> 2) without recreating the view; `app_published_with_gen`
-  // MUST snap the native field back to "abc".
+  // Frame 3: bumping `nve.text_input.value_gen` (1 -> 2) with the SAME string "abc" without
+  // recreating the view MUST snap the native field back to "abc".
   {
     Nve2FrameBuilder b(3u);
-    b.detach(core_slot(NVE_TABLE_TEXT_INPUT_KEY), {2u});
     std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> row{};
     std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
-    b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, 0u, row);
-    b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "abc");
+    const uint32_t mask = set_field(row, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 2u);
+    b.patch(kTextInputSlot, 2u, mask, row);
     const auto raw = b.finish();
     EXPECT([v.nveHost submitNve2Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
   }
   __block uint32_t gen3 = 0u;
   EXPECT([v.nveHost withSceneReader:^(const nve::host::SceneReader &scene) {
-    gen3 = scene.facts().value_generation_at(2u);
+    nve::host::BoundTable tbl;
+    tbl.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
+    if (tbl.has(2u)) gen3 = tbl.at(2u).bits(NVE_TABLE_TEXT_INPUT_VALUE_GEN);
   }]);
   EXPECT(gen3 == 2u);
   EXPECT([v nativeViewForNodeId:2u] == field);
@@ -432,17 +455,18 @@ struct DirtyOnBlurApp {
     Nve2FrameBuilder b(frame_id);
     if (!app->built) {
       app->built = true;
-      b.declare_core_tables().create_nodes({1u, kInputA, kInputB});
+      declare_tables_with_text_input(b);
+      b.create_nodes({1u, kInputA, kInputB});
       std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> row{};
       std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
-      b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInputA, 0u, row);
-      b.patch(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInputB, 0u, row);
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInputA, NVE_TABLE_TEXT_INPUT_VALUE.word, "a");
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInputB, NVE_TABLE_TEXT_INPUT_VALUE.word, "b");
+      b.patch(kTextInputSlot, kInputA, 0u, row);
+      b.patch(kTextInputSlot, kInputB, 0u, row);
+      b.set_string(kTextInputSlot, kInputA, NVE_TABLE_TEXT_INPUT_VALUE.word, "a");
+      b.set_string(kTextInputSlot, kInputB, NVE_TABLE_TEXT_INPUT_VALUE.word, "b");
       b.set_children(1u, {kInputA, kInputB});
     } else {
       ++render_after_blur;
-      b.set_string(core_slot(NVE_TABLE_TEXT_INPUT_KEY), kInputB, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word,
+      b.set_string(kTextInputSlot, kInputB, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word,
                    "blur-" + std::to_string(app->blur_seq));
     }
     app->frame = b.finish();

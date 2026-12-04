@@ -119,7 +119,7 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
             inputMode = table.u32(row, TextInput.INPUT_MODE),
             autofill = if (table.isPresent(row, TextInput.AUTOFILL)) table.u32(row, TextInput.AUTOFILL) else null,
             maxLength = table.u32(row, TextInput.MAX_LENGTH),
-            valueGen = scene.facts().valueGenerationAt(nodeIndex),
+            valueGen = table.u32(row, TextInput.VALUE_GEN),
             listeners = table.events(row, TextInput.EVENTS_WORD),
         )
     }

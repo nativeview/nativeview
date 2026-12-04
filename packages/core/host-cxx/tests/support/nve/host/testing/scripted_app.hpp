@@ -91,9 +91,6 @@ class ScriptedApp {
   [[nodiscard]] size_t count(NveInteractionEvent kind, uint32_t node = 0u) const noexcept {
     return count(NVE_TABLE_INTERACTION, static_cast<uint32_t>(kind), node);
   }
-  [[nodiscard]] size_t count(NveTextInputEvent kind, uint32_t node = 0u) const noexcept {
-    return count(NVE_TABLE_TEXT_INPUT, static_cast<uint32_t>(kind), node);
-  }
   [[nodiscard]] size_t count(NveScrollEvent kind, uint32_t node = 0u) const noexcept {
     return count(NVE_TABLE_SCROLL, static_cast<uint32_t>(kind), node);
   }
@@ -112,9 +109,6 @@ class ScriptedApp {
   }
   [[nodiscard]] const RecordedEvent* last(NveInteractionEvent kind) const noexcept {
     return last(NVE_TABLE_INTERACTION, static_cast<uint32_t>(kind));
-  }
-  [[nodiscard]] const RecordedEvent* last(NveTextInputEvent kind) const noexcept {
-    return last(NVE_TABLE_TEXT_INPUT, static_cast<uint32_t>(kind));
   }
   [[nodiscard]] const RecordedEvent* last(NveScrollEvent kind) const noexcept {
     return last(NVE_TABLE_SCROLL, static_cast<uint32_t>(kind));

@@ -8,9 +8,8 @@ use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId,
 use nve_engine::Viewport;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeStore};
-use nve_tables::tables::{
-    register_core_tables, Display, InputKind, Interaction, Layout, TextInput,
-};
+use nve_tables::tables::{register_core_tables, Display, Interaction, Layout};
+use nve_text_input::{InputKind, TextInput};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 mod common;
@@ -188,10 +187,11 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
                 for id in [10u32, 11, 12, 13] {
                     let _ = tx.create_at(NodeId::new(id, 0));
                 }
-                // Node 10: bare TextInput { input_kind: Hidden, value: "secret" } (no Layout::display)
+                // Node 10: hidden TextInput (`InputKind::Hidden` + `Display::None`, as emitted by `nve_ui::TextInput`)
                 tx.edit::<TextInput>(NodeId::new(10, 0))
                     .input_kind(InputKind::Hidden)
                     .value("secret");
+                tx.edit::<Layout>(NodeId::new(10, 0)).display(Display::None);
                 tx.edit::<Interaction>(NodeId::new(10, 0)).listeners(
                     EventSet::one(InteractionEvent::Press)
                         .with(InteractionEvent::Focus)

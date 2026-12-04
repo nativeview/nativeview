@@ -26,6 +26,7 @@ nve-linking = { workspace = true }
 nve-progress = { workspace = true }
 nve-shortcuts = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 nve-toggle = { workspace = true }
 nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }
 nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }

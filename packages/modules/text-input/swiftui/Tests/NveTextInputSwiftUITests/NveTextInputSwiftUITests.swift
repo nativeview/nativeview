@@ -342,8 +342,8 @@ final class NveTextInputSwiftUITests: XCTestCase {
         ) {
             NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.value, plainVal)
             NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.placeholder, plainPh)
+            NveSwiftUISceneDouble.put(&$0, NveTextInputTables.TextInput.valueGen, UInt32(1))
         }
-        d.valueGenerations[plain.index] = 1
 
         let pwdVal = d.intern("s3cr3t")
         let pwdPh = d.intern("Password")
@@ -367,7 +367,7 @@ final class NveTextInputSwiftUITests: XCTestCase {
         let descs = controller.store.textInputs()
         XCTAssertEqual(descs.count, 2)
         XCTAssertEqual(descs[0].props.valueGen, 1)
-        XCTAssertEqual(controller.store.valueGeneration(for: UInt64(plain.raw)), 1)
+        XCTAssertEqual(controller.store.textInputValueGen(for: plain), 1)
         XCTAssertTrue(descs[1].props.secure)
         XCTAssertFalse(descs[1].props.multiline)
         let a11yById = Dictionary(uniqueKeysWithValues: controller.store.accessibilityElements().map { ($0.id, $0) })
@@ -399,7 +399,7 @@ final class NveTextInputSwiftUITests: XCTestCase {
         XCTAssertEqual(pwdField.stringValue, "s3cr3t")
         XCTAssertNil(firstSubview(of: NSTextView.self, in: hostPwd), "password + multiline must never mount NSTextView")
 
-        // 3. Finding #4: SceneFact::ValueGeneration app-reset round-trip through live `updateNSView`.
+        // 3. Finding #4: `nve.text_input.value_gen` app-reset round-trip through live `updateNSView`.
         let coord = try XCTUnwrap(plainField.delegate as? NveMacTextInputRepresentable.Coordinator)
         // Simulate async/non-echoing user edit "abcd" while app keeps "abc" at gen 1.
         _ = coord.state.handleUserEdit(newText: "abcd", hasMarkedText: false, markedText: nil)
@@ -409,11 +409,18 @@ final class NveTextInputSwiftUITests: XCTestCase {
         hostPlain.layoutSubtreeIfNeeded()
         XCTAssertEqual(plainField.stringValue, "abcd")
 
-        // Bump ValueGeneration -> 2 with same value="abc" -> updateNSView MUST snap back to "abc".
-        d.valueGenerations[plain.index] = 2
+        // Bump `nve.text_input.value_gen` -> 2 with same value="abc" -> updateNSView MUST snap back to "abc".
+        d.edit(
+            NveTextInputTables.TextInput.key, words: NveTextInputTables.TextInput.words,
+            sparse: true, defaults: NveTextInputTables.TextInput.defaults, plain, primary: true
+        ) {
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.value, plainVal)
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.placeholder, plainPh)
+            NveSwiftUISceneDouble.put(&$0, NveTextInputTables.TextInput.valueGen, UInt32(2))
+        }
         d.frameId += 1
         controller.store.sync()
-        XCTAssertEqual(controller.store.valueGeneration(for: UInt64(plain.raw)), 2)
+        XCTAssertEqual(controller.store.textInputValueGen(for: plain), 2)
         let overlaysGen2 = controller.store.sceneOverlays(includeOverlays: true, includeSelectableText: false).overlays
         hostPlain.rootView = comp.makeView(descriptor: overlaysGen2[0], controller: controller)
         hostPlain.layoutSubtreeIfNeeded()

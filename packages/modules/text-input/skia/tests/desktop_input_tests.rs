@@ -400,7 +400,8 @@ impl nve_backend_skia_desktop::DesktopApp for CustomInputsApp {
     }
     fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
         for ev in events.iter() {
-            if ev.text_input() == Some(nve_abi::TextInputEvent::Change) {
+            if nve_text_input::text_input_event(&ev) == Some(nve_text_input::TextInputEvent::Change)
+            {
                 self.text_changes.push((ev.node(), ev.text().to_owned()));
             }
         }
@@ -444,13 +445,14 @@ fn new_custom_session(
 #[test]
 fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_and_copy() {
     use nve_store::{Length, Rgba};
-    use nve_tables::tables::{Layout, Typography, Visual};
+    use nve_tables::tables::{Interaction, Layout, Typography, Visual};
     use nve_text_input::TextInput;
 
     let (mut session, ti) = new_custom_session(true, |tx| {
         let n = NodeId::new(10, 0);
         let _ = tx.create_at(n);
         tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Interaction>(n).focusable(true).captures_text_keys(true);
         tx.edit::<Layout>(n).width(Length::points(240.0)).height(Length::points(36.0));
         tx.edit::<Visual>(n).background(Rgba::rgb(30, 41, 59));
         tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
@@ -501,7 +503,7 @@ fn read_only_blocks_keyboard_and_ime_edits_while_allowing_navigation_selection_a
 #[test]
 fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
     use nve_store::{Length, Rgba};
-    use nve_tables::tables::{FlexDirection, Layout, Typography};
+    use nve_tables::tables::{FlexDirection, Interaction, Layout, Typography};
     use nve_text_input::{InputKind, TextInput};
 
     let (mut session, _ti) = new_custom_session(true, |tx| {
@@ -512,6 +514,7 @@ fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
         tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column);
         tx.set_children(NodeId::ROOT, &[a, b]);
         for n in [a, b] {
+            tx.edit::<Interaction>(n).focusable(true).captures_text_keys(true);
             tx.edit::<Layout>(n).width(Length::points(220.0)).height(Length::points(36.0));
             tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);
         }
@@ -535,13 +538,14 @@ fn password_with_multiline_sanitizes_pasted_newlines_and_tabs() {
 #[test]
 fn submit_canceling_ime_preedit_invalidates_paint_and_a11y_even_when_unhandled() {
     use nve_store::{Length, Rgba};
-    use nve_tables::tables::{Layout, Typography, Visual};
+    use nve_tables::tables::{Interaction, Layout, Typography, Visual};
     use nve_text_input::TextInput;
 
     let (mut session, ti) = new_custom_session(false, |tx| {
         let n = NodeId::new(10, 0);
         let _ = tx.create_at(n);
         tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Interaction>(n).focusable(true).captures_text_keys(true);
         tx.edit::<Layout>(n).width(Length::points(240.0)).height(Length::points(36.0));
         tx.edit::<Visual>(n).background(Rgba::rgb(30, 41, 59));
         tx.edit::<Typography>(n).font_size(14.0).color(Rgba::WHITE);

@@ -62,7 +62,7 @@ typedef struct NveTableDesc {
   const char* name; /* UTF-8, not NUL-terminated in the wire; `name_len` bytes */
   uint32_t name_len;
   uint8_t storage; /* 0 = dense, 1 = sparse */
-  uint8_t flags;   /* `table_flags` bits */
+  uint16_t flags;  /* `table_flags` bits */
   uint8_t words;                /* row width, 1..=32 */
   uint8_t realization_priority; /* 0 = modifier, 1..=255 = realizing component priority */
   uint32_t str_words;          /* bit `i`: word `i` starts a two-word `Str` */

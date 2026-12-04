@@ -2,10 +2,16 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart'
-    hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
 import 'package:nve_text_input_flutter/nve_text_input_flutter.dart';
+
+final _textInputShape = TableShape(
+  TextInputTable.key,
+  TextInputTable.words,
+  !TextInputTable.dense,
+  TextInputTable.defaults,
+);
 
 /// Pure-Dart fake [NveCanvasController] that feeds [SceneBuilder] frames directly to real
 /// [NveCanvasView] + [NveTextInputFlutterOverlay] widgets without loading a native dylib.
@@ -134,27 +140,27 @@ SceneReader _inputScene({
   if (includeInput) {
     final input = b.node(const Rect.fromLTWH(10, 20, 200, 40), parent: root);
     b
-      ..str(textInputShape, input, TextInputTable.value, value)
-      ..str(textInputShape, input, TextInputTable.placeholder, placeholder)
-      ..bits(textInputShape, input, TextInputTable.secure, secure ? 1 : 0)
-      ..bits(textInputShape, input, TextInputTable.multiline, multiline ? 1 : 0)
-      ..bits(textInputShape, input, TextInputTable.readOnly, readOnly ? 1 : 0)
-      ..bits(textInputShape, input, TextInputTable.inputKind, inputKind)
-      ..bits(textInputShape, input, TextInputTable.inputMode, inputMode);
+      ..str(_textInputShape, input, TextInputTable.value, value)
+      ..str(_textInputShape, input, TextInputTable.placeholder, placeholder)
+      ..bits(_textInputShape, input, TextInputTable.secure, secure ? 1 : 0)
+      ..bits(_textInputShape, input, TextInputTable.multiline, multiline ? 1 : 0)
+      ..bits(_textInputShape, input, TextInputTable.readOnly, readOnly ? 1 : 0)
+      ..bits(_textInputShape, input, TextInputTable.inputKind, inputKind)
+      ..bits(_textInputShape, input, TextInputTable.inputMode, inputMode);
     if (autofill != null) {
-      b.optBits(textInputShape, input, TextInputTable.autofill, autofill);
+      b.optBits(_textInputShape, input, TextInputTable.autofill, autofill);
     }
     if (maxLength > 0) {
-      b.optBits(textInputShape, input, TextInputTable.maxLength, maxLength);
+      b.optBits(_textInputShape, input, TextInputTable.maxLength, maxLength);
     }
     if (listeners != 0) {
-      b.events(textInputShape, input, TextInputTable.eventsWord, listeners);
+      b.events(_textInputShape, input, TextInputTable.eventsWord, listeners);
     }
     if (disabled) {
       b.bits(interactionShape, input, InteractionTable.disabled, 1);
     }
     if (valueGen != 0) {
-      b.valueGeneration(input, valueGen);
+      b.bits(_textInputShape, input, TextInputTable.valueGen, valueGen);
     }
   }
   return b.build(frameId: Key64(frameId, 0), sceneEpoch: epoch);
@@ -273,7 +279,7 @@ void main() {
       ..explicit(typographyShape, root, <FieldSpec>[TypographyTable.color, TypographyTable.fontSize])
       ..bits(typographyShape, root, TypographyTable.color, packRgba(255, 0, 0))
       ..f32(typographyShape, root, TypographyTable.fontSize, 10)
-      ..str(textInputShape, input, TextInputTable.placeholder, 'Search');
+      ..str(_textInputShape, input, TextInputTable.placeholder, 'Search');
     final painter = NveScenePainter(tablePainters: <NveTablePainter>[NveTextInputTablePainter()]);
     final px = (await tester.runAsync(
       () => rasterize(100, 100, (c) => painter.paint(c, b.tree(), Offset.zero)),
@@ -287,9 +293,9 @@ void main() {
     final r2 = sb.node(const Rect.fromLTWH(0, 0, 200, 100));
     final pwd = sb.node(const Rect.fromLTWH(0, 0, 100, 40), parent: r2);
     sb
-      ..str(textInputShape, pwd, TextInputTable.value, 'héllo')
-      ..bits(textInputShape, pwd, TextInputTable.secure, 1)
-      ..str(textInputShape, pwd, TextInputTable.placeholder, 'Password');
+      ..str(_textInputShape, pwd, TextInputTable.value, 'héllo')
+      ..bits(_textInputShape, pwd, TextInputTable.secure, 1)
+      ..str(_textInputShape, pwd, TextInputTable.placeholder, 'Password');
     final asm = NveCanvasSemanticsAssembler();
     final nodes = asm.build(
       sb.tree(),

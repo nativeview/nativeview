@@ -5,8 +5,7 @@
 use std::fmt::Write as _;
 
 use nve_abi::{
-    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, SurfaceId, TextInputEvent,
-    TimestampUs,
+    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, SurfaceId, TimestampUs,
 };
 
 use crate::error::CodegenError;
@@ -38,8 +37,8 @@ pub fn golden_events() -> EventBatchBuf {
     b.push_focus(s, node(1), ts(10));
     b.push_press(s, node(2), ts(11), 1.5, -2.0);
     b.push_scroll(s, node(3), ts(12), 0.0, 30.0, 300.0, 900.0);
-    b.push_text_change(s, node(4), ts(13), "h\u{e9}\u{1F680}");
-    b.push_composition(s, node(4), ts(14), TextInputEvent::CompositionUpdate, "\u{3042}");
+    b.push_table_event_text(VECTOR_TABLE, s, node(4), ts(13), EventId(0), EventFlags::EMPTY, [0; 6], "h\u{e9}\u{1F680}");
+    b.push_table_event_text(VECTOR_TABLE, s, node(4), ts(14), EventId(3), EventFlags::EMPTY, [0; 6], "\u{3042}");
     b.push_layout(s, node(5), ts(15), 1.0, 2.0, 3.0, 4.0);
     b.push_custom(s, node(6), ts(16), "submit", &[9, 8, 7]);
     b.push_key_down(s, node(7), ts(17), "\u{e9}", "KeyE", mods | EventFlags::COMPOSING, 69);
@@ -58,8 +57,8 @@ pub fn java_event_ring_vectors() -> GeneratedFile {
     header(
         &mut out,
         "{@code nve_abi::EventBatchBuf} {@code NVEV} v2 frame of the golden events (see abi/java_host.rs): Focus, Press, \
-         Scroll, TextChange, CompositionUpdate, Layout, Custom, inline-key KeyDown, split-key KeyUp, PointerDown, Wheel, \
-         a module-table event, and a target-only ({@code NO_BUBBLE}) Custom event.",
+         Scroll, two UTF-8 module-table text events, Layout, Custom, inline-key KeyDown, split-key KeyUp, PointerDown, Wheel, \
+         a module-table event with raw bytes, and a target-only ({@code NO_BUBBLE}) Custom event.",
         "EventRingVectors",
     );
     let _ = writeln!(out, "\n    public static final int SURFACE = 0x{:08X};", VECTOR_SURFACE.raw());

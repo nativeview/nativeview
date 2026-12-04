@@ -19,9 +19,7 @@ use crate::semantics::{
     node_matches_role, resolve_effective_disabled, resolve_effective_visibility_hidden,
     resolve_node_role, resolve_semantic_role, topmost_open_modal,
 };
-use crate::tables::{
-    Accessibility, AriaRelations, AriaRole, DebugId, TextContent, TextInput,
-};
+use crate::tables::{Accessibility, AriaRelations, AriaRole, DebugId, TextContent};
 
 const FLAG_VIS_HIDDEN: u8 = 1 << 0;
 const FLAG_DISABLED: u8 = 1 << 1;
@@ -208,9 +206,7 @@ fn is_label_query_candidate(store: &NodeStore, id: NodeId) -> bool {
             return true;
         }
     }
-    store
-        .try_row::<TextInput>(id)
-        .is_some_and(|ti| has_non_ascii_whitespace(ti.placeholder()))
+    false
 }
 
 fn collect_direct_or_paragraph_text<O: SemanticStyleOracle>(

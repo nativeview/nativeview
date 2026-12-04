@@ -57,7 +57,7 @@ public enum {{ namespace }} {
         public static let schemaHash = Key64(lo: {{ t.schema.lo_hex() }}, hi: {{ t.schema.hi_hex() }})
         public static let words = {{ t.desc.words() }}
         public static let dense = {{ t.dense() }}
-        public static let flags: UInt8 = {{ t.desc.flags }}
+        public static let flags: UInt16 = {{ t.desc.flags }}
         public static let strWords: UInt32 = 0x{{ "{:08X}"|format(t.desc.str_words) }}
         public static let resourceWords: UInt32 = 0x{{ "{:08X}"|format(t.desc.resource_words) }}
         public static let eventsWord: UInt8 = 0x{{ "{:02X}"|format(t.events_word()) }}

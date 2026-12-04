@@ -10,7 +10,6 @@ nve-abi = { workspace = true }
 nve-store = { workspace = true }
 
 [dev-dependencies]
-nve-tables = { workspace = true }
 nve-test-support = { workspace = true }
 
 [lints]

@@ -45,6 +45,9 @@ fn captures_text_keys_non_text_input_is_text_entry_but_not_skia_text_input() {
         .height(Length::points(40.0));
     tx.edit::<Interaction>(custom_editor)
         .captures_text_keys(true);
+    tx.edit::<Interaction>(real_input)
+        .captures_text_keys(true)
+        .focusable(true);
     tx.edit::<TextInput>(real_input)
         .input_kind(InputKind::Text)
         .value("abc");
@@ -137,6 +140,9 @@ fn focused_text_input_caret_snaps_to_device_pixels_across_fractional_scales() {
         tx.edit::<Typography>(n)
             .font_size(14.0)
             .color(Rgba::WHITE);
+        tx.edit::<Interaction>(n)
+            .focusable(true)
+            .captures_text_keys(true);
         tx.edit::<TextInput>(n).value("Hello world");
         tx.commit_into(&mut changes);
         n
@@ -305,8 +311,7 @@ fn password_placeholder_multiline_and_core_table_co_registration_paint_pixels() 
                 .color(Rgba::WHITE);
             tx.edit::<Visual>(n).background(Rgba::rgb(15, 23, 42));
         }
-        // Write via core `nve_tables::tables::TextInput` on `a` to verify co-registration!
-        tx.edit::<nve_tables::tables::TextInput>(a).value("Secret123");
+        tx.edit::<TextInput>(a).value("Secret123");
         tx.edit::<TextInput>(b).value("Secret123").secure(true);
         tx.edit::<TextInput>(c).placeholder("Type here...");
         tx.edit::<TextInput>(d)

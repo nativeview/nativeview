@@ -28,7 +28,7 @@ final class TextInputCheck {
 void runTextInputSuite(TextInputCheck c) {
   // Generated table metadata & event discriminants / listeners.
   c.eq(TextInputTable.key, constId('nve.text_input'), 'TextInputTable.key');
-  c.eq(TextInputTable.words, 12, 'TextInputTable.words');
+  c.eq(TextInputTable.words, 13, 'TextInputTable.words');
   c.eq(TextInputTable.dense, false, 'TextInputTable.dense');
   c.eq(TextInputTable.eventsWord, 0, 'TextInputTable.eventsWord');
   c.eq(NveTextInputTables.all.length, 1, 'NveTextInputTables.all.length');

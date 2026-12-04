@@ -30,8 +30,8 @@ final class EventRingTest {
         return w.focus(node(1), 10L)
                 .press(node(2), 11L, 1.5f, -2.0f)
                 .scroll(node(3), 12L, 0.0f, 30.0f, 300.0f, 900.0f)
-                .textChange(node(4), 13L, "h\u00e9\ud83d\ude80")
-                .composition(NveAbi.TEXT_INPUT_EVENT_COMPOSITION_UPDATE, node(4), 14L, "\u3042")
+                .tableEventText(EventRingVectors.TABLE, 0, node(4), 13L, 0, 0, 0, 0, 0, 0, 0, "h\u00e9\ud83d\ude80")
+                .tableEventText(EventRingVectors.TABLE, 3, node(4), 14L, 0, 0, 0, 0, 0, 0, 0, "\u3042")
                 .layout(node(5), 15L, 1.0f, 2.0f, 3.0f, 4.0f)
                 .custom(node(6), 16L, "submit", new byte[] {9, 8, 7})
                 .keyDown(node(7), 17L, "\u00e9", "KeyE", mods | NveAbi.EVENT_FLAG_COMPOSING, 69)
@@ -112,14 +112,14 @@ final class EventRingTest {
         w.press(1, 10L, 1f, 2f);
         final int count = w.count();
         final int arena = w.arenaLength();
-        w.textChange(2, 11L, "abc").focus(3, 12L);
+        w.tableEventText(EventRingVectors.TABLE, 0, 2, 11L, 0, 0, 0, 0, 0, 0, 0, "abc").focus(3, 12L);
         w.truncate(count, arena);
         c.that(w.count() == 1 && w.arenaLength() == 0 && w.length() == EventRingWriter.HEADER_SIZE + EventRingWriter.EVENT_SIZE,
                 "truncate rolls back");
         c.throwsA(IllegalArgumentException.class, () -> w.truncate(2, arena), "truncate past count");
         c.throwsA(IllegalArgumentException.class, () -> w.truncate(0, 1), "truncate past arena");
         final EventRingWriter bigger = w.copyTo(ByteBuffer.allocateDirect(1024));
-        bigger.submit(4, 13L, "go");
+        bigger.tableEventText(EventRingVectors.TABLE, 1, 4, 13L, 0, 0, 0, 0, 0, 0, 0, "go");
         final EventRingReader r = new EventRingReader().attach(bigger.buffer(), bigger.length());
         c.that(r.count() == 2 && r.event(0) == NveAbi.INTERACTION_EVENT_PRESS && "go".equals(r.text(1)), "copyTo preserves batch");
     }
@@ -129,7 +129,7 @@ final class EventRingTest {
         final EventRingWriter w = new EventRingWriter(ByteBuffer.allocate(EventRingWriter.HEADER_SIZE + 2 * EventRingWriter.EVENT_SIZE + 4), 1);
         w.press(1, 0L, 0f, 0f);
         final int len = w.length();
-        c.throwsA(BufferOverflowException.class, () -> w.textChange(2, 0L, "too long for ring"), "arena overflow");
+        c.throwsA(BufferOverflowException.class, () -> w.tableEventText(EventRingVectors.TABLE, 0, 2, 0L, 0, 0, 0, 0, 0, 0, 0, "too long for ring"), "arena overflow");
         c.throwsA(BinCodecException.class, () -> w.custom(2, 0L, "\ud800", null), "lone surrogate");
         c.that(w.count() == 1 && w.arenaLength() == 0 && w.length() == len, "failed writes leave batch intact");
         // Inline key boundary: 16 bytes inline vs 17 bytes split.
@@ -159,7 +159,8 @@ final class EventRingTest {
                 () -> r.attach(java.util.Arrays.copyOf(valid, valid.length - 1)), "truncated arena");
 
         // Single-event mutations for ingress validation parity with Rust validate_one_event.
-        final EventRingWriter single = new EventRingWriter(ByteBuffer.allocate(256), 1).textChange(1, 0L, "ab");
+        final EventRingWriter single = new EventRingWriter(ByteBuffer.allocate(256), 1)
+                .tableEventText(EventRingVectors.TABLE, 0, 1, 0L, 0, 0, 0, 0, 0, 0, 0, "ab");
         final byte[] base = new byte[single.length()];
         final ByteBuffer dup = single.buffer().duplicate();
         ((java.nio.Buffer) dup).flip();
@@ -226,7 +227,7 @@ final class EventRingTest {
             for (int i = 0; i < 100; i++) {
                 w.reset()
                         .press(1, i, 1f, 2f)
-                        .textChange(1, i, "\u00e9t\u00e9 ok")
+                        .tableEventText(EventRingVectors.TABLE, 0, 1, i, 0, 0, 0, 0, 0, 0, 0, "\u00e9t\u00e9 ok")
                         .keyDown(1, i, "\u00e9", "KeyE", 0, 69)
                         .custom(1, i, "submit", null);
                 r.attach(w.buffer(), w.length());

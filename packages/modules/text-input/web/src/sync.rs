@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nve_text_input::{TextInputEvent, TextInputEventBufExt};
 
 pub use nve_backend_web::IME_PROCESS_KEY_CODE;
 #[cfg(target_arch = "wasm32")]
@@ -150,7 +151,7 @@ pub fn web_composition_start(
         surface_id,
         node_id,
         timestamp,
-        nve_abi::TextInputEvent::CompositionStart,
+        TextInputEvent::CompositionStart,
         "",
     );
 }
@@ -170,7 +171,7 @@ pub fn web_composition_update(
         surface_id,
         node_id,
         timestamp,
-        nve_abi::TextInputEvent::CompositionUpdate,
+        TextInputEvent::CompositionUpdate,
         preedit,
     );
 }
@@ -192,7 +193,7 @@ pub fn web_composition_end(
         surface_id,
         node_id,
         timestamp,
-        nve_abi::TextInputEvent::CompositionEnd,
+        TextInputEvent::CompositionEnd,
         committed,
     );
     out.push_text_change(surface_id, node_id, timestamp, &synced);
@@ -213,7 +214,7 @@ pub fn web_composition_cancel_on_blur(
         surface_id,
         node_id,
         timestamp,
-        nve_abi::TextInputEvent::CompositionEnd,
+        TextInputEvent::CompositionEnd,
         "",
     );
     true

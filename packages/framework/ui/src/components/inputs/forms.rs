@@ -7,6 +7,7 @@ use nve_dioxus::dioxus_elements::events as nve_events;
 use nve_dioxus::prelude::*;
 
 use crate::components::form_view::CheckedFormField;
+use crate::components::inputs::text_input::{AutofillHint, InputMode, TextInput};
 use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
 use crate::components::roles::{checkbox_colors, error_indicator, error_text, switch_colors};
 use crate::components::tooltip::{
@@ -213,43 +214,43 @@ pub fn Input(
                     "{lbl}"
                 }
             }
-            textinput {
+            TextInput {
                 id: id,
                 test_id: test_id,
                 nve_table: crate::components::html_tables::html_form_control_name(name),
                 input_type: input_type,
                 required: required,
-                value: "{value}",
+                value: value,
                 placeholder: placeholder,
                 multiline: multiline,
-                secure_text_entry: secure,
+                secure: secure,
                 read_only: read_only,
                 disabled: disabled,
-                autocomplete: autocomplete.map(AutofillHint::whatwg_token),
-                input_mode: input_mode.map(InputMode::whatwg_token),
-                maxlength: max_length.map(i64::from),
+                autocomplete: autocomplete,
+                input_mode: input_mode,
+                max_length: max_length,
                 tab_index: tab_index,
-                accessibility_role: "{a11y_role}",
+                accessibility_role: a11y_role,
                 accessibility_label: a11y_label,
                 aria_labelledby: label_id,
                 aria_describedby: merged_described_by,
-                aria_invalid: if has_error { Some("true") } else { None },
+                aria_invalid: if has_error { Some("true".to_owned()) } else { None },
                 nve_style: input_style,
-                onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
-                onblur: move |_| {
+                on_focus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
+                on_blur: move |_| {
                     TooltipTriggerContext::notify_blur(tip_ctx);
                     if let Some(handler) = on_blur {
                         handler.call(());
                     }
                 },
-                onchange: move |ev: TextEvent| {
+                on_change: move |next: String| {
                     if !disabled && !read_only && let Some(handler) = on_change {
-                        handler.call(ev.data().value.clone());
+                        handler.call(next);
                     }
                 },
-                onsubmit: move |ev: SubmitEvent| {
+                on_submit: move |next: String| {
                     if !disabled && !read_only && let Some(handler) = on_submit {
-                        handler.call(ev.data().value.clone());
+                        handler.call(next);
                     }
                 },
             }

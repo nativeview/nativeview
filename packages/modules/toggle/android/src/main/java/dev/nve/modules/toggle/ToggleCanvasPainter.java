@@ -35,35 +35,27 @@ public final class ToggleCanvasPainter {
      * children (matching {@code nve-toggle-skia}).
      */
     public static boolean hasVisualChildren(
-            SceneReader scene, int nodeIndex, TableReader layoutTable, TableReader textInputTable) {
+            SceneReader scene, int nodeIndex, TableReader layoutTable) {
         if (scene == null || nodeIndex <= 0) return false;
         final int count = scene.childCount(nodeIndex);
         for (int k = 0; k < count; k++) {
             final int childId = scene.childId(nodeIndex, k);
             final int childIdx = scene.resolve(childId);
             if (childIdx <= 0 || !scene.isLive(childIdx)) continue;
-            if (isNonVisualChild(scene, childIdx, layoutTable, textInputTable)) continue;
+            if (isNonVisualChild(scene, childIdx, layoutTable)) continue;
             return true;
         }
         return false;
     }
 
     private static boolean isNonVisualChild(
-            SceneReader scene, int childIdx, TableReader layoutTable, TableReader textInputTable) {
+            SceneReader scene, int childIdx, TableReader layoutTable) {
         if (scene.isInline(childIdx) || SceneSemantics.isHoisted(scene, childIdx)) return true;
         if (SceneSemantics.displayNone(scene, childIdx)) return true;
         if (layoutTable != null) {
             final int layoutRow = scene.rowOf(layoutTable, childIdx);
             if (layoutRow >= 0
                     && layoutTable.u32(layoutRow, NveTables.Layout.DISPLAY) == NveTables.Values.Display.NONE) {
-                return true;
-            }
-        }
-        if (textInputTable != null) {
-            final int inputRow = scene.rowOf(textInputTable, childIdx);
-            if (inputRow >= 0
-                    && textInputTable.u32(inputRow, NveTables.TextInput.INPUT_KIND)
-                            == NveTables.Values.InputKind.HIDDEN) {
                 return true;
             }
         }

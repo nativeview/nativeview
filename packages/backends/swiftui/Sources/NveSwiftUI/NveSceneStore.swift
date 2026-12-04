@@ -116,12 +116,6 @@ public final class NveSceneStore: ObservableObject {
 
     public func scrollOffset(for id: NodeId) -> CGPoint { scrollOffsets[id] ?? .zero }
 
-    /// Published `SceneFact::ValueGeneration` token for raw `nodeId` (`0` when absent or non-input).
-    public func valueGeneration(for nodeId: UInt64) -> UInt32 {
-        guard let raw = UInt32(exactly: nodeId) else { return 0 }
-        return withTables { t in t.scene.index(of: NodeId(raw: raw)).map { t.scene.facts.valueGenerationAt(UInt32($0)) } ?? 0 } ?? 0
-    }
-
     /// Scrolls `id` by `delta` (clamped by the runtime) and returns the runtime's new scroll
     /// position. The drawn offsets (``scrollOffset(for:)``) change only with the next published
     /// frame, so they never run ahead of the scene they shift.

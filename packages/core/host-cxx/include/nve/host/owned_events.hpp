@@ -85,9 +85,6 @@ struct AlignedAllocator {
 [[nodiscard]] constexpr bool is_interaction_event(const NveEvent& ev, NveInteractionEvent kind) noexcept {
   return ev.table == NVE_TABLE_INTERACTION && ev.event == static_cast<uint32_t>(kind);
 }
-[[nodiscard]] constexpr bool is_text_input_event(const NveEvent& ev, NveTextInputEvent kind) noexcept {
-  return ev.table == NVE_TABLE_TEXT_INPUT && ev.event == static_cast<uint32_t>(kind);
-}
 [[nodiscard]] constexpr bool is_scroll_event(const NveEvent& ev, NveScrollEvent kind) noexcept {
   return ev.table == NVE_TABLE_SCROLL && ev.event == static_cast<uint32_t>(kind);
 }
@@ -133,7 +130,7 @@ struct AlignedAllocator {
   return (raw & 0x00FFFFFFu) == 0u ? 0u : raw;
 }
 
-/// UTF-8 text payload (`TextInput` Change / Submit / Composition); mirrors `ValidatedEvent::text`.
+/// UTF-8 text payload (`NVE_EVENT_FLAG_UTF8_BYTES`); mirrors `ValidatedEvent::text`.
 [[nodiscard]] inline std::string_view event_text(const NveEvent& ev, NveEventBatch batch) noexcept {
   constexpr uint32_t kNonTextMask =
       NVE_EVENT_FLAG_INLINE_KEY_UTF8 | NVE_EVENT_FLAG_KEY_SPLIT_BYTES | NVE_EVENT_FLAG_CUSTOM_NAMED;
@@ -386,21 +383,6 @@ class OwnedEvents {
     ev.bytes = span;
     events_.push_back(ev);
     return true;
-  }
-
-  bool push_text_input(uint32_t surface, uint32_t node, uint64_t ts, NveTextInputEvent kind, std::string_view text) {
-    if (!utf8_ok(text)) return false;
-    NveEvent ev = make_base(NVE_TABLE_TEXT_INPUT, surface, node, ts, static_cast<uint32_t>(kind));
-    ev.flags = NVE_EVENT_FLAG_UTF8_BYTES;
-    return push_raw(ev, str_bytes(text));
-  }
-
-  bool push_text_change(uint32_t surface, uint32_t node, uint64_t ts, std::string_view text) {
-    return push_text_input(surface, node, ts, NVE_TEXT_INPUT_EVENT_CHANGE, text);
-  }
-
-  bool push_submit(uint32_t surface, uint32_t node, uint64_t ts, std::string_view text) {
-    return push_text_input(surface, node, ts, NVE_TEXT_INPUT_EVENT_SUBMIT, text);
   }
 
   bool push_scroll(uint32_t surface, uint32_t node, uint64_t ts, float x, float y, float content_w, float content_h) {

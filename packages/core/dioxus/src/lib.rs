@@ -38,16 +38,14 @@ pub use traits::window as window_traits;
 mod writer;
 
 pub use elements::{
-    ComponentView, CompositionEvent, CompositionEventData, DragEvent, DragEventData, FocusEvent,
-    FocusEventData, KeyEvent, KeyEventData, NveEventData, PointerEvent, PointerEventData,
-    PointerId, PressEvent, PressEventData, RawNveEvent, ScrollEvent, ScrollEventData, SubmitEvent,
-    SubmitEventData, TableEvent, TableEventData, TextEvent, TextEventData,
+    ComponentView, DragEvent, DragEventData, FocusEvent, FocusEventData, KeyEvent, KeyEventData,
+    NveEventData, PointerEvent, PointerEventData, PointerId, PressEvent, PressEventData,
+    RawNveEvent, ScrollEvent, ScrollEventData, TableEvent, TableEventData,
 };
 pub use error_boundary::{
     throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryProps,
     ErrorBoundaryReset, ErrorContext, ErrorFallback, UiError, UiErrorReport,
 };
-pub use nve_tables::input_hints::{AutofillHint, InputMode};
 pub use nve_tables::interaction::{
     CursorKind, FocusModality, InteractionState, StateStyleRule,
 };
@@ -162,11 +160,9 @@ pub type CustomEvent = dioxus_core::Event<CustomEventData>;
 pub mod prelude {
     pub use crate::dioxus_elements;
     pub use crate::elements::{
-        events::*, ComponentView, CompositionEvent, CompositionEventData, DragEvent, DragEventData,
-        FocusEvent, FocusEventData, KeyEvent, KeyEventData, NveEventData, PointerEvent,
-        PointerEventData, PointerId, PressEvent, PressEventData, RawNveEvent, ScrollEvent,
-        ScrollEventData, SubmitEvent, SubmitEventData, TableEvent, TableEventData, TextEvent,
-        TextEventData,
+        events::*, ComponentView, DragEvent, DragEventData, FocusEvent, FocusEventData, KeyEvent,
+        KeyEventData, NveEventData, PointerEvent, PointerEventData, PointerId, PressEvent,
+        PressEventData, RawNveEvent, ScrollEvent, ScrollEventData, TableEvent, TableEventData,
     };
     pub use crate::error_boundary::{
         throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryProps,
@@ -231,7 +227,6 @@ pub mod prelude {
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};
-    pub use nve_tables::input_hints::{AutofillHint, InputMode};
     pub use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
     pub use nve_tables::transform::Transform2D;
 }

@@ -72,13 +72,13 @@ class NveTextInputAndroidComponentTest {
         host = RecordingHost()
     }
 
-    private fun scene(frameId: Long, epoch: Int = 0, value: String = "draft"): TestScene {
+    private fun scene(frameId: Long, epoch: Int = 0, value: String = "draft", valueGen: Int = 0): TestScene {
         val s = TestScene(frameId = frameId, epoch = epoch)
             .node(2, 1, 0f, 0f, 300f, 400f)
             .node(4, 2, 10f, 50f, 200f, 40f)
-        // Use 12-word core width to verify transitional prefix parity without VALUE_GEN.
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 4, TextInput.VALUE, value)
+        if (valueGen != 0) s.set(inp, 4, TextInput.VALUE_GEN, valueGen)
         return s
     }
 
@@ -115,18 +115,18 @@ class NveTextInputAndroidComponentTest {
     }
 
     @Test
-    fun valueGenerationFactForcesControlledResetEvenWhenStringMatches() {
-        val s1 = scene(1, value = "hello").valueGeneration(4, 1)
+    fun valueGenForcesControlledResetEvenWhenStringMatches() {
+        val s1 = scene(1, value = "hello", valueGen = 1)
         apply(s1)
         val edit = edit(s1)
         host.synchronous = false
         edit.setText("hello-local")
         assertEquals("hello-local", edit.text.toString())
 
-        // Same string "hello" but bumped ValueGeneration forces widget reset.
-        val s2 = scene(2, value = "hello").valueGeneration(4, 2).also { it.dirty = intArrayOf(4) }
+        // Same string "hello" but bumped value_gen forces widget reset.
+        val s2 = scene(2, value = "hello", valueGen = 2).also { it.dirty = intArrayOf(4) }
         apply(s2)
-        assertEquals("ValueGeneration bump resets widget", "hello", edit.text.toString())
+        assertEquals("value_gen bump resets widget", "hello", edit.text.toString())
     }
 
     @Test
@@ -134,7 +134,7 @@ class NveTextInputAndroidComponentTest {
         val number = InputType.TYPE_CLASS_NUMBER
         val password = InputType.TYPE_NUMBER_VARIATION_PASSWORD
         val s = scene(1)
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 4, TextInput.SECURE, 1).set(inp, 4, TextInput.INPUT_KIND, InputKind.TEL)
         apply(s)
         val edit = edit(s)
@@ -204,7 +204,7 @@ class NveTextInputAndroidComponentTest {
         assertNull(edit.autofillHints)
 
         val off = scene(frame++).also {
-            it.set(it.table(TextInput.KEY, NveTables.TextInput.WORDS), 4, TextInput.AUTOFILL, AutofillHint.OFF)
+            it.set(it.table(TextInput.KEY, TextInput.WORDS), 4, TextInput.AUTOFILL, AutofillHint.OFF)
             it.dirty = intArrayOf(4)
         }
         apply(off)
@@ -213,7 +213,7 @@ class NveTextInputAndroidComponentTest {
 
         for ((hint, expectedStr) in expected) {
             val next = scene(frame++).also {
-                it.set(it.table(TextInput.KEY, NveTables.TextInput.WORDS), 4, TextInput.AUTOFILL, hint)
+                it.set(it.table(TextInput.KEY, TextInput.WORDS), 4, TextInput.AUTOFILL, hint)
                 it.dirty = intArrayOf(4)
             }
             apply(next)
@@ -225,7 +225,7 @@ class NveTextInputAndroidComponentTest {
     @Test
     fun multilineReadOnlyPlaceholderAndGraphemeMaxLengthApply() {
         val s1 = scene(1, value = "").also {
-            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 4, TextInput.PLACEHOLDER, "Search...")
             it.set(inp, 4, TextInput.INPUT_MODE, InputMode.SEARCH)
             it.set(inp, 4, TextInput.MAX_LENGTH, 6)
@@ -251,7 +251,7 @@ class NveTextInputAndroidComponentTest {
         assertNull(edit.filters[0].filter(composing, 0, composing.length, edit.text, 0, edit.text.length))
 
         val s2 = scene(2, value = "").also {
-            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 4, TextInput.MULTILINE, 1)
             it.set(inp, 4, TextInput.READ_ONLY, 0)
             it.dirty = intArrayOf(4)
@@ -268,7 +268,7 @@ class NveTextInputAndroidComponentTest {
     fun gboardComposingClampsOnFinishSubmitBlurAndEmitsCompositionEvents() {
         val allComp = TextInput.Listeners.COMPOSITION_START or TextInput.Listeners.COMPOSITION_UPDATE or TextInput.Listeners.COMPOSITION_END
         val s1 = scene(1, value = "").also {
-            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 4, TextInput.MAX_LENGTH, 4)
             it.setEvents(inp, 4, TextInput.EVENTS_WORD, allComp)
         }
@@ -360,8 +360,8 @@ class NveTextInputAndroidComponentTest {
     }
 
     @Test
-    fun valueGenerationResetDuringActiveImeCompositionReplaysOnCancel() {
-        val s1 = scene(1, value = "base").valueGeneration(4, 1)
+    fun valueGenResetDuringActiveImeCompositionReplaysOnCancel() {
+        val s1 = scene(1, value = "base", valueGen = 1)
         apply(s1)
         val edit = edit(s1)
         host.synchronous = false
@@ -372,14 +372,14 @@ class NveTextInputAndroidComponentTest {
         assertTrue(ic.setComposingText("pre", 1))
         assertEquals("localpre", edit.text.toString())
 
-        // App bumps ValueGeneration to reset back to "base" while IME composition is active.
-        apply(scene(2, value = "base").valueGeneration(4, 2).also { it.dirty = intArrayOf(4) })
+        // App bumps value_gen to reset back to "base" while IME composition is active.
+        apply(scene(2, value = "base", valueGen = 2).also { it.dirty = intArrayOf(4) })
         assertEquals("active composing text must not be clobbered mid-composition", "localpre", edit.text.toString())
 
-        // Cancelling composition back to "local" replays the deferred ValueGeneration reset.
+        // Cancelling composition back to "local" replays the deferred value_gen reset.
         assertTrue(ic.setComposingText("", 1))
         assertTrue(ic.finishComposingText())
-        assertEquals("deferred ValueGeneration reset replays on cancel", "base", edit.text.toString())
+        assertEquals("deferred value_gen reset replays on cancel", "base", edit.text.toString())
     }
 
     @Test
@@ -405,7 +405,7 @@ class NveTextInputAndroidComponentTest {
     fun forcedCompositionEndEmitsOnlyComposingSliceNotPrefix() {
         val allComp = TextInput.Listeners.COMPOSITION_START or TextInput.Listeners.COMPOSITION_UPDATE or TextInput.Listeners.COMPOSITION_END
         val s1 = scene(1, value = "hi ").also {
-            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.setEvents(inp, 4, TextInput.EVENTS_WORD, allComp)
         }
         apply(s1)

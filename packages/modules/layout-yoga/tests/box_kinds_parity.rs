@@ -14,7 +14,7 @@ use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nve_tables::StylePatchExt;
 use nve_tables::interaction::{InteractionState, StateStyleRule};
-use nve_tables::tables::{Display, InputKind, Interaction, Layout, Overlay, OverlayFlags, StateRules, TextInput};
+use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, StateRules};
 
 fn box_kinds(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -75,13 +75,12 @@ fn yoga_publishes_the_same_box_kinds_as_taffy() {
         return;
     }
     let mut p = Pair::new();
-    let [none, contents, closed, hidden_input, guarded, plain] = p.commit("mount", |tx| {
-        let ids = [(); 6].map(|_| tx.create());
-        let [none, contents, closed, hidden_input, guarded, plain] = ids;
+    let [none, contents, closed, guarded, plain] = p.commit("mount", |tx| {
+        let ids = [(); 5].map(|_| tx.create());
+        let [none, contents, closed, guarded, plain] = ids;
         tx.edit::<Layout>(none).display(Display::None);
         tx.edit::<Layout>(contents).display(Display::Contents);
         tx.edit::<Overlay>(closed).options(OverlayFlags::empty());
-        tx.edit::<TextInput>(hidden_input).input_kind(InputKind::Hidden);
         tx.edit::<Layout>(guarded).height(Length::points(20.0));
         tx.edit::<Interaction>(guarded).listen(InteractionEvent::Press);
         tx.set_resource(
@@ -100,7 +99,6 @@ fn yoga_publishes_the_same_box_kinds_as_taffy() {
         tx.edit::<Layout>(none).display(Display::Contents);
         tx.edit::<Layout>(contents).display(Display::Flex);
         tx.edit::<Overlay>(closed).options(OverlayFlags::OPEN);
-        tx.edit::<TextInput>(hidden_input).input_kind(InputKind::Text);
         tx.edit::<Interaction>(guarded).disabled(true);
         tx.edit::<Layout>(plain).display(Display::None);
     });

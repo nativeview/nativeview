@@ -409,6 +409,7 @@ impl DocsHarness {
     }
 
     pub fn type_text(&mut self, tid: &str, value: &str) {
+        use nve_text_input::TextInputEventBufExt;
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();

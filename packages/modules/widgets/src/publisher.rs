@@ -49,7 +49,6 @@ pub struct WidgetScenePublisher {
     published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
     zero_u8_slab: Vec<u8>,
-    zero_u32_slab: Vec<u32>,
     resource_fields: Vec<(TableSlot, usize)>,
     walk_stack: Vec<(NodeId, usize)>,
     empty_changes: ChangeSet,
@@ -75,7 +74,6 @@ impl WidgetScenePublisher {
             published_dirty_buf: Vec::new(),
             box_kinds: Vec::new(),
             zero_u8_slab: Vec::new(),
-            zero_u32_slab: Vec::new(),
             resource_fields: Vec::new(),
             walk_stack: Vec::with_capacity(MAX_WIDGET_NODES),
             empty_changes: ChangeSet::default(),
@@ -116,7 +114,6 @@ impl WidgetScenePublisher {
         ensure_zero_slab(&mut self.rects, cap, NveLayoutRect::default());
         ensure_zero_slab(&mut self.box_kinds, cap, NVE_BOX_KIND_BOX);
         ensure_zero_slab(&mut self.zero_u8_slab, cap, 0u8);
-        ensure_zero_slab(&mut self.zero_u32_slab, cap, 0u32);
 
         if cap > 0 {
             self.box_kinds[0] = NVE_BOX_KIND_BOX;
@@ -148,7 +145,6 @@ impl WidgetScenePublisher {
                 }
                 SceneFact::BoxKinds => per_node_bytes_fact(fact, &self.box_kinds, cap),
                 SceneFact::Focusable => per_node_bytes_fact(fact, &self.zero_u8_slab, cap),
-                SceneFact::ValueGeneration => per_node_typed_fact(fact, &self.zero_u32_slab, cap),
             };
         }
 
@@ -427,14 +423,6 @@ fn per_node_bytes_fact(fact: SceneFact, bytes: &[u8], cap: usize) -> NveSceneFac
     }
 }
 
-#[inline]
-fn per_node_typed_fact<T>(fact: SceneFact, slice: &[T], cap: usize) -> NveSceneFact {
-    if cap == 0 {
-        fact.entry(0, core::ptr::null())
-    } else {
-        fact.entry(cap as u32, slice.as_ptr().cast::<u8>())
-    }
-}
 
 #[cfg(test)]
 mod tests {

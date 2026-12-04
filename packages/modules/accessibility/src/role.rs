@@ -7,7 +7,8 @@
 use accesskit::Role;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::semantics::{self, NativeRole, ResolvedRole};
-use nve_tables::tables::{AriaRole, TextInputRef};
+use nve_tables::tables::AriaRole;
+use nve_text_input::{InputKind, TextInput, TextInputRef};
 
 /// Exhaustive 50-variant mapping from [`AriaRole`] to [`accesskit::Role`].
 #[inline]
@@ -76,14 +77,6 @@ pub const fn resolved_role_to_accesskit(role: ResolvedRole) -> Role {
         },
         NativeRole::Window => Role::Window,
         NativeRole::Paragraph => Role::Paragraph,
-        NativeRole::PasswordInput => Role::PasswordInput,
-        NativeRole::MultilineTextInput => Role::MultilineTextInput,
-        NativeRole::EmailInput => Role::EmailInput,
-        NativeRole::PhoneNumberInput => Role::PhoneNumberInput,
-        NativeRole::UrlInput => Role::UrlInput,
-        NativeRole::NumberInput => Role::NumberInput,
-        NativeRole::DateInput => Role::DateInput,
-        NativeRole::TimeInput => Role::TimeInput,
     }
 }
 
@@ -91,12 +84,38 @@ pub const fn resolved_role_to_accesskit(role: ResolvedRole) -> Role {
 /// [`accesskit::Role`].
 #[inline]
 pub fn text_input_role(ti: TextInputRef<'_>) -> Role {
-    resolved_role_to_accesskit(semantics::text_input_resolved_role(ti))
+    if ti.secure() || ti.input_kind() == InputKind::Password {
+        return Role::PasswordInput;
+    }
+    if ti.multiline() {
+        return Role::MultilineTextInput;
+    }
+    match ti.input_kind() {
+        InputKind::Email => Role::EmailInput,
+        InputKind::Tel => Role::PhoneNumberInput,
+        InputKind::Url => Role::UrlInput,
+        InputKind::Number => Role::NumberInput,
+        InputKind::Search => Role::SearchInput,
+        InputKind::Date => Role::DateInput,
+        InputKind::Time => Role::TimeInput,
+        InputKind::Text | InputKind::Password | InputKind::Hidden => Role::TextInput,
+    }
 }
 
-/// Resolves the final [`accesskit::Role`] for `id` in `store` via the canonical
-/// [`nve_tables::semantics::resolve_node_role`] engine.
+/// Resolves the final [`accesskit::Role`] for `id` in `store`, combining
+/// [`nve_tables::semantics::resolve_node_role`] with `nve.text_input` role refinement.
 #[inline]
 pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> Role {
-    resolved_role_to_accesskit(semantics::resolve_node_role(store, id))
+    let resolved = semantics::resolve_node_role(store, id);
+    if id != NodeId::ROOT
+        && let Some(ti) = store.try_row::<TextInput>(id)
+    {
+        if ti.secure() || ti.input_kind() == InputKind::Password {
+            return Role::PasswordInput;
+        }
+        if resolved == ResolvedRole::GENERIC || resolved.aria == Some(AriaRole::TextBox) {
+            return text_input_role(ti);
+        }
+    }
+    resolved_role_to_accesskit(resolved)
 }

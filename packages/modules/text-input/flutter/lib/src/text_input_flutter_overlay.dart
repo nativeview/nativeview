@@ -6,7 +6,7 @@ library;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:nve_flutter/nve_flutter.dart' hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_text_input_dart/nve_text_input_dart.dart';
 
 import 'text_input_flutter_hints.dart';
@@ -134,7 +134,7 @@ final class NveTextInputFlutterOverlay extends NveTableOverlay<NveTextInputOverl
       inputMode: table.enumValue(row, TextInputTable.inputMode),
       autofill: table.optEnumValue(row, TextInputTable.autofill),
       maxLength: table.optU32(row, TextInputTable.maxLength) ?? 0,
-      valueGen: s.facts.valueGenerationAt(index),
+      valueGen: table.u32(row, TextInputTable.valueGen),
       listeners: table.eventMask(row, TextInputTable.eventsWord),
       innerPadding: NveTextInputFlutterHints.innerPadding(tree, index, visualRect, textStyle.fontSize),
     );
@@ -306,7 +306,7 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
       if (row < 0) return null;
       return (
         value: tree.s.str(table!, row, TextInputTable.value),
-        valueGen: tree.s.facts.valueGenerationAt(idx),
+        valueGen: table.u32(row, TextInputTable.valueGen),
       );
     });
   }

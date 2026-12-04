@@ -347,6 +347,7 @@ impl WebBackend {
                 };
                 push_pre_hydration_event(
                     captured,
+                    self.table_registry(),
                     surface_id,
                     TimestampUs(0),
                     target_id,

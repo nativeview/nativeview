@@ -4,9 +4,10 @@
 use nve_abi::table::effect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
-    Accessibility, DebugId, Interaction, Overlay, Scroll, TableSemantics, TextContent, TextInput,
+    Accessibility, DebugId, Interaction, Overlay, Scroll, TableSemantics, TextContent,
     Transform,
 };
+use nve_text_input::TextInput;
 
 /// O(1) dense epoch mark counter replacing per-frame `HashSet` allocations.
 #[repr(transparent)]

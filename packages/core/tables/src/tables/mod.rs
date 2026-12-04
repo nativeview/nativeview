@@ -31,8 +31,7 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
-    InputKind, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef,
-    Scrollbars, TextInput, TextInputMut, TextInputRef,
+    OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
@@ -58,14 +57,11 @@ pub use visual::{
     resolve_inherited_font_or_override,
 };
 
-pub use nve_abi::{
-    DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
-};
+pub use nve_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};
 use nve_store::{NveTable, RealizationOrder};
 
 const _: () = {
     assert!(Interaction::KEY.0 == nve_abi::NVE_TABLE_INTERACTION.0);
-    assert!(TextInput::KEY.0 == nve_abi::NVE_TABLE_TEXT_INPUT.0);
     assert!(Scroll::KEY.0 == nve_abi::NVE_TABLE_SCROLL.0);
     assert!(Layout::KEY.0 == nve_abi::NVE_TABLE_LAYOUT.0);
     assert!(DragDrop::KEY.0 == nve_abi::NVE_TABLE_DRAG_DROP.0);
@@ -99,7 +95,6 @@ define_core_tables!(
     TableSemantics,
     DebugId,
     Scroll,
-    TextInput,
     Overlay,
 );
 
@@ -109,22 +104,6 @@ define_core_tables!(
 /// `Canvas` or `Svg`), so cold Frame-0 pre-warm always matches saved `frame0.nve2` footers.
 pub fn core_tables_schema_hash() -> u64 {
     nve_store::tables_schema_hash(CORE_TABLE_DESCS)
-}
-
-/// Returns `true` when `id` carries a [`TextInput`] row with [`InputKind::Hidden`].
-#[inline]
-pub fn is_hidden_text_input(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
-    store
-        .try_row::<TextInput>(id)
-        .is_some_and(|t| t.input_kind() == InputKind::Hidden)
-}
-
-/// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
-/// [`InputKind::Password`] (`secure` can be cleared while `type="password"` stays). Every masking,
-/// role, and accessible-name decision must use this.
-#[inline]
-pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
-    ti.secure() || ti.input_kind() == InputKind::Password
 }
 
 /// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is unset
@@ -145,8 +124,7 @@ pub fn is_open_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> b
 }
 
 /// Returns `true` when `id` is excluded from layout, paint, hit-testing, and focus
-/// (`Layout::display == Display::None`, `TextInput::input_kind == InputKind::Hidden`, or a closed
-/// [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
+/// (`Layout::display == Display::None` or a closed [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
 #[inline]
 pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     is_display_none_with(
@@ -157,25 +135,24 @@ pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId)
 }
 
 /// [`is_node_display_none`] for a caller-resolved `display` value (e.g. after live `StateRules`
-/// patches), keeping hidden-input and closed-overlay exclusion single-sourced.
+/// patches), keeping closed-overlay exclusion single-sourced.
 #[inline]
 pub fn is_display_none_with(
     store: &nve_store::NodeStore,
     id: nve_store::NodeId,
     display: Display,
 ) -> bool {
-    display == Display::None || is_hidden_text_input(store, id) || is_closed_overlay(store, id)
+    display == Display::None || is_closed_overlay(store, id)
 }
 
 /// `display: contents`: `id` generates no box; its children are laid out, painted, and hit-tested
-/// as children of its parent box. A `display: none` node (including a hidden [`TextInput`] or
-/// closed [`Overlay`]) is never contents: it removes its whole subtree instead.
+/// as children of its parent box. A `display: none` node (including a closed [`Overlay`]) is never
+/// contents: it removes its whole subtree instead.
 #[inline]
 pub fn is_display_contents(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
-        && !is_hidden_text_input(store, id)
         && !is_closed_overlay(store, id)
 }
 
@@ -226,7 +203,7 @@ pub fn paint_of_box(
 }
 
 /// Returns `true` when `id` or any ancestor is excluded from layout, paint, hit-testing, and focus
-/// (`Layout::display == Display::None` or `TextInput::input_kind == InputKind::Hidden`).
+/// (`Layout::display == Display::None` or a closed [`Overlay`]).
 #[inline]
 pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     let mut cur = id;
@@ -245,7 +222,7 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
     false
 }
 
-/// Default cross-platform core realization priority order (`TextInput > TextContent`).
+/// Default cross-platform core realization priority order (`TextContent`).
 /// Container modifiers (`Scroll`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
 /// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
@@ -256,7 +233,5 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
 /// dynamic slot because this process happened not to touch that table yet.
 pub fn core_realization_order() -> RealizationOrder {
     register_core_tables();
-    RealizationOrder::new()
-        .with::<TextInput>()
-        .with::<TextContent>()
+    RealizationOrder::new().with::<TextContent>()
 }

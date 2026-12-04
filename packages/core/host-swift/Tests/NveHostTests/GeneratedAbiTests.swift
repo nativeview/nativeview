@@ -34,7 +34,6 @@ final class GeneratedAbiTests: XCTestCase {
         XCTAssertEqual(NveTables.Layout.eventsWord, 0)
         XCTAssertEqual(NveTables.Interaction.eventsWord, 0)
         XCTAssertEqual(NveTables.Scroll.eventsWord, 0)
-        XCTAssertEqual(NveTables.TextInput.eventsWord, 0)
 
         // Typography is #[nve_table(inherited)]: word 0 is __explicit, no separate TypographySet field.
         XCTAssertTrue(NveTables.Typography.inherited)
@@ -61,7 +60,6 @@ final class GeneratedAbiTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<CNveAbi.NveEvent>.stride, 64)
         XCTAssertEqual(MemoryLayout<CNveAbi.NveEventBatch>.size, MemoryLayout<Int>.size == 8 ? 24 : 16)
         XCTAssertEqual(nveTableInteraction, UInt64(NVE_TABLE_INTERACTION))
-        XCTAssertEqual(nveTableTextInput, UInt64(NVE_TABLE_TEXT_INPUT))
         XCTAssertEqual(nveTableScroll, UInt64(NVE_TABLE_SCROLL))
         XCTAssertEqual(nveTableLayout, UInt64(NVE_TABLE_LAYOUT))
         XCTAssertEqual(nveTableCustom, UInt64(NVE_TABLE_CUSTOM))
@@ -74,8 +72,6 @@ final class GeneratedAbiTests: XCTestCase {
         // EventEnum discriminants match generated EventSet bits.
         XCTAssertEqual(InteractionEventId.press.eventBit, NveInteractionEventSet.press)
         XCTAssertEqual(InteractionEventId.wheel.eventBit, NveInteractionEventSet.wheel)
-        XCTAssertEqual(TextInputEventId.change.eventBit, NveTextInputEventSet.change)
-        XCTAssertEqual(TextInputEventId.compositionEnd.eventBit, NveTextInputEventSet.compositionEnd)
         XCTAssertEqual(ScrollEventId.scroll.eventBit, NveScrollEventSet.scroll)
         XCTAssertEqual(LayoutEventId.layout.eventBit, NveLayoutEventSet.layout)
     }

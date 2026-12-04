@@ -6,7 +6,7 @@
 use nve_abi::NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Interaction, PointerEvents, TextInput};
+use nve_tables::tables::{Interaction, PointerEvents};
 use nve_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -261,7 +261,11 @@ impl<
         frame: &HitFrame,
     ) -> Option<(f32, f32)> {
         let id = scope.node_id;
-        let has_full_fg = self.store.has::<TextInput>(id) || (self.has_plugin_fg)(id);
+        let has_full_fg = (self.has_plugin_fg)(id)
+            || self
+                .store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| i.captures_text_keys());
         let off = frame.own_offset.or_else(|| {
             self.eval_clip_chain(frame.entry_clip, frame.entry_offset, scope.clip_scroll, frame.scope_point)
         })?;

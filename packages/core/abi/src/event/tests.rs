@@ -2,10 +2,11 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::event::{
     EventBatchBuf, EventSet, EventValidationError, InteractionEvent, LayoutEvent, NveEvent,
-    NveEventBatch, RawEventBytes, ScrollEvent, TextInputEvent, ValidatedEvents, NVE_EVENT_ALIGN,
+    NveEventBatch, RawEventBytes, ScrollEvent, ValidatedEvents, NVE_EVENT_ALIGN,
     NVE_EVENT_INLINE_KEY_CAP, NVE_EVENT_SIZE, NVE_POINTER_TYPE_PEN, NVE_TABLE_CUSTOM,
-    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL, NVE_TABLE_TEXT_INPUT,
+    NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
 };
+const TEST_TEXT_TABLE: Key64 = Key64::of("test.utf8_event_table");
 use crate::ffi::DecodeError;
 use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 use crate::Key64;
@@ -30,7 +31,6 @@ fn nve_event_and_batch_layout_contracts() {
 #[test]
 fn event_enum_and_event_set_operations_and_bitor() {
     assert_eq!(InteractionEvent::COUNT, 13);
-    assert_eq!(TextInputEvent::COUNT, 5);
     assert_eq!(ScrollEvent::COUNT, 1);
     assert_eq!(LayoutEvent::COUNT, 1);
 
@@ -67,9 +67,9 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
 
     buf.push_press(s, n, TimestampUs(10), 12.5, 24.5);
     buf.push_scroll(s, n, TimestampUs(20), 1.0, 2.0, 300.0, 900.0);
-    buf.push_text_change(s, n, TimestampUs(30), "hello 你好");
-    buf.push_submit(s, n, TimestampUs(40), "submitted");
-    buf.push_composition(s, n, TimestampUs(50), TextInputEvent::CompositionUpdate, "nihao");
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(30), EventId(0), EventFlags::EMPTY, [0; 6], "hello 你好");
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(40), EventId(1), EventFlags::EMPTY, [0; 6], "submitted");
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(50), EventId(3), EventFlags::EMPTY, [0; 6], "nihao");
     buf.push_layout(s, n, TimestampUs(60), 4.0, 8.0, 120.0, 48.0);
     // Short key (`<= 16 B`) uses inline UTF-8 fast path!
     buf.push_key_down(
@@ -143,7 +143,8 @@ fn event_batch_buf_builders_inline_and_long_keys_custom_and_wire_roundtrip() {
     assert_eq!((e1.x(), e1.y(), e1.width(), e1.height()), (1.0, 2.0, 300.0, 900.0));
 
     let e2 = view.get(2).unwrap();
-    assert_eq!(e2.text_input(), Some(TextInputEvent::Change));
+    assert_eq!(e2.table(), TEST_TEXT_TABLE);
+    assert_eq!(e2.event(), EventId(0));
     assert_eq!(e2.text(), "hello 你好");
 
     let e6 = view.get(6).unwrap();
@@ -248,11 +249,11 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
 
     // 2. Span out of bounds & overflow
     let oob_ev = NveEvent::new(
-        NVE_TABLE_TEXT_INPUT,
+        TEST_TEXT_TABLE,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
-        TextInputEvent::Change.event_id(),
+        EventId(0),
     )
     .with_flags(EventFlags::UTF8_BYTES)
     .with_bytes(RawEventBytes::new(ArenaOffset(u32::MAX), ByteLen(2)));
@@ -263,11 +264,11 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
 
     // 3. Invalid UTF-8 under UTF8_BYTES
     let bad_utf8 = NveEvent::new(
-        NVE_TABLE_TEXT_INPUT,
+        TEST_TEXT_TABLE,
         SurfaceId::ROOT,
         NodeId::ROOT,
         TimestampUs(1),
-        TextInputEvent::Change.event_id(),
+        EventId(0),
     )
     .with_flags(EventFlags::UTF8_BYTES)
     .with_bytes(RawEventBytes::new(ArenaOffset(0), ByteLen(2)));
@@ -460,7 +461,6 @@ fn validated_events_rejects_adversarial_inputs_and_accepts_foreign_alignment() {
     // Ensure canonical table keys are non-zero and distinct.
     let keys = [
         NVE_TABLE_INTERACTION,
-        NVE_TABLE_TEXT_INPUT,
         NVE_TABLE_SCROLL,
         NVE_TABLE_LAYOUT,
         NVE_TABLE_CUSTOM,
@@ -501,10 +501,10 @@ fn validated_event_text_excludes_inline_key_split_key_and_custom_utf8() {
     .with_payload([5, 0, 0, 0, 0, 0]);
     buf.try_push_raw(custom_utf8, b"eventpayload").expect("valid custom utf8 event");
 
-    // 4. Plain text-input / submit / composition events MUST still return their UTF-8 `text()`.
-    buf.push_text_change(s, n, TimestampUs(5), "typed text");
-    buf.push_submit(s, n, TimestampUs(6), "submitted text");
-    buf.push_composition(s, n, TimestampUs(7), TextInputEvent::CompositionEnd, "漢字");
+    // 4. Plain UTF-8 table text events MUST still return their UTF-8 `text()`.
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(5), EventId(0), EventFlags::EMPTY, [0; 6], "typed text");
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(6), EventId(1), EventFlags::EMPTY, [0; 6], "submitted text");
+    buf.push_table_event_text(TEST_TEXT_TABLE, s, n, TimestampUs(7), EventId(4), EventFlags::EMPTY, [0; 6], "漢字");
 
     let view = buf.as_validated();
     let k_a = view.get(0).unwrap();

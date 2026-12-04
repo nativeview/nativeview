@@ -2,7 +2,19 @@
 //! ancestor dirties exactly the text / text-input descendants that inherit it (paint-only
 //! changes move no rect), so retained hosts restyle `dirty_indices` without whole-tree walks.
 
-use nve_tables::tables::{Layout, TextContent, TextInput, Typography};
+use nve_tables::tables::{Layout, TextContent, Typography};
+
+#[derive(nve_store::NveTable)]
+#[nve_table(
+    name = "test.inherited_typo_leaf",
+    storage = "sparse",
+    flags = "publish | no_inline_context | inherits_typography"
+)]
+#[allow(dead_code)]
+struct InheritedTypoLeaf {
+    #[effect(paint)]
+    pub marker: u32,
+}
 use std::sync::Arc;
 
 use nve_engine::{LayoutRect, Viewport};
@@ -70,7 +82,7 @@ fn mount_with(builder: RuntimeBuilder) -> (SurfaceRuntime, Session, Tree) {
         tx.edit::<Typography>(t.inner).font_weight(700);
         tx.edit::<TextContent>(t.deep_text).text("deep");
         tx.edit::<TextContent>(t.mid_text).text("mid");
-        tx.edit::<TextInput>(t.input).value("draft");
+        tx.edit::<InheritedTypoLeaf>(t.input).marker(1);
         tx.edit::<TextContent>(t.other_text).text("other");
         tx.set_children(t.inner, &[t.deep_text]);
         tx.set_children(t.outer, &[t.inner, t.mid_text, t.input, t.plain]);

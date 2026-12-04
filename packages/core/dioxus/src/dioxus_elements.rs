@@ -1,7 +1,7 @@
 //! Native-first `dioxus_elements` schema for Dioxus 0.7 `rsx!{}` without `dioxus-html` bloat.
 //!
-//! Supports both native names (`view`, `text`, `pressable`, `scrollview`, `textinput`)
-//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `input`, `form`, `dialog`,
+//! Supports both native names (`view`, `text`, `pressable`, `scrollview`)
+//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `form`, `dialog`,
 //! `details`, `summary`), plus uniform extensible `nve_table` attachment for capability modules.
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
@@ -66,11 +66,6 @@ pub struct PointerEventData {
     pub norm_y: Option<f32>,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct TextEventData {
-    pub value: String,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollEventData {
     pub x: f32,
@@ -96,16 +91,6 @@ pub struct KeyEventData {
     pub repeat: bool,
     pub is_composing: bool,
     pub in_text_input: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SubmitEventData {
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct CompositionEventData {
-    pub text: String,
 }
 
 /// Unified internal and external OS drag-and-drop event payload (`ondragstart`, `ondragmove`,
@@ -244,12 +229,9 @@ impl<'a, T: HasEvents> ComponentView<'a, T> {
 
 pub type PressEvent = Event<PressEventData>;
 pub type PointerEvent = Event<PointerEventData>;
-pub type TextEvent = Event<TextEventData>;
 pub type ScrollEvent = Event<ScrollEventData>;
 pub type FocusEvent = Event<FocusEventData>;
 pub type KeyEvent = Event<KeyEventData>;
-pub type SubmitEvent = Event<SubmitEventData>;
-pub type CompositionEvent = Event<CompositionEventData>;
 pub type DragEvent = Event<DragEventData>;
 pub type TableEvent = Event<TableEventData>;
 pub type RawNveEvent = Event<NveEventData>;
@@ -386,41 +368,6 @@ pub mod elements {
         overscroll_behavior_y => "overscrollBehaviorY",
         overflow_anchor => "overflowAnchor",
     });
-    define_element!(textinput, "textinput", {
-        name => "name",
-        r#type => "type",
-        input_type => "type",
-        placeholder => "placeholder",
-        value => "value",
-        multiline => "multiline",
-        secure_text_entry => "secureTextEntry",
-        read_only => "readOnly",
-        required => "required",
-        minlength => "minlength",
-        maxlength => "maxlength",
-        pattern => "pattern",
-        autocomplete => "autocomplete",
-        input_mode => "inputmode",
-        inputmode => "inputmode",
-    });
-    define_element!(input, "input", {
-        name => "name",
-        r#type => "type",
-        input_type => "type",
-        placeholder => "placeholder",
-        value => "value",
-        multiline => "multiline",
-        secure_text_entry => "secureTextEntry",
-        read_only => "readOnly",
-        required => "required",
-        minlength => "minlength",
-        maxlength => "maxlength",
-        pattern => "pattern",
-        autocomplete => "autocomplete",
-        input_mode => "inputmode",
-        inputmode => "inputmode",
-    });
-
     pub mod completions {
         pub mod CompleteWithBraces {}
     }
@@ -462,16 +409,11 @@ rsx_events! {
     onpointerenter => ("onpointerenter", PointerEvent),
     onpointerleave => ("onpointerleave", PointerEvent),
     onwheel => ("onwheel", ScrollEvent),
-    onchange => ("onchange", TextEvent),
     onscroll => ("onscroll", ScrollEvent),
     onfocus => ("onfocus", FocusEvent),
     onblur => ("onblur", FocusEvent),
     onkeydown => ("onkeydown", KeyEvent),
     onkeyup => ("onkeyup", KeyEvent),
-    onsubmit => ("onsubmit", SubmitEvent),
-    oncompositionstart => ("oncompositionstart", CompositionEvent),
-    oncompositionupdate => ("oncompositionupdate", CompositionEvent),
-    oncompositionend => ("oncompositionend", CompositionEvent),
     ondragstart => ("ondragstart", DragEvent),
     ondragmove => ("ondragmove", DragEvent),
     ondragend => ("ondragend", DragEvent),

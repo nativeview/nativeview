@@ -182,45 +182,6 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
-  const RuntimeEvent.textChange(int nodeId, String text, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
-      : this(
-          table: nveTableTextInput,
-          event: 0, // NveTextInputEvent.change
-          surfaceId: surfaceId,
-          nodeId: nodeId,
-          text: text,
-          timestampUs: timestampUs,
-          timestamp: timestamp,
-        );
-
-  const RuntimeEvent.submit(int nodeId, String text, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
-      : this(
-          table: nveTableTextInput,
-          event: 1, // NveTextInputEvent.submit
-          surfaceId: surfaceId,
-          nodeId: nodeId,
-          text: text,
-          timestampUs: timestampUs,
-          timestamp: timestamp,
-        );
-
-  RuntimeEvent.composition(
-    NveTextInputEvent kind,
-    int nodeId,
-    String text, {
-    int surfaceId = 0,
-    int timestampUs = 0,
-    Key64? timestamp,
-  }) : this(
-          table: nveTableTextInput,
-          event: kind.code,
-          surfaceId: surfaceId,
-          nodeId: nodeId,
-          text: text,
-          timestampUs: timestampUs,
-          timestamp: timestamp,
-        );
-
   /// Scroll position report ([x], [y] = offset; [contentWidth] / [contentHeight] = extent).
   const RuntimeEvent.scroll(
     int nodeId,
@@ -349,7 +310,6 @@ final class RuntimeEvent {
   Key64 get timestamp => _timestamp ?? Key64.fromInt(timestampUs);
 
   NveInteractionEvent? get interaction => table == nveTableInteraction ? NveInteractionEvent.fromCode(event) : null;
-  NveTextInputEvent? get textInput => table == nveTableTextInput ? NveTextInputEvent.fromCode(event) : null;
   NveScrollEvent? get scrollEvent => table == nveTableScroll ? NveScrollEvent.fromCode(event) : null;
   NveLayoutEvent? get layoutEvent => table == nveTableLayout ? NveLayoutEvent.fromCode(event) : null;
   bool get isCustom => table == nveTableCustom && (flags & nveEventFlagCustomNamed) != 0;

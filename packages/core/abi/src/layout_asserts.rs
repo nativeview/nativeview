@@ -9,7 +9,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
-    ScrollEvent, TextInputEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
+    ScrollEvent, NVE_EVENT_ALIGN, NVE_EVENT_SIZE,
 };
 use crate::external_frame::{
     FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
@@ -45,8 +45,6 @@ const _: () = {
     assert!(align_of::<NveGestureDisposition>() == 1);
     assert!(size_of::<InteractionEvent>() == 1);
     assert!(align_of::<InteractionEvent>() == 1);
-    assert!(size_of::<TextInputEvent>() == 1);
-    assert!(align_of::<TextInputEvent>() == 1);
     assert!(size_of::<ScrollEvent>() == 1);
     assert!(align_of::<ScrollEvent>() == 1);
     assert!(size_of::<LayoutEvent>() == 1);

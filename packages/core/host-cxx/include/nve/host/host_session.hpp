@@ -304,15 +304,6 @@ class HostSession {
     return dispatch(NveEventBatch{&aligned, nullptr, 1u, 0u});
   }
 
-  /// Dispatches one UTF-8 `TextInput` event (`Change`, `Submit`, `Composition*`) zero-alloc and pumps.
-  bool dispatch_text(uint32_t node, NveTextInputEvent kind, std::string_view text) {
-    if (text.size() > std::numeric_limits<uint32_t>::max()) return false;
-    alignas(NVE_EVENT_ALIGN) NveEvent ev = events_.base(NVE_TABLE_TEXT_INPUT, node, static_cast<uint32_t>(kind), NVE_EVENT_FLAG_UTF8_BYTES);
-    const auto len = static_cast<uint32_t>(text.size());
-    ev.bytes = RawEventBytes{0u, len};
-    return dispatch(NveEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
-  }
-
   /// Dispatches one keyboard event (`KeyDown` / `KeyUp`) and pumps; zero-alloc for `key <= 16 B`.
   bool dispatch_key(uint32_t node, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
                     uint32_t flags = 0u, uint32_t key_code = 0u) {

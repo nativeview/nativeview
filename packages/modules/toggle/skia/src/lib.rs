@@ -8,18 +8,15 @@
 
 use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{Display, InputKind, Layout, TextInput};
+use nve_tables::tables::{Display, Layout};
 use nve_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
 #[inline]
 fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
     store
-        .try_row::<TextInput>(child)
-        .is_some_and(|ti| ti.input_kind() == InputKind::Hidden)
-        || store
-            .try_row::<Layout>(child)
-            .is_some_and(|l| l.display() == Display::None)
+        .try_row::<Layout>(child)
+        .is_some_and(|l| l.display() == Display::None)
 }
 
 /// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nve.toggle`) nodes natively via Skia.

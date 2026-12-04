@@ -195,11 +195,6 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             {
                 let _ = write!(out, " \"{}\"", tc.text());
             }
-            if let Some(ti) = store.try_row::<nve_tables::tables::TextInput>(id)
-                && !ti.value().is_empty()
-            {
-                let _ = write!(out, " value=\"{}\"", ti.value());
-            }
             out.push('\n');
             for &child in store.children(id) {
                 walk(backend, store, child, depth + 1, out);

@@ -107,7 +107,6 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
     public var resources: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     public var boxKinds: [Int: UInt8] = [:]
     public var focusable: Set<UInt32> = []
-    public var valueGenerations: [Int: UInt32] = [:]
     public var dirtyResources: [UInt32] = []
     public var frameId: UInt64 = 1
     public var sceneEpoch: UInt32 = 1
@@ -133,7 +132,6 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
         resources = [:]
         boxKinds = [:]
         focusable = []
-        valueGenerations = [:]
         dirtyResources = []
         frameId = 1
         sceneEpoch = 1
@@ -294,12 +292,6 @@ public final class NveSwiftUISceneDouble: @unchecked Sendable {
         for id in focusable {
             let idx = NodeId(raw: id).index
             if idx < rows.count { facts.focusable[idx] = 1 }
-        }
-        for (slot, gen) in valueGenerations where slot >= 0 && slot < rows.count {
-            let le = gen.littleEndian
-            withUnsafeBytes(of: le) { bytes in
-                for k in 0..<4 { facts.valueGeneration[slot * 4 + k] = bytes[k] }
-            }
         }
         return NveSceneView(
             schema_hash: NVE_RUNTIME_SCHEMA_HASH, frame_id: frameId, node_capacity: UInt32(rows.count),

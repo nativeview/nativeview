@@ -80,24 +80,27 @@ pub enum Storage {
 /// `DeclareTables` flags.
 pub mod table_flags {
     /// Table is owned by a host / out-of-tree module unknown to the core: pass through untouched.
-    pub const HOST_SLOT: u8 = 1 << 0;
+    pub const HOST_SLOT: u16 = 1 << 0;
     /// Publish rows through `NveSceneView::tables`.
-    pub const PUBLISH_TO_SCENE: u8 = 1 << 1;
+    pub const PUBLISH_TO_SCENE: u16 = 1 << 1;
     /// Any change to the table invalidates layout.
-    pub const AFFECTS_LAYOUT: u8 = 1 << 2;
+    pub const AFFECTS_LAYOUT: u16 = 1 << 2;
     /// Word 0 is the hidden `__explicit: u32` bitmask (`#[nve_table(inherited)]`).
-    pub const INHERITED: u8 = 1 << 3;
+    pub const INHERITED: u16 = 1 << 3;
     /// Word 0 is the `EventSet<E>` subscription bitmask (`#[nve_table(events = E)]`).
-    pub const HAS_EVENTS: u8 = 1 << 4;
+    pub const HAS_EVENTS: u16 = 1 << 4;
     /// Presence of this table on a box establishes a CSS stacking context (e.g. `nve.blur_surface`).
-    pub const STACKING_CONTEXT: u8 = 1 << 5;
+    pub const STACKING_CONTEXT: u16 = 1 << 5;
     /// Table establishes an inline formatting context for its descendants (e.g. `nve.text`):
     /// children of a live node carrying this table (and no [`NO_INLINE_CONTEXT`] table) receive
     /// `NVE_NODE_ROW_FLAG_INLINE`.
-    pub const INLINE_CONTEXT: u8 = 1 << 6;
-    /// Replaced/non-paragraph host table (e.g. `nve.text_input`, `nve.image`): prevents the node
+    pub const INLINE_CONTEXT: u16 = 1 << 6;
+    /// Replaced/non-paragraph host table (e.g. replaced media or control tables): prevents the node
     /// from establishing an inline formatting context even when `nve.text` is also attached.
-    pub const NO_INLINE_CONTEXT: u8 = 1 << 7;
+    pub const NO_INLINE_CONTEXT: u16 = 1 << 7;
+    /// Table renders text styled by ancestor `nve.typography` inheritance, so ancestor typography
+    /// changes dirty nodes carrying this table in `NveSceneView::dirty_indices`.
+    pub const INHERITS_TYPOGRAPHY: u16 = 1 << 8;
 }
 
 /// Sentinel `FieldDesc::val_word` / `TableDesc::events_word` meaning "not applicable".
@@ -214,7 +217,7 @@ pub struct TableDesc {
     /// `xxh64` over the canonical field layout; a mismatch across a boundary is a hard error.
     pub schema_hash: u64,
     pub storage: Storage,
-    pub flags: u8,
+    pub flags: u16,
     /// Declarative realization priority (`0` = non-realizing / modifier table; `1..=255` = realizing
     /// component priority where higher wins and ties break deterministically by `TableKey`).
     pub realization_priority: u8,
@@ -276,7 +279,7 @@ impl TableDesc {
 pub const fn compute_table_schema_hash(
     name: &str,
     storage: Storage,
-    flags: u8,
+    flags: u16,
     realization_priority: u8,
     defaults: &[Word],
     word_effects: &[u8],
@@ -288,9 +291,18 @@ pub const fn compute_table_schema_hash(
     resource_kinds: &[(u8, Key64)],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0);
-    h.update(b"NVE_TABLE_V6;");
+    h.update(b"NVE_TABLE_V7;");
     h.update(name.as_bytes());
-    h.update(&[0xFF, storage as u8, flags, realization_priority, events_word, inherited as u8]);
+    let [flags_lo, flags_hi] = flags.to_le_bytes();
+    h.update(&[
+        0xFF,
+        storage as u8,
+        flags_lo,
+        flags_hi,
+        realization_priority,
+        events_word,
+        inherited as u8,
+    ]);
     h.update_u64(defaults.len() as u64);
     let mut i = 0;
     while i < defaults.len() {

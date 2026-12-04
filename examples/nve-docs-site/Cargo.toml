@@ -92,6 +92,7 @@ nve-backend-skia = { workspace = true }
 nve-canvas-skia = { workspace = true }
 nve-image = { workspace = true }
 nve-image-skia = { workspace = true }
+nve-text-input = { workspace = true }
 nve-text-input-skia = { workspace = true }
 
 [lints]

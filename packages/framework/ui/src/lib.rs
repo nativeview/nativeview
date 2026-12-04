@@ -65,14 +65,14 @@ pub use components::{
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
     TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
-    TableHeaderScope, TableRow, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError,
-    UiErrorReport, ZStack,
+    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+    TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nve_tables::tables::TableSortDirection;
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
-pub use nve_dioxus::{AutofillHint, InputMode};
+pub use components::{AutofillHint, InputKind, InputMode};
 pub use focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusScopeProvider,
     FocusTrap, FocusTrapAction, FocusableEntry, Orientation, RovingFocus,
@@ -161,12 +161,13 @@ pub mod prelude {
         Separator, Slider,
         SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList,
         TabPanel, TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead,
-        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TooltipTrigger,
-        TooltipTriggerContext, UiError, UiErrorReport, ZStack,
+        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent,
+        TextInputRow, TextInputTable, TooltipTrigger, TooltipTriggerContext, UiError,
+        UiErrorReport, ZStack,
     };
     pub use nve_tables::tables::TableSortDirection;
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
-    pub use nve_dioxus::{AutofillHint, InputMode};
+    pub use crate::components::{AutofillHint, InputKind, InputMode};
     pub use crate::focus::{
         use_focus_scope, FocusScope, FocusScopeProvider, FocusTrap, FocusTrapAction,
         FocusableEntry, Orientation, RovingFocus,

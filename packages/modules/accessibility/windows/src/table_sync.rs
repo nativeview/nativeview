@@ -9,8 +9,9 @@ use nve_codec::ByteReader;
 use nve_store::{FlatResource, NodeId, NveTable, RowPatch, StrProp, TxCore, ValidatedWords};
 use nve_tables::tables::{
     Accessibility, AriaRelations, DebugId, Interaction, Layout, Overlay, Scroll, TextContent,
-    TextInput, Transform, Visual,
+    Transform, Visual,
 };
+use nve_text_input::TextInput;
 
 use crate::bridge::ResourceReader;
 

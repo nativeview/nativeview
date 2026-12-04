@@ -88,12 +88,13 @@ void test_owned_events_builders_and_copy() {
   CHECK(long_key.size() > NVE_EVENT_INLINE_KEY_CAP);
   CHECK(src.push_key(1u, 9u, 102u, NVE_INTERACTION_EVENT_KEY_UP, long_key, "MediaTrackNext",
                      NVE_EVENT_FLAG_MOD_META, 176u));
-  CHECK(src.push_text_change(1u, 10u, 103u, "h\xC3\xA9llo"));
+  constexpr uint64_t kSampleTable = xxh64("nve.test.sample");
+  CHECK(src.push_table_event_text(kSampleTable, 1u, 10u, 103u, 0u, "h\xC3\xA9llo"));
   const std::array<uint8_t, 4> payload{9u, 8u, 7u, 6u};
   CHECK(src.push_custom(1u, 11u, 104u, "analytics.click", payload));
   CHECK(src.push_custom(1u, 12u, 105u, "close", {}, NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_UTF8_BYTES));
   // Invalid UTF-8 is rejected before touching the slabs.
-  CHECK(!src.push_text_change(1u, 10u, 105u, std::string_view("\xFF", 1u)));
+  CHECK(!src.push_table_event_text(kSampleTable, 1u, 10u, 105u, 0u, std::string_view("\xFF", 1u)));
   CHECK(!src.push_key(1u, 10u, 106u, NVE_INTERACTION_EVENT_KEY_DOWN, std::string_view("\xC0\xAF", 2u)));
   CHECK(!src.push_custom(1u, 10u, 107u, std::string_view("\xED\xA0\x80", 3u), payload));
 
@@ -119,7 +120,7 @@ void test_owned_events_builders_and_copy() {
     CHECK((b.events[2].flags & NVE_EVENT_FLAG_KEY_SPLIT_BYTES) != 0u);
     CHECK(event_key(b.events[2], b) == long_key && event_code(b.events[2], b) == "MediaTrackNext");
     CHECK(event_text(b.events[2], b).empty());
-    CHECK(is_text_input_event(b.events[3], NVE_TEXT_INPUT_EVENT_CHANGE));
+    CHECK(b.events[3].table == kSampleTable && b.events[3].event == 0u);
     CHECK(event_text(b.events[3], b) == "h\xC3\xA9llo");
     CHECK(is_custom_event(b.events[4]) && event_bubbles(b.events[4]) &&
           event_custom_name(b.events[4], b) == "analytics.click");
@@ -145,7 +146,7 @@ void test_owned_events_builders_and_copy() {
   assigned.assign(NveEventBatch{nullptr, nullptr, 5u, 9u});
   CHECK(assigned.empty());
   alignas(NVE_EVENT_ALIGN) NveEvent oob{};
-  oob.table = NVE_TABLE_TEXT_INPUT;
+  oob.table = kSampleTable;
   oob.flags = NVE_EVENT_FLAG_UTF8_BYTES;
   oob.bytes = RawEventBytes{4u, 20u};
   const std::array<uint8_t, 6> small_arena{'a', 'b', 'c', 'd', 'e', 'f'};
@@ -161,7 +162,7 @@ void test_nvev_v2_wire_codec() {
   CHECK(src.push_press(2u, 3u, 55u, 1.0f, 2.0f));
   CHECK(src.push_key(2u, 4u, 56u, NVE_INTERACTION_EVENT_KEY_DOWN, "Enter", "Enter", 0u, 13u));
   CHECK(src.push_key(2u, 5u, 57u, NVE_INTERACTION_EVENT_KEY_UP, "VeryLongCustomKeyName", "CodeX", 0u, 0u));
-  CHECK(src.push_text_change(2u, 6u, 58u, "caf\xC3\xA9"));
+  CHECK(src.push_table_event_text(xxh64("nve.test.sample"), 2u, 6u, 58u, 0u, "caf\xC3\xA9"));
   const std::array<uint8_t, 3> raw_data{1u, 2u, 3u};
   CHECK(src.push_custom(2u, 7u, 59u, "ping", raw_data));
   CHECK(src.push_pointer(2u, 8u, 60u, NVE_INTERACTION_EVENT_POINTER_DOWN, 11.5f, 22.5f, 9u,

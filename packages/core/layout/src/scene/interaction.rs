@@ -11,8 +11,7 @@ use nve_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nve_tables::tables::{
-    DragDrop, InputKind, Interaction, PointerCaptureMode, TextAlign, TextInput, Typography,
-    Visual, paint_of_box,
+    DragDrop, Interaction, PointerCaptureMode, TextAlign, Typography, Visual, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -136,17 +135,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 || i.focusable()
                 || i.capture_mode() != PointerCaptureMode::None
                 || !i.state_rules().is_none()
+                || i.captures_text_keys()
                 || i.tab_index().is_some()
         });
         let has_drag = store.try_row::<DragDrop>(id).is_some_and(|d| {
             d.draggable() || !d.accept().is_empty() || !d.listeners().is_empty()
         });
-        let has_visible_input = store
-            .try_row::<TextInput>(id)
-            .is_some_and(|t| t.input_kind() != InputKind::Hidden);
         has_inter
             || has_drag
-            || has_visible_input
             || self.interaction.is_disabled(id)
     }
 
@@ -300,14 +296,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     fn local_cursor_of(&self, store: &NodeStore, id: NodeId) -> CursorKind {
-        let base_cursor = store
-            .try_row::<Interaction>(id)
-            .map(|i| i.cursor())
-            .unwrap_or(CursorKind::Auto);
-        let has_visible_input = store
-            .try_row::<TextInput>(id)
-            .is_some_and(|t| t.input_kind() != InputKind::Hidden);
-        let base = if base_cursor == CursorKind::Auto && has_visible_input {
+        let inter = store.try_row::<Interaction>(id);
+        let base_cursor = inter.map(|i| i.cursor()).unwrap_or(CursorKind::Auto);
+        let captures_text = inter.is_some_and(|i| i.captures_text_keys());
+        let base = if base_cursor == CursorKind::Auto && captures_text {
             CursorKind::Text
         } else {
             base_cursor

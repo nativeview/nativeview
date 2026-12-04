@@ -35,7 +35,7 @@ pub use event::{
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, EventBatchBuf, EventEnum,
     EventSet, EventSetIter, EventValidationError,
     InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes, ScrollEvent,
-    TextInputEvent, ValidatedEvent, ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES,
+    ValidatedEvent, ValidatedEvents, ValidatedEventsIter, MAX_DRAG_FILES,
     MAX_DRAG_PAYLOAD_BYTES, NVE_DRAG_MAX_FILES, NVE_DRAG_MAX_PAYLOAD_BYTES,
     NVE_DRAG_OUTCOME_CANCELLED, NVE_DRAG_OUTCOME_DROPPED, NVE_DRAG_SOURCE_EXTERNAL_OS,
     NVE_DRAG_SOURCE_INTERNAL, NVE_DROP_EFFECT_COPY, NVE_DROP_EFFECT_LINK, NVE_DROP_EFFECT_MOVE,
@@ -43,7 +43,7 @@ pub use event::{
     NVE_EVENT_WIRE_HEADER_SIZE, NVE_EVENT_WIRE_MAGIC, NVE_EVENT_WIRE_VERSION,
     NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN, NVE_POINTER_TYPE_TOUCH, NVE_TABLE_CUSTOM,
     NVE_TABLE_DRAG_DROP, NVE_TABLE_INTERACTION, NVE_TABLE_LAYOUT, NVE_TABLE_SCROLL,
-    NVE_TABLE_TEXT_INPUT, target_local_norm,
+    target_local_norm,
 };
 pub use memory_pressure::MemoryPressureLevel;
 pub use nve_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NveAbi, NveCodec, ReprEnum};

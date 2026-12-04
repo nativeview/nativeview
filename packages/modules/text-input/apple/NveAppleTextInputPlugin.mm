@@ -283,9 +283,10 @@ class TextInputViewComponent final : public nve::apple::NativeViewComponent {
                     : [view isKindOfClass:[UITextView class]]  ? (((UITextView *)view).text ?: @"")
                                                                : @"";
 #endif
+    const uint32_t value_gen = row.bits(NVE_TABLE_TEXT_INPUT_VALUE_GEN);
     const BOOL has_marked = is_text_input_composing_ime(view);
-    const uint32_t value_gen = ctx.scene->facts().value_generation_at(ctx.node_index);
-    const bool should_write = state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, value_gen, shown, has_marked);
+    const bool should_write =
+        state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, value_gen, shown, has_marked);
     auto live_it = state_->nodes.find(ctx.node_id);
     if (live_it == state_->nodes.end()) return;
     {

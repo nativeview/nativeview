@@ -553,7 +553,7 @@ const _: () = {{
     const __NVE_WORD_COUNT: usize = __NVE_LAYOUT.word_count;
     const __NVE_DEFAULTS_ARR: [{S}::Word; __NVE_WORD_COUNT] = {S}::__private::trim_words::<__NVE_WORD_COUNT>(&__NVE_LAYOUT.defaults);
     const __NVE_EFFECTS_ARR: [u8; __NVE_WORD_COUNT] = {S}::__private::trim_bytes::<__NVE_WORD_COUNT>(&__NVE_LAYOUT.word_effects);
-    const __NVE_FINAL_FLAGS: u8 = {S}::__private::finalize_table_flags({base_flags}, &__NVE_EFFECTS_ARR);
+    const __NVE_FINAL_FLAGS: u16 = {S}::__private::finalize_table_flags({base_flags}, &__NVE_EFFECTS_ARR);
     const __NVE_FIELDS_ARR: [{S}::FieldDesc; {field_count}] = __NVE_LAYOUT.fields;
     const __NVE_RESOURCE_KINDS: &[(u8, {S}::__private::Key64)] = &[{res_kinds}];
 

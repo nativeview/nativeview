@@ -15,7 +15,7 @@ public final class SceneSemantics {
     public static final int ROOT_INDEX = 1;
 
     /** How a node is realized by core tables (component modules dispatch via backend registries). */
-    public enum Kind { CONTAINER, TEXT, INPUT, SCROLL }
+    public enum Kind { CONTAINER, TEXT, SCROLL }
 
     /** The frame's standard core tables ({@code null} when not published), re-bound per frame. */
     public static final class Tables {
@@ -23,7 +23,6 @@ public final class SceneSemantics {
         public TableReader visual;
         public TableReader typography;
         public TableReader text;
-        public TableReader input;
         public TableReader scroll;
         public TableReader interaction;
         public TableReader accessibility;
@@ -35,7 +34,6 @@ public final class SceneSemantics {
             visual = s.findTable(NveTables.Visual.KEY);
             typography = s.findTable(NveTables.Typography.KEY);
             text = s.findTable(NveTables.Text.KEY);
-            input = s.findTable(NveTables.TextInput.KEY);
             scroll = s.findTable(NveTables.Scroll.KEY);
             interaction = s.findTable(NveTables.Interaction.KEY);
             accessibility = s.findTable(NveTables.Accessibility.KEY);
@@ -80,7 +78,6 @@ public final class SceneSemantics {
     }
 
     public static Kind kindOf(SceneReader s, Tables t, int index) {
-        if (s.rowOf(t.input, index) >= 0) return Kind.INPUT;
         if (s.rowOf(t.scroll, index) >= 0) return Kind.SCROLL;
         if (s.paragraphSlot(index) >= 0) return Kind.TEXT;
         if (s.rowOf(t.text, index) >= 0 && s.childCount(index) == 0) return Kind.TEXT;

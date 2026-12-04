@@ -45,7 +45,7 @@ struct Table {
     ident: String,
     name: String,
     dense: bool,
-    flags: u8,
+    flags: u16,
     priority: u8,
     inherited: bool,
     events_ty: Option<String>,
@@ -267,7 +267,7 @@ fn check_no_method_collisions(
 fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let mut pos = 0;
     let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty) =
-        (None, true, 0u8, None::<u8>, false, None::<String>);
+        (None, true, 0u16, None::<u8>, false, None::<String>);
     while is_punct(tokens, pos, '#') {
         if let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1)
             && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nve_table")
@@ -374,9 +374,10 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                                         "stacking_context" => 1 << 5,
                                         "inline_context" => 1 << 6,
                                         "no_inline_context" => 1 << 7,
+                                        "inherits_typography" => 1 << 8,
                                         o => {
                                             return Err(format!(
-                                                "unknown table flag `{o}` (host|publish|layout|stacking_context|inline_context|no_inline_context)"
+                                                "unknown table flag `{o}` (host|publish|layout|stacking_context|inline_context|no_inline_context|inherits_typography)"
                                             ))
                                         }
                                     };

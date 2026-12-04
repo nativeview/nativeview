@@ -312,7 +312,6 @@ class TestSceneBuilder {
     rects_.assign(cap, NveLayoutRect{});
     top_layer_states_.assign(cap, NVE_TOP_LAYER_STATE_NONE);
     focusable_.assign(cap, 0u);
-    value_gen_.assign(static_cast<size_t>(cap) * 4u, 0u);
 
     facts_ = {{
         {host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, cap, top_layer_states_.data()},
@@ -320,7 +319,6 @@ class TestSceneBuilder {
         {host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar_.data()},
         {host::SCENE_FACT_BOX_KINDS_ID, 1u, cap, box_kinds_.data()},
         {host::SCENE_FACT_FOCUSABLE_ID, 1u, cap, focusable_.data()},
-        {host::SCENE_FACT_VALUE_GENERATION_ID, 4u, cap, value_gen_.data()},
     }};
 
     table_views_.clear();
@@ -399,9 +397,8 @@ class TestSceneBuilder {
   std::vector<uint8_t> box_kinds_;
   std::vector<uint8_t> top_layer_states_;
   std::vector<uint8_t> focusable_;
-  std::vector<uint8_t> value_gen_;
   std::array<uint8_t, 4> zero_scalar_{};
-  std::array<NveSceneFact, 6> facts_{};
+  std::array<NveSceneFact, 5> facts_{};
   std::string text_slab_;
   std::vector<uint32_t> children_slab_;
   std::map<uint32_t, std::vector<uint32_t>> children_map_;

@@ -76,14 +76,9 @@ public final class NveTogglePaintComponent: NveSwiftUIPaintComponent, Sendable {
 
     private func hasVisualChildren(_ tables: NveRuntimeTables, nodeIndex: Int) -> Bool {
         guard let kids = tables.scene.children(of: nodeIndex) else { return false }
-        let tiTable = tables.scene.table(key: NveTables.TextInput.key)
         for raw in kids {
             guard let childIdx = tables.scene.index(of: NodeId(raw: raw)) else { continue }
             if tables.isDisplayNone(childIdx) { continue }
-            if let tiTable,
-               let tiRow = tiTable.row(ofNode: childIdx),
-               tiTable.bits(tiRow, NveTables.TextInput.inputKind) == NveInputKind.hidden.rawValue
-            { continue }
             return true
         }
         return false

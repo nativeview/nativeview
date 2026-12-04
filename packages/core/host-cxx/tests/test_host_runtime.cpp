@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "check.h"
-#include "nve/host/controlled_text.hpp"
 #include "nve/host/core_resources.hpp"
 #include "nve/host/demo_counter_app.hpp"
 #include "nve/host/host_session.hpp"
@@ -33,7 +32,7 @@ void test_writer_round_trip_and_retained_tree() {
   Nve2Writer& w = h.w;
   w.create(1u);
   for (uint32_t id = 2u; id <= 6u; ++id) w.create(id);
-  // 2: column with inherited typography; 3: text; 4: view+relations; 5: text input; 6: scroll.
+  // 2: column with inherited typography; 3: text; 4: view+relations; 5: styled view; 6: scroll.
   w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
   w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
   // overflow_x / overflow_y share word 6: both must survive.
@@ -49,7 +48,6 @@ void test_writer_round_trip_and_retained_tree() {
   w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
   w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
   w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(40.0f));
-  w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "typed");
   w.set_str(5u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_LABEL, "Name");
   // Content box: 2px border + 10px left / 25%-of-parent-width (50px) top / 4px right padding.
   w.set_f32(5u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_WIDTH, 2.0f);
@@ -76,7 +74,7 @@ void test_writer_round_trip_and_retained_tree() {
   CHECK(r.views[3].local.x == 0.0f && r.views[3].local.width == 200.0f);
   CHECK(r.views[4].kind == NodeKind::View && r.views[4].relations == 7u);
   CHECK(r.views[4].local.y == 30.0f);  // parent-relative
-  CHECK(r.views[5].kind == NodeKind::TextInput && r.views[5].value == "typed" && r.views[5].label == "Name");
+  CHECK(r.views[5].kind == NodeKind::View && r.views[5].label == "Name");
   CHECK(r.views[6].kind == NodeKind::Scroll);
   {
     auto guard = h.host->runtime().acquire_scene();
@@ -93,15 +91,15 @@ void test_writer_round_trip_and_retained_tree() {
       CHECK(decoded && decoded->controls == "panel-a");
       CHECK(lnk.content.x == 0.0f && lnk.content.y == 0.0f && lnk.content.width == lnk.rect.width &&
             lnk.content.height == lnk.rect.height);  // no border, no padding
-      const NodeData input = read_node(guard->reader(), h.tables, 5u, TextStyle{});
-      CHECK(input.rect.width == 200.0f && input.rect.height >= 54.0f);  // padding + border are in the rect
-      CHECK(input.content.x == 12.0f && input.content.y == 52.0f && input.content.width == 182.0f);
-      CHECK(input.content.height == input.rect.height - 54.0f);
+      const NodeData box = read_node(guard->reader(), h.tables, 5u, TextStyle{});
+      CHECK(box.rect.width == 200.0f && box.rect.height >= 54.0f);  // padding + border are in the rect
+      CHECK(box.content.x == 12.0f && box.content.y == 52.0f && box.content.width == 182.0f);
+      CHECK(box.content.height == box.rect.height - 54.0f);
       // The content box is geometry: `move` (moved-only nodes) sees it without a full decode.
       // (`NodeGeometry` carries nothing beyond geometry.)
       const std::optional<NodeGeometry> moved = read_geometry(guard->reader(), h.tables, 5u);
-      CHECK(moved.has_value() && moved->content.x == input.content.x && moved->content.y == input.content.y &&
-            moved->content.width == input.content.width && moved->content.height == input.content.height);
+      CHECK(moved.has_value() && moved->content.x == box.content.x && moved->content.y == box.content.y &&
+            moved->content.width == box.content.width && moved->content.height == box.content.height);
     }
   }
 
@@ -123,17 +121,18 @@ void test_writer_round_trip_and_retained_tree() {
   (void)h.sync();
   CHECK(r.views[4].local.y == 50.0f && r.views[4].updates > link_updates);
 
-  // Reorder + remove + kind change (text -> text_input recreates the view).
+  // Reorder + remove + kind change (text -> scroll recreates the view).
   w.remove(6u);
   const uint32_t reordered[] = {5u, 3u, 4u};
   w.set_children(2u, reordered);
-  w.set_str(3u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "switched");
+  w.detach(3u, NVE_TABLE_TEXT_DESC);
+  w.attach(3u, NVE_TABLE_SCROLL_DESC);
   CHECK(h.submit());
   const int destroys = r.destroys;
   (void)h.sync();
   CHECK(r.views.count(6u) == 0u);
-  CHECK(r.destroys == destroys + 2);  // removed scroll + recreated text->text_input
-  CHECK(r.views[3].kind == NodeKind::TextInput);
+  CHECK(r.destroys == destroys + 2);  // removed scroll + recreated text->scroll
+  CHECK(r.views[3].kind == NodeKind::Scroll);
   CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u}));
 
   // A recycled slot (new generation) recreates its view.
@@ -147,12 +146,11 @@ void test_writer_round_trip_and_retained_tree() {
     CHECK(h.tree.find(6u) == nullptr && h.tree.find(make_node_id(6u, 1u)) != nullptr);
   }
 
-  // Kind change under a CLEAN parent: detaching TextInput drops to Scroll, relinking the new view.
+  // Kind change under a CLEAN parent: attaching Scroll transitions View -> Scroll, relinking the new view.
   w.attach(5u, NVE_TABLE_SCROLL_DESC);
-  w.detach(5u, NVE_TABLE_TEXT_INPUT_DESC);
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(r.views[5].kind == NodeKind::Scroll && r.views[5].value.empty());
+  CHECK(r.views[5].kind == NodeKind::Scroll);
   CHECK(r.views[5].attached_to == 2u);  // the NEW view object was linked
   CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u, make_node_id(6u, 1u)}));
 
@@ -399,99 +397,6 @@ void test_text_wrappers_are_containers() {
   CHECK(node2() == std::make_pair(NodeKind::Text, std::string("own")));
 }
 
-/// `ControlledText`: first publish writes; synchronous answers keep accepted edits and write back
-/// transformed or rejected ones; asynchronous (paired) answers never overwrite newer typing; host
-/// writes are not edits.
-void test_controlled_text() {
-  ControlledText t;
-  CHECK(t.app_published("1", ""));
-  // Synchronous app accepts "12" (echo republished during the dispatch, then answered).
-  CHECK(t.user_edited("12") && !t.user_edited("12"));
-  CHECK(!t.app_published("12", "12"));
-  CHECK(!t.app_answered("12") && t.app_value() == "12");
-  // A numeric field rejects "12a": nothing is republished, the answer is the old value.
-  CHECK(t.user_edited("12a"));
-  CHECK(t.app_answered("12"));           // write "12" back
-  CHECK(!t.user_edited("12"));           // the write's own change notification is no edit
-  // A transforming app ("ab" -> "AB") republishes during the dispatch: written once.
-  ControlledText up;
-  CHECK(up.app_published("", ""));
-  CHECK(up.user_edited("ab"));
-  CHECK(up.app_published("AB", "ab"));
-  CHECK(!up.app_answered("AB"));
-  // Paired: answers lag behind typing.
-  ControlledText paired;
-  CHECK(paired.app_published("", ""));
-  CHECK(paired.user_edited("a") && paired.user_edited("ab"));
-  CHECK(!paired.app_published("a", "ab"));   // stale echo of "a" while "ab" is in flight
-  CHECK(!paired.app_published("ab", "ab"));  // the latest echo
-  CHECK(paired.app_published("X", "ab"));    // a genuine app-side change
-  {
-    const auto write = paired.host_write();
-    CHECK(paired.writing() && !paired.user_edited("X"));
-  }
-  CHECK(!paired.writing() && !paired.app_published("X", "X"));
-  CHECK(paired.app_published("", "X"));      // the app clears the field
-}
-
-/// `dispatch_controlled_edit`: the whole edit path every host shares, over a fake field whose
-/// "app" accepts, transforms, rejects, or removes the field during the dispatch.
-void test_dispatch_controlled_edit() {
-  struct Field {
-    ControlledText text;
-    std::string shown;
-    std::string app;  // the app's value, as the host's scene would hold it
-    int writes = 0;
-  };
-  enum class App { Accept, Upper, Reject, Remove, Paired };
-  const auto edit = [](std::optional<Field>& slot, std::string typed, App app) {
-    slot->shown = typed;
-    return dispatch_controlled_edit<Field>(
-        slot->text, slot->shown,
-        [&](std::string_view sent) {
-          CHECK(sent == typed);
-          switch (app) {
-            case App::Accept: slot->app = std::string(sent); break;
-            case App::Upper:
-              slot->app.clear();
-              for (const char c : sent) slot->app.push_back(c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c);
-              break;
-            case App::Reject: break;
-            case App::Remove: slot.reset(); break;  // the app removes the input: `text` dies
-            case App::Paired: break;
-          }
-          return true;
-        },
-        [&]() -> ControlledAnswer<Field> {
-          if (!slot || app == App::Paired) return {};
-          return {&*slot, &slot->text, slot->app};
-        },
-        [](Field& f, std::string_view value) {
-          CHECK(f.text.writing());  // inside a host write: the widget's change is not an edit
-          CHECK(!f.text.user_edited(value));
-          f.shown = std::string(value);
-          ++f.writes;
-        });
-  };
-  std::optional<Field> f(std::in_place);
-  CHECK(f->text.app_published("", ""));
-  ControlledEdit r = edit(f, "a", App::Accept);
-  CHECK(r.dispatched && r.changed && r.alive && !r.written && f->shown == "a" && f->writes == 0);
-  r = edit(f, "ab", App::Upper);
-  CHECK(r.alive && r.written && f->shown == "AB" && f->writes == 1 && f->text.app_value() == "AB");
-  r = edit(f, "ABc", App::Reject);
-  CHECK(r.alive && r.written && f->shown == "AB" && f->writes == 2);
-  // The widget's own change notification after a write is no edit.
-  r = dispatch_controlled_edit<Field>(
-      f->text, f->shown, [](std::string_view) { return true; }, []() { return ControlledAnswer<Field>{}; },
-      [](Field&, std::string_view) {});
-  CHECK(!r.dispatched);
-  r = edit(f, "ABx", App::Paired);
-  CHECK(r.dispatched && !r.alive && !r.written && f->shown == "ABx");  // async: typing is never undone
-  r = edit(f, "ABxy", App::Remove);
-  CHECK(r.dispatched && !r.alive && !f.has_value());
-}
-
 void test_host_session_counter() {
   using demo::CounterApp;
   auto host = HostSession::create(RuntimeSession::default_config(3u, 320.0f, 240.0f));
@@ -572,12 +477,9 @@ void test_event_bits() {
   static_assert(event_set_bit(NVE_INTERACTION_EVENT_PRESS) == NVE_INTERACTION_EVENT_SET_PRESS);
   static_assert(event_set_bit(NVE_INTERACTION_EVENT_WHEEL) == NVE_INTERACTION_EVENT_SET_WHEEL);
   static_assert(event_set_bit(NVE_INTERACTION_EVENT_POINTER_CANCEL) == NVE_INTERACTION_EVENT_SET_POINTER_CANCEL);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_CHANGE) == NVE_TEXT_INPUT_EVENT_SET_CHANGE);
-  static_assert(event_set_bit(NVE_TEXT_INPUT_EVENT_COMPOSITION_END) == NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
   static_assert(event_set_bit(NVE_SCROLL_EVENT_SCROLL) == NVE_SCROLL_EVENT_SET_SCROLL);
   static_assert(event_set_bit(NVE_LAYOUT_EVENT_LAYOUT) == NVE_LAYOUT_EVENT_SET_LAYOUT);
   CHECK(event_set_bit(static_cast<NveInteractionEvent>(13)) == 0u);
-  CHECK(event_set_bit(static_cast<NveTextInputEvent>(5)) == 0u);
   CHECK(event_set_bit(static_cast<NveScrollEvent>(1)) == 0u);
   CHECK(event_set_bit(static_cast<NveLayoutEvent>(1)) == 0u);
   uint32_t all_int = 0u;
@@ -587,11 +489,6 @@ void test_event_bits() {
     all_int |= bit;
   }
   CHECK(all_int == (1u << 13u) - 1u);
-  uint32_t all_ti = 0u;
-  for (uint32_t k = 0u; k <= static_cast<uint32_t>(NVE_TEXT_INPUT_EVENT_COMPOSITION_END); ++k) {
-    all_ti |= event_set_bit(static_cast<NveTextInputEvent>(k));
-  }
-  CHECK(all_ti == (1u << 5u) - 1u);
 }
 
 void test_display_none_and_closed_overlay_are_hidden() {
@@ -641,9 +538,9 @@ void test_scroll_priority_zero_modifier() {
   // 4: AriaRole::Link + TextContent (TextContent priority 10)
   CHECK(w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK));
   CHECK(w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Docs"));
-  // 5: Scroll + TextInput (TextInput priority 40 > Scroll priority 0)
+  // 5: Scroll + TextContent (TextContent priority 10 > Scroll priority 0)
   w.attach(5u, NVE_TABLE_SCROLL_DESC);
-  CHECK(w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hello"));
+  CHECK(w.set_str(5u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
 
   w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u});
   CHECK(h.submit());
@@ -657,7 +554,7 @@ void test_scroll_priority_zero_modifier() {
   CHECK(scene.row(2u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
   CHECK(scene.row(3u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
   CHECK(scene.row(4u)->primary_slot == t.text.slot().value());
-  CHECK(scene.row(5u)->primary_slot == t.text_input.slot().value());
+  CHECK(scene.row(5u)->primary_slot == t.text.slot().value());
 
   const NodeData scroll_only = read_node(scene, t, 2u, TextStyle{});
   CHECK(scroll_only.kind == NodeKind::Scroll && scroll_only.has_scroll);
@@ -671,37 +568,33 @@ void test_scroll_priority_zero_modifier() {
   CHECK(link_text.kind == NodeKind::Text && link_text.text == "Docs");
   CHECK(aria_role(link_text) == NVE_ARIA_ROLE_LINK);
 
-  const NodeData scroll_input = read_node(scene, t, 5u, TextStyle{});
-  CHECK(scroll_input.kind == NodeKind::TextInput && scroll_input.has_scroll && scroll_input.scrollable());
-  CHECK(scroll_input.input.value == "hello");
+  const NodeData scroll_text = read_node(scene, t, 5u, TextStyle{});
+  CHECK(scroll_text.kind == NodeKind::Text && scroll_text.has_scroll && scroll_text.scrollable());
+  CHECK(scroll_text.text == "hello");
 }
 
 void test_aria_role_precedence_all_combinations() {
   // Exhaustive 2^3 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
-  // TextInput > Scroll > TextContent > Press(Button) > None.
+  // Scroll > TextContent > Press(Button) > None.
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
   Nve2Writer& w = h.w;
   w.create(1u);
   std::vector<uint32_t> kids;
-  // Nodes 2..9 cover all 8 bitmasks of (bit0=TextInput, bit1=Scroll, bit2=TextContent).
+  // Nodes 2..9 cover all 8 bitmasks of (bit0=Scroll, bit1=TextContent, bit2=Press).
   for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const uint32_t id = 2u + mask;
     w.create(id);
     kids.push_back(id);
-    if ((mask & 1u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "v"));
-    if ((mask & 2u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
-    if ((mask & 4u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+    if ((mask & 1u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
+    if ((mask & 2u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+    if ((mask & 4u) != 0u) w.set_events(id, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
   }
-  // Node 34: Search TextInput -> SEARCH_BOX.
-  w.create(34u);
-  kids.push_back(34u);
-  CHECK(w.set(34u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_SEARCH));
-  // Node 35: Explicit ARIA role beats everything (TextInput + explicit CHECKBOX -> CHECKBOX).
+  // Node 35: Explicit ARIA role beats everything (Scroll + explicit CHECKBOX -> CHECKBOX).
   w.create(35u);
   kids.push_back(35u);
-  CHECK(w.set_str(35u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "x"));
+  w.attach(35u, NVE_TABLE_SCROLL_DESC);
   CHECK(w.set(35u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_CHECKBOX));
 
   w.set_children(1u, kids);
@@ -716,12 +609,11 @@ void test_aria_role_precedence_all_combinations() {
   for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
     std::optional<uint8_t> expected;
-    if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT_BOX);
-    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+    if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
+    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON);
     CHECK(aria_role(n) == expected);
   }
-  CHECK(aria_role(read_node(scene, t, 34u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX));
   CHECK(aria_role(read_node(scene, t, 35u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_CHECKBOX));
 }
 
@@ -737,8 +629,6 @@ int main() {
   test_font_family_survives_text_slab_growth();
   test_source_change_runs_a_full_pass();
   test_dense_table_rows_follow_table_set();
-  test_controlled_text();
-  test_dispatch_controlled_edit();
   test_host_session_counter();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_runtime_test: %d failure(s)\n", g_failures);

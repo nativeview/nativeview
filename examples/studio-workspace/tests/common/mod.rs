@@ -166,6 +166,7 @@ impl MultiBackendHarness {
             self.ascii()
         );
         let node_id = node_id.expect("checked above");
+        use nve_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(
             SurfaceId::ROOT,

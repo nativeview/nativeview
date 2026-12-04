@@ -3,8 +3,11 @@
 
 pub mod input_hints;
 
-use nve_abi::{EventEnum, Key64, NveAbi};
-use nve_store::{NveTable, Str};
+use nve_abi::{
+    EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NveAbi, SurfaceId, TimestampUs,
+    ValidatedEvent,
+};
+use nve_store::{NveTable, Str, Transaction};
 
 pub use input_hints::{AutofillHint, InputKind, InputMode};
 
@@ -21,16 +24,11 @@ pub enum TextInputEvent {
 }
 
 /// Text input field (`nve.text_input`).
-///
-/// Keeps exact 12-word layout and `schema_hash` parity with the transitional
-/// `nve_tables::tables::TextInput` row so both can co-exist in the same process-global `NodeStore`
-/// registry until M6-2b-6 deletes `nve_tables::tables::TextInput` and `SceneFact::ValueGeneration`
-/// atomically.
 #[derive(NveTable)]
 #[nve_table(
     name = "nve.text_input",
     storage = "sparse",
-    flags = "publish | no_inline_context",
+    flags = "publish | no_inline_context | inherits_typography",
     priority = 40,
     events = TextInputEvent
 )]
@@ -61,6 +59,143 @@ pub struct TextInput {
     /// Optional maximum character length (`None` = unconstrained).
     #[effect(semantics)]
     pub max_length: Option<u16>,
+    /// Explicit controlled-input reset generation counter (`0` = default / normal sync; bump to
+    /// force native hosts to reset displayed text even when `value` matches the prior value).
+    #[effect(paint)]
+    pub value_gen: u32,
+}
+
+/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nve_dioxus::table_attr`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextInputRow {
+    pub value: String,
+    pub placeholder: String,
+    pub pattern: String,
+    pub multiline: bool,
+    pub secure: bool,
+    pub read_only: bool,
+    pub required: bool,
+    pub input_kind: InputKind,
+    pub input_mode: InputMode,
+    pub autofill: Option<AutofillHint>,
+    pub min_length: Option<u16>,
+    pub max_length: Option<u16>,
+    pub value_gen: u32,
+}
+
+impl TextInputRow {
+    /// Writes every data field of `row` onto `node`'s [`TextInput`] row inside `tx`.
+    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
+        tx.edit::<TextInput>(node)
+            .value(&row.value)
+            .placeholder(&row.placeholder)
+            .pattern(&row.pattern)
+            .multiline(row.multiline)
+            .secure(row.secure)
+            .read_only(row.read_only)
+            .required(row.required)
+            .input_kind(row.input_kind)
+            .input_mode(row.input_mode)
+            .autofill(row.autofill)
+            .min_length(row.min_length)
+            .max_length(row.max_length)
+            .value_gen(row.value_gen);
+    }
+}
+
+/// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
+pub trait TextInputEventBufExt {
+    fn push_text_change(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    );
+    fn push_submit(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    );
+    fn push_composition(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        event: TextInputEvent,
+        text: &str,
+    );
+}
+
+impl TextInputEventBufExt for EventBatchBuf {
+    #[inline]
+    fn push_text_change(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    ) {
+        self.push_event_text(
+            TextInput::KEY,
+            surface,
+            node,
+            timestamp,
+            TextInputEvent::Change,
+            EventFlags::EMPTY,
+            [0; 6],
+            text,
+        );
+    }
+
+    #[inline]
+    fn push_submit(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        text: &str,
+    ) {
+        self.push_event_text(
+            TextInput::KEY,
+            surface,
+            node,
+            timestamp,
+            TextInputEvent::Submit,
+            EventFlags::EMPTY,
+            [0; 6],
+            text,
+        );
+    }
+
+    #[inline]
+    fn push_composition(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        event: TextInputEvent,
+        text: &str,
+    ) {
+        self.push_event_text(
+            TextInput::KEY,
+            surface,
+            node,
+            timestamp,
+            event,
+            EventFlags::EMPTY,
+            [0; 6],
+            text,
+        );
+    }
+}
+
+/// Decodes a [`ValidatedEvent`] as a [`TextInputEvent`] when its table key is [`TextInput::KEY`].
+#[inline(always)]
+pub fn text_input_event(ev: &ValidatedEvent<'_>) -> Option<TextInputEvent> {
+    ev.as_event(TextInput::KEY)
 }
 
 /// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
@@ -79,9 +214,12 @@ pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nve.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 12);
+const _: () = assert!(TextInput::DESC.words() == 13);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 12);
+const _: () = assert!(TextInput::DESC.fields.len() == 13);
+const _: () = assert!(
+    (TextInput::DESC.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
+);
 const _: () = assert!(core::mem::size_of::<TextInputEvent>() == 1);
 const _: () = assert!(TextInputEvent::COUNT == 5);
 const _: () = assert!(TextInputEvent::EVENT_SET.flags);
@@ -90,7 +228,7 @@ const _: () = assert!(TextInputEvent::EVENT_SET.flags);
 mod tests {
     use super::*;
     use nve_abi::schema::NveEnumSchema;
-    use nve_abi::{EventId, EventSet};
+    use nve_abi::{EventId, EventSet, ValidatedEvents};
     use nve_store::{ChangeSet, NodeId, NodeStore};
     use nve_test_support::count_allocs;
 
@@ -100,9 +238,13 @@ mod tests {
     fn text_input_table_key_words_defaults_and_roundtrip() {
         assert_eq!(TextInput::DESC.name, "nve.text_input");
         assert_eq!(TextInput::DESC.key, Key64::of("nve.text_input"));
-        assert_eq!(TextInput::DESC.words(), 12);
+        assert_eq!(TextInput::DESC.words(), 13);
         assert_eq!(TextInput::DESC.events_word, 0);
         assert_eq!(TextInput::DESC.realization_priority, 40);
+        assert_ne!(
+            TextInput::DESC.flags & nve_abi::table::table_flags::INHERITS_TYPOGRAPHY,
+            0
+        );
 
         let layout: Vec<(&str, u8, u8, u8)> = TextInput::DESC
             .fields
@@ -124,6 +266,7 @@ mod tests {
                 ("autofill", 9, 5, 5),
                 ("min_length", 9, 10, 17),
                 ("max_length", 11, 0, 17),
+                ("value_gen", 12, 0, 32),
             ]
         );
 
@@ -152,6 +295,7 @@ mod tests {
         assert_eq!(def.autofill(), None);
         assert_eq!(def.min_length(), None);
         assert_eq!(def.max_length(), None);
+        assert_eq!(def.value_gen(), 0);
         assert_eq!(def.listeners(), EventSet::EMPTY);
 
         // Full field + event set round-trip.
@@ -172,6 +316,7 @@ mod tests {
                 .autofill(Some(AutofillHint::CurrentPassword))
                 .min_length(Some(8))
                 .max_length(Some(64))
+                .value_gen(42)
                 .listen(TextInputEvent::Change)
                 .listen(TextInputEvent::Submit)
                 .listen(TextInputEvent::CompositionEnd);
@@ -191,6 +336,7 @@ mod tests {
         assert_eq!(row.autofill(), Some(AutofillHint::CurrentPassword));
         assert_eq!(row.min_length(), Some(8));
         assert_eq!(row.max_length(), Some(64));
+        assert_eq!(row.value_gen(), 42);
         assert!(row.listeners().contains(TextInputEvent::Change));
         assert!(row.listeners().contains(TextInputEvent::Submit));
         assert!(!row.listeners().contains(TextInputEvent::CompositionStart));
@@ -212,78 +358,68 @@ mod tests {
     }
 
     #[test]
-    fn exact_schema_parity_and_coexistence_with_core_table() {
-        let mod_desc = TextInput::DESC;
-        let core_desc = nve_tables::tables::TextInput::DESC;
-
-        assert_eq!(mod_desc.key, core_desc.key);
-        assert_eq!(mod_desc.name, core_desc.name);
-        assert_eq!(mod_desc.words(), 12);
-        assert_eq!(mod_desc.words(), core_desc.words());
-        assert_eq!(mod_desc.schema_hash, core_desc.schema_hash);
-        assert_eq!(mod_desc.storage, core_desc.storage);
-        assert_eq!(mod_desc.flags, core_desc.flags);
-        assert_eq!(mod_desc.realization_priority, core_desc.realization_priority);
-        assert_eq!(mod_desc.str_words, core_desc.str_words);
-        assert_eq!(mod_desc.resource_words, core_desc.resource_words);
-        assert_eq!(mod_desc.events_word, core_desc.events_word);
-        assert_eq!(mod_desc.inherited, core_desc.inherited);
-        assert_eq!(mod_desc.defaults, core_desc.defaults);
-        assert_eq!(mod_desc.word_effects, core_desc.word_effects);
-        assert_eq!(mod_desc.events, core_desc.events);
-        assert_eq!(mod_desc.fields.len(), core_desc.fields.len());
-
-        for (mf, cf) in mod_desc.fields.iter().zip(core_desc.fields.iter()) {
-            assert_eq!(mf.name, cf.name);
-            assert_eq!(mf.kind, cf.kind);
-            assert_eq!(mf.opt_encoding, cf.opt_encoding);
-            assert_eq!(mf.word, cf.word, "field {} word", mf.name);
-            assert_eq!(mf.shift, cf.shift, "field {} shift", mf.name);
-            assert_eq!(mf.bits, cf.bits, "field {} bits", mf.name);
-            assert_eq!(mf.effects, cf.effects, "field {} effects", mf.name);
-            assert_eq!(mf.val_word, cf.val_word, "field {} val_word", mf.name);
-            assert_eq!(mf.no_inherit, cf.no_inherit, "field {} no_inherit", mf.name);
-        }
-
-        // Register BOTH core and module `TextInput` tables in the same process-global `NodeStore`
-        // registry: zero `SchemaMismatch` panic, and rows written through one read back cleanly
-        // through the other.
+    fn text_input_row_write_and_event_batch_roundtrip() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
+        let row = TextInputRow {
+            value: "seed".to_owned(),
+            placeholder: "Type".to_owned(),
+            pattern: "[a-z]+".to_owned(),
+            multiline: true,
+            secure: false,
+            read_only: true,
+            required: true,
+            input_kind: InputKind::Search,
+            input_mode: InputMode::Search,
+            autofill: Some(AutofillHint::Username),
+            min_length: Some(1),
+            max_length: Some(64),
+            value_gen: 7,
+        };
         let node = {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<nve_tables::tables::TextInput>(n)
-                .value("coexist")
-                .placeholder("Hint")
-                .secure(true)
-                .min_length(Some(2))
-                .max_length(Some(32))
-                .listen(nve_abi::TextInputEvent::Change);
+            TextInputRow::write(&mut tx, n, &row);
             tx.commit_into(&mut changes);
             n
         };
-        let as_mod = store.try_row::<TextInput>(node).expect("module view of core row");
-        assert_eq!(as_mod.value(), "coexist");
-        assert_eq!(as_mod.placeholder(), "Hint");
-        assert!(as_mod.secure());
-        assert_eq!(as_mod.min_length(), Some(2));
-        assert_eq!(as_mod.max_length(), Some(32));
-        assert!(as_mod.listeners().contains(TextInputEvent::Change));
+        let r = store.try_row::<TextInput>(node).expect("row");
+        assert_eq!(r.value(), "seed");
+        assert_eq!(r.placeholder(), "Type");
+        assert_eq!(r.pattern(), "[a-z]+");
+        assert!(r.multiline());
+        assert!(!r.secure());
+        assert!(r.read_only());
+        assert!(r.required());
+        assert_eq!(r.input_kind(), InputKind::Search);
+        assert_eq!(r.input_mode(), InputMode::Search);
+        assert_eq!(r.autofill(), Some(AutofillHint::Username));
+        assert_eq!(r.min_length(), Some(1));
+        assert_eq!(r.max_length(), Some(64));
+        assert_eq!(r.value_gen(), 7);
+        assert!(store.inherits_typography_slots().contains(TextInput::slot()));
 
-        {
-            let mut tx = store.tx();
-            tx.edit::<TextInput>(node)
-                .value("updated-by-module")
-                .listen(TextInputEvent::Submit);
-            tx.commit_into(&mut changes);
-        }
-        let as_core = store
-            .try_row::<nve_tables::tables::TextInput>(node)
-            .expect("core view of module row");
-        assert_eq!(as_core.value(), "updated-by-module");
-        assert!(as_core.listeners().contains(nve_abi::TextInputEvent::Submit));
+        // Wire & FFI event batch round-trip for Change / Submit / Composition*.
+        let mut buf = EventBatchBuf::new();
+        buf.push_text_change(SurfaceId::ROOT, node, TimestampUs(10), "hello");
+        buf.push_submit(SurfaceId::ROOT, node, TimestampUs(20), "hello");
+        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(30), TextInputEvent::CompositionStart, "ni");
+        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(40), TextInputEvent::CompositionUpdate, "nihao");
+        buf.push_composition(SurfaceId::ROOT, node, TimestampUs(50), TextInputEvent::CompositionEnd, "你好");
+        let wire = buf.to_wire_bytes();
+        let decoded = EventBatchBuf::decode_wire(&wire).expect("decode");
+        let raw = decoded.as_raw_batch();
+        // SAFETY: `decoded` stays alive for `view`.
+        let view = unsafe { ValidatedEvents::try_from_raw(raw) }.expect("validate");
+        assert_eq!(view.len(), 5);
+        assert_eq!(text_input_event(&view.get(0).unwrap()), Some(TextInputEvent::Change));
+        assert_eq!(view.get(0).unwrap().text(), "hello");
+        assert_eq!(text_input_event(&view.get(1).unwrap()), Some(TextInputEvent::Submit));
+        assert_eq!(text_input_event(&view.get(2).unwrap()), Some(TextInputEvent::CompositionStart));
+        assert_eq!(text_input_event(&view.get(3).unwrap()), Some(TextInputEvent::CompositionUpdate));
+        assert_eq!(text_input_event(&view.get(4).unwrap()), Some(TextInputEvent::CompositionEnd));
+        assert_eq!(view.get(4).unwrap().text(), "你好");
     }
 
     #[test]
@@ -333,6 +469,7 @@ mod tests {
                     row.autofill(),
                     row.min_length(),
                     row.max_length(),
+                    row.value_gen(),
                     row.listeners(),
                 ));
                 let mut tx = store.tx();
@@ -341,7 +478,8 @@ mod tests {
                     .read_only(i % 2 == 0)
                     .secure(i % 3 == 0)
                     .min_length(Some(i))
-                    .max_length(Some(i + 10));
+                    .max_length(Some(i + 10))
+                    .value_gen(u32::from(i));
                 if i % 2 == 0 {
                     edit.listen(TextInputEvent::Submit);
                 } else {

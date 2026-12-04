@@ -175,6 +175,15 @@ impl WebTableSystem for HtmlFormWebSystem {
         Some("form")
     }
 
+    fn matches_submit_replay(
+        &self,
+        store: &NodeStore,
+        _state: &nve_backend_web::WebEventState,
+        node: NodeId,
+    ) -> bool {
+        store.has::<HtmlForm>(node)
+    }
+
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlForm>(node) else {
             return;

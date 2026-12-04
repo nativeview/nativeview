@@ -1,6 +1,6 @@
 // Shared `nve.text_input` scene-table decoder for desktop C++ leaves (GTK4, Qt Widgets/Quick,
 // Windows Win32/D2D). Reads the generated `nve.text_input` table directly from `SceneReader` +
-// `TableReader` and `SceneFacts::value_generation_at` without relying on core `NodeData::input`.
+// `TableReader`.
 #pragma once
 
 #include "nve/text_input/controlled_text.hpp"
@@ -16,7 +16,7 @@
 
 namespace nve::text_input {
 
-/// Owned snapshot of one node's `nve.text_input` row plus its `SceneFact::ValueGeneration`.
+/// Owned snapshot of one node's `nve.text_input` row.
 struct TextInputSnapshot {
   uint32_t events = 0u;  // `NVE_TEXT_INPUT_EVENT_SET_*` bits
   std::string value;
@@ -80,7 +80,7 @@ struct TextInputSnapshot {
   out.autofill = af ? std::optional<uint8_t>(static_cast<uint8_t>(*af)) : std::nullopt;
   out.min_length = r.opt_u32(NVE_TABLE_TEXT_INPUT_MIN_LENGTH).value_or(0u);
   out.max_length = r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u);
-  out.value_gen = scene.facts().value_generation_at(node_index);
+  out.value_gen = r.bits(NVE_TABLE_TEXT_INPUT_VALUE_GEN);
   return true;
 }
 

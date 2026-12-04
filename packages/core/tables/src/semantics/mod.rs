@@ -19,7 +19,7 @@ pub(crate) use accname::{
 pub use role::{
     NativeRole, ResolvedRole, has_semantic_inline_descendant, is_presentational_conflict_focusable,
     is_semantic_inline_node, node_matches_role, resolve_node_role, resolve_semantic_role,
-    text_input_resolved_role, walk_inline_descendants,
+    walk_inline_descendants,
 };
 
 use crate::tables::{

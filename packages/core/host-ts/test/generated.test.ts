@@ -27,7 +27,6 @@ import {
   RAW_EVENT_BYTES_LAYOUT,
   ScrollTable,
   TableReader,
-  TextInputTable,
   TypographyTable,
 } from '../src/index.ts';
 
@@ -109,7 +108,6 @@ test('generated field specs read generated default rows (optional, GridLine, Eve
   assert.equal(InteractionTable.eventsWord, 0);
   assert.equal(interaction.optI32(0, InteractionTable.fields.tabIndex), null);
   assert.equal(ScrollTable.eventsWord, 0);
-  assert.equal(TextInputTable.eventsWord, 0);
 
   const a11y = defaultReader(AccessibilityTable);
   assert.equal(a11y.optEnum(0, AccessibilityTable.fields.role), null);

@@ -1,8 +1,6 @@
-//! `Scroll` and `TextInput` sparse tables.
+//! `Scroll` sparse table and its scroll enums.
 
-use nve_store::{NveTable, Str, WordEnum};
-
-use crate::input_hints::{AutofillHint, InputMode};
+use nve_store::{NveTable, WordEnum};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -116,87 +114,3 @@ pub struct Scroll {
 }
 
 const _: () = assert!(Scroll::DESC.defaults.len() == 11);
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
-pub enum InputKind {
-    #[default]
-    Text = 0,
-    Email = 1,
-    Password = 2,
-    Tel = 3,
-    Url = 4,
-    Number = 5,
-    Search = 6,
-    Date = 7,
-    Time = 8,
-    Hidden = 9,
-}
-
-impl InputKind {
-
-    pub fn parse(raw: &str) -> Option<Self> {
-        let s = raw.trim();
-        if s.eq_ignore_ascii_case("text") {
-            Some(Self::Text)
-        } else if s.eq_ignore_ascii_case("email") {
-            Some(Self::Email)
-        } else if s.eq_ignore_ascii_case("password") {
-            Some(Self::Password)
-        } else if s.eq_ignore_ascii_case("tel") {
-            Some(Self::Tel)
-        } else if s.eq_ignore_ascii_case("url") {
-            Some(Self::Url)
-        } else if s.eq_ignore_ascii_case("number") {
-            Some(Self::Number)
-        } else if s.eq_ignore_ascii_case("search") {
-            Some(Self::Search)
-        } else if s.eq_ignore_ascii_case("date") {
-            Some(Self::Date)
-        } else if s.eq_ignore_ascii_case("time") {
-            Some(Self::Time)
-        } else if s.eq_ignore_ascii_case("hidden") {
-            Some(Self::Hidden)
-        } else {
-            None
-        }
-    }
-}
-
-/// Text input field. Presence replaces `ComponentKind::TextInput`.
-#[derive(NveTable)]
-#[nve_table(
-    name = "nve.text_input",
-    storage = "sparse",
-    flags = "publish | no_inline_context",
-    priority = 40,
-    events = nve_abi::TextInputEvent
-)]
-pub struct TextInput {
-    #[effect(paint, semantics)]
-    pub value: Str,
-    #[effect(paint, semantics)]
-    pub placeholder: Str,
-    #[effect(semantics)]
-    pub pattern: Str,
-    #[effect(realize, measure, semantics)]
-    pub multiline: bool,
-    #[effect(realize, paint, semantics)]
-    pub secure: bool,
-    #[effect(semantics)]
-    pub read_only: bool,
-    #[effect(semantics)]
-    pub required: bool,
-    #[effect(layout, paint, semantics)]
-    pub input_kind: InputKind,
-    #[effect(semantics)]
-    pub input_mode: InputMode,
-    #[effect(semantics)]
-    pub autofill: Option<AutofillHint>,
-    /// Optional minimum character length (`None` = unconstrained).
-    #[effect(semantics)]
-    pub min_length: Option<u16>,
-    /// Optional maximum character length (`None` = unconstrained).
-    #[effect(semantics)]
-    pub max_length: Option<u16>,
-}

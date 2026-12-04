@@ -113,29 +113,18 @@ pub trait WebTableSystem: Send + Sync + 'static {
     }
 
     /// Returns `true` when `node` should receive a replayed pre-hydration `Submit` event.
-    fn matches_submit_replay(
-        &self,
-        _store: &NodeStore,
-        _state: &crate::events::WebEventState,
-        _node: NodeId,
-    ) -> bool {
-        false
-    }
+    fn matches_submit_replay(&self, _store: &NodeStore, _state: &crate::events::WebEventState, _node: NodeId) -> bool { false }
+
+    /// Emits a replayed pre-hydration `Submit` event for `node` into `events`, returning `true`
+    /// when handled.
+    fn push_submit_replay(&self, _surface_id: SurfaceId, _node: NodeId, _timestamp: TimestampUs, _value: &str, _events: &mut EventBatchBuf) -> bool { false }
 
     /// Returns `true` while an active IME composition should suppress routed `keydown` events.
     fn is_composing(&self) -> bool { false }
 
     /// Cancels any active IME composition on `node` during `focusout`, pushing a cancellation
     /// event into `out`. Returns `true` if a composition was cancelled.
-    fn on_focusout_cancel(
-        &self,
-        _node: NodeId,
-        _surface_id: SurfaceId,
-        _ts: TimestampUs,
-        _out: &mut EventBatchBuf,
-    ) -> bool {
-        false
-    }
+    fn on_focusout_cancel(&self, _node: NodeId, _surface_id: SurfaceId, _ts: TimestampUs, _out: &mut EventBatchBuf) -> bool { false }
 
     /// Synchronizes lazy root DOM event listeners owned by this plugin on `wasm32`.
     #[cfg(target_arch = "wasm32")]
@@ -314,26 +303,23 @@ impl WebTableRegistry {
     }
 
     #[inline]
-    pub fn matches_submit_replay(
-        &self,
-        store: &NodeStore,
-        state: &crate::events::WebEventState,
-        node: NodeId,
-    ) -> bool {
-        self.value_control != 0
-            && self
-                .find_map_in_mask(self.value_control, |sys| {
-                    sys.matches_submit_replay(store, state, node).then_some(())
-                })
-                .is_some()
+    fn any_value_control(&self, mut f: impl FnMut(&dyn WebTableSystem) -> bool) -> bool {
+        self.value_control != 0 && self.find_map_in_mask(self.value_control, |sys| f(sys.as_ref()).then_some(())).is_some()
+    }
+
+    #[inline]
+    pub fn matches_submit_replay(&self, store: &NodeStore, state: &crate::events::WebEventState, node: NodeId) -> bool {
+        self.any_value_control(|sys| sys.matches_submit_replay(store, state, node))
+    }
+
+    #[inline]
+    pub fn push_submit_replay(&self, surface_id: SurfaceId, node: NodeId, timestamp: TimestampUs, value: &str, events: &mut EventBatchBuf) -> bool {
+        self.any_value_control(|sys| sys.push_submit_replay(surface_id, node, timestamp, value, events))
     }
 
     #[inline]
     pub fn is_composing(&self) -> bool {
-        self.value_control != 0
-            && self
-                .find_map_in_mask(self.value_control, |sys| sys.is_composing().then_some(()))
-                .is_some()
+        self.any_value_control(|sys| sys.is_composing())
     }
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }

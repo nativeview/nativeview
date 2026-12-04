@@ -208,9 +208,9 @@ void test_root_and_display_none_are_never_contents() {
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.root_children == (Ids{9u, 2u}) && v[2u].attached_to == 1u);
-  // A hidden text input with `display: contents` is `display: none`: it keeps a (hidden) view
+  // A closed overlay with `display: contents` is `display: none`: it keeps a (hidden) view
   // that hides its subtree natively.
-  CHECK(h.w.set(4u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_HIDDEN));
+  CHECK(h.w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u));
   CHECK(h.submit());
   (void)h.sync();
   CHECK(v.count(4u) == 1u && v[2u].children == (Ids{3u, 4u, 8u}) && v[4u].hidden);

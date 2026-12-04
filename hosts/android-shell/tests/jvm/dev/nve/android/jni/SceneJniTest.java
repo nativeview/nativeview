@@ -85,9 +85,13 @@ public final class SceneJniTest {
         c.that(visual.f32(s.rowOf(visual, col), NveTables.Visual.BORDER_RADIUS) == 12f, "border radius");
         c.that(Math.abs(visual.f32(s.rowOf(visual, col), NveTables.Visual.OPACITY) - 0.9f) < 1e-6, "opacity");
         final int input = fx.id("input");
-        c.eq(str(s, NveTables.TextInput.KEY, input, NveTables.TextInput.VALUE), "draft", "input value");
-        c.eq(str(s, NveTables.TextInput.KEY, input, NveTables.TextInput.PLACEHOLDER), "Type here", "placeholder");
-        c.that(table(s, NveTables.TextInput.KEY).bool(row(s, NveTables.TextInput.KEY, input), NveTables.TextInput.SECURE), "secure");
+        c.eq(str(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input,
+                dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.VALUE), "draft", "input value");
+        c.eq(str(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input,
+                dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.PLACEHOLDER), "Type here", "placeholder");
+        c.that(table(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY)
+                .bool(row(s, dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.KEY, input),
+                        dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.SECURE), "secure");
         c.eq(str(s, NveTables.Accessibility.KEY, input, NveTables.Accessibility.LABEL), "Password", "a11y label");
         final int button = fx.id("button");
         final TableReader a11y = table(s, NveTables.Accessibility.KEY);
@@ -453,7 +457,7 @@ public final class SceneJniTest {
     static void semantics(Expect c, Fixtures fx, SceneReader s) {
         final SceneSemantics.Tables t = new SceneSemantics.Tables().bind(s);
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("title"))), SceneSemantics.Kind.TEXT, "title kind");
-        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("input"))), SceneSemantics.Kind.INPUT, "input kind");
+        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("input"))), SceneSemantics.Kind.CONTAINER, "input is a module-owned container kind");
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("image"))), SceneSemantics.Kind.CONTAINER, "image is a module-owned container kind");
         final int canvasIdx = s.resolve(fx.id("canvas"));
         c.eq(SceneSemantics.kindOf(s, t, canvasIdx), SceneSemantics.Kind.CONTAINER, "canvas is a module-owned container kind");

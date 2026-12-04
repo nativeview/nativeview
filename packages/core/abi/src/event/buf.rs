@@ -228,6 +228,26 @@ impl EventBatchBuf {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn push_table_event_text(
+        &mut self,
+        table: TableKey,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        event: EventId,
+        flags: EventFlags,
+        payload: [Word; 6],
+        text: &str,
+    ) {
+        let _ = self.try_push_sealed(
+            NveEvent::new(table, surface, node, timestamp, event)
+                .with_flags(flags.without_internal_framing().union(EventFlags::UTF8_BYTES))
+                .with_payload(payload),
+            text.as_bytes(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn push_event_text<E: EventEnum>(
         &mut self,
         table: TableKey,
@@ -239,11 +259,15 @@ impl EventBatchBuf {
         payload: [Word; 6],
         text: &str,
     ) {
-        let _ = self.try_push_sealed(
-            NveEvent::new(table, surface, node, timestamp, event.event_id())
-                .with_flags(flags.without_internal_framing().union(EventFlags::UTF8_BYTES))
-                .with_payload(payload),
-            text.as_bytes(),
+        self.push_table_event_text(
+            table,
+            surface,
+            node,
+            timestamp,
+            event.event_id(),
+            flags,
+            payload,
+            text,
         );
     }
 }

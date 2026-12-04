@@ -111,9 +111,10 @@ std::optional<LiveAppValue> read_live_app_value(NveAppleComponentHost *host, uin
     nve::host::BoundTable table;
     table.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
     if (!table.has(idx)) return;
+    const auto r = table.at(idx);
     out = LiveAppValue{
-        std::string(table.at(idx).str(NVE_TABLE_TEXT_INPUT_VALUE, scene)),
-        scene.facts().value_generation_at(idx),
+        std::string(r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene)),
+        r.bits(NVE_TABLE_TEXT_INPUT_VALUE_GEN),
     };
   }];
   return out;

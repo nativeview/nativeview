@@ -228,7 +228,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         let shadow_len = (arenas.ops.len() as u32) - shadow_start;
 
         // 2. Body ops in CSS paint order: background gradient/fill -> BeforeBorders plugins ->
-        //    inset shadows -> border -> text/text_input -> Foreground plugins.
+        //    inset shadows -> border -> text -> Foreground plugins.
         let op_start = arenas.ops.len() as u32;
 
         let mut painted_gradient = false;

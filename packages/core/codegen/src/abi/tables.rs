@@ -194,7 +194,7 @@ fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<Even
 
 /// The hidden words (explicit mask, `EventSet`) agree with the table flags and stay field-free.
 fn check_table_words(desc: &TableDesc, words: usize) -> Result<(), CodegenError> {
-    let flag = |bit: u8| desc.flags & bit != 0;
+    let flag = |bit: u16| desc.flags & bit != 0;
     if flag(table_flags::INHERITED) != desc.inherited {
         return Err(table_error(desc, "`inherited` disagrees with `table_flags::INHERITED`"));
     }

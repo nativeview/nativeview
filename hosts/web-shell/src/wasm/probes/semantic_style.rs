@@ -11,8 +11,9 @@ use nve_linking::Link;
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaRole, BoxShadow, BoxShadows, DebugId, FlexDirection,
     FlexWrap, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    PointerCaptureMode, Position, Scroll, TextAlign, TextContent, TextInput, Typography, Visual,
+    PointerCaptureMode, Position, Scroll, TextAlign, TextContent, Typography, Visual,
 };
+use nve_text_input::TextInput;
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_web_html::{

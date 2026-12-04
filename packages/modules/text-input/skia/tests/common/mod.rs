@@ -2,18 +2,16 @@
 
 use std::path::Path;
 
-use nve_abi::{
-    ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, TextInputEvent,
-    ValidatedEvents,
-};
+use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
 use nve_backend_skia_desktop::text_exchange::InMemoryTextExchange;
 use nve_backend_skia_desktop::{DesktopApp, DesktopHostError, DesktopSession};
 use nve_engine::Viewport;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeStore, Rgba};
 use nve_tables::tables::{
-    register_core_tables, FlexDirection, Interaction, Layout, TextInput, Typography, Visual,
+    register_core_tables, FlexDirection, Interaction, Layout, Typography, Visual,
 };
+use nve_text_input::{text_input_event, TextInput, TextInputEvent};
 use nve_text_input_skia::TextInputSkiaSystem;
 
 pub fn format_keydown_shorthand(
@@ -109,6 +107,9 @@ impl DesktopApp for MockTextInputApp {
             for id in [10u32, 11, 12] {
                 let nid = NodeId::new(id, 0);
                 tx.attach::<TextInput>(nid);
+                tx.edit::<Interaction>(nid)
+                    .focusable(true)
+                    .captures_text_keys(true);
                 tx.set(nid, Layout::WIDTH, Length::points(260.0));
                 tx.set(nid, Layout::HEIGHT, Length::points(36.0));
                 tx.set(nid, Layout::PADDING_LEFT, Length::points(10.0));
@@ -183,7 +184,7 @@ impl DesktopApp for MockTextInputApp {
                     }
                     _ => {}
                 }
-            } else if let Some(te) = ev.text_input() {
+            } else if let Some(te) = text_input_event(&ev) {
                 match te {
                     TextInputEvent::Change => {
                         let text = ev.text().to_owned();

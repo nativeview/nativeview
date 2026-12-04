@@ -23,7 +23,7 @@ final class NveTextInputHintsTest {
     void generatedTablesEventsAndValuesMatchAbi() {
         assertEquals(1, NveTextInputTables.all().length);
         assertEquals("nve.text_input", NveTextInputTables.all()[0].name);
-        assertEquals(12, NveTextInputTables.TextInput.WORDS);
+        assertEquals(13, NveTextInputTables.TextInput.WORDS);
         assertFalse(NveTextInputTables.TextInput.DENSE);
         assertEquals(0, NveTextInputTables.TextInput.EVENTS_WORD);
 

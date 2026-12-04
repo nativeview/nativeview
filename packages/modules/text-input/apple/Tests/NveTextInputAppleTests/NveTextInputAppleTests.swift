@@ -7,7 +7,7 @@ final class NveTextInputAppleTests: XCTestCase {
     func testGeneratedTablesEventsAndValueSets() {
         XCTAssertEqual(NveTextInputTables.all.count, 1)
         XCTAssertEqual(NveTextInputTables.all[0].name, "nve.text_input")
-        XCTAssertEqual(NveTextInputTables.TextInput.words, 12)
+        XCTAssertEqual(NveTextInputTables.TextInput.words, 13)
         XCTAssertFalse(NveTextInputTables.TextInput.dense)
         XCTAssertEqual(NveTextInputTables.TextInput.eventsWord, 0)
 

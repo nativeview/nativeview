@@ -2902,6 +2902,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
 ]
 
 [[package]]
@@ -2919,6 +2920,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
 ]
 
 [[package]]
@@ -3129,6 +3131,7 @@ dependencies = [
  "nve-svg-skia",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "serde",
  "serde_json",
 ]
@@ -3514,6 +3517,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3564,6 +3568,7 @@ dependencies = [
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-text-input",
  "nve-text-input-skia",
  "nve-text-input-web",
  "nve-ui",
@@ -3844,6 +3849,7 @@ dependencies = [
  "nve-store",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input",
 ]
 
 [[package]]
@@ -4251,6 +4257,8 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
+ "nve-text-input-web",
  "nve-timer",
  "nve-ui",
  "nve-web-html",
@@ -4434,6 +4442,7 @@ dependencies = [
  "nve-svg-skia",
  "nve-system-env",
  "nve-tables",
+ "nve-text-input",
  "nve-text-input-skia",
  "nve-wire",
  "tungstenite",
@@ -4561,6 +4570,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-text-input-skia",
  "nve-text-input-web",
  "nve-ui",
@@ -4753,7 +4763,6 @@ version = "0.1.0"
 dependencies = [
  "nve-abi",
  "nve-store",
- "nve-tables",
  "nve-test-support",
 ]
 
@@ -4889,6 +4898,7 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-text-input-web",
  "nve-timer",
  "nve-toggle",
@@ -5046,6 +5056,7 @@ dependencies = [
  "nve-system-env-web",
  "nve-tables",
  "nve-test-support",
+ "nve-text-input",
  "nve-text-input-web",
  "nve-timer",
  "nve-tv-web",

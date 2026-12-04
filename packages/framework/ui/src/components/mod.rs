@@ -17,7 +17,9 @@ pub mod table;
 #[cfg(feature = "virtual-list")]
 pub mod virtual_list;
 
-pub use inputs::{actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state};
+pub use inputs::{
+    actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state, text_input,
+};
 pub use selection::listbox;
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
@@ -68,6 +70,9 @@ pub use form_view::{
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
+pub use text_input::{
+    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+};
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
 };

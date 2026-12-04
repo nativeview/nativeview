@@ -35,8 +35,7 @@ NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
-    case nve::host::NodeKind::View:
-    case nve::host::NodeKind::TextInput: return NodeKind::Container;
+    case nve::host::NodeKind::View: return NodeKind::Container;
   }
   return NodeKind::Container;
 }
@@ -74,8 +73,6 @@ NodeView node_view(const NodeData &n) {
 
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
-    case nve::host::NodeKind::TextInput:
-      break;
     case nve::host::NodeKind::Scroll:
       v.kind = NodeKind::Scroll;
       v.scroll_axes = n.scroll.axes;
@@ -163,7 +160,6 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
   if (row == nullptr) return 0u;
   NodeKind kind = NodeKind::Container;
   switch (tables.kind_of(*row, index)) {
-    case nve::host::NodeKind::TextInput: kind = NodeKind::Container; break;
     case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
     case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
     case nve::host::NodeKind::View: kind = NodeKind::Container; break;

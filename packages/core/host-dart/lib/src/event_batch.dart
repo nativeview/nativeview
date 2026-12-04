@@ -85,7 +85,7 @@ final class EventBatch {
       var byteOff = 0, byteLen = 0;
 
       final isGenericTable = e.isRawTable ||
-          (e.table != nveTableCustom && e.table != nveTableInteraction && e.table != nveTableTextInput && e.table != nveTableScroll && e.table != nveTableLayout);
+          (e.table != nveTableCustom && e.table != nveTableInteraction && e.table != nveTableScroll && e.table != nveTableLayout);
       if (isGenericTable) {
         final rp = e.rawPayload;
         if (rp != null) {
@@ -148,14 +148,6 @@ final class EventBatch {
             ..writeUtf8(e.key, keyLen)
             ..writeUtf8(e.code, codeLen);
           byteLen = keyLen + codeLen;
-        }
-      } else if (e.table == nveTableTextInput) {
-        final textLen = utf8EncodedLength(e.text);
-        flags |= nveEventFlagUtf8Bytes;
-        if (textLen > 0) {
-          byteOff = arena.length;
-          arena.writeUtf8(e.text, textLen);
-          byteLen = textLen;
         }
       } else if (e.table == nveTableInteraction) {
         switch (NveInteractionEvent.fromCode(e.event)) {

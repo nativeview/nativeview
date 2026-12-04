@@ -29,7 +29,6 @@ public final class NveToggleAndroidComponent implements NveAndroidPaintComponent
     private final ToggleCanvasPainter painter = new ToggleCanvasPainter();
     private final TablePaintCache<Entry> cache = new TablePaintCache<>(Entry::new, this::bindRow, false, true);
     private TableReader currentLayout;
-    private TableReader currentTextInput;
 
     @Override
     public Key64 tableKey() {
@@ -55,12 +54,10 @@ public final class NveToggleAndroidComponent implements NveAndroidPaintComponent
             boolean fullSync,
             IntConsumer invalidateNode) {
         currentLayout = scene.findTable(NveTables.Layout.KEY);
-        currentTextInput = scene.findTable(NveTables.TextInput.KEY);
         try {
             cache.prepareBatch(scene, table, fullSync, invalidateNode);
         } finally {
             currentLayout = null;
-            currentTextInput = null;
         }
     }
 
@@ -77,7 +74,7 @@ public final class NveToggleAndroidComponent implements NveAndroidPaintComponent
         final boolean hasTint = table.isPresent(row, NveToggleTables.Toggle.TINT);
         final int tintRgba = hasTint ? table.color(row, NveToggleTables.Toggle.TINT) : 0;
         final boolean hasVisual =
-                ToggleCanvasPainter.hasVisualChildren(scene, nodeIndex, currentLayout, currentTextInput);
+                ToggleCanvasPainter.hasVisualChildren(scene, nodeIndex, currentLayout);
         final boolean changed = force
                 || entry.checked != checked
                 || entry.disabled != disabled

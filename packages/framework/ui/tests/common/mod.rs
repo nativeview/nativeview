@@ -13,8 +13,9 @@ use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
     BoxShadows, DebugId, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
-    PointerCaptureMode, Scroll, StateRules, TextContent, TextInput, Visual,
+    PointerCaptureMode, Scroll, StateRules, TextContent, Visual,
 };
+use nve_text_input::TextInput;
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::Element;
 use nve_dioxus::DioxusSurface;
@@ -443,6 +444,7 @@ impl UiHarness {
     pub fn change_text(&mut self, tid: &str, value: &str) {
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
+        use nve_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(SurfaceId::ROOT, id, ts, value);
         assert!(self.dispatch_events(batch.as_validated()));
@@ -450,6 +452,7 @@ impl UiHarness {
     }
 
     pub fn submit(&mut self, tid: &str, value: &str) {
+        use nve_text_input::TextInputEventBufExt;
         let id = self.find(tid);
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();

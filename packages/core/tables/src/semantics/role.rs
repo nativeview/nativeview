@@ -6,8 +6,7 @@ use nve_abi::{InteractionEvent, NodeId};
 use nve_store::NodeStore;
 
 use crate::tables::{
-    Accessibility, AriaRole, InputKind, Interaction, Scroll, TextContent, TextInput,
-    TextInputRef, is_node_display_none, is_password_input,
+    Accessibility, AriaRole, Interaction, Scroll, TextContent, is_node_display_none,
 };
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
@@ -104,14 +103,6 @@ pub enum NativeRole {
     None,
     Window,
     Paragraph,
-    PasswordInput,
-    MultilineTextInput,
-    EmailInput,
-    PhoneNumberInput,
-    UrlInput,
-    NumberInput,
-    DateInput,
-    TimeInput,
 }
 
 /// Lossless canonical resolved role of a `NodeStore` node: its WAI-ARIA role (`None` for the root
@@ -183,24 +174,6 @@ impl ResolvedRole {
     }
 }
 
-/// Maps a [`TextInput`] row's `secure`/`multiline`/`input_kind` fields to its [`ResolvedRole`].
-#[inline]
-pub fn text_input_resolved_role(ti: TextInputRef<'_>) -> ResolvedRole {
-    let native = match ti.input_kind() {
-        _ if is_password_input(ti) => NativeRole::PasswordInput,
-        _ if ti.multiline() => NativeRole::MultilineTextInput,
-        InputKind::Search => return ResolvedRole::aria(AriaRole::SearchBox),
-        InputKind::Text | InputKind::Hidden | InputKind::Password => NativeRole::None,
-        InputKind::Email => NativeRole::EmailInput,
-        InputKind::Tel => NativeRole::PhoneNumberInput,
-        InputKind::Url => NativeRole::UrlInput,
-        InputKind::Number => NativeRole::NumberInput,
-        InputKind::Date => NativeRole::DateInput,
-        InputKind::Time => NativeRole::TimeInput,
-    };
-    ResolvedRole::refined(AriaRole::TextBox, native)
-}
-
 /// WAI-ARIA 1.2 §5.2.8.1 presentational role conflict check: returns `true` when `id` is
 /// focusable (requiring user agents to ignore `role="presentation"` and fall back to its implicit
 /// role).
@@ -215,15 +188,10 @@ pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bo
     {
         return false;
     }
-    if store
-        .try_row::<TextInput>(id)
-        .is_some_and(|ti| ti.input_kind() != InputKind::Hidden)
-    {
-        return true;
-    }
     store.try_row::<Interaction>(id).is_some_and(|i| {
         let l = i.listeners();
         i.focusable()
+            || i.captures_text_keys()
             || i.tab_index().is_some()
             || l.contains(InteractionEvent::Focus)
             || l.contains(InteractionEvent::Blur)
@@ -246,12 +214,6 @@ pub fn resolve_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> 
 }
 
 fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> ResolvedRole {
-    let text_input = store.try_row::<TextInput>(id);
-    if let Some(ti) = text_input
-        && is_password_input(ti)
-    {
-        return text_input_resolved_role(ti);
-    }
     if let Some(a11y) = store.try_row::<Accessibility>(id)
         && let Some(aria_role) = a11y.role()
     {
@@ -259,19 +221,12 @@ fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> Resolv
             if !is_presentational_conflict_focusable(store, id) {
                 return ResolvedRole::GENERIC;
             }
-        } else if aria_role == AriaRole::TextBox
-            && let Some(ti) = text_input
-        {
-            return text_input_resolved_role(ti);
         } else {
             return ResolvedRole::aria(aria_role);
         }
     }
     if id == NodeId::ROOT {
         return ResolvedRole::WINDOW;
-    }
-    if let Some(ti) = text_input {
-        return text_input_resolved_role(ti);
     }
     if store.has::<Scroll>(id) {
         return ResolvedRole::aria(AriaRole::ScrollArea);

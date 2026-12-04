@@ -75,6 +75,7 @@ class TogglePaintState {
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      host::PaintInvalidator invalidator, bool full) {
+    (void)tables;
     const auto drop_owner = [&](uint32_t nid) {
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
@@ -90,7 +91,7 @@ class TogglePaintState {
       next.checked = table.boolean(*row, NVE_TABLE_TOGGLE_CHECKED).value_or(false);
       next.disabled = table.boolean(*row, NVE_TABLE_TOGGLE_DISABLED).value_or(false);
       next.tint = table.color(*row, NVE_TABLE_TOGGLE_TINT);
-      next.defer_to_children = has_visual_children(scene, tables, idx);
+      next.defer_to_children = has_visual_children(scene, idx);
 
       auto [it, inserted] = entries_.try_emplace(nid);
       if (inserted || !(it->second == next)) {
@@ -109,8 +110,7 @@ class TogglePaintState {
   void clear() noexcept { entries_.clear(); }
 
  private:
-  [[nodiscard]] static bool has_visual_children(const host::SceneReader& scene, const host::SceneTables& tables,
-                                                uint32_t node_idx) noexcept {
+  [[nodiscard]] static bool has_visual_children(const host::SceneReader& scene, uint32_t node_idx) noexcept {
     const auto kids = scene.node_children(node_idx);
     if (!kids || kids->empty()) return false;
     for (const uint32_t cid : *kids) {
@@ -118,8 +118,6 @@ class TogglePaintState {
       if (!scene.is_live(cidx) || scene.node_id(cidx) != cid) continue;
       if (scene.is_inline(cidx) || host::is_display_none(scene, cidx)) continue;
       if (scene.top_layer_state(cid) == NVE_TOP_LAYER_STATE_HOISTED) continue;
-      const host::RowRef ti = tables.text_input.at(cidx);
-      if (ti.present() && ti.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND) == NVE_INPUT_KIND_HIDDEN) continue;
       return true;
     }
     return false;

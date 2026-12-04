@@ -306,10 +306,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                         return Ok(true);
                     }
                 }
-                let mut events = EventBatchBuf::with_capacity(1, raw_val.len());
-                events.push_text_change(self.surface_id, target, TimestampUs(now_us()), &raw_val);
-                self.dispatch_and_redraw(&events)?;
-                Ok(true)
+                Ok(false)
             }
             A11yAction::SetNumericValue(val) => {
                 if is_disabled || !val.is_finite() {

@@ -105,7 +105,7 @@ const IMAGE_EVICTION_SPEC: EvictionSpec = EvictionSpec {
     ],
     rust_mod_names: &["image"],
     non_rust_type_names: &["Image"],
-    node_kind_variants: &["Image", "IMAGE"],
+    enum_variants: &[("NodeKind", &["Image", "IMAGE"])],
 };
 
 /// Enforces `[INV:no-image-in-core-or-backends]` over every tracked production source file under

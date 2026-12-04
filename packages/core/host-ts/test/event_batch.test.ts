@@ -30,8 +30,6 @@ import {
   NVE_TABLE_INTERACTION,
   NVE_TABLE_LAYOUT,
   NVE_TABLE_SCROLL,
-  NVE_TABLE_TEXT_INPUT,
-  NVE_TEXT_INPUT_EVENT,
   RAW_EVENT_BYTES_LAYOUT,
   eventFlagsFromModifiers,
   eventFlagsWithPointerButton,
@@ -65,9 +63,10 @@ test('EventBatchBuilder + NVEV v2 wire round-trip (inline/split keys, custom, ra
   b.pushFocus(surface, node, new Key64(16, 0));
   b.pushBlur(surface, node, new Key64(17, 0));
   b.pushScroll(surface, node, new Key64(20, 0), 1.0, 2.0, 300.0, 900.0);
-  b.pushTextChange(surface, node, new Key64(30, 0), 'hello 你好');
-  b.pushSubmit(surface, node, new Key64(40, 0), 'submitted');
-  b.pushComposition(surface, node, new Key64(50, 0), NVE_TEXT_INPUT_EVENT.COMPOSITION_UPDATE, 'nihao');
+  const sampleTable = Key64.of('nve.test.sample');
+  b.pushTableEventText(sampleTable, surface, node, new Key64(30, 0), 0, 0, [0, 0, 0, 0, 0, 0], 'hello 你好');
+  b.pushTableEventText(sampleTable, surface, node, new Key64(40, 0), 1, 0, [0, 0, 0, 0, 0, 0], 'submitted');
+  b.pushTableEventText(sampleTable, surface, node, new Key64(50, 0), 3, 0, [0, 0, 0, 0, 0, 0], 'nihao');
   b.pushLayout(surface, node, new Key64(60, 0), 4.0, 8.0, 120.0, 48.0);
   // Short key (<= 16 B) uses inline UTF-8 fast path.
   b.pushKeyDown(
@@ -134,8 +133,8 @@ test('EventBatchBuilder + NVEV v2 wire round-trip (inline/split keys, custom, ra
     assert.deepEqual([e4.x, e4.y, e4.width, e4.height], [1.0, 2.0, 300.0, 900.0]);
 
     const e5 = view.get(5);
-    assert.ok(e5.table.equals(NVE_TABLE_TEXT_INPUT));
-    assert.equal(e5.event, NVE_TEXT_INPUT_EVENT.CHANGE);
+    assert.ok(e5.table.equals(sampleTable));
+    assert.equal(e5.event, 0);
     assert.equal(e5.text(), 'hello 你好');
 
     const e8 = view.get(8);
@@ -331,7 +330,7 @@ test('adversarial NVEV v2 wire frames, validation errors, handle canonicalizatio
 
   // Lone surrogates throw BinCodecError('invalidUtf8') atomically without adding an event
   const atomic = new EventBatchBuilder();
-  assert.throws(() => atomic.pushTextChange(1, 1, Key64.ZERO, '\ud800'), (e: unknown) => e instanceof BinCodecError && e.kind === 'invalidUtf8');
+  assert.throws(() => atomic.pushTableEventText(Key64.of('nve.test.sample'), 1, 1, Key64.ZERO, 0, 0, [0, 0, 0, 0, 0, 0], '\ud800'), (e: unknown) => e instanceof BinCodecError && e.kind === 'invalidUtf8');
   assert.throws(() => atomic.pushKeyDown(1, 1, Key64.ZERO, '\udc00', 'KeyA', 0, 65), BinCodecError);
   assert.throws(() => atomic.pushCustom(1, 1, Key64.ZERO, 'bad\ud800'), BinCodecError);
   assert.throws(() => atomic.pushTableEventText(Key64.of('nve.test.media'), 1, 1, Key64.ZERO, 4, 0, [0, 0, 0, 0, 0, 0], '\ud800'), BinCodecError);

@@ -90,7 +90,7 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 69);
+    assert_eq!(core.consts.len(), 68);
     assert!(core
         .consts
         .iter()
@@ -130,7 +130,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .callbacks
         .iter()
         .any(|cb| cb.name == "NveDirectSurfaceTeardownFn"));
-    assert_eq!(core.enums.len(), 15);
+    assert_eq!(core.enums.len(), 14);
     assert_eq!(core.records.len(), 21);
     assert_eq!(core.vtables.len(), 6);
 

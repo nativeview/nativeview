@@ -173,9 +173,7 @@ fn value_sets_reach_swift_and_dart() {
         "CursorKind",
         "BoxSizing",
         "Direction",
-        "InputMode",
         "InteractionEventSet",
-        "TextInputEventSet",
         "ScrollEventSet",
         "LayoutEventSet",
         "TextDecoration",
@@ -471,20 +469,16 @@ fn module_table_events_bit31_java_and_validation() {
         }
     }
 
-    // Transitional C/C++ coexistence: both include orders verify 12-word `nve.text_input` parity.
+    // C/C++ include-order coexistence between core headers and a module table header with events.
     let (core_abi, core_tbl) = (generate_c_abi_header().expect("core abi"), core_header());
-    let core_ti = CORE_TABLE_DESCS.iter().find(|d| d.name == "nve.text_input").expect("core text_input");
-    let mod_ti = generate_module_table_header("text_input", &[core_ti], CORE_TABLE_DESCS, &[], "nve/text_input/nve_text_input_tables.generated.h".into())
-        .expect("mod text_input").content;
-    let body = "int main(void) { int bad = (NVE_TABLE_TEXT_INPUT_WORDS != 12u) + (NVE_TABLE_TEXT_INPUT_DESC.words != 12u) + (NVE_TEXT_INPUT_EVENT_CHANGE != 0) + (NVE_TEXT_INPUT_EVENT_COMPOSITION_END != 4) + (NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END != 16u) + (NVE_MOD_INPUT_EVENT_COMPOSITION_END != 4); printf(\"bad %d\\n\", bad); return bad; }\n";
-    let abi_then_mod = format!("#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <nve/text_input/nve_text_input_tables.generated.h>\n#include <mod/nve_mod_input_tables.generated.h>\n#include <stdio.h>\n{body}");
-    let mod_then_abi = format!("#include <nve/text_input/nve_text_input_tables.generated.h>\n#include <mod/nve_mod_input_tables.generated.h>\n#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\n{body}");
+    let body = "int main(void) { int bad = (NVE_MOD_INPUT_EVENT_CHANGE != 0) + (NVE_MOD_INPUT_EVENT_COMPOSITION_END != 4) + (NVE_MOD_INPUT_EVENT_SET_COMPOSITION_END != 16u); printf(\"bad %d\\n\", bad); return bad; }\n";
+    let abi_then_mod = format!("#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <mod/nve_mod_input_tables.generated.h>\n#include <stdio.h>\n{body}");
+    let mod_then_abi = format!("#include <mod/nve_mod_input_tables.generated.h>\n#include <nve/generated/nve_abi.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\n{body}");
     compile_c_and_cpp_cases(
         "mod_events_coexist",
         &[
             ("nve/generated/nve_abi.generated.h", &core_abi),
             ("nve/generated/nve_tables.generated.h", &core_tbl),
-            ("nve/text_input/nve_text_input_tables.generated.h", &mod_ti),
             ("mod/nve_mod_input_tables.generated.h", &c_mod),
         ],
         &[("abi_then_mod", &abi_then_mod), ("mod_then_abi", &mod_then_abi)],

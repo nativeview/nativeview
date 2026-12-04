@@ -297,7 +297,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
-                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
+                readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { Self.writePreservingSelection($0, to: field) }
             )
         }
@@ -344,7 +344,7 @@ internal struct NveUIKitTextInputRepresentable: UIViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
-                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
+                readValueGen: { self.controller.store.textInputValueGen(for: self.descriptor.id) },
                 writeText: { [weak self] next in
                     Self.writePreservingSelection(next, to: textView)
                     self?.placeholderLabel?.isHidden = !next.isEmpty || (self?.descriptor.props.placeholder.isEmpty ?? true)

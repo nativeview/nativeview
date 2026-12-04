@@ -181,6 +181,9 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
         register_web_html_systems(hydrated.table_registry_mut());
         hydrated.table_registry_mut().register(nve_text_input_web::TextInputWebSystem::new());
         hydrated
+            .table_registry_mut()
+            .register(nve_text_input_web::TextInputWebSystem::new());
+        hydrated
             .commit(surface.store(), surface.last_changes())
             .unwrap();
         let report = hydrated.hydration_report();

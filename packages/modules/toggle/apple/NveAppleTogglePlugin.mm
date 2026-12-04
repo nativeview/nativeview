@@ -21,8 +21,7 @@ inline void set_rgba_fill(CGContextRef ctx, uint32_t rgba) noexcept {
       static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0);
 }
 
-bool has_visual_children(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
-                         uint32_t node_index) noexcept {
+bool has_visual_children(const nve::host::SceneReader &scene, uint32_t node_index) noexcept {
   const NveNodeRow *row = scene.row(node_index);
   if (row == nullptr || row->child_len == 0u) return false;
   const auto kids = scene.children(row->child_off, row->child_len);
@@ -31,8 +30,6 @@ bool has_visual_children(const nve::host::SceneReader &scene, const nve::host::S
     const uint32_t cidx = nve::host::node_index(raw_child);
     if (!scene.is_live(cidx) || scene.node_id(cidx) != raw_child) continue;
     if (nve::host::is_display_none(scene, cidx)) continue;
-    const nve::host::RowRef ti = tables.text_input.at(cidx);
-    if (ti.present() && ti.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND) == NVE_INPUT_KIND_HIDDEN) continue;
     return true;
   }
   return false;
@@ -69,6 +66,7 @@ class TogglePaintComponent final : public nve::apple::PaintComponent {
                      NveAppleResourceProvider _Nullable resources,
                      NveAppleInvalidateNode _Nullable invalidate_node,
                      bool full) override {
+    (void)tables;
     (void)binder;
     (void)resources;
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
@@ -87,7 +85,7 @@ class TogglePaintComponent final : public nve::apple::PaintComponent {
       next.checked = row.boolean(NVE_TABLE_TOGGLE_CHECKED);
       next.disabled = row.boolean(NVE_TABLE_TOGGLE_DISABLED);
       if (const auto c = row.opt_color(NVE_TABLE_TOGGLE_TINT)) next.tint = c->packed;
-      next.has_visual_children = has_visual_children(scene, tables, idx);
+      next.has_visual_children = has_visual_children(scene, idx);
 
       auto [it, inserted] = nodes_.emplace(nid, next);
       if (inserted || !(it->second == next)) {

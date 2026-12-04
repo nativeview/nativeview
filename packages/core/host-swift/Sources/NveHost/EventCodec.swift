@@ -503,29 +503,6 @@ public struct EventBatchBuilder: Sendable {
         )
     }
 
-    public mutating func pushTextChange(surface: UInt32, node: UInt32, timestamp: UInt64, text: String) {
-        pushEventText(
-            table: Key64(nveTableTextInput), surface: surface, node: node, timestamp: timestamp,
-            event: TextInputEventId.change.rawValue, text: text
-        )
-    }
-
-    public mutating func pushSubmit(surface: UInt32, node: UInt32, timestamp: UInt64, text: String) {
-        pushEventText(
-            table: Key64(nveTableTextInput), surface: surface, node: node, timestamp: timestamp,
-            event: TextInputEventId.submit.rawValue, text: text
-        )
-    }
-
-    public mutating func pushComposition(
-        surface: UInt32, node: UInt32, timestamp: UInt64, event: TextInputEventId, text: String
-    ) {
-        pushEventText(
-            table: Key64(nveTableTextInput), surface: surface, node: node, timestamp: timestamp,
-            event: event.rawValue, text: text
-        )
-    }
-
     public mutating func pushScroll(
         surface: UInt32, node: UInt32, timestamp: UInt64,
         x: Float, y: Float, contentWidth: Float = 0, contentHeight: Float = 0

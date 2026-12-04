@@ -26,7 +26,6 @@ struct Recorder {
     NveLayoutRect local{};
     uint32_t background = 0u;
     uint32_t relations = 0u;
-    std::string value;
     std::string label;
     std::string family;  // owned copy: the scene's text slab moves between frames
     std::vector<uint32_t> children;
@@ -60,7 +59,6 @@ struct Recorder {
     h->local = n.local;
     h->background = n.visual.background;
     h->relations = n.a11y.relations;
-    h->value = std::string(n.input.value);
     h->label = std::string(n.a11y.label);
     h->hidden = n.hidden();
     ++h->updates;

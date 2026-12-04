@@ -5,7 +5,8 @@ mod ops;
 
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TextInputEvent, TimestampUs};
+use nve_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
+use nve_text_input::{TextInputEvent, TextInputEventBufExt};
 use nve_backend_skia::{
     A11yEditOp, CosmicTextEngine, EditImeEvent, EditKeyInput, EditKeyOutcome, EditTextExchange,
     EditOutcome, SkiaEditCtx, SkiaEditHandler,

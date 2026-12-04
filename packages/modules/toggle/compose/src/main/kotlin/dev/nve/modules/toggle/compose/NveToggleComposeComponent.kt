@@ -48,7 +48,6 @@ class NveToggleComposeComponent : NveComposePaintComponent {
             scene,
             nodeIndex,
             scene.findTable(NveTables.Layout.KEY),
-            scene.findTable(NveTables.TextInput.KEY),
         )
         return NveToggleSnapshot(
             checked = model.checked(),

@@ -5,10 +5,9 @@
 //! - Zero runtime CSS string parsing, zero `set_raw_prop`, zero `ComponentKind`, zero module-specific downcasts.
 
 use dioxus_core::{AttributeValue, ElementId};
-use nve_tables::input_hints::{AutofillHint, InputMode};
 use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
-    InputKind, Interaction, Responsive, Scroll, TextInput, Typography, UserSelect, Visual,
+    Interaction, Responsive, Scroll, Typography, UserSelect, Visual,
 };
 use nve_store::{NodeId, TableSet};
 
@@ -144,14 +143,6 @@ impl StoreMutationTx<'_, '_> {
                     .z_index(Some(v.clamp(i32::MIN as i64, i32::MAX as i64) as i32));
                 self.finish_standalone_style(node, name, StandaloneStyleVal::Int(v));
             }
-            "minlength" => {
-                let len = (v >= 0).then(|| v.min(i64::from(u16::MAX)) as u16);
-                self.tx.edit::<TextInput>(node).min_length(len);
-            }
-            "maxlength" => {
-                let len = (v >= 0).then(|| v.min(i64::from(u16::MAX)) as u16);
-                self.tx.edit::<TextInput>(node).max_length(len);
-            }
             "requestedScrollSeq" | "requested-scroll-seq" | "requested_scroll_seq" => {
                 let seq = if v >= 0 {
                     v.min(i64::from(u32::MAX)) as u32
@@ -180,18 +171,6 @@ impl StoreMutationTx<'_, '_> {
             "keepFocusOnPress" | "keep_focus_on_press" => {
                 self.tx.edit::<Interaction>(node).keep_focus_on_press(b);
             }
-            "multiline" => {
-                self.tx.edit::<TextInput>(node).multiline(b);
-            }
-            "secureTextEntry" | "secure_text_entry" => {
-                self.tx.edit::<TextInput>(node).secure(b);
-            }
-            "readOnly" | "read_only" | "readonly" => {
-                self.tx.edit::<TextInput>(node).read_only(b);
-            }
-            "required" => {
-                self.tx.edit::<TextInput>(node).required(b);
-            }
             _ => {
                 let _ = self.apply_drag_bool_attr(node, name, b);
             }
@@ -212,47 +191,10 @@ impl StoreMutationTx<'_, '_> {
                     self.tx.edit::<Typography>(node).user_select(mode);
                 }
             }
-            "value" => {
-                self.tx.edit::<TextInput>(node).value(value);
-            }
-            "placeholder" => {
-                self.tx.edit::<TextInput>(node).placeholder(value);
-            }
-            "type" | "input_type" => {
-                let kind = InputKind::parse(value).unwrap_or(InputKind::Text);
-                self.tx.edit::<TextInput>(node).input_kind(kind);
-                if kind == InputKind::Password {
-                    self.tx.edit::<TextInput>(node).secure(true);
-                }
-            }
-            "autocomplete" | "autoComplete" | "auto_complete" => {
-                let hint = AutofillHint::from_whatwg_token(value);
-                self.tx.edit::<TextInput>(node).autofill(hint);
-            }
-            "inputmode" | "inputMode" | "input_mode" => {
-                let mode = InputMode::from_whatwg_token(value).unwrap_or(InputMode::Text);
-                self.tx.edit::<TextInput>(node).input_mode(mode);
-            }
-            "pattern" => {
-                self.tx.edit::<TextInput>(node).pattern(value);
-            }
-            "multiline" | "secureTextEntry" | "secure_text_entry" | "readOnly" | "read_only"
-            | "readonly" | "required" | "disabled" | "autofocus" | "autoFocus" | "auto_focus"
-            | "keepFocusOnPress" | "keep_focus_on_press" => {
+            "disabled" | "autofocus" | "autoFocus" | "auto_focus" | "keepFocusOnPress"
+            | "keep_focus_on_press" => {
                 let b = matches!(value.trim(), "" | "true" | "1");
                 self.apply_bool_attr(node, name, b);
-            }
-            "minlength" => {
-                if let Ok(i) = value.trim().parse::<i64>() {
-                    let len = (i >= 0).then(|| i.min(i64::from(u16::MAX)) as u16);
-                    self.tx.edit::<TextInput>(node).min_length(len);
-                }
-            }
-            "maxlength" => {
-                if let Ok(i) = value.trim().parse::<i64>() {
-                    let len = (i >= 0).then(|| i.min(i64::from(u16::MAX)) as u16);
-                    self.tx.edit::<TextInput>(node).max_length(len);
-                }
             }
             "tabIndex" | "tab-index" | "tab_index" => {
                 if let Ok(i) = value.trim().parse::<i64>() {
@@ -331,24 +273,6 @@ impl StoreMutationTx<'_, '_> {
                 if self.tx.store().has::<Typography>(node) =>
             {
                 self.tx.edit::<Typography>(node).clear_user_select();
-            }
-            "value" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).value("");
-            }
-            "placeholder" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).placeholder("");
-            }
-            "required" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).required(false);
-            }
-            "readOnly" | "read_only" | "readonly" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).read_only(false);
-            }
-            "multiline" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).multiline(false);
-            }
-            "secureTextEntry" | "secure_text_entry" if self.tx.store().has::<TextInput>(node) => {
-                self.tx.edit::<TextInput>(node).secure(false);
             }
             "disabled" | "ariaDisabled" | "aria-disabled" | "aria_disabled" => {
                 self.apply_bool_attr(node, "disabled", false);

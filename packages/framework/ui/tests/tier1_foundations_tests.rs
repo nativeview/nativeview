@@ -15,8 +15,9 @@ use std::cell::{Cell, RefCell};
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_headless::HeadlessBackend;
 use nve_backend_web::WebBackend;
+use nve_text_input::{TextInput as TextInputTable, TextInputEventBufExt};
 use nve_text_input_web::{InputSyncTracker, TextInputWebSystem};
-use nve_tables::tables::{TextContent, TextInput};
+use nve_tables::tables::TextContent;
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
@@ -363,17 +364,17 @@ fn AutofillFormApp() -> Element {
                     input_mode: InputMode::Numeric,
                     on_change: move |v| otp.set(v),
                 }
-                textinput {
+                TextInput {
                     test_id: "raw-tel",
-                    value: "{raw_tel}",
-                    autocomplete: AutofillHint::Tel.whatwg_token(),
-                    input_mode: InputMode::Tel.whatwg_token(),
-                    onchange: move |ev: TextEvent| raw_tel.set(ev.data().value.clone()),
+                    value: raw_tel(),
+                    autocomplete: AutofillHint::Tel,
+                    input_mode: InputMode::Tel,
+                    on_change: move |v: String| raw_tel.set(v),
                 }
-                input {
+                TextInput {
                     test_id: "raw-cc",
-                    autocomplete: AutofillHint::CcNumber.whatwg_token(),
-                    input_mode: InputMode::Numeric.whatwg_token(),
+                    autocomplete: AutofillHint::CcNumber,
+                    input_mode: InputMode::Numeric,
                 }
                 text { test_id: "state-summary", "{email}|{password}|{otp}|{raw_tel}" }
             }
@@ -391,7 +392,7 @@ fn autofill_and_inputmode_emit_canonical_ssr_and_dom_attrs_and_sync_without_keyd
         let ti = h
             .surface
             .store()
-            .try_row::<TextInput>(id)
+            .try_row::<TextInputTable>(id)
             .unwrap_or_else(|| panic!("expected TextInput row on {tid}"));
         let actual_ac = ti.autofill().map(AutofillHint::whatwg_token);
         assert_eq!(

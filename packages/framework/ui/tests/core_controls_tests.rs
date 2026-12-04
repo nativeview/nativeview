@@ -11,7 +11,7 @@ use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::{InteractionEvent, NodeId};
 use nve_dioxus::prelude::*;
 use nve_dioxus::rsx;
-use nve_tables::tables::TextInput;
+use nve_text_input::TextInput;
 use nve_tables::LayoutDirection;
 use nve_ui::{
     encode_form_draft, Button, Checkbox, CheckboxState, Form, FormController, FormDraftStorage,

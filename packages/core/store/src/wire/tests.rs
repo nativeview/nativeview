@@ -260,7 +260,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
                       schema_hash: u64,
                       wire_slot: u8,
                       storage: u8,
-                      flags: u8,
+                      flags: u16,
                       words: u8,
                       str_words: u32,
                       res_words: u32,

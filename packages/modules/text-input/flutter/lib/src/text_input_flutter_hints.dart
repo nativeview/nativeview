@@ -7,7 +7,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
-import 'package:nve_flutter/nve_flutter.dart' hide NveAutofillHint, NveInputKind, NveInputMode, TextInputTable;
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_text_input_dart/nve_text_input_dart.dart';
 
 /// Shared Flutter text-input hint mappers and geometry helpers (zero hand-copied discriminants).

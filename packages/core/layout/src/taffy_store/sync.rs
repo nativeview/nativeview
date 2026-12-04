@@ -5,7 +5,7 @@ use nve_abi::table::effect;
 use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
-    Direction as NveDirection, Interaction, Layout as NveLayout, Overlay, Responsive, TextInput,
+    Direction as NveDirection, Interaction, Layout as NveLayout, Overlay, Responsive,
     Transform as TransformTable, Typography, is_display_contents,
 };
 use taffy::tree::ClearState;
@@ -108,10 +108,7 @@ impl TaffyStoreLayout {
                 }
             }
         }
-        for (slot, bit) in [
-            (TextInput::slot(), 1u32 << TextInput::INPUT_KIND.word()),
-            (Overlay::slot(), 1u32 << Overlay::OPTIONS.word()),
-        ] {
+        for (slot, bit) in [(Overlay::slot(), 1u32 << Overlay::OPTIONS.word())] {
             if let Some(td) = changes.table(slot) {
                 for (&id, &m) in td.nodes.iter().zip(&td.masks) {
                     if m & bit != 0

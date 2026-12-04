@@ -17,7 +17,7 @@ Flutter widget tree
   radius, opacity, visibility, overflow clip, `z_index`, transforms, inherited typography, text,
   and scroll shifts. Module tables dispatch in O(1) through 128-slot dense `NveTablePainter` /
   `NveTableLayerPainter` registries (with `NveCanvasTablePainter`, `NveSvgTablePainter`,
-  `NveImageTablePainter`, and `NveTextInputTablePainter` living in
+  and `NveImageTablePainter` living in
   `packages/modules/{canvas,svg,image,text-input}/flutter` and registered by
   `packages/packs/standard-flutter`).
 - **Input**: pointer down/move/up and press go to the runtime's hit-test target; wheel and drag

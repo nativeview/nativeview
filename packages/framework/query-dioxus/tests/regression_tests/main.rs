@@ -215,6 +215,8 @@ impl std::task::Wake for NoopFlagWaker {
 pub(crate) fn new_web_backend() -> WebBackend {
     let mut web = WebBackend::new();
     nve_web_html_web::register_web_html_systems(web.table_registry_mut());
+    web.table_registry_mut()
+        .register(nve_text_input_web::TextInputWebSystem::new());
     web
 }
 

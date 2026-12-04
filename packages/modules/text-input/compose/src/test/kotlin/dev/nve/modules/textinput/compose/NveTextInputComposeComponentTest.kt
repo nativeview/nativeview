@@ -139,10 +139,10 @@ class NveTextInputComposeComponentTest {
         configure: (TestScene) -> Unit = {},
     ): TestScene {
         val s = TestScene(epoch = epoch).node(2, 1, 0f, 0f, 300f, 400f).node(3, 2, 10f, 10f, 200f, 40f)
-        // Use 12-word core width to verify transitional prefix parity without VALUE_GEN.
-        s.set(s.table(TextInput.KEY, NveTables.TextInput.WORDS), 3, TextInput.VALUE, value)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
+        s.set(inp, 3, TextInput.VALUE, value)
+        if (valueGen != 0) s.set(inp, 3, TextInput.VALUE_GEN, valueGen)
         s.set(s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS), 3, NveTables.DebugId.TEST_ID, "field")
-        if (valueGen != 0) s.valueGeneration(3, valueGen)
         configure(s)
         s.dirty = frameDirty
         return s
@@ -153,7 +153,7 @@ class NveTextInputComposeComponentTest {
         val s = fieldScene("draft", valueGen = 7) {
             val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
             it.set(typo, 2, NveTables.Typography.FONT_SIZE, 22f)
-            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            val inp = it.table(TextInput.KEY, TextInput.WORDS)
             it.set(inp, 3, TextInput.PLACEHOLDER, "Type")
                 .set(inp, 3, TextInput.SECURE, 1)
                 .set(inp, 3, TextInput.INPUT_KIND, InputKind.EMAIL)
@@ -266,7 +266,7 @@ class NveTextInputComposeComponentTest {
             .node(3, 2, 0f, 0f, 200f, 40f)
             .node(4, 2, 0f, 50f, 200f, 40f)
             .node(5, 4, 0f, 0f, 200f, 40f)
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, "").set(inp, 3, TextInput.PLACEHOLDER, "Disabled hint")
         s.set(inp, 5, TextInput.VALUE, "hidden-val")
         val inter = s.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
@@ -342,7 +342,7 @@ class NveTextInputComposeComponentTest {
             .node(4, 2, 0f, 50f, 200f, 40f)
             .node(5, 2, 0f, 100f, 200f, 40f)
             .node(6, 2, 0f, 150f, 200f, 40f)
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, "")
             .set(inp, 3, TextInput.AUTOFILL, AutofillHint.ONE_TIME_CODE)
             .set(inp, 3, TextInput.INPUT_MODE, InputMode.NUMERIC)
@@ -395,7 +395,7 @@ class NveTextInputComposeComponentTest {
             .node(3, 2, 0f, 0f, 200f, 40f)
             .node(4, 2, 0f, 50f, 200f, 40f)
             .node(5, 2, 0f, 100f, 200f, 40f)
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, "").set(inp, 3, TextInput.MAX_LENGTH, 4).setEvents(inp, 3, TextInput.EVENTS_WORD, allComp)
             .set(inp, 4, TextInput.VALUE, "").set(inp, 4, TextInput.INPUT_MODE, InputMode.SEARCH).set(inp, 4, TextInput.MAX_LENGTH, 4)
             .set(inp, 5, TextInput.VALUE, "").set(inp, 5, TextInput.MAX_LENGTH, 4)
@@ -482,7 +482,7 @@ class NveTextInputComposeComponentTest {
             .node(3, 2, 0f, 0f, 200f, 40f)
             .node(4, 2, 0f, 50f, 200f, 40f)
             .node(5, 2, 0f, 100f, 200f, 80f)
-        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        val inp = s.table(TextInput.KEY, TextInput.WORDS)
         s.set(inp, 3, TextInput.VALUE, "locked").set(inp, 3, TextInput.READ_ONLY, 1)
             .set(inp, 4, TextInput.VALUE, "pw").set(inp, 4, TextInput.SECURE, 1)
             .set(inp, 5, TextInput.VALUE, "line1").set(inp, 5, TextInput.MULTILINE, 1)

@@ -204,7 +204,7 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
         NveSceneRenderer.applyTextStyle(edit, textStyle.resolve(scene, tables, nodeIndex));
 
         final String value = scene.text(table, row, TextInput.VALUE);
-        final int valueGen = scene.facts().valueGenerationAt(nodeIndex);
+        final int valueGen = table.u32(row, TextInput.VALUE_GEN);
         final Editable current = edit.getText();
         if (NveEditText.hasActiveComposingSpan(current)) {
             st.controlled.deferAppValue(value, valueGen);

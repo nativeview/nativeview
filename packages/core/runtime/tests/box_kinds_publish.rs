@@ -22,8 +22,7 @@ use nve_tables::StylePatchExt;
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
 use nve_tables::tables::{
-    Display, InputKind, Interaction, Layout, Overlay, OverlayFlags, Responsive, ResponsiveRules, StateRules,
-    TextInput,
+    Display, Interaction, Layout, Overlay, OverlayFlags, Responsive, ResponsiveRules, StateRules,
 };
 
 fn viewport(width: f32) -> Viewport {
@@ -109,7 +108,7 @@ fn box_kinds_follow_the_effective_cascade_per_node() {
         tx.edit::<Layout>(raw_none).display(Display::None);
         tx.edit::<Layout>(contents).display(Display::Contents);
         tx.edit::<Overlay>(closed).options(OverlayFlags::empty());
-        tx.edit::<TextInput>(hidden_input).input_kind(InputKind::Hidden);
+        tx.edit::<Layout>(hidden_input).display(Display::None);
         tx.set_children(mobile_nav, &[nav_label]);
         tx.set_children(raw_none, &[raw_none_child]);
         tx.set_children(closed, &[closed_child]);

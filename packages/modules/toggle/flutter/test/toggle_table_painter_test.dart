@@ -43,7 +43,7 @@ NveSceneTree _toggleScene({
   }
   if (withHiddenInputChild) {
     final hidden = b.node(Rect.zero, parent: node);
-    b.bits(textInputShape, hidden, TextInputTable.inputKind, NveInputKind.hidden);
+    b.boxKind(hidden, nveBoxKindNone);
   }
   return b.tree();
 }
@@ -102,7 +102,7 @@ void main() {
     final hiddenOnlyPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withHiddenInputChild: true), Offset.zero);
     });
-    expect(pixelAt(hiddenOnlyPx, 100, 72, 25), (255, 255, 255, 255), reason: 'ignores hidden input child');
+    expect(pixelAt(hiddenOnlyPx, 100, 72, 25), (255, 255, 255, 255), reason: 'ignores display:none hidden child');
 
     final clippedPx = await rasterize(100, 50, (c) {
       painter.paint(

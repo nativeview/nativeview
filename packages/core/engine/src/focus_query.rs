@@ -6,23 +6,18 @@ use nve_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hi
 pub use nve_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
-use nve_tables::tables::{
-    Accessibility, AriaRole, InputKind, Interaction, Overlay, OverlayFlags, TextInput,
-};
+use nve_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, OverlayFlags};
 
 pub(crate) use nve_store::MAX_TREE_DEPTH;
 
 /// Returns `true` when `id` is a live text-entry / text-key-capturing control
-/// (`Interaction::captures_text_keys` or `TextInput` with non-hidden kind).
+/// (`Interaction::captures_text_keys`).
 #[inline]
 pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
     store.is_live(id)
-        && (store
+        && store
             .try_row::<Interaction>(id)
             .is_some_and(|i| i.captures_text_keys())
-            || store
-                .try_row::<TextInput>(id)
-                .is_some_and(|t| t.input_kind() != InputKind::Hidden))
 }
 
 /// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
@@ -228,7 +223,7 @@ mod tests {
         tx.edit::<Interaction>(roving).roving_focus_group(true);
         tx.commit_into(&mut changes);
 
-        assert!(!store.has::<TextInput>(text_host));
+        assert!(store.try_row::<Interaction>(text_host).is_some_and(|i| i.captures_text_keys()));
         assert!(!store.has::<Accessibility>(roving));
 
         assert!(!is_text_entry_node(&store, plain));

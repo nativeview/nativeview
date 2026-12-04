@@ -195,14 +195,13 @@ void test_toggle_lifecycle_children_and_disabled() {
   set_layout(f1, 3u, 60.0f, 32.0f);
   set_layout(f1, 4u, 60.0f, 32.0f);  // visible child of toggle 3
   set_layout(f1, 5u, 60.0f, 32.0f);
-  set_layout(f1, 6u, 60.0f, 32.0f);  // InputKind::Hidden child of toggle 5
-  set_visual_bg(f1, 4u, pack_rgba(15u, 40u, 230u));
   {
-    std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> ti{};
-    std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), ti.begin());
-    f1.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_TEXT_INPUT_KEY}), 6u,
-             set_field(ti, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_HIDDEN), ti);
+    std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay{};
+    std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay.begin());
+    f1.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_LAYOUT_KEY}), 6u,
+             set_field(lay, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE), lay);
   }
+  set_visual_bg(f1, 4u, pack_rgba(15u, 40u, 230u));
   auto [m2, r2] = make_row(true, false, pack_rgba(25u, 210u, 80u));
   auto [m3, r3] = make_row(true, false, pack_rgba(240u, 30u, 30u));
   auto [m5, r5] = make_row(true, true, pack_rgba(240u, 30u, 30u));

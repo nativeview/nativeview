@@ -3,8 +3,8 @@
 // `SceneTables` binds every core table a native view host renders (generated `NveTableDesc`s,
 // no hand-written layouts). `read_node` decodes one node into `NodeData`: kind (from
 // `NveNodeRow::primary_slot`), absolute and parent-relative rects, visual style, inherited
-// typography (via `#[nve_table(inherited)]` word 0 `explicit_bit` checks), text, text
-// input, scroll, interaction, and accessibility fields. String views borrow the scene and
+// typography (via `#[nve_table(inherited)]` word 0 `explicit_bit` checks), text,
+// scroll, interaction, and accessibility fields. String views borrow the scene and
 // are valid only while its `RuntimeSceneGuard` is held.
 //
 // Floats are sealed here, once, for every host: app-written NaN / Inf / negative extents become
@@ -31,16 +31,12 @@ namespace nve::host {
 /// Realized view kind: the node's `primary_slot` table (`RealizationOrder`), else `View`.
 /// Inline descendants inside a `Text` paragraph root have `NVE_NODE_ROW_FLAG_INLINE` set and are
 /// compiled into the parent's `NodeData::paragraph` instead of separate views.
-enum class NodeKind : uint8_t { View, Text, TextInput, Scroll };
+enum class NodeKind : uint8_t { View, Text, Scroll };
 
 /// Listener bit of one per-table event in its table's `EventSet` word (`1u << event_id`).
 [[nodiscard]] constexpr uint32_t event_set_bit(NveInteractionEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
   return id <= static_cast<uint32_t>(NVE_INTERACTION_EVENT_POINTER_CANCEL) ? (uint32_t{1} << id) : 0u;
-}
-[[nodiscard]] constexpr uint32_t event_set_bit(NveTextInputEvent ev) noexcept {
-  const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NVE_TEXT_INPUT_EVENT_COMPOSITION_END) ? (uint32_t{1} << id) : 0u;
 }
 [[nodiscard]] constexpr uint32_t event_set_bit(NveScrollEvent ev) noexcept {
   const auto id = static_cast<uint32_t>(ev);
@@ -75,20 +71,6 @@ struct VisualStyle {
   uint8_t visibility = NVE_VISIBILITY_INHERIT;
   uint32_t box_shadows = 0u;      // `ResourceId` (`nve.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
-};
-
-struct TextInputData {
-  uint32_t events = 0u;  // `NVE_TEXT_INPUT_EVENT_SET_*` bits
-  std::string_view value;
-  std::string_view placeholder;
-  bool multiline = false;
-  bool secure = false;
-  bool read_only = false;
-  bool required = false;
-  uint8_t input_kind = NVE_INPUT_KIND_TEXT;
-  uint8_t input_mode = NVE_INPUT_MODE_TEXT;
-  std::optional<uint8_t> autofill;
-  uint32_t max_length = 0u;
 };
 
 struct ScrollData {
@@ -178,14 +160,11 @@ struct NodeData : NodeGeometry {
   TextStyle text_style;
   std::string_view text;
   std::optional<NveTextParagraphView> paragraph;
-  TextInputData input;
   ScrollData scroll;
   InteractionData interaction;
   DragDropData drag_drop;
   AccessibilityData a11y;
   DebugIdData debug_id;
-  /// `true` when `nve.text_input` is attached.
-  bool has_text_input = false;
   /// `true` when `nve.text` is attached.
   bool has_text = false;
   /// `true` when `nve.scroll` is attached (priority-0 container modifier).
@@ -199,9 +178,6 @@ struct NodeData : NodeGeometry {
   }
   [[nodiscard]] bool wants(NveInteractionEvent ev) const noexcept {
     return !interaction.disabled && (interaction.events & event_set_bit(ev)) != 0u;
-  }
-  [[nodiscard]] bool wants(NveTextInputEvent ev) const noexcept {
-    return !interaction.disabled && (input.events & event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool wants(NveScrollEvent ev) const noexcept {
     return !interaction.disabled && (scroll.events & event_set_bit(ev)) != 0u;
@@ -220,11 +196,9 @@ struct NodeData : NodeGeometry {
 
 /// `NVE_ARIA_ROLE_*` of `node`: its explicit `nve.accessibility.role`, else canonical precedence
 /// matching Rust `nve_tables::semantics::resolve_node_role`
-/// (`TextInput > Scroll > TextContent > Press(Button) > None`).
+/// (`Scroll > TextContent > Press(Button) > None`).
 [[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
   if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
-  if (node.has_text_input || node.kind == NodeKind::TextInput)
-    return static_cast<uint8_t>(node.input.input_kind == NVE_INPUT_KIND_SEARCH ? NVE_ARIA_ROLE_SEARCH_BOX : NVE_ARIA_ROLE_TEXT_BOX);
   if (node.has_scroll || node.kind == NodeKind::Scroll) return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
   if (node.has_text || node.kind == NodeKind::Text) return static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
   return node.wants(NVE_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON)) : std::nullopt;
@@ -239,15 +213,14 @@ struct NodeData : NodeGeometry {
 
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
-  BoundTable layout, visual, typography, text, text_input, scroll, accessibility, interaction, drag_drop, debug_id,
-      overlay;
+  BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop,
+      debug_id, overlay;
 
   void bind(const SceneReader& scene) {
     layout.bind(scene, NVE_TABLE_LAYOUT_DESC);
     visual.bind(scene, NVE_TABLE_VISUAL_DESC);
     typography.bind(scene, NVE_TABLE_TYPOGRAPHY_DESC);
     text.bind(scene, NVE_TABLE_TEXT_DESC);
-    text_input.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
     scroll.bind(scene, NVE_TABLE_SCROLL_DESC);
     accessibility.bind(scene, NVE_TABLE_ACCESSIBILITY_DESC);
     interaction.bind(scene, NVE_TABLE_INTERACTION_DESC);
@@ -258,7 +231,6 @@ struct SceneTables {
 
   [[nodiscard]] NodeKind kind_of(const NveNodeRow& row, uint32_t index) const noexcept {
     const auto is = [p = row.primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(p); };
-    if (is(text_input)) return NodeKind::TextInput;
     if (is(text)) return NodeKind::Text;
     if (row.primary_slot == NVE_PRIMARY_SLOT_NONE) {
       if (scroll.row_of(index, row)) return NodeKind::Scroll;
@@ -280,8 +252,8 @@ struct SceneTables {
 }
 
 /// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
-/// cascade (`show_on`, `@media`, `@container`, state rules, a hidden `nve.text_input`, a closed
-/// `nve.overlay`); its hidden native view hides its subtree.
+/// cascade (`show_on`, `@media`, `@container`, state rules, a closed `nve.overlay`); its hidden
+/// native view hides its subtree.
 [[nodiscard]] inline bool is_display_none(const SceneReader& scene, uint32_t index) noexcept {
   return scene.box_kind(index) == NVE_BOX_KIND_NONE;
 }
@@ -456,20 +428,6 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
-  if (const RowRef r = t.text_input.at(index, *row); r.present()) {
-    n.has_text_input = true;
-    n.input = TextInputData{r.events(NVE_TABLE_TEXT_INPUT_EVENTS_WORD),
-                            r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene),
-                            r.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, scene),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_SECURE),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY),
-                            r.boolean(NVE_TABLE_TEXT_INPUT_REQUIRED),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND)),
-                            static_cast<uint8_t>(r.bits(NVE_TABLE_TEXT_INPUT_INPUT_MODE)),
-                            detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
-                            r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
-  }
   if (const RowRef r = t.scroll.at(index, *row); r.present()) {
     n.has_scroll = true;
     n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),

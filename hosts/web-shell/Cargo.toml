@@ -85,6 +85,7 @@ nve-shortcuts-web = { workspace = true }
 nve-system-env = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 nve-blur-web = { workspace = true, optional = true }
 nve-canvas = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }

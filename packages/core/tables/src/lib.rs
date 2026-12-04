@@ -9,7 +9,6 @@
 pub mod a11y_action;
 pub mod client_hints;
 pub mod container;
-pub mod input_hints;
 pub mod interaction;
 pub mod keyboard;
 pub mod layout_ext;
@@ -37,7 +36,6 @@ pub use container::{
     CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
     ContainerRulesIter, ContainerRulesView,
 };
-pub use input_hints::{AutofillHint, InputMode};
 pub use interaction::{
     resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
     InteractionState, StateStyleRule,

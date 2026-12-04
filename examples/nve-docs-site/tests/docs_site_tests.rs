@@ -138,6 +138,7 @@ impl InteractiveHarness {
 
     fn type_text(&mut self, test_id: &str, value: &str) {
         let node_id = self.find(test_id);
+        use nve_text_input::TextInputEventBufExt;
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(
             SurfaceId::ROOT,

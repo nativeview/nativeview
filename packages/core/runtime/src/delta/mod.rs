@@ -30,7 +30,7 @@ use nve_abi::table::effect;
 use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NveLayoutRect};
 use nve_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{Interaction, Responsive, TextContent, TextInput, Typography};
+use nve_tables::tables::{Interaction, Responsive, Typography};
 
 use crate::state::layout_rect_to_abi;
 
@@ -447,7 +447,7 @@ impl SceneDelta {
                 self.inherit_roots.push(id);
             }
         }
-        let (text, input) = (TextContent::slot(), TextInput::slot());
+        let inherits_typo = store.inherits_typography_slots();
         let roots = std::mem::take(&mut self.inherit_roots);
         for &root in &roots {
             self.inherit_stack.clear();
@@ -462,7 +462,7 @@ impl SceneDelta {
                     continue;
                 }
                 self.inherit_stamp[idx] = epoch;
-                if store.has_slot(id, text) || store.has_slot(id, input) {
+                if store.node_tables(id).intersects(inherits_typo) {
                     self.mark(idx, true);
                 }
                 if !store.is_inline_context_root(id) {

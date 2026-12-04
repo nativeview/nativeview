@@ -11,8 +11,7 @@ use accesskit::{
     Action, ActionData, ActionRequest, Affine, Point, Role, TextPosition, TextSelection, TreeId,
 };
 use nve_abi::{
-    ColorRgba, FrameId, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TextInputEvent,
-    ValidatedEvents,
+    ColorRgba, FrameId, InteractionEvent, NodeId, ScrollEvent, SurfaceId, ValidatedEvents,
 };
 use nve_accessibility::{encode_text_run_id, AccessKitTreeBridge};
 use nve_backend_skia::SkiaFrameHook;
@@ -20,9 +19,10 @@ use nve_engine::{HotPatchMsg, Viewport};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeStore};
 use nve_tables::tables::{
-    register_core_tables, Accessibility, AriaRole, Display, FlexDirection, InputKind, Interaction,
-    Layout, Overflow, Position, Scroll, ScrollAxes, TextContent, TextInput, Visual,
+    register_core_tables, Accessibility, AriaRole, Display, FlexDirection, Interaction, Layout,
+    Overflow, Position, Scroll, ScrollAxes, TextContent, Visual,
 };
+use nve_text_input::{text_input_event, InputKind, TextInput, TextInputEvent};
 use nve_tables::transform::Transform2D;
 use winit::event::Ime;
 use winit::keyboard::{Key, ModifiersState};
@@ -81,6 +81,8 @@ impl A11yTestApp {
                 .value("alice")
                 .listen(TextInputEvent::Change);
             tx.edit::<Interaction>(input)
+                .focusable(true)
+                .captures_text_keys(true)
                 .listen(InteractionEvent::Focus)
                 .listen(InteractionEvent::Blur);
 
@@ -155,7 +157,8 @@ impl DesktopApp for A11yTestApp {
                 self.encoder
                     .encode(&self.store, &self.changes, &mut self.frame_buf);
                 changed = true;
-            } else if ev.node() == self.input_id && ev.text_input() == Some(TextInputEvent::Change)
+            } else if ev.node() == self.input_id
+                && text_input_event(&ev) == Some(TextInputEvent::Change)
             {
                 let text = ev.text();
                 *self.last_text.lock().expect("last_text lock") = text.to_owned();
@@ -825,7 +828,10 @@ fn accesskit_action_dispatch_enforces_visibility_focusable_target_scroll_and_no_
         tx.set_children(ah_parent, &[ah_child]);
 
         let hid_in = tx.create();
-        tx.edit::<Layout>(hid_in).width(Length::points(80.0)).height(Length::points(24.0));
+        tx.edit::<Layout>(hid_in)
+            .display(Display::None)
+            .width(Length::points(80.0))
+            .height(Length::points(24.0));
         tx.edit::<TextInput>(hid_in).input_kind(InputKind::Hidden).value("secret");
 
         let det = tx.create();

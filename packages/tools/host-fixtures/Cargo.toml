@@ -27,6 +27,7 @@ nve-secure-store = { workspace = true }
 nve-store = { workspace = true }
 nve-system-env = { workspace = true }
 nve-tables = { workspace = true }
+nve-text-input = { workspace = true }
 
 [lints]
 workspace = true

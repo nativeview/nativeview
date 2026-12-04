@@ -6,8 +6,8 @@
 #include <string>
 #include <string_view>
 
-// Include module header FIRST and core headers SECOND to prove transitional coexistence compiles
-// cleanly without redefinition errors while matching the exact 12-word core `nve.text_input` layout.
+// Include module header FIRST and core headers SECOND to prove independent compilation without
+// redefinition errors and exact 13-word `nve.text_input` schema layout.
 #include <nve/text_input/controlled_text.hpp>
 #include <nve/text_input/nve_text_input_tables.generated.h>
 #include <nve/text_input/text_input_hints.hpp>
@@ -26,11 +26,11 @@ namespace {
 using namespace nve::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NVE_TABLE_TEXT_INPUT_WORDS == 12u);
+  static_assert(NVE_TABLE_TEXT_INPUT_WORDS == 13u);
   static_assert(NVE_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NVE_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NVE_TABLE_TEXT_INPUT_DESC.words == 12u);
+  static_assert(NVE_TABLE_TEXT_INPUT_DESC.words == 13u);
 
   static_assert(NVE_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NVE_TEXT_INPUT_EVENT_SUBMIT == 1);
@@ -360,15 +360,18 @@ void test_text_input_state_decoder_and_subtags() {
   set_bits(0u, NVE_TABLE_TEXT_INPUT_AUTOFILL, NVE_AUTOFILL_HINT_USERNAME);
   set_bits(0u, NVE_TABLE_TEXT_INPUT_MIN_LENGTH, 2u);
   set_bits(0u, NVE_TABLE_TEXT_INPUT_MAX_LENGTH, 32u);
+  set_bits(0u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 7u);
 
   // Row 1 -> node 2: multiline + secure=false -> effective_multiline=true.
   init_row(1u);
   set_bits(1u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
+  set_bits(1u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 11u);
 
   // Row 2 -> node 3: multiline + InputKind::Password -> secure suppresses multiline!
   init_row(2u);
   set_bits(2u, NVE_TABLE_TEXT_INPUT_MULTILINE, 1u);
   set_bits(2u, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_PASSWORD);
+  set_bits(2u, NVE_TABLE_TEXT_INPUT_VALUE_GEN, 42u);
 
   const uint32_t row_index_dir[1] = {0u};
   std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> row_index_pages{};
@@ -396,8 +399,6 @@ void test_text_input_state_decoder_and_subtags() {
     rows[i].flags = NVE_NODE_ROW_FLAG_LIVE;
     rows[i].primary_slot = (i <= 3u) ? 0u : NVE_PRIMARY_SLOT_NONE;
   }
-  const uint32_t value_gens[5] = {0u, 7u, 11u, 42u, 0u};
-
   NveSceneView sv{};
   sv.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
   sv.node_capacity = 5u;
@@ -408,8 +409,7 @@ void test_text_input_state_decoder_and_subtags() {
   sv.tables = &tv;
   sv.table_count = 1u;
   nve::host::SceneFactsTable facts{};
-  facts.value_generation.resize(sizeof(value_gens));
-  std::memcpy(facts.value_generation.data(), value_gens, sizeof(value_gens));
+  facts.top_layer_states.assign(sv.node_capacity, 0u);
   facts.bind(sv);
 
   const auto reader = nve::host::SceneReader::open(&sv);

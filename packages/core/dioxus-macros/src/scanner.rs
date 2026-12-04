@@ -158,8 +158,6 @@ pub(crate) fn is_native_tag(tag: &str) -> bool {
             | "pressable"
             | "button"
             | "scrollview"
-            | "textinput"
-            | "input"
     )
 }
 

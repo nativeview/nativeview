@@ -1,6 +1,5 @@
 //! Integration tests for `nve-text-input-web` (`TextInputWebSystem`):
 //! - SSR `<input>` / `<textarea>` tags, attributes, escaping, and `maxlength` edge cases.
-//! - Transparent co-registration between `nve_tables::tables::TextInput` and `nve_text_input::TextInput`.
 //! - `InputSyncTracker` echo suppression, composition gating, and hydration deferral.
 //! - `ImeCompositionGuard` & `web_composition_*` lifecycle (including blur cancellation & keyCode 229).
 //! - 3-way SSR hydration reconciliation with shifted `NodeId`s, echo baseline sync, and Submit replay.
@@ -13,7 +12,8 @@ use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
 use nve_text_input::{
-    effective_multiline, AutofillHint, InputKind, InputMode, TextInput, TextInputEvent,
+    effective_multiline, text_input_event, AutofillHint, InputKind, InputMode, TextInput,
+    TextInputEvent,
 };
 use nve_text_input_web::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -110,35 +110,6 @@ fn ssr_renders_input_and_textarea_attributes_and_escapes_values() {
         !doc.contains("ignored-on-textarea"),
         "textarea must not emit pattern attr: {doc}"
     );
-}
-
-#[test]
-fn core_and_module_text_input_rows_co_register_transparently() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let (mut web, _) = new_web_with_text_input();
-
-    {
-        let mut tx = store.tx();
-        let core_inp = tx.create();
-        let mod_inp = tx.create();
-        tx.set_children(NodeId::ROOT, &[core_inp, mod_inp]);
-        tx.edit::<nve_tables::tables::TextInput>(core_inp)
-            .value("from-core")
-            .placeholder("core-ph");
-        tx.edit::<TextInput>(mod_inp)
-            .value("from-mod")
-            .placeholder("mod-ph");
-        tx.commit_into(&mut changes);
-    }
-
-    web.commit(&store, &changes).unwrap();
-    let ssr = web.render_ssr(&store);
-    assert!(ssr.html.contains("value=\"from-core\""), "{}", ssr.html);
-    assert!(ssr.html.contains("placeholder=\"core-ph\""), "{}", ssr.html);
-    assert!(ssr.html.contains("value=\"from-mod\""), "{}", ssr.html);
-    assert!(ssr.html.contains("placeholder=\"mod-ph\""), "{}", ssr.html);
-    assert_eq!(ssr.html.matches("<input ").count(), 2, "{}", ssr.html);
 }
 
 #[test]
@@ -455,7 +426,7 @@ fn shifted_node_ids_preserve_dirty_input_and_remap_pre_hydration_replay() {
     assert_eq!(validated.len(), 3);
     let ev0 = validated.get(0).unwrap();
     assert_eq!(ev0.node(), NodeId::new(502, 0));
-    assert_eq!(ev0.text_input(), Some(nve_abi::TextInputEvent::Change));
+    assert_eq!(text_input_event(&ev0), Some(TextInputEvent::Change));
     assert_eq!(ev0.text(), "user-edited-query");
     let ev1 = validated.get(1).unwrap();
     assert_eq!(ev1.node(), NodeId::new(503, 0));
@@ -463,7 +434,7 @@ fn shifted_node_ids_preserve_dirty_input_and_remap_pre_hydration_replay() {
     assert_eq!((ev1.x(), ev1.y()), (15.0, 25.0));
     let ev2 = validated.get(2).unwrap();
     assert_eq!(ev2.node(), NodeId::new(502, 0));
-    assert_eq!(ev2.text_input(), Some(nve_abi::TextInputEvent::Submit));
+    assert_eq!(text_input_event(&ev2), Some(TextInputEvent::Submit));
 
     // Clean (untouched) control adopts incoming client value without emitting events.
     let mut clean = WebBackend::hydrate_from_ssr(&ssr);

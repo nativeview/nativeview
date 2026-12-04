@@ -9,7 +9,7 @@
 
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NveEvent, NveEventBatch, RawEventBytes,
-    ScrollEvent, TextInputEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
+    ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
 };
 use crate::external_frame::{
@@ -345,7 +345,6 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <NveGestureDisposition as NveEnumSchema>::SCHEMA,
     <NveValueTag as NveEnumSchema>::SCHEMA,
     <InteractionEvent as NveEnumSchema>::SCHEMA,
-    <TextInputEvent as NveEnumSchema>::SCHEMA,
     <ScrollEvent as NveEnumSchema>::SCHEMA,
     <LayoutEvent as NveEnumSchema>::SCHEMA,
     <DragDropEvent as NveEnumSchema>::SCHEMA,

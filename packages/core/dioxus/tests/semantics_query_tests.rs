@@ -19,10 +19,10 @@ fn SemanticFormApp() -> Element {
                 text { "Account Settings" }
             }
             text { id: "email-lbl", "Email Address" }
-            input {
+            view {
                 test_id: "email-input",
+                accessibility_role: "textbox",
                 aria_labelledby: "email-lbl",
-                placeholder: "you@example.com",
             }
             button {
                 test_id: "save-btn",

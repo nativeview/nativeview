@@ -78,9 +78,7 @@ final class NveTogglePaintComponentTests: XCTestCase {
         d.edit(NveTables.Visual.key, words: NveTables.Visual.words, sparse: false, defaults: NveTables.Visual.defaults, noneChild) {
             NveSwiftUISceneDouble.put(&$0, NveTables.Visual.background, Rgba.pack(10, 40, 220))
         }
-        d.edit(NveTables.TextInput.key, words: NveTables.TextInput.words, sparse: true, defaults: NveTables.TextInput.defaults, hiddenInput, primary: true) {
-            NveSwiftUISceneDouble.put(&$0, NveTables.TextInput.inputKind, NveInputKind.hidden.rawValue)
-        }
+        d.setDisplayNone(hiddenInput, true)
 
         let controller = try d.makeController(surfaceId: 102, components: NveSwiftUIComponentRegistry([NveTogglePaintComponent()]))
         controller.store.sync()

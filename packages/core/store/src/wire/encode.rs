@@ -22,7 +22,7 @@ pub struct DeclareTableWire<'a> {
     pub schema_hash: u64,
     pub wire_slot: u8,
     pub storage: u8,
-    pub flags: u8,
+    pub flags: u16,
     pub words: u8,
     pub str_words: u32,
     pub resource_words: u32,
@@ -61,12 +61,14 @@ impl<'a> DeclareTableWire<'a> {
         out.extend_from_slice(&((self.schema_hash >> 32) as u32).to_le_bytes());
         let packed = self.wire_slot as u32
             | (self.storage as u32) << 8
-            | (self.flags as u32) << 16
+            | ((self.flags & 0xFF) as u32) << 16
             | (self.words as u32) << 24;
         out.extend_from_slice(&packed.to_le_bytes());
         out.extend_from_slice(&self.str_words.to_le_bytes());
         out.extend_from_slice(&self.resource_words.to_le_bytes());
-        out.extend_from_slice(&self.realization_priority.to_le_bytes());
+        let priority_and_flags_hi =
+            self.realization_priority | (((self.flags >> 8) as u32) << 8);
+        out.extend_from_slice(&priority_and_flags_hi.to_le_bytes());
         for &v in self.defaults {
             out.extend_from_slice(&v.to_le_bytes());
         }

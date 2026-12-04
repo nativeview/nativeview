@@ -5,13 +5,13 @@ use nve_abi::InteractionEvent;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::TestIdExt;
 use nve_tables::semantics::{
-    NativeRole, ResolvedRole, SemanticScratch, StaticSemanticOracle, compute_accessible_name_into,
+    ResolvedRole, SemanticScratch, StaticSemanticOracle, compute_accessible_name_into,
     resolve_node_role, resolve_semantic_role,
 };
 use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 use nve_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Display, Interaction,
-    Layout, Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent, TextInput, Visibility,
+    Layout, Overlay, OverlayFlags, OverlayLayer, Scroll, TextContent, Visibility,
     Visual, register_core_tables,
 };
 
@@ -53,12 +53,11 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
         tx.edit::<Accessibility>(suffix_target).hidden(true);
         tx.edit::<TextContent>(suffix_target).text("(required)");
 
-        // Input with `aria-labelledby` (incl. duplicate token) + `aria-label` + `placeholder`:
-        // `aria-labelledby` MUST win over `aria-label` and `placeholder`.
+        // TextBox with `aria-labelledby` (incl. duplicate token) + `aria-label`:
+        // `aria-labelledby` MUST win over `aria-label`.
         let labelled_input = tx.create();
-        tx.edit::<TextInput>(labelled_input)
-            .placeholder("fallback@example.com");
         tx.edit::<Accessibility>(labelled_input)
+            .role(Some(AriaRole::TextBox))
             .label("Ignored aria-label")
             .relations(Some(AriaRelations {
                 labelled_by: "lbl-email lbl-req lbl-email".to_string(),
@@ -91,10 +90,11 @@ fn accname_1_2_priority_order_and_aria_labelledby_edge_cases() {
             .role(Some(AriaRole::Image))
             .label("Company Logo");
 
-        // Placeholder fallback on TextInput when no labelledby/label exists.
+        // Explicit `aria-label` fallback on TextBox when no labelledby exists.
         let placeholder_input = tx.create();
-        tx.edit::<TextInput>(placeholder_input)
-            .placeholder("Search docs...");
+        tx.edit::<Accessibility>(placeholder_input)
+            .role(Some(AriaRole::TextBox))
+            .label("Search docs...");
 
         // Dialog does NOT support name from content.
         let dialog_no_content_name = tx.create();
@@ -454,11 +454,13 @@ fn role_resolution_presentational_conflict_and_state_filters_and_errors() {
             .focusable(true)
             .listen(InteractionEvent::Press);
 
-        // Secure `TextInput` with explicit `Presentation` -> ALWAYS `PasswordInput`!
+        // Focusable `Presentation` on text-key-capturing button -> WAI-ARIA 1.2 §5.2.8.1 conflict ignores Presentation!
         let secure_with_pres = tx.create();
         tx.edit::<Accessibility>(secure_with_pres)
             .role(Some(AriaRole::Presentation));
-        tx.edit::<TextInput>(secure_with_pres).secure(true);
+        tx.edit::<Interaction>(secure_with_pres)
+            .captures_text_keys(true)
+            .listen(nve_abi::InteractionEvent::Press);
 
         // Heading level 2.
         let h2 = tx.create();
@@ -544,11 +546,11 @@ fn role_resolution_presentational_conflict_and_state_filters_and_errors() {
     );
     assert_eq!(
         resolve_node_role(&store, secure_with_pres),
-        ResolvedRole::refined(AriaRole::TextBox, NativeRole::PasswordInput)
+        ResolvedRole::aria(AriaRole::Button)
     );
     assert_eq!(
         resolve_semantic_role(&store, secure_with_pres),
-        Some(AriaRole::TextBox)
+        Some(AriaRole::Button)
     );
 
     // State filters.

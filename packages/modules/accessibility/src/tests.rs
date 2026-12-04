@@ -10,9 +10,10 @@ use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
-    AriaRole, AriaTriState, DebugId, Display, InputKind, Interaction, Layout, Position, Scroll,
-    ScrollAxes, TextContent, TextInput, Transform, Visual,
+    AriaRole, AriaTriState, DebugId, Display, Interaction, Layout, Position, Scroll,
+    ScrollAxes, TextContent, Transform, Visual,
 };
+use nve_text_input::{InputKind, TextInput};
 
 use crate::{
     aria_role_to_accesskit, byte_offset_to_char_index, char_index_to_byte_offset,
@@ -226,11 +227,13 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         for (kind, expected, aria) in input_kinds {
             let n = tx.create();
             tx.edit::<TextInput>(n).input_kind(kind);
+            tx.edit::<Accessibility>(n).role(aria);
             cases.push((n, expected, aria));
         }
-        // `InputKind::Hidden` is `display: none`: a text box for queries, absent from the tree.
+        // `InputKind::Hidden` is absent from the AccessKit tree.
         hidden_input = tx.create();
         tx.edit::<TextInput>(hidden_input).input_kind(InputKind::Hidden);
+        tx.edit::<Layout>(hidden_input).display(Display::None);
 
         let multi = tx.create();
         tx.edit::<TextInput>(multi).multiline(true);
@@ -241,7 +244,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         let sec_pres = tx.create();
         tx.edit::<TextInput>(sec_pres).secure(true);
         tx.edit::<Accessibility>(sec_pres).role(Some(AriaRole::Presentation));
-        cases.push((sec_pres, Role::PasswordInput, text_box));
+        cases.push((sec_pres, Role::PasswordInput, None));
 
         let link = tx.create();
         tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
@@ -301,7 +304,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
     assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
     assert_eq!(resolve_semantic_role(&store, NodeId::ROOT), None);
     assert_eq!(crate::resolve_node_role(&store, hidden_input), Role::TextInput);
-    assert_eq!(resolve_semantic_role(&store, hidden_input), text_box);
+    assert_eq!(resolve_semantic_role(&store, hidden_input), None);
     for &(nid, role, aria) in &cases {
         assert_eq!(crate::resolve_node_role(&store, nid), role, "accesskit role of {nid:?}");
         assert_eq!(resolve_semantic_role(&store, nid), aria, "semantic query role of {nid:?}");

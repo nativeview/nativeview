@@ -6,7 +6,7 @@ use nve_backend_headless::{
     CursorKind, FocusModality, HeadlessBackend, InteractionState, RowPatch, StateStyleRule,
     StylePatchExt,
 };
-use nve_tables::tables::{Interaction, Layout, StateRules, TextInput, Visual};
+use nve_tables::tables::{Interaction, Layout, StateRules, Visual};
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
@@ -60,7 +60,7 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     tx.edit::<Layout>(input)
         .width(Length::points(200.0))
         .height(Length::points(36.0));
-    tx.edit::<TextInput>(input).placeholder("Search...");
+    tx.edit::<Interaction>(input).captures_text_keys(true);
     tx.commit_into(&mut changes);
 
     backend.commit(&store, &changes).unwrap();

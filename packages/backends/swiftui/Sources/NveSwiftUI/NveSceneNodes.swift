@@ -69,7 +69,7 @@ public struct NveTextStyle: Equatable, Sendable {
 /// immutable per-scene `BoundComponentSlots` snapshot for modular paint & overlay component leaves.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, scroll, accessibility, link, interaction: TableReader?
+    public let layout, visual, typography, text, scroll, accessibility, interaction: TableReader?
     public let boundComponents: BoundComponentSlots?
 
     public init(scene: NveScene, boundComponents: BoundComponentSlots? = nil) {
@@ -81,7 +81,6 @@ public struct NveRuntimeTables {
         text = scene.table(key: NveTables.Text.key)
         scroll = scene.table(key: NveTables.Scroll.key)
         accessibility = scene.table(key: NveTables.Accessibility.key)
-        link = scene.table(key: NveTables.Link.key)
         interaction = scene.table(key: NveTables.Interaction.key)
     }
 
@@ -217,14 +216,13 @@ public struct NveRuntimeTables {
         return string(text, i, NveTables.Text.text)
     }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
-    public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
     /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.
     public func isHoisted(_ i: Int) -> Bool {
         scene.nodeId(at: i).map { scene.topLayerState(for: $0) == .hoisted } ?? false
     }
-    public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil || isLink(i) }
+    public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil }
 
     public func isDisabled(_ i: Int) -> Bool {
         guard let interaction, let r = row(interaction, i) else { return false }

@@ -160,9 +160,8 @@ struct FakeScene {
   std::array<uint8_t, kCap> box_kinds{};
   std::array<uint8_t, kCap> top_layer{};
   std::array<uint8_t, kCap> focusable{};
-  std::array<uint8_t, kCap * 4u> value_gen{};
   std::array<uint8_t, 4u> zero_scalar{};
-  std::array<NveSceneFact, 6u> facts{};
+  std::array<NveSceneFact, 5u> facts{};
   std::array<uint32_t, 1u> dir{0u};
   std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
   std::vector<uint32_t> owners;
@@ -233,7 +232,6 @@ struct FakeScene {
         {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
         {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, kCap, box_kinds.data()},
         {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, kCap, focusable.data()},
-        {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, kCap, value_gen.data()},
     }};
     view = {};
     view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;

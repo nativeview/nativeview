@@ -324,10 +324,10 @@ class Nve2Writer {
       u32(static_cast<uint32_t>(t.key >> 32u));
       u32(static_cast<uint32_t>(t.schema_hash));
       u32(static_cast<uint32_t>(t.schema_hash >> 32u));
-      u32(uint32_t{slot} | (uint32_t{t.storage} << 8u) | (uint32_t{t.flags} << 16u) | (uint32_t{t.words} << 24u));
+      u32(uint32_t{slot} | (uint32_t{t.storage} << 8u) | (uint32_t{t.flags & 0xFFu} << 16u) | (uint32_t{t.words} << 24u));
       u32(t.str_words);
       u32(t.resource_words);
-      u32(t.realization_priority);
+      u32(uint32_t{t.realization_priority} | ((uint32_t{t.flags} >> 8u) << 8u));
       for (uint32_t w = 0; w < t.words; ++w) u32(t.defaults[w]);
       bytes(std::span<const uint8_t>(t.word_effects, t.words));
       u32(t.name_len);

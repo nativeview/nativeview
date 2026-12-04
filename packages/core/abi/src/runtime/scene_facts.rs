@@ -58,7 +58,7 @@ pub enum SceneFactElem {
     NodeId,
     /// Retained generic 16-byte rect/quad slab primitive (`[f32; 4]` little-endian, finite; readers reject NaN/Inf).
     F32x4,
-    /// Little-endian `u32` (4 bytes per element, every bit pattern valid).
+    /// Retained generic 4-byte little-endian `u32` slab primitive (every bit pattern valid).
     U32,
 }
 
@@ -154,16 +154,6 @@ scene_facts! {
         shape: PerNode,
         elem: U8 { max: 1 },
         doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
-    },
-    /// Per node: monotonic non-zero `u32` generation counter (`1..=u32::MAX`, wrapping past `0` to
-    /// `1`) for live `nve.text_input` nodes, bumped only on `TextInput::value` mutation, attach,
-    /// or scene epoch reset (`0` for non-`TextInput` / removed nodes), enabling native hosts to
-    /// suppress controlled-input echo without re-comparing strings.
-    ValueGeneration {
-        name: "value_generation",
-        shape: PerNode,
-        elem: U32,
-        doc: "Per-TextInput u32 value generation token (`0` for non-TextInput nodes) for controlled-input echo suppression.",
     },
 }
 
