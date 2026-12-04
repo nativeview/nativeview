@@ -3,7 +3,7 @@
 use nve_backend_web::{WebBackend, NVE_BASE_RESET_CSS};
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Link, TextContent, Typography};
+use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography};
 
 #[test]
 fn base_reset_css_defines_paragraph_block_and_inline_flow_classes() {
@@ -40,7 +40,7 @@ fn multi_run_paragraph_ssr_emits_span_nve_p_and_inline_children_never_p_or_flex_
         tx.edit::<TextContent>(plain).text("Hello ");
         tx.edit::<Typography>(bold).font_weight(700);
         tx.edit::<TextContent>(bold).text("bold ");
-        tx.edit::<Link>(link).href("/docs");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
         tx.edit::<Typography>(link).color(Rgba::rgb(37, 99, 235));
         tx.edit::<TextContent>(link_text).text("docs");
 
@@ -60,9 +60,9 @@ fn multi_run_paragraph_ssr_emits_span_nve_p_and_inline_children_never_p_or_flex_
         "inline text leaf must receive `.nve-i`, got:\n{html}"
     );
     assert!(
-        html.contains("<a data-nve-id=\"5\" class=\"nve nve-i")
-            && html.contains("href=\"/docs\""),
-        "inline link must render as `<a class=\"nve nve-i ...\" href=\"/docs\">`, got:\n{html}"
+        html.contains("<span data-nve-id=\"5\" class=\"nve nve-i")
+            && html.contains("role=\"link\""),
+        "inline semantic link node must render inline with role=\"link\", got:\n{html}"
     );
     assert!(
         !html.contains("<p ") && !html.contains("<p>"),

@@ -33,7 +33,7 @@ void test_writer_round_trip_and_retained_tree() {
   Nve2Writer& w = h.w;
   w.create(1u);
   for (uint32_t id = 2u; id <= 6u; ++id) w.create(id);
-  // 2: column with inherited typography; 3: text; 4: link+relations; 5: text input; 6: scroll.
+  // 2: column with inherited typography; 3: text; 4: view+relations; 5: text input; 6: scroll.
   w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
   w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, rgba(1, 2, 3));
   // overflow_x / overflow_y share word 6: both must survive.
@@ -46,7 +46,7 @@ void test_writer_round_trip_and_retained_tree() {
   w.set(3u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
   const std::vector<uint8_t> rel = encode_aria_relations(AriaRelations{"panel-a", {}, {}, {}});
   w.define_resource(7u, kAriaRelationsKind, rel);
-  w.set_str(4u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com");
+  w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
   w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_RELATIONS, 7u);
   w.set(4u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(40.0f));
   w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "typed");
@@ -74,7 +74,7 @@ void test_writer_round_trip_and_retained_tree() {
   CHECK(r.views[3].style.font_size == 20.0f && r.views[3].style.color == rgba(9, 9, 9));  // inherited
   CHECK(r.views[3].style.font_weight == 700u);                                             // own
   CHECK(r.views[3].local.x == 0.0f && r.views[3].local.width == 200.0f);
-  CHECK(r.views[4].kind == NodeKind::Link && r.views[4].relations == 7u);
+  CHECK(r.views[4].kind == NodeKind::View && r.views[4].relations == 7u);
   CHECK(r.views[4].local.y == 30.0f);  // parent-relative
   CHECK(r.views[5].kind == NodeKind::TextInput && r.views[5].value == "typed" && r.views[5].label == "Name");
   CHECK(r.views[6].kind == NodeKind::Scroll);
@@ -86,7 +86,7 @@ void test_writer_round_trip_and_retained_tree() {
       CHECK(col.visual.overflow_x == NVE_OVERFLOW_HIDDEN && col.visual.overflow_y == NVE_OVERFLOW_SCROLL);
       CHECK(col.scrollable() && !col.wants(NVE_INTERACTION_EVENT_PRESS));
       const NodeData lnk = read_node(guard->reader(), h.tables, 4u, TextStyle{});
-      CHECK(lnk.href == "https://example.com");
+      CHECK(aria_role(lnk) == NVE_ARIA_ROLE_LINK);
       const auto res = guard->resource(lnk.a11y.relations);
       CHECK(res && res->kind == kAriaRelationsKind);
       const auto decoded = res ? decode_aria_relations(res->bytes) : std::nullopt;
@@ -147,17 +147,17 @@ void test_writer_round_trip_and_retained_tree() {
     CHECK(h.tree.find(6u) == nullptr && h.tree.find(make_node_id(6u, 1u)) != nullptr);
   }
 
-  // Kind change under a CLEAN parent: detaching TextInput drops to Link, relinking the new view.
-  w.set_str(5u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.org");
+  // Kind change under a CLEAN parent: detaching TextInput drops to Scroll, relinking the new view.
+  w.attach(5u, NVE_TABLE_SCROLL_DESC);
   w.detach(5u, NVE_TABLE_TEXT_INPUT_DESC);
   CHECK(h.submit());
   (void)h.sync();
-  CHECK(r.views[5].kind == NodeKind::Link && r.views[5].value.empty());
+  CHECK(r.views[5].kind == NodeKind::Scroll && r.views[5].value.empty());
   CHECK(r.views[5].attached_to == 2u);  // the NEW view object was linked
   CHECK((r.views[2].children == std::vector<uint32_t>{5u, 3u, 4u, make_node_id(6u, 1u)}));
 
-  // Detach Link: falls back to View.
-  w.detach(5u, NVE_TABLE_LINK_DESC);
+  // Detach Scroll: falls back to View.
+  w.detach(5u, NVE_TABLE_SCROLL_DESC);
   CHECK(h.submit());
   (void)h.sync();
   CHECK(r.views[5].kind == NodeKind::View);
@@ -627,28 +627,25 @@ void test_display_none_and_closed_overlay_are_hidden() {
   }
 }
 
-void test_scroll_and_link_priority_zero_modifiers() {
+void test_scroll_priority_zero_modifier() {
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
   Nve2Writer& w = h.w;
-  for (uint32_t id = 1u; id <= 6u; ++id) w.create(id);
+  for (uint32_t id = 1u; id <= 5u; ++id) w.create(id);
   // 2: plain Scroll container
   w.attach(2u, NVE_TABLE_SCROLL_DESC);
   CHECK(w.set(2u, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_HORIZONTAL));
-  // 3: plain Link container
-  CHECK(w.set_str(3u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com"));
-  // 4: Link + TextContent (TextContent priority 10 > Link priority 0)
-  CHECK(w.set_str(4u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev"));
+  // 3: explicit AriaRole::Link View container
+  CHECK(w.set(3u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK));
+  // 4: AriaRole::Link + TextContent (TextContent priority 10)
+  CHECK(w.set(4u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK));
   CHECK(w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Docs"));
   // 5: Scroll + TextInput (TextInput priority 40 > Scroll priority 0)
   w.attach(5u, NVE_TABLE_SCROLL_DESC);
   CHECK(w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hello"));
-  // 6: Scroll + Link (both priority 0)
-  w.attach(6u, NVE_TABLE_SCROLL_DESC);
-  CHECK(w.set_str(6u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://both.dev"));
 
-  w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u, 6u});
+  w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u});
   CHECK(h.submit());
   auto g = h.host->runtime().acquire_scene();
   CHECK(g.has_value());
@@ -661,58 +658,50 @@ void test_scroll_and_link_priority_zero_modifiers() {
   CHECK(scene.row(3u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
   CHECK(scene.row(4u)->primary_slot == t.text.slot().value());
   CHECK(scene.row(5u)->primary_slot == t.text_input.slot().value());
-  CHECK(scene.row(6u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
 
   const NodeData scroll_only = read_node(scene, t, 2u, TextStyle{});
-  CHECK(scroll_only.kind == NodeKind::Scroll && scroll_only.has_scroll && !scroll_only.has_link);
+  CHECK(scroll_only.kind == NodeKind::Scroll && scroll_only.has_scroll);
   CHECK(scroll_only.scrollable() && aria_role(scroll_only) == NVE_ARIA_ROLE_SCROLL_AREA);
 
   const NodeData link_only = read_node(scene, t, 3u, TextStyle{});
-  CHECK(link_only.kind == NodeKind::Link && link_only.has_link && !link_only.has_scroll);
-  CHECK(link_only.href == "https://example.com" && aria_role(link_only) == NVE_ARIA_ROLE_LINK);
+  CHECK(link_only.kind == NodeKind::View && !link_only.has_scroll);
+  CHECK(aria_role(link_only) == NVE_ARIA_ROLE_LINK);
 
   const NodeData link_text = read_node(scene, t, 4u, TextStyle{});
-  CHECK(link_text.kind == NodeKind::Text && link_text.has_link && link_text.text == "Docs");
-  CHECK(link_text.href == "https://nve.dev" && aria_role(link_text) == NVE_ARIA_ROLE_LINK);
+  CHECK(link_text.kind == NodeKind::Text && link_text.text == "Docs");
+  CHECK(aria_role(link_text) == NVE_ARIA_ROLE_LINK);
 
   const NodeData scroll_input = read_node(scene, t, 5u, TextStyle{});
   CHECK(scroll_input.kind == NodeKind::TextInput && scroll_input.has_scroll && scroll_input.scrollable());
   CHECK(scroll_input.input.value == "hello");
-
-  const NodeData scroll_link = read_node(scene, t, 6u, TextStyle{});
-  CHECK(scroll_link.kind == NodeKind::Scroll && scroll_link.has_scroll && scroll_link.has_link);
-  CHECK(scroll_link.scrollable() && aria_role(scroll_link) == NVE_ARIA_ROLE_LINK);
 }
 
 void test_aria_role_precedence_all_combinations() {
-  // Exhaustive 2^4 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
-  // TextInput > Link > Scroll > TextContent > Press(Button) > None.
+  // Exhaustive 2^3 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
+  // TextInput > Scroll > TextContent > Press(Button) > None.
   Harness h;
   CHECK(h.host != nullptr);
   if (!h.host) return;
   Nve2Writer& w = h.w;
   w.create(1u);
   std::vector<uint32_t> kids;
-  // Nodes 2..17 cover all 16 bitmasks of (bit0=TextInput, bit1=Link, bit2=Scroll, bit3=TextContent).
-  for (uint32_t mask = 0u; mask < 16u; ++mask) {
+  // Nodes 2..9 cover all 8 bitmasks of (bit0=TextInput, bit1=Scroll, bit2=TextContent).
+  for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const uint32_t id = 2u + mask;
     w.create(id);
     kids.push_back(id);
     if ((mask & 1u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "v"));
-    if ((mask & 2u) != 0u) CHECK(w.set_str(id, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev"));
-    if ((mask & 4u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
-    if ((mask & 8u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+    if ((mask & 2u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
+    if ((mask & 4u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
   }
-  // Node 34: Link + Search TextInput -> SEARCH_BOX.
+  // Node 34: Search TextInput -> SEARCH_BOX.
   w.create(34u);
   kids.push_back(34u);
-  CHECK(w.set_str(34u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://search.dev"));
   CHECK(w.set(34u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_SEARCH));
-  // Node 35: Explicit ARIA role beats everything (TextInput + Link + explicit CHECKBOX -> CHECKBOX).
+  // Node 35: Explicit ARIA role beats everything (TextInput + explicit CHECKBOX -> CHECKBOX).
   w.create(35u);
   kids.push_back(35u);
   CHECK(w.set_str(35u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "x"));
-  CHECK(w.set_str(35u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://x.dev"));
   CHECK(w.set(35u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_CHECKBOX));
 
   w.set_children(1u, kids);
@@ -724,13 +713,12 @@ void test_aria_role_precedence_all_combinations() {
   SceneTables t;
   t.bind(scene);
 
-  for (uint32_t mask = 0u; mask < 16u; ++mask) {
+  for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
     std::optional<uint8_t> expected;
     if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT_BOX);
-    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
-    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-    else if ((mask & 8u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
+    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
     CHECK(aria_role(n) == expected);
   }
   CHECK(aria_role(read_node(scene, t, 34u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX));
@@ -740,7 +728,7 @@ void test_aria_role_precedence_all_combinations() {
 int main() {
   test_event_bits();
   test_display_none_and_closed_overlay_are_hidden();
-  test_scroll_and_link_priority_zero_modifiers();
+  test_scroll_priority_zero_modifier();
   test_aria_role_precedence_all_combinations();
   test_read_node_seals_floats();
   test_text_wrappers_are_containers();

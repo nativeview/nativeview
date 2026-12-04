@@ -269,7 +269,7 @@ pub fn DocsNavbar() -> Element {
                     test_id: "docs-brand-link",
                     accessibility_role: "link",
                     accessibility_label: "{site_title} home",
-                    "href": "{home_href}",
+                    nve_table: nve_ui::link_href_attr(home_href),
                     nve_style: brand_style,
                     onpress: move |_| {
                         navigate_to(state, DocsRoute::root());
@@ -326,7 +326,7 @@ pub fn DocsNavbar() -> Element {
                                         key: "{sec_id}",
                                         test_id: "{tid}",
                                         accessibility_role: "link",
-                                        "href": "{sec_href}",
+                                        nve_table: nve_ui::link_href_attr(sec_href),
                                         nve_style: sec_style,
                                         onpress: move |_| {
                                             navigate_to(state, target_route.clone());
@@ -421,7 +421,7 @@ pub fn DocsNavbar() -> Element {
                         nve_show_on: ShowOn(MediaQuery::min_width(960)),
                         accessibility_role: "link",
                         accessibility_label: "GitHub repository",
-                        "href": "{repo_url}",
+                        nve_table: nve_ui::link_href_attr(repo_url),
                         nve_style: github_style,
                         text {
                             nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),

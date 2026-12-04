@@ -59,7 +59,7 @@ pub fn Breadcrumbs() -> Element {
                                 pressable {
                                     test_id: "docs-breadcrumb-{idx}",
                                     accessibility_role: "link",
-                                    "href": "{href}",
+                                    nve_table: nve_ui::link_href_attr(href),
                                     nve_style: crumb_style,
                                     onpress: move |_| {
                                         navigate_to(state, DocsRoute::new(&route));
@@ -163,7 +163,7 @@ pub fn PageFooter() -> Element {
                         test_id: "docs-edit-link",
                         accessibility_role: "link",
                         accessibility_label: "Edit this page on GitHub",
-                        "href": "{url}",
+                        nve_table: nve_ui::link_href_attr(url),
                         nve_style: edit_style,
                         text {
                             nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(500).color(theme.text.link),
@@ -187,7 +187,7 @@ pub fn PageFooter() -> Element {
                                     test_id: "docs-prev-link",
                                     accessibility_role: "link",
                                     accessibility_label: "Previous page: {prev.title}",
-                                    "href": "{prev_href}",
+                                    nve_table: nve_ui::link_href_attr(prev_href),
                                     nve_style: prev_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, prev_route.clone());
@@ -219,7 +219,7 @@ pub fn PageFooter() -> Element {
                                     test_id: "docs-next-link",
                                     accessibility_role: "link",
                                     accessibility_label: "Next page: {next.title}",
-                                    "href": "{next_href}",
+                                    nve_table: nve_ui::link_href_attr(next_href),
                                     nve_style: next_card_style,
                                     onpress: move |_| {
                                         navigate_to(state, next_route.clone());

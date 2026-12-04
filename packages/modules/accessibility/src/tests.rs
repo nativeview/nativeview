@@ -10,8 +10,8 @@ use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
-    AriaRole, AriaTriState, DebugId, Display, InputKind, Interaction, Layout, Link,
-    Position, Scroll, ScrollAxes, TextContent, TextInput, Transform, Visual,
+    AriaRole, AriaTriState, DebugId, Display, InputKind, Interaction, Layout, Position, Scroll,
+    ScrollAxes, TextContent, TextInput, Transform, Visual,
 };
 
 use crate::{
@@ -244,7 +244,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         cases.push((sec_pres, Role::PasswordInput, text_box));
 
         let link = tx.create();
-        tx.edit::<Link>(link).href("https://example.com");
+        tx.edit::<Accessibility>(link).role(Some(AriaRole::Link));
         cases.push((link, Role::Link, Some(AriaRole::Link)));
 
         let img = tx.create();
@@ -266,7 +266,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         tx.edit::<TextContent>(para).text("prefix ");
         let inline_link = tx.create();
         tx.edit::<Layout>(inline_link).display(Display::Inline);
-        tx.edit::<Link>(inline_link).href("https://example.com");
+        tx.edit::<Accessibility>(inline_link).role(Some(AriaRole::Link));
         tx.edit::<TextContent>(inline_link).text("click");
         tx.set_children(para, &[inline_link]);
         cases.push((para, Role::Paragraph, Some(AriaRole::Text)));
@@ -387,8 +387,9 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
         tx.set_children(hidden_display, &[hidden_display_child]);
 
         let link = tx.create();
-        tx.edit::<Link>(link).href("https://example.com");
-        tx.edit::<Accessibility>(link).label("Docs icon");
+        tx.edit::<Accessibility>(link)
+            .role(Some(AriaRole::Link))
+            .label("Docs icon");
 
         tx.set_children(
             NodeId::ROOT,
@@ -508,10 +509,9 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
         })
     );
 
-    // Link with alt fallback.
+    // Link with ARIA role and label.
     let lnk = &by_id[&bridge.encode_store_node_id(link)];
     assert_eq!(lnk.role(), Role::Link);
-    assert_eq!(lnk.url(), Some("https://example.com"));
     assert_eq!(lnk.label(), Some("Docs icon"));
     assert!(lnk.supports_action(Action::Click));
 }

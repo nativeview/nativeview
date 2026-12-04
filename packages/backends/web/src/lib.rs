@@ -87,7 +87,7 @@ pub use events::{
     find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
     is_same_origin_http_href, is_same_page_hash_href, resolve_pointerdown_dispatch,
     should_intercept_anchor_click, WebEventState, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
-    NODE_KIND_GLOBAL_KEY_TARGET, NODE_KIND_LINK, NODE_KIND_VALUE_CONTROL,
+    NODE_KIND_GLOBAL_KEY_TARGET, NODE_KIND_VALUE_CONTROL,
 };
 #[cfg(target_arch = "wasm32")]
 pub use events::{

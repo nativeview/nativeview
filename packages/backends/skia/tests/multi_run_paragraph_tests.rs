@@ -13,8 +13,8 @@ use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::tables::{
-    FontStyle, Interaction, Layout, Link, StateRules, TextContent, TextDecoration, Typography,
-    Visibility, Visual,
+    Accessibility, AriaRole, FontStyle, Interaction, Layout, StateRules, TextContent,
+    TextDecoration, Typography, Visibility, Visual,
 };
 
 fn count_matching_pixels(buf: &PixelBuffer, pred: impl Fn(ColorRgba) -> bool) -> usize {
@@ -170,9 +170,11 @@ fn bidi_hit_test_returns_exact_visual_run_and_never_clamps_trailing_whitespace()
         tx.edit::<Typography>(p).font_size(18.0);
         tx.edit::<TextContent>(p).text("");
         tx.edit::<TextContent>(r0).text("See ");
-        tx.edit::<Link>(r1).href("/rtl");
+        tx.edit::<Accessibility>(r1).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(r1).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<TextContent>(r1).text("مرحبا");
-        tx.edit::<Link>(r2).href("/docs");
+        tx.edit::<Accessibility>(r2).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(r2).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<TextContent>(r2).text(" docs");
         tx.commit_into(&mut changes);
         (p, r0, r1, r2)
@@ -262,8 +264,9 @@ fn multi_run_wrapping_max_lines_newlines_and_inline_link_focus_click() {
         tx.edit::<Layout>(p_full).width(Length::points(260.0));
         tx.edit::<Typography>(p_full).font_size(16.0);
         tx.edit::<TextContent>(p_full).text("");
-        tx.edit::<Link>(a_link).href("/go");
+        tx.edit::<Accessibility>(a_link).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(a_link)
+            .cursor(CursorKind::Pointer)
             .focusable(true)
             .state_rules(Some(rules));
         tx.edit::<TextContent>(a_link).text("Line one link");
@@ -353,10 +356,12 @@ fn hidden_inline_link_is_not_hittable_and_padded_bordered_paragraph_aligns_geome
             .border_color(Rgba::rgb(100, 116, 139));
         tx.edit::<Typography>(p).font_size(16.0);
         tx.edit::<TextContent>(p).text("");
-        tx.edit::<Link>(hl).href("/hidden");
+        tx.edit::<Accessibility>(hl).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(hl).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<Visual>(hl).visibility(Visibility::Hidden);
         tx.edit::<TextContent>(hl).text("HiddenLink ");
-        tx.edit::<Link>(vl).href("/visible");
+        tx.edit::<Accessibility>(vl).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(vl).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<Typography>(vl).color(Rgba::rgb(220, 38, 38));
         tx.edit::<TextContent>(vl).text("VisibleLink");
         tx.commit_into(&mut changes);
@@ -513,8 +518,10 @@ fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focus
         for i in 0..140usize {
             let child = tx.create();
             if i == 135 {
-                tx.edit::<Link>(child).href("/deep-135");
-                tx.edit::<Interaction>(child).focusable(true);
+                tx.edit::<Accessibility>(child).role(Some(AriaRole::Link));
+                tx.edit::<Interaction>(child)
+                    .cursor(CursorKind::Pointer)
+                    .focusable(true);
                 tx.edit::<Typography>(child).color(Rgba::rgb(37, 99, 235));
                 tx.edit::<TextContent>(child).text("DeepLink135 ");
                 target_link = child;
@@ -761,7 +768,8 @@ fn scroll_into_view_on_inline_target_uses_paragraph_box_as_transform_origin() {
         tx.edit::<Typography>(p).font_size(16.0);
         tx.edit::<TextContent>(p).text("");
         tx.edit::<TextContent>(pre).text("L1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\n");
-        tx.edit::<Link>(lnk).href("/bottom");
+        tx.edit::<Accessibility>(lnk).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(lnk).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<TextContent>(lnk).text("BottomTarget");
         tx.edit::<Layout>(spacer)
             .width(Length::points(220.0))

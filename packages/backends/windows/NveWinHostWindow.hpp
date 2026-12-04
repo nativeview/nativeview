@@ -251,7 +251,6 @@ class NveWinHostWindow {
   void drain_a11y_actions();
   void destroy_a11y() noexcept;
   void revoke_drop_target() noexcept;
-  void open_link(const std::string& href);
   [[nodiscard]] float effective_dpi_scale() const noexcept;
   [[nodiscard]] float dip(int device_px) const noexcept {
     return static_cast<float>(device_px) / effective_dpi_scale();

@@ -11,18 +11,16 @@ use crate::id::{ArenaOffset, ByteLen, NodeId};
 use crate::value::NveStrSlice;
 
 use super::{
-    NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_LINK,
-    NVE_TEXT_RUN_FLAG_NOWRAP,
+    NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_NOWRAP,
 };
 
-/// Typed bitflags on one [`NveTextRun`] (`LINK`, `INTERACTIVE`, `NOWRAP`, `HIDDEN`).
+/// Typed bitflags on one [`NveTextRun`] (`INTERACTIVE`, `NOWRAP`, `HIDDEN`).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TextRunFlags(pub u8);
 
 impl TextRunFlags {
     pub const EMPTY: Self = Self(0);
-    pub const LINK: Self = Self(NVE_TEXT_RUN_FLAG_LINK);
     pub const INTERACTIVE: Self = Self(NVE_TEXT_RUN_FLAG_INTERACTIVE);
     pub const NOWRAP: Self = Self(NVE_TEXT_RUN_FLAG_NOWRAP);
     pub const HIDDEN: Self = Self(NVE_TEXT_RUN_FLAG_HIDDEN);

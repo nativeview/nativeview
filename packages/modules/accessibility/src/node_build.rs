@@ -13,8 +13,8 @@ use nve_hash::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
     is_password_input, node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup,
-    AriaLive, AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Link,
-    Scroll, ScrollAxes, TextInput,
+    AriaLive, AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Scroll,
+    ScrollAxes, TextInput,
 };
 
 use crate::action::byte_offset_to_char_index;
@@ -458,15 +458,6 @@ pub(crate) fn build_a11y_node(
         }
     }
 
-    if let Some(link) = store.try_row::<Link>(id) {
-        let href = link.href();
-        if !href.is_empty() {
-            node.set_url(href);
-            hash_str(&mut h, 29, href);
-        }
-        node.add_action(Action::Click);
-    }
-
     if id == NodeId::ROOT && explicit_label.is_none() && !window_title.is_empty() {
         explicit_label = Some(window_title);
     }
@@ -497,6 +488,9 @@ pub(crate) fn build_a11y_node(
             node.add_action(Action::Focus);
             node.add_action(Action::Blur);
         }
+    }
+    if !is_disabled && role == Role::Link {
+        node.add_action(Action::Click);
     }
     if id != NodeId::ROOT {
         node.add_action(Action::ScrollIntoView);

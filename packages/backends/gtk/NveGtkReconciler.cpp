@@ -168,7 +168,6 @@ void NveGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
                      node.visual.border_radius > 0.0f;
   gtk_widget_set_overflow(w, clips ? GTK_OVERFLOW_HIDDEN : GTK_OVERFLOW_VISIBLE);
   gtk_widget_set_cursor_from_name(w, gtk_internal::cursor_name(node.interaction.cursor));
-  v.href.assign(node.href);
   if (v.dom_id != node.debug_id.id) {
     v.dom_id.assign(node.debug_id.id);
     relations_dirty_ = true;

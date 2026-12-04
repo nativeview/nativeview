@@ -11,7 +11,7 @@ use nve_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nve_tables::tables::{
-    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextAlign, TextInput, Typography,
+    DragDrop, InputKind, Interaction, PointerCaptureMode, TextAlign, TextInput, Typography,
     Visual, paint_of_box,
 };
 
@@ -147,7 +147,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         has_inter
             || has_drag
             || has_visible_input
-            || store.has::<Link>(id)
             || self.interaction.is_disabled(id)
     }
 
@@ -310,8 +309,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .is_some_and(|t| t.input_kind() != InputKind::Hidden);
         let base = if base_cursor == CursorKind::Auto && has_visible_input {
             CursorKind::Text
-        } else if base_cursor == CursorKind::Auto && store.has::<Link>(id) {
-            CursorKind::Pointer
         } else {
             base_cursor
         };

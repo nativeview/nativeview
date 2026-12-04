@@ -3,7 +3,8 @@
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
-    hot_path, image_eviction_guard, is_self_invariant_file, manifest_boundaries, native_build,
+    hot_path, image_eviction_guard, is_self_invariant_file, link_eviction_guard, manifest_boundaries,
+    native_build,
     repo_index, rpc_dag, single_source_abi_guard, Stage,
 };
 
@@ -105,6 +106,17 @@ fn no_image_in_core_or_backends() {
     let violations = image_eviction_guard::check_no_image_in_core_or_backends(idx);
     assert_no_violations(
         "Zero NVE Image/ImageFit/ImageSampling/ImageSrc/ImageCache/ImageDestRect definitions or references in packages/core/* and packages/backends/* ([INV:no-image-in-core-or-backends])",
+        &violations,
+    );
+}
+
+/// Enforces [INV:no-link-in-core-or-backends].
+#[test]
+fn no_link_in_core_or_backends() {
+    let idx = repo_index();
+    let violations = link_eviction_guard::check_no_link_in_core_or_backends(idx);
+    assert_no_violations(
+        "Zero NVE Link/LinkTarget/LinkRel/LinkRow/NVE_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
         &violations,
     );
 }

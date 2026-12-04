@@ -398,7 +398,7 @@ pub fn BenchmarksPage() -> Element {
                             pressable {
                                 test_id: "bench-to-methodology-link",
                                 accessibility_role: "link",
-                                "href": "{meth_href}",
+                                nve_table: nve_ui::link_href_attr(meth_href),
                                 nve_style: with_pressable_states(
                                     TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
                                     &theme,
@@ -414,7 +414,7 @@ pub fn BenchmarksPage() -> Element {
                             pressable {
                                 test_id: "bench-to-progress-link",
                                 accessibility_role: "link",
-                                "href": "{prog_href}",
+                                nve_table: nve_ui::link_href_attr(prog_href),
                                 nve_style: with_pressable_states(
                                     TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
                                     &theme,

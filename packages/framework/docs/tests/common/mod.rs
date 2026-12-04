@@ -7,7 +7,8 @@ use nve_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs,
 };
 use nve_backend_headless::HeadlessBackend;
-use nve_tables::tables::{Accessibility, DebugId, Link, TextContent, Visual};
+use nve_linking::Link;
+use nve_tables::tables::{Accessibility, DebugId, TextContent, Visual};
 use nve_dioxus::DioxusSurface;
 use nve_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::*;

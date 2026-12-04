@@ -3,13 +3,12 @@
 use core::fmt::Write as _;
 
 use nve_tables::tables::{
-    DebugId, DragDrop, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, PointerEvents, Scroll, TextContent, Transform, Typography, Visibility,
-    Visual,
+    DebugId, DragDrop, Interaction, Layout, Overlay, OverlayFlags, PointerCaptureMode,
+    PointerEvents, Scroll, TextContent, Transform, Typography, Visibility, Visual,
 };
 use nve_store::{NodeId, NodeStore};
 
-use super::{is_safe_web_url, write_transform_css, WebStoreRenderer};
+use super::{write_transform_css, WebStoreRenderer};
 use crate::html::{
     close_html_element, is_void_html_tag, push_text_escaped, write_attr,
 };
@@ -38,13 +37,30 @@ pub(crate) fn effective_tab_index(
     (focusable && !disabled && !native_focusable).then_some(0)
 }
 
-/// Emits shared core HTML attributes (`DebugId`, `Link`, `Interaction`, `Accessibility`) for a
+/// Returns `true` when plugin-emitted SSR attribute markup contains a non-empty `href="..."`.
+#[inline]
+pub(crate) fn ssr_attrs_has_non_empty_href(attrs: &str) -> bool {
+    let bytes = attrs.as_bytes();
+    let needle = " href=\"";
+    let mut pos = 0;
+    while let Some(rel) = attrs[pos..].find(needle) {
+        let val_start = pos + rel + needle.len();
+        if bytes.get(val_start).is_some_and(|&b| b != b'"') {
+            return true;
+        }
+        pos = val_start;
+    }
+    false
+}
+
+/// Emits shared core HTML attributes (`DebugId`, `Interaction`, `Accessibility`) for a
 /// single `NodeStore` node, used by both [`crate::WebBackend::render_ssr`] and
 /// [`WebStoreRenderer::render_ssr`].
 pub(crate) fn write_core_ssr_attrs(
     store: &NodeStore,
     id: NodeId,
     tag: &str,
+    has_href: bool,
     id_scope: Option<&str>,
     out: &mut String,
 ) {
@@ -61,43 +77,6 @@ pub(crate) fn write_core_ssr_attrs(
         let slot_s = dbg.slot();
         if !slot_s.is_empty() {
             write_attr("slot", slot_s, out);
-        }
-    }
-    let mut has_href = false;
-    if let Some(link) = store.try_row::<Link>(id) {
-        let href = link.href();
-        if is_safe_web_url(href) {
-            has_href = !href.is_empty();
-            write_attr("href", href, out);
-        }
-        let is_blank = link.target() == LinkTarget::Blank;
-        match link.target() {
-            LinkTarget::Default | LinkTarget::Self_ => {}
-            LinkTarget::Blank => write_attr("target", "_blank", out),
-            LinkTarget::Parent => write_attr("target", "_parent", out),
-        }
-        let rel_flags = if is_blank {
-            link.rel() | LinkRel::NOOPENER | LinkRel::NOREFERRER
-        } else {
-            link.rel()
-        };
-        if !rel_flags.is_empty() {
-            let mut rel = String::new();
-            for (flag, kw) in [
-                (LinkRel::NOOPENER, "noopener"),
-                (LinkRel::NOREFERRER, "noreferrer"),
-                (LinkRel::NOFOLLOW, "nofollow"),
-            ] {
-                if rel_flags.contains(flag) {
-                    if !rel.is_empty() {
-                        rel.push(' ');
-                    }
-                    rel.push_str(kw);
-                }
-            }
-            if !rel.is_empty() {
-                write_attr("rel", &rel, out);
-            }
         }
     }
     if let Some(inter) = store.try_row::<Interaction>(id) {
@@ -165,7 +144,19 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
 
-        write_core_ssr_attrs(store, node, tag, id_scope, out);
+        // Uniform plugin SSR attributes (emitted before core attrs so `effective_tab_index` sees
+        // plugin-supplied `href="..."` on `<a>` with zero module coupling).
+        let plugin_attrs_start = out.len();
+        let attrs_mask = active & self.registry.ssr_attrs_mask();
+        if attrs_mask != 0 {
+            self.registry.for_each_in_mask(attrs_mask, |sys| {
+                sys.write_ssr_attrs(store, node, id_scope, out);
+            });
+        }
+        let has_href = tag.eq_ignore_ascii_case("a")
+            && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
+
+        write_core_ssr_attrs(store, node, tag, has_href, id_scope, out);
 
         // Inline style (core Visual/Transform + plugin inline CSS)
         let mut style = String::new();
@@ -210,14 +201,6 @@ impl WebStoreRenderer {
         }
         if !style.is_empty() {
             write_attr("style", &style, out);
-        }
-
-        // Uniform plugin SSR attributes
-        let attrs_mask = active & self.registry.ssr_attrs_mask();
-        if attrs_mask != 0 {
-            self.registry.for_each_in_mask(attrs_mask, |sys| {
-                sys.write_ssr_attrs(store, node, id_scope, out);
-            });
         }
 
         out.push('>');

@@ -10,6 +10,7 @@
 
 pub mod spec;
 pub mod contract;
+pub mod table;
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -21,6 +22,10 @@ pub use contract::{
 pub use spec::{
     box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NveModLinkingHostOps,
     NVE_MOD_LINKING_SCHEMA_HASH, NVE_MOD_LINKING_SERVICE_ID,
+};
+pub use table::{
+    register_link_drag_contributor, Link, LinkDragContributor, LinkMut, LinkRef, LinkRel, LinkRow,
+    LinkTarget,
 };
 use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{

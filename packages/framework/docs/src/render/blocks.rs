@@ -107,7 +107,7 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                                 test_id: "{anchor_tid}",
                                 accessibility_role: "link",
                                 accessibility_label: "Link to {heading_text}",
-                                "href": "{anchor_href}",
+                                nve_table: nve_ui::link_href_attr(anchor_href),
                                 nve_style: anchor_style,
                                 onpress: move |_| {
                                     navigate_to_target(state, None, Some(anchor_id.clone()));

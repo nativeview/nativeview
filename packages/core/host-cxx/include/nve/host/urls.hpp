@@ -1,10 +1,6 @@
 // NVE host runtime: URL policies every native host applies before handing an app-supplied URL
 // to the platform.
 //
-//   openable_link(href)     may a link press open `href` with the system handler? Only
-//                           `http://`, `https://`, and `mailto:` (scheme parsed per RFC 3986,
-//                           ASCII case-insensitive); never `file:`, `javascript:`, custom
-//                           protocols, shell paths, or anything with control characters.
 //   local_file_path(url)    the local filesystem path a URL names (absolute path or
 //                           `file:` URL whose host is empty or `localhost`), else `nullopt`:
 //                           UNC / device paths (`\\host`, `//host`, `\??\`, `\\?\`, `\\.\`) and
@@ -70,19 +66,6 @@ namespace url_detail {
 }
 
 }  // namespace url_detail
-
-[[nodiscard]] inline bool openable_link(std::string_view href) noexcept {
-  constexpr size_t kMaxOpenableUrlBytes = 8192u;
-  if (href.empty() || href.size() > kMaxOpenableUrlBytes || ascii_has_control(href)) return false;
-  const std::string_view s = url_detail::scheme(href);
-  if (s.empty()) return false;
-  const std::string_view rest = href.substr(s.size() + 1u);
-  if (ascii_iequals(s, "http") || ascii_iequals(s, "https")) {
-    // `//authority` with a non-empty host.
-    return rest.size() > 2u && rest[0] == '/' && rest[1] == '/' && !url_detail::is_slash(rest[2]);
-  }
-  return ascii_iequals(s, "mailto") && !rest.empty();
-}
 
 [[nodiscard]] inline std::optional<std::string_view> local_file_path(std::string_view url) noexcept {
   if (url.empty() || ascii_has_control(url)) return std::nullopt;

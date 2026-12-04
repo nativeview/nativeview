@@ -4,8 +4,7 @@
 
 use nve_abi::table::effect;
 use nve_tables::tables::{
-    DebugId, DragDrop, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode, Scroll,
-    TableSemantics,
+    DebugId, DragDrop, Interaction, Overlay, PointerCaptureMode, Scroll, TableSemantics,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use wasm_bindgen::JsCast;
@@ -13,7 +12,6 @@ use wasm_bindgen::JsCast;
 use crate::css::write_compositor_css;
 use crate::events::RootEventDelegator;
 use crate::scroll_dom::apply_compositor_properties_live;
-use crate::table_system::is_safe_web_url;
 use crate::WebBackend;
 
 impl WebBackend {
@@ -244,6 +242,31 @@ impl WebBackend {
             Some(&self.live_elements),
             &retagged,
         );
+        // Re-sync `tabindex` on any `<a>` element whose plugin attributes (e.g. `href`) may have
+        // been created or mutated in Step 4 so `<a href="...">` never emits redundant `tabindex="0"`.
+        for &id in created_set
+            .iter()
+            .chain(changes.touched.iter())
+            .chain(retagged.iter())
+        {
+            if !store.is_live(id) {
+                continue;
+            }
+            if let Some(el) = self.live_elements.get(&id)
+                && el.tag_name().eq_ignore_ascii_case("a")
+                && let Some(inter) = store.try_row::<Interaction>(id)
+            {
+                let ti_str = crate::table_system::effective_tab_index(
+                    "a",
+                    el.get_attribute("href").is_some_and(|h| !h.is_empty()),
+                    inter.focusable(),
+                    inter.disabled(),
+                    inter.tab_index(),
+                )
+                .map(|idx| idx.to_string());
+                set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
+            }
+        }
         // A retagged element is a fresh element: imperative plugin state must be re-applied.
         for &id in &retagged {
             self.renderer.queue_connected_sync_node(store, id);
@@ -455,49 +478,6 @@ impl WebBackend {
         }
         set_or_remove_attr(el, "data-testid", dbg.map_or("", |d| d.test_id()));
         set_or_remove_attr(el, "slot", dbg.map_or("", |d| d.slot()));
-
-        if let Some(link) = store.try_row::<Link>(id) {
-            let href = link.href();
-            if is_safe_web_url(href) {
-                let _ = el.set_attribute("href", href);
-            } else {
-                let _ = el.remove_attribute("href");
-            }
-            let is_blank = link.target() == LinkTarget::Blank;
-            let target_str = match link.target() {
-                LinkTarget::Default | LinkTarget::Self_ => "",
-                LinkTarget::Blank => "_blank",
-                LinkTarget::Parent => "_parent",
-            };
-            set_or_remove_attr(el, "target", target_str);
-            let rel_flags = if is_blank {
-                link.rel() | LinkRel::NOOPENER | LinkRel::NOREFERRER
-            } else {
-                link.rel()
-            };
-            if !rel_flags.is_empty() {
-                let mut rel = String::new();
-                for (flag, kw) in [
-                    (LinkRel::NOOPENER, "noopener"),
-                    (LinkRel::NOREFERRER, "noreferrer"),
-                    (LinkRel::NOFOLLOW, "nofollow"),
-                ] {
-                    if rel_flags.contains(flag) {
-                        if !rel.is_empty() {
-                            rel.push(' ');
-                        }
-                        rel.push_str(kw);
-                    }
-                }
-                set_or_remove_attr(el, "rel", &rel);
-            } else {
-                let _ = el.remove_attribute("rel");
-            }
-        } else {
-            let _ = el.remove_attribute("href");
-            let _ = el.remove_attribute("target");
-            let _ = el.remove_attribute("rel");
-        }
 
         if let Some(inter) = store.try_row::<Interaction>(id) {
             set_bool_attr(el, "disabled", inter.disabled());

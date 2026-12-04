@@ -115,7 +115,6 @@ WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint) noexcep
     case host::NodeKind::Text: return WidgetKind::Label;
     case host::NodeKind::Scroll: return WidgetKind::Scrolled;
     case host::NodeKind::View:
-    case host::NodeKind::Link:
       if (node.paragraph.has_value()) return WidgetKind::Label;
       break;
     default: break;

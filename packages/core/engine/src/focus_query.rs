@@ -7,7 +7,7 @@ pub use nve_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
 use nve_tables::tables::{
-    Accessibility, AriaRole, InputKind, Interaction, Link, Overlay, OverlayFlags, TextInput,
+    Accessibility, AriaRole, InputKind, Interaction, Overlay, OverlayFlags, TextInput,
 };
 
 pub(crate) use nve_store::MAX_TREE_DEPTH;
@@ -92,7 +92,7 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_inert(store, id)
 }
 
-/// Whether live `id` is itself a focus target (text entry, link, `focusable`, a `tab_index` or
+/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index` or
 /// focus listeners), without the O(depth) ancestor checks of [`is_focusable_node`]: for callers
 /// that already pruned `display: none`, closed-overlay and disabled nodes and their subtrees
 /// (the [`first_matching_in_subtree`] DFS, tab-order walks).
@@ -101,7 +101,7 @@ pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
     if !store.is_live(id) {
         return false;
     }
-    if is_text_entry_node(store, id) || store.has::<Link>(id) {
+    if is_text_entry_node(store, id) {
         return true;
     }
     store.try_row::<Interaction>(id).is_some_and(|i| {

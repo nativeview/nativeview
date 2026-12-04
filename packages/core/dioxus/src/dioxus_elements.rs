@@ -1,7 +1,7 @@
 //! Native-first `dioxus_elements` schema for Dioxus 0.7 `rsx!{}` without `dioxus-html` bloat.
 //!
 //! Supports both native names (`view`, `text`, `pressable`, `scrollview`, `textinput`)
-//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `a`, `input`, `form`, `dialog`,
+//! and familiar HTML aliases (`div`, `span`, `p`, `button`, `input`, `form`, `dialog`,
 //! `details`, `summary`), plus uniform extensible `nve_table` attachment for capability modules.
 
 #![allow(non_upper_case_globals, non_snake_case, non_camel_case_types)]
@@ -365,11 +365,6 @@ pub mod elements {
     define_element!(sup, "sup");
     define_element!(sub, "sub");
     define_element!(br, "br");
-    define_element!(a, "a", {
-        href => "href",
-        target => "target",
-        rel => "rel",
-    });
     define_element!(pressable, "pressable", {
         r#type => "type",
         button_type => "type",

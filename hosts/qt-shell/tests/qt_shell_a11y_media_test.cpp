@@ -275,9 +275,9 @@ void test_a11y_images_and_visuals() {
   widget.hide();
 }
 
-/// Local image and link policy (`host::local_file_path` / `openable_link`): a readable local file
-/// decodes by path or `file:` URL (percent-encoded too); remote, UNC, and percent-encoded UNC
-/// `file:` URLs never reach the filesystem; links open only for http(s) / mailto.
+/// Local image policy (`host::local_file_path`): a readable local file decodes by path or `file:`
+/// URL (percent-encoded too); remote, UNC, and percent-encoded UNC `file:` URLs never reach the
+/// filesystem.
 void test_url_policy() {
 #if NVE_MOD_IMAGE
   const nve::host::testing::ScratchDir scratch("nve-qt-url");
@@ -300,9 +300,7 @@ void test_url_policy() {
   }
 #endif
   NveQtWidget widget(QtHostConfig{.width = 100.0f, .height = 100.0f});
-  for (const char* href : {"file:///etc/passwd", "javascript:alert(1)", "/etc/passwd", "nve-custom://x", ""}) {
-    NVE_CHECK(!widget.host().activate(1u, false, href, 0.0f, 0.0f));
-  }
+  NVE_CHECK(!widget.host().activate(1u, false, 0.0f, 0.0f));
 }
 
 void test_a11y_relations_live_modal_keys_and_frame0() {

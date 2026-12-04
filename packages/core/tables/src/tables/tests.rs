@@ -148,9 +148,6 @@ fn core_tables_roundtrip_through_nve2_wire() {
             ..Default::default()
         }));
     tx.edit::<DebugId>(n).test_id("submit-btn").id("btn-1");
-    tx.edit::<Link>(n)
-        .href("https://example.com")
-        .target(LinkTarget::Blank);
     tx.edit::<Scroll>(n)
         .axes(ScrollAxes::Vertical)
         .overscroll_behavior_x(OverscrollBehavior::Contain)
@@ -295,7 +292,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
     assert_eq!(ti.autofill(), Some(crate::AutofillHint::Email));
     assert_eq!(ti.max_length(), Some(128));
 
-    // Primary slot derived uniformly from RealizationOrder (TextInput beats Scroll/Link/TextContent).
+    // Primary slot derived uniformly from RealizationOrder (TextInput beats Scroll/TextContent).
     assert_eq!(dst.primary_slot(n), TextInput::slot());
 }
 

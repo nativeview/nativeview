@@ -1,7 +1,6 @@
 #include "NveWinHost.hpp"
 
 #include <nve/host/drag_events.hpp>
-#include <nve/host/urls.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -23,7 +22,7 @@ bool is_click_focusable(const NveWinVisualTree& tree, const WinNodeVisual& v) no
   return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
          v.interaction.tab_index.has_value() || v.wants(NVE_INTERACTION_EVENT_PRESS) ||
          v.wants(NVE_INTERACTION_EVENT_FOCUS) || v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) ||
-         v.wants(NVE_INTERACTION_EVENT_KEY_UP) || host::openable_link(v.href);
+         v.wants(NVE_INTERACTION_EVENT_KEY_UP);
 }
 
 }  // namespace
@@ -258,7 +257,7 @@ uint32_t NveWinHost::press_target(float x, float y) const {
   uint32_t target = 0u;
   for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->interaction.disabled) return 0u;  // disables itself and everything inside it
-    if (target == 0u && (v->wants(NVE_INTERACTION_EVENT_PRESS) || host::openable_link(v->href))) target = v->id;
+    if (target == 0u && v->wants(NVE_INTERACTION_EVENT_PRESS)) target = v->id;
   }
   return target;
 }
@@ -332,10 +331,7 @@ PressResult NveWinHost::pointer_up(float x, float y) {
   const WinNodeVisual* target = id != 0u && id == down ? tree_.find(id) : nullptr;
   if (target == nullptr || syncing_) return r;
   r.node_id = id;
-  if (!target->wants(NVE_INTERACTION_EVENT_PRESS)) {
-    r.href = target->href;  // `press_target` admitted it: an openable link
-    return r;
-  }
+  if (!target->wants(NVE_INTERACTION_EVENT_PRESS)) return r;
   r.dispatched = true;
   r.changed = dispatch_pointer(id, NVE_INTERACTION_EVENT_PRESS, x, y);  // may destroy `target`
   return r;
@@ -588,8 +584,7 @@ uint8_t NveWinHost::cursor_at(float x, float y) const {
       })) {
     return c->interaction.cursor;
   }
-  const auto link = [](const WinNodeVisual& v) { return !v.interaction.disabled && host::openable_link(v.href); };
-  return static_cast<uint8_t>(tree_.nearest(hit, link) != nullptr ? NVE_CURSOR_KIND_POINTER : NVE_CURSOR_KIND_AUTO);
+  return static_cast<uint8_t>(NVE_CURSOR_KIND_AUTO);
 }
 
 

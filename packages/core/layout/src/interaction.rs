@@ -2,7 +2,7 @@
 
 use nve_abi::NodeId;
 use nve_store::NodeStore;
-use nve_tables::tables::{Interaction, Link, TextInput};
+use nve_tables::tables::{Interaction, TextInput};
 
 /// Returns `true` when an interaction state change (`:hover`/`:active`/`:focus`/`:disabled`) on
 /// `id` can actually alter painted output (either `id` is an inline node lifted to a paragraph,
@@ -26,7 +26,7 @@ pub fn has_visual_interaction_effect(
     if store.is_inline(id) {
         return !dirty_paint_paras.is_empty();
     }
-    if store.has::<TextInput>(id) || store.has::<Link>(id) {
+    if store.has::<TextInput>(id) {
         return true;
     }
     store.try_row::<Interaction>(id).is_some_and(|i| {

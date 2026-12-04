@@ -9,7 +9,10 @@ use nve_engine::Viewport;
 use nve_layout::{paragraph_runs, paragraph_text_str, InheritedText, ParagraphStore, TaffyStoreLayout};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{Display, Layout, Link, TextContent, Typography, Visibility, Visual};
+use nve_tables::tables::{
+    Accessibility, AriaRole, CursorKind, Display, Interaction, Layout, TextContent, Typography,
+    Visibility, Visual,
+};
 
 fn assert_run_partition_invariant(store: &NodeStore, paras: &ParagraphStore) {
     let text_slab_len = store.text_slab().len();
@@ -91,7 +94,8 @@ fn inline_nodes_have_zero_taffy_boxes_and_valid_run_partition() {
         tx.set_children(a, &[b]);
         tx.edit::<Layout>(p).width(Length::points(320.0));
         tx.edit::<TextContent>(p).text("");
-        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<Typography>(a).font_family("JetBrains Mono, monospace");
         tx.edit::<TextContent>(b).text("Café 🚀 ");
         tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
@@ -331,7 +335,8 @@ fn link_with_text_content_under_core_realization_order_establishes_paragraph() {
         let ti = tx.create();
         tx.set_children(NodeId::ROOT, &[a, ti]);
         tx.set_children(a, &[b]);
-        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<TextContent>(a).text("Read ");
         tx.edit::<Typography>(b).font_weight(700);
         tx.edit::<TextContent>(b).text("docs");

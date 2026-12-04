@@ -1,10 +1,11 @@
-//! Themed cross-platform media, data & live-time display primitives: [`Image`], [`Gauge`],
-//! [`Progress`], [`DateText`], and [`ChartView`].
+//! Themed cross-platform media, linking, data & live-time display primitives: [`Image`], [`Link`],
+//! [`Gauge`], [`Progress`], [`DateText`], and [`ChartView`].
 //!
-//! Each component writes its standalone capability table (`nve.image`, `nve.gauge`, `nve.progress`,
-//! `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes caller [`TableAttr`]s
-//! via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
+//! Each component writes its standalone capability table (`nve.image`, `nve.link`, `nve.gauge`,
+//! `nve.progress`, `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes
+//! caller [`TableAttr`]s via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
 
+use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 pub use nve_charts::{
@@ -20,11 +21,83 @@ use nve_gauge::GaugeRow;
 pub use nve_gauge::GaugeStyle;
 use nve_image::ImageRow;
 pub use nve_image::{ImageFit, ImageSampling, ImageSrc};
+pub use nve_linking::{LinkRel, LinkRow, LinkTarget};
 use nve_progress::ProgressRow;
 use nve_store::Rgba;
 
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Value-keyed [`TableAttr`] attaching `nve.link` (`nve_linking::Link`) onto any RSX node with
+/// zero extra wrapper nodes.
+#[inline]
+pub fn link_table_attr(
+    href: impl Into<String>,
+    target: LinkTarget,
+    rel: LinkRel,
+) -> TableAttr {
+    let row = LinkRow {
+        href: href.into(),
+        target,
+        rel,
+    };
+    table_attr::<nve_linking::Link, _>(row, LinkRow::write)
+}
+
+/// Convenience shorthand for [`link_table_attr`] with default target and empty `rel`.
+#[inline]
+pub fn link_href_attr(href: impl Into<String>) -> TableAttr {
+    link_table_attr(href, LinkTarget::Default, LinkRel::EMPTY)
+}
+
+/// Cross-platform hyperlink (`nve.link`) backed by `nve-linking`.
+///
+/// Attaches [`nve_linking::Link`] via value-keyed [`table_attr`], `Interaction { cursor: Pointer,
+/// focusable: true }`, and `Accessibility { role: Some(AriaRole::Link) }` on a single `pressable`
+/// node, composing any caller [`TableAttr`] via [`TableAttr::chain_opt`].
+#[component]
+pub fn Link(
+    #[props(into)] href: String,
+    #[props(default)] target: LinkTarget,
+    #[props(default)] rel: LinkRel,
+    #[props(default)] onpress: Option<EventHandler<PressEvent>>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] accessibility_hint: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+    children: Element,
+) -> Element {
+    let combined_table = TableAttr::chain_opt(Some(link_table_attr(href, target, rel)), nve_table);
+    let style = nve_style.unwrap_or_default();
+
+    if let Some(cb) = onpress {
+        rsx! {
+            pressable {
+                test_id: test_id,
+                accessibility_role: "link",
+                accessibility_label: accessibility_label,
+                accessibility_hint: accessibility_hint,
+                nve_table: combined_table,
+                nve_style: style,
+                onpress: move |ev| cb.call(ev),
+                {children}
+            }
+        }
+    } else {
+        rsx! {
+            pressable {
+                test_id: test_id,
+                accessibility_role: "link",
+                accessibility_label: accessibility_label,
+                accessibility_hint: accessibility_hint,
+                nve_table: combined_table,
+                nve_style: style,
+                {children}
+            }
+        }
+    }
+}
 
 /// Cross-platform raster image (`nve.image`) backed by `nve-image`.
 #[component]

@@ -15,12 +15,13 @@ cdylib-export = []
 filesystem = ["dep:nve-filesystem"]
 secure-store = ["dep:nve-secure-store"]
 # Studio's web table plugins (`register_web_systems`) for every web host and prerenderer.
-web = ["dep:nve-backend-web", "dep:nve-canvas-web", "dep:nve-image-web", "dep:nve-text-input-web", "dep:nve-web-html-web"]
+web = ["dep:nve-backend-web", "dep:nve-canvas-web", "dep:nve-image-web", "dep:nve-linking-web", "dep:nve-text-input-web", "dep:nve-web-html-web"]
 
 [dependencies]
 nve-backend-web = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }
 nve-image-web = { workspace = true, optional = true }
+nve-linking-web = { workspace = true, optional = true }
 nve-text-input-web = { workspace = true, optional = true }
 nve-web-html-web = { workspace = true, optional = true }
 nve-abi = { workspace = true }
@@ -64,6 +65,7 @@ nve-canvas-web = { workspace = true }
 nve-image = { workspace = true }
 nve-image-skia = { workspace = true }
 nve-image-web = { workspace = true }
+nve-linking-web = { workspace = true }
 nve-text-input-skia = { workspace = true }
 nve-text-input-web = { workspace = true }
 nve-layout-yoga = { workspace = true }

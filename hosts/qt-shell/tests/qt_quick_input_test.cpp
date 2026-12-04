@@ -10,9 +10,7 @@
 #include <nve/text_input/qt/text_input_component.hpp>
 #endif
 
-#include <QDesktopServices>
 #include <QInputMethodEvent>
-#include <QUrl>
 
 #include <cctype>
 
@@ -21,14 +19,6 @@ namespace {
 using namespace nve::qt;
 using namespace nve::qt::test;
 namespace h = nve::host;
-
-class UrlSink : public QObject {
-  Q_OBJECT
- public:
-  std::vector<QUrl> opened;
- public slots:
-  void open(const QUrl& url) { opened.push_back(url); }
-};
 
 void test_pointer_hover_links_and_picking() {
   constexpr uint32_t kHover = 2u, kLink = 3u, kPressLink = 4u, kSelfRemove = 5u, kUnder = 6u, kOver = 7u,
@@ -46,9 +36,11 @@ void test_pointer_hover_links_and_picking() {
              NVE_INTERACTION_EVENT_POINTER_UP});
   w.set(kHover, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_GRAB);
   text_node(w, kLink, "docs");
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_POINTER);
+  subscribe(w, kLink, {NVE_INTERACTION_EVENT_PRESS});
   text_node(w, kPressLink, "app");
-  (void)w.set_str(kPressLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/never");
+  w.set(kPressLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
   subscribe(w, kPressLink, {NVE_INTERACTION_EVENT_PRESS});
   w.create(kSelfRemove);
   size_node(w, kSelfRemove, 30.0f, 30.0f);
@@ -87,8 +79,6 @@ void test_pointer_hover_links_and_picking() {
     }
   };
 
-  UrlSink sink;
-  QDesktopServices::setUrlHandler(QStringLiteral("https"), &sink, "open");
   QuickHarness q(QSize(600, 200));
   ProbeItem& item = *q.item;
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
@@ -144,12 +134,11 @@ void test_pointer_hover_links_and_picking() {
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_POINTER_ENTER, kHover) == 2u &&
             app.count(NVE_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 2u);
 
-  // Links: native open without a Press subscription; Press instead with one.
+  // Pressable links dispatch Press to the app.
   q.click(q.center(kLink));
-  NVE_CHECK(sink.opened.size() == 1u && sink.opened[0] == QUrl("https://example.com/docs"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kLink) == 1u);
   q.click(q.center(kPressLink));
-  NVE_CHECK(sink.opened.size() == 1u && app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
-  QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
 
   // A press handler removing its own node: the record dies, nothing dangles.
   q.click(q.center(kSelfRemove));
@@ -495,7 +484,8 @@ void test_quick_tab_index_modal_trap_root_keys_and_links() {
         static_cast<uint32_t>(static_cast<uint16_t>(static_cast<int16_t>(-1))));
   w.create(kLink);
   size_node(w, kLink, 60.0f, 24.0f);
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev/quick");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set_bool(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
   const uint32_t kids[] = {kBtnA, kBtnB, kSkip, kLink};
   w.set_children(1u, kids);
 
@@ -565,5 +555,3 @@ void nve_test_qt_quick_input() {
   test_text_inputs_keys_ime_and_focus();
   test_quick_tab_index_modal_trap_root_keys_and_links();
 }
-
-#include "qt_quick_input_test.moc"

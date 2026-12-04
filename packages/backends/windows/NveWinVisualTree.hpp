@@ -124,7 +124,6 @@ struct WinNodeVisual {
   uint32_t layout_events = 0u;  // `NVE_LAYOUT_EVENT_SET_*` bits
   bool display_none = false;    // `Display::None` or closed `Overlay` (`!OverlayFlags::OPEN`)
   bool is_top_layer = false;    // open top-layer overlay root (hoisted out of DOM parent)
-  std::string href;
   std::vector<uint32_t> children;     // packed `NodeId`s, scene order
   std::vector<uint32_t> paint_order;  // `children` stable-sorted by `z_index`
   Rect bounds;                        // painted area at the last sync (damage tracking)

@@ -22,6 +22,7 @@ nve-date-text = { workspace = true }
 nve-gauge = { workspace = true }
 nve-image = { workspace = true }
 nve-layout = { workspace = true, optional = true }
+nve-linking = { workspace = true }
 nve-progress = { workspace = true }
 nve-shortcuts = { workspace = true }
 nve-tables = { workspace = true }
@@ -49,6 +50,7 @@ nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-image = { workspace = true }
+nve-linking = { workspace = true }
 nve-tables = { workspace = true }
 nve-rpc = { workspace = true }
 nve-store = { workspace = true }

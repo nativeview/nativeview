@@ -33,6 +33,9 @@ endif()
 if(NOT TARGET nve::image_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../image/cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_image_cxx")
 endif()
+if(NOT TARGET nve::linking_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../linking/cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_linking_cxx")
+endif()
 
 if(NOT TARGET nve_widgets_windows)
   add_library(nve_widgets_windows INTERFACE)
@@ -46,6 +49,7 @@ if(NOT TARGET nve_widgets_windows)
     nve::adaptive_paint_cxx
     nve::media_fit_cxx
     nve::image_cxx
+    nve::linking_cxx
     nve::svg_windows
     nve::gauge_windows
     nve::progress_windows

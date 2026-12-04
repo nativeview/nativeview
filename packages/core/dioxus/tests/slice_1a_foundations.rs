@@ -9,8 +9,16 @@ use dioxus_core::{AttributeValue, ElementId, IntoAttributeValue, WriteMutations}
 use nve_abi::SurfaceId;
 use nve_dioxus::prelude::*;
 use nve_dioxus::{NveMutationWriter, TableAttr, TableWriter, NVE_TABLE_ATTR};
-use nve_store::{NodeId, Transaction};
-use nve_tables::tables::{DebugId, Link, Transform, Visual};
+use nve_store::{NodeId, NveTable, Str, Transaction};
+use nve_tables::tables::{DebugId, Transform, Visual};
+
+#[derive(NveTable)]
+#[nve_table(name = "nve.test.leaf_b", storage = "sparse")]
+#[allow(dead_code)]
+struct DummyLeafBTable {
+    #[effect(semantics)]
+    pub label: Str,
+}
 
 #[test]
 fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
@@ -50,23 +58,23 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     }
 
     struct LeafB {
-        href: &'static str,
+        label: &'static str,
         c: Counts,
     }
     impl TableWriter for LeafB {
         fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
             self.c.writes.set(self.c.writes.get() + 1);
-            tx.edit::<Link>(node).href(self.href);
+            tx.edit::<DummyLeafBTable>(node).label(self.label);
         }
         fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
             self.c.clears.set(self.c.clears.get() + 1);
-            tx.detach::<Link>(node);
+            tx.detach::<DummyLeafBTable>(node);
         }
         #[expect(clippy::disallowed_methods, reason = "test TableWriter equality")]
         fn writes_same(&self, other: &dyn TableWriter) -> bool {
             (other as &dyn std::any::Any)
                 .downcast_ref::<Self>()
-                .is_some_and(|o| o.href == self.href)
+                .is_some_and(|o| o.label == self.label)
         }
     }
 
@@ -114,19 +122,19 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     // Upgrade Single(A(1)) -> Many([A(1), B("v1")]): A must NOT be cleared or rewritten!
     let ab1 = TableAttr::chain(
         TableAttr::new(LeafA { z: 1, c: ca.clone() }),
-        TableAttr::new(LeafB { href: "https://v1", c: cb.clone() }),
+        TableAttr::new(LeafB { label: "v1", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
         tx.set_attribute(NVE_TABLE_ATTR, None, &ab1.clone().into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0), "unchanged leaf A must not rewrite or detach");
     assert_eq!((cb.writes.get(), cb.clears.get()), (1, 0));
-    assert_eq!(writer.store().try_row::<Link>(node).unwrap().href(), "https://v1");
+    assert_eq!(writer.store().try_row::<DummyLeafBTable>(node).unwrap().label(), "v1");
 
     // Re-apply identical Many([A(1), B("v1")]): 0 writes, 0 clears.
     let ab1_copy = TableAttr::chain(
         TableAttr::new(LeafA { z: 1, c: ca.clone() }),
-        TableAttr::new(LeafB { href: "https://v1", c: cb.clone() }),
+        TableAttr::new(LeafB { label: "v1", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
         tx.set_attribute(NVE_TABLE_ATTR, None, &ab1_copy.into_value(), ElementId(1));
@@ -137,16 +145,16 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     // Update B in place ([A(1), B("v2")]): A untouched, B updated in place without clear_from.
     let ab2 = TableAttr::chain(
         TableAttr::new(LeafA { z: 1, c: ca.clone() }),
-        TableAttr::new(LeafB { href: "https://v2", c: cb.clone() }),
+        TableAttr::new(LeafB { label: "v2", c: cb.clone() }),
     );
     writer.with_transaction(|tx| {
         tx.set_attribute(NVE_TABLE_ATTR, None, &ab2.into_value(), ElementId(1));
     });
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0));
     assert_eq!((cb.writes.get(), cb.clears.get()), (2, 0), "in-place leaf update must not detach");
-    assert_eq!(writer.store().try_row::<Link>(node).unwrap().href(), "https://v2");
+    assert_eq!(writer.store().try_row::<DummyLeafBTable>(node).unwrap().label(), "v2");
 
-    // Nested chain flattening + swap B -> C: B MUST clear (zero stale Link), A untouched, C written.
+    // Nested chain flattening + swap B -> C: B MUST clear (zero stale leaf B), A untouched, C written.
     let ac = TableAttr::chain(
         TableAttr::chain(
             TableAttr::new(LeafA { z: 1, c: ca.clone() }),
@@ -162,7 +170,7 @@ fn table_attr_leaf_diffing_has_zero_stale_leaks_and_zero_spurious_churn() {
     assert_eq!((ca.writes.get(), ca.clears.get()), (1, 0));
     assert_eq!((cb.writes.get(), cb.clears.get()), (2, 1), "dropped leaf B must call clear_from");
     assert_eq!((cc.writes.get(), cc.clears.get()), (1, 0));
-    assert!(!writer.store().has::<Link>(node), "dropped Link table must not leak");
+    assert!(!writer.store().has::<DummyLeafBTable>(node), "dropped leaf B table must not leak");
     assert_eq!(writer.store().try_row::<Transform>(node).unwrap().translate_x(), 12.0);
     assert_eq!(
         writer.store().try_row::<DebugId>(node).unwrap().test_id(),

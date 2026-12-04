@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
-use nve_tables::tables::{DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll};
+use nve_tables::tables::{DragDrop, Interaction, Layout, PointerCaptureMode, Scroll};
 use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nve_engine::drag::DragNodeMeta;
@@ -45,8 +45,6 @@ impl EventSinks {
 
 /// Dense node-kind flag: node carries a registered [`WebTableCaps::VALUE_CONTROL`] table.
 pub const NODE_KIND_VALUE_CONTROL: u8 = 1 << 0;
-/// Dense node-kind flag: node carries a [`Link`] table.
-pub const NODE_KIND_LINK: u8 = 1 << 1;
 /// Dense node-kind flag: node carries `PointerCaptureMode::OnPrimaryDown`.
 pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
 /// Dense node-kind flag: node carries `Interaction::disabled() == true`.
@@ -117,11 +115,6 @@ impl WebEventState {
     #[inline]
     pub fn has_active_slot_event(&self, slot: TableSlot, event: EventId) -> bool {
         (self.tracker.active_mask(slot) & (1u32 << event.0)) != 0
-    }
-
-    #[inline]
-    pub fn is_link(&self, id: NodeId) -> bool {
-        (self.node_kinds.get(id.index()).copied().unwrap_or(0) & NODE_KIND_LINK) != 0
     }
 
     #[inline]
@@ -209,9 +202,6 @@ impl WebEventState {
             let mut next = 0u8;
             if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
                 next |= NODE_KIND_VALUE_CONTROL;
-            }
-            if store.has::<Link>(id) {
-                next |= NODE_KIND_LINK;
             }
             if let Some(inter) = store.try_row::<Interaction>(id) {
                 if inter.disabled() {

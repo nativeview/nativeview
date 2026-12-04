@@ -352,27 +352,28 @@ int main() {
     modules.appScene().setAppPresence(zeroSurface, nve::hybrid::AppPresence::Standard);
     modules.unregisterAll();
 
-    // 8. Canonical Apple A11yRole precedence: TextInput > Link > Scroll > TextContent.
+    // 8. Canonical Apple A11yRole precedence: TextInput > Scroll > TextContent (plus explicit AriaRole::Link).
     {
-      for (uint32_t mask = 0u; mask < 16u; ++mask) {
+      for (uint32_t mask = 0u; mask < 8u; ++mask) {
         nve::host::NodeData n;
         n.has_text_input = (mask & 1u) != 0u;
-        n.has_link = (mask & 2u) != 0u;
-        n.has_scroll = (mask & 4u) != 0u;
-        n.has_text = (mask & 8u) != 0u;
+        n.has_scroll = (mask & 2u) != 0u;
+        n.has_text = (mask & 4u) != 0u;
         n.text_style.font_size = 14.0f;
         if (n.has_text_input) n.kind = nve::host::NodeKind::TextInput;
         else if (n.has_text) n.kind = nve::host::NodeKind::Text;
         else if (n.has_scroll) n.kind = nve::host::NodeKind::Scroll;
-        else if (n.has_link) n.kind = nve::host::NodeKind::Link;
         const nve::apple::NodeView v = nve::apple::node_view(n);
         nve::apple::A11yRole expected = nve::apple::A11yRole::Group;
         if (n.has_text_input) expected = nve::apple::A11yRole::TextBox;
-        else if (n.has_link) expected = nve::apple::A11yRole::Link;
         else if (n.has_scroll) expected = nve::apple::A11yRole::ScrollArea;
         else if (n.has_text) expected = nve::apple::A11yRole::Text;
         NVE_CHECK(v.semantics.role == expected);
       }
+      nve::host::NodeData explicit_link;
+      explicit_link.a11y.present = true;
+      explicit_link.a11y.role = static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
+      NVE_CHECK(nve::apple::node_view(explicit_link).semantics.role == nve::apple::A11yRole::Link);
     }
 
     std::cout << "nve_macos_app_scene_test passed\n";

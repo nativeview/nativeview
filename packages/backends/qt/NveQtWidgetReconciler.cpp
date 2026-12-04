@@ -64,8 +64,7 @@ void view_activate(QtNodeView* view, QPointF pos) {
   if (view == nullptr || view->sem.disabled) return;
   const uint32_t id = view->id;
   const bool wants_press = view->wants_press;
-  const std::string href = view->href;
-  (void)view->host->activate(id, wants_press, href, static_cast<float>(pos.x()), static_cast<float>(pos.y()));
+  (void)view->host->activate(id, wants_press, static_cast<float>(pos.x()), static_cast<float>(pos.y()));
 }
 
 void view_hover(QtNodeView* view, NveInteractionEvent kind, QPointF pos) {
@@ -406,8 +405,7 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.wants_press = node.wants(NVE_INTERACTION_EVENT_PRESS);
-  v.href.assign(node.href);
-  const bool activatable = !node.interaction.disabled && (v.wants_press || !v.href.empty());
+  const bool activatable = !node.interaction.disabled && v.wants_press;
   if (node.interaction.cursor != NVE_CURSOR_KIND_AUTO) {
     v.widget->setCursor(qt_cursor_shape(node.interaction.cursor));
   } else if (activatable) {

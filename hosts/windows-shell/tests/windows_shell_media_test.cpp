@@ -123,7 +123,10 @@ void test_scene_inputs_and_pointer() {
   const uint32_t hidden_kids[] = {kShown};
   w.set_children(kHidden, hidden_kids);
   w.create(kLink);
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_POINTER);
+  w.set_bool(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  events(w, kLink, {NVE_INTERACTION_EVENT_PRESS});
   sized(w, kLink, 80.0f, 20.0f);
   text_node(w, kLinkText, "Docs");
   const uint32_t link_kids[] = {kLinkText};
@@ -152,8 +155,7 @@ void test_scene_inputs_and_pointer() {
   events(w, kInsideDisabled, {NVE_INTERACTION_EVENT_PRESS});
   const uint32_t disabled_kids[] = {kInsideDisabled};
   w.set_children(kDisabled, disabled_kids);
-  w.create(kBadLink);  // a link the shell must never open
-  (void)w.set_str(kBadLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "file:///C:/Windows/System32/calc.exe");
+  w.create(kBadLink);  // inert node without press subscription
   sized(w, kBadLink, 80.0f, 20.0f);
   const uint32_t column_kids[] = {kHeading, kEntry, kSecret, kNotes, kImgUrl, kImgBytes, kImgBad,
                                   kHidden, kLink, kGrab, kHover, kCard, kDisabled, kBadLink};
@@ -181,7 +183,7 @@ void test_scene_inputs_and_pointer() {
 
   // Kinds and interaction.
   NVE_CHECK(node(host, kHeading).kind == h::NodeKind::Text && node(host, kHeading).text == "Settings");
-  NVE_CHECK(node(host, kLink).kind == h::NodeKind::Link && node(host, kImgUrl).kind == h::NodeKind::Container);
+  NVE_CHECK(node(host, kLink).kind == h::NodeKind::View && node(host, kImgUrl).kind == h::NodeKind::Container);
   NVE_CHECK(node(host, kDisabled).interaction.disabled && !node(host, kDisabled).wants(NVE_INTERACTION_EVENT_PRESS));
 
   // Inherited typography reaches every text-bearing descendant; explicit values win.
@@ -271,12 +273,12 @@ void test_scene_inputs_and_pointer() {
   const auto [ix, iy] = center(host, kInsideDisabled);
   NVE_CHECK(host.press_target(ix, iy) == 0u && host.press_at(ix, iy).node_id == 0u);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kInsideDisabled) == 0u);
-  // Links report openable hrefs only (the window opens them natively); others are inert.
+  // Pressable link dispatches Press; inert node takes no press.
   const auto [lx, ly] = center(host, kLinkText);
   const PressResult link = host.press_at(lx, ly);
-  NVE_CHECK(link.node_id == kLink && !link.dispatched && link.href == "https://example.com/docs");
+  NVE_CHECK(link.node_id == kLink && link.dispatched);
   const auto [bx, by] = center(host, kBadLink);
-  NVE_CHECK(host.press_at(bx, by).node_id == 0u && host.press_at(bx, by).href.empty());
+  NVE_CHECK(host.press_at(bx, by).node_id == 0u);
   NVE_CHECK(host.cursor_at(bx, by) == NVE_CURSOR_KIND_AUTO);
 
   // Cursors: explicit kind, POINTER over links, AUTO elsewhere.

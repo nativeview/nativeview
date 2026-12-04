@@ -12,8 +12,8 @@ use nve_engine::InteractionTracker;
 use nve_store::{NodeStore, Rgba, Span};
 use nve_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
 use nve_tables::tables::{
-    Direction, Interaction, Layout, Link, PointerCaptureMode, TextContent, Typography,
-    Visual, WhiteSpace, is_node_display_none,
+    Accessibility, AriaRole, Direction, Interaction, Layout, PointerCaptureMode, TextContent,
+    Typography, Visual, WhiteSpace, is_node_display_none,
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
@@ -81,7 +81,6 @@ impl ParagraphStore {
                     Rgba::TRANSPARENT,
                     false,
                     false,
-                    false,
                 );
                 if run.text_decoration != 0 {
                     flags |= NVE_PARAGRAPH_FLAG_MULTI_STYLE;
@@ -107,7 +106,6 @@ impl ParagraphStore {
                         Rgba::TRANSPARENT,
                         false,
                         false,
-                        false,
                     ));
                 }
             }
@@ -123,7 +121,6 @@ impl ParagraphStore {
                     background: Rgba::TRANSPARENT,
                     hidden: root_hidden_inline,
                     display_none: false,
-                    is_link: false,
                     is_interactive: false,
                     depth: 1,
                 });
@@ -165,9 +162,6 @@ impl ParagraphStore {
                     }
                     frame.hidden = vis.visibility().resolve(frame.hidden);
                 }
-                if store.has::<Link>(nid) {
-                    frame.is_link = true;
-                }
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
                 }
@@ -203,11 +197,10 @@ impl ParagraphStore {
                             nid,
                             &frame.style,
                             frame.background,
-                            frame.is_link,
                             frame.is_interactive,
                             frame.hidden,
                         );
-                        if frame.is_link || frame.is_interactive {
+                        if frame.is_interactive {
                             any_interactive = true;
                         }
                         if run.background != 0 || run.text_decoration != 0 {
@@ -361,7 +354,9 @@ fn is_inline_node_interactive(store: &NodeStore, id: NodeId) -> bool {
             || i.capture_mode() != PointerCaptureMode::None
             || !i.state_rules().is_none()
             || i.tab_index().is_some()
-    })
+    }) || store
+        .try_row::<Accessibility>(id)
+        .is_some_and(|a| a.role() == Some(AriaRole::Link))
 }
 
 fn apply_interaction_state_rules(
@@ -434,7 +429,6 @@ fn build_text_run(
     node_id: NodeId,
     style: &ResolvedTextStyle,
     background: Rgba,
-    is_link: bool,
     is_interactive: bool,
     hidden: bool,
 ) -> NveTextRun {
@@ -458,9 +452,6 @@ fn build_text_run(
         (if v.is_finite() { v } else { 0.0 }, NVE_LINE_HEIGHT_POINTS)
     };
     let mut run_flags = TextRunFlags::EMPTY;
-    if is_link {
-        run_flags |= TextRunFlags::LINK;
-    }
     if is_interactive {
         run_flags |= TextRunFlags::INTERACTIVE;
     }

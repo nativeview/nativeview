@@ -31,8 +31,8 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
-    InputKind, Link, LinkMut, LinkRef, LinkRel, LinkTarget, OverflowAnchor, OverscrollBehavior,
-    Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars, TextInput, TextInputMut, TextInputRef,
+    InputKind, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef,
+    Scrollbars, TextInput, TextInputMut, TextInputRef,
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
@@ -97,7 +97,6 @@ define_core_tables!(
     Accessibility,
     TableSemantics,
     DebugId,
-    Link,
     Scroll,
     TextInput,
     Overlay,
@@ -246,7 +245,7 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
 }
 
 /// Default cross-platform core realization priority order (`TextInput > TextContent`).
-/// Container modifiers (`Scroll`, `Link`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
+/// Container modifiers (`Scroll`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
 /// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
 /// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
 /// their columns install onto a [`nve_store::NodeStore`].

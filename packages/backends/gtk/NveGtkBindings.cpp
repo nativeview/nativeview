@@ -40,15 +40,6 @@ void on_click_released(GtkGestureClick*, gint, gdouble x, gdouble y, gpointer da
   auto* v = static_cast<GtkNodeView*>(data);
   if (v->wants_press) {
     (void)v->host->simulate_press(v->id, static_cast<float>(x), static_cast<float>(y));
-    return;
-  }
-  if (host::openable_link(v->href)) {  // a link nobody intercepts: open it natively (http/https/mailto)
-#if GTK_CHECK_VERSION(4, 10, 0)
-    GtkUriLauncher* launcher = gtk_uri_launcher_new(v->href.c_str());
-    GtkRoot* root = gtk_widget_get_root(v->widget);
-    gtk_uri_launcher_launch(launcher, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr, nullptr, nullptr);
-    g_object_unref(launcher);
-#endif
   }
 }
 
@@ -59,7 +50,7 @@ void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   v.wants_key_down = node.wants(NVE_INTERACTION_EVENT_KEY_DOWN);
   v.wants_key_up = node.wants(NVE_INTERACTION_EVENT_KEY_UP);
   v.tab_index = node.interaction.tab_index;
-  const bool needs = !node.interaction.disabled && (v.wants_press || !v.href.empty());
+  const bool needs = !node.interaction.disabled && v.wants_press;
   if (v.kind == WidgetKind::Label) gtk_widget_set_can_target(v.widget, needs ? TRUE : FALSE);  // text buttons
   if (needs && v.click == nullptr) {
     v.click = gtk_gesture_click_new();
@@ -76,7 +67,7 @@ void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
                 (scene_focusable || node.interaction.focusable ||
                  (v.kind == WidgetKind::NativeComponent && components_.captures_text_keys(v.primary_slot, v.widget)) ||
                  (v.tab_index.has_value() && *v.tab_index >= 0) ||
-                 v.wants_press || host::openable_link(v.href));
+                 v.wants_press);
   gtk_widget_set_focusable(v.widget, v.focusable ? TRUE : FALSE);
   if (v.focusable && v.focus == nullptr) {
     v.focus = gtk_event_controller_focus_new();

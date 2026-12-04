@@ -196,7 +196,7 @@ fn clear_layout_diff_resets_inline_logical_gaps_and_grid_tables_when_next_still_
     assert!(!writer.store().has::<GridItem>(node), "GridItem must detach when both col & row items dropped");
 }
 
-static BUTTON_AND_LINK_TEMPLATE: Template = Template {
+static PRESSABLE_AND_VIEW_TEMPLATE: Template = Template {
     roots: &[
         TemplateNode::Element {
             tag: "pressable",
@@ -205,7 +205,7 @@ static BUTTON_AND_LINK_TEMPLATE: Template = Template {
             children: &[],
         },
         TemplateNode::Element {
-            tag: "a",
+            tag: "pressable",
             namespace: None,
             attrs: &[],
             children: &[],
@@ -222,21 +222,24 @@ static BUTTON_AND_LINK_TEMPLATE: Template = Template {
 };
 
 #[test]
-fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_link() {
+fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable() {
     let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 0, ElementId(1));
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 1, ElementId(2));
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 2, ElementId(3));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 0, ElementId(1));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 1, ElementId(2));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 2, ElementId(3));
         mtx.append_children(ElementId(0), 3);
     });
     let btn = writer.resolve_el(ElementId(1)).unwrap();
-    let link = writer.resolve_el(ElementId(2)).unwrap();
+    let pressable_clear = writer.resolve_el(ElementId(2)).unwrap();
     let view = writer.resolve_el(ElementId(3)).unwrap();
     assert_eq!(writer.store().try_row::<Interaction>(btn).unwrap().cursor(), CursorKind::Pointer);
-    assert_eq!(writer.store().try_row::<Interaction>(link).unwrap().cursor(), CursorKind::Pointer);
+    assert_eq!(
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
+        CursorKind::Pointer
+    );
 
-    // Override cursor on all three, then drop cursor via TypedStyle update on btn/view and None on link.
+    // Override cursor on all three, then drop cursor via TypedStyle update on btn/view and None on pressable_clear.
     let disabled_style = TypedStyle::new().cursor(CursorKind::NotAllowed).opacity(0.5);
     writer.with_transaction(|mtx| {
         for el in [ElementId(1), ElementId(2), ElementId(3)] {
@@ -249,7 +252,10 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
         }
     });
     assert_eq!(writer.store().try_row::<Interaction>(btn).unwrap().cursor(), CursorKind::NotAllowed);
-    assert_eq!(writer.store().try_row::<Interaction>(link).unwrap().cursor(), CursorKind::NotAllowed);
+    assert_eq!(
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
+        CursorKind::NotAllowed
+    );
     assert_eq!(writer.store().try_row::<Interaction>(view).unwrap().cursor(), CursorKind::NotAllowed);
 
     let resting_style = TypedStyle::new().opacity(1.0);
@@ -264,9 +270,9 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
         "dropping cursor override on <pressable> must restore CursorKind::Pointer"
     );
     assert_eq!(
-        writer.store().try_row::<Interaction>(link).unwrap().cursor(),
+        writer.store().try_row::<Interaction>(pressable_clear).unwrap().cursor(),
         CursorKind::Pointer,
-        "clearing nve_style on <a> must restore CursorKind::Pointer"
+        "clearing nve_style on <pressable> must restore CursorKind::Pointer"
     );
     assert_eq!(
         writer.store().try_row::<Interaction>(view).unwrap().cursor(),
@@ -279,7 +285,7 @@ fn clearing_typed_style_cursor_restores_tag_default_pointer_on_pressable_and_lin
 fn typed_style_and_rsx_attribute_write_and_clear_user_select() {
     let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
     writer.with_transaction(|mtx| {
-        mtx.load_template(BUTTON_AND_LINK_TEMPLATE, 2, ElementId(1));
+        mtx.load_template(PRESSABLE_AND_VIEW_TEMPLATE, 2, ElementId(1));
         mtx.append_children(ElementId(0), 1);
     });
     let node = writer.resolve_el(ElementId(1)).unwrap();

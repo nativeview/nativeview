@@ -80,8 +80,8 @@ pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, L
 #[cfg(feature = "overlays")]
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
 pub use primitives::{
-    ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Image, ImageFit, ImageSampling,
-    ImageSrc, Progress,
+    link_href_attr, link_table_attr, ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Image,
+    ImageFit, ImageSampling, ImageSrc, Link, LinkRel, LinkRow, LinkTarget, Progress,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]

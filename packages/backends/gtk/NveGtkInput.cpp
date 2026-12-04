@@ -33,18 +33,6 @@ void collect_tab_order(GtkWidget* container, const std::vector<uint8_t>& facts, 
   }
 }
 
-void open_link_widget(GtkWidget* widget, const std::string& href) {
-  if (!host::openable_link(href)) return;
-#if GTK_CHECK_VERSION(4, 10, 0)
-  GtkUriLauncher* launcher = gtk_uri_launcher_new(href.c_str());
-  GtkRoot* root = gtk_widget_get_root(widget);
-  gtk_uri_launcher_launch(launcher, GTK_IS_WINDOW(root) ? GTK_WINDOW(root) : nullptr, nullptr, nullptr, nullptr);
-  g_object_unref(launcher);
-#else
-  (void)widget;
-#endif
-}
-
 }  // namespace
 
 namespace gtk_internal {
@@ -412,10 +400,6 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
   if (pressed && !captures_text && no_cmd_mods && (mapped.key == "Enter" || mapped.key == " ")) {
     if (focused->wants_press) {
       (void)simulate_press(focused->id);
-      return true;
-    }
-    if (mapped.key == "Enter" && host::openable_link(focused->href)) {
-      open_link_widget(focused->widget, focused->href);
       return true;
     }
   }

@@ -107,13 +107,11 @@ nve_abi_macros::abi_consts! {
     pub const NVE_NODE_ROW_FLAG_INLINE: u8 = 1 << 1;
     /// `NveParagraphSpan::flags`: text slice lives zero-copy in `NveSceneView::text_slab`.
     pub const NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB: u8 = 1 << 0;
-    /// `NveParagraphSpan::flags`: at least one run has `LINK` or `INTERACTIVE` (gates per-run hit-testing).
+    /// `NveParagraphSpan::flags`: at least one run has `INTERACTIVE` (gates per-run hit-testing).
     pub const NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS: u8 = 1 << 1;
     /// `NveParagraphSpan::flags`: paragraph has `run_len > 1` or non-trivial run background/decoration.
     pub const NVE_PARAGRAPH_FLAG_MULTI_STYLE: u8 = 1 << 2;
-    /// `NveTextRun::run_flags`: run has an inline `Link` ancestor inside its paragraph.
-    pub const NVE_TEXT_RUN_FLAG_LINK: u8 = 1 << 0;
-    /// `NveTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` inside its paragraph.
+    /// `NveTextRun::run_flags`: run has an inline `Interaction` listener/cursor/`StateRules` or interactive ARIA role inside its paragraph.
     pub const NVE_TEXT_RUN_FLAG_INTERACTIVE: u8 = 1 << 1;
     /// `NveTextRun::run_flags`: run has `white_space` = `NoWrap` or `Pre`.
     pub const NVE_TEXT_RUN_FLAG_NOWRAP: u8 = 1 << 2;

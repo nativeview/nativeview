@@ -165,8 +165,8 @@ class QtHost {
   /// External OS drag-and-drop event (`DragEnter`, `DragOver`, `DragLeave`, `Drop`).
   bool dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, float x, float y, uint32_t session_id,
                               uint8_t drop_effect, std::span<const std::string> file_paths, std::string_view text = {});
-  /// Activation of a pressable or link node: Press when subscribed, else opens `href` natively.
-  bool activate(uint32_t node_id, bool wants_press, std::string_view href, float x, float y);
+  /// Activation of a pressable node: dispatches Press when subscribed.
+  bool activate(uint32_t node_id, bool wants_press, float x, float y);
   /// Scrolls the runtime offset of `node_id` by a delta (clamped to its content); the new offset,
   /// `nullopt` when the node is not a scroll container.
   std::optional<QPointF> scroll_by(uint32_t node_id, float dx, float dy);

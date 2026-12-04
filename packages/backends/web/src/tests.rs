@@ -2,7 +2,7 @@ use nve_abi::ColorRgba;
 use nve_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
 use nve_tables::tables::{
-    Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Link, Responsive,
+    Accessibility, AriaRole, DebugId, FlexDirection, Interaction, Layout, Responsive,
     ResponsiveRules, StateRules, TextContent, Transform, Typography, Visual,
 };
 use nve_tables::{RowPatch, StylePatchExt};
@@ -21,9 +21,9 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     let card1 = tx.create();
     let card2 = tx.create();
     let heading = tx.create();
-    let link = tx.create();
+    let action = tx.create();
     tx.set_children(NodeId::ROOT, &[card1, card2]);
-    tx.set_children(card1, &[heading, link]);
+    tx.set_children(card1, &[heading, action]);
 
     // Two cards with identical structural styles should deduplicate to the SAME `.n<hash>` class!
     for c in [card1, card2] {
@@ -59,8 +59,8 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     tx.edit::<TextContent>(heading).text("Hello NVE2 Web");
     tx.edit::<Typography>(heading).color(Rgba::WHITE).font_size(24.0);
     tx.edit::<DebugId>(heading).test_id("hero-title");
-    tx.edit::<Link>(link).href("https://example.com");
-    tx.edit::<TextContent>(link).text("Docs");
+    tx.edit::<Accessibility>(action).role(Some(AriaRole::Button));
+    tx.edit::<TextContent>(action).text("Docs");
     tx.commit_into(&mut changes);
 
     web.commit(&store, &changes).unwrap();
@@ -73,12 +73,12 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     web.commit(&store, &changes).unwrap();
     assert_eq!(web.composite_fast_lane_hits(), 1);
 
-    // SSR emits semantic tags (`<h1>`, `<a href=...>`) + deduplicated CSS + `@media` + `:hover`.
+    // SSR emits semantic tags (`<h1>`, `<button>`) + deduplicated CSS + `@media` + `:hover`.
     let ssr = web.render_ssr(&store);
     assert!(ssr.html.contains("<h1 "));
     assert!(ssr.html.contains("Hello NVE2 Web"));
-    assert!(ssr.html.contains("<a "));
-    assert!(ssr.html.contains("href=\"https://example.com\""));
+    assert!(ssr.html.contains("<button "));
+    assert!(ssr.html.contains("Docs"));
     assert!(ssr.html.contains("data-testid=\"hero-title\""));
     assert!(ssr.style_css.contains("cursor:pointer;"));
     assert!(ssr.style_css.contains(":hover"));
@@ -222,7 +222,6 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
 
 #[test]
 fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
-    use nve_tables::tables::LinkTarget;
     use crate::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
     // URL scheme & control-char smuggling vectors
@@ -344,31 +343,25 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         );
     }
 
-    // SSR: font-family CSS injection, </style> breakout, target="_blank" rel, and default maxlength
+    // SSR: font-family CSS injection, </style> breakout, and max_lines clamping
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut web = WebBackend::new();
     let mut tx = store.tx();
     let txt = tx.create();
-    let link = tx.create();
     let txt_clamped = tx.create();
-    tx.set_children(NodeId::ROOT, &[txt, txt_clamped, link]);
+    tx.set_children(NodeId::ROOT, &[txt, txt_clamped]);
     tx.edit::<TextContent>(txt).text("safe");
     tx.edit::<Typography>(txt)
         .font_family("Inter;}</style><script>alert(1)</script>")
         .max_lines(core::num::NonZeroU16::new(0));
     tx.edit::<TextContent>(txt_clamped).text("clamped");
     tx.edit::<Typography>(txt_clamped).max_lines(core::num::NonZeroU16::new(3));
-    tx.edit::<Link>(link)
-        .href("https://example.com")
-        .target(LinkTarget::Blank);
     tx.commit_into(&mut changes);
     web.commit(&store, &changes).unwrap();
 
     let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default());
     assert!(!doc.contains("<script>alert(1)</script>"));
-    assert!(doc.contains("target=\"_blank\""));
-    assert!(doc.contains("rel=\"noopener noreferrer\""));
     assert!(!doc.contains("-webkit-line-clamp:0;"), "None max_lines must not emit broken CSS clamp: {doc}");
     assert_eq!(
         doc.matches("display:-webkit-box").count(),
@@ -1417,9 +1410,7 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
         let tab = tx.create();
         let btn = tx.create();
         let prog = tx.create();
-        let valid_link = tx.create();
-        let bare_link = tx.create();
-        tx.set_children(NodeId::ROOT, &[tab, btn, prog, valid_link, bare_link]);
+        tx.set_children(NodeId::ROOT, &[tab, btn, prog]);
 
         tx.edit::<DebugId>(tab).id("tab-item");
         tx.edit::<Accessibility>(tab).role(Some(AriaRole::Tab));
@@ -1433,14 +1424,6 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
         tx.edit::<Interaction>(prog)
             .focusable(true)
             .tab_index(Some(-1));
-
-        tx.edit::<DebugId>(valid_link).id("valid-link");
-        tx.edit::<Link>(valid_link).href("https://example.com");
-        tx.edit::<Interaction>(valid_link).focusable(true);
-
-        tx.edit::<DebugId>(bare_link).id("bare-link");
-        tx.edit::<Link>(bare_link).href("");
-        tx.edit::<Interaction>(bare_link).focusable(true);
 
         tx.commit_into(&mut changes);
     }
@@ -1471,17 +1454,5 @@ fn ssr_effective_tab_index_emits_tabindex_only_where_needed() {
     assert!(
         prog_tag.contains("tabindex=\"-1\""),
         "explicit tab_index(-1) must be preserved: {prog_tag}"
-    );
-    let valid_link_tag = open_tag("valid-link");
-    assert!(
-        valid_link_tag.starts_with("<a ")
-            && valid_link_tag.contains("href=\"https://example.com\"")
-            && !valid_link_tag.contains("tabindex="),
-        "natively focusable <a href=...> must not emit redundant tabindex: {valid_link_tag}"
-    );
-    let bare_link_tag = open_tag("bare-link");
-    assert!(
-        bare_link_tag.starts_with("<a ") && bare_link_tag.contains("tabindex=\"0\""),
-        "<a> without non-empty href must emit tabindex=0 when focusable: {bare_link_tag}"
     );
 }

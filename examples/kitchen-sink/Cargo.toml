@@ -18,6 +18,7 @@ web = [
     "dep:nve-camera-web",
     "dep:nve-canvas-web",
     "dep:nve-image-web",
+    "dep:nve-linking-web",
     "dep:nve-svg-web",
     "dep:nve-text-input-web",
     "dep:nve-web-html-web",
@@ -30,6 +31,7 @@ nve-camera = { workspace = true }
 nve-camera-web = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }
 nve-image-web = { workspace = true, optional = true }
+nve-linking-web = { workspace = true, optional = true }
 nve-svg-web = { workspace = true, optional = true }
 nve-text-input-web = { workspace = true, optional = true }
 nve-tv = { workspace = true, optional = true }
@@ -63,6 +65,7 @@ nve-canvas-skia = { workspace = true }
 nve-canvas-web = { workspace = true }
 nve-image-skia = { workspace = true }
 nve-image-web = { workspace = true }
+nve-linking-web = { workspace = true }
 nve-svg-skia = { workspace = true }
 nve-svg-web = { workspace = true }
 nve-text-input-skia = { workspace = true }

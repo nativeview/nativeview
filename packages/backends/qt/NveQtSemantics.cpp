@@ -238,7 +238,7 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.disabled = node.interaction.disabled;
   s.hidden = a.hidden || node.visual.visibility == NVE_VISIBILITY_HIDDEN;
   s.focusable = node.interaction.focusable;
-  s.activatable = node.wants(NVE_INTERACTION_EVENT_PRESS) || !node.href.empty();
+  s.activatable = node.wants(NVE_INTERACTION_EVENT_PRESS);
   s.search = a.present && a.role == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX);
   s.modal = a.modal;
   s.live = a.live;

@@ -2,7 +2,6 @@
 #include "NveWinKeyMap.hpp"
 #include "NveWinHostWindowInternal.hpp"
 
-#include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
 
 #include <ole2.h>
@@ -416,19 +415,6 @@ void NveWinHostWindow::schedule_native_sync() {
   native_sync_posted_ = ::PostMessageW(hwnd_, WM_APP_SYNC_NATIVE_VIEWS, 0, 0) != FALSE;
 }
 
-void NveWinHostWindow::open_link(const std::string& href) {
-  if (!host::openable_link(href)) return;  // http(s) / mailto only
-  const std::wstring target = host::utf8_to_wstring_lossy(href);
-  SHELLEXECUTEINFOW info{};
-  info.cbSize = sizeof(info);
-  info.fMask = SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI;  // never block the UI thread
-  info.hwnd = hwnd_;
-  info.lpVerb = L"open";
-  info.lpFile = target.c_str();
-  info.nShow = SW_SHOWNORMAL;
-  (void)::ShellExecuteExW(&info);
-}
-
 bool NveWinHostWindow::ensure_render_target() {
   if (render_target_ != nullptr) return true;
   if (hwnd_ == nullptr || d2d_factory_ == nullptr) return false;
@@ -543,7 +529,6 @@ void NveWinHostWindow::on_key(WPARAM wparam, LPARAM lparam, bool pressed) {
   const uint32_t prev_focus = host_->focused_node();
   const KeyResult r = host_->handle_key(pressed, mk.key, mk.code, mk.flags, mk.key_code);
   if (!alive->load(std::memory_order_acquire)) return;
-  if (!r.href.empty()) open_link(r.href);
   if (r.focused_node != prev_focus) {
     sync_native_focus(r.focused_node);
     if (!alive->load(std::memory_order_acquire)) return;

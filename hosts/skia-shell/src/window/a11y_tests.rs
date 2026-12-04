@@ -1303,7 +1303,7 @@ fn hover_wire_frame_during_cursor_moved_and_leave_syncs_accesskit() {
 
 #[test]
 fn a11y_click_and_scroll_into_view_on_inline_link_dispatch_inline_glyph_center() {
-    use nve_tables::tables::{Link, Typography};
+    use nve_tables::tables::{Accessibility, AriaRole, Typography};
 
     struct InlineLinkApp {
         frame_buf: Vec<u8>,
@@ -1370,7 +1370,7 @@ fn a11y_click_and_scroll_into_view_on_inline_link_dispatch_inline_glyph_center()
         tx.edit::<Typography>(p).font_size(16.0);
         tx.edit::<TextContent>(p).text("");
         tx.edit::<TextContent>(pre).text("Read the ");
-        tx.edit::<Link>(lnk).href("/guide");
+        tx.edit::<Accessibility>(lnk).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(lnk)
             .listen(InteractionEvent::Press)
             .focusable(true);

@@ -4,7 +4,7 @@
 use dioxus_core::{AttributeValue, ElementId, WriteMutations};
 use nve_abi::SurfaceId;
 use nve_store::{Length, NodeId, NveTable};
-use nve_tables::tables::{Interaction, Layout, Link, TextContent, Visual};
+use nve_tables::tables::{DebugId, Interaction, Layout, TextContent, Visual};
 
 use super::NveMutationWriter;
 
@@ -19,9 +19,9 @@ fn direct_numeric_and_bool_attributes_avoid_string_roundtrip() {
         mtx.set_attribute("disabled", None, &AttributeValue::Bool(true), ElementId(1));
         mtx.set_attribute("tabIndex", None, &AttributeValue::Int(3), ElementId(1));
         mtx.set_attribute(
-            "href",
+            "test_id",
             None,
-            &AttributeValue::Text("https://example.com".into()),
+            &AttributeValue::Text("card-primary".into()),
             ElementId(1),
         );
         mtx.append_children(ElementId(0), 1);
@@ -36,9 +36,9 @@ fn direct_numeric_and_bool_attributes_avoid_string_roundtrip() {
     let inter = store.try_row::<Interaction>(node).unwrap();
     assert!(inter.disabled());
     assert_eq!(inter.tab_index(), Some(3));
-    assert!(store.has::<Link>(node));
-    assert_eq!(store.try_row::<Link>(node).unwrap().href(), "https://example.com");
-    // `Link` is a priority-0 container modifier and does not claim `primary_slot`.
+    assert!(store.has::<DebugId>(node));
+    assert_eq!(store.try_row::<DebugId>(node).unwrap().test_id(), "card-primary");
+    // `DebugId` is a priority-0 container modifier and does not claim `primary_slot`.
     assert_eq!(store.primary_slot(node), nve_store::TableSlot::NONE);
 }
 
@@ -90,7 +90,7 @@ fn table_attr_rerender_updates_in_place_and_typed_style_preserves_standalone_att
     struct WriterB;
     impl TableWriter for WriterB {
         fn write_to(&self, tx: &mut nve_store::Transaction<'_>, node: NodeId) {
-            tx.edit::<Link>(node).href("https://example.com");
+            tx.edit::<DebugId>(node).test_id("writer-b");
         }
     }
 

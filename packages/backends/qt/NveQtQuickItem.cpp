@@ -2,8 +2,6 @@
 // API, and the scene-graph entry points (`updatePaintNode` -> NveQtSGBuilder.cpp).
 #include "NveQtQuickInternal.hpp"
 
-#include <nve/host/urls.hpp>
-
 #include <QQuickWindow>
 #include <QtQml/qqml.h>
 
@@ -371,7 +369,6 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   v.interaction_events = node.interaction.events;
   v.wants_press = node.wants(NVE_INTERACTION_EVENT_PRESS);
   v.dom_id.assign(node.debug_id.id);
-  v.href.assign(node.href);
   v.disabled = node.interaction.disabled;
   v.tab_index = node.interaction.tab_index;
   v.captures_text_keys = node.interaction.captures_text_keys;
@@ -379,7 +376,7 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   const bool scene_focus = native_text || (active_scene() != nullptr && active_scene()->reader().facts().focusable_at(node.index) != 0u);
   v.focusable = !v.disabled && (scene_focus || node.interaction.focusable ||
                                 (v.tab_index.has_value() && *v.tab_index >= 0) ||
-                                v.wants_press || host::openable_link(v.href));
+                                v.wants_press);
   v.cursor = node.interaction.cursor;
   std::optional<host::AriaRelations> rels;
   if (node.a11y.relations != 0u) rels = host::decode_aria_relations(scene_resource(node.a11y.relations, host::kAriaRelationsKind));

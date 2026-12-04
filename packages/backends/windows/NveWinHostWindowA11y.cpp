@@ -1,8 +1,6 @@
 // `NveWinHostWindow` UI Automation bridge: scene sync and queued UIA action execution.
 #include "NveWinHostWindow.hpp"
 
-#include <nve/host/urls.hpp>
-
 #include <utility>
 
 namespace nve::win {
@@ -56,12 +54,7 @@ void NveWinHostWindow::execute_a11y_action(const WinA11yAction& action) {
     case WinA11yActionKind::Expand:
     case WinA11yActionKind::Collapse:
       if (disabled) break;
-      if (action.kind == WinA11yActionKind::Click && !v->wants(NVE_INTERACTION_EVENT_PRESS) &&
-          host::openable_link(v->href)) {
-        open_link(v->href);
-      } else {
-        (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
-      }
+      (void)host_->simulate_press(id, v->local.width * 0.5f, v->local.height * 0.5f);
       break;
     case WinA11yActionKind::Focus:
       if (disabled) break;

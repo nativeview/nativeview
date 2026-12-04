@@ -69,7 +69,6 @@ struct QuickNodeView {
   std::optional<int16_t> tab_index;
   uint8_t cursor = NVE_CURSOR_KIND_AUTO;
   std::string dom_id;
-  std::string href;
   NodeSemantics sem;
   bool synced = false;
 
@@ -91,7 +90,7 @@ struct QuickNodeView {
   [[nodiscard]] bool wants(NveInteractionEvent kind) const noexcept {
     return !disabled && (interaction_events & host::event_set_bit(kind)) != 0u;
   }
-  [[nodiscard]] bool activatable() const noexcept { return !disabled && (wants_press || !href.empty()); }
+  [[nodiscard]] bool activatable() const noexcept { return !disabled && wants_press; }
 };
 
 /// `v`'s child list or its children's paint order changed (scene graph relink + pick order).

@@ -124,7 +124,7 @@ pub fn ProgressPage() -> Element {
                         pressable {
                             test_id: "progress-to-benchmarks-link",
                             accessibility_role: "link",
-                            "href": "{bench_href}",
+                            nve_table: nve_ui::link_href_attr(bench_href),
                             nve_style: with_pressable_states(
                                 TypedStyle::new().padding_xy(14.0, 9.0).radius(8.0).bg(theme.surface.base).border(1.0, theme.border.default),
                                 &theme,

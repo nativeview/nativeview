@@ -116,9 +116,8 @@ void NveQtQuickItem::Impl::release(QPointF pos) {
   QuickNodeView* target = nearest(hit, [pressed](const QuickNodeView& v) { return v.id == pressed; });
   if (pressed == 0u || target == nullptr || !target->activatable()) return;  // released elsewhere
   const QPointF local = pos - origin_of(*target);
-  const std::string href = target->href;
   // May destroy records: touch nothing afterwards.
-  (void)activate(pressed, target->wants_press, href, static_cast<float>(local.x()), static_cast<float>(local.y()));
+  (void)activate(pressed, target->wants_press, static_cast<float>(local.x()), static_cast<float>(local.y()));
 }
 
 void NveQtQuickItem::Impl::hover(QPointF pos, bool inside) {
@@ -281,7 +280,7 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
   if (!captures_text) {
     const bool is_enter = k == Qt::Key_Return || k == Qt::Key_Enter;
     if (f->activatable() && (is_enter || (k == Qt::Key_Space && f->wants_press))) {
-      (void)activate(f->id, f->wants_press, f->href, static_cast<float>(f->local.width() * 0.5),
+      (void)activate(f->id, f->wants_press, static_cast<float>(f->local.width() * 0.5),
                      static_cast<float>(f->local.height() * 0.5));
       return true;
     }

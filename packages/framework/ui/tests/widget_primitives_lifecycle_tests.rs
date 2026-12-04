@@ -16,7 +16,8 @@ use nve_dioxus::prelude::*;
 use nve_gauge::{Gauge as GaugeTable, GaugeRow};
 use nve_progress::{Progress as ProgressTable, ProgressRow};
 use nve_store::{Length, Transaction};
-use nve_tables::tables::{Interaction, Layout, Link, Visual};
+use nve_linking::Link;
+use nve_tables::tables::{Interaction, Layout, Visual};
 #[cfg(feature = "overlays")]
 use nve_ui::Tooltip;
 use nve_ui::{

@@ -35,7 +35,7 @@ pub use ctx::WebSystemCommitCtx;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
-pub(crate) use ssr::write_core_ssr_attrs;
+pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
 pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 

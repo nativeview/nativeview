@@ -16,8 +16,9 @@ use nve_dioxus::prelude::*;
 use nve_gauge::Gauge as GaugeTable;
 use nve_progress::Progress as ProgressTable;
 use nve_store::{Length, NodeId, Rgba, Transaction};
+use nve_linking::Link;
 use nve_tables::tables::{
-    Accessibility, AriaRole, Interaction, Layout, Link, Position, Typography, Visual,
+    Accessibility, AriaRole, Interaction, Layout, Position, Typography, Visual,
 };
 use nve_toggle::Toggle as ToggleTable;
 #[cfg(feature = "overlays")]

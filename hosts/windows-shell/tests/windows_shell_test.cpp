@@ -72,7 +72,7 @@ void test_counter_model_and_events() {
   const int changes_before = changes;
   const auto [ix, iy] = center(host, CounterApp::kIncrement);
   const PressResult pressed = host.press_at(ix, iy);
-  NVE_CHECK(pressed.node_id == CounterApp::kIncrement && pressed.dispatched && pressed.changed && pressed.href.empty());
+  NVE_CHECK(pressed.node_id == CounterApp::kIncrement && pressed.dispatched && pressed.changed);
   NVE_CHECK(text_of(host, CounterApp::kCount) == "Count: 1" && tree.find(CounterApp::kCount) == count_view);
   const uint64_t delta = tree.updated_count() - before;
   NVE_CHECK(delta >= 1u && delta <= 3u && changes > changes_before);

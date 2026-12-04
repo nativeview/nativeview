@@ -7,8 +7,10 @@ description = "Browser Web Linking provider (NVE_MOD_LINKING_SERVICE_ID) with st
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-backend-web = { workspace = true }
 nve-host-services = { workspace = true }
 nve-linking = { workspace = true }
+nve-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -21,6 +23,8 @@ name = "linking_web_bench"
 harness = false
 
 [dev-dependencies]
+nve-engine = { workspace = true }
+nve-tables = { workspace = true }
 nve-test-support = { workspace = true }
 
 [lints]

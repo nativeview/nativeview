@@ -4,14 +4,11 @@
 
 #include <nve/generated/nve_scene_facts.generated.hpp>
 #include <nve/host/drag_events.hpp>
-#include <nve/host/urls.hpp>
 
-#include <QDesktopServices>
 #include <QKeyEvent>
 #include <QMetaObject>
 #include <QObject>
 #include <QTimer>
-#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -464,13 +461,8 @@ bool QtHost::dispatch_external_drag(uint32_t node_id, NveDragDropEvent kind, flo
   return ok;
 }
 
-bool QtHost::activate(uint32_t node_id, bool wants_press, std::string_view href, float x, float y) {
-  if (wants_press) return simulate_press(node_id, x, y);
-  // Only `http(s):` / `mailto:` (never `file:`, custom schemes, or bare paths `fromUserInput`
-  // would turn into local files).
-  if (!host::openable_link(href)) return false;
-  const QUrl url(QString::fromUtf8(href.data(), static_cast<qsizetype>(href.size())), QUrl::StrictMode);
-  return url.isValid() && QDesktopServices::openUrl(url);
+bool QtHost::activate(uint32_t node_id, bool wants_press, float x, float y) {
+  return wants_press && simulate_press(node_id, x, y);
 }
 
 std::optional<QPointF> QtHost::scroll_by(uint32_t node_id, float dx, float dy) {

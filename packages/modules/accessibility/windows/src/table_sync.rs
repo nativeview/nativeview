@@ -8,7 +8,7 @@ use nve_abi::NveNodeRow;
 use nve_codec::ByteReader;
 use nve_store::{FlatResource, NodeId, NveTable, RowPatch, StrProp, TxCore, ValidatedWords};
 use nve_tables::tables::{
-    Accessibility, AriaRelations, DebugId, Interaction, Layout, Link, Overlay, Scroll, TextContent,
+    Accessibility, AriaRelations, DebugId, Interaction, Layout, Overlay, Scroll, TextContent,
     TextInput, Transform, Visual,
 };
 
@@ -157,7 +157,6 @@ pub(crate) struct BoundA11yTables<'a> {
     pub(crate) debug_id: Option<TableBinding<'a>>,
     pub(crate) text_content: Option<TableBinding<'a>>,
     pub(crate) text_input: Option<TableBinding<'a>>,
-    pub(crate) link: Option<TableBinding<'a>>,
     pub(crate) overlay: Option<TableBinding<'a>>,
 }
 
@@ -178,7 +177,6 @@ impl<'a> BoundA11yTables<'a> {
                 debug_id: TableBinding::bind::<DebugId>(tables),
                 text_content: TableBinding::bind::<TextContent>(tables),
                 text_input: TableBinding::bind::<TextInput>(tables),
-                link: TableBinding::bind::<Link>(tables),
                 overlay: TableBinding::bind::<Overlay>(tables),
             }
         }
@@ -363,9 +361,6 @@ pub(crate) fn sync_all_tables(
         sync_str_prop(tx, id, text_slab, w, TextInput::VALUE);
         sync_str_prop(tx, id, text_slab, w, TextInput::PLACEHOLDER);
         sync_str_prop(tx, id, text_slab, w, TextInput::PATTERN);
-    }
-    if let Some(w) = sync_table_scalars::<Link>(tx, id, node_idx, row, bound.link, patch_words) {
-        sync_str_prop(tx, id, text_slab, w, Link::HREF);
     }
     if let Some(w) =
         sync_table_scalars::<Overlay>(tx, id, node_idx, row, bound.overlay, patch_words)

@@ -1,6 +1,6 @@
 //! `Scroll`, `TextInput`, and `Link` sparse tables.
 
-use nve_store::{word_flags, NveTable, Str, WordEnum};
+use nve_store::{NveTable, Str, WordEnum};
 
 use crate::input_hints::{AutofillHint, InputMode};
 
@@ -199,35 +199,4 @@ pub struct TextInput {
     /// Optional maximum character length (`None` = unconstrained).
     #[effect(semantics)]
     pub max_length: Option<u16>,
-}
-
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
-pub enum LinkTarget {
-    #[default]
-    Default = 0,
-    Blank = 1,
-    Self_ = 2,
-    Parent = 3,
-}
-
-word_flags! {
-    /// Hyperlink `rel` relationship flags packed into 3 bits.
-    pub struct LinkRel(u8) {
-        const NOOPENER = 1 << 0;
-        const NOREFERRER = 1 << 1;
-        const NOFOLLOW = 1 << 2;
-    }
-}
-
-/// Cross-platform hyperlink target (`<a>` on web, URL opener / link semantics on native).
-#[derive(NveTable)]
-#[nve_table(name = "nve.link", storage = "sparse", flags = "publish")]
-pub struct Link {
-    #[effect(realize, semantics)]
-    pub href: Str,
-    #[effect(semantics)]
-    pub target: LinkTarget,
-    #[effect(semantics)]
-    pub rel: LinkRel,
 }

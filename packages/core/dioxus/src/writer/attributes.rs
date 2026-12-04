@@ -8,8 +8,7 @@ use dioxus_core::{AttributeValue, ElementId};
 use nve_tables::input_hints::{AutofillHint, InputMode};
 use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
-    InputKind, Interaction, Link, LinkRel, LinkTarget, Responsive, Scroll, TextInput, Typography,
-    UserSelect, Visual,
+    InputKind, Interaction, Responsive, Scroll, TextInput, Typography, UserSelect, Visual,
 };
 use nve_store::{NodeId, TableSet};
 
@@ -213,30 +212,6 @@ impl StoreMutationTx<'_, '_> {
                     self.tx.edit::<Typography>(node).user_select(mode);
                 }
             }
-            "href" => {
-                self.tx.edit::<Link>(node).href(value);
-            }
-            "target" => {
-                let target = match value.trim() {
-                    "_blank" => LinkTarget::Blank,
-                    "_self" => LinkTarget::Self_,
-                    "_parent" => LinkTarget::Parent,
-                    _ => LinkTarget::Default,
-                };
-                self.tx.edit::<Link>(node).target(target);
-            }
-            "rel" => {
-                let mut rel = LinkRel::EMPTY;
-                for tok in value.split_ascii_whitespace() {
-                    match tok {
-                        "noopener" => rel |= LinkRel::NOOPENER,
-                        "noreferrer" => rel |= LinkRel::NOREFERRER,
-                        "nofollow" => rel |= LinkRel::NOFOLLOW,
-                        _ => {}
-                    }
-                }
-                self.tx.edit::<Link>(node).rel(rel);
-            }
             "value" => {
                 self.tx.edit::<TextInput>(node).value(value);
             }
@@ -351,15 +326,6 @@ impl StoreMutationTx<'_, '_> {
                         .show_on_widths(0)
                         .show_on_env(0);
                 }
-            }
-            "href" if self.tx.store().has::<Link>(node) => {
-                self.tx.edit::<Link>(node).href("");
-            }
-            "target" if self.tx.store().has::<Link>(node) => {
-                self.tx.edit::<Link>(node).target(LinkTarget::Default);
-            }
-            "rel" if self.tx.store().has::<Link>(node) => {
-                self.tx.edit::<Link>(node).rel(LinkRel::EMPTY);
             }
             "user-select" | "userSelect" | "user_select"
                 if self.tx.store().has::<Typography>(node) =>

@@ -10,7 +10,6 @@
 #include <nve/host/drag_events.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
 
-#include <QDesktopServices>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QDragEnterEvent>
@@ -35,14 +34,6 @@ namespace {
 using namespace nve::qt;
 using namespace nve::qt::test;
 namespace h = nve::host;
-
-class UrlSink : public QObject {
-  Q_OBJECT
- public:
-  std::vector<QUrl> opened;
- public slots:
-  void open(const QUrl& url) { opened.push_back(url); }
-};
 
 [[maybe_unused]] void type(QWidget* w, Qt::Key key, const QString& text) {
   QKeyEvent ev(QEvent::KeyPress, key, Qt::NoModifier, text);
@@ -355,9 +346,11 @@ void test_pointer_cursor_links_and_removal() {
              NVE_INTERACTION_EVENT_POINTER_MOVE});
   w.set(kHover, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_GRAB);
   text_node(w, kLink, "docs");
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_CURSOR, NVE_CURSOR_KIND_POINTER);
+  subscribe(w, kLink, {NVE_INTERACTION_EVENT_PRESS});
   text_node(w, kPressLink, "app link");
-  (void)w.set_str(kPressLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com/never");
+  w.set(kPressLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
   subscribe(w, kPressLink, {NVE_INTERACTION_EVENT_PRESS});
   w.create(kSelfRemove);
   size_node(w, kSelfRemove, 30.0f, 30.0f);
@@ -374,8 +367,6 @@ void test_pointer_cursor_links_and_removal() {
     }
   };
 
-  UrlSink sink;
-  QDesktopServices::setUrlHandler(QStringLiteral("https"), &sink, "open");
   NveQtWidget widget;
   QtHost& host = widget.host();
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
@@ -404,13 +395,12 @@ void test_pointer_cursor_links_and_removal() {
   QApplication::sendEvent(widget.nativeWidgetForNodeId(kText), &enter);
   NVE_CHECK(app.count(NVE_INTERACTION_EVENT_POINTER_ENTER) == 1u);
 
-  // A link without a Press subscription opens natively; with one, the app gets Press instead.
+  // Pressable links deliver Press to the app and expose QAccessible::Link.
   click(widget.nativeWidgetForNodeId(kLink), QPointF(2, 2));
-  NVE_CHECK(sink.opened.size() == 1u && sink.opened[0] == QUrl("https://example.com/docs"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kLink) == 1u);
   NVE_CHECK(widget.accessibilityInfoForNodeId(kLink)->role == QAccessible::Link);
   click(widget.nativeWidgetForNodeId(kPressLink), QPointF(2, 2));
-  NVE_CHECK(sink.opened.size() == 1u && app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
-  QDesktopServices::unsetUrlHandler(QStringLiteral("https"));
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kPressLink) == 1u);
 
   // A press whose handler removes the pressed node: the widget dies later, safely.
   QPointer<QWidget> doomed = widget.nativeWidgetForNodeId(kSelfRemove);
@@ -583,5 +573,3 @@ void nve_test_qt_input_and_scroll() {
   test_pointer_cursor_links_and_removal();
   test_external_drag_and_drop();
 }
-
-#include "qt_shell_input_scroll_test.moc"

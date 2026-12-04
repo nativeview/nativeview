@@ -35,7 +35,6 @@ NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
-    case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
     case nve::host::NodeKind::View:
     case nve::host::NodeKind::TextInput: return NodeKind::Container;
   }
@@ -99,16 +98,8 @@ NodeView node_view(const NodeData &n) {
       break;
     case nve::host::NodeKind::View:
       break;
-    case nve::host::NodeKind::Link:
-      if (n.paragraph.has_value()) {
-        v.kind = NodeKind::Text;
-        v.text = n.text;
-        v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
-        a.label = v.text;
-      }
-      break;
   }
-  v.interactive = n.has_link || n.kind == nve::host::NodeKind::Link || n.wants(NVE_INTERACTION_EVENT_PRESS);
+  v.interactive = n.wants(NVE_INTERACTION_EVENT_PRESS);
   v.drag_events = n.drag_drop.events;
   v.drag_accept = n.drag_drop.accept;
   v.drop_effect = n.drag_drop.drop_effect;
@@ -175,9 +166,6 @@ uint16_t core_node_subtag(const nve::host::SceneReader &scene,
     case nve::host::NodeKind::TextInput: kind = NodeKind::Container; break;
     case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
     case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
-    case nve::host::NodeKind::Link:
-      kind = scene.paragraph_of(index) != nullptr ? NodeKind::Text : NodeKind::Container;
-      break;
     case nve::host::NodeKind::View: kind = NodeKind::Container; break;
   }
   bool selectable = false;

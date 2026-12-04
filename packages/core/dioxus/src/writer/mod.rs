@@ -24,8 +24,8 @@ use dioxus_core::{AnyValue, ElementId, TemplateAttribute, TemplateNode};
 use nve_abi::SurfaceId;
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
-    self, AriaRole, FontStyle, Interaction, Link, Scroll, TextContent, TextDecoration,
-    TextInput, Typography, VerticalAlign,
+    self, AriaRole, FontStyle, Interaction, Scroll, TextContent, TextDecoration, TextInput,
+    Typography, VerticalAlign,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, Transaction};
 
@@ -93,7 +93,7 @@ pub struct NveMutationWriter {
     pub(crate) attached_tables: NodeSlotTable<TableAttrList>,
     /// Tracks active [`TypedStyle`] by `Rc` so updates diff cleanly with zero deep clones.
     pub(crate) typed_styles: NodeSlotTable<StoredTypedStyle>,
-    /// Tracks nodes whose static RSX tag (`pressable`/`button`/`a`) defaults to `CursorKind::Pointer`
+    /// Tracks nodes whose static RSX tag (`pressable`/`button`) defaults to `CursorKind::Pointer`
     /// so clearing an overriding `TypedStyle::cursor` restores the tag default instead of `Auto`.
     pub(crate) default_pointer_nodes: NodeSlotTable<()>,
     /// Tracks numeric standalone style attributes (`width`, `padding`, `opacity`, `z-index`, ...).
@@ -403,7 +403,7 @@ impl StoreMutationTx<'_, '_> {
         self.replay_standalone_styles(node, layers);
     }
 
-    /// Restores the tag's default pointer cursor (`pressable`/`button`/`a`) after a `TypedStyle`
+    /// Restores the tag's default pointer cursor (`pressable`/`button`) after a `TypedStyle`
     /// update or clear dropped an explicit cursor override.
     #[inline]
     pub(crate) fn restore_tag_default_cursor(&mut self, node: NodeId) {
@@ -437,13 +437,6 @@ impl StoreMutationTx<'_, '_> {
                 self.tx
                     .edit::<tables::Accessibility>(node)
                     .role(Some(AriaRole::Button));
-                self.default_pointer_nodes.insert(node, ());
-            }
-            "a" => {
-                let _ = self.tx.edit::<Link>(node);
-                self.tx
-                    .edit::<Interaction>(node)
-                    .cursor(CursorKind::Pointer);
                 self.default_pointer_nodes.insert(node, ());
             }
             "b" | "strong" => {

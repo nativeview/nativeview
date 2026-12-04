@@ -58,7 +58,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
 
   w.create(kLink);
   sized(w, kLink, 100.0f, 24.0f);
-  (void)w.set_str(kLink, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev/docs");
+  w.set(kLink, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_LINK);
+  w.set_bool(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_events(kLink, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
 
   w.create(kInput);
   sized(w, kInput, 140.0f, 30.0f);
@@ -91,11 +93,9 @@ void test_keyboard_focus_tab_modal_and_activation() {
   NVE_CHECK(host.handle_key(true, "Tab", "Tab", NVE_EVENT_FLAG_MOD_SHIFT, 9u).focused_node == kInput);
   NVE_CHECK(host.handle_key(true, "Tab", "Tab", NVE_EVENT_FLAG_MOD_SHIFT, 9u).focused_node == kLink);
 
-  // Enter on focused link opens href; Space does NOT open link; on button dispatches Press.
-  const KeyResult link_space = host.handle_key(true, " ", "Space", 0u, 32u);
-  NVE_CHECK(link_space.href.empty());
+  // Enter on focused pressable link dispatches Press.
   const KeyResult link_act = host.handle_key(true, "Enter", "Enter", 0u, 13u);
-  NVE_CHECK(link_act.handled && link_act.href == "https://nve.dev/docs");
+  NVE_CHECK(link_act.handled && link_act.dispatched);
 
   // `dispatch_focus(kInput, true)` while `kBtnA` is focused must emit Blur to `kBtnA` first.
   NVE_CHECK(host.set_focused_node(kBtnA) || host.focused_node() == kBtnA);

@@ -39,9 +39,8 @@ struct GtkNodeView {
   NveLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
   float css_border_width = 0.0f;
   GtkNodeSemantics sem;
-  std::string href;
 
-  // Press / link activation / keyboard & focus / drag-and-drop.
+  // Press / keyboard & focus / drag-and-drop.
   GtkGesture* click = nullptr;
   GtkDropTarget* drop_target = nullptr;
   uint32_t drag_events = 0u;

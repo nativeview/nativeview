@@ -127,9 +127,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
     case WM_LBUTTONUP: {
       const auto alive = alive_;
       ::ReleaseCapture();
-      const PressResult r = host_->pointer_up(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
-      if (!alive->load(std::memory_order_acquire)) return 0;
-      if (!r.href.empty()) open_link(r.href);
+      (void)host_->pointer_up(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
       return 0;
     }
     case WM_MOUSEWHEEL: on_wheel(wparam, lparam, false); return 0;

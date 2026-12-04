@@ -156,7 +156,6 @@ struct QtNodeView {
   bool top_layer = false;
   NodeSemantics sem;
   std::string dom_id;
-  std::string href;
   uint32_t interaction_events = 0u;
   uint32_t drag_events = 0u;
   uint8_t drag_accept = 0u;

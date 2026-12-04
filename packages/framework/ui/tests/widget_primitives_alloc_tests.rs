@@ -8,7 +8,8 @@ use std::hint::black_box;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_store::{NodeId, Transaction};
-use nve_tables::tables::{Link, Visual};
+use nve_linking::Link;
+use nve_tables::tables::Visual;
 use nve_test_support::count_allocs;
 use nve_ui::{
     AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,

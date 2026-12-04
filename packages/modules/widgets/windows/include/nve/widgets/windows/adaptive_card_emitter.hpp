@@ -1,14 +1,8 @@
-// Portable `nve::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter.
-//
-// Lowering rules (`docs/design/widgets.md` §3.1, §3.2 #3, §3.3):
-// - Maps `WidgetSize::{Small,Medium,Large}` 1:1 to `WidgetFamily` (`ExtraLarge`/`Accessory*`
-//   cleanly rejected by default or degraded when `allow_degraded_family = true`).
-// - Dispatches registered module tables (`svg`, `gauge`, `progress`, `date-text`, `toggle`) via an
-//   immutable `TableAdapterMap` (`Key64 -> TableAdapterFn`); unconditionally skips `nve.toggle`
-//   fallback descendants and NEVER emits `Input.Toggle`.
-// - Enforces `MAX_WIDGET_TREE_DEPTH = 8`, `MAX_ADAPTIVE_CARD_BYTES = 24 KiB`, `wrap: true` (unless
-//   `WhiteSpace::NoWrap`), explicit `style` paired with every `showBorder: true`, and rejects
-//   `ms-appx:///` and inline raw raster bitmaps.
+// Portable `nve::host::SceneReader` -> Windows 11 Adaptive Cards 1.5 JSON emitter (`docs/design/widgets.md`).
+// Maps `WidgetSize` 1:1 to `WidgetFamily` (optional degraded fallback), dispatches module tables
+// (`svg`, `gauge`, `progress`, `date-text`, `toggle`) via immutable `TableAdapterMap` (never emits
+// `Input.Toggle`), and enforces depth (8), size (24 KiB), `wrap: true`, explicit border `style`,
+// and rejection of `ms-appx:///` and inline raw raster bitmaps.
 #pragma once
 
 #include <cstddef>
@@ -24,6 +18,7 @@
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>
 #include <nve/image/nve_image_tables.generated.h>
+#include <nve/linking/nve_linking_tables.generated.h>
 #include <nve/media_fit/nve_media_fit_values.generated.h>
 #include <nve/widgets/nve_widgets_tables.generated.h>
 #include <nve/widgets/windows/color_map.hpp>

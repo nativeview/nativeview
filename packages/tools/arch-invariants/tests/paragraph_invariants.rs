@@ -21,8 +21,8 @@ use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{ChangeSet, Length, NodeStore, Rgba, RowPatch};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::tables::{
-    Direction, Display, Interaction, Layout, Link, StateRules, TextContent, TextDecoration,
-    Typography, Visibility, Visual,
+    Accessibility, AriaRole, Direction, Display, Interaction, Layout, StateRules, TextContent,
+    TextDecoration, Typography, Visibility, Visual,
 };
 
 /// Enforces [INV:no-legacy-single-run-text-abi].
@@ -74,7 +74,8 @@ fn inline_nodes_create_zero_layout_boxes_and_runs_partition_utf8_text() {
         tx.set_children(a, &[b]);
         tx.edit::<Layout>(p).width(Length::points(320.0));
         tx.edit::<TextContent>(p).text("");
-        tx.edit::<Link>(a).href("/docs");
+        tx.edit::<Accessibility>(a).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(a).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<Typography>(a).font_family("monospace");
         tx.edit::<TextContent>(b).text("Café 🚀 مرحبا ");
         tx.edit::<Visual>(hid).visibility(Visibility::Hidden);
@@ -232,9 +233,10 @@ fn inline_hover_toggle_causes_zero_relayout_and_single_chunk_repaint() {
             .set(Typography::COLOR, Rgba::rgb(220, 38, 38))
             .set(Typography::TEXT_DECORATION, TextDecoration::UNDERLINE);
         let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, hover)]);
-        tx.edit::<Link>(b).href("/docs");
+        tx.edit::<Accessibility>(b).role(Some(AriaRole::Link));
         tx.edit::<Interaction>(b)
             .cursor(CursorKind::Pointer)
+            .focusable(true)
             .state_rules(Some(rules));
         tx.edit::<TextContent>(b).text("here");
         tx.commit_into(&mut changes);
@@ -281,7 +283,8 @@ fn bidi_paragraph_hit_test_never_clamps_trailing_whitespace() {
         tx.edit::<Typography>(p).font_size(16.0);
         tx.edit::<TextContent>(p).text("");
         tx.edit::<TextContent>(l1).text("Hi ");
-        tx.edit::<Link>(rtl).href("/rtl");
+        tx.edit::<Accessibility>(rtl).role(Some(AriaRole::Link));
+        tx.edit::<Interaction>(rtl).cursor(CursorKind::Pointer).focusable(true);
         tx.edit::<TextContent>(rtl).text("مرحبا");
         tx.commit_into(&mut changes);
         (p, rtl)

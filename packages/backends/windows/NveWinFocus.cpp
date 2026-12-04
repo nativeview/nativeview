@@ -3,8 +3,6 @@
 // scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
 #include "NveWinHost.hpp"
 
-#include <nve/host/urls.hpp>
-
 #include <algorithm>
 #include <utility>
 #include <vector>
@@ -19,8 +17,7 @@ bool is_tab_focusable(const NveWinVisualTree& tree, const WinNodeVisual& v) noex
   return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
          (v.interaction.tab_index.has_value() && *v.interaction.tab_index >= 0) ||
          v.wants(NVE_INTERACTION_EVENT_PRESS) || v.wants(NVE_INTERACTION_EVENT_FOCUS) ||
-         v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) || v.wants(NVE_INTERACTION_EVENT_KEY_UP) ||
-         host::openable_link(v.href);
+         v.wants(NVE_INTERACTION_EVENT_KEY_DOWN) || v.wants(NVE_INTERACTION_EVENT_KEY_UP);
 }
 
 bool is_node_shown(const WinNodeVisual& v) noexcept {
@@ -190,9 +187,6 @@ KeyResult NveWinHost::handle_key(bool pressed, std::string_view key, std::string
         r.dispatched = true;
         r.handled = true;
         if (!alive->load(std::memory_order_acquire)) return r;
-      } else if (key == "Enter" && host::openable_link(fv->href)) {
-        r.href = fv->href;
-        r.handled = true;
       }
     }
   }

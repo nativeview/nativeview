@@ -8,7 +8,6 @@
 #include <nve/host/core_resources.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
-#include <nve/host/urls.hpp>
 #include <nve/host/glib_helpers.hpp>
 
 #include <atomic>
@@ -75,7 +74,7 @@ struct GtkHostConfig {
 /// Native GTK4 host: one `libnve_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
 /// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Scroll →
-/// `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`), plus opt-in
+/// `GtkScrolledWindow`, plus opt-in
 /// `GtkNativeViewComponent` plugins. Scoped CSS for visuals and inherited typography, GTK
 /// accessible roles/properties/states, Pango text measurement fed to layout, press / focus /
 /// scroll / table events, live resize, and hot-reload / paired / app-state lifecycles.

@@ -8,15 +8,23 @@ use nve_abi::{DragPayload, NodeId};
 use nve_engine::drag::{
     build_internal_drag_payload, DragPayloadContributor, DragPayloadRegistry,
 };
-use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{Accessibility, Link, TextContent};
+use nve_store::{ChangeSet, NodeStore, NveTable, Str};
+use nve_tables::tables::{Accessibility, TextContent};
 use nve_test_support::count_allocs;
 
-struct LinkDragContributor;
-impl DragPayloadContributor for LinkDragContributor {
+#[derive(NveTable)]
+#[nve_table(name = "nve.test.uri_item", storage = "sparse")]
+#[allow(dead_code)]
+struct DummyUriItem {
+    #[effect(semantics)]
+    pub uri: Str,
+}
+
+struct UriItemDragContributor;
+impl DragPayloadContributor for UriItemDragContributor {
     fn contribute(&self, store: &NodeStore, node: NodeId) -> Option<DragPayload> {
-        let href = store.try_row::<Link>(node)?.href();
-        (!href.is_empty()).then(|| build_internal_drag_payload("text/uri-list", href))
+        let uri = store.try_row::<DummyUriItem>(node)?.uri();
+        (!uri.is_empty()).then(|| build_internal_drag_payload("text/uri-list", uri))
     }
 }
 
@@ -47,7 +55,7 @@ fn empty_registry_is_compact_and_zero_alloc() {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     let node = tx.create();
-    tx.edit::<Link>(node).href("https://nve.dev");
+    tx.edit::<DummyUriItem>(node).uri("https://nve.dev");
     tx.commit_into(&mut changes);
 
     let reg = DragPayloadRegistry::new();
@@ -78,15 +86,15 @@ fn registered_contributors_supply_drag_payload_in_order_and_respect_explicit_dat
     let text_node = tx.create();
     let both_node = tx.create();
     let plain_node = tx.create();
-    tx.edit::<Link>(link_node).href("https://example.test/docs");
+    tx.edit::<DummyUriItem>(link_node).uri("https://example.test/docs");
     tx.edit::<Accessibility>(labeled_node).label("https://example.test/hero.png");
     tx.edit::<TextContent>(text_node).text("Hello drag");
-    tx.edit::<Link>(both_node).href(""); // empty -> falls through to TextContent
+    tx.edit::<DummyUriItem>(both_node).uri(""); // empty -> falls through to TextContent
     tx.edit::<TextContent>(both_node).text("Fallback text");
     tx.commit_into(&mut changes);
 
     let mut reg = DragPayloadRegistry::new();
-    assert!(!reg.register(Link::slot(), Arc::new(LinkDragContributor)));
+    assert!(!reg.register(DummyUriItem::slot(), Arc::new(UriItemDragContributor)));
     assert!(!reg.register(Accessibility::slot(), Arc::new(A11yDragContributor)));
     assert!(!reg.register(TextContent::slot(), Arc::new(TextDragContributor)));
     assert_eq!(reg.len(), 3);

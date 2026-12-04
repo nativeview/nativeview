@@ -63,13 +63,6 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/core/host-cxx/include/nve/host/urls.hpp",
-        name: "MAX_URL_BYTES",
-        count: 1,
-        retired_by: None,
-        why: "openable_link URL length cap in core host-cxx; deep-link policy lives in packages/modules/linking",
-    },
-    PolicyConstantException {
         path: "packages/modules/svg/windows/include/nve/svg/windows/adaptive_card.hpp",
         name: "VIDEO_MAX_URI_BYTES",
         count: 1,

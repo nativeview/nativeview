@@ -30,7 +30,6 @@ struct PressResult {
   uint32_t node_id = 0u;  // the pressed node (0: nothing pressable there)
   bool dispatched = false;
   bool changed = false;   // the press re-rendered the scene
-  std::string href;       // a link nobody intercepts that may open natively (`host::openable_link`)
 };
 
 /// Outcome of surface-level keyboard handling (`handle_key`).
@@ -39,7 +38,6 @@ struct KeyResult {
   bool dispatched = false;
   bool changed = false;
   uint32_t focused_node = 0u;  // active focused node after handling (e.g. Tab traversal)
-  std::string href;            // openable link activated via Enter / Space
 };
 
 /// One `libnve_runtime` surface (`HostSession`) mirrored into the portable `NveWinVisualTree`:

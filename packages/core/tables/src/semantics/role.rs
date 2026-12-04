@@ -6,21 +6,18 @@ use nve_abi::{InteractionEvent, NodeId};
 use nve_store::NodeStore;
 
 use crate::tables::{
-    Accessibility, AriaRole, InputKind, Interaction, Link, Scroll, TextContent, TextInput,
+    Accessibility, AriaRole, InputKind, Interaction, Scroll, TextContent, TextInput,
     TextInputRef, is_node_display_none, is_password_input,
 };
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
 
-/// Returns `true` when an inline descendant `id` carries semantic/interactive meaning (`Link`,
-/// explicit `Accessibility` role/label, or pressable/focusable `Interaction`).
+/// Returns `true` when an inline descendant `id` carries semantic/interactive meaning (explicit
+/// `Accessibility` role/label, or pressable/focusable `Interaction`).
 #[inline]
 pub fn is_semantic_inline_node(store: &NodeStore, id: NodeId) -> bool {
     if !store.is_inline(id) {
         return false;
-    }
-    if store.has::<Link>(id) {
-        return true;
     }
     if store
         .try_row::<Accessibility>(id)
@@ -221,7 +218,6 @@ pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bo
     if store
         .try_row::<TextInput>(id)
         .is_some_and(|ti| ti.input_kind() != InputKind::Hidden)
-        || store.has::<Link>(id)
     {
         return true;
     }
@@ -276,9 +272,6 @@ fn resolve_role(store: &NodeStore, id: NodeId, refine_paragraph: bool) -> Resolv
     }
     if let Some(ti) = text_input {
         return text_input_resolved_role(ti);
-    }
-    if store.has::<Link>(id) {
-        return ResolvedRole::aria(AriaRole::Link);
     }
     if store.has::<Scroll>(id) {
         return ResolvedRole::aria(AriaRole::ScrollArea);

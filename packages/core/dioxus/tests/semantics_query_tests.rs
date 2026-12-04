@@ -29,8 +29,8 @@ fn SemanticFormApp() -> Element {
                 aria_pressed: "true",
                 text { "Save Changes" }
             }
-            a {
-                href: "https://example.com/docs",
+            pressable {
+                accessibility_role: "link",
                 text { "Read Docs" }
             }
             view {

@@ -118,7 +118,7 @@ pub fn DevAndBenchProgression() -> Element {
                             pressable {
                                 test_id: "landing-progress-cta",
                                 accessibility_role: "link",
-                                "href": "{progress_href}",
+                                nve_table: nve_ui::link_href_attr(progress_href),
                                 nve_style: with_pressable_states(
                                     TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
                                     &theme,
@@ -134,7 +134,7 @@ pub fn DevAndBenchProgression() -> Element {
                             pressable {
                                 test_id: "landing-benchmarks-cta",
                                 accessibility_role: "link",
-                                "href": "{benchmarks_href}",
+                                nve_table: nve_ui::link_href_attr(benchmarks_href),
                                 nve_style: with_pressable_states(
                                     TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
                                     &theme,

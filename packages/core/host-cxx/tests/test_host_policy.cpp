@@ -27,21 +27,6 @@ void set_env(const char* name, const char* value) {
 #endif
 }
 
-void test_openable_link() {
-  for (const char* ok : {"https://example.com", "http://example.com/a?b=c#d", "HTTPS://EXAMPLE.COM/", "mailto:a@b.c",
-                         "MailTo:someone@example.com?subject=hi", "https://[::1]:8080/x"}) {
-    CHECK(openable_link(ok));
-  }
-  for (const char* bad : {"", "file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "C:\\Windows\\calc.exe",
-                          "\\\\server\\share\\x", "ms-settings:privacy", "vbscript:x", "https:example.com",
-                          "https:///evil", "https://\\\\server", "http//example.com", "mailto:", "1http://x",
-                          "https://example.com/\nfile:x", "data:text/html,<b>x</b>", "ftp://example.com",
-                          "shell:startup", "/usr/bin/open", "x-https://example.com"}) {
-    CHECK(!openable_link(bad));
-  }
-  CHECK(!openable_link(std::string(9000u, 'a').insert(0, "https://")));
-}
-
 void test_local_file_path() {
   const auto path = [](const char* url) { return std::string(local_file_path(url).value_or("<none>")); };
   CHECK(path("/tmp/a.png") == "/tmp/a.png");
@@ -83,10 +68,8 @@ void test_policies_are_locale_independent() {
   for (const char* name : {"tr_TR.ISO8859-9", "tr_TR.ISO-8859-9", "tr_TR.UTF-8", "tr_TR"}) {
     if (std::setlocale(LC_ALL, name) != nullptr) break;
   }
-  CHECK(openable_link("HTTPS://EXAMPLE.COM") && openable_link("MAILTO:a@b.c") && openable_link("hTtP://x"));
   CHECK(local_file_path("FILE://LOCALHOST/tmp/a.png").value_or("") == "/tmp/a.png");
   // Bytes >= 0x80 are never letters, whatever the locale says.
-  CHECK(!openable_link("\xC4\xB1https://x") && !openable_link("h\xFDttp://x"));
   CHECK(!local_file_path("\xC9:\\x.png") && !local_file_path("file://LOCALHOS\xDD/x.png"));
   std::setlocale(LC_ALL, "C");
 }
@@ -326,7 +309,6 @@ void test_pair_transport_and_aria_relations() {
 }  // namespace
 
 int main() {
-  test_openable_link();
   test_local_file_path();
   test_policies_are_locale_independent();
   test_launch_args();
