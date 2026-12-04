@@ -82,6 +82,7 @@ members = [
     "packages/modules/gauge/web",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
+    "packages/modules/image",
     "packages/modules/inspector",
     "packages/modules/inspector/skia",
     "packages/modules/inspector/web",
@@ -90,6 +91,7 @@ members = [
     "packages/modules/layout-yoga",
     "packages/modules/linking",
     "packages/modules/linking/web",
+    "packages/modules/media-fit",
     "packages/modules/motion",
     "packages/modules/motion/skia",
     "packages/modules/motion/web",
@@ -230,6 +232,7 @@ nve-gauge-skia = { version = "0.1.0", path = "packages/modules/gauge/skia" }
 nve-gauge-web = { version = "0.1.0", path = "packages/modules/gauge/web" }
 nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
+nve-image = { version = "0.1.0", path = "packages/modules/image" }
 nve-inspector = { version = "0.1.0", path = "packages/modules/inspector" }
 nve-inspector-skia = { version = "0.1.0", path = "packages/modules/inspector/skia" }
 nve-inspector-web = { version = "0.1.0", path = "packages/modules/inspector/web" }
@@ -238,6 +241,7 @@ nve-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
 nve-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }
 nve-linking = { version = "0.1.0", path = "packages/modules/linking" }
 nve-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
+nve-media-fit = { version = "0.1.0", path = "packages/modules/media-fit" }
 nve-motion = { version = "0.1.0", path = "packages/modules/motion" }
 nve-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }
 nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }

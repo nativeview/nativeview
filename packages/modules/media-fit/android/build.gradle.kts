@@ -1,0 +1,30 @@
+plugins {
+    id("com.android.library") version "8.8.2"
+}
+
+group = "dev.nve"
+version = "0.1.0"
+
+android {
+    namespace = "dev.nve.mediafit"
+    compileSdk = 36
+
+    defaultConfig {
+        minSdk = 24
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    buildFeatures {
+        buildConfig = false
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    if (!name.contains("Test")) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    }
+}

@@ -708,6 +708,18 @@
         "summary": "Direct-FFI haptics with Phase 5 #[batchable] HapticsBatch command-buffer support (0-alloc stack & reusable batch guards): canonical Apple ARC ObjC core, Android VibratorManager/VibrationEffect, Dart/Flutter dart:ffi + fallback, browser navigator.vibrate, and header-only UnsupportedHapticsHost on non-haptic desktops."
       },
       {
+        "id": "image",
+        "category": "media",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "cxx": "cross-verified",
+          "dart": "verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, and C++/Dart wire codecs (M6-1a foundation; backend leaves land in M6-1b..e)."
+      },
+      {
         "id": "inspector",
         "category": "devtools",
         "level": "L2",
@@ -765,6 +777,19 @@
           "Windows and Linux skia-shell lack inbound OS deep-link delivery hooks.",
           "Live Win32, Linux GIO, and Android APK runs pending off-machine."
         ]
+      },
+      {
+        "id": "media-fit",
+        "category": "media",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "android": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "verified"
+        },
+        "disposition": "keep-and-wire",
+        "summary": "Zero-platform-dependency shared ImageFit and ImageSampling WordEnums, pure aspect-preserving placement and sampling math, and cross-module generated value-set host mirrors (C/C++, Swift, Java, Dart, TypeScript)."
       },
       {
         "id": "motion",

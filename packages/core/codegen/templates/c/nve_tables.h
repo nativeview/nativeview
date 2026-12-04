@@ -64,7 +64,9 @@ NVE_TABLE_CONST NveFieldSpec NVE_TABLE_{{ t.screaming }}_{{ spell::screaming(f.n
 {%- for s in value_sets %}
 /* `{{ s.name }}` {% if s.flags %}bits{% else %}values{% endif %}. */
 {%- for (n, v) in s.values %}
+#ifndef NVE_{{ spell::screaming(s.name) }}_{{ spell::screaming(n) }}
 #define NVE_{{ spell::screaming(s.name) }}_{{ spell::screaming(n) }} {{ v }}u
+#endif
 {%- endfor %}
 {% endfor %}
 #undef NVE_TABLE_CONST

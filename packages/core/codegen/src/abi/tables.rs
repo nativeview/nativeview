@@ -192,26 +192,26 @@ pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc
     value_sets_with_core(tables, &[], true)
 }
 
-/// Like [`value_sets`], validating `tables` against already-emitted `core_sets` (core `NveTables`
-/// value sets when rendering capability-module mirrors).
+/// Like [`value_sets`], validating `tables` against already-emitted `shared_sets` (core
+/// `NveTables` value sets plus any registered cross-module shared value sets, e.g. `nve-media-fit`).
 ///
-/// Any value set whose name matches an entry in `core_sets` MUST have an identical definition
-/// (otherwise validation fails with `"defined twice differently"`). When `omit_core` is `true`
-/// (Swift, Dart, Java), core-shared sets are omitted from the returned list so they are defined
-/// once in core tables; when `false` (standalone C/C++ module headers using `#ifndef`), they are
-/// retained so standalone inclusion stays self-contained. Every field carrying a core-shared set
-/// is still checked for bit-width fit, and new module sets are checked for constant collisions
-/// against `core_sets`.
+/// Any value set whose name matches an entry in `shared_sets` MUST have an identical definition
+/// (otherwise validation fails with `"defined twice differently"`). When `omit_shared` is `true`
+/// (Swift, Dart, Java, TypeScript), shared sets are omitted from the returned list so they are
+/// defined once in their owning module/core; when `false` (standalone C/C++ module headers using
+/// `#ifndef`), they are retained so standalone inclusion stays self-contained. Every field
+/// carrying a shared set is still checked for bit-width fit, and new module sets are checked for
+/// constant collisions against `shared_sets`.
 pub fn value_sets_with_core(
     tables: &[TableModel<'_>],
-    core_sets: &[&'static ValueSetDesc],
-    omit_core: bool,
+    shared_sets: &[&'static ValueSetDesc],
+    omit_shared: bool,
 ) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     let mut out: Vec<&'static ValueSetDesc> = Vec::new();
     let mut constants = BTreeSet::new();
-    for core in core_sets {
-        let prefix = super::spell::screaming(core.name);
-        for &(name, _) in core.values {
+    for shared in shared_sets {
+        let prefix = super::spell::screaming(shared.name);
+        for &(name, _) in shared.values {
             constants.insert(format!("{prefix}_{}", super::spell::screaming(name)));
         }
     }
@@ -226,11 +226,11 @@ pub fn value_sets_with_core(
             {
                 return Err(fail(format!("value `{name}` exceeds field `{}`", f.name)));
             }
-            if let Some(core) = core_sets.iter().find(|s| s.name == set.name) {
-                if *core != set {
+            if let Some(shared) = shared_sets.iter().find(|s| s.name == set.name) {
+                if *shared != set {
                     return Err(fail("defined twice differently".into()));
                 }
-                if !omit_core && out.iter().all(|s| s.name != set.name) {
+                if !omit_shared && out.iter().all(|s| s.name != set.name) {
                     out.push(set);
                 }
                 continue;
@@ -246,6 +246,41 @@ pub fn value_sets_with_core(
         }
     }
     Ok(out)
+}
+
+/// Validates and deduplicates standalone shared value sets (such as `nve-media-fit`'s `ImageFit`
+/// and `ImageSampling`), rejecting empty/invalid names, duplicate constant spellings, or
+/// conflicting redefinitions.
+pub fn validate_shared_value_sets(
+    sets: &[&'static ValueSetDesc],
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    let mut out: Vec<&'static ValueSetDesc> = Vec::with_capacity(sets.len());
+    let mut constants = BTreeSet::new();
+    for &set in sets {
+        let fail = |why: String| CodegenError::validation(format!("shared value set `{}`: {why}", set.name));
+        if let Some(seen) = out.iter().find(|s| s.name == set.name) {
+            if *seen != set {
+                return Err(fail("defined twice differently".into()));
+            }
+            continue;
+        }
+        check_set(set, &mut constants).map_err(fail)?;
+        out.push(set);
+    }
+    Ok(out)
+}
+
+/// Merges core table value sets with registered cross-module shared value sets, allowing exact
+/// identical definitions during transitions and rejecting conflicting definitions or C constant
+/// collisions.
+pub fn merge_shared_value_sets(
+    core_sets: &[&'static ValueSetDesc],
+    extra_shared: &[&'static ValueSetDesc],
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    let mut merged: Vec<&'static ValueSetDesc> = Vec::with_capacity(core_sets.len() + extra_shared.len());
+    merged.extend_from_slice(core_sets);
+    merged.extend_from_slice(extra_shared);
+    validate_shared_value_sets(&merged)
 }
 
 /// `v` stored with `f`'s `Option` encoding fits `f.bits` (a wide value word holds any `u32`).

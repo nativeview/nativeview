@@ -3307,9 +3307,11 @@ dependencies = [
  "nve-filesystem",
  "nve-gauge",
  "nve-haptics",
+ "nve-image",
  "nve-layout",
  "nve-linking",
  "nve-mdx",
+ "nve-media-fit",
  "nve-progress",
  "nve-progress-schema",
  "nve-runtime",
@@ -3895,6 +3897,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-image"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "flate2",
+ "nve-abi",
+ "nve-codec",
+ "nve-media-fit",
+ "nve-resources",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-inspector"
 version = "0.1.0"
 dependencies = [
@@ -4036,6 +4052,14 @@ dependencies = [
  "nve-hash",
  "nve-island",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-media-fit"
+version = "0.1.0"
+dependencies = [
+ "nve-store",
+ "serde",
 ]
 
 [[package]]

@@ -13,12 +13,17 @@ pub mod layout;
 pub mod model;
 pub mod policy;
 pub mod scene_facts;
+pub mod shared_values;
 pub mod spell;
 pub mod tables;
 pub mod top_layer_vectors;
 mod validate;
 
 pub use flat_op::{generate_flat_op_codec_files, generate_flat_op_codec_files_for_module};
+pub use shared_values::{
+    generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
+    generate_shared_value_sets_swift, generate_shared_value_sets_ts,
+};
 
 
 use askama::Template;
@@ -28,7 +33,7 @@ use nve_abi::table::{TableDesc, ValueSetDesc};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 use model::{AbiModel, HashVector, RuntimeAbiModel, hash_vectors};
-use tables::{TableModel, tables_model, value_sets, value_sets_with_core};
+use tables::{TableModel, merge_shared_value_sets, tables_model, value_sets, value_sets_with_core};
 use jni_frame::JniFrameModel;
 use spell::{c, dart, swift, ts};
 
@@ -343,25 +348,29 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
 pub(crate) fn module_value_sets(
     tables: &[TableModel<'_>],
     core_tables: &[&TableDesc],
-    omit_core: bool,
+    shared_sets: &[&'static ValueSetDesc],
+    omit_shared: bool,
 ) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     let core_models = tables_model(core_tables)?;
     let core_sets = value_sets(&core_models)?;
-    value_sets_with_core(tables, &core_sets, omit_core)
+    let merged = merge_shared_value_sets(&core_sets, shared_sets)?;
+    value_sets_with_core(tables, &merged, omit_shared)
 }
 
 /// The C11 / C++20 mirror of a capability module's tables (`module` = `canvas` ->
 /// `NVE_CANVAS_TABLES_GENERATED_H`, includes `<nve/host/table_word.h>` from `nve::host_cxx`).
-/// The caller links the module and passes its descriptors plus `core_tables` (for cross-check
-/// against core `WordEnum` value sets), so this crate stays module-free.
+/// The caller links the module and passes its descriptors plus `core_tables` and `shared_sets`
+/// (for cross-check against core and cross-module `WordEnum` value sets), so this crate stays
+/// module-free.
 pub fn generate_module_table_header(
     module: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, false)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, false)?;
     render(&CTables::new(&t, &sets, Some(module)), relative_path)
 }
 
@@ -371,10 +380,11 @@ pub fn generate_swift_module_table_file(
     namespace: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &SwiftTables {
             namespace,
@@ -394,10 +404,11 @@ pub fn generate_java_module_table_file(
     class: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &JavaTables {
             package,
@@ -416,10 +427,11 @@ pub fn generate_dart_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &DartTables {
             core: false,
@@ -437,10 +449,11 @@ pub fn generate_ts_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
+    let sets = module_value_sets(&t, core_tables, shared_sets, true)?;
     render(
         &TsTables {
             core: false,

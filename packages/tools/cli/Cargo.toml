@@ -42,7 +42,9 @@ nve-desktop-menu = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-gauge = { workspace = true }
 nve-haptics = { workspace = true }
+nve-image = { workspace = true }
 nve-linking = { workspace = true }
+nve-media-fit = { workspace = true }
 nve-progress = { workspace = true }
 nve-secure-store = { workspace = true }
 nve-svg = { workspace = true }

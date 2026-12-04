@@ -1,0 +1,18 @@
+name: nve_image_dart
+description: >-
+  Pure-Dart nve.image table mirror (ImageTable) and nve.res.image_src wire codec
+  (NveImageSource / decodeImageSource), built on nve_media_fit.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  nve_host:
+    path: ../../../core/host-dart
+  nve_media_fit:
+    path: ../../media-fit/dart
+
+dev_dependencies:
+  test: ^1.25.0

@@ -90,8 +90,8 @@ fn templates_are_lf_only_and_under_650_lines() {
             path.display()
         );
     }
-    // 38 host ABI/table/codec templates + 15 `export_pkg/` package/manifest/anchor templates.
-    assert_eq!(files.len(), 53, "one template per generated file");
+    // 43 host ABI/table/shared-value/codec templates + 15 `export_pkg/` package/manifest/anchor templates.
+    assert_eq!(files.len(), 58, "one template per generated file");
 }
 
 #[test]
@@ -213,6 +213,7 @@ fn table_specs_are_validated_before_any_host_sees_them() {
         "NveTestTables",
         "nveTestTables",
         &[&OK],
+        &[],
         &[],
         "packages/modules/test/dart/lib/src/nve_test_tables.generated.dart".into(),
     )

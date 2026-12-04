@@ -19,7 +19,7 @@ fn core_header() -> String {
 }
 
 fn module_header(tables: &[&TableDesc]) -> Result<String, CodegenError> {
-    generate_module_table_header("demo_cap", tables, &[], "demo/nve_demo_cap_tables.generated.h".into())
+    generate_module_table_header("demo_cap", tables, &[], &[], "demo/nve_demo_cap_tables.generated.h".into())
         .map(|f| f.content)
 }
 
@@ -304,6 +304,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "NveDemoTables",
         &[&MOD_USING_CORE_SET],
         CORE_TABLE_DESCS,
+        &[],
         "demo/NveDemoTables.generated.swift".into(),
     )
     .expect("swift module tables");
@@ -322,6 +323,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "nveDemoTables",
         &[&MOD_USING_CORE_SET],
         CORE_TABLE_DESCS,
+        &[],
         "packages/modules/demo/dart/lib/src/nve_demo_tables.generated.dart".into(),
     )
     .expect("dart module tables");
@@ -340,6 +342,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "NveDemoTables",
         &[&MOD_USING_CORE_SET],
         CORE_TABLE_DESCS,
+        &[],
         "demo/NveDemoTables.java".into(),
     )
     .expect("java module tables")
@@ -359,6 +362,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "demo_a",
         &[&MOD_USING_CORE_SET],
         CORE_TABLE_DESCS,
+        &[],
         "demo/a.generated.h".into(),
     )
     .expect("c module header a")
@@ -367,23 +371,24 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "demo_b",
         &[&MOD_USING_CORE_SET_B],
         CORE_TABLE_DESCS,
+        &[],
         "demo/b.generated.h".into(),
     )
     .expect("c module header b")
     .content;
-    assert!(c_mod_a.contains("#define NVE_IMAGE_SAMPLING_NEAREST 1u\n"));
-    assert!(!c_mod_a.contains("#ifndef NVE_IMAGE_SAMPLING_NEAREST"));
-    assert!(c_mod_b.contains("#define NVE_IMAGE_SAMPLING_HIGH 3u\n"));
+    assert!(c_mod_a.contains("#ifndef NVE_IMAGE_SAMPLING_NEAREST\n#define NVE_IMAGE_SAMPLING_NEAREST 1u\n#endif\n"));
+    assert!(c_mod_b.contains("#ifndef NVE_IMAGE_SAMPLING_HIGH\n#define NVE_IMAGE_SAMPLING_HIGH 3u\n#endif\n"));
 
     // 5. Conflicting definition against core must be rejected across every target!
     for (label, res) in [
-        ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, "bad.h".into()).map(|_| ())),
+        ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, &[], "bad.h".into()).map(|_| ())),
         (
             "swift",
             nve_codegen::generate_swift_module_table_file(
                 "NveBadTables",
                 &[&MOD_CONFLICTING_CORE_SET],
                 CORE_TABLE_DESCS,
+                &[],
                 "bad/NveBadTables.generated.swift".into(),
             )
             .map(|_| ()),
@@ -395,6 +400,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
                 "nveBadTables",
                 &[&MOD_CONFLICTING_CORE_SET],
                 CORE_TABLE_DESCS,
+                &[],
                 "bad.generated.dart".into(),
             )
             .map(|_| ()),
@@ -406,6 +412,7 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
                 "NveBadTables",
                 &[&MOD_CONFLICTING_CORE_SET],
                 CORE_TABLE_DESCS,
+                &[],
                 "bad/NveBadTables.java".into(),
             )
             .map(|_| ()),
@@ -442,6 +449,156 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
             ("mod_first", mod_first),
             ("standalone", standalone),
         ] {
+            for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
+                let src = format!("{name}.{ext}");
+                std::fs::write(dir.join(&src), program).unwrap();
+                compile_and_run(&dir, &src, compiler, std);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn cross_module_shared_value_sets_emit_once_and_omit_in_consumers() {
+    let shared: &[&ValueSetDesc] = &[&SHARED_SAMPLING];
+
+    // Shared-module emitters render the value set once in every host language.
+    let c_shared = nve_codegen::generate_shared_value_sets_c(
+        "media_fit",
+        shared,
+        "media_fit/nve_media_fit_values.generated.h".into(),
+    )
+    .expect("c shared values")
+    .content;
+    assert!(c_shared.contains("#ifndef NVE_MEDIA_FIT_VALUES_GENERATED_H"));
+    assert!(c_shared.contains("#ifndef NVE_IMAGE_SAMPLING_HIGH\n#define NVE_IMAGE_SAMPLING_HIGH 3u\n#endif\n"));
+
+    let swift_shared = nve_codegen::generate_shared_value_sets_swift(
+        shared,
+        "media_fit/NveMediaFitValues.generated.swift".into(),
+    )
+    .expect("swift shared values")
+    .content;
+    assert!(swift_shared.contains("public enum NveImageSampling: UInt32, Sendable, CaseIterable"));
+    assert!(swift_shared.contains("case high = 3"));
+
+    let java_shared = nve_codegen::generate_shared_value_sets_java(
+        "dev.nve.mediafit.generated",
+        "NveMediaFitValues",
+        shared,
+        "media_fit/NveMediaFitValues.java".into(),
+    )
+    .expect("java shared values")
+    .content;
+    assert!(java_shared.contains("package dev.nve.mediafit.generated;"));
+    assert!(java_shared.contains("public static final class ImageSampling"));
+    assert!(java_shared.contains("public static final int HIGH = 3;"));
+
+    let dart_shared = nve_codegen::generate_shared_value_sets_dart(
+        shared,
+        "media_fit/nve_media_fit_values.generated.dart".into(),
+    )
+    .expect("dart shared values")
+    .content;
+    assert!(dart_shared.contains("abstract final class NveImageSampling"));
+    assert!(dart_shared.contains("static const int high = 3;"));
+
+    let ts_shared = nve_codegen::generate_shared_value_sets_ts(
+        shared,
+        "media_fit/nve_media_fit_values.generated.ts".into(),
+    )
+    .expect("ts shared values")
+    .content;
+    assert!(ts_shared.contains("export const NveImageSampling = Object.freeze({"));
+    assert!(ts_shared.contains("HIGH: 3,"));
+
+    // Consumer modules omit shared value sets even when `core_tables` is empty (post-M6-1f state).
+    let swift_consumer = nve_codegen::generate_swift_module_table_file(
+        "NveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        &[],
+        shared,
+        "demo/NveDemoTables.generated.swift".into(),
+    )
+    .expect("swift consumer")
+    .content;
+    assert!(!swift_consumer.contains("ImageSampling"));
+    assert!(swift_consumer.contains("public enum ModOnlyMode: UInt32"));
+
+    let java_consumer = nve_codegen::generate_java_module_table_file(
+        "dev.nve.modules.demo.generated",
+        "NveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        &[],
+        shared,
+        "demo/NveDemoTables.java".into(),
+    )
+    .expect("java consumer")
+    .content;
+    assert!(!java_consumer.contains("class ImageSampling"));
+    assert!(java_consumer.contains("public static final class ModOnlyMode"));
+
+    let dart_consumer = nve_codegen::generate_dart_module_table_file(
+        "NveDemoTables",
+        "nveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        &[],
+        shared,
+        "demo/nve_demo_tables.generated.dart".into(),
+    )
+    .expect("dart consumer")
+    .content;
+    assert!(!dart_consumer.contains("class NveImageSampling"));
+    assert!(dart_consumer.contains("abstract final class NveModOnlyMode"));
+
+    let ts_consumer = nve_codegen::generate_ts_module_table_file(
+        "NVE_DEMO_TABLES",
+        &[&MOD_USING_CORE_SET],
+        &[],
+        shared,
+        "demo/nve_demo_tables.generated.ts".into(),
+    )
+    .expect("ts consumer")
+    .content;
+    assert!(!ts_consumer.contains("NveImageSampling"));
+    assert!(ts_consumer.contains("export const NveModOnlyMode"));
+
+    // Conflicting definition between consumer and shared module is rejected.
+    let conflict = nve_codegen::generate_dart_module_table_file(
+        "NveBadTables",
+        "nveBadTables",
+        &[&MOD_CONFLICTING_CORE_SET],
+        &[],
+        shared,
+        "bad.generated.dart".into(),
+    );
+    assert!(matches!(conflict, Err(CodegenError::Validation(m)) if m.contains("defined twice differently")));
+
+    // C shared header + C consumer header compile together cleanly in both include orders.
+    let c_consumer = generate_module_table_header(
+        "demo_c",
+        &[&MOD_USING_CORE_SET],
+        &[],
+        shared,
+        "demo/c.generated.h".into(),
+    )
+    .expect("c consumer")
+    .content;
+    if common::require_tool("clang") && common::require_tool("clang++") {
+        let dir = std::env::temp_dir().join(format!("nve_shared_mod_values_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        common::copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
+            &dir.join("nve/host"),
+        );
+        std::fs::create_dir_all(dir.join("media_fit")).unwrap();
+        std::fs::create_dir_all(dir.join("demo")).unwrap();
+        std::fs::write(dir.join("media_fit/nve_media_fit_values.generated.h"), &c_shared).unwrap();
+        std::fs::write(dir.join("demo/c.generated.h"), &c_consumer).unwrap();
+        let shared_first = "#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/c.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
+        let consumer_first = "#include <demo/c.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
+        for (name, program) in [("shared_first", shared_first), ("consumer_first", consumer_first)] {
             for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
                 let src = format!("{name}.{ext}");
                 std::fs::write(dir.join(&src), program).unwrap();
