@@ -4691,6 +4691,8 @@ version = "0.1.0"
 dependencies = [
  "nve-abi",
  "nve-store",
+ "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]

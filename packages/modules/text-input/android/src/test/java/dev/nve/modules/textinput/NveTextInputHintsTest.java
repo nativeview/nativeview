@@ -23,11 +23,9 @@ final class NveTextInputHintsTest {
     void generatedTablesEventsAndValuesMatchAbi() {
         assertEquals(1, NveTextInputTables.all().length);
         assertEquals("nve.text_input", NveTextInputTables.all()[0].name);
-        assertEquals(13, NveTextInputTables.TextInput.WORDS);
+        assertEquals(12, NveTextInputTables.TextInput.WORDS);
         assertFalse(NveTextInputTables.TextInput.DENSE);
         assertEquals(0, NveTextInputTables.TextInput.EVENTS_WORD);
-        assertEquals(12, NveTextInputTables.TextInput.VALUE_GEN.word);
-        assertEquals(32, NveTextInputTables.TextInput.VALUE_GEN.bits);
 
         assertEquals(0, NveTextInputTables.TextInput.Event.CHANGE);
         assertEquals(1, NveTextInputTables.TextInput.Event.SUBMIT);
@@ -69,6 +67,11 @@ final class NveTextInputHintsTest {
         assertNotNull(copy);
         copy[0] = "tampered";
         assertArrayEquals(new String[] { View.AUTOFILL_HINT_EMAIL_ADDRESS }, NveTextInputHints.autofillHints(AutofillHint.EMAIL));
+
+        // applyAutofillHints safely no-ops on null views without throwing.
+        NveTextInputHints.applyAutofillHints(null, AutofillHint.EMAIL);
+        NveTextInputHints.applyAutofillHints(null, AutofillHint.OFF);
+        NveTextInputHints.applyAutofillHints(null, -1);
     }
 
     @Test

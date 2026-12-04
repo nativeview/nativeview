@@ -9,6 +9,10 @@ description = "Standalone opt-in NVE text-input capability module: nve.text_inpu
 nve-abi = { workspace = true }
 nve-store = { workspace = true }
 
+[dev-dependencies]
+nve-tables = { workspace = true }
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true
 

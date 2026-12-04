@@ -130,22 +130,60 @@ pub fn tables_model<'a>(tables: &[&'a TableDesc]) -> Result<Vec<TableModel<'a>>,
     Ok(out)
 }
 
+fn is_ident(s: &str) -> bool {
+    s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 fn event_enum_model(desc: &TableDesc, set: &'static ValueSetDesc) -> Result<EventEnumModel, CodegenError> {
     if set.values.is_empty() {
         return Err(table_error(desc, "the `EventSet` must have at least one variant"));
     }
-    let name = set
+    let stripped = set
         .name
         .strip_suffix("Set")
         .filter(|s| !s.is_empty())
-        .unwrap_or(set.name)
+        .unwrap_or(set.name);
+    // Avoid `NveNveFooEvent` / `NVE_NVE_FOO_EVENT` when an `EventSet` already carries an `Nve` prefix.
+    let name = stripped
+        .strip_prefix("Nve")
+        .filter(|s| s.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
+        .unwrap_or(stripped)
         .to_owned();
+    if !is_ident(&name) {
+        return Err(table_error(desc, &format!("invalid `EventSet` enum name `{name}`")));
+    }
     let mut variants = Vec::with_capacity(set.values.len());
+    let (mut seen_bits, mut seen_screaming, mut seen_swift, mut seen_dart) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for &(variant, bit) in set.values {
+        if !is_ident(variant) {
+            return Err(table_error(desc, &format!("invalid event variant name `{variant}`")));
+        }
         if !bit.is_power_of_two() {
             return Err(table_error(
                 desc,
                 &format!("event `{variant}` mask `{bit}` is not a single bit"),
+            ));
+        }
+        if !seen_bits.insert(bit) {
+            return Err(table_error(
+                desc,
+                &format!("duplicate event bit mask {bit} (`{variant}`)"),
+            ));
+        }
+        if !seen_screaming.insert(super::spell::screaming(variant)) {
+            return Err(table_error(
+                desc,
+                &format!("duplicate event variant name `{variant}`"),
+            ));
+        }
+        if !seen_swift.insert(super::spell::swift::variant(variant))
+            || !seen_dart.insert(super::spell::dart::variant(variant))
+        {
+            return Err(table_error(
+                desc,
+                &format!("event variant `{variant}` collides with another variant once escaped"),
             ));
         }
         variants.push((variant, bit.trailing_zeros(), bit));
@@ -337,12 +375,8 @@ fn fits(f: &FieldDesc, v: u32) -> bool {
 /// values are distinct (single bits for a flag set), and its `NVE_<SET>_<VALUE>` constants are
 /// new.
 fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(), String> {
-    let ident = |s: &str| {
-        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    };
     let prefix = super::spell::screaming(set.name);
-    if !ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
+    if !is_ident(set.name) || set.values.is_empty() || prefix == "TABLE" || prefix.starts_with("TABLE_") {
         return Err("needs an identifier name outside `TABLE*` and at least one value".into());
     }
     // Per-set member spellings each host renders (keyword-escaped), and the values: a collision
@@ -351,7 +385,7 @@ fn check_set(set: &ValueSetDesc, constants: &mut BTreeSet<String>) -> Result<(),
     let (mut swift, mut dart, mut values) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for &(name, value) in set.values {
         let constant = format!("{prefix}_{}", super::spell::screaming(name));
-        if !ident(name) || !constants.insert(constant.clone()) {
+        if !is_ident(name) || !constants.insert(constant.clone()) {
             return Err(format!("bad or duplicate name `{name}` (NVE_{constant})"));
         }
         if !swift.insert(super::spell::swift::variant(name)) || !dart.insert(super::spell::dart::variant(name)) {

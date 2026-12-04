@@ -3,7 +3,80 @@
 use std::path::Path;
 use std::process::Command;
 
-use nve_abi::table::{FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc};
+use nve_abi::table::{
+    FieldDesc, FieldKind, NO_VAL_WORD, OptEncoding, Storage, TableDesc, ValueSetDesc, table_flags,
+};
+
+pub const fn event_table(
+    name: &'static str,
+    events: &'static ValueSetDesc,
+    fields: &'static [FieldDesc],
+) -> TableDesc {
+    TableDesc {
+        key: nve_hash::Key64::of(name),
+        name,
+        schema_hash: 99,
+        storage: Storage::Sparse,
+        flags: table_flags::PUBLISH_TO_SCENE | table_flags::HAS_EVENTS,
+        realization_priority: 40,
+        defaults: &[0, 0],
+        word_effects: &[0x40, 0x04],
+        str_words: 0,
+        resource_words: 0,
+        events_word: 0,
+        events: Some(events),
+        inherited: false,
+        fields,
+        resource_kinds: &[],
+    }
+}
+
+/// Compiles generated Java table/value sources against the static `host-java` primitives using
+/// `javac -Xlint:all -Werror` when `javac` is available.
+pub fn compile_java_table_sources(tag: &str, sources: &[(&str, &str)]) {
+    if !super::require_tool("javac") {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("nve_java_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let host_src = super::workspace_root().join("packages/core/host-java/src/main/java/dev/nve/host");
+    let host_dst = dir.join("dev/nve/host");
+    super::copy_tree(&host_src, &host_dst);
+    for file in nve_codegen::generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
+        .expect("generate host-java ABI files")
+    {
+        if let Some(rel) = file.relative_path.strip_prefix("packages/core/host-java/src/main/java/") {
+            let dst = dir.join(rel);
+            std::fs::create_dir_all(dst.parent().expect("java generated parent")).expect("mkdir generated");
+            std::fs::write(&dst, file.content).expect("write generated java");
+        }
+    }
+    let mut files = Vec::new();
+    for &(rel, body) in sources {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().expect("java parent")).expect("mkdir java parent");
+        std::fs::write(&p, body).expect("write java source");
+        files.push(p);
+    }
+    let out_dir = dir.join("classes");
+    std::fs::create_dir_all(&out_dir).expect("mkdir classes");
+    let mut cmd = Command::new("javac");
+    cmd.args(["-Xlint:all", "-Werror", "-sourcepath"])
+        .arg(&dir)
+        .arg("-d")
+        .arg(&out_dir);
+    for f in &files {
+        cmd.arg(f);
+    }
+    let out = cmd.output().expect("spawn javac");
+    assert!(
+        out.status.success(),
+        "javac failed for {tag}:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 pub fn compile_and_run_c_check(dir: &Path, src: &str, compiler: &str, std: &str) {
     let bin = dir.join(format!("{src}.{compiler}.bin"));

@@ -21,13 +21,15 @@ int effectiveInputMode(int mode, int kind) {
 /// Returns `true` when input masking is active (`secure` flag set or `kind == NveInputKind.password`).
 bool isSecureInput(bool secure, int kind) => secure || kind == NveInputKind.password;
 
-/// Single-bit `TextInputTable.listener*` mask for `eventId`, or `0` when out of range.
-int textInputEventBit(int eventId) {
-  if (eventId < TextInputTable.eventChange || eventId > TextInputTable.eventCompositionEnd) {
-    return 0;
-  }
-  return 1 << eventId;
-}
+/// Single-bit `TextInputTable.listener*` mask for `eventId`, or `0` when unknown.
+int textInputEventBit(int eventId) => switch (eventId) {
+  TextInputTable.eventChange => TextInputTable.listenerChange,
+  TextInputTable.eventSubmit => TextInputTable.listenerSubmit,
+  TextInputTable.eventCompositionStart => TextInputTable.listenerCompositionStart,
+  TextInputTable.eventCompositionUpdate => TextInputTable.listenerCompositionUpdate,
+  TextInputTable.eventCompositionEnd => TextInputTable.listenerCompositionEnd,
+  _ => 0,
+};
 
 /// Pure-Dart controlled-text state machine matching C++ `nve::text_input::ControlledText` and
 /// Swift `NveControlledTextState` (web-safe, zero platform dependencies).
@@ -66,10 +68,24 @@ final class NveControlledText {
   }
 
   /// Decides whether the host must write [value] into the widget while it currently displays [shown].
+  ///
+  /// IMPORTANT: [valueGen] is strictly an explicit app-reset counter (unsigned 32-bit) — never feed
+  /// a per-mutation echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if
+  /// [value] differs from [_appValue] and matches an in-flight user edit, that lagging echo is
+  /// absorbed without clobbering newer typing; unrelated frames carrying unchanged [_appValue]
+  /// never evict [_inFlight].
   bool appPublished(String value, String shown, {int? valueGen}) {
-    final gen = valueGen ?? _lastValueGen;
+    final gen = valueGen != null ? (valueGen & 0xFFFFFFFF) : _lastValueGen;
     if (_synced && gen != _lastValueGen) {
       _lastValueGen = gen;
+      if (value != _appValue) {
+        final echo = _inFlight.indexOf(value);
+        if (echo != -1) {
+          _inFlight.removeRange(0, echo + 1);
+          _appValue = value;
+          return false;
+        }
+      }
       _dispatched = value;
       _inFlight.clear();
       _appValue = value;
@@ -77,11 +93,13 @@ final class NveControlledText {
     }
     _lastValueGen = gen;
 
+    if (_synced && value == _appValue) return false;
+
     var write = false;
     final echo = _inFlight.indexOf(value);
     if (echo != -1) {
       _inFlight.removeRange(0, echo + 1);
-    } else if (!_synced || (value != _appValue && value != shown)) {
+    } else if (!_synced || value != shown) {
       _dispatched = value;
       _inFlight.clear();
       write = true;
@@ -91,9 +109,11 @@ final class NveControlledText {
     return write;
   }
 
-  /// Reconciles a synchronous app answer after dispatching an edit; returns `true` when [value]
-  /// must be written back to the widget (transformed or rejected edit).
-  bool appAnswered(String value) {
+  /// Reconciles a synchronous app answer (and optional explicit reset [valueGen]) after dispatching
+  /// an edit; returns `true` when [value] must be written back to the widget (transformed or
+  /// rejected edit).
+  bool appAnswered(String value, {int? valueGen}) {
+    if (valueGen != null) _lastValueGen = valueGen & 0xFFFFFFFF;
     _synced = true;
     _inFlight.clear();
     final write = value != _dispatched;

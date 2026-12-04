@@ -75,7 +75,7 @@ public final class {{ class }} {
         public static final class Listeners {
             private Listeners() {}
 {%- for (n, _id, bit) in ev.variants %}
-            public static final int {{ spell::screaming(n) }} = {{ bit }};
+            public static final int {{ spell::screaming(n) }} = 0x{{ "{:08X}"|format(bit) }};
 {%- endfor %}
         }
 {%- endif %}
@@ -99,7 +99,7 @@ public final class {{ class }} {
         public static final class {{ s.name }} {
             private {{ s.name }}() {}
 {%- for (n, v) in s.values %}
-            public static final int {{ spell::screaming(n) }} = {{ v }};
+            public static final int {{ spell::screaming(n) }} = {% if s.flags %}0x{{ "{:08X}"|format(v) }}{% else %}{{ v }}{% endif %};
 {%- endfor %}
         }
 {%- endfor %}

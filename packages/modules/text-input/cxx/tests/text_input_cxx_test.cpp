@@ -6,25 +6,25 @@
 #include <string_view>
 
 // Include module header FIRST and core headers SECOND to prove transitional coexistence compiles
-// cleanly without redefinition errors while exposing the module's 13-word `value_gen` layout.
+// cleanly without redefinition errors while matching the exact 12-word core `nve.text_input` layout.
 #include <nve/text_input/controlled_text.hpp>
 #include <nve/text_input/nve_text_input_tables.generated.h>
 #include <nve/text_input/text_input_hints.hpp>
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_tables.generated.h>
 
+void test_core_first_include_order();
+
 namespace {
 
 using namespace nve::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NVE_TABLE_TEXT_INPUT_WORDS == 13u);
+  static_assert(NVE_TABLE_TEXT_INPUT_WORDS == 12u);
   static_assert(NVE_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NVE_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NVE_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NVE_TABLE_TEXT_INPUT_VALUE_GEN.word == 12u);
-  static_assert(NVE_TABLE_TEXT_INPUT_VALUE_GEN.bits == 32u);
-  static_assert(NVE_TABLE_TEXT_INPUT_DESC.words == 13u);
+  static_assert(NVE_TABLE_TEXT_INPUT_DESC.words == 12u);
 
   static_assert(NVE_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NVE_TEXT_INPUT_EVENT_SUBMIT == 1);
@@ -117,6 +117,16 @@ void test_controlled_text_sync_async_and_reentrancy() {
   }
   assert(!paired.writing());
   assert(paired.user_edited("now_accepted"));
+  // 4. `A -> B -> A` echo race: unrelated frames carrying unchanged `app_value_` ("A") must NOT
+  //    evict `in_flight_` (`["B", "A"]`), otherwise the delayed echo "B" clobbers the user's "A".
+  ControlledText aba;
+  assert(aba.app_published("A", ""));
+  assert(aba.user_edited("B"));
+  assert(aba.user_edited("A"));
+  assert(!aba.app_published("A", "A"));  // unrelated frame with unchanged app_value_ -> ignored
+  assert(!aba.app_published("B", "A"));  // delayed echo of "B" -> still in_flight, absorbed!
+  assert(!aba.app_published("A", "A"));  // echo of "A" -> absorbed
+  assert(aba.app_published("C", "A"));   // genuine external change -> applied
 }
 
 void test_controlled_text_value_gen() {
@@ -138,6 +148,35 @@ void test_controlled_text_value_gen() {
   assert(t.user_edited("seed_x"));
   assert(!t.app_published_with_gen("seed_x", 2u, "seed_x"));
   assert(t.last_value_gen() == 2u);
+
+  // Defense-in-depth: lagging echo ("a") with bumped value_gen must NOT clobber newer user edit ("ab").
+  ControlledText lag;
+  assert(lag.app_published_with_gen("", 10u, ""));
+  assert(lag.user_edited("a"));
+  assert(lag.user_edited("ab"));
+  assert(!lag.app_published_with_gen("a", 11u, "ab"));
+  assert(lag.last_value_gen() == 11u);
+  assert(!lag.app_published_with_gen("ab", 12u, "ab"));
+  assert(lag.last_value_gen() == 12u);
+
+  // Synchronous `app_answered` with optional `value_gen` updates `last_value_gen_` so the next
+  // frame carrying that same gen does not trigger a spurious reset.
+  assert(lag.user_edited("abc"));
+  assert(!lag.app_answered("abc", 13u));
+  assert(lag.last_value_gen() == 13u);
+  assert(lag.user_edited("abcd"));
+  assert(!lag.app_published_with_gen("abc", 13u, "abcd"));
+
+  // `value_gen` u32 wraparound: `UINT32_MAX -> 0u -> 1u`.
+  ControlledText wrap;
+  assert(wrap.app_published_with_gen("init", UINT32_MAX, ""));
+  assert(wrap.last_value_gen() == UINT32_MAX);
+  assert(wrap.user_edited("typed"));
+  assert(wrap.app_published_with_gen("init", 0u, "typed"));
+  assert(wrap.last_value_gen() == 0u);
+  assert(wrap.user_edited("typed2"));
+  assert(wrap.app_published_with_gen("init", 1u, "typed2"));
+  assert(wrap.last_value_gen() == 1u);
 }
 
 void test_dispatch_controlled_edit_all_outcomes() {
@@ -218,6 +257,7 @@ void test_dispatch_controlled_edit_all_outcomes() {
 
 int main() {
   test_generated_constants_and_hints();
+  test_core_first_include_order();
   test_controlled_text_sync_async_and_reentrancy();
   test_controlled_text_value_gen();
   test_dispatch_controlled_edit_all_outcomes();

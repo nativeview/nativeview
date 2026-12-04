@@ -24,23 +24,29 @@ public enum NveTextInputAction: Equatable, Sendable {
         }
     }
 
-    /// Appends this action as a wire-ready event into `batch`.
+    /// Appends this action as a wire-ready event into `batch`, routing `nve.text_input` actions
+    /// through `EventBatchBuilder.pushTableEventText` with generated `NveTextInputTables` constants.
     public func push(into batch: inout EventBatchBuilder, surface: UInt32, node: NodeId, timestamp: UInt64) {
         switch self {
         case .focus:
             batch.pushFocus(surface: surface, node: node.raw, timestamp: timestamp)
         case .blur:
             batch.pushBlur(surface: surface, node: node.raw, timestamp: timestamp)
-        case let .textChange(text):
-            batch.pushTextChange(surface: surface, node: node.raw, timestamp: timestamp, text: text)
-        case let .submit(text):
-            batch.pushSubmit(surface: surface, node: node.raw, timestamp: timestamp, text: text)
-        case let .compositionStart(text):
-            batch.pushComposition(surface: surface, node: node.raw, timestamp: timestamp, event: .compositionStart, text: text)
-        case let .compositionUpdate(text):
-            batch.pushComposition(surface: surface, node: node.raw, timestamp: timestamp, event: .compositionUpdate, text: text)
-        case let .compositionEnd(text):
-            batch.pushComposition(surface: surface, node: node.raw, timestamp: timestamp, event: .compositionEnd, text: text)
+        case let .textChange(text),
+             let .submit(text),
+             let .compositionStart(text),
+             let .compositionUpdate(text),
+             let .compositionEnd(text):
+            if let ev = textInputEvent {
+                batch.pushTableEventText(
+                    table: NveTextInputTables.TextInput.key,
+                    surface: surface,
+                    node: node.raw,
+                    timestamp: timestamp,
+                    event: ev.rawValue,
+                    text: text
+                )
+            }
         }
     }
 }
@@ -106,7 +112,12 @@ public final class NveControlledTextState {
         shouldApplyAppValue(value, valueGen: lastValueGen, currentShownText: currentShownText, hasMarkedText: hasMarkedText)
     }
 
-    /// Generation-aware publish sync using `nve.text_input.value_gen`.
+    /// Generation-aware publish sync using an explicit app-reset counter (`valueGen`).
+    ///
+    /// IMPORTANT: `valueGen` is strictly an explicit app-reset counter — never feed a per-mutation
+    /// echo counter that bumps on ordinary user-edit echoes. As defense-in-depth, if `value`
+    /// differs from `appValue` and matches an in-flight user edit, that lagging echo is absorbed
+    /// without clobbering newer user typing.
     public func shouldApplyAppValue(
         _ value: String,
         valueGen: UInt32,
@@ -128,6 +139,11 @@ public final class NveControlledTextState {
 
         if isSynced && valueGen != lastValueGen {
             lastValueGen = valueGen
+            if value != appValue, let echoIndex = inFlight.firstIndex(of: value) {
+                inFlight.removeFirst(echoIndex + 1)
+                appValue = value
+                return false
+            }
             dispatched = value
             inFlight.removeAll(keepingCapacity: true)
             appValue = value
@@ -202,6 +218,7 @@ public final class NveControlledTextState {
         isSynchronous: Bool,
         dispatch: ([NveTextInputAction]) -> Void,
         readAppValue: () -> String?,
+        readValueGen: (() -> UInt32?)? = nil,
         writeText: (String) -> Void
     ) {
         guard !isWritingFromHost else { return }
@@ -218,7 +235,11 @@ public final class NveControlledTextState {
         if !actions.isEmpty { dispatch(actions) }
         if isSynchronous, emittedTextChange, !hasMarkedText,
            let answer = readAppValue(),
-           let writeBack = reconcileSynchronousAnswer(appValue: answer, hasMarkedText: false)
+           let writeBack = reconcileSynchronousAnswer(
+               appValue: answer,
+               valueGen: readValueGen?(),
+               hasMarkedText: false
+           )
         {
             withHostWrite { writeText(writeBack) }
             return
@@ -233,18 +254,23 @@ public final class NveControlledTextState {
         }
     }
 
-    /// Reconciles a synchronous app's post-dispatch value: returns the value to write back when
-    /// the app transformed or rejected the edit, else `nil`.
+    /// Reconciles a synchronous app's post-dispatch value (and optional explicit reset `valueGen`):
+    /// returns the value to write back when the app transformed or rejected the edit, else `nil`.
     public func reconcileSynchronousAnswer(
         appValue answer: String,
+        valueGen: UInt32? = nil,
         hasMarkedText: Bool
     ) -> String? {
         if hasMarkedText || isComposing {
             pendingAppValue = answer
+            pendingValueGen = valueGen
             return nil
         }
         pendingAppValue = nil
         pendingValueGen = nil
+        if let valueGen {
+            lastValueGen = valueGen
+        }
         isSynced = true
         inFlight.removeAll(keepingCapacity: true)
         appValue = answer

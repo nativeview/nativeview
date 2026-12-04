@@ -12,7 +12,10 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   enable_testing()
-  add_executable(nve_text_input_cxx_test tests/text_input_cxx_test.cpp)
+  add_executable(nve_text_input_cxx_test
+    tests/text_input_cxx_test.cpp
+    tests/text_input_cxx_core_first_test.cpp
+  )
   if(MSVC)
     target_compile_options(nve_text_input_cxx_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
   else()

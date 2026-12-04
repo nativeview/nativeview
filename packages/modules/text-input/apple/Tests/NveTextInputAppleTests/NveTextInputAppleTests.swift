@@ -7,11 +7,9 @@ final class NveTextInputAppleTests: XCTestCase {
     func testGeneratedTablesEventsAndValueSets() {
         XCTAssertEqual(NveTextInputTables.all.count, 1)
         XCTAssertEqual(NveTextInputTables.all[0].name, "nve.text_input")
-        XCTAssertEqual(NveTextInputTables.TextInput.words, 13)
+        XCTAssertEqual(NveTextInputTables.TextInput.words, 12)
         XCTAssertFalse(NveTextInputTables.TextInput.dense)
         XCTAssertEqual(NveTextInputTables.TextInput.eventsWord, 0)
-        XCTAssertEqual(NveTextInputTables.TextInput.valueGen.word, 12)
-        XCTAssertEqual(NveTextInputTables.TextInput.valueGen.bits, 32)
 
         XCTAssertEqual(NveTextInputTables.TextInput.Event.change.rawValue, 0)
         XCTAssertEqual(NveTextInputTables.TextInput.Event.submit.rawValue, 1)
@@ -77,6 +75,16 @@ final class NveTextInputAppleTests: XCTestCase {
         XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
             current: "ab👍", range: NSRange(location: 4, length: 0), replacement: "x", maxLength: 3, hasMarkedText: true
         ))
+        // Negative / NSNotFound NSRange guards must never trap in NSString.replacingCharacters.
+        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
+            current: "abc", range: NSRange(location: -1, length: 0), replacement: "x", maxLength: 3, hasMarkedText: false
+        ))
+        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
+            current: "abc", range: NSRange(location: 0, length: -1), replacement: "x", maxLength: 3, hasMarkedText: false
+        ))
+        XCTAssertTrue(NveTextInputHints.shouldAllowReplacement(
+            current: "abc", range: NSRange(location: NSNotFound, length: 0), replacement: "x", maxLength: 3, hasMarkedText: false
+        ))
 
         #if os(macOS)
         XCTAssertNil(NveTextInputHints.macContentType(for: nil))
@@ -141,16 +149,152 @@ final class NveTextInputAppleTests: XCTestCase {
         }
         XCTAssertFalse(state.isWritingFromHost)
 
-        // EventBatchBuilder wire push uses generated discriminants cleanly.
+        // EventBatchBuilder wire push routes through pushTableEventText with generated NveTextInputTables constants.
         var batch = EventBatchBuilder()
         let node = NodeId(index: 7, generation: 1)
-        NveTextInputAction.textChange("ok").push(into: &batch, surface: 1, node: node, timestamp: 100)
-        NveTextInputAction.submit("ok").push(into: &batch, surface: 1, node: node, timestamp: 101)
-        NveTextInputAction.compositionEnd("漢").push(into: &batch, surface: 1, node: node, timestamp: 102)
-        XCTAssertEqual(batch.count, 3)
+        let actions: [NveTextInputAction] = [
+            .focus,
+            .textChange("ok"),
+            .submit("ok"),
+            .compositionStart("n"),
+            .compositionUpdate("ni"),
+            .compositionEnd("漢"),
+            .blur,
+        ]
+        for (i, action) in actions.enumerated() {
+            action.push(into: &batch, surface: 1, node: node, timestamp: UInt64(100 + i))
+        }
+        XCTAssertEqual(batch.count, actions.count)
+        batch.withValidated { reader in
+            XCTAssertEqual(reader.count, actions.count)
+            let focusRec = reader.record(at: 0)!
+            XCTAssertEqual(focusRec.surface, 1)
+            XCTAssertEqual(focusRec.node, node.raw)
+            XCTAssertEqual(focusRec.timestamp, 100)
+            XCTAssertEqual(focusRec.event, InteractionEventId.focus.rawValue)
+
+            let expectedTextEvents: [(Int, NveTextInputTables.TextInput.Event, String)] = [
+                (1, .change, "ok"),
+                (2, .submit, "ok"),
+                (3, .compositionStart, "n"),
+                (4, .compositionUpdate, "ni"),
+                (5, .compositionEnd, "漢"),
+            ]
+            for (idx, ev, text) in expectedTextEvents {
+                let rec = reader.record(at: idx)!
+                XCTAssertEqual(rec.table, NveTextInputTables.TextInput.key)
+                XCTAssertEqual(rec.surface, 1)
+                XCTAssertEqual(rec.node, node.raw)
+                XCTAssertEqual(rec.timestamp, UInt64(100 + idx))
+                XCTAssertEqual(rec.event, ev.rawValue)
+                XCTAssertEqual(rec.flags, .utf8Bytes)
+                XCTAssertEqual(reader.text(at: idx), text)
+            }
+
+            let blurRec = reader.record(at: 6)!
+            XCTAssertEqual(blurRec.event, InteractionEventId.blur.rawValue)
+        }
         XCTAssertEqual(NveTextInputAction.textChange("ok").textInputEvent, .change)
         XCTAssertEqual(NveTextInputAction.submit("ok").textInputEvent, .submit)
         XCTAssertEqual(NveTextInputAction.compositionEnd("漢").textInputEvent, .compositionEnd)
         XCTAssertNil(NveTextInputAction.focus.textInputEvent)
+    }
+
+    func testDeferredFlushMaxLengthCompositionAndRaces() {
+        // 1. Deferred flush branch in processNativeEdit: app publishes a deferred value during
+        //    composition, then composition cancels back to `dispatched` (no `.textChange`), so
+        //    `pendingAppValue` flushes immediately into `writeText`.
+        let deferredState = NveControlledTextState()
+        XCTAssertTrue(deferredState.shouldApplyAppValue("base", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(
+            deferredState.handleUserEdit(newText: "basea", hasMarkedText: true, markedText: "a"),
+            [.compositionStart("a")]
+        )
+        XCTAssertFalse(deferredState.shouldApplyAppValue("server_reset", valueGen: 1, currentShownText: "basea", hasMarkedText: true))
+        var flushed = "base"
+        var dispatched: [NveTextInputAction] = []
+        deferredState.processNativeEdit(
+            currentText: "base",
+            hasMarkedText: false,
+            markedText: nil,
+            maxLength: 0,
+            isSynchronous: false,
+            dispatch: { dispatched.append(contentsOf: $0) },
+            readAppValue: { nil },
+            writeText: { flushed = $0 }
+        )
+        XCTAssertEqual(dispatched, [.compositionEnd("")])
+        XCTAssertEqual(flushed, "server_reset")
+        XCTAssertEqual(deferredState.appValue, "server_reset")
+        XCTAssertEqual(deferredState.lastValueGen, 1)
+
+        // 2. reconcileSynchronousAnswer while composing clears stale pendingValueGen so an old
+        //    generation token cannot pair with a newer answer.
+        let genState = NveControlledTextState()
+        XCTAssertTrue(genState.shouldApplyAppValue("init", valueGen: 5, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(genState.handleUserEdit(newText: "inita", hasMarkedText: true, markedText: "a"), [.compositionStart("a")])
+        XCTAssertFalse(genState.shouldApplyAppValue("old_deferred", valueGen: 99, currentShownText: "inita", hasMarkedText: true))
+        XCTAssertNil(genState.reconcileSynchronousAnswer(appValue: "init", hasMarkedText: true))
+        var genFlushed = "init"
+        genState.processNativeEdit(
+            currentText: "init",
+            hasMarkedText: false,
+            markedText: nil,
+            maxLength: 0,
+            isSynchronous: false,
+            dispatch: { _ in },
+            readAppValue: { nil },
+            writeText: { genFlushed = $0 }
+        )
+        XCTAssertEqual(genFlushed, "init")
+        XCTAssertEqual(genState.lastValueGen, 5)
+
+        // 3. processNativeEdit enforces maxLength truncation and updates valueGen via readValueGen.
+        let maxState = NveControlledTextState()
+        XCTAssertTrue(maxState.shouldApplyAppValue("", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        var truncatedShown = "abcdef"
+        var maxDispatched: [NveTextInputAction] = []
+        maxState.processNativeEdit(
+            currentText: "abcdef",
+            hasMarkedText: false,
+            markedText: nil,
+            maxLength: 3,
+            isSynchronous: true,
+            dispatch: { maxDispatched.append(contentsOf: $0) },
+            readAppValue: { "abc" },
+            readValueGen: { 7 },
+            writeText: { truncatedShown = $0 }
+        )
+        XCTAssertEqual(truncatedShown, "abc")
+        XCTAssertEqual(maxDispatched, [.textChange("abc")])
+        XCTAssertEqual(maxState.lastValueGen, 7)
+
+        // 4. reconcileEndedCompositionIfNeeded & handleSubmitActions.
+        let compState = NveControlledTextState()
+        XCTAssertTrue(compState.shouldApplyAppValue("hi", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(compState.handleUserEdit(newText: "hiあ", hasMarkedText: true, markedText: "あ"), [.compositionStart("あ")])
+        XCTAssertTrue(compState.reconcileEndedCompositionIfNeeded(currentText: "hiあ", hasMarkedText: true).isEmpty)
+        XCTAssertEqual(
+            compState.reconcileEndedCompositionIfNeeded(currentText: "hi漢", hasMarkedText: false),
+            [.compositionEnd("漢"), .textChange("hi漢")]
+        )
+        XCTAssertTrue(compState.reconcileEndedCompositionIfNeeded(currentText: "hi漢", hasMarkedText: false).isEmpty)
+
+        XCTAssertEqual(compState.handleUserEdit(newText: "hi漢a", hasMarkedText: true, markedText: "a"), [.compositionStart("a")])
+        XCTAssertTrue(compState.handleSubmitActions(currentText: "hi漢a", hasMarkedText: true).isEmpty)
+        XCTAssertEqual(
+            compState.handleSubmitActions(currentText: "hi漢字", hasMarkedText: false),
+            [.compositionEnd("字"), .textChange("hi漢字"), .submit("hi漢字")]
+        )
+
+        // 5. `A -> B -> A` echo race + lagging echo with bumped valueGen.
+        let raceState = NveControlledTextState()
+        XCTAssertTrue(raceState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "", hasMarkedText: false))
+        XCTAssertEqual(raceState.handleUserEdit(newText: "B", hasMarkedText: false, markedText: nil), [.textChange("B")])
+        XCTAssertEqual(raceState.handleUserEdit(newText: "A", hasMarkedText: false, markedText: nil), [.textChange("A")])
+        XCTAssertFalse(raceState.shouldApplyAppValue("A", valueGen: 0, currentShownText: "A", hasMarkedText: false))
+        XCTAssertFalse(raceState.shouldApplyAppValue("B", valueGen: 1, currentShownText: "A", hasMarkedText: false))
+        XCTAssertFalse(raceState.shouldApplyAppValue("A", valueGen: 2, currentShownText: "A", hasMarkedText: false))
+        XCTAssertTrue(raceState.shouldApplyAppValue("C", valueGen: 2, currentShownText: "A", hasMarkedText: false))
     }
 }

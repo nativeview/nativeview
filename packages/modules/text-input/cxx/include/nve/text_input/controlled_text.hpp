@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -34,12 +35,14 @@ class ControlledText {
   /// The app published `value` while the widget shows `shown`; `true` when the host must write
   /// `value` into the widget (wrap the write in `host_write()`): on the first publish, and when
   /// the app changed the value to something that is neither its last value nor the shown text.
-  /// Echoes of in-flight edits (the latest or, paired, an older one) are absorbed.
+  /// Echoes of in-flight edits (the latest or, paired, an older one) are absorbed, and unrelated
+  /// frames carrying an unchanged `app_value_` never evict `in_flight_`.
   [[nodiscard]] bool app_published(std::string_view value, std::string_view shown) {
+    if (synced_ && value == app_value_) return false;
     bool write = false;
     if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
       in_flight_.erase(in_flight_.begin(), echo + 1);
-    } else if (!synced_ || (value != app_value_ && value != shown)) {
+    } else if (!synced_ || value != shown) {
       dispatched_.assign(value);
       in_flight_.clear();
       write = true;
@@ -49,15 +52,28 @@ class ControlledText {
     return write;
   }
 
-  /// Generation-aware publish sync using `nve.text_input.value_gen`.
+  /// Generation-aware publish sync using an explicit app-reset counter (`value_gen`).
   ///
-  /// When `value_gen` changes after the initial sync, the app explicitly requested a controlled
-  /// reset (even if `value == app_value_`): in-flight echoes are discarded, `dispatched_` and
-  /// `app_value_` reset to `value`, and `true` is returned whenever the widget does not already
-  /// display `value`. When `value_gen` is unchanged, falls back to [`app_published`].
+  /// IMPORTANT: `value_gen` is strictly an explicit app-reset counter — never feed a per-mutation
+  /// echo counter that bumps on ordinary user-edit echoes, or lagging echoes could look like
+  /// resets. As defense-in-depth, if `value` differs from `app_value_` and matches an in-flight
+  /// user edit, that lagging echo is absorbed without clobbering newer user typing.
+  ///
+  /// When `value_gen` changes after the initial sync (and `value` is not a lagging in-flight
+  /// echo), the app explicitly requested a controlled reset (even if `value == app_value_`):
+  /// in-flight echoes are discarded, `dispatched_` and `app_value_` reset to `value`, and `true`
+  /// is returned whenever the widget does not already display `value`. When `value_gen` is
+  /// unchanged, falls back to `app_published`.
   [[nodiscard]] bool app_published_with_gen(std::string_view value, uint32_t value_gen, std::string_view shown) {
     if (synced_ && value_gen != last_value_gen_) {
       last_value_gen_ = value_gen;
+      if (value != app_value_) {
+        if (const auto echo = std::find(in_flight_.begin(), in_flight_.end(), value); echo != in_flight_.end()) {
+          in_flight_.erase(in_flight_.begin(), echo + 1);
+          app_value_.assign(value);
+          return false;
+        }
+      }
       dispatched_.assign(value);
       in_flight_.clear();
       app_value_.assign(value);
@@ -68,10 +84,12 @@ class ControlledText {
   }
 
   /// Synchronous answer: the `Change` dispatch for the last edit returned and the app's current
-  /// value is `value` (republished or not). `true` when the host must write `value` into the
-  /// widget (the app transformed or rejected the edit).
-  [[nodiscard]] bool app_answered(std::string_view value) {
+  /// value is `value` (republished or not), optionally accompanied by an explicit reset
+  /// `value_gen` token. `true` when the host must write `value` into the widget (the app
+  /// transformed or rejected the edit).
+  [[nodiscard]] bool app_answered(std::string_view value, std::optional<uint32_t> value_gen = std::nullopt) {
     std::string answer(value);  // `value` may view `app_value_` itself
+    if (value_gen.has_value()) last_value_gen_ = *value_gen;
     synced_ = true;
     in_flight_.clear();
     const bool write = answer != dispatched_;
@@ -116,6 +134,7 @@ struct ControlledAnswer {
   Field* field = nullptr;          // null: the field is gone, or the app answers asynchronously
   ControlledText* text = nullptr;  // `field`'s controller
   std::string_view value;          // the app's value now (republished or kept)
+  std::optional<uint32_t> value_gen = std::nullopt;  // optional explicit reset generation counter
 };
 
 /// Outcome of `dispatch_controlled_edit`.
@@ -146,7 +165,7 @@ ControlledEdit dispatch_controlled_edit(ControlledText& text, std::string_view c
   const ControlledAnswer<Field> answer = refind();
   if (answer.field == nullptr || answer.text == nullptr) return out;
   out.alive = true;
-  if (answer.text->app_answered(answer.value)) {
+  if (answer.text->app_answered(answer.value, answer.value_gen)) {
     const auto scope = answer.text->host_write();
     write(*answer.field, std::string_view(answer.text->app_value()));
     out.written = true;

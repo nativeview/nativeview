@@ -34,10 +34,22 @@ namespace nve::text_input {
 }
 
 /// Single-bit listener mask (`NVE_TEXT_INPUT_EVENT_SET_*`) corresponding to `ev`, or `0` when
-/// out of range.
+/// out of range. Switches explicitly over every generated `NveTextInputEvent` enumerator so
+/// `-Wswitch` catches any new variant at compile time.
 [[nodiscard]] constexpr uint32_t event_set_bit(NveTextInputEvent ev) noexcept {
-  const auto id = static_cast<uint32_t>(ev);
-  return id <= static_cast<uint32_t>(NVE_TEXT_INPUT_EVENT_COMPOSITION_END) ? (uint32_t{1u} << id) : 0u;
+  switch (ev) {
+    case NVE_TEXT_INPUT_EVENT_CHANGE:
+      return NVE_TEXT_INPUT_EVENT_SET_CHANGE;
+    case NVE_TEXT_INPUT_EVENT_SUBMIT:
+      return NVE_TEXT_INPUT_EVENT_SET_SUBMIT;
+    case NVE_TEXT_INPUT_EVENT_COMPOSITION_START:
+      return NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_START;
+    case NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE:
+      return NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE;
+    case NVE_TEXT_INPUT_EVENT_COMPOSITION_END:
+      return NVE_TEXT_INPUT_EVENT_SET_COMPOSITION_END;
+  }
+  return 0u;
 }
 
 }  // namespace nve::text_input

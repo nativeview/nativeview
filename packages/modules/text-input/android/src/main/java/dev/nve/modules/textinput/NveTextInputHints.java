@@ -1,5 +1,6 @@
 package dev.nve.modules.textinput;
 
+import android.os.Build;
 import android.text.InputType;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -16,43 +17,78 @@ import dev.nve.modules.textinput.generated.NveTextInputValues.InputMode;
 public final class NveTextInputHints {
     private NveTextInputHints() {}
 
-    /**
-     * Static O(1) lookup table populated by generated {@link AutofillHint} discriminants (zero
-     * per-frame allocations).
-     */
-    private static final String[][] AUTOFILL_HINTS = buildAutofillTable();
+    private static final String[] HINT_NAME = { View.AUTOFILL_HINT_NAME };
+    private static final String[] HINT_GIVEN_NAME = { "personGivenName" };
+    private static final String[] HINT_FAMILY_NAME = { "personFamilyName" };
+    private static final String[] HINT_EMAIL = { View.AUTOFILL_HINT_EMAIL_ADDRESS };
+    private static final String[] HINT_USERNAME = { View.AUTOFILL_HINT_USERNAME };
+    private static final String[] HINT_CURRENT_PASSWORD = { View.AUTOFILL_HINT_PASSWORD };
+    private static final String[] HINT_NEW_PASSWORD = { "newPassword" };
+    private static final String[] HINT_ONE_TIME_CODE = { "smsOTPCode" };
+    private static final String[] HINT_TEL = { View.AUTOFILL_HINT_PHONE };
+    private static final String[] HINT_STREET_ADDRESS = { "streetAddress" };
+    private static final String[] HINT_POSTAL_CODE = { View.AUTOFILL_HINT_POSTAL_CODE };
+    private static final String[] HINT_COUNTRY = { "addressCountry" };
+    private static final String[] HINT_CC_NUMBER = { View.AUTOFILL_HINT_CREDIT_CARD_NUMBER };
+    private static final String[] HINT_CC_EXP = { View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_DATE };
+    private static final String[] HINT_CC_CSC = { View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE };
 
-    private static String[][] buildAutofillTable() {
-        final String[][] table = new String[AutofillHint.CC_CSC + 1][];
-        table[AutofillHint.OFF] = null;
-        table[AutofillHint.NAME] = new String[] { View.AUTOFILL_HINT_NAME };
-        table[AutofillHint.GIVEN_NAME] = new String[] { "personGivenName" };
-        table[AutofillHint.FAMILY_NAME] = new String[] { "personFamilyName" };
-        table[AutofillHint.EMAIL] = new String[] { View.AUTOFILL_HINT_EMAIL_ADDRESS };
-        table[AutofillHint.USERNAME] = new String[] { View.AUTOFILL_HINT_USERNAME };
-        table[AutofillHint.CURRENT_PASSWORD] = new String[] { View.AUTOFILL_HINT_PASSWORD };
-        table[AutofillHint.NEW_PASSWORD] = new String[] { "newPassword" };
-        table[AutofillHint.ONE_TIME_CODE] = new String[] { "smsOTPCode" };
-        table[AutofillHint.TEL] = new String[] { View.AUTOFILL_HINT_PHONE };
-        table[AutofillHint.STREET_ADDRESS] = new String[] { "streetAddress" };
-        table[AutofillHint.POSTAL_CODE] = new String[] { View.AUTOFILL_HINT_POSTAL_CODE };
-        table[AutofillHint.COUNTRY] = new String[] { "addressCountry" };
-        table[AutofillHint.CC_NUMBER] = new String[] { View.AUTOFILL_HINT_CREDIT_CARD_NUMBER };
-        table[AutofillHint.CC_EXP] = new String[] { View.AUTOFILL_HINT_CREDIT_CARD_EXPIRATION_DATE };
-        table[AutofillHint.CC_CSC] = new String[] { View.AUTOFILL_HINT_CREDIT_CARD_SECURITY_CODE };
-        return table;
+    private static String[] cachedAutofillHints(int autofill) {
+        switch (autofill) {
+            case AutofillHint.NAME: return HINT_NAME;
+            case AutofillHint.GIVEN_NAME: return HINT_GIVEN_NAME;
+            case AutofillHint.FAMILY_NAME: return HINT_FAMILY_NAME;
+            case AutofillHint.EMAIL: return HINT_EMAIL;
+            case AutofillHint.USERNAME: return HINT_USERNAME;
+            case AutofillHint.CURRENT_PASSWORD: return HINT_CURRENT_PASSWORD;
+            case AutofillHint.NEW_PASSWORD: return HINT_NEW_PASSWORD;
+            case AutofillHint.ONE_TIME_CODE: return HINT_ONE_TIME_CODE;
+            case AutofillHint.TEL: return HINT_TEL;
+            case AutofillHint.STREET_ADDRESS: return HINT_STREET_ADDRESS;
+            case AutofillHint.POSTAL_CODE: return HINT_POSTAL_CODE;
+            case AutofillHint.COUNTRY: return HINT_COUNTRY;
+            case AutofillHint.CC_NUMBER: return HINT_CC_NUMBER;
+            case AutofillHint.CC_EXP: return HINT_CC_EXP;
+            case AutofillHint.CC_CSC: return HINT_CC_CSC;
+            case AutofillHint.OFF:
+            default:
+                return null;
+        }
     }
 
     /**
-     * Returns the Android autofill hint array for {@code autofill} ({@link AutofillHint}), or
-     * {@code null} for {@link AutofillHint#OFF} / unknown values.
+     * Returns a defensive copy of the Android autofill hint array for {@code autofill}
+     * ({@link AutofillHint}), or {@code null} for {@link AutofillHint#OFF} / unknown values.
+     *
+     * <p>Allocates a 1-element defensive clone so callers cannot mutate the cached static arrays;
+     * prefer {@link #applyAutofillHints(View, int)} on hot view-bind paths for zero allocations.
      */
     public static String[] autofillHints(int autofill) {
-        if (autofill < 0 || autofill >= AUTOFILL_HINTS.length) {
-            return null;
-        }
-        final String[] entry = AUTOFILL_HINTS[autofill];
+        final String[] entry = cachedAutofillHints(autofill);
         return entry == null ? null : entry.clone();
+    }
+
+    /**
+     * Applies Android autofill hints and importance directly to {@code view} (API 26+) using the
+     * cached static hint arrays with zero per-call allocations.
+     */
+    public static void applyAutofillHints(View view, int autofill) {
+        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return;
+        }
+        if (autofill == AutofillHint.OFF) {
+            view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            view.setAutofillHints((String[]) null);
+            return;
+        }
+        final String[] entry = cachedAutofillHints(autofill);
+        if (entry != null) {
+            view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);
+            view.setAutofillHints(entry);
+        } else {
+            view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_AUTO);
+            view.setAutofillHints((String[]) null);
+        }
     }
 
     /**

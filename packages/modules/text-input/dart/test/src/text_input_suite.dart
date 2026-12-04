@@ -28,11 +28,9 @@ final class TextInputCheck {
 void runTextInputSuite(TextInputCheck c) {
   // Generated table metadata & event discriminants / listeners.
   c.eq(TextInputTable.key, constId('nve.text_input'), 'TextInputTable.key');
-  c.eq(TextInputTable.words, 13, 'TextInputTable.words');
+  c.eq(TextInputTable.words, 12, 'TextInputTable.words');
   c.eq(TextInputTable.dense, false, 'TextInputTable.dense');
   c.eq(TextInputTable.eventsWord, 0, 'TextInputTable.eventsWord');
-  c.eq(TextInputTable.valueGen.word, 12, 'TextInputTable.valueGen.word');
-  c.eq(TextInputTable.valueGen.bits, 32, 'TextInputTable.valueGen.bits');
   c.eq(NveTextInputTables.all.length, 1, 'NveTextInputTables.all.length');
   c.eq(NveTextInputTables.all.single.name, 'nve.text_input', 'NveTextInputTables.all.single.name');
 
@@ -103,4 +101,46 @@ void runTextInputSuite(TextInputCheck c) {
     c.eq(ctrl.writing, true, 'still writing after inner');
   });
   c.eq(ctrl.writing, false, 'writing cleared');
+
+  // 32-entry FIFO eviction: e0 is evicted while e1..e32 remain in flight.
+  final fifo = NveControlledText();
+  c.eq(fifo.appPublished('', ''), true, 'fifo init');
+  for (var i = 0; i <= 32; i++) {
+    c.eq(fifo.userEdited('e$i'), true, 'fifo edit e$i');
+  }
+  c.eq(fifo.appPublished('e1', 'e32'), false, 'fifo e1 still in flight');
+  c.eq(fifo.appPublished('e32', 'e32'), false, 'fifo e32 still in flight');
+  c.eq(fifo.appPublished('reset', 'e32'), true, 'fifo genuine change writes');
+
+  // `A -> B -> A` echo race: unchanged appValue frame must NOT evict ['B', 'A'].
+  final aba = NveControlledText();
+  c.eq(aba.appPublished('A', ''), true, 'aba init');
+  c.eq(aba.userEdited('B'), true, 'aba B');
+  c.eq(aba.userEdited('A'), true, 'aba A');
+  c.eq(aba.appPublished('A', 'A'), false, 'aba unrelated unchanged frame');
+  c.eq(aba.appPublished('B', 'A'), false, 'aba delayed echo B absorbed');
+  c.eq(aba.appPublished('A', 'A'), false, 'aba echo A absorbed');
+  c.eq(aba.appPublished('C', 'A'), true, 'aba genuine external change');
+
+  // Lagging echo with bumped valueGen + appAnswered updating valueGen.
+  final lag = NveControlledText();
+  c.eq(lag.appPublished('', '', valueGen: 10), true, 'lag init');
+  c.eq(lag.userEdited('a'), true, 'lag a');
+  c.eq(lag.userEdited('ab'), true, 'lag ab');
+  c.eq(lag.appPublished('a', 'ab', valueGen: 11), false, 'lag echo a absorbed');
+  c.eq(lag.lastValueGen, 11, 'lag gen updated');
+  c.eq(lag.userEdited('abc'), true, 'lag abc');
+  c.eq(lag.appAnswered('abc', valueGen: 12), false, 'sync answer updates gen');
+  c.eq(lag.lastValueGen, 12, 'lastValueGen after sync answer');
+
+  // 32-bit value_gen wraparound (`0xFFFFFFFF -> 0 -> 1`) under both Dart VM and dart2js.
+  final wrap = NveControlledText();
+  c.eq(wrap.appPublished('init', '', valueGen: 0xFFFFFFFF), true, 'wrap init');
+  c.eq(wrap.lastValueGen, 0xFFFFFFFF, 'wrap max u32');
+  c.eq(wrap.userEdited('typed'), true, 'wrap typed');
+  c.eq(wrap.appPublished('init', 'typed', valueGen: 0), true, 'wrap 0xFFFFFFFF -> 0 resets');
+  c.eq(wrap.lastValueGen, 0, 'wrap gen 0');
+  c.eq(wrap.userEdited('typed2'), true, 'wrap typed2');
+  c.eq(wrap.appPublished('init', 'typed2', valueGen: 1), true, 'wrap 0 -> 1 resets');
+  c.eq(wrap.lastValueGen, 1, 'wrap gen 1');
 }

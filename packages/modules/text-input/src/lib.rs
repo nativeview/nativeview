@@ -22,9 +22,10 @@ pub enum TextInputEvent {
 
 /// Text input field (`nve.text_input`).
 ///
-/// The first 12 fields keep the exact wire layout of the transitional `nve_tables::tables::TextInput`
-/// row; the trailing `value_gen` word replaces `SceneFact::ValueGeneration` cleanly for controlled
-/// value resets without perturbing prefix word offsets.
+/// Keeps exact 12-word layout and `schema_hash` parity with the transitional
+/// `nve_tables::tables::TextInput` row so both can co-exist in the same process-global `NodeStore`
+/// registry until M6-2b-6 deletes `nve_tables::tables::TextInput` and `SceneFact::ValueGeneration`
+/// atomically.
 #[derive(NveTable)]
 #[nve_table(
     name = "nve.text_input",
@@ -60,17 +61,12 @@ pub struct TextInput {
     /// Optional maximum character length (`None` = unconstrained).
     #[effect(semantics)]
     pub max_length: Option<u16>,
-    /// Monotonic controlled-value generation counter (`0` = default). Incrementing notifies native
-    /// hosts to re-apply `value` even when the string text is unchanged.
-    #[effect(paint)]
-    pub value_gen: u32,
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nve.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 13);
+const _: () = assert!(TextInput::DESC.words() == 12);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 13);
-const _: () = assert!(TextInput::DESC.fields[12].word == 12);
+const _: () = assert!(TextInput::DESC.fields.len() == 12);
 const _: () = assert!(core::mem::size_of::<TextInputEvent>() == 1);
 const _: () = assert!(TextInputEvent::COUNT == 5);
 const _: () = assert!(TextInputEvent::EVENT_SET.flags);
@@ -81,16 +77,40 @@ mod tests {
     use nve_abi::schema::NveEnumSchema;
     use nve_abi::{EventId, EventSet};
     use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nve_test_support::count_allocs;
+
+    nve_test_support::install_counting_allocator!();
 
     #[test]
     fn text_input_table_key_words_defaults_and_roundtrip() {
         assert_eq!(TextInput::DESC.name, "nve.text_input");
         assert_eq!(TextInput::DESC.key, Key64::of("nve.text_input"));
-        assert_eq!(TextInput::DESC.words(), 13);
+        assert_eq!(TextInput::DESC.words(), 12);
         assert_eq!(TextInput::DESC.events_word, 0);
         assert_eq!(TextInput::DESC.realization_priority, 40);
-        assert_eq!(TextInput::DESC.fields[12].name, "value_gen");
-        assert_eq!(TextInput::DESC.fields[12].word, 12);
+
+        let layout: Vec<(&str, u8, u8, u8)> = TextInput::DESC
+            .fields
+            .iter()
+            .map(|f| (f.name, f.word, f.shift, f.bits))
+            .collect();
+        assert_eq!(
+            layout,
+            vec![
+                ("value", 1, 0, 64),
+                ("placeholder", 3, 0, 64),
+                ("pattern", 5, 0, 64),
+                ("multiline", 7, 0, 1),
+                ("secure", 8, 0, 1),
+                ("read_only", 9, 0, 1),
+                ("required", 9, 1, 1),
+                ("input_kind", 10, 0, 4),
+                ("input_mode", 9, 2, 3),
+                ("autofill", 9, 5, 5),
+                ("min_length", 9, 10, 17),
+                ("max_length", 11, 0, 17),
+            ]
+        );
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
@@ -117,7 +137,6 @@ mod tests {
         assert_eq!(def.autofill(), None);
         assert_eq!(def.min_length(), None);
         assert_eq!(def.max_length(), None);
-        assert_eq!(def.value_gen(), 0);
         assert_eq!(def.listeners(), EventSet::EMPTY);
 
         // Full field + event set round-trip.
@@ -138,7 +157,6 @@ mod tests {
                 .autofill(Some(AutofillHint::CurrentPassword))
                 .min_length(Some(8))
                 .max_length(Some(64))
-                .value_gen(42)
                 .listen(TextInputEvent::Change)
                 .listen(TextInputEvent::Submit)
                 .listen(TextInputEvent::CompositionEnd);
@@ -158,25 +176,166 @@ mod tests {
         assert_eq!(row.autofill(), Some(AutofillHint::CurrentPassword));
         assert_eq!(row.min_length(), Some(8));
         assert_eq!(row.max_length(), Some(64));
-        assert_eq!(row.value_gen(), 42);
         assert!(row.listeners().contains(TextInputEvent::Change));
         assert!(row.listeners().contains(TextInputEvent::Submit));
         assert!(!row.listeners().contains(TextInputEvent::CompositionStart));
         assert!(row.listeners().contains(TextInputEvent::CompositionEnd));
 
-        // Incrementing value_gen preserves all other fields.
+        // Mutating listeners and flags preserves all other fields.
         {
             let mut tx = store.tx();
             tx.edit::<TextInput>(n_full)
-                .value_gen(43)
+                .read_only(false)
                 .unlisten(TextInputEvent::Submit);
             tx.commit_into(&mut changes);
         }
         let updated = store.try_row::<TextInput>(n_full).expect("updated row");
-        assert_eq!(updated.value_gen(), 43);
+        assert!(!updated.read_only());
         assert_eq!(updated.value(), "hunter2");
         assert!(!updated.listeners().contains(TextInputEvent::Submit));
         assert!(updated.listeners().contains(TextInputEvent::Change));
+    }
+
+    #[test]
+    fn exact_schema_parity_and_coexistence_with_core_table() {
+        let mod_desc = TextInput::DESC;
+        let core_desc = nve_tables::tables::TextInput::DESC;
+
+        assert_eq!(mod_desc.key, core_desc.key);
+        assert_eq!(mod_desc.name, core_desc.name);
+        assert_eq!(mod_desc.words(), 12);
+        assert_eq!(mod_desc.words(), core_desc.words());
+        assert_eq!(mod_desc.schema_hash, core_desc.schema_hash);
+        assert_eq!(mod_desc.storage, core_desc.storage);
+        assert_eq!(mod_desc.flags, core_desc.flags);
+        assert_eq!(mod_desc.realization_priority, core_desc.realization_priority);
+        assert_eq!(mod_desc.str_words, core_desc.str_words);
+        assert_eq!(mod_desc.resource_words, core_desc.resource_words);
+        assert_eq!(mod_desc.events_word, core_desc.events_word);
+        assert_eq!(mod_desc.inherited, core_desc.inherited);
+        assert_eq!(mod_desc.defaults, core_desc.defaults);
+        assert_eq!(mod_desc.word_effects, core_desc.word_effects);
+        assert_eq!(mod_desc.events, core_desc.events);
+        assert_eq!(mod_desc.fields.len(), core_desc.fields.len());
+
+        for (mf, cf) in mod_desc.fields.iter().zip(core_desc.fields.iter()) {
+            assert_eq!(mf.name, cf.name);
+            assert_eq!(mf.kind, cf.kind);
+            assert_eq!(mf.opt_encoding, cf.opt_encoding);
+            assert_eq!(mf.word, cf.word, "field {} word", mf.name);
+            assert_eq!(mf.shift, cf.shift, "field {} shift", mf.name);
+            assert_eq!(mf.bits, cf.bits, "field {} bits", mf.name);
+            assert_eq!(mf.effects, cf.effects, "field {} effects", mf.name);
+            assert_eq!(mf.val_word, cf.val_word, "field {} val_word", mf.name);
+            assert_eq!(mf.no_inherit, cf.no_inherit, "field {} no_inherit", mf.name);
+        }
+
+        // Register BOTH core and module `TextInput` tables in the same process-global `NodeStore`
+        // registry: zero `SchemaMismatch` panic, and rows written through one read back cleanly
+        // through the other.
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<nve_tables::tables::TextInput>(n)
+                .value("coexist")
+                .placeholder("Hint")
+                .secure(true)
+                .min_length(Some(2))
+                .max_length(Some(32))
+                .listen(nve_abi::TextInputEvent::Change);
+            tx.commit_into(&mut changes);
+            n
+        };
+        let as_mod = store.try_row::<TextInput>(node).expect("module view of core row");
+        assert_eq!(as_mod.value(), "coexist");
+        assert_eq!(as_mod.placeholder(), "Hint");
+        assert!(as_mod.secure());
+        assert_eq!(as_mod.min_length(), Some(2));
+        assert_eq!(as_mod.max_length(), Some(32));
+        assert!(as_mod.listeners().contains(TextInputEvent::Change));
+
+        {
+            let mut tx = store.tx();
+            tx.edit::<TextInput>(node)
+                .value("updated-by-module")
+                .listen(TextInputEvent::Submit);
+            tx.commit_into(&mut changes);
+        }
+        let as_core = store
+            .try_row::<nve_tables::tables::TextInput>(node)
+            .expect("core view of module row");
+        assert_eq!(as_core.value(), "updated-by-module");
+        assert!(as_core.listeners().contains(nve_abi::TextInputEvent::Submit));
+    }
+
+    #[test]
+    fn steady_state_row_reads_and_writes_allocate_zero_times() {
+        let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+        assert!(probe >= 1, "CountingAlloc must observe allocations");
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<TextInput>(n)
+                .value("hello")
+                .placeholder("Type here")
+                .pattern(".*")
+                .input_kind(InputKind::Email)
+                .input_mode(InputMode::Email)
+                .autofill(Some(AutofillHint::Email))
+                .min_length(Some(1))
+                .max_length(Some(120))
+                .listen(TextInputEvent::Change);
+            tx.commit_into(&mut changes);
+            n
+        };
+        // Prime steady-state edit + ChangeSet buffers once before measuring.
+        {
+            let mut tx = store.tx();
+            tx.edit::<TextInput>(node).read_only(true);
+            tx.commit_into(&mut changes);
+        }
+
+        let (_, allocs) = count_allocs(|| {
+            for i in 0..64u16 {
+                let row = store.try_row::<TextInput>(node).expect("row");
+                std::hint::black_box((
+                    row.value(),
+                    row.placeholder(),
+                    row.pattern(),
+                    row.multiline(),
+                    row.secure(),
+                    row.read_only(),
+                    row.required(),
+                    row.input_kind(),
+                    row.input_mode(),
+                    row.autofill(),
+                    row.min_length(),
+                    row.max_length(),
+                    row.listeners(),
+                ));
+                let mut tx = store.tx();
+                let edit = tx
+                    .edit::<TextInput>(node)
+                    .read_only(i % 2 == 0)
+                    .secure(i % 3 == 0)
+                    .min_length(Some(i))
+                    .max_length(Some(i + 10));
+                if i % 2 == 0 {
+                    edit.listen(TextInputEvent::Submit);
+                } else {
+                    edit.unlisten(TextInputEvent::Submit);
+                }
+                tx.commit_into(&mut changes);
+            }
+        });
+        assert_eq!(allocs, 0, "steady-state TextInput row reads/writes must allocate 0 times");
     }
 
     #[test]

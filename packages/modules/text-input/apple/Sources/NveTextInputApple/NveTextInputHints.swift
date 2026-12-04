@@ -102,17 +102,13 @@ public enum NveTextInputHints {
         let nonProse = (mode == .email || mode == .url || mode == .tel || mode == .numeric || mode == .decimal)
 
         let autocap: NveResolvedAutocap
-        if let hint = activeAutofill {
-            switch hint {
-            case .name, .givenName, .familyName, .streetAddress, .country:
-                autocap = isSecure ? .none : .words
-            case .email, .username, .currentPassword, .newPassword, .oneTimeCode,
-                 .tel, .postalCode, .ccNumber, .ccExp, .ccCsc:
-                autocap = .none
-            case .off:
-                autocap = isSecure ? .none : .sentences
-            }
-        } else {
+        switch input.autofill {
+        case .name, .givenName, .familyName, .streetAddress, .country:
+            autocap = isSecure ? .none : .words
+        case .email, .username, .currentPassword, .newPassword, .oneTimeCode,
+             .tel, .postalCode, .ccNumber, .ccExp, .ccCsc:
+            autocap = .none
+        case .off, nil:
             autocap = (isSecure || nonProse) ? .none : .sentences
         }
 
@@ -142,6 +138,8 @@ public enum NveTextInputHints {
         if maxLength <= 0 || hasMarkedText || replacement.isEmpty { return true }
         let nsCurrent = current as NSString
         if range.location == NSNotFound
+            || range.location < 0
+            || range.length < 0
             || range.location > nsCurrent.length
             || range.length > nsCurrent.length - range.location
             || replacement.count > 1
@@ -156,8 +154,9 @@ public enum NveTextInputHints {
 
     #if os(macOS)
     public static func macContentType(for hint: NveAutofillHint?) -> NSTextContentType? {
-        guard let hint, hint != .off else { return nil }
+        guard let hint else { return nil }
         switch hint {
+        case .off: return nil
         case .username: return .username
         case .currentPassword: return .password
         case .oneTimeCode: return .oneTimeCode
@@ -189,7 +188,7 @@ public enum NveTextInputHints {
     }
     #elseif canImport(UIKit) && !os(watchOS)
     public static func uiContentType(for hint: NveAutofillHint?) -> UITextContentType? {
-        guard let hint, hint != .off else { return nil }
+        guard let hint else { return nil }
         switch hint {
         case .name: return .name
         case .givenName: return .givenName
