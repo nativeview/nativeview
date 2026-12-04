@@ -14,7 +14,7 @@ use nve_engine::FocusRecoveryResult;
 use nve_layout::StoreLayoutEngine;
 use nve_tables::interaction::FocusModality;
 use nve_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
-use nve_tables::tables::Typography;
+use nve_tables::tables::{InputKind, TextInput, Typography};
 use crate::SkiaBackend;
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FocusReconcileOutcome {
@@ -35,7 +35,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline]
     pub fn is_text_input(&self, store: &NodeStore, node_id: NodeId) -> bool {
-        nve_engine::is_text_entry_node(store, node_id)
+        store.is_live(node_id)
+            && store
+                .try_row::<TextInput>(node_id)
+                .is_some_and(|t| t.input_kind() != InputKind::Hidden)
     }
 
     #[inline]

@@ -36,8 +36,10 @@ final class RuntimeEvent {
     this.value,
     this.rawPayload,
     bool hasUtf8Text = false,
+    bool isRawTable = false,
   })  : _timestamp = timestamp,
-        _hasUtf8Text = hasUtf8Text;
+        _hasUtf8Text = hasUtf8Text,
+        _isRawTable = isRawTable;
 
   /// App-defined named custom event (`nve.custom` + `CUSTOM_NAMED`).
   ///
@@ -285,6 +287,7 @@ final class RuntimeEvent {
           data: data,
           timestampUs: timestampUs,
           timestamp: timestamp,
+          isRawTable: true,
         );
 
   /// Generic table event for any module-defined `EventEnum` with validated UTF-8 [text]
@@ -310,6 +313,7 @@ final class RuntimeEvent {
           timestampUs: timestampUs,
           timestamp: timestamp,
           hasUtf8Text: true,
+          isRawTable: true,
         );
 
   final Key64 table;
@@ -319,6 +323,7 @@ final class RuntimeEvent {
   final int timestampUs;
   final Key64? _timestamp;
   final bool _hasUtf8Text;
+  final bool _isRawTable;
   final int flags;
   final double x, y, width, height;
   final int pointerId;
@@ -335,6 +340,10 @@ final class RuntimeEvent {
 
   /// Whether this event carries validated UTF-8 text bytes (`NVE_EVENT_FLAG_UTF8_BYTES`).
   bool get hasUtf8Text => _hasUtf8Text;
+
+  /// Whether this event was constructed via [RuntimeEvent.table] or [RuntimeEvent.tableText] and
+  /// encodes `rawPayload[0..6]` + text/bytes verbatim even for built-in table keys.
+  bool get isRawTable => _isRawTable;
 
   /// Exact 64-bit timestamp in microseconds (safe above 2^53 on Dart-web).
   Key64 get timestamp => _timestamp ?? Key64.fromInt(timestampUs);

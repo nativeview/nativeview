@@ -58,6 +58,9 @@ pub struct Interaction {
     pub pointer_events: Option<PointerEvents>,
     /// Captures printable/editing keyboard input (e.g. `TextInput`, `WebView`, canvas editors,
     /// terminal widgets) without requiring a core `TextInput` row.
+    ///
+    /// Implies `is_focusable_self == true` (text-entry nodes are focusable targets and suppress
+    /// global shortcuts / set `IN_TEXT_INPUT` without opting into Skia's `TextInput` editor).
     #[effect(semantics, events)]
     pub captures_text_keys: bool,
     /// Marks a composite roving-focus container (e.g. ARIA `tablist`/`menu`/`radiogroup`/

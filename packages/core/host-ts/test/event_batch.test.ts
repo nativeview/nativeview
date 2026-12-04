@@ -352,8 +352,14 @@ test('adversarial NVEV v2 wire frames, validation errors, handle canonicalizatio
     [101, 202, 303, 404, 505, 606],
     'status: café 🚀',
   );
+  tb.pushTableEventText(
+    tblKey, 2, 44, new Key64(1236, 0), 6,
+    NVE_EVENT_FLAG_MOD_ALT,
+    [1, 2, 3, 4, 5, 6],
+    '',
+  );
   const tr = EventBatchReader.decodeWire(tb.encodeWire());
-  assert.equal(tr.length, 2);
+  assert.equal(tr.length, 3);
   const t0 = tr.get(0);
   assert.ok(t0.table.equals(tblKey));
   assert.equal(t0.event, 3);
@@ -368,4 +374,12 @@ test('adversarial NVEV v2 wire frames, validation errors, handle canonicalizatio
   assert.equal(t1.flags, (NVE_EVENT_FLAG_NO_BUBBLE | NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_UTF8_BYTES) >>> 0);
   assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => t1.payloadU32(i)), [101, 202, 303, 404, 505, 606]);
   assert.equal(t1.text(), 'status: café 🚀');
+
+  const t2 = tr.get(2);
+  assert.ok(t2.table.equals(tblKey));
+  assert.equal(t2.event, 6);
+  assert.equal(t2.flags, (NVE_EVENT_FLAG_MOD_ALT | NVE_EVENT_FLAG_UTF8_BYTES) >>> 0);
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => t2.payloadU32(i)), [1, 2, 3, 4, 5, 6]);
+  assert.equal(t2.bytes().byteLength, 0);
+  assert.equal(t2.text(), '');
 });

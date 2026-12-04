@@ -40,16 +40,18 @@ impl TaffyStoreLayout {
         &self.measurer
     }
 
-    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` and invalidates
-    /// cached layout entries so subsequent passes invoke it.
-    pub fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) {
-        self.measure_hooks.register(slot, hook, TableSet::EMPTY);
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`, invalidating cached
+    /// layout entries so subsequent passes invoke it, and returns `true` if a prior hook at
+    /// `slot` was replaced.
+    pub fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        let replaced = self.measure_hooks.register(slot, hook, TableSet::EMPTY);
         for c in &mut self.caches {
             c.clear();
         }
         self.dry.invalidate();
         self.layout_dirty = true;
         self.full_layout_needed = true;
+        replaced
     }
 
     #[inline]
@@ -329,8 +331,8 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::set_text_measurer(self, measurer);
     }
 
-    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) {
-        TaffyStoreLayout::register_measure_hook(self, slot, hook);
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        TaffyStoreLayout::register_measure_hook(self, slot, hook)
     }
 
     fn reset(&mut self) {

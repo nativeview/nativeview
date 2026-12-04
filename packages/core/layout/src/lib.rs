@@ -21,7 +21,7 @@ mod taffy_store;
 mod top;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
-pub use leaf_measure::{AvailableSpace, LeafMeasureHook, Size};
+pub use leaf_measure::{AvailableSpace, LeafMeasureContext, LeafMeasureHook, Size};
 pub use inspector::{
     CompactEdges, DEFAULT_FLASH_TTL, InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot,
     LayoutWarningFlags, MAX_FLASH_RECTS, NODE_HEAT_FLASHING, NODE_HEAT_OCCUPIED, NodeHeat,

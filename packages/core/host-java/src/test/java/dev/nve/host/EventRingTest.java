@@ -246,9 +246,12 @@ final class EventRingTest {
         w.tableEventText(table, 4, node(43), 1235L,
                 NveAbi.EVENT_FLAG_NO_BUBBLE | NveAbi.EVENT_FLAG_MOD_CTRL | NveAbi.EVENT_FLAG_CUSTOM_NAMED,
                 101, 202, 303, 404, 505, 606, "status: caf\u00e9 \ud83d\ude80");
+        w.tableEventText(table, 6, node(45), 1237L,
+                NveAbi.EVENT_FLAG_MOD_ALT,
+                1, 2, 3, 4, 5, 6, "");
 
         final EventRingReader r = new EventRingReader().attach(w.buffer(), w.length());
-        c.eq(r.count(), 2, "tableEvent round-trip count");
+        c.eq(r.count(), 3, "tableEvent round-trip count");
         c.that(r.table(0).equals(table) && r.event(0) == 3 && r.flags(0) == NveAbi.EVENT_FLAG_MOD_SHIFT,
                 "tableEvent header and stripped flags");
         c.that(r.payloadU32(0, 0) == 11 && r.payloadU32(0, 1) == 22 && r.payloadU32(0, 2) == 33
@@ -265,6 +268,14 @@ final class EventRingTest {
                 && r.payloadU32(1, 3) == 404 && r.payloadU32(1, 4) == 505 && r.payloadU32(1, 5) == 606,
                 "tableEventText 6 payload words");
         c.eq(r.text(1), "status: caf\u00e9 \ud83d\ude80", "tableEventText UTF-8 round-trip");
+
+        final int expectedEmptyFlags = NveAbi.EVENT_FLAG_MOD_ALT | NveAbi.EVENT_FLAG_UTF8_BYTES;
+        c.that(r.table(2).equals(table) && r.event(2) == 6 && r.flags(2) == expectedEmptyFlags
+                && r.bytesLen(2) == 0 && "".equals(r.text(2)),
+                "empty-string tableEventText sets UTF8_BYTES, bytesLen==0, text==\"\"");
+        c.that(r.payloadU32(2, 0) == 1 && r.payloadU32(2, 1) == 2 && r.payloadU32(2, 2) == 3
+                && r.payloadU32(2, 3) == 4 && r.payloadU32(2, 4) == 5 && r.payloadU32(2, 5) == 6,
+                "empty-string tableEventText 6 payload words");
         c.throwsA(BinCodecException.class,
                 () -> w.tableEventText(table, 5, node(44), 1236L, 0, 0, 0, 0, 0, 0, 0, "\ud800"),
                 "tableEventText rejects lone surrogate");

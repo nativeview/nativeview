@@ -303,10 +303,31 @@ final class EventCodecTests: XCTestCase {
             p0: 101, p1: 202, p2: 303, p3: 404, p4: 505, p5: 606,
             text: "status: café 🚀"
         )
+        // Empty-string UTF-8 text table event: UTF8_BYTES set, bytesLen == 0, text == "".
+        b.pushTableEventText(
+            table: modKey, surface: 2, node: 44, timestamp: 1236, event: 5,
+            flags: .modAlt,
+            p0: 1, p1: 2, p2: 3, p3: 4, p4: 5, p5: 6,
+            text: ""
+        )
+        // Non-contiguous Collection exercises the `withContiguousStorageIfAvailable == nil` fallback.
+        struct NonContiguousBytes: Collection {
+            let items: [UInt8]
+            var startIndex: Int { 0 }
+            var endIndex: Int { items.count }
+            func index(after i: Int) -> Int { i + 1 }
+            subscript(position: Int) -> UInt8 { items[position] }
+        }
+        b.pushTableEvent(
+            table: modKey, surface: 2, node: 45, timestamp: 1237, event: 6,
+            flags: .modMeta,
+            p0: 7, p1: 8, p2: 9, p3: 10, p4: 11, p5: 12,
+            data: NonContiguousBytes(items: [0xDE, 0xAD, 0xBE, 0xEF])
+        )
 
         let wire = b.toWireBytes()
         try EventBatchReader.withValidatedWire(wire) { r in
-            XCTAssertEqual(r.count, 2)
+            XCTAssertEqual(r.count, 4)
             let e0 = try XCTUnwrap(r.record(at: 0))
             XCTAssertEqual(e0.table, modKey)
             XCTAssertEqual(e0.event, 3)
@@ -321,6 +342,22 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(e1.flags, [.noBubble, .modCtrl, .utf8Bytes])
             XCTAssertEqual([e1.p0, e1.p1, e1.p2, e1.p3, e1.p4, e1.p5], [101, 202, 303, 404, 505, 606])
             XCTAssertEqual(r.text(at: 1), "status: café 🚀")
+
+            let e2 = try XCTUnwrap(r.record(at: 2))
+            XCTAssertEqual(e2.table, modKey)
+            XCTAssertEqual(e2.event, 5)
+            XCTAssertEqual(e2.flags, [.modAlt, .utf8Bytes])
+            XCTAssertEqual(e2.bytesLen, 0)
+            XCTAssertEqual([e2.p0, e2.p1, e2.p2, e2.p3, e2.p4, e2.p5], [1, 2, 3, 4, 5, 6])
+            XCTAssertEqual(r.textBytes(at: 2)?.count, 0)
+            XCTAssertEqual(r.text(at: 2), "")
+
+            let e3 = try XCTUnwrap(r.record(at: 3))
+            XCTAssertEqual(e3.table, modKey)
+            XCTAssertEqual(e3.event, 6)
+            XCTAssertEqual(e3.flags, .modMeta)
+            XCTAssertEqual([e3.p0, e3.p1, e3.p2, e3.p3, e3.p4, e3.p5], [7, 8, 9, 10, 11, 12])
+            XCTAssertEqual(Array(r.bytes(at: 3)), [0xDE, 0xAD, 0xBE, 0xEF])
         }
     }
 }

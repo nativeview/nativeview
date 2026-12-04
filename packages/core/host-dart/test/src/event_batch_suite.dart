@@ -89,6 +89,36 @@ void runEventBatch(Check c) {
       payload: const [101, 202, 303, 404, 505, 606],
       timestamp: tsBig,
     ),
+    RuntimeEvent.tableText(
+      nveTableTextInput,
+      0,
+      'built-in café',
+      surfaceId: 9,
+      nodeId: 22,
+      flags: nveEventFlagModShift,
+      payload: const [1, 2, 3, 4, 5, 6],
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.table(
+      nveTableInteraction,
+      0,
+      surfaceId: 9,
+      nodeId: 23,
+      flags: nveEventFlagModAlt,
+      payload: const [10, 20, 30, 40, 50, 60],
+      data: Uint8List.fromList([0xAA, 0xBB]),
+      timestamp: tsBig,
+    ),
+    RuntimeEvent.tableText(
+      customTable,
+      6,
+      '',
+      surfaceId: 9,
+      nodeId: 24,
+      flags: nveEventFlagModAlt,
+      payload: const [7, 8, 9, 10, 11, 12],
+      timestamp: tsBig,
+    ),
   ];
 
   final batch = EventBatch.encode(events, defaultSurfaceId: 4);
@@ -186,6 +216,31 @@ void runEventBatch(Check c) {
   c.that(genText.hasUtf8Text && !genText.bubbles, 'tableText hasUtf8Text & non-bubbling');
   c.eq(genText.rawPayload?.join(','), '101,202,303,404,505,606', 'tableText 6 words preserved');
   c.eq(genText.text, 'status: café 🚀', 'tableText UTF-8 round-trip');
+
+  // Built-in table keys via RuntimeEvent.tableText / RuntimeEvent.table preserve all 6 payload words + text/bytes!
+  final builtinText = decoded[19];
+  c.eq((builtinText.table, builtinText.event, builtinText.surfaceId, builtinText.nodeId),
+      (nveTableTextInput, 0, 9, 22), 'tableText on nveTableTextInput');
+  c.eq(builtinText.flags, nveEventFlagModShift | nveEventFlagUtf8Bytes, 'tableText on built-in table flags');
+  c.that(builtinText.hasUtf8Text, 'tableText on built-in table hasUtf8Text');
+  c.eq(builtinText.rawPayload?.join(','), '1,2,3,4,5,6', 'tableText on nveTableTextInput preserves all 6 words');
+  c.eq(builtinText.text, 'built-in café', 'tableText on nveTableTextInput preserves UTF-8 bytes');
+
+  final builtinRaw = decoded[20];
+  c.eq((builtinRaw.table, builtinRaw.event, builtinRaw.surfaceId, builtinRaw.nodeId),
+      (nveTableInteraction, 0, 9, 23), 'table on nveTableInteraction');
+  c.eq(builtinRaw.flags, nveEventFlagModAlt, 'table on built-in table flags');
+  c.eq(builtinRaw.rawPayload?.join(','), '10,20,30,40,50,60', 'table on nveTableInteraction preserves all 6 words');
+  c.eq(builtinRaw.data?.join(','), '170,187', 'table on nveTableInteraction preserves raw bytes');
+
+  // Empty-string tableText sets UTF8_BYTES, bytesLen == 0, text == ''.
+  final emptyText = decoded[21];
+  final emptyRecView = ByteData.sublistView(batch.records, 21 * nveEventSize, 22 * nveEventSize);
+  c.eq(emptyRecView.getUint32(60, Endian.little), 0, 'empty tableText bytesLen == 0');
+  c.eq(emptyText.flags, nveEventFlagModAlt | nveEventFlagUtf8Bytes, 'empty tableText sets UTF8_BYTES');
+  c.that(emptyText.hasUtf8Text && emptyText.text == '' && emptyText.data == null, 'empty tableText text == ""');
+  c.eq(emptyText.rawPayload?.join(','), '7,8,9,10,11,12', 'empty tableText preserves all 6 words');
+
   c.throwsA<BinCodecException>(
     () => EventBatch.encode([RuntimeEvent.tableText(customTable, 5, '\uD800')]),
     'lone surrogate tableText',

@@ -145,9 +145,12 @@ pub trait StoreLayoutEngine: Send {
     /// Installs a custom text measurer and invalidates cached text measurements.
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>);
 
-    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` and invalidates
-    /// cached layout entries. Engines without leaf-hook support ignore it by default.
-    fn register_measure_hook(&mut self, _slot: TableSlot, _hook: Arc<dyn LeafMeasureHook>) {}
+    /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot`, invalidating cached
+    /// layout entries, and returns `true` if a prior hook at `slot` was replaced. Engines without
+    /// leaf-hook support ignore it and return `false` by default.
+    fn register_measure_hook(&mut self, _slot: TableSlot, _hook: Arc<dyn LeafMeasureHook>) -> bool {
+        false
+    }
 
     /// Clears all cached layout state.
     fn reset(&mut self);
@@ -272,8 +275,8 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).set_text_measurer(measurer);
     }
 
-    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) {
-        (**self).register_measure_hook(slot, hook);
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        (**self).register_measure_hook(slot, hook)
     }
 
     fn reset(&mut self) {

@@ -312,7 +312,13 @@ impl TaffyStoreLayout {
                 continue;
             }
             if fx & effect::LAYOUT != 0
-                || (fx & effect::MEASURE != 0 && !store.is_inline_context_root(id))
+                || (fx & effect::MEASURE != 0
+                    && (!store.is_inline_context_root(id)
+                        || (!self.measure_hooks.is_empty()
+                            && self
+                                .paragraphs
+                                .paragraph_view(store, id)
+                                .is_none_or(|p| p.text.len == 0 || p.run_count == 0))))
             {
                 self.mark_dirty(store, id);
             }

@@ -12,7 +12,7 @@ use nve_tables::tables::{
     Responsive,
     Scroll, TextInput, Typography, UserSelect, Visual,
 };
-use nve_store::NodeId;
+use nve_store::{NodeId, TableSet};
 
 use crate::table_attr::TableAttr;
 use crate::typed_style::{pack_media_query, TypedStyle, NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR};
@@ -87,13 +87,29 @@ impl StoreMutationTx<'_, '_> {
                     if let Some(list) =
                         self.attached_tables.get_or_insert_with(node, || pool.table_list())
                     {
-                        if let Some((_, prev)) = list.iter_mut().find(|(k, _)| *k == name) {
-                            if TableAttr::apply_diff(Some(prev), table_attr, self.tx, node) {
-                                *prev = table_attr.clone();
+                        let tables_before = self.tx.store().node_tables(node);
+                        let mut changed = false;
+                        if let Some(pos) = list.iter().position(|(k, _)| *k == name) {
+                            if TableAttr::apply_diff(Some(&list[pos].1), table_attr, self.tx, node) {
+                                list[pos].1 = table_attr.clone();
+                                changed = true;
                             }
                         } else {
                             TableAttr::apply_diff(None, table_attr, self.tx, node);
                             list.push((name, table_attr.clone()));
+                            changed = true;
+                        }
+                        if changed && list.len() > 1 {
+                            let detached = TableSet(
+                                tables_before.raw() & !self.tx.store().node_tables(node).raw(),
+                            );
+                            if detached.raw() != 0 {
+                                for (k, retained) in list.iter() {
+                                    if *k != name {
+                                        retained.reapply_for_detached(self.tx, node, detached);
+                                    }
+                                }
+                            }
                         }
                     } else {
                         table_attr.write_to(self.tx, node);
@@ -311,10 +327,20 @@ impl StoreMutationTx<'_, '_> {
             && let Some(pos) = list.iter().position(|(k, _)| *k == name)
         {
             let (_, prev) = list.swap_remove(pos);
-            let empty = list.is_empty();
+            let tables_before = self.tx.store().node_tables(node);
             prev.clear_from(self.tx, node);
-            if empty && let Some(list) = self.attached_tables.remove(node) {
-                self.buffer_pool.recycle_table_list(list);
+            if list.is_empty() {
+                if let Some(list) = self.attached_tables.remove(node) {
+                    self.buffer_pool.recycle_table_list(list);
+                }
+            } else {
+                let detached =
+                    TableSet(tables_before.raw() & !self.tx.store().node_tables(node).raw());
+                if detached.raw() != 0 {
+                    for (_, retained) in list.iter() {
+                        retained.reapply_for_detached(self.tx, node, detached);
+                    }
+                }
             }
             return;
         }

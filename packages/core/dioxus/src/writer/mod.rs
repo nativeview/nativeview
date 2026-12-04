@@ -102,6 +102,9 @@ pub struct NveMutationWriter {
     pub(crate) buffer_pool: BufferPool,
     /// Dense node-index flags for non-table Dioxus listeners (bit 0 = `ontableevent`, bit 1 = custom).
     pub(crate) aux_event_flags: Vec<u8>,
+    /// Active nodes carrying `Interaction::global_key_target == true` so
+    /// [`Self::resolve_shortcuts_listener`] exits in 1 branch O(1) on the common 0-target path.
+    pub(crate) global_key_targets: Vec<NodeId>,
     /// Live template anchor index (`__nve_tpl`) and zero-alloc hot-patch scratch buffers.
     pub(crate) hot_patch: HotPatchIndex,
     #[cfg(test)]
@@ -127,6 +130,7 @@ impl NveMutationWriter {
             standalone_style_attrs: NodeSlotTable::new(),
             buffer_pool: BufferPool::default(),
             aux_event_flags: Vec::new(),
+            global_key_targets: Vec::new(),
             hot_patch: HotPatchIndex::new(),
             #[cfg(test)]
             standalone_replay_count: 0,
@@ -163,6 +167,12 @@ impl NveMutationWriter {
         self.elements.element_of(node_id)
     }
 
+    /// Number of tracked active `Interaction::global_key_target` nodes (0 on the O(1) fast path).
+    #[inline]
+    pub fn global_key_target_count(&self) -> usize {
+        self.global_key_targets.len()
+    }
+
     /// Resets the writer to an empty root-only store, recycling pooled style/table buffers and
     /// releasing every per-node side table and element mapping.
     pub fn reset(&mut self) {
@@ -182,6 +192,7 @@ impl NveMutationWriter {
         self.standalone_style_attrs
             .reset_with(|list| pool.recycle_list(list));
         self.aux_event_flags = Vec::new();
+        self.global_key_targets.clear();
         self.hot_patch.reset();
         #[cfg(test)]
         {
@@ -208,6 +219,7 @@ impl NveMutationWriter {
             standalone_style_attrs,
             buffer_pool,
             aux_event_flags,
+            global_key_targets,
             hot_patch,
             #[cfg(test)]
             standalone_replay_count,
@@ -235,6 +247,7 @@ impl NveMutationWriter {
             f(&mut mtx)
         };
         tx.commit_into(changes);
+        listeners::sync_global_key_targets(store, changes, global_key_targets);
         out
     }
 

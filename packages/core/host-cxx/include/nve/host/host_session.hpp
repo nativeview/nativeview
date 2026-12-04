@@ -8,6 +8,7 @@
 // thread); a host drives it with `pump()` from its UI loop whenever the wake callback fires.
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cstdint>
 #include <cstring>
@@ -60,8 +61,8 @@ struct EventFactory {
     NveEvent ev{};
     ev.timestamp = now_us();
     ev.table = table;
-    ev.surface = surface_id;
-    ev.node = node_id;
+    ev.surface = canonical_event_handle(surface_id);
+    ev.node = canonical_event_handle(node_id);
     ev.event = event_id;
     ev.flags = flags;
     return ev;
@@ -306,8 +307,7 @@ class HostSession {
   /// Dispatches one UTF-8 `TextInput` event (`Change`, `Submit`, `Composition*`) zero-alloc and pumps.
   bool dispatch_text(uint32_t node, NveTextInputEvent kind, std::string_view text) {
     if (text.size() > std::numeric_limits<uint32_t>::max()) return false;
-    alignas(NVE_EVENT_ALIGN) NveEvent ev =
-        events_.base(NVE_TABLE_TEXT_INPUT, node, static_cast<uint32_t>(kind), NVE_EVENT_FLAG_UTF8_BYTES);
+    alignas(NVE_EVENT_ALIGN) NveEvent ev = events_.base(NVE_TABLE_TEXT_INPUT, node, static_cast<uint32_t>(kind), NVE_EVENT_FLAG_UTF8_BYTES);
     const auto len = static_cast<uint32_t>(text.size());
     ev.bytes = RawEventBytes{0u, len};
     return dispatch(NveEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
