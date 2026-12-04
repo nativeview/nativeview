@@ -6,6 +6,15 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
+- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the 5-tier zero-overhead pluggability roadmap:
+  - **Rank 1 (active)**: `packages/core/physics` (`nativeview-physics` shared T1 math deduplicating `motion`, `scroll-physics`, and `ui`) + core `ScrollPhysicsEngine` trait (`InstantScrollPhysics` default in `nativeview-layout`) + standalone `packages/modules/scroll-physics` (composable `ScrollBehavior` decorators + `nv.scroll_physics` per-container overrides).
+  - **Rank 2**: `InputInterceptor` / `DefaultAction` chains on `SurfaceRuntime` + unified zero-alloc `FocusTraversalPolicy` (unifying Tab, TV spatial D-pad, and roving focus; replacing 6 duplicated Tab loops).
+  - **Rank 3**: Unified `FrameTickRegistry` + `FrameWaker` wiring in `SurfaceRuntime` + cross-platform `VsyncPacer` trait.
+  - **Rank 4**: `MemoryPressureHub` (`MemoryTrimParticipant`) + generic `ResourceDecoder` / `AssetSource` in `packages/core/resources`.
+  - **Rank 5**: Multi-pointer capture (`[Option<(u32, NodeId)>; 4]`) + composable `GestureArena` / `GestureRecognizer` above `InteractionTracker`.
+  - **Rank 6**: Wire `LeafMeasureHook`, `DragPayloadContributor`, `LeafHitTestHook`, and multi-extension `TypedStyle::extension`.
+  - **Rank 7**: `FontSource` / `TextMeasurer` baseline+caret extension + Skia-free `nativeview-compositor` (`CompositorScene` + `ReplaySink`).
+
 - [ ] **Examples + Runnable Example Apps for Every Module Across Every Platform**
   - Every capability module under `packages/modules/*` MUST ship colocated runnable examples and platform-native example apps (`packages/modules/<cap>/example/`) covering every platform it supports (Web/WASM, Desktop Skia/macOS/Windows/Linux, iOS Simulator `.app`/`.appex`, Android Emulator APK, Windows 11, Flutter/RN where applicable) so anyone can test each module end-to-end on real OS runtimes.
   - **First reference app (`packages/modules/widgets/example/`)**: shared Dioxus widget provider (`todos`, `focus`, `status` exercising `widgets`, `gauge`, `progress`, `date-text`, `toggle`, `svg`) with runnable iOS Simulator `.app` + WidgetKit `.appex`, Android Emulator zero-AndroidX APK (`arm64-v8a` JNI + `NvAppWidgetProvider`), and Windows 11 Adaptive Cards 1.5 / MSIX `IWidgetProvider`.
