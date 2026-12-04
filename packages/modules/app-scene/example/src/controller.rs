@@ -5,26 +5,27 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::SurfaceId;
+use nativeview_app::{use_direct_event, use_direct_host};
 use nativeview_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
 use nativeview_app_scene::{
-    AppPresence, AppSceneEvent, DirectAppSceneClient, SurfaceLifecycleKind,
-    EVENT_DISPLAYS_CHANGED, EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE,
-    NV_MOD_APP_SCENE_SERVICE_ID,
+    AppPresence, AppSceneEvent, DirectAppSceneClient, EVENT_DISPLAYS_CHANGED,
+    EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, NV_MOD_APP_SCENE_SERVICE_ID,
+    SurfaceLifecycleKind,
 };
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
-    DesktopMenuEvent, DirectDesktopMenuClient, MenuBuilder, TrayIconPatch, TrayIconSpec,
-    TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED,
-    NV_MOD_DESKTOP_MENU_SERVICE_ID,
+    DesktopMenuEvent, DirectDesktopMenuClient, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED,
+    EVENT_TRAY_AVAILABILITY_CHANGED, MenuBuilder, NV_MOD_DESKTOP_MENU_SERVICE_ID, TrayIconPatch,
+    TrayIconSpec, TrayTrigger,
 };
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{use_direct_event, use_direct_host, use_shared_atom};
+use nativeview_reactive::{create_effect, on_cleanup, untrack, use_shared_atom};
+use nativeview_view::{Node, Show, View, component};
 
 use crate::icons::build_tray_icon_frames;
 use crate::model::{
-    direct_clients, next_presence, popover_flyout_spec, popover_primary_fallback_spec,
-    settings_window_spec, MonitorMetrics, MENU_ITEM_CYCLE_PRESENCE, MENU_ITEM_OPEN_FLYOUT,
-    MENU_ITEM_QUIT, MENU_ITEM_SEPARATOR, MENU_ITEM_SETTINGS, MONITOR_STATE, TRAY_ID,
+    MENU_ITEM_CYCLE_PRESENCE, MENU_ITEM_OPEN_FLYOUT, MENU_ITEM_QUIT, MENU_ITEM_SEPARATOR,
+    MENU_ITEM_SETTINGS, MONITOR_STATE, MonitorMetrics, TRAY_ID, direct_clients, next_presence,
+    popover_flyout_spec, popover_primary_fallback_spec, settings_window_spec,
 };
 use crate::surfaces::DemoPopover;
 
@@ -109,59 +110,63 @@ fn install_tray_or_fallback(
 }
 
 #[component]
-pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
+pub(crate) fn DemoController(surface_id: SurfaceId) -> impl View {
     let host = use_direct_host();
     let atom = use_shared_atom(&MONITOR_STATE);
-    let metrics = atom.get();
 
-    dioxus_core::use_hook(|| {
-        MONITOR_STATE.with_mut(|s| s.controller_mounted = true);
-    });
-    dioxus_core::use_drop(|| {
+    MONITOR_STATE.with_mut(|s| s.controller_mounted = true);
+    on_cleanup(|| {
         MONITOR_STATE.with_mut(|s| s.controller_mounted = false);
     });
 
-    // Non-reactive hook state avoids mutating reactive Signals inside the render body.
-    let sync = dioxus_core::use_hook(|| Rc::new(RefCell::new(ControllerSyncState::default())));
+    let sync = Rc::new(RefCell::new(ControllerSyncState::default()));
 
-    let (menu_opt, scene_opt) = direct_clients(&host);
-    let rev = host.binding_revision();
-    if rev != sync.borrow().installed_rev
-        && let (Some(menu), Some(scene)) = (menu_opt.as_ref(), scene_opt.as_ref())
-    {
-        sync.borrow_mut().installed_rev = rev;
-        let installed = install_tray_or_fallback(menu, scene, &metrics);
-        let mut st = sync.borrow_mut();
-        st.tray_installed = installed;
-        st.last_synced_title = metrics.tray_title();
-        st.last_synced_badge = metrics.badge_label();
-        st.last_synced_presence = metrics.presence;
-    }
+    // Single sync owner: install tray on host bind and mirror live `MONITOR_STATE` mutations into
+    // tray title, presence, and badge.
+    let host_sync = host.clone();
+    let sync_eff = Rc::clone(&sync);
+    create_effect(move || {
+        let rev = host_sync.binding_revision();
+        let metrics = atom.get();
+        untrack(|| {
+            let (menu_opt, scene_opt) = direct_clients(&host_sync);
+            if rev != sync_eff.borrow().installed_rev
+                && let (Some(menu), Some(scene)) = (menu_opt.as_ref(), scene_opt.as_ref())
+            {
+                sync_eff.borrow_mut().installed_rev = rev;
+                let installed = install_tray_or_fallback(menu, scene, &metrics);
+                let mut st = sync_eff.borrow_mut();
+                st.tray_installed = installed;
+                st.last_synced_title = metrics.tray_title();
+                st.last_synced_badge = metrics.badge_label();
+                st.last_synced_presence = metrics.presence;
+            }
 
-    // Single sync owner: mirror live `MONITOR_STATE` mutations into tray title, presence, and badge.
-    if let (Some(menu), Some(scene)) = (menu_opt.as_ref(), scene_opt.as_ref()) {
-        if sync.borrow().tray_installed {
-            let title = metrics.tray_title();
-            if title != sync.borrow().last_synced_title {
-                let _ = menu.update_tray_icon(TrayIconPatch {
-                    tray_id: TRAY_ID,
-                    title: Some(title.clone()),
-                    tooltip: None,
-                    visible: None,
-                });
-                sync.borrow_mut().last_synced_title = title;
+            if let (Some(menu), Some(scene)) = (menu_opt.as_ref(), scene_opt.as_ref()) {
+                if sync_eff.borrow().tray_installed {
+                    let title = metrics.tray_title();
+                    if title != sync_eff.borrow().last_synced_title {
+                        let _ = menu.update_tray_icon(TrayIconPatch {
+                            tray_id: TRAY_ID,
+                            title: Some(title.clone()),
+                            tooltip: None,
+                            visible: None,
+                        });
+                        sync_eff.borrow_mut().last_synced_title = title;
+                    }
+                    if metrics.presence != sync_eff.borrow().last_synced_presence {
+                        let _ = scene.set_app_presence(metrics.presence);
+                        sync_eff.borrow_mut().last_synced_presence = metrics.presence;
+                    }
+                }
+                let badge = metrics.badge_label();
+                if badge != sync_eff.borrow().last_synced_badge {
+                    let _ = scene.set_app_badge(badge.clone());
+                    sync_eff.borrow_mut().last_synced_badge = badge;
+                }
             }
-            if metrics.presence != sync.borrow().last_synced_presence {
-                let _ = scene.set_app_presence(metrics.presence);
-                sync.borrow_mut().last_synced_presence = metrics.presence;
-            }
-        }
-        let badge = metrics.badge_label();
-        if badge != sync.borrow().last_synced_badge {
-            let _ = scene.set_app_badge(badge.clone());
-            sync.borrow_mut().last_synced_badge = badge;
-        }
-    }
+        });
+    });
 
     // Tray click -> toggle anchored flyout popover.
     let host_tray = host.clone();
@@ -327,11 +332,13 @@ pub(crate) fn DemoController(surface_id: SurfaceId) -> Element {
 
     // If `desktop-menu` is absent (mobile or tray-less host that mounted `"controller"`), render
     // the interactive UI directly instead of hanging on an empty headless view.
-    if menu_opt.is_none() {
-        return rsx! { DemoPopover { surface_id } };
-    }
-
-    rsx! {
-        view {}
-    }
+    let host_fallback = host;
+    Show::new(
+        move || {
+            let _rev = host_fallback.binding_revision();
+            direct_clients(&host_fallback).0.is_none()
+        },
+        move || DemoPopover::new(surface_id),
+    )
+    .fallback(Node::new)
 }

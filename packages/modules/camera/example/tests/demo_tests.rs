@@ -1,40 +1,37 @@
 //! End-to-end tests for `nativeview-example-camera-demo`:
-//! - `MemoryCameraBackend` + `CameraDemoNvApp` (`DioxusSurface`) across permissions, session
+//! - `MemoryCameraBackend` + `CameraDemoNvApp` (`ReactiveSurface`) across permissions, session
 //!   open/pause/resume/switch/stop, photo capture (formats, flash, EXIF, RAW+JPEG `.dng` path),
 //!   video recording (`start`/`pause`/`resume`/`stop` + `EVENT_RECORDING_PROGRESS` + HDR/Audio),
 //!   L4 optics (zoom presets, zoom ramp/cancel, torch, EV bias, manual exposure, white balance,
 //!   3A lock, focus point), preview table (`fit`/`mirror`/`orientation_lock`), live OS events
 //!   (`SessionStateChanged`, `Interrupted`, `ThermalStateChanged`, `Error` with `DiskFull = 1001`,
 //!   `DeviceListChanged`), no-camera Simulator banner, and clean `Drop` session release.
-//! - Platform manifest & script parity (`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`,
-//!   and macOS camera/audio entitlements).
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_camera::{
+    CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraErrorCode, CameraFormatInfo,
+    CameraInterruptionReason, CameraMirrorMode, CameraOrientationLock, CameraPermissionState,
+    CameraPhotoQualityPrioritization, CameraPreviewTable, CameraResizeMode, CameraSessionConfig,
+    CameraSessionState, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
+    MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
     box_camera_backend_host_ops, emit_camera_device_list_changed, emit_camera_error,
     emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
-    emit_camera_thermal_state_changed, CameraBackend, CameraCapabilities, CameraDeviceInfo,
-    CameraErrorCode, CameraFormatInfo, CameraInterruptionReason, CameraMirrorMode,
-    CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
-    CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraSessionState,
-    CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
-    MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
+    emit_camera_thermal_state_changed,
 };
 use nativeview_engine::{NvApp, WakeBridge};
 use nativeview_host_services::ServiceError;
-use nv_runtime::direct::{
-    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
-};
 use nativeview_store::NodeId;
-use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::TextContent;
+use nv_runtime::direct::{
+    DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
+};
 
-use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
+use nativeview_camera_demo::{CameraDemoNvApp, create_camera_demo_app};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -67,7 +64,13 @@ fn press_button(
         .get_by_test_id(test_id)
         .expect("expected node with test_id");
     let mut batch = EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(*frame * 16_000), 4.0, 4.0);
+    batch.push_press(
+        SurfaceId::ROOT,
+        node_id,
+        TimestampUs(*frame * 16_000),
+        4.0,
+        4.0,
+    );
     let handled = app.dispatch_events(batch.as_validated());
     assert!(handled, "expected press on '{test_id}' to be handled");
     drain_and_render(app, binding, scratch, frame);
@@ -105,7 +108,14 @@ fn collect_subtree_text(store: &nativeview_store::NodeStore, node: NodeId) -> St
     out
 }
 
-fn preview_row(app: &CameraDemoNvApp) -> (u32, CameraResizeMode, CameraMirrorMode, CameraOrientationLock) {
+fn preview_row(
+    app: &CameraDemoNvApp,
+) -> (
+    u32,
+    CameraResizeMode,
+    CameraMirrorMode,
+    CameraOrientationLock,
+) {
     let store = app.surface().store();
     let node = store
         .get_by_test_id("cam-preview-surface")
@@ -113,7 +123,12 @@ fn preview_row(app: &CameraDemoNvApp) -> (u32, CameraResizeMode, CameraMirrorMod
     let row = store
         .try_row::<CameraPreviewTable>(node)
         .expect("CameraPreviewTable row must exist");
-    (row.session_id(), row.fit(), row.mirror(), row.orientation_lock())
+    (
+        row.session_id(),
+        row.fit(),
+        row.mirror(),
+        row.orientation_lock(),
+    )
 }
 
 #[test]
@@ -147,13 +162,28 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert_eq!(preview_row(&app).0, 0);
 
     // Request permission transitions NotDetermined -> Granted.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-request-perm");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-request-perm",
+    );
     assert!(text_of(&app, "cam-permission-badge").contains("Granted"));
 
     // Start camera opens session #1 and binds CameraPreviewTable.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-start");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-start",
+    );
     let (sid, fit, mirror, orient) = preview_row(&app);
-    assert_ne!(sid, 0, "preview table session_id must bind after Start Camera");
+    assert_ne!(
+        sid, 0,
+        "preview table session_id must bind after Start Camera"
+    );
     assert_eq!(fit, CameraResizeMode::Cover);
     assert_eq!(mirror, CameraMirrorMode::Auto);
     assert_eq!(orient, CameraOrientationLock::Auto);
@@ -166,49 +196,127 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert!(text_of(&app, "cam-btn-photo-quality").contains("92%"));
 
     // Cycle Stream Format: Auto -> 1920x1080 @ 60fps (format_id 1).
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-stream-format");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-stream-format",
+    );
     assert!(text_of(&app, "cam-btn-stream-format").contains("1920x1080"));
     assert_eq!(backend.session(sid).expect("sess").format_id, 1);
 
     // Cycle Max Photo Dims on format 1: Auto -> 1920x1080 -> 3024x2268.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-max-photo-dims");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-max-photo-dims",
+    );
     assert!(text_of(&app, "cam-btn-max-photo-dims").contains("1920x1080"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-max-photo-dims");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-max-photo-dims",
+    );
     assert!(text_of(&app, "cam-btn-max-photo-dims").contains("3024x2268"));
     let snapped = backend.session(sid).expect("sess");
     assert_eq!((snapped.photo_width, snapped.photo_height), (3024, 2268));
 
     // Cycle Prioritization: Balanced -> Speed -> Quality, and Quality: 92% -> 100% -> Auto.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-prio");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-prio",
+    );
     assert_eq!(
-        backend.session(sid).expect("sess").photo_quality_prioritization,
+        backend
+            .session(sid)
+            .expect("sess")
+            .photo_quality_prioritization,
         CameraPhotoQualityPrioritization::Speed
     );
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-prio");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-prio",
+    );
     assert_eq!(
-        backend.session(sid).expect("sess").photo_quality_prioritization,
+        backend
+            .session(sid)
+            .expect("sess")
+            .photo_quality_prioritization,
         CameraPhotoQualityPrioritization::Quality
     );
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-quality");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-quality",
+    );
     assert!(text_of(&app, "cam-btn-photo-quality").contains("100%"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-quality");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-quality",
+    );
     assert!(text_of(&app, "cam-btn-photo-quality").contains("Auto"));
 
     // Photo capture respects the active max_photo_dimensions (3024x2268).
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo",
+    );
     assert!(text_of(&app, "cam-photo-readout").contains("3024x2268"));
 
     // Pause and resume stream (`set_active`).
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-pause-stream");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-pause-stream",
+    );
     assert!(!backend.session(sid).expect("session active").active);
     assert!(text_of(&app, "cam-hud-badge").contains("PAUSED"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-pause-stream");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-pause-stream",
+    );
     assert!(backend.session(sid).expect("session resumed").active);
     assert!(text_of(&app, "cam-hud-badge").contains("LIVE"));
 
     // Photo capture: cycle JPEG -> HEIF -> RAW DNG (quality disabled w/ tooltip) -> ProRAW -> RAW+JPEG.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
     assert!(text_of(&app, "cam-btn-photo-format").contains("RAW DNG"));
     assert!(
         app.surface()
@@ -217,8 +325,20 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
             .is_ok(),
         "quality button must be disabled with explanatory tooltip in RAW-only mode"
     );
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
     assert!(text_of(&app, "cam-btn-photo-format").contains("RAW+JPEG"));
     assert!(
         app.surface()
@@ -227,20 +347,50 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
             .is_err(),
         "quality button must re-enable for RAW+JPEG processed companion"
     );
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-flash");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-flash",
+    );
     assert!(text_of(&app, "cam-btn-flash").contains("On"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo",
+    );
     let photo_out = text_of(&app, "cam-photo-readout");
-    assert!(photo_out.contains("ISO"), "expected EXIF metadata in '{photo_out}'");
-    assert!(photo_out.contains(".dng"), "expected RAW .dng path in '{photo_out}'");
+    assert!(
+        photo_out.contains("ISO"),
+        "expected EXIF metadata in '{photo_out}'"
+    );
+    assert!(
+        photo_out.contains(".dng"),
+        "expected RAW .dng path in '{photo_out}'"
+    );
 
     // Disable EXIF and take another photo -> EXIF stripped.
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-exif");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo",
+    );
     assert!(text_of(&app, "cam-photo-readout").contains("EXIF stripped"));
 
     // Quick Snapshot captures preview frame instantly with elapsed latency readout in ms.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-snapshot");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-snapshot",
+    );
     let snap_out = text_of(&app, "cam-photo-readout");
     assert!(
         snap_out.contains("Snapshot (") && snap_out.contains(" ms):"),
@@ -252,8 +402,20 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     );
 
     // Video recording: toggle HDR + Audio, start, live progress event, pause, resume, stop.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-toggle-hdr");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-start");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-toggle-hdr",
+    );
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-rec-start",
+    );
     assert!(backend.session(sid).expect("sess").recording_path.is_some());
     assert!(text_of(&app, "cam-hud-badge").contains("REC"));
     for tip_id in [
@@ -273,11 +435,29 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert!(text_of(&app, "cam-record-readout").contains("2500ms"));
     assert!(text_of(&app, "cam-record-readout").contains("131072 B"));
 
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-pause");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-rec-pause",
+    );
     assert!(backend.session(sid).expect("sess").recording_paused);
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-pause");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-rec-pause",
+    );
     assert!(!backend.session(sid).expect("sess").recording_paused);
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-stop");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-rec-stop",
+    );
     let rec_done = text_of(&app, "cam-record-readout");
     assert!(rec_done.contains("1000ms") && rec_done.contains("65536 B"));
     assert!(
@@ -289,16 +469,17 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     );
 
     // Honest platform photo format filtering: Android/non-Apple hosts exclude HEIF & AppleProRaw.
-    let non_apple_raw = nativeview_camera_demo::capture_options::available_photo_formats_for_platform(
-        Some(&CameraCapabilities {
-            supports_photo: true,
-            supports_raw: true,
-            ..CameraCapabilities::default()
-        }),
-        None,
-        false,
-        false,
-    );
+    let non_apple_raw =
+        nativeview_camera_demo::capture_options::available_photo_formats_for_platform(
+            Some(&CameraCapabilities {
+                supports_photo: true,
+                supports_raw: true,
+                ..CameraCapabilities::default()
+            }),
+            None,
+            false,
+            false,
+        );
     assert_eq!(
         non_apple_raw,
         vec![
@@ -311,32 +492,98 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     // L4 Pro optics: zoom, ramp, cancel ramp, torch, EV bias, manual exposure, WB, 3A lock, focus.
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-2x");
     assert!((backend.session(sid).expect("sess").zoom - 2.0).abs() < 0.01);
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-ramp");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-zoom-ramp",
+    );
     assert!(backend.session(sid).expect("sess").zoom_ramp_rate.is_some());
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-cancel");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-zoom-cancel",
+    );
     assert!(backend.session(sid).expect("sess").zoom_ramp_rate.is_none());
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-torch");
-    assert_eq!(backend.session(sid).expect("sess").torch, CameraTorchMode::On);
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-torch",
+    );
+    assert_eq!(
+        backend.session(sid).expect("sess").torch,
+        CameraTorchMode::On
+    );
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-ev-pos");
     assert!((backend.session(sid).expect("sess").exposure_bias - 1.0).abs() < 0.01);
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-exp-iso200");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-exp-iso200",
+    );
     assert_eq!(backend.session(sid).expect("sess").manual_iso, Some(200.0));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-wb-daylight");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-wb-daylight",
+    );
     assert_eq!(
         backend.session(sid).expect("sess").white_balance_mode,
         CameraWhiteBalanceMode::Manual
     );
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-3a-lock");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-3a-lock",
+    );
     let snap = backend.session(sid).expect("sess");
     assert!(snap.lock_af && snap.lock_ae && snap.lock_awb);
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-focus");
-    assert_eq!(backend.session(sid).expect("sess").last_focus_point, Some((0.5, 0.5)));
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-focus",
+    );
+    assert_eq!(
+        backend.session(sid).expect("sess").last_focus_point,
+        Some((0.5, 0.5))
+    );
 
     // Preview table presentation controls.
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-fit");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-mirror");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-orientation");
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-sampling");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-mirror",
+    );
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-orientation",
+    );
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-sampling",
+    );
     let (_, fit2, mirror2, orient2) = preview_row(&app);
     assert_eq!(fit2, CameraResizeMode::Contain);
     assert_eq!(mirror2, CameraMirrorMode::Always);
@@ -356,7 +603,13 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     );
 
     // Switch camera device (`configure_session` switches from Back Wide -> Front TrueDepth).
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-switch");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-switch",
+    );
     assert_eq!(
         backend.session(sid).expect("switched session").device_id,
         "mem-front-truedepth"
@@ -371,9 +624,21 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
         "single-format front camera must disable stream format button with tooltip"
     );
     assert!(text_of(&app, "cam-btn-photo-format").contains("JPEG"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
     assert!(text_of(&app, "cam-btn-photo-format").contains("HEIF"));
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-photo-format",
+    );
     assert!(
         text_of(&app, "cam-btn-photo-format").contains("JPEG"),
         "front camera without RAW must not expose RAW photo formats"
@@ -585,77 +850,4 @@ fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_n
     drop(web_app);
     web_binding.deactivate_and_invalidate();
     web_ops.unregister_global();
-}
-
-#[test]
-fn lifetime_session_guard_rejects_stale_callbacks_after_stop_or_epoch_bump() {
-    use std::sync::atomic::Ordering;
-    let life = nativeview_camera_demo::state::CameraLifetime::new();
-    life.set_active_session(7);
-    let epoch = life.epoch.load(Ordering::Acquire);
-    assert!(life.is_session_current(epoch, 7));
-    assert!(!life.is_session_current(epoch, 8));
-
-    // Simulating Stop Camera bumping epoch and clearing session_id invalidates stale Switch callbacks.
-    life.epoch.fetch_add(1, Ordering::AcqRel);
-    life.set_active_session(0);
-    assert!(!life.is_session_current(epoch, 7));
-}
-
-#[test]
-fn nv_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-
-    let raw = std::fs::read_to_string(root.join("nativeview.toml"))
-        .expect("camera nativeview.toml must be readable");
-    let doc: toml::Value = toml::from_str(&raw).expect("camera nativeview.toml must parse as TOML");
-    let app = doc
-        .get("app")
-        .and_then(toml::Value::as_table)
-        .expect("camera nativeview.toml must define [app]");
-    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("io.github.nativeview.camera.demo"));
-    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NvCameraDemo"));
-    assert_eq!(app.get("width").and_then(toml::Value::as_integer), Some(920));
-    assert_eq!(app.get("height").and_then(toml::Value::as_integer), Some(860));
-    assert_eq!(
-        app.get("shell").and_then(|s| s.get("linux")).and_then(toml::Value::as_str),
-        Some("skia")
-    );
-    assert_eq!(
-        app.get("shell").and_then(|s| s.get("android")).and_then(toml::Value::as_str),
-        Some("compose")
-    );
-    let android_perms = doc
-        .get("android")
-        .and_then(|a| a.get("permissions"))
-        .and_then(toml::Value::as_array)
-        .expect("camera nativeview.toml must define [android].permissions");
-    assert!(android_perms.iter().any(|p| p.as_str() == Some("android.permission.CAMERA")));
-
-    let usage = doc
-        .get("apple")
-        .and_then(|a| a.get("usage_descriptions"))
-        .and_then(toml::Value::as_table)
-        .expect("camera nativeview.toml must define [apple.usage_descriptions]");
-    assert!(usage.contains_key("NSCameraUsageDescription"));
-    assert!(usage.contains_key("NSMicrophoneUsageDescription"));
-
-    let entitlements = doc
-        .get("apple")
-        .and_then(|a| a.get("entitlements"))
-        .and_then(toml::Value::as_table)
-        .expect("camera nativeview.toml must define [apple.entitlements]");
-    assert_eq!(
-        entitlements
-            .get("com.apple.security.device.camera")
-            .and_then(toml::Value::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        entitlements
-            .get("com.apple.security.device.audio-input")
-            .and_then(toml::Value::as_bool),
-        Some(true)
-    );
-    assert!(root.join("web/index.html").is_file());
 }

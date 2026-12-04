@@ -4,25 +4,25 @@ use core::ffi::c_void;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_abi::{
-    sink_bytes, DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
-    NvDirectCancelFn, NvDirectEventSink, NvDirectHostEnv, NvModStatus, OwnedHostOps,
-    SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
+    DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId, NV_DIRECT_ABI_VERSION,
+    NvDirectCancelFn, NvDirectEventSink, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId,
+    SurfaceToken, sink_bytes,
 };
 use nativeview_backend_web::WebBackend;
-use nativeview_camera::{box_camera_host_ops, NvModCameraHostOps};
+use nativeview_camera::{NvModCameraHostOps, box_camera_host_ops};
 use nativeview_camera_web::{CameraWebSystem, WebCamera};
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
-use nativeview_system_env::{box_system_env_backend_host_ops, NvModSystemEnvHostOps};
+use nativeview_system_env::{NvModSystemEnvHostOps, box_system_env_backend_host_ops};
 use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
-use crate::{create_camera_demo_app, CameraDemoNvApp};
+use crate::{CameraDemoNvApp, create_camera_demo_app};
 
 static NEXT_WEB_ASYNC_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -259,7 +259,7 @@ impl Drop for CameraWebSession {
         self.backend.detach_dom();
         if let Some(mut app) = self.app.take() {
             app.bind_direct_host(None);
-            // Drop `app` while `raw_runtime` is still live so `use_drop` can cancel pending
+            // Drop `app` while `raw_runtime` is still live so `on_cleanup` can cancel pending
             // requests and close active sessions safely before `raw_runtime` is freed.
             drop(app);
         }
@@ -287,7 +287,9 @@ impl CameraWebSession {
             return;
         };
         self.frame_id = self.frame_id.next();
-        let _ = app.surface_mut().commit_to(self.frame_id, &mut self.backend);
+        let _ = app
+            .surface_mut()
+            .commit_to(self.frame_id, &mut self.backend);
     }
 
     fn drain_camera_queues(&mut self) -> bool {
@@ -356,7 +358,9 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         .ok_or_else(|| JsValue::from_str("mount container element not found"))?;
 
     let mut backend = WebBackend::mount_into(container);
-    backend.table_registry_mut().register(CameraWebSystem::new());
+    backend
+        .table_registry_mut()
+        .register(CameraWebSystem::new());
     backend.set_viewport(SurfaceId::ROOT, measure_viewport(&window));
 
     let camera = Arc::new(WebCamera::new());

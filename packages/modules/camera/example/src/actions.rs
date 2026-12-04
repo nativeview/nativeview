@@ -3,59 +3,56 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use dioxus_signals::{ReadableExt, WritableExt};
+use nativeview_app::DirectHostHandle;
 use nativeview_camera::{
-    CameraSessionState, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
-    RecordingOptions, SnapshotOptions, DEFAULT_SNAPSHOT_QUALITY,
+    CameraSessionState, DEFAULT_SNAPSHOT_QUALITY, DirectCameraClient, PhotoCaptureFormat,
+    PhotoCaptureOptions, RecordingOptions, SnapshotOptions,
 };
-use nativeview_dioxus::DirectHostHandle;
 
 use crate::capture_options::{
-    format_captured_snapshot, hydrate_formats_for_active_device, next_snapshot_output_path,
-    SnapshotTimer,
+    SnapshotTimer, format_captured_snapshot, hydrate_formats_for_active_device,
+    next_snapshot_output_path,
+};
+use crate::format::{
+    format_captured_photo, format_recorded_video, permission_label, photo_format_label,
 };
 use crate::state::{
-    build_session_config, format_captured_photo, format_recorded_video, invoke_camera,
-    next_photo_output_path, next_video_output_path, permission_label, photo_format_label,
-    release_web_url, swap_blob_slot, CameraDemoSignals, CameraLifetime,
+    CameraDemoSignals, CameraDemoWriters, CameraLifetime, build_session_config, invoke_camera,
+    next_photo_output_path, next_video_output_path, release_web_url, swap_blob_slot,
 };
 
-fn apply_inventory(
-    client: &DirectCameraClient,
-    mut signals: CameraDemoSignals,
-) {
+fn apply_inventory(client: &DirectCameraClient, writers: &CameraDemoWriters) {
     let caps = client.capabilities().ok();
     let perm = client.check_permission(true).ok();
     let devs = client.list_devices().unwrap_or_default();
-    let _ = signals.capabilities.try_write().map(|mut w| *w = caps);
+    let _ = writers.capabilities.set(caps);
     if let Some(p) = perm {
-        let _ = signals.permission.try_write().map(|mut w| *w = p);
+        let _ = writers.permission.set(p);
     }
     let dev_len = devs.len();
-    let _ = signals.devices.try_write().map(|mut w| *w = devs);
-    if dev_len > 0 {
-        let cur = *signals.selected_device_idx.read();
-        if cur >= dev_len {
-            let _ = signals.selected_device_idx.try_write().map(|mut w| *w = 0);
-        }
+    let _ = writers.devices.set(devs);
+    if dev_len > 0 && writers.selected_device_idx.get() >= dev_len {
+        let _ = writers.selected_device_idx.set(0);
     }
-    hydrate_formats_for_active_device(client, signals);
-    let sid = *signals.session_id.peek();
+    hydrate_formats_for_active_device(client, writers);
+    let sid = writers.session_id.get();
     if let Ok(fx) = client.get_video_effects(sid) {
-        let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
+        let _ = writers.video_effects.set(fx);
     }
 }
 
-pub fn refresh_host_inventory(host: &DirectHostHandle, signals: CameraDemoSignals) -> bool {
-    invoke_camera(host, |client| apply_inventory(client, signals)).is_some()
+pub fn refresh_host_inventory(host: &DirectHostHandle, signals: &CameraDemoSignals) -> bool {
+    let writers = signals.writers();
+    invoke_camera(host, |client| apply_inventory(client, &writers)).is_some()
 }
 
 pub fn request_camera_permission(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
     signals.set_status("Requesting camera & microphone permission…");
+    let writers = signals.writers();
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let req_slot_cb = Arc::clone(&req_slot);
@@ -75,15 +72,15 @@ pub fn request_camera_permission(
                 }
                 match res {
                     Ok(state) => {
-                        let _ = signals.permission.try_write().map(|mut w| *w = state);
+                        let _ = writers.permission.set(state);
                         // SAFETY: `env` resolves through generation-safe target lookup.
                         if let Some(c) = unsafe { DirectCameraClient::from_env(env, cb_async) } {
-                            apply_inventory(&c, signals);
+                            apply_inventory(&c, &writers);
                         }
-                        signals.set_status(format!("Permission: {}", permission_label(state)));
+                        writers.set_status(format!("Permission: {}", permission_label(state)));
                     }
                     Err(err) => {
-                        signals.set_status(format!("Permission request failed: {err:?}"));
+                        writers.set_status(format!("Permission request failed: {err:?}"));
                     }
                 }
             }),
@@ -100,25 +97,25 @@ pub fn request_camera_permission(
 fn open_camera_with_env(
     env: nativeview_abi::NvDirectHostEnv,
     local_async: Arc<nativeview_abi::LocalAsyncTable>,
-    mut signals: CameraDemoSignals,
+    writers: CameraDemoWriters,
     life: &CameraLifetime,
 ) {
     let my_epoch = life.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-    let existing = *signals.session_id.read();
+    let existing = writers.session_id.get();
     // SAFETY: `env` stays valid while bound by the active host runtime.
     let Some(client) = (unsafe { DirectCameraClient::from_env(env, Arc::clone(&local_async)) })
     else {
-        signals.set_status("Direct camera host unavailable");
+        writers.set_status("Direct camera host unavailable");
         return;
     };
     if existing != 0 {
         let _ = client.close_session(existing);
         life.set_active_session(0);
-        let _ = signals.session_id.try_write().map(|mut w| *w = 0);
-        signals.reset_transient_session_flags();
+        let _ = writers.session_id.set(0);
+        writers.reset_transient_session_flags();
     }
-    let cfg = build_session_config(signals.active_device().as_ref(), signals);
-    signals.set_status("Opening camera session…");
+    let cfg = build_session_config(writers.active_device().as_ref(), &writers);
+    writers.set_status("Opening camera session…");
     let life_cb = life.clone();
     let cb_async = Arc::clone(&local_async);
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -133,27 +130,23 @@ fn open_camera_with_env(
                 && life_cb.epoch.load(Ordering::Acquire) == my_epoch;
             match res {
                 Ok(sid) => {
-                    if !still_current
-                        || signals.session_id.try_write().map(|mut w| *w = sid).is_err()
-                    {
+                    if !still_current {
                         // SAFETY: `env` resolves through generation-safe target lookup.
                         if let Some(c) = unsafe { DirectCameraClient::from_env(env, cb_async) } {
                             let _ = c.close_session(sid);
                         }
                         return;
                     }
+                    let _ = writers.session_id.set(sid);
                     life_cb.set_active_session(sid);
-                    let _ = signals
-                        .session_state
-                        .try_write()
-                        .map(|mut w| *w = CameraSessionState::Active);
-                    hydrate_video_effects_from_env(env, cb_async, sid, signals);
-                    signals.reset_transient_session_flags();
-                    signals.set_status(format!("Live · session #{sid}"));
+                    let _ = writers.session_state.set(CameraSessionState::Active);
+                    hydrate_video_effects_from_env(env, cb_async, sid, &writers);
+                    writers.reset_transient_session_flags();
+                    writers.set_status(format!("Live · session #{sid}"));
                 }
                 Err(err) => {
                     if still_current {
-                        signals.set_status(format!("Open camera failed: {err:?}"));
+                        writers.set_status(format!("Open camera failed: {err:?}"));
                     }
                 }
             }
@@ -169,31 +162,31 @@ fn hydrate_video_effects_from_env(
     env: nativeview_abi::NvDirectHostEnv,
     local_async: Arc<nativeview_abi::LocalAsyncTable>,
     sid: u32,
-    mut signals: CameraDemoSignals,
+    writers: &CameraDemoWriters,
 ) {
     // SAFETY: `env` resolves through generation-safe target lookup.
     if let Some(c) = unsafe { DirectCameraClient::from_env(env, local_async) }
         && let Ok(fx) = c.get_video_effects(sid)
     {
-        let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
+        let _ = writers.video_effects.set(fx);
     }
 }
 
 pub fn open_camera_session(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
     let Some(env) = host.peek_env() else {
         signals.set_status("Direct camera host unavailable");
         return;
     };
-    open_camera_with_env(env, Arc::clone(host.local_async()), signals, life);
+    open_camera_with_env(env, Arc::clone(host.local_async()), signals.writers(), life);
 }
 
 pub fn switch_camera_device(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
     let count = signals.devices.read().len();
@@ -201,25 +194,23 @@ pub fn switch_camera_device(
         signals.set_status("No camera devices available to switch");
         return;
     }
-    let next_idx = (*signals.selected_device_idx.read() + 1) % count;
-    let _ = signals
-        .selected_device_idx
-        .try_write()
-        .map(|mut w| *w = next_idx);
+    let next_idx = (signals.selected_device_idx.peek() + 1) % count;
+    signals.selected_device_idx.set(next_idx);
+    let writers = signals.writers();
     let _ = invoke_camera(host, |client| {
-        hydrate_formats_for_active_device(client, signals);
+        hydrate_formats_for_active_device(client, &writers);
     });
-    let next_dev = signals.active_device();
+    let next_dev = writers.active_device();
     let dev_name = next_dev
         .as_ref()
         .map_or_else(|| "default".to_owned(), |d| d.name.clone());
-    let target_sid = *signals.session_id.read();
+    let target_sid = writers.session_id.get();
     if target_sid == 0 {
         signals.set_status(format!("Selected camera: {dev_name}"));
         return;
     }
     let req_epoch = life.epoch.load(Ordering::Acquire);
-    let cfg = build_session_config(next_dev.as_ref(), signals);
+    let cfg = build_session_config(next_dev.as_ref(), &writers);
     signals.set_status(format!("Switching to {dev_name}…"));
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -241,10 +232,10 @@ pub fn switch_camera_device(
                 }
                 match res {
                     Ok(()) => {
-                        hydrate_video_effects_from_env(env, cb_async, target_sid, signals);
-                        signals.set_status(format!("Switched camera to {dev_name}"));
+                        hydrate_video_effects_from_env(env, cb_async, target_sid, &writers);
+                        writers.set_status(format!("Switched camera to {dev_name}"));
                     }
-                    Err(_) => open_camera_with_env(env, cb_async, signals, &life_cb),
+                    Err(_) => open_camera_with_env(env, cb_async, writers, &life_cb),
                 }
             }),
         ))
@@ -257,7 +248,7 @@ pub fn switch_camera_device(
 
 pub fn stop_camera_session(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
     life.epoch.fetch_add(1, Ordering::AcqRel);
@@ -268,37 +259,47 @@ pub fn stop_camera_session(
             .unwrap_or_else(|e| e.into_inner());
         core::mem::take(&mut *guard)
     };
-    let sid = *signals.session_id.read();
+    let sid = signals.session_id.peek();
     let _ = invoke_camera(host, |client| {
-        for req_id in pending { client.cancel(req_id); }
-        if sid != 0 { let _ = client.close_session(sid); }
+        for req_id in pending {
+            client.cancel(req_id);
+        }
+        if sid != 0 {
+            let _ = client.close_session(sid);
+        }
         if let Ok(fx) = client.get_video_effects(0) {
-            let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
+            signals.video_effects.set(fx);
         }
     });
-    let _ = signals.session_id.try_write().map(|mut w| *w = 0);
+    signals.session_id.set(0);
     life.set_active_session(0);
-    let _ = signals.session_state.try_write().map(|mut w| *w = CameraSessionState::Closed);
+    signals.session_state.set(CameraSessionState::Closed);
     signals.reset_transient_session_flags();
     signals.set_status("Camera stopped · session released");
 }
 
-pub fn toggle_stream_active(host: &DirectHostHandle, mut signals: CameraDemoSignals) {
-    let sid = *signals.session_id.read();
+pub fn toggle_stream_active(host: &DirectHostHandle, signals: &CameraDemoSignals) {
+    let sid = signals.session_id.peek();
     if sid == 0 {
         signals.set_status("Start camera before pausing/resuming");
         return;
     }
-    let next_active = *signals.stream_paused.read();
+    let next_active = signals.stream_paused.peek();
     match invoke_camera(host, |c| -> Result<_, nativeview_abi::NvModStatus> {
         c.set_active(sid, next_active)?;
         Ok(c.get_video_effects(sid).ok())
     }) {
         Some(Ok(fx_opt)) => {
-            if let Some(fx) = fx_opt { let _ = signals.video_effects.try_write().map(|mut w| *w = fx); }
-            let _ = signals.stream_paused.try_write().map(|mut w| *w = !next_active);
-            let next_state = if next_active { CameraSessionState::Active } else { CameraSessionState::Ready };
-            let _ = signals.session_state.try_write().map(|mut w| *w = next_state);
+            if let Some(fx) = fx_opt {
+                signals.video_effects.set(fx);
+            }
+            signals.stream_paused.set(!next_active);
+            let next_state = if next_active {
+                CameraSessionState::Active
+            } else {
+                CameraSessionState::Ready
+            };
+            signals.session_state.set(next_state);
             signals.set_status(if next_active {
                 format!("Stream resumed · session #{sid}")
             } else {
@@ -312,20 +313,26 @@ pub fn toggle_stream_active(host: &DirectHostHandle, mut signals: CameraDemoSign
 
 fn dispatch_photo_like(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
     sid: u32,
     pending_msg: String,
-    format_result: impl FnOnce(Result<&nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>) -> String
-        + Send
-        + 'static,
+    format_result: impl FnOnce(
+        Result<&nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>,
+    ) -> String
+    + Send
+    + 'static,
     start: impl FnOnce(
         &DirectCameraClient,
         u32,
-        Box<dyn FnOnce(Result<nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>) + Send>,
+        Box<
+            dyn FnOnce(Result<nativeview_camera::CapturedPhoto, nativeview_abi::NvModStatus>)
+                + Send,
+        >,
     ) -> Option<u64>,
 ) {
-    let _ = signals.photo_summary.try_write().map(|mut w| *w = pending_msg);
+    signals.photo_summary.set(pending_msg);
+    let writers = signals.writers();
     let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -346,16 +353,13 @@ fn dispatch_photo_like(
                             return;
                         }
                         let summary = format_result(Ok(&photo));
-                        if signals.photo_summary.try_write().map(|mut w| *w = summary).is_err() {
-                            release_web_url(&photo.file_path);
-                            return;
-                        }
+                        let _ = writers.photo_summary.set(summary);
                         swap_blob_slot(&life_cb.last_photo_url, Some(photo.file_path));
                     }
                     Err(err) => {
                         if still_current {
                             let msg = format_result(Err(err));
-                            let _ = signals.photo_summary.try_write().map(|mut w| *w = msg);
+                            let _ = writers.photo_summary.set(msg);
                         }
                     }
                 }
@@ -370,26 +374,25 @@ fn dispatch_photo_like(
 
 pub fn trigger_take_photo(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
-    let sid = *signals.session_id.read();
+    let sid = signals.session_id.peek();
     if sid == 0 {
-        let _ = signals
+        signals
             .photo_summary
-            .try_write()
-            .map(|mut w| *w = "Photo: start camera first".to_owned());
+            .set("Photo: start camera first".to_owned());
         return;
     }
-    let fmt = *signals.photo_format.read();
+    let fmt = signals.photo_format.peek();
     let opts = PhotoCaptureOptions {
-        flash: *signals.photo_flash.read(),
-        quality: *signals.photo_quality.read(),
-        enable_hdr: *signals.recording_hdr.read(),
+        flash: signals.photo_flash.peek(),
+        quality: signals.photo_quality.peek(),
+        enable_hdr: signals.recording_hdr.peek(),
         enable_shutter_sound: true,
         output_path: next_photo_output_path(fmt),
         format: fmt,
-        preserve_exif: *signals.preserve_exif.read(),
+        preserve_exif: signals.preserve_exif.peek(),
     };
     dispatch_photo_like(
         host,
@@ -407,18 +410,17 @@ pub fn trigger_take_photo(
 
 pub fn trigger_take_snapshot(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
-    let sid = *signals.session_id.read();
+    let sid = signals.session_id.peek();
     if sid == 0 {
-        let _ = signals
+        signals
             .photo_summary
-            .try_write()
-            .map(|mut w| *w = "Snapshot: start camera first".to_owned());
+            .set("Snapshot: start camera first".to_owned());
         return;
     }
-    let fmt = match *signals.photo_format.read() {
+    let fmt = match signals.photo_format.peek() {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         PhotoCaptureFormat::Heif => PhotoCaptureFormat::Heif,
         _ => PhotoCaptureFormat::Jpeg,
@@ -434,7 +436,10 @@ pub fn trigger_take_snapshot(
         signals,
         life,
         sid,
-        format!("Snapshot: grabbing {} preview frame…", photo_format_label(fmt)),
+        format!(
+            "Snapshot: grabbing {} preview frame…",
+            photo_format_label(fmt)
+        ),
         move |res| {
             let ms = timer.elapsed_ms();
             match res {
@@ -448,35 +453,31 @@ pub fn trigger_take_snapshot(
 
 pub fn trigger_start_recording(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
-    let sid = *signals.session_id.read();
+    let sid = signals.session_id.peek();
     if sid == 0 {
-        let _ = signals
+        signals
             .recording_summary
-            .try_write()
-            .map(|mut w| *w = "Video: start camera first".to_owned());
+            .set("Video: start camera first".to_owned());
         return;
     }
-    if *signals.is_recording.read() || *signals.recording_starting.read() {
+    if signals.is_recording.peek() || signals.recording_starting.peek() {
         return;
     }
-    let _ = signals
-        .recording_starting
-        .try_write()
-        .map(|mut w| *w = true);
+    signals.recording_starting.set(true);
     let opts = RecordingOptions {
         output_path: next_video_output_path(),
-        enable_audio: *signals.recording_audio.read(),
+        enable_audio: signals.recording_audio.peek(),
         max_duration_ms: 120_000,
         max_file_size_bytes: 0,
         video_bitrate_bps: 4_000_000,
     };
-    let _ = signals
+    signals
         .recording_summary
-        .try_write()
-        .map(|mut w| *w = "Video: starting recording…".to_owned());
+        .set("Video: starting recording…".to_owned());
+    let writers = signals.writers();
     let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -492,22 +493,19 @@ pub fn trigger_start_recording(
                 if !life_cb.is_session_current(req_epoch, sid) {
                     return;
                 }
-                let _ = signals
-                    .recording_starting
-                    .try_write()
-                    .map(|mut w| *w = false);
+                let _ = writers.recording_starting.set(false);
                 match res {
                     Ok(()) => {
-                        let _ = signals.is_recording.try_write().map(|mut w| *w = true);
-                        let _ = signals.recording_paused.try_write().map(|mut w| *w = false);
-                        let _ = signals.recording_summary.try_write().map(|mut w| {
-                            *w = format!("Recording active · session #{sid}");
-                        });
+                        let _ = writers.is_recording.set(true);
+                        let _ = writers.recording_paused.set(false);
+                        let _ = writers
+                            .recording_summary
+                            .set(format!("Recording active · session #{sid}"));
                     }
                     Err(err) => {
-                        let _ = signals.recording_summary.try_write().map(|mut w| {
-                            *w = format!("Start recording failed: {err:?}");
-                        });
+                        let _ = writers
+                            .recording_summary
+                            .set(format!("Start recording failed: {err:?}"));
                     }
                 }
             }),
@@ -520,20 +518,17 @@ pub fn trigger_start_recording(
         }
         Some(None) => {}
         None => {
-            let _ = signals
-                .recording_starting
-                .try_write()
-                .map(|mut w| *w = false);
+            signals.recording_starting.set(false);
         }
     }
 }
 
-pub fn trigger_toggle_pause_recording(host: &DirectHostHandle, mut signals: CameraDemoSignals) {
-    let sid = *signals.session_id.read();
-    if sid == 0 || !*signals.is_recording.read() {
+pub fn trigger_toggle_pause_recording(host: &DirectHostHandle, signals: &CameraDemoSignals) {
+    let sid = signals.session_id.peek();
+    if sid == 0 || !signals.is_recording.peek() {
         return;
     }
-    let currently_paused = *signals.recording_paused.read();
+    let currently_paused = signals.recording_paused.peek();
     let res = invoke_camera(host, |c| {
         if currently_paused {
             c.resume_recording(sid)
@@ -543,22 +538,17 @@ pub fn trigger_toggle_pause_recording(host: &DirectHostHandle, mut signals: Came
     });
     match res {
         Some(Ok(())) => {
-            let _ = signals
-                .recording_paused
-                .try_write()
-                .map(|mut w| *w = !currently_paused);
-            let _ = signals.recording_summary.try_write().map(|mut w| {
-                *w = if currently_paused {
-                    format!("Recording resumed · session #{sid}")
-                } else {
-                    format!("Recording paused · session #{sid}")
-                };
+            signals.recording_paused.set(!currently_paused);
+            signals.recording_summary.set(if currently_paused {
+                format!("Recording resumed · session #{sid}")
+            } else {
+                format!("Recording paused · session #{sid}")
             });
         }
         Some(Err(err)) => {
-            let _ = signals.recording_summary.try_write().map(|mut w| {
-                *w = format!("Pause/resume recording failed: {err:?}");
-            });
+            signals
+                .recording_summary
+                .set(format!("Pause/resume recording failed: {err:?}"));
         }
         None => {}
     }
@@ -566,21 +556,18 @@ pub fn trigger_toggle_pause_recording(host: &DirectHostHandle, mut signals: Came
 
 pub fn trigger_stop_recording(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
 ) {
-    let sid = *signals.session_id.read();
-    if sid == 0 || !*signals.is_recording.read() || *signals.recording_stopping.read() {
+    let sid = signals.session_id.peek();
+    if sid == 0 || !signals.is_recording.peek() || signals.recording_stopping.peek() {
         return;
     }
-    let _ = signals
-        .recording_stopping
-        .try_write()
-        .map(|mut w| *w = true);
-    let _ = signals
+    signals.recording_stopping.set(true);
+    signals
         .recording_summary
-        .try_write()
-        .map(|mut w| *w = "Video: finalizing recording…".to_owned());
+        .set("Video: finalizing recording…".to_owned());
+    let writers = signals.writers();
     let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
@@ -599,30 +586,19 @@ pub fn trigger_stop_recording(
                     }
                     return;
                 }
-                let _ = signals
-                    .recording_stopping
-                    .try_write()
-                    .map(|mut w| *w = false);
-                let _ = signals.is_recording.try_write().map(|mut w| *w = false);
-                let _ = signals.recording_paused.try_write().map(|mut w| *w = false);
+                let _ = writers.recording_stopping.set(false);
+                let _ = writers.is_recording.set(false);
+                let _ = writers.recording_paused.set(false);
                 match res {
                     Ok(video) => {
                         let summary = format_recorded_video(&video);
-                        if signals
-                            .recording_summary
-                            .try_write()
-                            .map(|mut w| *w = summary)
-                            .is_err()
-                        {
-                            release_web_url(&video.file_path);
-                            return;
-                        }
+                        let _ = writers.recording_summary.set(summary);
                         swap_blob_slot(&life_cb.last_video_url, Some(video.file_path));
                     }
                     Err(err) => {
-                        let _ = signals.recording_summary.try_write().map(|mut w| {
-                            *w = format!("Stop recording failed: {err:?}");
-                        });
+                        let _ = writers
+                            .recording_summary
+                            .set(format!("Stop recording failed: {err:?}"));
                     }
                 }
             }),
@@ -635,10 +611,7 @@ pub fn trigger_stop_recording(
         }
         Some(None) => {}
         None => {
-            let _ = signals
-                .recording_stopping
-                .try_write()
-                .map(|mut w| *w = false);
+            signals.recording_stopping.set(false);
         }
     }
 }

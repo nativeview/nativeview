@@ -531,8 +531,8 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
     );
     check.require_tokens(
         "packages/modules/app-scene/example/src/lib.rs",
-        &["DioxusMultiSurfaceApp"],
-        "packages/modules/app-scene/example must dogfood DioxusMultiSurfaceApp",
+        &["ReactiveMultiSurfaceApp"],
+        "packages/modules/app-scene/example must dogfood ReactiveMultiSurfaceApp",
     );
     check.require_tokens(
         "packages/modules/app-scene/example/src/model.rs",
@@ -546,7 +546,7 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
     );
 
     assert_no_violations(
-        "SharedAtom wakes sibling DioxusMultiSurfaceApp surfaces via WakeBridge with zero allocs ([INV:cross-surface-reactive-wake])",
+        "SharedAtom wakes sibling ReactiveMultiSurfaceApp surfaces via WakeBridge with zero allocs ([INV:cross-surface-reactive-wake])",
         &check.violations,
     );
 }

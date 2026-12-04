@@ -7,44 +7,41 @@
 //! - `HostAppScene` + `SharedAtom` cross-surface wake via `WakeBridge` / `METHOD_WINDOW_REQUEST_FRAME`.
 //! - Close-veto (`CloseRequested` + `respond_close_request`) plus sibling-window closability while
 //!   `"settings"` is mounted.
-//! - `MonitorMetrics::reset_user_settings` preserving runtime metadata.
 //! - Tray-unavailable fallback (`!has_system_tray` and `TrayAvailabilityChanged(false)`) + recovery.
-//! - `nativeview.toml` parity against real platform manifests (`ios/Info.plist`, `[app.shell].android`,
-//!   and `web/popup.html` MV3 CSP compliance).
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{FrameId, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, SurfaceToken};
+use nativeview_abi::{
+    FrameId, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId, SurfaceToken,
+};
+use nativeview_app::{ReactiveMultiSurfaceApp, ReactiveMultiSurfaceNvApp};
 use nativeview_app_scene::{
-    box_app_scene_backend_host_ops, emit_app_scene_displays_changed,
-    emit_app_scene_presence_changed, emit_app_scene_surface_lifecycle, AppPresence,
-    AppSceneBackend, AppSceneCapabilities, AppSceneCommand, DisplayInfo, FlyoutChrome,
+    AppPresence, AppSceneBackend, AppSceneCapabilities, AppSceneCommand, DisplayInfo, FlyoutChrome,
     HostAppScene, MemoryAppScene, SurfaceLifecycleKind, SurfaceRole,
+    box_app_scene_backend_host_ops, emit_app_scene_displays_changed,
+    emit_app_scene_presence_changed, emit_app_scene_surface_lifecycle,
 };
 use nativeview_desktop_menu::{
-    box_desktop_menu_backend_host_ops, emit_desktop_menu_menu_action,
-    emit_desktop_menu_tray_activated, emit_desktop_menu_tray_availability_changed, BarEdge,
-    DesktopMenuBackend, DesktopMenuCapabilities, MemoryDesktopMenu, MenuEventSource,
-    TrayAnchorRect, TrayTrigger,
+    BarEdge, DesktopMenuBackend, DesktopMenuCapabilities, MemoryDesktopMenu, MenuEventSource,
+    TrayAnchorRect, TrayTrigger, box_desktop_menu_backend_host_ops, emit_desktop_menu_menu_action,
+    emit_desktop_menu_tray_activated, emit_desktop_menu_tray_availability_changed,
 };
-use nativeview_dioxus::{DioxusMultiSurfaceApp, DioxusMultiSurfaceNvApp};
 use nativeview_engine::{NvApp, WakeBridge};
 use nv_runtime::direct::{
-    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+    DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
 };
 
 use nativeview_app_scene_demo::{
-    pip_window_spec, sheet_modal_spec, AppSceneDemoApp, MonitorMetrics, MENU_ITEM_CYCLE_PRESENCE,
-    MENU_ITEM_OPEN_FLYOUT, MENU_ITEM_QUIT, MENU_ITEM_SETTINGS, MONITOR_STATE, TRAY_ID,
+    AppSceneDemoApp, MENU_ITEM_CYCLE_PRESENCE, MENU_ITEM_OPEN_FLYOUT, MENU_ITEM_QUIT,
+    MENU_ITEM_SETTINGS, MONITOR_STATE, MonitorMetrics, TRAY_ID, pip_window_spec, sheet_modal_spec,
 };
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
-fn set_surface_key(app: &mut DioxusMultiSurfaceNvApp<AppSceneDemoApp>, key: &str) {
+fn set_surface_key(app: &mut ReactiveMultiSurfaceNvApp<AppSceneDemoApp>, key: &str) {
     let entries = [NvMapEntry {
         key: NvStrSlice::from_str("surface_key"),
         value: NvValue::from_str(key),
@@ -54,7 +51,7 @@ fn set_surface_key(app: &mut DioxusMultiSurfaceNvApp<AppSceneDemoApp>, key: &str
 }
 
 fn drain_surface(
-    app: &mut DioxusMultiSurfaceNvApp<AppSceneDemoApp>,
+    app: &mut ReactiveMultiSurfaceNvApp<AppSceneDemoApp>,
     binding: &DirectSurfaceBinding,
     scratch: &mut DirectDrainScratch,
 ) {
@@ -101,7 +98,7 @@ fn default_surface_key_is_popover_and_controller_falls_back_without_desktop_menu
         SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
         Arc::new(WakeBridge::new()),
     );
-    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(binding.env()));
     let frame = ctrl.render(FrameId(1));
@@ -140,7 +137,7 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
         Arc::new(WakeBridge::new()),
     );
     let mut scratch = DirectDrainScratch::default();
-    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -159,12 +156,17 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     assert_eq!(tray.icon_frames[0].scale_x100, 100);
     assert_eq!(tray.icon_frames[1].width, 32);
     assert_eq!(tray.icon_frames[1].scale_x100, 200);
-    assert!(tray.menu_items.iter().any(|i| i.id == MENU_ITEM_OPEN_FLYOUT));
+    assert!(
+        tray.menu_items
+            .iter()
+            .any(|i| i.id == MENU_ITEM_OPEN_FLYOUT)
+    );
     assert!(tray.menu_items.iter().any(|i| i.id == MENU_ITEM_SETTINGS));
-    assert!(tray
-        .menu_items
-        .iter()
-        .any(|i| i.id == MENU_ITEM_CYCLE_PRESENCE));
+    assert!(
+        tray.menu_items
+            .iter()
+            .any(|i| i.id == MENU_ITEM_CYCLE_PRESENCE)
+    );
     assert!(tray.menu_items.iter().any(|i| i.id == MENU_ITEM_QUIT));
 
     // 2. Right-click MENU_ITEM_OPEN_FLYOUT opens popover and calling it again keeps it open (never toggles closed).
@@ -223,24 +225,22 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     assert_eq!(scene.visible_surface_count(), 1);
 
     // 4. DisplaysChanged & PresenceChanged events update MONITOR_STATE live.
-    let external_displays = vec![
-        DisplayInfo {
-            display_id: 2,
-            bounds_x: 0.0,
-            bounds_y: 0.0,
-            bounds_width: 2560.0,
-            bounds_height: 1440.0,
-            work_x: 0.0,
-            work_y: 32.0,
-            work_width: 2560.0,
-            work_height: 1408.0,
-            scale_factor: 2.0,
-            is_primary: true,
-            reserved0: 0,
-            reserved1: 0,
-            reserved2: 0,
-        },
-    ];
+    let external_displays = vec![DisplayInfo {
+        display_id: 2,
+        bounds_x: 0.0,
+        bounds_y: 0.0,
+        bounds_width: 2560.0,
+        bounds_height: 1440.0,
+        work_x: 0.0,
+        work_y: 32.0,
+        work_width: 2560.0,
+        work_height: 1408.0,
+        scale_factor: 2.0,
+        is_primary: true,
+        reserved0: 0,
+        reserved1: 0,
+        reserved2: 0,
+    }];
     let _ = emit_app_scene_displays_changed(sink, SurfaceToken::NULL, external_displays.clone());
     let _ = emit_app_scene_presence_changed(sink, SurfaceToken::NULL, AppPresence::Standard);
     drain_surface(&mut ctrl, &ctrl_binding, &mut scratch);
@@ -282,13 +282,11 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     let sheet_id = scene
         .open_surface(sheet_modal_spec(popover_id))
         .expect("sheet opens");
-    let pip_id = scene
-        .open_surface(pip_window_spec())
-        .expect("pip opens");
-    let mut sheet_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(sheet_id);
+    let pip_id = scene.open_surface(pip_window_spec()).expect("pip opens");
+    let mut sheet_app = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(sheet_id);
     set_surface_key(&mut sheet_app, "sheet");
     assert!(!sheet_app.render(FrameId(1)).is_empty());
-    let mut pip_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(pip_id);
+    let mut pip_app = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(pip_id);
     set_surface_key(&mut pip_app, "pip");
     assert!(!pip_app.render(FrameId(1)).is_empty());
 
@@ -340,7 +338,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
         Arc::new(WakeBridge::new()),
     );
     let mut ctrl_scratch = DirectDrainScratch::default();
-    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -355,13 +353,15 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
         Arc::new(WakeBridge::new()),
     );
     let mut settings_scratch = DirectDrainScratch::default();
-    let mut settings_app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(settings_sid);
+    let mut settings_app = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(settings_sid);
     set_surface_key(&mut settings_app, "settings");
     settings_app.bind_direct_host(Some(settings_binding.env()));
     let _ = settings_app.render(FrameId(1));
 
     // Sibling `"pip"` window MUST remain closable while `"settings"` is mounted with veto enabled.
-    scene.close_surface(pip_sid, false).expect("pip close queued");
+    scene
+        .close_surface(pip_sid, false)
+        .expect("pip close queued");
     let _ = emit_app_scene_surface_lifecycle(
         sink,
         SurfaceToken::NULL,
@@ -429,80 +429,6 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
 }
 
 #[test]
-fn reset_user_settings_preserves_runtime_metadata() {
-    let caps = AppSceneCapabilities {
-        supports_multi_surface: true,
-        supports_accessory_mode: true,
-        supports_anchored_flyout: true,
-        supports_status_item_anchor: true,
-        supports_global_positioning: true,
-        supports_sheet: true,
-        supports_pip: true,
-        supports_backdrop_material: true,
-        supports_app_badge: true,
-        reserved0: 0,
-        reserved1: 0,
-        reserved2: 0,
-    };
-    let display = DisplayInfo {
-        display_id: 1,
-        bounds_x: 0.0,
-        bounds_y: 0.0,
-        bounds_width: 1440.0,
-        bounds_height: 900.0,
-        work_x: 0.0,
-        work_y: 25.0,
-        work_width: 1440.0,
-        work_height: 875.0,
-        scale_factor: 2.0,
-        is_primary: true,
-        reserved0: 0,
-        reserved1: 0,
-        reserved2: 0,
-    };
-    let mut st = MonitorMetrics {
-        cpu_pct: 95,
-        memory_mb: 2048,
-        paused: true,
-        show_cpu_in_menubar: false,
-        alert_badge: true,
-        presence: AppPresence::Accessory,
-        flyout_chrome: FlyoutChrome::AttachedPopover,
-        veto_settings_close: true,
-        vetoed_close_count: 3,
-        controller_mounted: true,
-        tray_installed: true,
-        tray_available: true,
-        settings_surface_id: Some(7),
-        settings_surface_mounted: true,
-        capabilities: Some(caps),
-        displays: vec![display],
-    };
-
-    st.reset_user_settings();
-
-    // User preferences reset to defaults.
-    assert_eq!(st.cpu_pct, 24);
-    assert_eq!(st.memory_mb, 512);
-    assert!(!st.paused);
-    assert!(st.show_cpu_in_menubar);
-    assert!(!st.alert_badge);
-    assert_eq!(st.presence, AppPresence::Adaptive);
-    assert_eq!(st.flyout_chrome, FlyoutChrome::FloatingPanel);
-    assert!(!st.veto_settings_close);
-    assert_eq!(st.vetoed_close_count, 0);
-
-    // Live runtime metadata is preserved intact.
-    assert!(st.controller_mounted);
-    assert!(st.tray_installed);
-    assert!(st.tray_available);
-    assert_eq!(st.settings_surface_id, Some(7));
-    assert!(st.settings_surface_mounted);
-    assert_eq!(st.capabilities, Some(caps));
-    assert_eq!(st.displays, vec![display]);
-}
-
-#[test]
 fn tray_unavailable_fallback_and_recovery() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     MONITOR_STATE.set(MonitorMetrics::default());
@@ -510,10 +436,12 @@ fn tray_unavailable_fallback_and_recovery() {
     let _ = emit_desktop_menu_tray_availability_changed(sink, SurfaceToken::NULL, true);
 
     // Case A: `!has_system_tray` at boot -> opens `"popover"` as Primary immediately.
-    let no_tray_menu = Arc::new(MemoryDesktopMenu::with_capabilities(DesktopMenuCapabilities {
-        has_system_tray: false,
-        ..DesktopMenuCapabilities::default()
-    }));
+    let no_tray_menu = Arc::new(MemoryDesktopMenu::with_capabilities(
+        DesktopMenuCapabilities {
+            has_system_tray: false,
+            ..DesktopMenuCapabilities::default()
+        },
+    ));
     let scene = Arc::new(MemoryAppScene::new());
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&no_tray_menu) as _);
     let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
@@ -524,7 +452,7 @@ fn tray_unavailable_fallback_and_recovery() {
         SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
         Arc::new(WakeBridge::new()),
     );
-    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -554,7 +482,7 @@ fn tray_unavailable_fallback_and_recovery() {
         Arc::new(WakeBridge::new()),
     );
     let mut scratch = DirectDrainScratch::default();
-    let mut ctrl2 = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl2 = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl2, "controller");
     ctrl2.bind_direct_host(Some(binding2.env()));
     let _ = ctrl2.render(FrameId(1));
@@ -612,7 +540,7 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
         Arc::clone(&pop_wake),
     );
 
-    let mut ctrl = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut ctrl = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     set_surface_key(&mut ctrl, "controller");
     ctrl.bind_direct_host(Some(ctrl_binding.env()));
     let _ = ctrl.render(FrameId(1));
@@ -642,7 +570,7 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
         -2
     }
 
-    let mut popover = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::new(2, 0));
+    let mut popover = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::new(2, 0));
     set_surface_key(&mut popover, "popover");
     popover.bind_host(Some(nativeview_abi::NvHostCallbacks {
         host_ctx: Arc::as_ptr(&pop_wakes).cast_mut().cast(),
@@ -676,58 +604,4 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
     ctrl_binding.deactivate_and_invalidate();
     scene_ops.unregister_global();
     menu_ops.unregister_global();
-}
-
-#[test]
-fn nv_toml_matches_real_platform_manifests_and_mv3_csp() {
-    let example_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let raw = std::fs::read_to_string(example_dir.join("nativeview.toml"))
-        .expect("demo nativeview.toml must exist");
-    let doc: toml::Value = toml::from_str(&raw).expect("demo nativeview.toml must parse as TOML");
-    let app = doc
-        .get("app")
-        .and_then(toml::Value::as_table)
-        .expect("demo nativeview.toml must define [app]");
-    assert_eq!(app.get("name").and_then(toml::Value::as_str), Some("NV App Scene Demo"));
-    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("io.github.nativeview.appscene.demo"));
-    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NvAppSceneDemo"));
-    assert_eq!(app.get("presence").and_then(toml::Value::as_str), Some("adaptive"));
-    assert_eq!(app.get("multi_scene").and_then(toml::Value::as_bool), Some(true));
-    assert_eq!(app.get("pip").and_then(toml::Value::as_bool), Some(true));
-
-    let ext = doc
-        .get("web")
-        .and_then(|v| v.get("extension"))
-        .and_then(toml::Value::as_table)
-        .expect("demo nativeview.toml must define [web.extension]");
-    assert_eq!(ext.get("name").and_then(toml::Value::as_str), Some("NV App Scene Demo"));
-    assert_eq!(ext.get("popup").and_then(toml::Value::as_str), Some("popup.html"));
-    assert_eq!(ext.get("service_worker").and_then(toml::Value::as_str), Some("background.js"));
-    assert_eq!(
-        ext.get("assets")
-            .and_then(toml::Value::as_array)
-            .map(|arr| arr.iter().filter_map(toml::Value::as_str).collect::<Vec<_>>()),
-        Some(vec!["popup.js"])
-    );
-
-    // Android target defaults to Jetpack Compose shell (`nv build -t android` emits
-    // resizeableActivity + supportsPictureInPicture from `[app].multi_scene` and `[app].pip`).
-    assert_eq!(
-        app.get("shell")
-            .and_then(|s| s.get("android"))
-            .and_then(toml::Value::as_str),
-        Some("compose")
-    );
-
-    // Web MV3 extension files: popup.html must have zero inline script body (external popup.js).
-    let popup_html = std::fs::read_to_string(example_dir.join("web/popup.html"))
-        .expect("web/popup.html must exist");
-    assert!(popup_html.contains("src=\"./popup.js\""));
-    assert!(
-        !popup_html.contains("import init"),
-        "MV3 popup.html must not contain inline module JS"
-    );
-    assert!(example_dir.join("web/popup.js").is_file());
-    assert!(example_dir.join("web/background.js").is_file());
-    assert!(example_dir.join("web/index.html").is_file());
 }

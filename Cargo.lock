@@ -5358,6 +5358,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-toggle",
+ "nativeview-ui",
  "nativeview-view",
  "nativeview-widgets",
  "nativeview-widgets-macros",

@@ -24,14 +24,16 @@ web = [
 
 [dependencies]
 nativeview-abi = { path = "../../../core/abi" }
+nativeview-app = { path = "../../../core/app" }
 nativeview-camera = { path = ".." }
-nativeview-dioxus = { path = "../../../core/dioxus" }
 nativeview-engine = { path = "../../../core/engine" }
+nativeview-interop = { path = "../../../core/interop" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-style = { path = "../../../core/style" }
 nativeview-system-env = { path = "../../system-env" }
+nativeview-tables = { path = "../../../core/tables" }
 nativeview-ui = { path = "../../../framework/ui" }
-dioxus-core = "0.7.10"
-dioxus-core-macro = "0.7.10"
-dioxus-signals = "0.7.10"
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-camera-web = { path = "../web", optional = true }
 nativeview-system-env-web = { path = "../../system-env/web", optional = true }
@@ -41,10 +43,8 @@ web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "Ev
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-host-services = { path = "../../../core/host-services" }
-nativeview-interop = { path = "../../../core/interop" }
 nativeview-runtime = { path = "../../../core/runtime", default-features = false }
 nativeview-store = { path = "../../../core/store" }
-nativeview-tables = { path = "../../../core/tables" }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 
 [lints.rust]
@@ -70,13 +70,3 @@ debug = 0
 lto = "thin"
 codegen-units = 1
 panic = "unwind"
-
-[patch.crates-io]
-dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

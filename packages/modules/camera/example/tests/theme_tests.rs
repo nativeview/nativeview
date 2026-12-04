@@ -9,18 +9,18 @@ use nativeview_abi::{
     SurfaceToken, TimestampUs,
 };
 use nativeview_engine::{NvApp, WakeBridge};
-use nv_runtime::direct::{
-    next_global_reload_gen, nv_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
-};
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, emit_system_env_theme_changed, MemorySystemEnv,
-    NvModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
+    MemorySystemEnv, NvModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
+    box_system_env_backend_host_ops, emit_system_env_theme_changed,
 };
-use nativeview_tables::tables::{TextContent, Typography, Visual};
 use nativeview_tables::TestIdExt;
+use nativeview_tables::tables::{TextContent, Typography, Visual};
 use nativeview_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
+use nv_runtime::direct::{
+    DirectDrainScratch, DirectSurfaceBinding, next_global_reload_gen, nv_runtime_direct_event_sink,
+};
 
-use nativeview_camera_demo::{create_camera_demo_app, CameraDemoNvApp};
+use nativeview_camera_demo::{CameraDemoNvApp, create_camera_demo_app};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -69,7 +69,13 @@ fn press_button(
         .get_by_test_id(test_id)
         .expect("expected node with test_id");
     let mut batch = EventBatchBuf::new();
-    batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(*frame * 16_000), 4.0, 4.0);
+    batch.push_press(
+        SurfaceId::ROOT,
+        node_id,
+        TimestampUs(*frame * 16_000),
+        4.0,
+        4.0,
+    );
     assert!(
         app.dispatch_events(batch.as_validated()),
         "expected press on '{test_id}' to be handled"
@@ -194,7 +200,13 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     assert_eq!(title_color(&app), expected_hc_dark.text.primary);
 
     // Manual Theme button cycles Auto -> Light -> Dark -> Auto while honoring OS contrast.
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-theme-mode");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-theme-mode",
+    );
     assert_eq!(button_label(&app, "cam-btn-theme-mode"), "Theme: Light");
     let expected_hc_light = ThemeConfig {
         mode: ThemeMode::Light,
@@ -207,11 +219,23 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     assert_eq!(root_canvas_bg(&app), expected_hc_light.surface.canvas);
     assert_eq!(title_color(&app), expected_hc_light.text.primary);
 
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-theme-mode");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-theme-mode",
+    );
     assert_eq!(button_label(&app, "cam-btn-theme-mode"), "Theme: Dark");
     assert_eq!(root_canvas_bg(&app), expected_hc_dark.surface.canvas);
 
-    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-theme-mode");
+    press_button(
+        &mut app,
+        &binding,
+        &mut scratch,
+        &mut frame,
+        "cam-btn-theme-mode",
+    );
     assert_eq!(button_label(&app, "cam-btn-theme-mode"), "Theme: Auto");
 
     // Switching OS back to Standard Light returns cleanly to Theme::LIGHT.
@@ -237,12 +261,16 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
         font_scale_x1000: 1500,
         ..ThemeSnapshot::default()
     };
-    app.surface_mut()
+    app.runtime_app()
         .traits()
         .set::<ColorScheme>(ColorScheme::Dark);
     sys_env.set_theme(scaled_snap);
     assert_eq!(
-        emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(scaled_snap)),
+        emit_system_env_theme_changed(
+            sink,
+            SurfaceToken::NULL,
+            RawThemeSnapshot::from(scaled_snap)
+        ),
         NvModStatus::Ok
     );
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
@@ -259,7 +287,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     );
 
     // Unbinding the host resets `TextScale` and falls back to TraitStore<ColorScheme>.
-    app.surface_mut()
+    app.runtime_app()
         .traits()
         .set::<ColorScheme>(ColorScheme::Light);
     app.bind_direct_host(None);
