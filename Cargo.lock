@@ -2880,6 +2880,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-app"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codec",
+ "nativeview-engine",
+ "nativeview-hot-reload",
+ "nativeview-interop",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-view",
+]
+
+[[package]]
 name = "nativeview-app-scene"
 version = "0.1.0"
 dependencies = [

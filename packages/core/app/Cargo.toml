@@ -1,0 +1,39 @@
+[package]
+name = "nativeview-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Thin C ABI and host-bridge application adapter over nativeview-reactive, nativeview-view, and nativeview-engine."
+keywords = ["nativeview", "gui", "ui", "reactive", "runtime"]
+categories = ["gui"]
+
+[features]
+default = []
+hot-reload = ["dep:nativeview-hot-reload", "nativeview-view/hot-reload"]
+
+[dependencies]
+nativeview-reactive = { workspace = true }
+nativeview-view = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-codec = { workspace = true }
+nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
+nativeview-hot-reload = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "app_bench"
+harness = false
+
+[lints]
+workspace = true

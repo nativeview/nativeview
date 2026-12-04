@@ -11,7 +11,7 @@ use std::rc::Rc;
 use nativeview_abi::{FrameId, SurfaceId};
 #[cfg(feature = "hot-reload")]
 use nativeview_engine::HotPatchMsg;
-use nativeview_engine::{LayoutRect, WakeCallback};
+use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, WakeCallback};
 #[cfg(feature = "hot-reload")]
 use nativeview_hot_reload::{HotPatchIndex, PendingHotPatchQueue};
 use nativeview_reactive::{
@@ -177,6 +177,16 @@ impl ReactiveSurface {
     #[inline]
     pub fn store(&self) -> &NodeStore {
         &self.store
+    }
+
+    #[inline]
+    pub fn store_mut(&mut self) -> &mut NodeStore {
+        &mut self.store
+    }
+
+    #[inline]
+    pub fn is_mounted(&self) -> bool {
+        self.root_mounted
     }
 
     #[inline]
@@ -347,6 +357,17 @@ impl ReactiveSurface {
     #[inline]
     pub fn reconcile_frame(&mut self, frame_id: FrameId) -> &ChangeSet {
         self.reconcile(frame_id.0)
+    }
+
+    /// Reconciles `frame_id` and commits directly into `backend` with zero wire serialization.
+    #[inline]
+    pub fn commit_to<B: StoreBackend>(
+        &mut self,
+        frame_id: FrameId,
+        backend: &mut B,
+    ) -> Result<BackendApplyStats, BackendError> {
+        let _ = self.reconcile(frame_id.0);
+        backend.commit(&self.store, &self.last_changes)
     }
 
     /// Reconciles `frame_id` and encodes the resulting `ChangeSet` into `out` as `NV02` wire bytes.
