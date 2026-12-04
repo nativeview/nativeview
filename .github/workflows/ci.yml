@@ -276,7 +276,16 @@ jobs:
           ./packages/backends/compose/gradlew -p packages/modules/svg/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/canvas/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/canvas/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/toggle/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/toggle/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/gauge/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/gauge/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/progress/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/progress/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/date-text/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/date-text/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/charts/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/charts/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
           ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain

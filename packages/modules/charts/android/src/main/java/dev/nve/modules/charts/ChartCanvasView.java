@@ -81,7 +81,7 @@ public final class ChartCanvasView extends View {
         render(canvas, ChartRenderCache.compute(model, width, height, d), new ChartRenderCache.DrawScratch());
     }
 
-    private static void render(Canvas canvas, ChartRenderCache layout, ChartRenderCache.DrawScratch s) {
+    static void render(Canvas canvas, ChartRenderCache layout, ChartRenderCache.DrawScratch s) {
         final ChartModel.Spec spec = layout.model.spec;
         final ChartModel.Palette pal = layout.model.palette;
         final float d = layout.density;

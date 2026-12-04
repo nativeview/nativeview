@@ -18,4 +18,5 @@ rootProject.name = "nve-gauge-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
+    includeBuild("../../../backends/android")
 }

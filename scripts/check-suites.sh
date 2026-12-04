@@ -603,18 +603,14 @@ suite_android_compose_kit() {
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$REPO_ROOT/packages/backends/compose/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/svg/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/svg/compose" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/canvas/android" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/canvas/compose" testDebugUnitTest --no-daemon --console=plain
+  for cap in svg canvas toggle gauge progress date-text charts; do
+    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/android" testDebugUnitTest --no-daemon --console=plain
+    JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+      ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+      "$gradlew" -p "$REPO_ROOT/packages/modules/$cap/compose" testDebugUnitTest --no-daemon --console=plain
+  done
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$gradlew" -p "$REPO_ROOT/packages/packs/standard-android" testDebugUnitTest --no-daemon --console=plain
@@ -624,9 +620,6 @@ suite_android_compose_kit() {
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
-  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
-    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --no-daemon --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.

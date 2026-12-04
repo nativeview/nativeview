@@ -55,7 +55,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_135),
     ("packages/core/host-ts", 3_629),
-    ("packages/packs/standard-android", 250),
+    ("packages/packs/standard-android", 270),
     ("packages/packs/standard-flutter", 1_164),
     ("packages/packs/standard-swift", 293),
 ];

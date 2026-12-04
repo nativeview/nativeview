@@ -18,4 +18,5 @@ rootProject.name = "nve-charts-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
+    includeBuild("../../../backends/android")
 }
