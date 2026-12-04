@@ -118,58 +118,34 @@ pub(crate) fn query_macos_cursor_logical(
     window: &winit::window::Window,
     viewport_h: f32,
 ) -> Option<(f32, f32)> {
-    use crate::macos_objc::{cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel};
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::{NSEvent, NSView};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NsPoint {
-        x: f64,
-        y: f64,
-    }
 
     let handle = window.window_handle().ok()?;
     let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
         return None;
     };
-    let ns_view: Id = appkit.ns_view.as_ptr();
-    if ns_view.is_null() {
+    let ns_view_ptr = appkit.ns_view.as_ptr().cast::<NSView>();
+    if ns_view_ptr.is_null() {
         return None;
     }
 
-    with_autorelease_pool(|| {
-        // SAFETY: `ns_view` is a live AppKit `NSView` obtained from `winit` on the main thread;
-        // every selector matches its exact Objective-C method signature (`NSPoint` / `BOOL`).
-        unsafe {
-        let ns_event = cls(b"NSEvent\0");
-        if ns_event.is_null() {
-            return None;
-        }
-        let mouse_loc_fn: unsafe extern "C" fn(Id, Sel) -> NsPoint =
-            std::mem::transmute(objc_msgSend as *const ());
-        let screen_pt = mouse_loc_fn(ns_event, sel(b"mouseLocation\0"));
-        let ns_win = msg_id0(ns_view, sel(b"window\0"));
-        if ns_win.is_null() {
-            return None;
-        }
-        let conv_screen_fn: unsafe extern "C" fn(Id, Sel, NsPoint) -> NsPoint =
-            std::mem::transmute(objc_msgSend as *const ());
-        let win_pt = conv_screen_fn(ns_win, sel(b"convertPointFromScreen:\0"), screen_pt);
-        let conv_view_fn: unsafe extern "C" fn(Id, Sel, NsPoint, Id) -> NsPoint =
-            std::mem::transmute(objc_msgSend as *const ());
-        let view_pt = conv_view_fn(
-            ns_view,
-            sel(b"convertPoint:fromView:\0"),
-            win_pt,
-            std::ptr::null_mut(),
-        );
-        let flipped_fn: unsafe extern "C" fn(Id, Sel) -> i8 =
-            std::mem::transmute(objc_msgSend as *const ());
-        let is_flipped = flipped_fn(ns_view, sel(b"isFlipped\0")) != 0;
+    autoreleasepool(|_| {
+        // SAFETY: `ns_view_ptr` is a live AppKit `NSView` obtained from `winit` on the main thread
+        // for the duration of this call.
+        let ns_view = unsafe { &*ns_view_ptr };
+        let screen_pt = NSEvent::mouseLocation();
+        let ns_win = ns_view.window()?;
+        let win_pt = ns_win.convertPointFromScreen(screen_pt);
+        let view_pt = ns_view.convertPoint_fromView(win_pt, None);
         let x = view_pt.x as f32;
-        let y = if is_flipped { view_pt.y as f32 } else { viewport_h - view_pt.y as f32 };
+        let y = if ns_view.isFlipped() {
+            view_pt.y as f32
+        } else {
+            viewport_h - view_pt.y as f32
+        };
         (x.is_finite() && y.is_finite()).then_some((x, y))
-        }
     })
 }
 

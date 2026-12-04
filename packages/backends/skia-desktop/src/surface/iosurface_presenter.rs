@@ -13,10 +13,11 @@ use std::ptr;
 use std::time::Instant;
 
 use nativeview_abi::ColorRgba;
-use crate::macos_objc::{
-    cls, msg_id0, msg_void0, msg_void_bool, msg_void_id, objc_msgSend, sel, with_autorelease_pool,
-    Id, Sel,
-};
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::AnyObject;
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSView;
+use objc2_quartz_core::{kCAGravityTopLeft, CALayer, CATransaction};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -35,9 +36,6 @@ const ROW_STRIDE_ALIGN: usize = 64;
 /// Standard triple-buffered slot count and hard cap under WindowServer contention.
 const RING_BASE_SLOTS: usize = 3;
 const RING_MAX_SLOTS: usize = 4;
-
-#[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {}
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -73,33 +71,6 @@ unsafe extern "C" {
     fn IOSurfaceGetBytesPerRow(buffer: IOSurfaceRef) -> usize;
     fn IOSurfaceGetAllocSize(buffer: IOSurfaceRef) -> usize;
     fn IOSurfaceIsInUse(buffer: IOSurfaceRef) -> u8;
-}
-
-#[link(name = "QuartzCore", kind = "framework")]
-unsafe extern "C" {
-    static kCAGravityTopLeft: Id;
-}
-
-#[inline]
-unsafe fn send_f64(obj: Id, s: Sel, v: f64) {
-    // SAFETY: Caller guarantees `obj` and `s` match a `void (CGFloat)` Objective-C selector.
-    unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, f64) = std::mem::transmute(objc_msgSend as *const ());
-        f(obj, s, v);
-    }
-}
-
-#[inline]
-fn is_main_thread() -> bool {
-    // SAFETY: `[NSThread isMainThread]` returns `BOOL` (`i8`).
-    unsafe {
-        let ns_thread = cls(b"NSThread\0");
-        if ns_thread.is_null() {
-            return false;
-        }
-        let f: unsafe extern "C" fn(Id, Sel) -> i8 = std::mem::transmute(objc_msgSend as *const ());
-        f(ns_thread, sel(b"isMainThread\0")) != 0
-    }
 }
 
 #[inline]
@@ -298,8 +269,9 @@ impl IoSurfaceRing {
 
 /// Native macOS `CALayer` + triple-buffered `IOSurface` CPU presenter.
 pub(crate) struct IoSurfacePresenter {
-    ns_view: Id,
-    layer: Id,
+    // Declared before `ring` so ObjC objects are released before `ring` drops its `IOSurfaceRef`s.
+    layer: Retained<CALayer>,
+    ns_view: Retained<NSView>,
     ring: IoSurfaceRing,
     last_scale: f64,
     last_opaque: bool,
@@ -307,7 +279,7 @@ pub(crate) struct IoSurfacePresenter {
 
 impl IoSurfacePresenter {
     pub(crate) fn new(window: &Window) -> Result<Self, String> {
-        if !is_main_thread() {
+        if MainThreadMarker::new().is_none() {
             return Err("IoSurfacePresenter::new must be called on the macOS main thread".to_string());
         }
         let handle = window
@@ -316,44 +288,30 @@ impl IoSurfacePresenter {
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
             return Err("expected AppKit RawWindowHandle on macOS".to_string());
         };
-        let ns_view: Id = appkit.ns_view.as_ptr();
-        if ns_view.is_null() {
-            return Err("AppKit ns_view pointer is null".to_string());
-        }
+        let ns_view_ptr = appkit.ns_view.as_ptr().cast::<NSView>();
+        // SAFETY: `ns_view_ptr` is a live AppKit `NSView` on the main thread; `Retained::retain`
+        // increments its reference count and releases it symmetrically on `Drop`.
+        let ns_view = unsafe { Retained::retain(ns_view_ptr) }
+            .ok_or_else(|| "AppKit ns_view pointer is null".to_string())?;
         let scale = sanitize_scale(window.scale_factor());
 
-        with_autorelease_pool(|| {
-            // SAFETY: `ns_view` is a live AppKit `NSView` on the main thread. We retain both
-            // `ns_view` and the newly created `CALayer` and release them symmetrically in `Drop`.
-            unsafe {
-                let ca_layer_cls = cls(b"CALayer\0");
-                if ca_layer_cls.is_null() {
-                    return Err("CALayer class unavailable".to_string());
-                }
-                let layer = msg_id0(ca_layer_cls, sel(b"layer\0"));
-                if layer.is_null() {
-                    return Err("[CALayer layer] returned null".to_string());
-                }
-                let _ = msg_id0(layer, sel(b"retain\0"));
-                let _ = msg_id0(ns_view, sel(b"retain\0"));
+        autoreleasepool(|_| {
+            let layer = CALayer::layer();
+            layer.setContentsScale(scale);
+            layer.setOpaque(true);
+            // SAFETY: `kCAGravityTopLeft` is a QuartzCore constant `CALayerContentsGravity`.
+            layer.setContentsGravity(unsafe { kCAGravityTopLeft });
+            // AppKit layer-hosting contract: `setLayer:` MUST precede `setWantsLayer:YES`.
+            ns_view.setLayer(Some(&layer));
+            ns_view.setWantsLayer(true);
 
-                send_f64(layer, sel(b"setContentsScale:\0"), scale);
-                msg_void_bool(layer, sel(b"setOpaque:\0"), true);
-                if !kCAGravityTopLeft.is_null() {
-                    msg_void_id(layer, sel(b"setContentsGravity:\0"), kCAGravityTopLeft);
-                }
-                // AppKit layer-hosting contract: `setLayer:` MUST precede `setWantsLayer:YES`.
-                msg_void_id(ns_view, sel(b"setLayer:\0"), layer);
-                msg_void_bool(ns_view, sel(b"setWantsLayer:\0"), true);
-
-                Ok(Self {
-                    ns_view,
-                    layer,
-                    ring: IoSurfaceRing::new(),
-                    last_scale: scale,
-                    last_opaque: true,
-                })
-            }
+            Ok(Self {
+                layer,
+                ns_view,
+                ring: IoSurfaceRing::new(),
+                last_scale: scale,
+                last_opaque: true,
+            })
         })
     }
 
@@ -380,28 +338,24 @@ impl IoSurfacePresenter {
         let scale = sanitize_scale(scale_factor);
         let opaque = clear_color.a == 255;
         let t_present = Instant::now();
-        with_autorelease_pool(|| {
-            // SAFETY: `self.layer` is a retained `CALayer` and `surface_raw` is a live
-            // `IOSurfaceRef` toll-free bridged to `id` for `CALayer.contents`.
-            unsafe {
-                let ca_tx = cls(b"CATransaction\0");
-                if !ca_tx.is_null() {
-                    msg_void0(ca_tx, sel(b"begin\0"));
-                    msg_void_bool(ca_tx, sel(b"setDisableActions:\0"), true);
-                }
-                if (self.last_scale - scale).abs() > f64::EPSILON {
-                    send_f64(self.layer, sel(b"setContentsScale:\0"), scale);
-                    self.last_scale = scale;
-                }
-                if self.last_opaque != opaque {
-                    msg_void_bool(self.layer, sel(b"setOpaque:\0"), opaque);
-                    self.last_opaque = opaque;
-                }
-                msg_void_id(self.layer, sel(b"setContents:\0"), surface_raw);
-                if !ca_tx.is_null() {
-                    msg_void0(ca_tx, sel(b"commit\0"));
-                }
+        autoreleasepool(|_| {
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            if (self.last_scale - scale).abs() > f64::EPSILON {
+                self.layer.setContentsScale(scale);
+                self.last_scale = scale;
             }
+            if self.last_opaque != opaque {
+                self.layer.setOpaque(opaque);
+                self.last_opaque = opaque;
+            }
+            // SAFETY: `surface_raw` is a live `IOSurfaceRef` toll-free bridged to `id`
+            // (`AnyObject`) for `CALayer.contents`.
+            unsafe {
+                self.layer
+                    .setContents(Some(&*surface_raw.cast::<AnyObject>()));
+            }
+            CATransaction::commit();
         });
         let present_us = t_present.elapsed().as_micros() as u64;
         self.ring.mark_presented(slot_idx);
@@ -411,37 +365,25 @@ impl IoSurfacePresenter {
 
 impl Drop for IoSurfacePresenter {
     fn drop(&mut self) {
-        with_autorelease_pool(|| {
-            // SAFETY: Clears `CALayer.contents`, detaches our layer from `ns_view` ONLY when it is
-            // still the active layer (mirroring `MetalNativeSwapchain::drop`), then releases both
-            // ObjC objects before `self.ring` calls `CFRelease` on its `IOSurfaceRef`s.
-            unsafe {
-                if !self.layer.is_null() {
-                    let ca_tx = cls(b"CATransaction\0");
-                    if !ca_tx.is_null() {
-                        msg_void0(ca_tx, sel(b"begin\0"));
-                        msg_void_bool(ca_tx, sel(b"setDisableActions:\0"), true);
-                    }
-                    msg_void_id(self.layer, sel(b"setContents:\0"), ptr::null_mut());
-                    if !ca_tx.is_null() {
-                        msg_void0(ca_tx, sel(b"commit\0"));
-                    }
-                }
-                if !self.ns_view.is_null() && !self.layer.is_null() && is_main_thread() {
-                    let cur = msg_id0(self.ns_view, sel(b"layer\0"));
-                    if cur == self.layer {
-                        msg_void_id(self.ns_view, sel(b"setLayer:\0"), ptr::null_mut());
-                        msg_void_bool(self.ns_view, sel(b"setWantsLayer:\0"), false);
-                    }
-                }
-                if !self.layer.is_null() {
-                    msg_void0(self.layer, sel(b"release\0"));
-                    self.layer = ptr::null_mut();
-                }
-                if !self.ns_view.is_null() {
-                    msg_void0(self.ns_view, sel(b"release\0"));
-                    self.ns_view = ptr::null_mut();
-                }
+        autoreleasepool(|_| {
+            // Clears `CALayer.contents` and detaches our layer from `ns_view` ONLY when it is
+            // still the active layer (mirroring `MetalNativeSwapchain::drop`). `layer` and
+            // `ns_view` drop before `ring`, releasing both ObjC objects before `ring` calls
+            // `CFRelease` on its `IOSurfaceRef`s.
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            // SAFETY: Clearing `CALayer.contents` with `None` (`nil`) is always valid.
+            unsafe { self.layer.setContents(None) };
+            CATransaction::commit();
+
+            if MainThreadMarker::new().is_some()
+                && self
+                    .ns_view
+                    .layer()
+                    .is_some_and(|cur| ptr::eq(&*cur, &*self.layer))
+            {
+                self.ns_view.setLayer(None);
+                self.ns_view.setWantsLayer(false);
             }
         });
     }

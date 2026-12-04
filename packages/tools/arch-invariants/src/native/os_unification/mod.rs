@@ -4,21 +4,28 @@
 //! 1. Pure-OS modules (`secure-store`, `haptics`) MUST NOT contain `gtk/` or `qt/` leaves.
 //! 2. Toolkit leaves (`packages/modules/*/{gtk,qt}/`) MUST NOT contain `#if defined(__APPLE__)` /
 //!    `#if defined(_WIN32)` branches or Apple/Win32 OS-API re-implementations.
-//! 3. Module Rust sources (`packages/modules/*/src/`) MUST NOT contain raw `objc_msgSend` FFI or
-//!    duplicate Win32 `#[link(name = "user32" | "advapi32" | "shell32" | "ole32" | "dwmapi" | "shlwapi")]`
-//!    bindings (canonical `.m` / `.c` cores are compiled via `cc` in `build.rs`).
+//! 3. Workspace Rust sources (`packages/`, `hosts/`, `examples/`, excluding `arch-invariants`)
+//!    MUST NOT contain raw `objc_msgSend` / Objective-C runtime FFI (`packages/modules/*/src/`
+//!    uses canonical ARC `.m` cores compiled via `cc` in `build.rs`; backend/host Rust code uses
+//!    the typed `objc2` crate family). Module Rust sources (`packages/modules/*/src/`) also MUST
+//!    NOT contain duplicate Win32 `#[link(name = "user32" | "advapi32" | "shell32" | "ole32" | "dwmapi" | "shlwapi")]`
+//!    bindings (canonical `.c` cores are compiled via `cc` in `build.rs`).
 //! 4. Every Cargo-compiled Apple core (`packages/modules/*/apple/Sources/*Core/*.m` referenced by
 //!    that module's `build.rs`) MUST define a `*_RUST_BUILD` macro and rename every Objective-C
 //!    `@interface <Class> : <Super>` it defines under that guard before the `@interface` line.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod apple_namespacing;
+
+use std::collections::BTreeMap;
 
 use proc_macro2::TokenTree;
 use syn::visit::Visit;
 
 use crate::{RepoIndex, Violation};
 
-const MODULES_PREFIX: &str = "packages/modules/";
+use apple_namespacing::check_apple_core_objc_class_namespacing;
+
+pub(super) const MODULES_PREFIX: &str = "packages/modules/";
 const PURE_OS_MODULES: &[&str] = &["secure-store", "haptics"];
 
 const BANNED_TOOLKIT_HEADERS: &[&str] = &[
@@ -70,6 +77,10 @@ const BANNED_OBJC_FFI_SYMBOLS: &[&str] = &[
     "objc_msgSend_fpret",
     "objc_getClass",
     "sel_registerName",
+    "objc_allocateClassPair",
+    "objc_registerClassPair",
+    "objc_autoreleasePoolPush",
+    "objc_autoreleasePoolPop",
 ];
 
 /// Enforces `[INV:os-module-single-source]` across the live or overlaid repository index.
@@ -78,6 +89,15 @@ pub fn check_os_module_single_source(idx: &RepoIndex) -> Vec<Violation> {
     let mut files_by_path: BTreeMap<&str, String> = BTreeMap::new();
 
     for rel in &idx.tracked {
+        if is_workspace_rust_source_for_objc_guard(rel)
+            && let Some(content) = idx.read_text(rel)
+        {
+            check_rust_no_raw_objc_ffi(rel, &content, is_module_rust_src(rel), &mut violations);
+            if is_module_rust_src(rel) {
+                check_module_rust_no_win32_links(rel, &content, &mut violations);
+            }
+        }
+
         if !rel.starts_with(MODULES_PREFIX) {
             continue;
         }
@@ -87,12 +107,6 @@ pub fn check_os_module_single_source(idx: &RepoIndex) -> Vec<Violation> {
             && let Some(content) = idx.read_text(rel)
         {
             check_toolkit_leaf_no_os_reimpl(rel, &content, &mut violations);
-        }
-
-        if is_module_rust_src(rel)
-            && let Some(content) = idx.read_text(rel)
-        {
-            check_module_rust_no_raw_os_ffi(rel, &content, &mut violations);
         }
 
         if (rel.ends_with("/build.rs")
@@ -114,15 +128,19 @@ pub fn check_os_module_single_source_files(files: &[(String, String)]) -> Vec<Vi
     let mut apple_files: BTreeMap<&str, String> = BTreeMap::new();
 
     for (rel, content) in files {
+        if is_workspace_rust_source_for_objc_guard(rel) {
+            check_rust_no_raw_objc_ffi(rel, content, is_module_rust_src(rel), &mut violations);
+            if is_module_rust_src(rel) {
+                check_module_rust_no_win32_links(rel, content, &mut violations);
+            }
+        }
+
         if !rel.starts_with(MODULES_PREFIX) {
             continue;
         }
         check_pure_os_no_toolkit_dirs(rel, &mut violations);
         if is_toolkit_leaf_source(rel) {
             check_toolkit_leaf_no_os_reimpl(rel, content, &mut violations);
-        }
-        if is_module_rust_src(rel) {
-            check_module_rust_no_raw_os_ffi(rel, content, &mut violations);
         }
         if rel.ends_with("/build.rs") || is_apple_core_m(rel) || is_apple_core_h(rel) {
             apple_files.insert(rel.as_str(), content.clone());
@@ -133,7 +151,7 @@ pub fn check_os_module_single_source_files(files: &[(String, String)]) -> Vec<Vi
     violations
 }
 
-fn module_name_and_rest(rel: &str) -> Option<(&str, &str)> {
+pub(super) fn module_name_and_rest(rel: &str) -> Option<(&str, &str)> {
     let after = rel.strip_prefix(MODULES_PREFIX)?;
     after.split_once('/')
 }
@@ -176,7 +194,15 @@ fn is_module_rust_src(rel: &str) -> bool {
     rest.starts_with("src/") && rel.ends_with(".rs")
 }
 
-fn is_apple_core_m(rel: &str) -> bool {
+fn is_workspace_rust_source_for_objc_guard(rel: &str) -> bool {
+    rel.ends_with(".rs")
+        && (rel.starts_with("packages/")
+            || rel.starts_with("hosts/")
+            || rel.starts_with("examples/"))
+        && !rel.starts_with("packages/tools/arch-invariants/")
+}
+
+pub(super) fn is_apple_core_m(rel: &str) -> bool {
     let Some((_, rest)) = module_name_and_rest(rel) else {
         return false;
     };
@@ -191,7 +217,7 @@ fn is_apple_core_h(rel: &str) -> bool {
 }
 
 /// Strips `//` and `/* ... */` comments from C/C++/ObjC source while preserving 1-based line count.
-fn strip_c_comments_by_line(src: &str) -> Vec<String> {
+pub(super) fn strip_c_comments_by_line(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_block = false;
 
@@ -388,6 +414,7 @@ impl<'ast> Visit<'ast> for RustOsFfiVisitor<'_> {
 fn scan_tokens_for_objc_ffi(
     rel: &str,
     src: &str,
+    is_module: bool,
     stream: proc_macro2::TokenStream,
     violations: &mut Vec<Violation>,
 ) {
@@ -398,25 +425,41 @@ fn scan_tokens_for_objc_ffi(
                 if BANNED_OBJC_FFI_SYMBOLS.contains(&s.as_str()) {
                     let line = ident.span().start().line;
                     let snippet = crate::line_at(src, line);
+                    let guidance = if is_module {
+                        "inside `packages/modules/*/src/`; call the canonical ARC `.m` core via `cc` in `build.rs`"
+                    } else {
+                        "in Rust source; use the typed `objc2` crate family instead of raw `objc_msgSend` FFI"
+                    };
                     violations.push(Violation::new(
                         rel,
                         line,
                         snippet,
                         format!(
-                            "[INV:os-module-single-source] raw Objective-C runtime symbol `{s}` inside `packages/modules/*/src/`; call the canonical ARC `.m` core via `cc` in `build.rs`"
+                            "[INV:os-module-single-source] raw Objective-C runtime symbol `{s}` {guidance}"
                         ),
                     ));
                 }
             }
             TokenTree::Group(g) => {
-                scan_tokens_for_objc_ffi(rel, src, g.stream(), violations);
+                scan_tokens_for_objc_ffi(rel, src, is_module, g.stream(), violations);
             }
             _ => {}
         }
     }
 }
 
-fn check_module_rust_no_raw_os_ffi(rel: &str, content: &str, violations: &mut Vec<Violation>) {
+fn check_rust_no_raw_objc_ffi(
+    rel: &str,
+    content: &str,
+    is_module: bool,
+    violations: &mut Vec<Violation>,
+) {
+    if let Ok(stream) = content.parse::<proc_macro2::TokenStream>() {
+        scan_tokens_for_objc_ffi(rel, content, is_module, stream, violations);
+    }
+}
+
+fn check_module_rust_no_win32_links(rel: &str, content: &str, violations: &mut Vec<Violation>) {
     if let Ok(ast) = syn::parse_file(content) {
         let mut visitor = RustOsFfiVisitor {
             rel,
@@ -424,225 +467,5 @@ fn check_module_rust_no_raw_os_ffi(rel: &str, content: &str, violations: &mut Ve
             violations,
         };
         visitor.visit_file(&ast);
-    }
-    if let Ok(stream) = content.parse::<proc_macro2::TokenStream>() {
-        scan_tokens_for_objc_ffi(rel, content, stream, violations);
-    }
-}
-
-/// Extracts `*_RUST_BUILD` macro names passed to `.define("..._RUST_BUILD", ...)` in a `build.rs`.
-fn extract_rust_build_macros(build_rs: &str) -> BTreeSet<String> {
-    let mut macros = BTreeSet::new();
-    let Ok(stream) = build_rs.parse::<proc_macro2::TokenStream>() else {
-        return macros;
-    };
-    collect_rust_build_macros_from_tokens(stream, &mut macros);
-    macros
-}
-
-fn push_rust_build_lit(stream: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
-    if let Some(TokenTree::Literal(lit)) = stream.into_iter().next()
-        && let Ok(parsed) = syn::parse_str::<syn::LitStr>(&lit.to_string())
-    {
-        let name = parsed.value();
-        if name.ends_with("_RUST_BUILD") {
-            out.insert(name);
-        }
-    }
-}
-
-fn collect_rust_build_macros_from_tokens(
-    stream: proc_macro2::TokenStream,
-    out: &mut BTreeSet<String>,
-) {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    for (idx, tt) in trees.iter().enumerate() {
-        match tt {
-            TokenTree::Ident(id) if id == "define" => {
-                if let Some(TokenTree::Group(g)) = trees.get(idx + 1) {
-                    push_rust_build_lit(g.stream(), out);
-                }
-            }
-            TokenTree::Ident(id) if id == "defines" => {
-                if let Some(TokenTree::Group(arr)) = trees[idx + 1..trees.len().min(idx + 4)]
-                    .iter()
-                    .find(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Bracket))
-                {
-                    for item in arr.stream() {
-                        if let TokenTree::Group(tuple) = item {
-                            push_rust_build_lit(tuple.stream(), out);
-                        }
-                    }
-                }
-            }
-            TokenTree::Group(g) => collect_rust_build_macros_from_tokens(g.stream(), out),
-            _ => {}
-        }
-    }
-}
-
-/// Collects `(old_class_name -> first_line_1based)` renamed via `#define Old New` (`Old != New`)
-/// strictly inside an active `#ifdef <MACRO>` / `#if defined(<MACRO>)` branch for `macros`.
-fn collect_guarded_defines(src: &str, macros: &BTreeSet<String>) -> BTreeMap<String, usize> {
-    let mut defined = BTreeMap::new();
-    // Stack of preprocessor `#if` scopes: `Some(true)` = inside matching RUST_BUILD branch,
-    // `Some(false)` = inside its `#else` branch, `None` = unrelated `#if`.
-    let mut stack: Vec<Option<bool>> = Vec::new();
-
-    for (idx, clean) in strip_c_comments_by_line(src).iter().enumerate() {
-        let line_no = idx + 1;
-        let trimmed = clean.trim();
-        let Some(after_hash) = trimmed.strip_prefix('#').map(str::trim_start) else {
-            continue;
-        };
-
-        if let Some(rest) = after_hash.strip_prefix("ifdef").filter(|r| r.starts_with(char::is_whitespace)) {
-            let sym = rest.split_whitespace().next().unwrap_or("");
-            stack.push(if macros.contains(sym) { Some(true) } else { None });
-        } else if after_hash.starts_with("ifndef")
-            && after_hash["ifndef".len()..].starts_with(char::is_whitespace)
-        {
-            stack.push(None);
-        } else if let Some(rest) = after_hash.strip_prefix("if").filter(|r| r.starts_with(char::is_whitespace)) {
-            let matches_macro = !rest.contains("!defined")
-                && macros.iter().any(|m| {
-                    rest.contains(&format!("defined({m})"))
-                        || rest.contains(&format!("defined ({m})"))
-                        || rest.contains(&format!("defined {m}"))
-                });
-            stack.push(if matches_macro { Some(true) } else { None });
-        } else if let Some(stripped) = after_hash.strip_prefix("elif") {
-            if let Some(top) = stack.last_mut() {
-                let rest = stripped.trim();
-                let matches_macro = !rest.contains("!defined")
-                    && macros.iter().any(|m| {
-                        rest.contains(&format!("defined({m})"))
-                            || rest.contains(&format!("defined ({m})"))
-                            || rest.contains(&format!("defined {m}"))
-                    });
-                *top = if matches_macro { Some(true) } else { Some(false) };
-            }
-        } else if after_hash.starts_with("else") {
-            if let Some(top) = stack.last_mut() {
-                *top = match *top {
-                    Some(true) => Some(false),
-                    Some(false) => Some(false),
-                    None => None,
-                };
-            }
-        } else if after_hash.starts_with("endif") {
-            let _ = stack.pop();
-        } else if let Some(rest) = after_hash.strip_prefix("define").filter(|r| r.starts_with(char::is_whitespace))
-            && stack.contains(&Some(true))
-            && !stack.contains(&Some(false))
-        {
-            let mut parts = rest.split_whitespace();
-            if let (Some(old), Some(new)) = (parts.next(), parts.next())
-                && !old.contains('(')
-                && old != new
-            {
-                defined.entry(old.to_string()).or_insert(line_no);
-            }
-        }
-    }
-
-    defined
-}
-
-/// Extracts `(class_name, line_1based)` for every ObjC `@interface <ClassName> : <Super>` definition.
-/// Ignores class extensions `@interface <ClassName> ()` and categories `@interface <ClassName> (Cat)`.
-fn extract_objc_interface_defs(src: &str) -> Vec<(String, usize)> {
-    let mut defs = Vec::new();
-    for (idx, clean) in strip_c_comments_by_line(src).iter().enumerate() {
-        let trimmed = clean.trim();
-        let Some(rest) = trimmed.strip_prefix("@interface") else {
-            continue;
-        };
-        if !rest.starts_with(char::is_whitespace) {
-            continue;
-        }
-        let rest = rest.trim_start();
-        let name_end = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .unwrap_or(rest.len());
-        let name = &rest[..name_end];
-        if name.is_empty() {
-            continue;
-        }
-        let after_name = rest[name_end..].trim_start();
-        if after_name.starts_with(':') {
-            defs.push((name.to_string(), idx + 1));
-        }
-    }
-    defs
-}
-
-fn check_apple_core_objc_class_namespacing(
-    files: &BTreeMap<&str, String>,
-    violations: &mut Vec<Violation>,
-) {
-    for (&rel, m_src) in files {
-        if !is_apple_core_m(rel) {
-            continue;
-        }
-        let Some((module, _)) = module_name_and_rest(rel) else {
-            continue;
-        };
-        let build_rs_path = format!("{MODULES_PREFIX}{module}/build.rs");
-        let Some(build_rs) = files.get(build_rs_path.as_str()) else {
-            continue;
-        };
-        let filename = rel.rsplit('/').next().unwrap_or(rel);
-        if !build_rs.contains(filename) {
-            continue;
-        }
-
-        let rust_build_macros = extract_rust_build_macros(build_rs);
-        if rust_build_macros.is_empty() {
-            violations.push(Violation::new(
-                &build_rs_path,
-                1,
-                filename,
-                format!(
-                    "[INV:os-module-single-source] `{build_rs_path}` compiles `{filename}` via Cargo without defining a `*_RUST_BUILD` macro for symbol/class namespacing"
-                ),
-            ));
-            continue;
-        }
-
-        let mut header_guarded = BTreeSet::new();
-        let core_dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
-        let core_prefix = format!("{core_dir}/");
-        let include_prefix = format!("{core_dir}/include/");
-        for (&h_rel, h_src) in files {
-            if !h_rel.ends_with(".h") {
-                continue;
-            }
-            let in_include = h_rel.starts_with(&include_prefix);
-            let in_core_dir = h_rel.strip_prefix(&core_prefix).is_some_and(|r| !r.contains('/'));
-            let h_name = h_rel.rsplit('/').next().unwrap_or(h_rel);
-            if in_include || (in_core_dir && m_src.contains(&format!("\"{h_name}\""))) {
-                header_guarded.extend(collect_guarded_defines(h_src, &rust_build_macros).into_keys());
-            }
-        }
-        let m_guarded = collect_guarded_defines(m_src, &rust_build_macros);
-        let macro_list = rust_build_macros.iter().cloned().collect::<Vec<_>>().join(" / ");
-
-        for (class_name, iface_line) in extract_objc_interface_defs(m_src) {
-            let guarded_in_header = header_guarded.contains(&class_name);
-            let guarded_before_iface = m_guarded
-                .get(&class_name)
-                .is_some_and(|&def_line| def_line < iface_line);
-            if !guarded_in_header && !guarded_before_iface {
-                violations.push(Violation::new(
-                    rel,
-                    iface_line,
-                    crate::line_at(m_src, iface_line),
-                    format!(
-                        "[INV:os-module-single-source] ObjC `@interface {class_name}` in Cargo-compiled `{rel}` is not renamed under `#ifdef {macro_list}` before its declaration (prevents duplicate ObjC runtime class warnings when Rust cdylibs load alongside native Apple hosts)"
-                    ),
-                ));
-            }
-        }
     }
 }

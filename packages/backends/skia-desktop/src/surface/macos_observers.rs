@@ -1,8 +1,8 @@
 //! Native macOS system wake (`NSWorkspaceDidWakeNotification`) and kernel memory-pressure
 //! (`DISPATCH_SOURCE_TYPE_MEMORYPRESSURE`) observers for `hosts/skia-shell`.
 //!
-//! Uses local `macos_objc` + `libSystem` GCD directly (zero extra `objc2` crates in
-//! `hosts/skia-shell/Cargo.toml`) and unregisters / cancels cleanly on [`Drop`].
+//! Uses typed `objc2` / `objc2-app-kit` + `libSystem` GCD directly and unregisters / cancels
+//! cleanly on [`Drop`].
 
 use std::sync::Arc;
 
@@ -38,21 +38,21 @@ pub(crate) const fn dispatch_memory_pressure_mask_to_level(
 #[cfg(target_os = "macos")]
 mod imp {
     use std::ffi::c_void;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::sync::Arc;
 
-    use crate::macos_objc::{
-        cls, msg_id0, msg_void0, msg_void_id, nsstring_from_str, objc_msgSend,
-        register_nsobject_subclass, sel, with_autorelease_pool, Id, Sel,
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
+    use objc2_app_kit::{
+        NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
     };
+    use objc2_foundation::NSObject;
 
     use super::{
         dispatch_memory_pressure_mask_to_level, SystemObserverSink,
         DISPATCH_MEMORYPRESSURE_CRITICAL, DISPATCH_MEMORYPRESSURE_WARN,
     };
     use crate::multi_window::HostWakeEvent;
-
-    #[link(name = "AppKit", kind = "framework")]
-    unsafe extern "C" {}
 
     #[link(name = "System")]
     unsafe extern "C" {
@@ -79,24 +79,30 @@ mod imp {
         fn dispatch_release(object: *mut c_void);
     }
 
-    static WAKE_SINKS: Mutex<Vec<(usize, SystemObserverSink)>> = Mutex::new(Vec::new());
-    static OBSERVER_CLASS: OnceLock<usize> = OnceLock::new();
-
     struct PressureSourceCtx {
         source: *mut c_void,
         sink: SystemObserverSink,
     }
 
-    extern "C" fn on_workspace_did_wake(this: Id, _cmd: Sel, _note: Id) {
-        let key = this as usize;
-        let sink = WAKE_SINKS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .find(|(k, _)| *k == key)
-            .map(|(_, s)| Arc::clone(s));
-        if let Some(sink) = sink {
-            sink(HostWakeEvent::SystemWake);
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[name = "NvSkiaShellSystemObserver"]
+        #[ivars = SystemObserverSink]
+        struct SystemWakeObserver;
+
+        impl SystemWakeObserver {
+            #[unsafe(method(nvOnWorkspaceDidWake:))]
+            fn on_workspace_did_wake(&self, _note: Option<&AnyObject>) {
+                (self.ivars())(HostWakeEvent::SystemWake);
+            }
+        }
+    );
+
+    impl SystemWakeObserver {
+        fn new(sink: SystemObserverSink) -> Retained<Self> {
+            let this = Self::alloc().set_ivars(sink);
+            // SAFETY: `SystemWakeObserver` inherits directly from `NSObject` whose `init` is safe.
+            unsafe { msg_send![super(this), init] }
         }
     }
 
@@ -125,31 +131,10 @@ mod imp {
         }
     }
 
-    fn observer_class() -> Id {
-        // SAFETY: Registers a unique `NSObject` subclass once per process.
-        unsafe {
-            register_nsobject_subclass(
-                &OBSERVER_CLASS,
-                b"NvSkiaShellSystemObserver\0",
-                b"nvOnWorkspaceDidWake:\0",
-                on_workspace_did_wake as *const c_void,
-            )
-        }
-    }
-
-    unsafe fn workspace_notification_center() -> Id {
-        // SAFETY: Queries `[[NSWorkspace sharedWorkspace] notificationCenter]` inside an autorelease pool.
-        unsafe {
-            let ns_ws = cls(b"NSWorkspace\0");
-            let shared_ws = if ns_ws.is_null() { std::ptr::null_mut() } else { msg_id0(ns_ws, sel(b"sharedWorkspace\0")) };
-            if shared_ws.is_null() { std::ptr::null_mut() } else { msg_id0(shared_ws, sel(b"notificationCenter\0")) }
-        }
-    }
-
     /// Owns macOS sleep/wake (`NSWorkspace`) and kernel memory-pressure (GCD) observers and tears
     /// them down cleanly on [`Drop`].
     pub(crate) struct MacOsSystemObservers {
-        workspace_observer: Id,
+        workspace_observer: Option<Retained<SystemWakeObserver>>,
         pressure_source: *mut c_void,
     }
 
@@ -163,44 +148,27 @@ mod imp {
             }
         }
 
-        fn install_workspace_observer(sink: SystemObserverSink) -> Id {
-            with_autorelease_pool(|| {
-                let obs_cls = observer_class();
-                if obs_cls.is_null() {
-                    return std::ptr::null_mut();
-                }
-                // SAFETY: Allocates an `NvSkiaShellSystemObserver` instance and registers it with
-                // `[[NSWorkspace sharedWorkspace] notificationCenter]`.
+        fn install_workspace_observer(sink: SystemObserverSink) -> Option<Retained<SystemWakeObserver>> {
+            autoreleasepool(|_| {
+                let observer = SystemWakeObserver::new(sink);
+                let center = NSWorkspace::sharedWorkspace().notificationCenter();
+                // SAFETY: `NSWorkspace*WakeNotification` are AppKit notification name constants,
+                // `observer` implements `nvOnWorkspaceDidWake:`, and `Drop` unregisters `observer`
+                // from `center` before dropping it.
                 unsafe {
-                    let alloc = msg_id0(obs_cls, sel(b"alloc\0"));
-                    let observer = msg_id0(alloc, sel(b"init\0"));
-                    if observer.is_null() {
-                        return std::ptr::null_mut();
-                    }
-                    let center = workspace_notification_center();
-                    if center.is_null() {
-                        msg_void0(observer, sel(b"release\0"));
-                        return std::ptr::null_mut();
-                    }
-                    WAKE_SINKS
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .push((observer as usize, sink));
-                    let add_obs: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) =
-                        std::mem::transmute(objc_msgSend as *const ());
-                    let wake_sel = sel(b"nvOnWorkspaceDidWake:\0");
-                    let add_sel = sel(b"addObserver:selector:name:object:\0");
                     for name in [
-                        "NSWorkspaceDidWakeNotification",
-                        "NSWorkspaceScreensDidWakeNotification",
+                        NSWorkspaceDidWakeNotification,
+                        NSWorkspaceScreensDidWakeNotification,
                     ] {
-                        let ns_name = nsstring_from_str(name);
-                        if !ns_name.is_null() {
-                            add_obs(center, add_sel, observer, wake_sel, ns_name, std::ptr::null_mut());
-                        }
+                        center.addObserver_selector_name_object(
+                            &observer,
+                            sel!(nvOnWorkspaceDidWake:),
+                            Some(name),
+                            None,
+                        );
                     }
-                    observer
                 }
+                Some(observer)
             })
         }
 
@@ -234,23 +202,14 @@ mod imp {
 
     impl Drop for MacOsSystemObservers {
         fn drop(&mut self) {
-            if !self.workspace_observer.is_null() {
-                let key = self.workspace_observer as usize;
-                WAKE_SINKS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|(k, _)| *k != key);
-                with_autorelease_pool(|| {
-                    // SAFETY: Unregisters and releases the observer created in `install_workspace_observer`.
+            if let Some(observer) = self.workspace_observer.take() {
+                autoreleasepool(|_| {
+                    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+                    // SAFETY: Unregisters `observer` before its `Retained` drops.
                     unsafe {
-                        let center = workspace_notification_center();
-                        if !center.is_null() {
-                            msg_void_id(center, sel(b"removeObserver:\0"), self.workspace_observer);
-                        }
-                        msg_void0(self.workspace_observer, sel(b"release\0"));
+                        center.removeObserver(&observer);
                     }
                 });
-                self.workspace_observer = std::ptr::null_mut();
             }
             if !self.pressure_source.is_null() {
                 // SAFETY: Cancelling schedules `on_memory_pressure_cancel` to drop `PressureSourceCtx`;

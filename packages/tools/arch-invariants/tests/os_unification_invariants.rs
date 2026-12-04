@@ -107,7 +107,7 @@ unsafe extern "C" {
 "#
             .into(),
         ),
-        // Bad raw objc_msgSend + Win32 link.
+        // Bad raw objc_msgSend + Win32 link in module, and raw objc_allocateClassPair in backend.
         (
             "packages/modules/clipboard/src/native.rs".into(),
             r#"
@@ -121,11 +121,21 @@ unsafe extern "C" {
 "#
             .into(),
         ),
+        (
+            "packages/backends/skia-desktop/src/surface/foo.rs".into(),
+            r#"
+unsafe extern "C" {
+    fn objc_allocateClassPair();
+}
+"#
+            .into(),
+        ),
     ];
     let v = check_os_module_single_source_files(&files);
-    assert_eq!(v.len(), 2, "expected user32 + objc_msgSend violations: {v:#?}");
+    assert_eq!(v.len(), 3, "expected user32 + objc_msgSend + objc_allocateClassPair violations: {v:#?}");
     assert!(v.iter().any(|x| x.reason.contains("user32")));
     assert!(v.iter().any(|x| x.reason.contains("objc_msgSend")));
+    assert!(v.iter().any(|x| x.path.contains("skia-desktop") && x.reason.contains("objc2")));
 }
 
 #[test]

@@ -38,6 +38,39 @@ softbuffer = { workspace = true }
 tungstenite = { workspace = true }
 crossbeam-channel = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.3", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSEvent",
+    "NSResponder",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSBundle",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+    "NSThread",
+    "NSValue",
+    "objc2-core-foundation",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CADisplayLink",
+    "CALayer",
+    "CATransaction",
+    "objc2-core-foundation",
+] }
+
 [dev-dependencies]
 nativeview-dioxus = { workspace = true }
 nativeview-reactive = { workspace = true }

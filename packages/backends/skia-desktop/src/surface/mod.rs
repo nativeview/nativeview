@@ -2,8 +2,6 @@
 
 #[cfg(target_os = "macos")]
 pub(crate) mod iosurface_presenter;
-#[cfg(target_os = "macos")]
-pub mod macos_objc;
 pub(crate) mod macos_observers;
 pub mod physical_size;
 pub mod recovery;

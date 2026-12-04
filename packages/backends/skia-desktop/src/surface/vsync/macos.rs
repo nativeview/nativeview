@@ -4,18 +4,20 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use nativeview_engine::{interval_us_from_millihertz, VsyncPacer};
+use objc2::rc::{autoreleasepool, Retained};
+use objc2::runtime::AnyObject;
+use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
+use objc2_app_kit::NSView;
+use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
+use objc2_quartz_core::CADisplayLink;
 use winit::event_loop::EventLoopProxy;
 use winit::platform::macos::MonitorHandleExtMacOS;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId};
 
-use crate::macos_objc::{
-    cls, msg_id0, msg_void0, msg_void_bool, objc_msgSend, register_nsobject_subclass, sel,
-    with_autorelease_pool, Id, Sel,
-};
 use crate::multi_window::HostWakeEvent;
 
 type CVReturn = i32;
@@ -26,10 +28,6 @@ type CVDisplayLinkOutputCallback = unsafe extern "C" fn(
 
 const K_CV_RETURN_SUCCESS: CVReturn = 0;
 
-#[link(name = "AppKit", kind = "framework")]
-unsafe extern "C" {}
-#[link(name = "Foundation", kind = "framework")]
-unsafe extern "C" { static NSRunLoopCommonModes: Id; }
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
     fn CVDisplayLinkCreateWithActiveCGDisplays(out: *mut CVDisplayLinkRef) -> CVReturn;
@@ -70,41 +68,25 @@ impl DisplayLinkCtx {
     }
 }
 
-static DISPLAY_LINK_TARGETS: Mutex<Vec<(usize, Arc<DisplayLinkCtx>)>> = Mutex::new(Vec::new());
-static DISPLAY_LINK_TARGET_CLASS: OnceLock<usize> = OnceLock::new();
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "NvSkiaShellDisplayLinkTarget"]
+    #[ivars = Arc<DisplayLinkCtx>]
+    struct DisplayLinkTarget;
 
-extern "C" fn on_ca_display_link(this: Id, _cmd: Sel, _link: Id) {
-    let key = this as usize;
-    let ctx = DISPLAY_LINK_TARGETS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, c)| Arc::clone(c));
-    if let Some(ctx) = ctx {
-        ctx.fire_tick();
+    impl DisplayLinkTarget {
+        #[unsafe(method(nvOnDisplayLink:))]
+        fn on_display_link(&self, _link: Option<&AnyObject>) {
+            self.ivars().fire_tick();
+        }
     }
-}
+);
 
-fn display_link_target_class() -> Id {
-    // SAFETY: Registers a unique `NSObject` subclass once per process.
-    unsafe {
-        register_nsobject_subclass(
-            &DISPLAY_LINK_TARGET_CLASS,
-            b"NvSkiaShellDisplayLinkTarget\0",
-            b"nvOnDisplayLink:\0",
-            on_ca_display_link as *const c_void,
-        )
-    }
-}
-
-#[inline]
-unsafe fn responds_to_selector(obj: Id, target_sel: Sel) -> bool {
-    // SAFETY: `NSObject.respondsToSelector:` takes `SEL` and returns `BOOL`.
-    unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(obj, sel(b"respondsToSelector:\0"), target_sel) != 0
+impl DisplayLinkTarget {
+    fn new(ctx: Arc<DisplayLinkCtx>) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(ctx);
+        // SAFETY: `DisplayLinkTarget` inherits directly from `NSObject` whose `init` is safe.
+        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -121,8 +103,8 @@ unsafe extern "C" fn cv_display_link_callback(
 
 enum PacerBackend {
     CaDisplayLink {
-        display_link: Id,
-        target: Id,
+        display_link: Retained<CADisplayLink>,
+        _target: Retained<DisplayLinkTarget>,
     },
     CvDisplayLink {
         link: CVDisplayLinkRef,
@@ -164,65 +146,45 @@ impl MacOsDisplayLinkPacer {
     ) -> Option<Self> {
         let handle = window.window_handle().ok()?;
         let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return None };
-        let ns_view: Id = appkit.ns_view.as_ptr();
-        if ns_view.is_null() { return None; }
-        with_autorelease_pool(|| {
-            // SAFETY: `ns_view` is a live AppKit `NSView` on the main thread; every selector
-            // matches its documented AppKit / Foundation / QuartzCore signature.
-            unsafe {
-                let ns_window = msg_id0(ns_view, sel(b"window\0"));
-                let create_sel = sel(b"displayLinkWithTarget:selector:\0");
-                if ns_window.is_null() || !responds_to_selector(ns_window, create_sel) { return None; }
-                let target_cls = display_link_target_class();
-                if target_cls.is_null() { return None; }
-                let target = msg_id0(msg_id0(target_cls, sel(b"alloc\0")), sel(b"init\0"));
-                if target.is_null() { return None; }
-                let tick_pending = Arc::new(AtomicBool::new(false));
-                let ctx = Arc::new(DisplayLinkCtx {
-                    sink: TickSink::EventLoop(proxy, window_id),
-                    tick_pending: Arc::clone(&tick_pending),
-                });
-                DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).push((target as usize, ctx));
-
-                let create_fn: unsafe extern "C" fn(Id, Sel, Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
-                let display_link = create_fn(ns_window, create_sel, target, sel(b"nvOnDisplayLink:\0"));
-                if display_link.is_null() {
-                    Self::remove_target_and_release(target);
-                    return None;
-                }
-                let _ = msg_id0(display_link, sel(b"retain\0"));
-                msg_void_bool(display_link, sel(b"setPaused:\0"), true);
-
-                let ns_run_loop = cls(b"NSRunLoop\0");
-                let main_rl = if ns_run_loop.is_null() { std::ptr::null_mut() } else { msg_id0(ns_run_loop, sel(b"mainRunLoop\0")) };
-                let mode = NSRunLoopCommonModes;
-                if main_rl.is_null() || mode.is_null() {
-                    msg_void0(display_link, sel(b"invalidate\0"));
-                    msg_void0(display_link, sel(b"release\0"));
-                    Self::remove_target_and_release(target);
-                    return None;
-                }
-                let add_fn: unsafe extern "C" fn(Id, Sel, Id, Id) = std::mem::transmute(objc_msgSend as *const ());
-                add_fn(display_link, sel(b"addToRunLoop:forMode:\0"), main_rl, mode);
-
-                Some(Self {
-                    backend: PacerBackend::CaDisplayLink { display_link, target },
-                    tick_pending,
-                    running: false,
-                    nominal_us,
-                })
+        let ns_view_ptr = appkit.ns_view.as_ptr().cast::<NSView>();
+        if ns_view_ptr.is_null() { return None; }
+        autoreleasepool(|_| {
+            // SAFETY: `ns_view_ptr` is a live AppKit `NSView` on the main thread.
+            let ns_view = unsafe { &*ns_view_ptr };
+            let ns_window = ns_view.window()?;
+            // Guard macOS 14+ `-[NSWindow displayLinkWithTarget:selector:]` at runtime.
+            if !ns_window.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+                return None;
             }
-        })
-    }
+            let tick_pending = Arc::new(AtomicBool::new(false));
+            let ctx = Arc::new(DisplayLinkCtx {
+                sink: TickSink::EventLoop(proxy, window_id),
+                tick_pending: Arc::clone(&tick_pending),
+            });
+            let target = DisplayLinkTarget::new(ctx);
+            // SAFETY: Checked `respondsToSelector:` above; `target` implements `nvOnDisplayLink:`.
+            let display_link = unsafe {
+                ns_window.displayLinkWithTarget_selector(&target, sel!(nvOnDisplayLink:))
+            };
+            display_link.setPaused(true);
 
-    fn remove_target_and_release(target: Id) {
-        let key = target as usize;
-        DISPLAY_LINK_TARGETS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|(k, _)| *k != key);
-        // SAFETY: `target` was owned by us via `alloc`/`init`.
-        unsafe { msg_void0(target, sel(b"release\0")) };
+            let main_rl = NSRunLoop::mainRunLoop();
+            // SAFETY: `NSRunLoopCommonModes` is a Foundation constant and `display_link` is
+            // invalidated in `Drop` before releasing `target`.
+            unsafe {
+                display_link.addToRunLoop_forMode(&main_rl, NSRunLoopCommonModes);
+            }
+
+            Some(Self {
+                backend: PacerBackend::CaDisplayLink {
+                    display_link,
+                    _target: target,
+                },
+                tick_pending,
+                running: false,
+                nominal_us,
+            })
+        })
     }
 
     fn try_new_cv(
@@ -319,8 +281,7 @@ impl VsyncPacer for MacOsDisplayLinkPacer {
         match &self.backend {
             PacerBackend::CaDisplayLink { display_link, .. } => {
                 self.tick_pending.store(false, Ordering::Release);
-                // SAFETY: `display_link` is retained and attached to `mainRunLoop`.
-                unsafe { msg_void_bool(*display_link, sel(b"setPaused:\0"), !active) };
+                display_link.setPaused(!active);
                 self.running = active;
             }
             PacerBackend::CvDisplayLink { link, .. } => {
@@ -358,15 +319,11 @@ impl VsyncPacer for MacOsDisplayLinkPacer {
 impl Drop for MacOsDisplayLinkPacer {
     fn drop(&mut self) {
         match &self.backend {
-            PacerBackend::CaDisplayLink { display_link, target } => {
-                with_autorelease_pool(|| {
-                    // SAFETY: Invalidating detaches `display_link` from `mainRunLoop` and
-                    // releases its retain on `target` before we release both objects.
-                    unsafe {
-                        msg_void0(*display_link, sel(b"invalidate\0"));
-                        msg_void0(*display_link, sel(b"release\0"));
-                    }
-                    Self::remove_target_and_release(*target);
+            PacerBackend::CaDisplayLink { display_link, .. } => {
+                autoreleasepool(|_| {
+                    // Invalidating detaches `display_link` from `mainRunLoop` and releases its
+                    // retain on `_target` before `Retained` drops release both objects.
+                    display_link.invalidate();
                 });
             }
             PacerBackend::CvDisplayLink { link, ctx, .. } => {
@@ -386,8 +343,6 @@ impl Drop for MacOsDisplayLinkPacer {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use crate::macos_objc::nsstring_to_string;
-
     use super::*;
 
     #[link(name = "CoreGraphics", kind = "framework")]
@@ -397,49 +352,42 @@ mod tests {
 
     #[test]
     fn macos_display_link_target_dispatch_coalescing_and_cv_lifecycle() {
-        let before_len = DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len();
-        with_autorelease_pool(|| {
-            let target_cls = display_link_target_class();
-            assert!(!target_cls.is_null(), "NvSkiaShellDisplayLinkTarget must register");
-            assert_eq!(target_cls, display_link_target_class());
+        autoreleasepool(|_| {
+            let tick_pending = Arc::new(AtomicBool::new(false));
+            let delivered = Arc::new(AtomicUsize::new(0));
+            let ctx = Arc::new(DisplayLinkCtx {
+                sink: TickSink::Test(Arc::clone(&delivered), true),
+                tick_pending: Arc::clone(&tick_pending),
+            });
+            let target = DisplayLinkTarget::new(ctx);
+            assert!(target.respondsToSelector(sel!(nvOnDisplayLink:)));
 
-            // SAFETY: Allocates a target, dispatches `nvOnDisplayLink:`, and releases it.
+            // SAFETY: `DisplayLinkTarget` defines `nvOnDisplayLink:` taking `Option<&AnyObject>`.
             unsafe {
-                let target = msg_id0(msg_id0(target_cls, sel(b"alloc\0")), sel(b"init\0"));
-                assert!(!target.is_null());
-                let tick_sel = sel(b"nvOnDisplayLink:\0");
-                assert!(responds_to_selector(target, tick_sel));
-
-                let tick_pending = Arc::new(AtomicBool::new(false));
-                let delivered = Arc::new(AtomicUsize::new(0));
-                let ctx = Arc::new(DisplayLinkCtx {
-                    sink: TickSink::Test(Arc::clone(&delivered), true),
-                    tick_pending: Arc::clone(&tick_pending),
-                });
-                DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).push((target as usize, ctx));
-
-                let send_tick: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
-                send_tick(target, tick_sel, std::ptr::null_mut());
-                send_tick(target, tick_sel, std::ptr::null_mut());
-                assert_eq!(delivered.load(Ordering::Acquire), 1, "duplicate ticks must coalesce");
-                assert!(tick_pending.load(Ordering::Acquire));
-                tick_pending.store(false, Ordering::Release);
-                send_tick(target, tick_sel, std::ptr::null_mut());
-                assert_eq!(delivered.load(Ordering::Acquire), 2);
-
-                MacOsDisplayLinkPacer::remove_target_and_release(target);
-                assert_eq!(DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len(), before_len);
-
-                let fail_pending = Arc::new(AtomicBool::new(false));
-                DisplayLinkCtx {
-                    sink: TickSink::Test(Arc::new(AtomicUsize::new(0)), false),
-                    tick_pending: Arc::clone(&fail_pending),
-                }.fire_tick();
-                assert!(!fail_pending.load(Ordering::Acquire));
-
-                assert!(!NSRunLoopCommonModes.is_null());
-                assert_eq!(nsstring_to_string(NSRunLoopCommonModes).as_deref(), Some("kCFRunLoopCommonModes"));
+                let _: () = msg_send![&*target, nvOnDisplayLink: Option::<&AnyObject>::None];
+                let _: () = msg_send![&*target, nvOnDisplayLink: Option::<&AnyObject>::None];
             }
+            assert_eq!(delivered.load(Ordering::Acquire), 1, "duplicate ticks must coalesce");
+            assert!(tick_pending.load(Ordering::Acquire));
+            tick_pending.store(false, Ordering::Release);
+            // SAFETY: `DisplayLinkTarget` defines `nvOnDisplayLink:` taking `Option<&AnyObject>`.
+            unsafe {
+                let _: () = msg_send![&*target, nvOnDisplayLink: Option::<&AnyObject>::None];
+            }
+            assert_eq!(delivered.load(Ordering::Acquire), 2);
+            drop(target);
+
+            let fail_pending = Arc::new(AtomicBool::new(false));
+            DisplayLinkCtx {
+                sink: TickSink::Test(Arc::new(AtomicUsize::new(0)), false),
+                tick_pending: Arc::clone(&fail_pending),
+            }
+            .fire_tick();
+            assert!(!fail_pending.load(Ordering::Acquire));
+
+            // SAFETY: `NSRunLoopCommonModes` is a Foundation constant `NSRunLoopMode`.
+            let common_modes = unsafe { NSRunLoopCommonModes };
+            assert_eq!(common_modes.to_string(), "kCFRunLoopCommonModes");
         });
 
         let mut link: CVDisplayLinkRef = std::ptr::null_mut();
