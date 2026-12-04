@@ -16,7 +16,7 @@ NodeView node_view(const nve::host::NodeData &node);
 NodeKind node_kind(const nve::host::NodeData &node) noexcept;
 
 /// Geometry + chrome-only `NodeView` decoded from the 5 chrome tables (`Layout`, `Visual`,
-/// `Interaction`, `Accessibility`, `DragDrop`) without touching text/image/input/scroll tables.
+/// `Interaction`, `Accessibility`, `DragDrop`) without touching text/input/scroll tables.
 struct NodeChrome {
   nve::host::NodeGeometry geometry{};
   NodeView view{};

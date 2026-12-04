@@ -229,9 +229,6 @@ using nve::apple::NodeView;
       }
       break;
     }
-    case NodeKind::Image:
-      view = [[NveAppleImageView alloc] initWithFrame:CGRectZero];
-      break;
     case NodeKind::Scroll: {
       UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectZero];
       scroll.delegate = self;
@@ -276,13 +273,10 @@ using nve::apple::NodeView;
   }
 }
 
-- (void)nveUpdateNativeView:(UIView *)view forNode:(const NodeView &)node image:(id)image {
-  [super nveUpdateNativeView:view forNode:node image:image];
+- (void)nveUpdateNativeView:(UIView *)view forNode:(const NodeView &)node {
+  [super nveUpdateNativeView:view forNode:node];
   view.tag = static_cast<NSInteger>(node.node_id);
-  if ([view isKindOfClass:[NveAppleImageView class]]) {
-    nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
-    view.tintColor = (node.image_tint_rgba >> 24u) != 0u ? nve::apple::color_from_rgba(node.image_tint_rgba) : nil;
-  } else if ([view isKindOfClass:[UILabel class]]) {
+  if ([view isKindOfClass:[UILabel class]]) {
     // The label draws its attributed string (font, color, alignment, wrap mode, line height all in
     // its attributes) through `NveAppleTextLayout`; `UILabel`'s font / color / alignment setters
     // would only rewrite that string on every update.

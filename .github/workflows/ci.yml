@@ -351,13 +351,17 @@ jobs:
         run: |
           cmake -S hosts/macos-shell -B build/macos-shell-paint-modules -G Ninja \
             -DNVE_SKIP_CODEGEN=ON \
-            -DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts"
+            -DNVE_MODULES="svg;canvas;image;toggle;gauge;progress;date-text;charts"
           cmake --build build/macos-shell-paint-modules --target nve_macos_shell nve_macos_paint_components_test
           ctest --test-dir build/macos-shell-paint-modules -R macos_paint_components_test --output-on-failure
           cmake -S hosts/macos-shell -B build/macos-shell-empty -G Ninja \
             -DNVE_SKIP_CODEGEN=ON \
             -DNVE_MODULES=""
           cmake --build build/macos-shell-empty --target nve_macos_shell
+          if otool -L build/macos-shell-empty/nve_macos_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
+            echo "error: empty nve_macos_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
 
       - name: Build iOS Simulator host shell (base + all optional modules)
         run: |
@@ -376,7 +380,7 @@ jobs:
             -DNVE_HOST_SANITIZE=OFF \
             -DNVE_MODULES=""
           cmake --build build/ios-shell-base --target nve_ios_shell --parallel
-          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
             echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
@@ -389,10 +393,11 @@ jobs:
             -DNVE_SKIP_CODEGEN=ON \
             -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
             -DNVE_HOST_SANITIZE=OFF \
-            -DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
+            -DNVE_MODULES="svg;canvas;image;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
           cmake --build build/ios-shell-all --target nve_ios_shell --parallel
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'AVFoundation'
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'WebKit'
+          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'ImageIO'
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift
@@ -413,8 +418,10 @@ jobs:
           export NVE_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnve_host_fixture_app.dylib"
           swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
           swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/media-fit -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/svg -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/canvas -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/image -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/toggle -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/gauge -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/progress -Xswiftc -warnings-as-errors

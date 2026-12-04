@@ -58,7 +58,10 @@ static bool nve_decode_cg(CGImageSourceRef src, CGSize target, NveAppleImageFit 
   CGImageRef cg = (b > 0u && (natMax <= 0.0 || (double)b < natMax)) ? nve_thumb(src, (double)b) : NULL;
   if (!cg) {
     cg = (pr.orient != 1 && natMax > 0.0) ? nve_thumb(src, natMax)
-         : CGImageSourceCreateImageAtIndex(src, 0, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES});
+         : CGImageSourceCreateImageAtIndex(src, 0, (__bridge CFDictionaryRef)@{
+             (__bridge NSString *)kCGImageSourceShouldCache : @YES,
+             (__bridge NSString *)kCGImageSourceShouldCacheImmediately : @YES,
+           });
   }
   if (!cg) return false;
   const size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
@@ -189,7 +192,7 @@ bool nve_apple_image_decode_data(const uint8_t *bytes, size_t len, CGSize target
   memset(out, 0, sizeof(*out));
   if (!bytes || !len) return false;
   @autoreleasepool {
-    CGImageSourceRef src = nve_data_src([NSData dataWithBytesNoCopy:(void *)bytes length:len freeWhenDone:NO]);
+    CGImageSourceRef src = nve_data_src([NSData dataWithBytes:bytes length:len]);
     if (!src) return false;
     const bool ok = nve_decode_cg(src, target, fit, expB, out); CFRelease(src); return ok;
   }

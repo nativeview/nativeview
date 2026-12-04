@@ -1,7 +1,9 @@
 import CoreGraphics
 import Foundation
-import NveAppleCore
+import NveAppleImageCore
 import NveHost
+import NveImageApple
+import NveMediaFit
 
 /// Monotonic time source of `NveImageCache`'s failed-decode backoff and of the wake that retries
 /// a failed image once that backoff ends. Tests inject a manual clock instead of sleeping.
@@ -41,73 +43,57 @@ public struct NveDecodedImage: Sendable {
     }
 }
 
-public struct NveImagePlacement: Equatable, Sendable {
+/// CoreGraphics bridge over `NveMediaFit.NveImagePlacement` computing clipped + unclipped draw rects.
+public struct NveImageDrawRect: Equatable, Sendable {
     public let sourceRect: CGRect
     public let destRect: CGRect
     public let drawRect: CGRect
 
-    public static func compute(destination: CGRect, imageSize: CGSize, fit: NveImageFit) -> NveImagePlacement? {
-        guard destination.width > 0, destination.height > 0, imageSize.width > 0, imageSize.height > 0 else { return nil }
-        let (iw, ih, dw, dh) = (imageSize.width, imageSize.height, destination.width, destination.height)
-        let resolved: NveImageFit = fit == .scaleDown ? (iw > dw || ih > dh ? .contain : .none_) : fit
-        switch resolved {
-        case .fill:
-            return NveImagePlacement(sourceRect: CGRect(x: 0, y: 0, width: iw, height: ih), destRect: destination, drawRect: destination)
-        case .contain:
-            let s = min(dw / iw, dh / ih)
-            let (ow, oh) = (max(0, iw * s), max(0, ih * s))
-            let r = CGRect(x: destination.minX + (dw - ow) * 0.5, y: destination.minY + (dh - oh) * 0.5, width: ow, height: oh)
-            return NveImagePlacement(sourceRect: CGRect(x: 0, y: 0, width: iw, height: ih), destRect: r, drawRect: r)
-        case .cover:
-            let s = max(dw / iw, dh / ih)
-            let (sw, sh) = (min(max(0, dw / s), iw), min(max(0, dh / s), ih))
-            let (kw, kh) = (iw * s, ih * s)
-            let dr = CGRect(x: destination.minX + (dw - kw) * 0.5, y: destination.minY + (dh - kh) * 0.5, width: kw, height: kh)
-            return NveImagePlacement(sourceRect: CGRect(x: (iw - sw) * 0.5, y: (ih - sh) * 0.5, width: sw, height: sh), destRect: destination, drawRect: dr)
-        case .none_, .scaleDown:
-            let (ux, uy) = (destination.minX + (dw - iw) * 0.5, destination.minY + (dh - ih) * 0.5)
-            let (x0, y0) = (max(ux, destination.minX), max(uy, destination.minY))
-            let (x1, y1) = (min(ux + iw, destination.maxX), min(uy + ih, destination.maxY))
-            let (vw, vh) = (x1 - x0, y1 - y0)
-            guard vw > 0, vh > 0 else { return nil }
-            return NveImagePlacement(
-                sourceRect: CGRect(x: min(max(0, x0 - ux), iw), y: min(max(0, y0 - uy), ih), width: min(vw, iw), height: min(vh, ih)),
-                destRect: CGRect(x: x0, y: y0, width: vw, height: vh),
-                drawRect: CGRect(x: ux, y: uy, width: iw, height: ih)
-            )
-        }
+    public static func compute(
+        destination: CGRect,
+        imageSize: CGSize,
+        fit: NveMediaFit.NveImageFit
+    ) -> NveImageDrawRect? {
+        guard destination.width > 0, destination.height > 0,
+              imageSize.width > 0, imageSize.height > 0,
+              let unclipped = NveMediaFit.NveImagePlacement.unclippedDestRect(
+                  dstW: Float(destination.width),
+                  dstH: Float(destination.height),
+                  natW: Float(imageSize.width),
+                  natH: Float(imageSize.height),
+                  fit: fit
+              ),
+              let placed = NveMediaFit.NveImagePlacement.compute(
+                  dstX: Float(destination.minX),
+                  dstY: Float(destination.minY),
+                  dstW: Float(destination.width),
+                  dstH: Float(destination.height),
+                  imgW: UInt32(clamping: Int(imageSize.width.rounded())),
+                  imgH: UInt32(clamping: Int(imageSize.height.rounded())),
+                  fit: fit
+              )
+        else { return nil }
+        let drawRect = CGRect(
+            x: destination.minX + CGFloat(unclipped.x),
+            y: destination.minY + CGFloat(unclipped.y),
+            width: CGFloat(unclipped.w),
+            height: CGFloat(unclipped.h)
+        )
+        return NveImageDrawRect(
+            sourceRect: CGRect(
+                x: CGFloat(placed.srcX), y: CGFloat(placed.srcY),
+                width: CGFloat(placed.srcW), height: CGFloat(placed.srcH)
+            ),
+            destRect: CGRect(
+                x: CGFloat(placed.dstX), y: CGFloat(placed.dstY),
+                width: CGFloat(placed.dstW), height: CGFloat(placed.dstH)
+            ),
+            drawRect: drawRect
+        )
     }
 }
 
-public enum NveImageSource: Equatable, Sendable {
-    case url(String)
-    case encoded([UInt8])
-
-    public init?(resourceBytes b: [UInt8]) {
-        guard b.count >= 8, (b.count & 3) == 0 else { return nil }
-        let tag = UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24
-        let len = UInt32(b[4]) | UInt32(b[5]) << 8 | UInt32(b[6]) << 16 | UInt32(b[7]) << 24
-        let maxLen: UInt32
-        switch tag {
-        case 0: maxLen = 256 * 1024
-        case 1: maxLen = 32 * 1024 * 1024
-        default: return nil
-        }
-        guard len <= maxLen else { return nil }
-        let lenInt = Int(len)
-        guard ((lenInt + 3) & ~3) == b.count - 8 else { return nil }
-        for i in (8 + lenInt)..<b.count where b[i] != 0 { return nil }
-        let payload = Array(b[8..<(8 + lenInt)])
-        if tag == 0 {
-            guard let s = String(bytes: payload, encoding: .utf8) else { return nil }
-            self = .url(s)
-        } else {
-            self = .encoded(payload)
-        }
-    }
-}
-
-private func coreFit(_ fit: NveImageFit) -> NveAppleImageFit {
+private func coreFit(_ fit: NveMediaFit.NveImageFit) -> NveAppleImageFit {
     switch fit {
     case .cover: return NVE_APPLE_IMAGE_FIT_COVER
     case .contain: return NVE_APPLE_IMAGE_FIT_CONTAIN
@@ -122,7 +108,7 @@ private func takeDecoded(_ d: NveAppleDecodedImage) -> NveDecodedImage? {
     return NveDecodedImage(image: cg, naturalSize: d.natural_size, bucketPx: Int(d.bucket_px), isNaturalSize: d.is_natural_size)
 }
 
-/// Thin Swift facade over `NveAppleCore`'s unified ImageIO decoder and bucket policy.
+/// Thin Swift facade over `NveAppleImageCore`'s unified ImageIO decoder and bucket policy.
 public enum NveImageDecoder {
     public static let maxImageDimension: Int = Int(NVE_APPLE_IMAGE_MAX_DIMENSION)
     public static let maxRawRgbaBytes: Int = Int(NVE_APPLE_IMAGE_MAX_RAW_RGBA_BYTES)
@@ -138,7 +124,7 @@ public enum NveImageDecoder {
         Int(nve_apple_image_clamp_bucket_to_budget(naturalSize, UInt16(clamping: max(0, bucket)), max(0, maxBytes)))
     }
 
-    public static func computeBucket(naturalSize: CGSize, targetSizePx: CGSize, fit: NveImageFit) -> Int {
+    public static func computeBucket(naturalSize: CGSize, targetSizePx: CGSize, fit: NveMediaFit.NveImageFit) -> Int {
         Int(nve_apple_image_compute_target_bucket(naturalSize, targetSizePx, coreFit(fit)))
     }
 
@@ -163,7 +149,7 @@ public enum NveImageDecoder {
     public static func decode(
         from source: String,
         targetSizePx: CGSize = .zero,
-        fit: NveImageFit = .contain,
+        fit: NveMediaFit.NveImageFit = .contain,
         maxEdgePx: Int? = nil
     ) -> NveDecodedImage? {
         var out = NveAppleDecodedImage()
@@ -179,7 +165,7 @@ public enum NveImageDecoder {
     public static func decodeEncodedData(
         _ data: Data,
         targetSizePx: CGSize = .zero,
-        fit: NveImageFit = .contain,
+        fit: NveMediaFit.NveImageFit = .contain,
         maxEdgePx: Int? = nil
     ) -> NveDecodedImage? {
         var out = NveAppleDecodedImage()
@@ -255,7 +241,7 @@ private func destroyClockBox(_ ctx: UnsafeMutableRawPointer?) {
     Unmanaged<ClockBox>.fromOpaque(ctx).release()
 }
 
-/// Thin Swift wrapper over the canonical ARC Objective-C `NveAppleImageCacheCore` in `NveAppleCore`.
+/// Thin Swift wrapper over the canonical ARC Objective-C `NveAppleImageCacheCore` in `NveAppleImageCore`.
 public final class NveImageCache: @unchecked Sendable {
     public static let shared = NveImageCache()
     public static let maxImageDimension: Int = NveImageDecoder.maxImageDimension
@@ -335,7 +321,7 @@ public final class NveImageCache: @unchecked Sendable {
     public func decodedImage(
         for source: String,
         targetSizePx: CGSize,
-        fit: NveImageFit,
+        fit: NveMediaFit.NveImageFit,
         asyncAllowed: Bool = true,
         onDecoded: (@Sendable () -> Void)? = nil
     ) -> NveDecodedImage? {
@@ -361,7 +347,7 @@ public final class NveImageCache: @unchecked Sendable {
         encoded bytes: [UInt8],
         key: String,
         targetSizePx: CGSize,
-        fit: NveImageFit,
+        fit: NveMediaFit.NveImageFit,
         asyncAllowed: Bool = true,
         onDecoded: (@Sendable () -> Void)? = nil
     ) -> NveDecodedImage? {

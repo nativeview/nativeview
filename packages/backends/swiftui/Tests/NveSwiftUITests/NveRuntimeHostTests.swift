@@ -37,8 +37,8 @@ final class NveRuntimeHostTests: XCTestCase {
     }
 
     /// root(0,0,200,300) → [card(bg red, radius 8, z 1), title(text "Hello", inherits typography),
-    ///   scroll(0,100,200,100) → [row(0,100,200,400)], input(secure), image]
-    private func buildScene() -> (root: NodeId, card: NodeId, title: NodeId, scroll: NodeId, input: NodeId, image: NodeId) {
+    ///   scroll(0,100,200,100) → [row(0,100,200,400)], input(secure), badge(role=img)]
+    private func buildScene() -> (root: NodeId, card: NodeId, title: NodeId, scroll: NodeId, input: NodeId, badge: NodeId) {
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 300))
         let card = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 50, height: 50))
@@ -46,8 +46,8 @@ final class NveRuntimeHostTests: XCTestCase {
         let scroll = s.node(parent: root, rect: CGRect(x: 0, y: 100, width: 200, height: 100))
         let row = s.node(parent: scroll, rect: CGRect(x: 0, y: 100, width: 200, height: 400))
         let input = s.node(parent: root, rect: CGRect(x: 0, y: 210, width: 200, height: 40))
-        let image = s.node(parent: root, rect: CGRect(x: 0, y: 250, width: 50, height: 50))
-        s.setChildren(root, [card, title, scroll, input, image])
+        let badge = s.node(parent: root, rect: CGRect(x: 0, y: 250, width: 50, height: 50))
+        s.setChildren(root, [card, title, scroll, input, badge])
         s.setChildren(scroll, [row])
         s.visual(root) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(255, 255, 255)) }
         s.visual(card) {
@@ -78,14 +78,8 @@ final class NveRuntimeHostTests: XCTestCase {
             SceneBuilder.put(&$0, NveTables.TextInput.placeholder, placeholder)
             SceneBuilder.put(&$0, NveTables.TextInput.secure, UInt32(1))
         }
-        let alt = s.str("Logo")
-        s.sparse(NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults, image) {
-            SceneBuilder.put(&$0, NveTables.Image.src, UInt32(9))
-            SceneBuilder.put(&$0, NveTables.Image.alt, alt)
-            SceneBuilder.put(&$0, NveTables.Image.fit, NveImageFit.contain.rawValue)
-        }
         let label = s.str("Brand logo")
-        s.sparse(NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults, image) {
+        s.sparse(NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults, badge) {
             SceneBuilder.put(&$0, NveTables.Accessibility.role, NveAriaRole.image.rawValue)
             SceneBuilder.put(&$0, NveTables.Accessibility.label, label)
         }
@@ -93,7 +87,7 @@ final class NveRuntimeHostTests: XCTestCase {
             SceneBuilder.setEvents(&$0, eventsWord: NveTables.Interaction.eventsWord, NveInteractionEventSet.press)
         }
         m.scene = s
-        return (root, card, title, scroll, input, image)
+        return (root, card, title, scroll, input, badge)
     }
 
     private func makeSession() throws -> NveRuntimeSession {
@@ -154,15 +148,12 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertEqual(m.restored, [9, 8])
         XCTAssertTrue(try session.applyHotPatch(Data("NVE_HOT_PATCH\0\0\0".utf8)))
         XCTAssertEqual(m.patches, [16])
-        let flatUrl: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 0]
-        m.resources[5] = flatUrl
+        let flatPayload: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 0]
+        m.resources[5] = flatPayload
         m.resourceKinds[5] = 0x1234
         let res = try session.withScene { try session.resource(5, in: $0) }
-        XCTAssertEqual(res.bytes, flatUrl)
+        XCTAssertEqual(res.bytes, flatPayload)
         XCTAssertEqual(res.kind, Key64(0x1234))
-        XCTAssertEqual(NveImageSource(resourceBytes: res.bytes), .url("a.b"))
-        XCTAssertNil(NveImageSource(resourceBytes: [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 1]), "non-zero pad byte")
-        XCTAssertNil(NveImageSource(resourceBytes: [0, 3, 0, 0, 0, 0x61, 0x2E, 0x62]), "legacy 5-byte layout rejected")
         XCTAssertThrowsError(try session.withScene { try session.resource(6, in: $0) }) {
             XCTAssertTrue(($0 as? NveRuntimeError)?.isMissingCapability == true, "stale id: NOT_FOUND")
         }
@@ -284,12 +275,8 @@ final class NveRuntimeHostTests: XCTestCase {
             let input = try XCTUnwrap(t.textInput(ids.input.index))
             XCTAssertEqual(input.value, "hunter2")
             XCTAssertTrue(input.secure)
-            let image = try XCTUnwrap(t.imageSource(ids.image.index))
-            XCTAssertEqual(image.resource, 9)
-            XCTAssertEqual(image.fit, .contain)
-            XCTAssertNil(image.tint)
             // Paint order: z_index 1 card moves after the z 0 siblings, which keep source order.
-            XCTAssertEqual(t.paintOrderedChildren(ids.root.index), [ids.title, ids.scroll, ids.input, ids.image, ids.card].map(\.index))
+            XCTAssertEqual(t.paintOrderedChildren(ids.root.index), [ids.title, ids.scroll, ids.input, ids.badge, ids.card].map(\.index))
             // Stale generations never resolve rows.
             XCTAssertNil(t.row(t.text, 99))
         }
@@ -327,59 +314,51 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertEqual(byId[ids.input]?.value, "•••••••")
         XCTAssertEqual(byId[ids.input]?.label, "Password")
         XCTAssertTrue(byId[ids.input]?.isSecure == true)
-        XCTAssertEqual(byId[ids.image]?.label, "Brand logo")
-        XCTAssertEqual(byId[ids.image]?.role, .image)
+        XCTAssertEqual(byId[ids.badge]?.label, "Brand logo")
+        XCTAssertEqual(byId[ids.badge]?.role, .image)
 
-        m.resources[9] = [1, 0, 0, 0, 3, 0, 0, 0, 0xFF, 0xD8, 0xFF, 0]
-        XCTAssertEqual(store.imageSource(9), .encoded([0xFF, 0xD8, 0xFF]))
-        XCTAssertNil(store.image(resource: 9), "invalid JPEG bytes decode to nil, never crash")
-
-        // A DrawList resource whose bytes collide with an EncodedBytes ImageSrc wire header
-        // (`[1, 1, 0]`) must be rejected by kind check before decoding.
-        m.resources[10] = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]
-        m.resourceKinds[10] = Key64.of("nve.res.draw_list").value
-        XCTAssertNil(store.imageSource(10), "wrong FlatResource kind must not decode as ImageSrc")
-        XCTAssertNil(store.image(resource: 10))
+        let expectedKind = Key64.of("nve.res.test_blob")
+        let wrongKind = Key64.of("nve.res.other_blob")
+        m.resources[9] = [0x01, 0x02, 0x03]
+        m.resourceKinds[9] = expectedKind.value
+        XCTAssertEqual(store.flatResource(9, kind: expectedKind), [0x01, 0x02, 0x03])
+        XCTAssertNil(store.flatResource(9, kind: wrongKind), "wrong FlatResource kind must be rejected")
     }
 
-    func testImageSourcesFollowDirtyResourcesEpochsAndFrameGaps() throws {
+    func testFlatResourcesFollowDirtyResourcesEpochsAndFrameGaps() throws {
         _ = buildScene()
         let store = NveSceneStore(session: try makeSession())
-        let url = { (s: String) -> [UInt8] in
-            let p = Array(s.utf8)
-            let pad = (4 - (p.count & 3)) & 3
-            return [0, 0, 0, 0, UInt8(p.count), 0, 0, 0] + p + Array(repeating: 0, count: pad)
-        }
-        m.resources = [4: url("a"), 5: url("b")]
+        let blobKind = Key64.of("nve.res.test_blob")
+        let blob = { (s: String) -> [UInt8] in Array(s.utf8) }
+        m.resources = [4: blob("a"), 5: blob("b")]
+        m.resourceKinds = [4: blobKind.value, 5: blobKind.value]
         store.sync()
-        XCTAssertEqual(store.imageSource(4), .url("a"))
-        XCTAssertEqual(store.imageSource(5), .url("b"))
+        XCTAssertEqual(store.flatResource(4, kind: blobKind), blob("a"))
+        XCTAssertEqual(store.flatResource(5, kind: blobKind), blob("b"))
         // Synced again without a new frame: the cache stays (it used to read as a frame gap).
-        m.resources = [4: url("stale"), 5: url("stale")]
+        m.resources = [4: blob("stale"), 5: blob("stale")]
         store.sync()
-        XCTAssertEqual(store.imageSource(4), .url("a"))
+        XCTAssertEqual(store.flatResource(4, kind: blobKind), blob("a"))
         // Rewritten in place: only the listed id is re-read.
-        m.resources = [4: url("a2"), 5: url("b2")]
+        m.resources = [4: blob("a2"), 5: blob("b2")]
         m.frameId = 2
         m.dirtyResources = [4]
         store.sync()
-        XCTAssertEqual(store.imageSource(4), .url("a2"))
-        XCTAssertEqual(store.imageSource(5), .url("b"), "ids absent from dirty_resources keep their bytes")
+        XCTAssertEqual(store.flatResource(4, kind: blobKind), blob("a2"))
+        XCTAssertEqual(store.flatResource(5, kind: blobKind), blob("b"), "ids absent from dirty_resources keep their bytes")
         // A new scene epoch reuses ids for other bytes: everything is re-read.
-        m.resources = [4: url("a3"), 5: url("b3")]
+        m.resources = [4: blob("a3"), 5: blob("b3")]
         m.frameId = 3
         m.dirtyResources = []
         m.sceneEpoch = 1
         store.sync()
-        XCTAssertEqual(store.imageSource(5), .url("b3"))
+        XCTAssertEqual(store.flatResource(5, kind: blobKind), blob("b3"))
         // A skipped frame may have dirtied anything.
-        m.resources = [4: url("a4"), 5: url("b4")]
+        m.resources = [4: blob("a4"), 5: blob("b4")]
         m.frameId = 5
         store.sync()
-        XCTAssertEqual(store.imageSource(4), .url("a4"))
-        XCTAssertEqual(store.imageSource(5), .url("b4"))
-        // A 0x0 / undecodable encoded image is nil.
-        XCTAssertNil(NveImageCache().image(encoded: [0x89, 0x50, 0x4E, 0x47], key: "png-header-only"))
+        XCTAssertEqual(store.flatResource(4, kind: blobKind), blob("a4"))
+        XCTAssertEqual(store.flatResource(5, kind: blobKind), blob("b4"))
     }
 
     func testControllerDrivesPropsEventsLayoutReloadAndPairing() throws {
@@ -477,16 +456,11 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertGreaterThan(root.1, 200, "white root background")
     }
 
-    func testOptionalImageTintAndAccessibilityRoleDecodeViaOptEncoding() throws {
+    func testOptionalAccessibilityRoleDecodesViaOptEncoding() throws {
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let tinted = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 50, height: 50))
         let unlabeled = s.node(parent: root, rect: CGRect(x: 50, y: 0, width: 50, height: 50))
-        s.setChildren(root, [tinted, unlabeled])
-        s.sparse(NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults, tinted) {
-            SceneBuilder.put(&$0, NveTables.Image.src, UInt32(3))
-            SceneBuilder.put(&$0, NveTables.Image.tint, SceneBuilder.rgba(10, 20, 30))
-        }
+        s.setChildren(root, [unlabeled])
         let hint = s.str("Details")
         s.sparse(NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults, unlabeled) {
             SceneBuilder.put(&$0, NveTables.Accessibility.hint, hint)
@@ -495,8 +469,6 @@ final class NveRuntimeHostTests: XCTestCase {
         let session = try makeSession()
         try session.withScene { scene in
             let t = NveRuntimeTables(scene: scene)
-            let img = try XCTUnwrap(t.imageSource(tinted.index))
-            XCTAssertEqual(img.tint, NveColor(Rgba(packed: SceneBuilder.rgba(10, 20, 30))))
             let a11y = try XCTUnwrap(t.accessibility(unlabeled.index))
             XCTAssertNil(a11y.role, "absent plusOne Accessibility.role decodes to nil")
             XCTAssertEqual(a11y.hint, "Details")

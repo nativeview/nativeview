@@ -4,6 +4,7 @@
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
 // dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveApplePaintHostView`).
 #include "macos_test_support.hpp"
+#import "NveAppleImagePlugin.h"
 #import "NveAppleKeyboardObserver.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSvgPlugin.h"
@@ -312,6 +313,7 @@ int main() {
 
     // 7. Core tables: secure text input, image with a11y, scroll document sizing.
     RCTNveMacComponentView *scene = make_view();
+    [scene registerTablePlugin:nve::image::apple::make_image_view_component()];
     CHECK([scene.nveHost submitNve2Frame:core_table_scene()]);
     NSView *input = [scene nativeViewForNodeId:2u];
     CHECK([input isKindOfClass:[NSSecureTextField class]]);
@@ -364,8 +366,7 @@ int main() {
       NSView *innerSv = [scene nveCreateNativeViewForNode:scrollNode];
       innerSv.frame = NSMakeRect(0.0, 0.0, 200.0, 120.0);
       [scene nveUpdateNativeView:innerSv
-                         forNode:scrollNode
-                           image:nil];
+                         forNode:scrollNode];
       [scene nveUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
       [outerDoc addSubview:innerSv];
       CGEventRef cgWheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, 40);
@@ -412,8 +413,8 @@ int main() {
         // 1. Opaque color persists through displayIfNeeded / updateLayer.
         bgScrollNode.style.background_rgba = 0xFF141820u;
         bgBoxNode.style.background_rgba = 0xFF141820u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svOpaque = samplePixel(30, 30);
         NSColor *boxOpaque = samplePixel(90, 30);
         CHECK(svOpaque != nil && boxOpaque != nil);
@@ -425,8 +426,8 @@ int main() {
         // 2. Semi-transparent color matches plain NSView (no double-blending with NSClipView).
         bgScrollNode.style.background_rgba = 0x80FFFFFFu;
         bgBoxNode.style.background_rgba = 0x80FFFFFFu;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
-        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode];
         NSColor *svSemi = samplePixel(30, 30);
         NSColor *boxSemi = samplePixel(90, 30);
         CHECK(svSemi != nil && boxSemi != nil);
@@ -436,7 +437,7 @@ int main() {
 
         // 3. Clearing background_rgba to 0u renders transparent over the black backdrop.
         bgScrollNode.style.background_rgba = 0u;
-        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode];
         NSColor *svClear = samplePixel(30, 30);
         CHECK(svClear != nil && svClear.redComponent < 0.02 &&
               svClear.greenComponent < 0.02 && svClear.blueComponent < 0.02);
@@ -453,6 +454,7 @@ int main() {
     //     content follows a resized child and its moved sibling.
     {
       RCTNveMacComponentView *det = make_view();
+      [det registerTablePlugin:nve::image::apple::make_image_view_component()];
       __weak NSImage *weakImg8 = nil;
       @autoreleasepool {
         CHECK([det.nveHost submitNve2Frame:detach_scene(1u)]);
@@ -685,6 +687,7 @@ int main() {
       CHECK(![v_wire.nveHost submitNve2Frame:make_img_scene(kDrawListKind, colliding, false)]);
       // Host-side lookup enforces `expectedKind` on live runtime resources (colliding `[1, 1, 0]` and PNG bytes).
       RCTNveMacComponentView *v1 = make_view();
+      [v1 registerTablePlugin:nve::image::apple::make_image_view_component()];
       CHECK([v1.nveHost submitNve2Frame:make_img_scene(nve::host::kImageSrcKind, valid_png_src, true)]);
       CHECK(((NveAppleImageView *)[v1 nativeViewForNodeId:2u]).image != nil);
       CHECK([v1.nveHost resourceBytesForId:9u expectedKind:nve::host::kImageSrcKind.value] != nil);
@@ -710,6 +713,7 @@ int main() {
                     if (rid != 9u || expectedKind != kDrawListKind.value) return nil;
                     return [NSData dataWithBytes:valid_png_src.data() length:valid_png_src.size()];
                   }];
+        [rec registerTablePlugin:nve::image::apple::make_image_view_component()];
         auto guard = sess->acquire_scene();
         CHECK(guard.has_value());
         [rec syncFromScene:guard->reader()];
@@ -719,6 +723,7 @@ int main() {
       }
       // Empty `EncodedBytes` (`[1, 0]`) under `kImageSrcKind` yields nil and never hits URL cache.
       RCTNveMacComponentView *v4 = make_view();
+      [v4 registerTablePlugin:nve::image::apple::make_image_view_component()];
       CHECK([v4.nveHost submitNve2Frame:make_img_scene(nve::host::kImageSrcKind, nve::host::encode_image_bytes({}), false)]);
       CHECK(((NveAppleImageView *)[v4 nativeViewForNodeId:2u]).image == nil);
     }
@@ -747,6 +752,7 @@ int main() {
       if (dylib == nullptr || *dylib == '\0') continue;
       RCTNveMacComponentView *real = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
       [real registerTablePlugin:nve::svg::apple::make_svg_paint_component()];
+      [real registerTablePlugin:nve::image::apple::make_image_view_component()];
       CHECK([real loadNveDylibAtPath:@(dylib) surfaceId:11u error:&err]);
       // Async apps (Dioxus tasks) render after a runtime wake, delivered through the main queue.
       for (int i = 0; i < 200 && real.nveNodeCount <= 10u; ++i) {

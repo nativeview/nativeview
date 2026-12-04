@@ -3,6 +3,7 @@ import Foundation
 import NveDateTextApple
 import NveGaugeApple
 import NveHost
+import NveImageApple
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
@@ -400,18 +401,18 @@ final class NveWidgetLoweringTests: XCTestCase {
         // 5. Image with URL (accepted), inline bytes (rejected), and `data:` URI (rejected).
         let imgOk = b.addChild(to: b.rootNode)
         let urlRes = b.addImageUrlResource("/tmp/sample.png")
-        b.setRow(node: imgOk, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: urlRes)
+        b.setRow(node: imgOk, key: NveImageTables.Image.key, words: NveImageTables.Image.words, defaults: NveImageTables.Image.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveImageTables.Image.src, raw: urlRes)
         }
         let imgBad = b.addChild(to: b.rootNode)
         let badRes = b.addInlineRasterImageResource([0x89, 0x50, 0x4E, 0x47])
-        b.setRow(node: imgBad, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: badRes)
+        b.setRow(node: imgBad, key: NveImageTables.Image.key, words: NveImageTables.Image.words, defaults: NveImageTables.Image.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveImageTables.Image.src, raw: badRes)
         }
         let imgDataUri = b.addChild(to: b.rootNode)
         let dataRes = b.addImageUrlResource("DATA:image/png;base64,iVBORw0KGgo=")
-        b.setRow(node: imgDataUri, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: dataRes)
+        b.setRow(node: imgDataUri, key: NveImageTables.Image.key, words: NveImageTables.Image.words, defaults: NveImageTables.Image.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveImageTables.Image.src, raw: dataRes)
         }
 
         let scene = try b.withSceneReader { reader, resources in

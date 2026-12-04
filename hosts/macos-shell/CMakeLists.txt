@@ -9,7 +9,7 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;camera;blur;video;webview)")
+set(NVE_MODULES "svg;canvas;image" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;image;camera;blur;video;webview)")
 
 # `nve::host_cxx` + `nve::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
@@ -72,7 +72,7 @@ target_compile_definitions(nve_macos_shell_test PRIVATE
   NVE_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nve_test_dylib_stateful>"
   NVE_TEST_CREATE_FAIL_DYLIB="$<TARGET_FILE:nve_test_dylib_create_fail>"
 )
-target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell nve::svg_apple)
+target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell nve::svg_apple nve::image_apple)
 add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
@@ -149,9 +149,9 @@ target_link_libraries(nve_macos_app_scene_test PRIVATE nve_test_macos_shell ${NV
 nve_configure_host_modules(TARGET nve_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_test(NAME macos_app_scene_test COMMAND nve_macos_app_scene_test)
 
-add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)
+add_executable(nve_apple_image_cache_test "${NVE_MODULES_DIR}/image/apple/Tests/apple_image_cache_test.mm")
 target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_apple_image_cache_test PRIVATE nve_test_macos_shell "-framework UniformTypeIdentifiers")
+target_link_libraries(nve_apple_image_cache_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_cache_test COMMAND nve_apple_image_cache_test)
 
 nve_host_sanitize(
@@ -165,6 +165,7 @@ nve_host_sanitize(
   nve_haptics_apple
   nve_svg_apple
   nve_canvas_apple
+  nve_image_apple
   nve_toggle_apple
   nve_gauge_apple
   nve_progress_apple

@@ -114,7 +114,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_syncIntrinsicSizeCallback;
 @end
 
-/// OS memory pressure trims the image caches (`+MemoryPressure`).
+/// OS memory pressure notifies registered component plugins (`+MemoryPressure`).
 @interface NveAppleComponentHost (MemoryPressure)
 - (void)_installMemoryPressureObservers;
 - (void)_removeMemoryPressureObservers;

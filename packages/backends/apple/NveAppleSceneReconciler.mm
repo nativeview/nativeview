@@ -1,13 +1,11 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleComponentHost.h"
-#import "NveAppleImageCache.h"
 #import "NveApplePaintHostView.h"
 #import "NveAppleSceneNodes.h"
 #import "NveAppleScrollSync.h"
 #import "NveAppleTablePluginRegistry.h"
 #import "NveAppleTopLayer.h"
 
-#include <nve/host/core_resources.hpp>
 #include <nve/host/retained_tree.hpp>
 
 #include <algorithm>
@@ -29,15 +27,11 @@ using host::SceneReader; using host::SceneTables; using host::SyncItem;
 using host::TableReader; using host::UnmountItem;
 
 @interface NveAppleSceneReconciler ()
-- (BOOL)_deliverImage:(nullable NvePlatformImage *)image forNodeId:(uint32_t)nodeId
-                 view:(NvePlatformView *)view epoch:(uint32_t)epoch
-             resource:(uint32_t)resource seq:(uint64_t)seq;
 - (void)_invalidatePaintForNodeId:(uint32_t)nodeId;
 @end
 
 namespace {
 
-constexpr size_t kInlineImageCacheLimit = 256u;
 CGRect cg_rect(const NveLayoutRect &r) { return CGRectMake(r.x, r.y, r.width, r.height); }
 
 struct AppleView {
@@ -45,12 +39,6 @@ struct AppleView {
   NodeKind kind = NodeKind::Container;
   uint32_t node_id = 0u;
   int32_t z_index = 0;
-  id image = nil;
-  uint32_t image_resource = 0u;
-  uint32_t image_epoch = 0u;
-  uint64_t image_request_seq = 0u;
-  apple::ImageResizeMode image_fit = apple::ImageResizeMode::Cover;
-  float image_border_radius = 0.0f;
   float border_radius = 0.0f;
   std::shared_ptr<NativeViewComponent> native_plugin;
   std::shared_ptr<PaintComponent> paint_plugin;
@@ -81,9 +69,8 @@ struct NveAppleAdapter {
   bool has_paint_epoch = false;
   bool current_sync_full = false;
   std::unordered_map<const void *, uint32_t> ids;
-  std::unordered_map<uint32_t, id> inline_images;
-  std::shared_ptr<nve::apple::AppleImageCache> encoded_images =
-      std::make_shared<nve::apple::AppleImageCache>(64u, 32u * 1024u * 1024u);
+  std::unordered_set<uint32_t> chrome_synced_nodes;
+  std::unordered_set<uint32_t> batch_extra_dirty;
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
   std::vector<uint32_t> scroll_queue;
   std::vector<uint32_t> scrolled_nodes;
@@ -114,6 +101,8 @@ struct NveAppleAdapter {
     ensure_containers();
     scene = &s;
     current_sync_full = !incremental;
+    chrome_synced_nodes.clear();
+    batch_extra_dirty.clear();
     extra_paint_dirty.clear();
     prepared_paint_nodes.clear();
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
@@ -122,11 +111,6 @@ struct NveAppleAdapter {
       has_paint_epoch = true;
     }
     plugins.bind(s);
-    if (!incremental) {
-      inline_images.clear();
-      return;
-    }
-    for (const uint32_t id : s.dirty_resources()) inline_images.erase(id);
   }
 
   void finish_sync() {
@@ -214,6 +198,7 @@ struct NveAppleAdapter {
       h.batch_mounted = true;
       ids[(__bridge const void *)h.view] = m.id;
       *m.handle = std::move(h);
+      chrome_synced_nodes.insert(m.id);
       apply_plugin_chrome(*m.handle, chrome.view);
       apply_z_and_place(*m.handle, chrome.view.style.z_index, chrome.geometry);
     }
@@ -260,10 +245,15 @@ struct NveAppleAdapter {
                         bool from_mount = false) {
     const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
+    chrome_synced_nodes.insert(h.node_id);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, chrome.view);
+      if (!from_mount && h.native_plugin->needs_view_data()) {
+        const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, h.node_id, index};
+        h.native_plugin->update_view(h.view, ctx);
+      }
     } else {
-      [views nveUpdateNativeView:h.view forNode:chrome.view image:nil];
+      [views nveUpdateNativeView:h.view forNode:chrome.view];
       h.border_radius = chrome.view.style.border_radius;
     }
     apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
@@ -295,6 +285,10 @@ struct NveAppleAdapter {
     if (NativeViewComponent *nv = plugins.native_view_at(slot)) {
       for (const uint32_t nid : dirty_owners) {
         binder.set_one(nid, nv->resource_id(nve::host::node_index(nid)));
+        if (!chrome_synced_nodes.contains(nid)) batch_extra_dirty.insert(nid);
+      }
+      for (const uint32_t nid : resource_dirty_owners) {
+        if (!chrome_synced_nodes.contains(nid)) batch_extra_dirty.insert(nid);
       }
     }
   }
@@ -367,17 +361,6 @@ struct NveAppleAdapter {
       apply_z_and_place(h, v.style.z_index, n);
       return;
     }
-    if (v.image_resource == 0u) {
-      h.image = nil;
-      h.image_request_seq += 1u;
-    } else if (h.image == nil || !tree->resource_unchanged(*scene, v.image_resource, h.image_resource)) {
-      h.image_fit = v.image_fit;
-      h.image_border_radius = v.style.border_radius;
-      h.image_epoch = scene->scene_epoch();
-      h.image_resource = v.image_resource;
-      h.image = image_for(h, v);
-    }
-    h.image_resource = v.image_resource;
     if (h.kind == NodeKind::Scroll) {
       if (v.scroll_requested_seq == 0u) {
         h.last_requested_scroll_seq = 0u;
@@ -387,7 +370,7 @@ struct NveAppleAdapter {
         pending_scroll_seeks.push_back(h.node_id);
       }
     }
-    [views nveUpdateNativeView:h.view forNode:v image:h.image];
+    [views nveUpdateNativeView:h.view forNode:v];
     h.border_radius = v.style.border_radius;
     apply_z_and_place(h, v.style.z_index, n);
     note_parent_children_changed(n.parent);
@@ -413,7 +396,6 @@ struct NveAppleAdapter {
       }
     }
     note_superview_children_changed(h.view);
-    h.image_request_seq += 1u;
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -452,54 +434,6 @@ struct NveAppleAdapter {
   }
 
  private:
-  id image_for(AppleView &h, const NodeView &v) {
-    const uint32_t resource = v.image_resource;
-    if (const auto hit = inline_images.find(resource); hit != inline_images.end()) return hit->second;
-    if (!resources) return nil;
-    NSData *bytes = resources(resource, nve::host::kImageSrcKind.value);
-    if (bytes == nil || bytes.length == 0u) return nil;
-    const std::span<const uint8_t> raw(static_cast<const uint8_t *>(bytes.bytes), bytes.length);
-    const std::optional<nve::host::ImageSource> src = nve::host::decode_image_src(raw);
-    if (!src) return nil;
-
-    const CGFloat scale = nve::apple::backing_scale(h.view);
-    const CGSize targetPx = CGSizeMake(
-        std::max<CGFloat>(0.0, v.frame.size.width * scale),
-        std::max<CGFloat>(0.0, v.frame.size.height * scale));
-    const uint64_t reqSeq = ++h.image_request_seq;
-    const uint32_t reqNodeId = h.node_id;
-    const uint32_t reqEpoch = h.image_epoch;
-    __weak NveAppleSceneReconciler *weakRec = reconciler;
-    __weak NvePlatformView *weakView = h.view;
-    nve::apple::ImageSink sink = ^BOOL(NvePlatformImage *image) {
-      NveAppleSceneReconciler *strongRec = weakRec;
-      NvePlatformView *strongView = weakView;
-      return strongRec != nil && strongView != nil &&
-             [strongRec _deliverImage:image forNodeId:reqNodeId view:strongView epoch:reqEpoch resource:resource seq:reqSeq];
-    };
-    auto request = std::make_shared<nve::apple::ImageRequest>();
-    request->target_px = targetPx;
-    request->fit = v.image_fit;
-    if (src->is_url()) {
-      request->url = src->url;
-      return nve::apple::issue_image_request(std::move(request), sink);
-    }
-    if (src->encoded.empty()) return nil;
-    NSData *encData = [NSData dataWithBytes:src->encoded.data() length:src->encoded.size()];
-    if (nve::apple::is_tiny_encoded(encData)) {
-      id image = nve::apple::decode_image_data_scaled(encData, targetPx, v.image_fit);
-      if (image != nil) {
-        if (inline_images.size() >= kInlineImageCacheLimit) inline_images.clear();
-        inline_images.emplace(resource, image);
-      }
-      return image;
-    }
-    request->encoded = encData;
-    request->encoded_key = nve::apple::encoded_bytes_cache_key(src->encoded);
-    request->encoded_cache = encoded_images;
-    return nve::apple::issue_image_request(std::move(request), sink);
-  }
-
   NvePlatformView *container_of(const AppleView &h) {
     if (h.native_plugin != nullptr) {
       return h.native_plugin->child_container(h.view) ?: h.view;
@@ -584,22 +518,6 @@ struct NveAppleAdapter {
   }
 }
 
-- (BOOL)_deliverImage:(nullable NvePlatformImage *)image forNodeId:(uint32_t)nodeId
-                 view:(NvePlatformView *)view epoch:(uint32_t)epoch
-             resource:(uint32_t)resource seq:(uint64_t)seq {
-  AppleView *h = _tree.find(nodeId);
-  if (h == nullptr || h->view != view || h->image_epoch != epoch ||
-      h->image_resource != resource || h->image_request_seq != seq) return NO;
-  if (image == nil) return YES;
-  h->image = image;
-  if ([h->view isKindOfClass:[NvePlatformImageView class]]) {
-    NvePlatformImageView *iv = (NvePlatformImageView *)h->view;
-    iv.image = image;
-    apple::apply_image_resize_mode(iv, h->image_fit, h->image_border_radius);
-  }
-  return YES;
-}
-
 - (nullable NveAppleComponentHost *)componentHost { return _adapter.host; }
 - (void)setComponentHost:(nullable NveAppleComponentHost *)componentHost { _adapter.host = componentHost; }
 - (NSUInteger)mountedViewCount { return _tree.size(); }
@@ -619,16 +537,13 @@ struct NveAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
-  _adapter.plugins.clear_paint_state();
+  _adapter.plugins.clear_all_plugins();
   _adapter.has_paint_epoch = false;
   _adapter.top_layer.clear();
-  _adapter.inline_images.clear();
-  _adapter.encoded_images->clear();
 }
 
-- (void)clearInlineImages {
-  _adapter.inline_images.clear();
-  _adapter.encoded_images->clear();
+- (void)notifyMemoryPressure:(NveMemoryPressureLevel)level {
+  _adapter.plugins.notify_memory_pressure(level);
 }
 
 - (void)forceResync { _tree.force_resync(); }
@@ -640,7 +555,7 @@ struct NveAppleAdapter {
 - (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
   const size_t updated = _tree.sync(scene, _tables, _adapter);
-  _lastReconciledDirtyCount = static_cast<uint32_t>(updated);
+  _lastReconciledDirtyCount = static_cast<uint32_t>(updated + _adapter.batch_extra_dirty.size());
   _lastReconciledMovedCount = static_cast<uint32_t>(_tree.moved());
   _lastReconciledRemovedCount = static_cast<uint32_t>(scene.removed_ids().size());
 }

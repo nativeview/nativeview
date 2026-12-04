@@ -571,6 +571,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 - (NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
 - (void)clearNativeNodeViews { [_reconciler clearNativeNodeViews]; }
+- (void)notifyMemoryPressure:(NveMemoryPressureLevel)level { [_reconciler notifyMemoryPressure:level]; }
 
 - (void)forceResync {
   if (_reconciling) {

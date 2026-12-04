@@ -23,13 +23,17 @@ public struct NveSwiftUIPaintContext {
     public let cornerRadius: CGFloat
     public let store: NveSceneStore
     public let phase: NveSwiftUIPaintPhase
+    public let displayScale: CGFloat
+    public let asyncAllowed: Bool
 
     public init(
         tables: NveRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int,
-        nodeId: NodeId, rect: CGRect, cornerRadius: CGFloat, store: NveSceneStore, phase: NveSwiftUIPaintPhase
+        nodeId: NodeId, rect: CGRect, cornerRadius: CGFloat, store: NveSceneStore, phase: NveSwiftUIPaintPhase,
+        displayScale: CGFloat = 1, asyncAllowed: Bool = false
     ) {
         self.tables = tables; self.table = table; self.rowIndex = rowIndex; self.nodeIndex = nodeIndex
         self.nodeId = nodeId; self.rect = rect; self.cornerRadius = cornerRadius; self.store = store; self.phase = phase
+        self.displayScale = displayScale; self.asyncAllowed = asyncAllowed
     }
 }
 

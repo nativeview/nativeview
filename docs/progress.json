@@ -723,6 +723,7 @@
         "direct_spec": false,
         "leaves": {
           "android": "verified",
+          "apple": "verified",
           "compose": "verified",
           "cxx": "verified",
           "dart": "verified",
@@ -734,7 +735,7 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nve-image-skia, nve-image-web), verified Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), Flutter (NveImageTablePainter + NveSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nve::image_{gtk,qt,windows})."
+        "summary": "Standalone nve.image table (7 words), nve.res.image_src FlatResource, IMAGE_CACHE_POLICY, bounded LRU ImageCache with pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, split nve_image_cache_* C ABI, C++/Dart wire codecs, shared C++20 ImagePaintState, Skia/Web backend leaf systems (nve-image-skia, nve-image-web), verified Apple UIKit/AppKit + SwiftUI leaves (NveAppleImagePlugin, NveImagePaintComponent, NveImageCache in standard-swift), Android Views (NveImageAndroidComponent + NveBitmapCache + JNI), Jetpack Compose (NveImageComposeComponent), Flutter (NveImageTablePainter + NveSceneImageCache), and desktop GTK4/Qt6/Windows component leaves (nve::image_{gtk,qt,windows})."
       },
       {
         "id": "inspector",

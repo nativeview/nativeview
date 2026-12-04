@@ -107,7 +107,7 @@ public struct NveTextInputProps: Equatable, Sendable {
 /// immutable per-scene `BoundComponentSlots` snapshot for modular `PaintComponent` leaves.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction: TableReader?
+    public let layout, visual, typography, text, scroll, accessibility, textInput, link, interaction: TableReader?
     public let boundComponents: BoundComponentSlots?
 
     public init(scene: NveScene, boundComponents: BoundComponentSlots? = nil) {
@@ -117,7 +117,6 @@ public struct NveRuntimeTables {
         visual = scene.table(key: NveTables.Visual.key)
         typography = scene.table(key: NveTables.Typography.key)
         text = scene.table(key: NveTables.Text.key)
-        image = scene.table(key: NveTables.Image.key)
         scroll = scene.table(key: NveTables.Scroll.key)
         accessibility = scene.table(key: NveTables.Accessibility.key)
         textInput = scene.table(key: NveTables.TextInput.key)
@@ -235,7 +234,6 @@ public struct NveRuntimeTables {
     }
     public func isScroll(_ i: Int) -> Bool { row(scroll, i) != nil }
     public func isTextInput(_ i: Int) -> Bool { row(textInput, i) != nil }
-    public func isImage(_ i: Int) -> Bool { row(image, i) != nil }
     public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
@@ -256,13 +254,6 @@ public struct NveRuntimeTables {
 
     public func hasInteractionEvent(_ i: Int, bit: UInt32) -> Bool {
         interaction.map { scene.hasEvent($0, forNode: i, eventsWord: NveTables.Interaction.eventsWord, bit: bit) } ?? false
-    }
-
-    public func imageSource(_ i: Int) -> (resource: UInt32, fit: NveImageFit, tint: NveColor?)? {
-        guard let image, let r = row(image, i), let src = image.resource(r, NveTables.Image.src), src != 0 else { return nil }
-        let fit = NveImageFit(rawValue: image.enumValue(r, NveTables.Image.fit) ?? 0) ?? .cover
-        let tint = NveColor(image.color(r, NveTables.Image.tint))
-        return (src, fit, tint)
     }
 
     public func textInput(_ i: Int) -> NveTextInputProps? {

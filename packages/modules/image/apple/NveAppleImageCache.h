@@ -14,6 +14,9 @@ typedef UIImage NvePlatformImage;
 typedef UIImageView NvePlatformImageView;
 #endif
 
+#include <nve/generated/nve_abi.generated.h>
+#include <nve/media_fit/placement.hpp>
+
 struct NveAppleImageCacheCore;
 
 #include <cstddef>
@@ -24,13 +27,10 @@ struct NveAppleImageCacheCore;
 #include <string>
 #include <string_view>
 
-namespace nve::apple {
+namespace nve::image::apple {
 
-enum class MemoryPressureLevel : uint8_t { Moderate = 1, Background = 2, Critical = 3 };
-enum class ImageResizeMode : uint8_t { Cover = 0, Contain = 1, Stretch = 2, Center = 3, ScaleDown = 4 };
-
-ImageResizeMode parse_image_resize_mode(std::string_view raw) noexcept;
-void apply_image_resize_mode(NvePlatformImageView * _Nullable image_view, ImageResizeMode mode, float border_radius);
+uint32_t parse_image_fit(std::string_view raw) noexcept;
+void apply_image_fit(NvePlatformImageView * _Nullable image_view, uint32_t fit, float border_radius);
 uint16_t quantize_image_bucket(uint32_t px) noexcept;
 
 #if TARGET_OS_OSX
@@ -49,13 +49,13 @@ class AppleImageCache {
 
   NvePlatformImage * _Nullable image_for_source(std::string_view src);
   NvePlatformImage * _Nullable lookup_or_load_source(
-      std::string_view src, CGSize target_size_px, ImageResizeMode mode, bool async_allowed,
+      std::string_view src, CGSize target_size_px, uint32_t fit, bool async_allowed,
       void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image));
   NvePlatformImage * _Nullable lookup_or_load_encoded(
-      std::string_view key, NSData * _Nullable data, CGSize target_size_px, ImageResizeMode mode, bool async_allowed,
+      std::string_view key, NSData * _Nullable data, CGSize target_size_px, uint32_t fit, bool async_allowed,
       void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image));
 
-  void trim_memory(MemoryPressureLevel level) noexcept;
+  void trim_memory(NveMemoryPressureLevel level) noexcept;
   void clear() noexcept;
   void drain() noexcept;
   size_t size() const noexcept;
@@ -76,18 +76,18 @@ struct ImageRequest {
   std::string encoded_key;
   std::weak_ptr<AppleImageCache> encoded_cache;
   CGSize target_px = CGSizeZero;
-  ImageResizeMode fit = ImageResizeMode::Cover;
+  uint32_t fit = NVE_IMAGE_FIT_COVER;
 };
 
 typedef BOOL (^ImageSink)(NvePlatformImage * _Nullable image);
 NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequest> request, ImageSink _Nonnull sink);
-void trim_all_image_caches(MemoryPressureLevel level) noexcept;
+void trim_all_image_caches(NveMemoryPressureLevel level) noexcept;
 size_t live_image_cache_count() noexcept;
 bool is_tiny_encoded(NSData * _Nullable data);
 std::string encoded_bytes_cache_key(std::span<const uint8_t> bytes);
 NvePlatformImage * _Nullable decode_image_data(NSData * _Nullable data);
 NvePlatformImage * _Nullable decode_image_data_scaled(
-    NSData * _Nullable data, CGSize target_size_px, ImageResizeMode mode,
+    NSData * _Nullable data, CGSize target_size_px, uint32_t fit,
     size_t * _Nullable out_bytes = nullptr, uint16_t * _Nullable out_bucket = nullptr, bool * _Nullable out_is_natural = nullptr);
 
-}  // namespace nve::apple
+}  // namespace nve::image::apple

@@ -101,6 +101,7 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 /// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
 - (void)teardownSession;
 - (void)clearNativeNodeViews;
+- (void)notifyMemoryPressure:(NveMemoryPressureLevel)level;
 - (void)forceResync;
 - (void)syncNativeViewsFromHost;
 #ifdef __cplusplus

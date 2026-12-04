@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import NveHost
-import NveSwiftUI
+import NveImageSwiftUI
+import NveMediaFit
 import UniformTypeIdentifiers
 import XCTest
 
@@ -62,14 +63,12 @@ private func writeTemp(_ data: Data, tag: String) throws -> URL {
 }
 
 final class NveImageCacheRegressionTests: XCTestCase {
-    /// A wide 1600×900 image in a tall 200×400 `.contain` box decodes to bucket 256 while the
-    /// box's max edge is 512; lookups must use the aspect-aware bucket or they re-decode forever.
     func testAspectMismatchedContainDecodesOnceWithoutRepaintSpin() throws {
         let cache = NveImageCache(maxEntries: 16, maxBytes: 64 * 1024 * 1024, observeSystemPressure: false)
         let url = try writeTemp(makeImageData(width: 1600, height: 900), tag: "aspect")
         defer { try? FileManager.default.removeItem(at: url) }
         let wakes = Counter()
-        for fit in [NveImageFit.contain, .scaleDown] {
+        for fit in [NveMediaFit.NveImageFit.contain, .scaleDown] {
             cache.clear()
             let before = cache.decodeCount
             for _ in 0 ..< 6 {
@@ -88,7 +87,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
     }
 
     func testOverBudgetDecodeWakesOnceThenConvergesOnABucketThatFits() throws {
-        // 512x384 (768 KiB) never fits 64 KiB; 128x96 (48 KiB) does.
         let cache = NveImageCache(maxEntries: 8, maxBytes: 64 * 1024, observeSystemPressure: false)
         let url = try writeTemp(makeImageData(width: 1024, height: 768), tag: "budget")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -118,8 +116,7 @@ final class NveImageCacheRegressionTests: XCTestCase {
         request()
         cache.drain()
         XCTAssertEqual(wakes.count, 1, "the failure repaints the pending placeholder")
-        try makeImageData(width: 600, height: 600).write(to: url)  // the writer finishes
-        // The repaint sees the failure (no decode) and schedules one retry wake; repeats coalesce.
+        try makeImageData(width: 600, height: 600).write(to: url)
         request()
         request()
         cache.drain()
@@ -139,8 +136,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
         let cache = NveImageCache(maxEntries: 8, maxBytes: 1 << 26, observeSystemPressure: false)
         var urls: [URL] = []
         defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
-        // Held decodes: the corrupt fills (which fail and never wake the host themselves) fill the
-        // queue before any of them runs, so the good request is parked.
         cache.holdDecodes(true)
         for i in 0 ..< NveImageCachePolicy.maxPendingDecodeJobs {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("nve_bad_\(i)_\(UUID().uuidString).png")
@@ -169,10 +164,9 @@ final class NveImageCacheRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let wakes = Counter()
         let target = CGSize(width: 300, height: 225)
-        cache.holdDecodes(true)  // the purge lands before the first decode runs
+        cache.holdDecodes(true)
         _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
         cache.trimMemory(.critical)
-        // Same key, new generation: must queue even though the stale job still owns the key.
         _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
         cache.holdDecodes(false)
         cache.drain()
@@ -186,8 +180,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         for i in 0 ..< 8 {
             var cache: NveImageCache? = NveImageCache(maxEntries: 8, observeSystemPressure: true)
-            // Half the rounds hold the queue so deinit meets only queued work; the others race
-            // deinit against running decodes. Either way queued work must not keep the cache alive.
             cache?.holdDecodes(i.isMultiple(of: 2))
             for edge in stride(from: 300, through: 1000, by: 100) {
                 _ = cache?.decodedImage(
@@ -196,8 +188,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
             }
             weak let probe = cache
             cache = nil
-            // Queued work holds no reference. A running decode holds none while decoding, only for
-            // the instant it starts or publishes a job, so the cache goes away right after that.
             let deadline = Date().addingTimeInterval(2)
             while !i.isMultiple(of: 2), probe != nil, Date() < deadline { usleep(1000) }
             XCTAssertNil(probe, "round \(i): decodes capture the cache weakly")
@@ -205,7 +195,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
     }
 
     func testFullResolutionFallbackAppliesExifOrientation() throws {
-        // 400×200 pixels tagged orientation 6 (rotate 90° CW) display as 200×400.
         let jpeg = makeImageData(width: 400, height: 200, type: .jpeg, orientation: 6)
         let decoded = try XCTUnwrap(NveImageDecoder.decodeEncodedData(jpeg, targetSizePx: .zero, fit: .none_))
         XCTAssertEqual(decoded.naturalSize, CGSize(width: 200, height: 400))
@@ -234,7 +223,6 @@ final class NveImageCacheRegressionTests: XCTestCase {
         _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
         cache.trimMemory(.critical)
         cache.drain()
-        // Fenced (repaint to re-request) or finished before the trim (repaint to draw): one wake.
         XCTAssertEqual(wakes.count, 1)
         _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
         cache.drain()

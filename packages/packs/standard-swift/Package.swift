@@ -5,7 +5,7 @@ let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
     "haptics", "desktop-menu", "webview", "camera", "video", "app-scene",
 ]
-let visualModules = ["svg", "canvas", "toggle", "gauge", "progress", "date-text", "charts"]
+let visualModules = ["media-fit", "svg", "canvas", "image", "toggle", "gauge", "progress", "date-text", "charts"]
 
 let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NveSwiftUI", package: "swiftui"),
@@ -30,6 +30,7 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NveAppSceneApple", package: "app-scene"),
     .product(name: "NveSvgSwiftUI", package: "svg"),
     .product(name: "NveCanvasSwiftUI", package: "canvas"),
+    .product(name: "NveImageSwiftUI", package: "image"),
     .product(name: "NveToggleSwiftUI", package: "toggle"),
     .product(name: "NveGaugeSwiftUI", package: "gauge"),
     .product(name: "NveProgressSwiftUI", package: "progress"),
@@ -40,8 +41,10 @@ let sharedTargetDeps: [Target.Dependency] = [
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
     "NveStandardSwift",
     .product(name: "NveSwiftUITestSupport", package: "swift"),
+    .product(name: "NveMediaFit", package: "media-fit"),
     .product(name: "NveSvgApple", package: "svg"),
     .product(name: "NveCanvasApple", package: "canvas"),
+    .product(name: "NveImageApple", package: "image"),
     .product(name: "NveToggleApple", package: "toggle"),
     .product(name: "NveGaugeApple", package: "gauge"),
     .product(name: "NveProgressApple", package: "progress"),

@@ -67,6 +67,12 @@ class ComponentPlugin {
 
   /// Rebinds the component's `BoundTable` handles to `scene` at the start of every sync pass.
   virtual void bind(const nve::host::SceneReader &scene) noexcept = 0;
+
+  /// Clears retained plugin caches/state when the host tears down or resets mounted views.
+  virtual void clear() noexcept {}
+
+  /// Notifies the plugin of OS memory pressure or backgrounding so it can trim caches.
+  virtual void on_memory_pressure(NveMemoryPressureLevel level) noexcept { (void)level; }
 };
 
 using nve::host::for_each_unique_owner;
@@ -103,7 +109,6 @@ class PaintComponent : public ComponentPlugin {
                              NveAppleInvalidateNode _Nullable invalidate_node, bool full) = 0;
   virtual void prune_inactive(const nve::host::SceneReader &scene) noexcept { (void)scene; }
   virtual void paint(const PaintContext &paint) const noexcept = 0;
-  virtual void clear() noexcept {}
   [[nodiscard]] virtual bool has_payload(uint32_t node_id) const noexcept { (void)node_id; return false; }
   [[nodiscard]] virtual size_t payload_byte_length(uint32_t node_id) const noexcept { (void)node_id; return 0u; }
 };

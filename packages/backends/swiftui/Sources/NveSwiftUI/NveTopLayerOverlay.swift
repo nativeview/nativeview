@@ -236,7 +236,6 @@ public extension NveSceneStore {
         if input { return .textField }
         if t.isLink(i) { return .link }
         if t.isInteractive(i) { return .button }
-        if t.isImage(i) { return .image }
         if t.isScroll(i) { return .scrollView }
         if t.text(i) != nil {
             return t.textStyle(i).fontSize >= inferredHeadingFontSize ? .header : .text

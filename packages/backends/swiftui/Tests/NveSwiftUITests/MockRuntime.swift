@@ -510,7 +510,7 @@ final class MockRuntime: @unchecked Sendable {
             m.resourcePayloadCalls += 1
             guard m.acquires > m.releases else { return Int32(NVE_RUNTIME_INVALID_ARG.rawValue) }
             guard let bytes = m.resources[id] else { return Int32(NveRuntimeError.notFound) }
-            kind?.pointee = m.resourceKinds[id] ?? Key64.of("nve.res.image_src").value
+            kind?.pointee = m.resourceKinds[id] ?? 0
             out?.pointee = NveBufferSlice(ptr: m.pin(bytes), len: bytes.count)
             return 0
         }

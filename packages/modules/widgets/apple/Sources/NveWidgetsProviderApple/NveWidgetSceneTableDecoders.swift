@@ -1,5 +1,7 @@
 import Foundation
 import NveHost
+import NveImageApple
+import NveMediaFit
 #if canImport(CoreGraphics)
 import CoreGraphics
 #endif
@@ -25,7 +27,7 @@ extension NveWidgetSceneLowerer {
             self.typography = reader.table(key: NveTables.Typography.key)
             self.text = reader.table(key: NveTables.Text.key)
             self.link = reader.table(key: NveTables.Link.key)
-            self.image = reader.table(key: NveTables.Image.key)
+            self.image = reader.table(key: NveImageTables.Image.key)
             self.interaction = reader.table(key: NveTables.Interaction.key)
             self.accessibility = reader.table(key: NveTables.Accessibility.key)
             self.adaptivePaint = reader.table(key: NveTables.AdaptivePaint.key)
@@ -478,20 +480,21 @@ extension NveWidgetSceneLowerer {
         thumbnailCache: inout [String: NveWidgetDecodedThumbnail]
     ) -> NveWidgetNode? {
         guard let imgTable = tables.image, let row = reader.tableRow(imgTable, forNode: node),
-              let srcId = imgTable.resource(row, NveTables.Image.src), srcId != 0
+              let srcId = imgTable.resource(row, NveImageTables.Image.src), srcId != 0
         else { return nil }
         guard let url = resources.withPayload(
             resourceId: srcId,
-            expectedKind: NveTables.Image.srcResourceKind,
-            { _, raw in NveImageSrcDecoder.decodeUrl(raw) }
+            expectedKind: NveImageTables.Image.srcResourceKind,
+            { _, raw in NveImageSource.decodeNonDataUrl(raw) }
         ), !url.isEmpty else {
             return nil
         }
-        let alt = imgTable.str(row, NveTables.Image.alt).flatMap { reader.text($0) } ?? ""
-        let fit = imgTable.enumValue(row, NveTables.Image.fit).flatMap(NveImageFit.init(rawValue:)) ?? .cover
-        let tint = imgTable.color(row, NveTables.Image.tint).map { NveWidgetColor.fixed($0) }
-        let iw = imgTable.u32(row, NveTables.Image.intrinsicWidth).map(Int.init)
-        let ih = imgTable.u32(row, NveTables.Image.intrinsicHeight).map(Int.init)
+        let alt = imgTable.str(row, NveImageTables.Image.alt).flatMap { reader.text($0) } ?? ""
+        let fit = imgTable.enumValue(row, NveImageTables.Image.fit)
+            .flatMap(NveMediaFit.NveImageFit.init(rawValue:)) ?? .cover
+        let tint = imgTable.color(row, NveImageTables.Image.tint).map { NveWidgetColor.fixed($0) }
+        let iw = imgTable.u32(row, NveImageTables.Image.intrinsicWidth).map(Int.init)
+        let ih = imgTable.u32(row, NveImageTables.Image.intrinsicHeight).map(Int.init)
 
         var thumbnail: NveWidgetDecodedThumbnail?
         #if canImport(SwiftUI) && canImport(ImageIO) && canImport(CoreGraphics)

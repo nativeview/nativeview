@@ -1,6 +1,7 @@
 import CNveAbi
 import Foundation
 import NveHost
+import NveImageApple
 import NveSvgApple
 import NveWidgetsProviderApple
 
@@ -77,7 +78,7 @@ internal final class TestWidgetSceneBuilder {
             for i in 0..<4 { bytes[4 + i] = src[i] }
         }
         for i in 0..<utf8.count { bytes[8 + i] = utf8[i] }
-        return addResource(kind: NveTables.Image.srcResourceKind, bytes: bytes)
+        return addResource(kind: NveImageTables.Image.srcResourceKind, bytes: bytes)
     }
 
     @discardableResult
@@ -89,7 +90,7 @@ internal final class TestWidgetSceneBuilder {
         withUnsafeBytes(of: tagLe) { for i in 0..<4 { bytes[i] = $0[i] } }
         withUnsafeBytes(of: lenLe) { for i in 0..<4 { bytes[4 + i] = $0[i] } }
         for i in 0..<rawBytes.count { bytes[8 + i] = rawBytes[i] }
-        return addResource(kind: NveTables.Image.srcResourceKind, bytes: bytes)
+        return addResource(kind: NveImageTables.Image.srcResourceKind, bytes: bytes)
     }
 
     @discardableResult

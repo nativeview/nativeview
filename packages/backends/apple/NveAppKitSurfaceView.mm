@@ -103,13 +103,6 @@ using nve::apple::NodeView;
   switch (node.kind) {
     case NodeKind::Text:
       return [[NveLabelTextField alloc] initWithFrame:NSZeroRect];
-    case NodeKind::Image: {
-      NveAppleImageView *image = [[NveAppleImageView alloc] initWithFrame:NSZeroRect];
-      image.imageFrameStyle = NSImageFrameNone;
-      image.imageAlignment = NSImageAlignCenter;
-      image.wantsLayer = YES;
-      return image;
-    }
     case NodeKind::TextInput: {
       NSTextField *input = nve::apple::make_input_field(node.semantics.secure_text_entry);
       input.delegate = self;
@@ -150,15 +143,10 @@ using nve::apple::NodeView;
   return [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
 }
 
-- (void)nveUpdateNativeView:(NSView *)view forNode:(const NodeView &)node image:(id)image {
-  [super nveUpdateNativeView:view forNode:node image:image];
+- (void)nveUpdateNativeView:(NSView *)view forNode:(const NodeView &)node {
+  [super nveUpdateNativeView:view forNode:node];
   if ([view isKindOfClass:[NveAppleContainerView class]]) ((NveAppleContainerView *)view).nveNodeId = node.node_id;
-  if ([view isKindOfClass:[NveAppleImageView class]]) {
-    nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
-    // A cleared tint must clear the view's tint too, not keep the last one.
-    ((NveAppleImageView *)view).contentTintColor =
-        (node.image_tint_rgba >> 24u) != 0u ? nve::apple::color_from_rgba(node.image_tint_rgba) : nil;
-  } else if ([view isKindOfClass:[NSTextField class]]) {
+  if ([view isKindOfClass:[NSTextField class]]) {
     NSTextField *field = (NSTextField *)view;
     NSColor *color = nve::apple::color_from_rgba(node.style.text_rgba);
     NSFont *font = nve::apple::platform_font(

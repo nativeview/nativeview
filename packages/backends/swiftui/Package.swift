@@ -19,7 +19,7 @@ let package = Package(
     dependencies: [
         // Static host runtime + the generated C ABI (`nve codegen abi`), shared by every Apple host.
         .package(path: "../../core/host-swift"),
-        // Shared Apple ARC Objective-C cores (image cache/decoder, CoreText typography, text input hints).
+        // Shared Apple ARC Objective-C cores (CoreText typography, text input hints).
         .package(path: "../apple"),
     ],
     targets: [

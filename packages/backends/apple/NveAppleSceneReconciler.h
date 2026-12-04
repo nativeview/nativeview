@@ -16,12 +16,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Container every runtime root view mounts into.
 - (NvePlatformView *)nveHostRootView;
 - (void)nveEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload;
-/// Creates the platform view realizing `node.kind` (label, text field, image view, scroll view, container).
+/// Creates the platform view realizing `node.kind` (label, text field, scroll view, container).
 - (NvePlatformView *)nveCreateNativeViewForNode:(const nve::apple::NodeView &)node;
-/// Applies content, style, and semantics; `image` is the decoded `nve.image` source (if any).
+/// Applies content, style, and semantics.
 - (void)nveUpdateNativeView:(NvePlatformView *)view
-                    forNode:(const nve::apple::NodeView &)node
-                      image:(nullable id)image;
+                    forNode:(const nve::apple::NodeView &)node;
 
 @optional
 /// Invoked for every outbound app event with its raw `NveBinValue` (or event arena) payload bytes.
@@ -51,8 +50,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Apple adapter of host-cxx's `RetainedTree` over the zero-copy runtime scene: one retained
 /// native view per live node, O(changed) per frame (removed, dirty, moved — geometry only — and the
 /// clean views whose resource bytes were rewritten), inherited typography cascades, subviews in
-/// paint order (scene order by `z_index`), scroll content sizes, `nve.image` sources decoded
-/// once per resource version, and opt-in `NativeViewComponent` module views with exact-once command dispatch.
+/// paint order (scene order by `z_index`), scroll content sizes, and opt-in `PaintComponent` /
+/// `NativeViewComponent` module views with exact-once command dispatch.
 @interface NveAppleSceneReconciler : NSObject
 
 /// Weak back-reference to the owning `NveAppleComponentHost` (handed to `NativeViewComponent` callbacks).
@@ -72,8 +71,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
 - (void)clearNativeNodeViews;
-/// Drops retained inline decoded images under OS memory pressure without tearing down mounted views.
-- (void)clearInlineImages;
+/// Forwards OS memory pressure or backgrounding to all registered component plugins.
+- (void)notifyMemoryPressure:(NveMemoryPressureLevel)level;
 /// Forces the next `syncFromScene:` to run a full pass (re-evaluating plugin tags without
 /// re-dispatching already delivered frame commands).
 - (void)forceResync;

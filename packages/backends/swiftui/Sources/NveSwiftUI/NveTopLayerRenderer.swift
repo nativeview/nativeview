@@ -13,7 +13,7 @@ extension NveSceneRenderer {
         skipTextInputIds: Set<NodeId> = [],
         skipTextIds: Set<NodeId> = [],
         displayScale: CGFloat = 1,
-        asyncImages: Bool = false
+        asyncAllowed: Bool = false
     ) {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
@@ -28,7 +28,7 @@ extension NveSceneRenderer {
                 drawNode(
                     tables, idx, store: store, inheritedVisible: true,
                     skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                    displayScale: scale, asyncImages: asyncImages, into: &ovCtx
+                    displayScale: scale, asyncAllowed: asyncAllowed, into: &ovCtx
                 )
             }
         }

@@ -64,9 +64,9 @@ impl fmt::Display for MemoryPressureLevel {
 crate::nve_policy! {
     /// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap, retry backoff).
     pub policy IMAGE_CACHE_POLICY = "image-cache" in PolicyHome::Core, consumers [
-        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/backends/swiftui/Sources/" },
+        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/swiftui/Sources/" },
         PolicyConsumer { lang: PolicyLang::Java, path: "packages/modules/image/android/src/main/java/" },
-        PolicyConsumer { lang: PolicyLang::C, path: "packages/backends/apple/" },
+        PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/image/apple/" },
     ];
     /// Ascending half-octave max-edge decode buckets (physical px), eliminating resize thrash.
     pub const IMAGE_DECODE_BUCKETS: [u16; 13] = [32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096];

@@ -1,6 +1,5 @@
 #import "NveMacWindowManager.h"
 #import "NveAppleComponentHost.h"
-#import "NveAppleImageCache.h"
 
 #include <memory>
 #include <optional>
@@ -256,7 +255,10 @@ struct MacSurfaceSlot {
   } else if (it->second.window != nil) {
     [it->second.window orderOut:nil];
   }
-  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Background);
+  if (it->second.componentView != nil) {
+    [[NveAppleComponentHost hostForRootView:it->second.componentView]
+        notifyMemoryPressure:NVE_MEMORY_PRESSURE_BACKGROUND];
+  }
   return YES;
 }
 

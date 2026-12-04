@@ -10,6 +10,9 @@ import NveDateTextSwiftUI
 import NveGaugeApple
 import NveGaugeSwiftUI
 import NveHost
+import NveImageApple
+import NveImageSwiftUI
+import NveMediaFit
 import NveProgressApple
 import NveProgressSwiftUI
 import NveStandardSwift
@@ -28,11 +31,11 @@ final class NveStandardComponentsTests: XCTestCase {
         NveSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllSevenPainters() {
+    func testStandardComponentsRegistersAllEightPainters() {
         let registry = NveStandardComponents.makeRegistry()
-        XCTAssertEqual(registry.count, 7)
+        XCTAssertEqual(registry.count, 8)
         NveStandardComponents.register(on: registry)
-        XCTAssertEqual(registry.count, 7)
+        XCTAssertEqual(registry.count, 8)
     }
 
     @MainActor
@@ -138,9 +141,9 @@ final class NveStandardComponentsTests: XCTestCase {
     }
 
     @MainActor
-    func testStandardComponentsRendersAllSevenVisualComponentsEndToEnd() throws {
+    func testStandardComponentsRendersAllEightVisualComponentsEndToEnd() throws {
         let d = NveSwiftUISceneDouble.shared
-        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 420, height: 60))
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 480, height: 60))
         let canvasNode = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 60, height: 60))
         let svgNode = d.addNode(parent: root, rect: CGRect(x: 60, y: 0, width: 60, height: 60))
         let toggleNode = d.addNode(parent: root, rect: CGRect(x: 120, y: 14, width: 60, height: 32))
@@ -148,7 +151,8 @@ final class NveStandardComponentsTests: XCTestCase {
         let progressNode = d.addNode(parent: root, rect: CGRect(x: 240, y: 24, width: 60, height: 12))
         let dateNode = d.addNode(parent: root, rect: CGRect(x: 300, y: 10, width: 60, height: 40))
         let chartNode = d.addNode(parent: root, rect: CGRect(x: 360, y: 0, width: 60, height: 60))
-        d.setChildren(root, [canvasNode, svgNode, toggleNode, gaugeNode, progressNode, dateNode, chartNode])
+        let imageNode = d.addNode(parent: root, rect: CGRect(x: 420, y: 0, width: 60, height: 60))
+        d.setChildren(root, [canvasNode, svgNode, toggleNode, gaugeNode, progressNode, dateNode, chartNode, imageNode])
 
         d.edit(NveTables.Visual.key, words: NveTables.Visual.words, sparse: false, defaults: NveTables.Visual.defaults, root) {
             NveSwiftUISceneDouble.put(&$0, NveTables.Visual.background, Rgba.pack(0, 0, 0))
@@ -215,10 +219,24 @@ final class NveStandardComponentsTests: XCTestCase {
         d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chartNode, primary: true) {
             NveSwiftUISceneDouble.put(&$0, NveChartsTables.Chart.spec, 23)
         }
+        let magentaUri = "data:image/rgba;width=2;height=2;base64,\(Data([220, 20, 210, 255, 220, 20, 210, 255, 220, 20, 210, 255, 220, 20, 210, 255]).base64EncodedString())"
+        let uriBytes = Array(magentaUri.utf8)
+        let uriPad = (4 - (uriBytes.count & 3)) & 3
+        let uriLen = UInt32(uriBytes.count)
+        let imgPayload: [UInt8] = [
+            0, 0, 0, 0,
+            UInt8(truncatingIfNeeded: uriLen), UInt8(truncatingIfNeeded: uriLen >> 8),
+            UInt8(truncatingIfNeeded: uriLen >> 16), UInt8(truncatingIfNeeded: uriLen >> 24),
+        ] + uriBytes + Array(repeating: 0, count: uriPad)
+        d.resources[24] = (NveImageSource.kind.value, imgPayload)
+        d.edit(NveImageTables.Image.key, words: NveImageTables.Image.words, sparse: true, defaults: NveImageTables.Image.defaults, imageNode, primary: true) {
+            NveSwiftUISceneDouble.put(&$0, NveImageTables.Image.src, 24)
+            NveSwiftUISceneDouble.put(&$0, NveImageTables.Image.fit, NveMediaFit.NveImageFit.fill.rawValue)
+        }
 
         let controller = try d.makeController(surfaceId: 53, components: NveStandardComponents.makeRegistry())
         controller.store.sync()
-        let cg = try XCTUnwrap(nveRenderScene(controller.store, width: 420, height: 60))
+        let cg = try XCTUnwrap(nveRenderScene(controller.store, width: 480, height: 60))
 
         XCTAssertGreaterThan(nvePixelAt(cg, x: 30, y: 30).0, 200)
         XCTAssertGreaterThan(nvePixelAt(cg, x: 90, y: 30).1, 200)
@@ -234,5 +252,9 @@ final class NveStandardComponentsTests: XCTestCase {
         let chPx = nvePixelAt(cg, x: 390, y: 30)
         XCTAssertGreaterThan(chPx.0, 150)
         XCTAssertGreaterThan(chPx.1, 110)
+        let imgPx = nvePixelAt(cg, x: 450, y: 30)
+        XCTAssertGreaterThan(imgPx.0, 180)
+        XCTAssertLessThan(imgPx.1, 60)
+        XCTAssertGreaterThan(imgPx.2, 170)
     }
 }

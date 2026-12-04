@@ -3,6 +3,7 @@ import Foundation
 import NveDateTextApple
 import NveGaugeApple
 import NveHost
+import NveMediaFit
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
@@ -457,7 +458,7 @@ public struct NveWidgetLeafNodeView: View {
     }
 
     @ViewBuilder
-    private func applyImageFit<V: View>(_ image: V, fit: NveImageFit) -> some View {
+    private func applyImageFit<V: View>(_ image: V, fit: NveMediaFit.NveImageFit) -> some View {
         switch fit {
         case .cover:
             image.aspectRatio(contentMode: .fill).clipped()

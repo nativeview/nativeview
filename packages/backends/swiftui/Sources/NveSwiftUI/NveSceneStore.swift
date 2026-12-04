@@ -38,20 +38,19 @@ public struct NveTextInputDescriptor: Identifiable, Equatable, Sendable {
 }
 
 /// Host-side view state over a runtime surface's zero-copy scene: publishes frame changes to
-/// SwiftUI, tracks scroll offsets (owned by the runtime, mirrored per frame), and resolves image
-/// and canvas draw-list resources. Scene slabs are never copied: every read borrows the scene.
+/// SwiftUI, tracks scroll offsets (owned by the runtime, mirrored per frame), and caches flat
+/// module resources. Scene slabs are never copied: every read borrows the scene.
 public final class NveSceneStore: ObservableObject {
     /// Font size from which an un-annotated leaf text is announced as a heading.
     public static let inferredHeadingFontSize: CGFloat = 20
-    /// Bounded cache ceiling for decoded `imageSources` and `flatResources` (matching `NveAppleSceneReconciler`).
+    /// Bounded cache ceiling for `flatResources` (matching `NveAppleSceneReconciler`).
     internal static let maxCachedResources = 256
 
     @Published public private(set) var frameId: UInt64 = 0
-    @Published public private(set) var imageRevision: UInt64 = 0
     @Published public private(set) var componentRevision: UInt64 = 0
     /// `layeredSceneOverlays` of the last frame it was built for (one build per frame, not per body).
     var layeredCache: (key: NveLayeredSceneKey, value: NveLayeredSceneOverlays)?
-    private let imageWakeBox = WakeBox(.image), componentWakeBox = WakeBox(.components)
+    private let componentWakeBox = WakeBox()
     private let boundSlotsLock = NSLock()
     private var boundSlots: BoundComponentSlots?
     private var componentObserverId: UInt64 = 0
@@ -60,33 +59,21 @@ public final class NveSceneStore: ObservableObject {
     public private(set) var lastRemovedCount = 0
 
     public let session: NveRuntimeSession
-    public let imageCache: NveImageCache
     /// Slot-indexed `PaintComponent` registry (`NveSvgPaintComponent`, `NveCanvasPaintComponent`, …).
     public let components: NveSwiftUIComponentRegistry
-    /// Decoded `ImageSrc` per resource id, valid while the id's bytes are (see `sync()`).
-    private var imageSources: [UInt32: CachedImageSource] = [:]
-    /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`) by id, with their kind.
+    /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`, …) by id, with their kind.
     private var flatResources: [UInt32: (kind: Key64, bytes: [UInt8])] = [:]
     internal var cachedFlatResourceCount: Int { flatResources.count }
     private var resourcesEpoch: UInt32 = 0
-    /// Frame the resource caches are valid for (`nil`: none synced yet).
+    /// Frame the resource cache is valid for (`nil`: none synced yet).
     private var resourcesFrame: UInt64?
-
-    private struct CachedImageSource {
-        let source: NveImageSource
-        /// `imageCache` key of encoded bytes: content-derived, hashed once per resource version.
-        let encodedKey: String?
-    }
 
     public init(
         session: NveRuntimeSession,
-        imageCache: NveImageCache = .shared,
         components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry()
     ) {
         self.session = session
-        self.imageCache = imageCache
         self.components = components
-        self.imageWakeBox.store = self
         self.componentWakeBox.store = self
         let compBox = self.componentWakeBox
         self.componentObserverId = components.addObserver { compBox.trigger(syncIfMain: true) }
@@ -124,11 +111,9 @@ public final class NveSceneStore: ObservableObject {
                 // already absorbed
             } else if sameEpoch, let last = resourcesFrame, scene.frameId == last &+ 1 {
                 for id in scene.dirtyResources {
-                    imageSources.removeValue(forKey: id)
                     flatResources.removeValue(forKey: id)
                 }
             } else {
-                imageSources.removeAll(keepingCapacity: true)
                 flatResources.removeAll(keepingCapacity: true)
             }
             resourcesEpoch = scene.sceneEpoch
@@ -187,48 +172,14 @@ public final class NveSceneStore: ObservableObject {
         return target
     }
 
-    private static let imageSrcKind = Key64.of("nve.res.image_src")
+    /// Schedules a coalesced main-thread canvas repaint for async paint components.
+    public func requestComponentRepaint() { componentWakeBox.trigger() }
 
-    /// Decoded `ImageSrc` of resource `id`, cached until the runtime republishes the id's bytes.
-    public func imageSource(_ id: UInt32) -> NveImageSource? { cachedImageSource(id, in: nil)?.source }
-
-    /// Reads a missing entry from `scene` when the caller already borrows it (drawing), else
-    /// borrows the published scene for the read.
-    private func cachedImageSource(_ id: UInt32, in scene: NveScene?) -> CachedImageSource? {
-        if let cached = imageSources[id] { return cached }
-        guard let res = fetchResource(id, in: scene),
-              res.kind == Self.imageSrcKind,
-              let src = NveImageSource(resourceBytes: res.bytes)
-        else { return nil }
-        let key: String? = if case let .encoded(data) = src { "nve.res.image_src#\(Xxh64.hash(data))" } else { nil }
-        let cached = CachedImageSource(source: src, encodedKey: key)
-        if imageSources.count >= Self.maxCachedResources { imageSources.removeAll(keepingCapacity: true) }
-        imageSources[id] = cached
-        return cached
+    /// Returns a `@Sendable` callback scheduling a coalesced main-thread component repaint.
+    public func makeComponentRepaintTrigger() -> @Sendable () -> Void {
+        let box = componentWakeBox
+        return { box.trigger() }
     }
-
-    /// `CGImage` for an `nve.image` resource; `scene`: the scene the caller already borrows.
-    public func image(resource id: UInt32, in scene: NveScene? = nil) -> CGImage? {
-        decodedImage(resource: id, targetSizePx: .zero, fit: .none_, asyncAllowed: false, in: scene)?.image
-    }
-
-    /// Target-size-aware `NveDecodedImage` for an `nve.image` resource; when an off-main thumbnail
-    /// decode completes, coalesces a single `@MainActor` `imageRevision` bump to repaint `Canvas`.
-    public func decodedImage(
-        resource id: UInt32, targetSizePx: CGSize, fit: NveImageFit,
-        asyncAllowed: Bool = true, in scene: NveScene? = nil
-    ) -> NveDecodedImage? {
-        guard let cached = cachedImageSource(id, in: scene) else { return nil }
-        var onDecoded: (@Sendable () -> Void)? = nil; if asyncAllowed { let box = imageWakeBox; onDecoded = { box.trigger() } }
-        switch cached.source {
-        case let .url(url):
-            return imageCache.decodedImage(for: url, targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
-        case let .encoded(bytes):
-            return imageCache.decodedImage(encoded: bytes, key: cached.encodedKey ?? "", targetSizePx: targetSizePx, fit: fit, asyncAllowed: asyncAllowed, onDecoded: onDecoded)
-        }
-    }
-
-    fileprivate func bumpImageRevision() { imageRevision &+= 1 }
 
     internal func notifyComponentsChanged() {
         layeredCache = nil
@@ -237,21 +188,18 @@ public final class NveSceneStore: ObservableObject {
     }
 
     private final class WakeBox: @unchecked Sendable {
-        enum Kind: Sendable { case image, components }
         weak var store: NveSceneStore?
-        private let kind: Kind, lock = NSLock()
+        private let lock = NSLock()
         private var pending = false
-        init(_ kind: Kind) { self.kind = kind }
         func trigger(syncIfMain: Bool = false) {
-            if syncIfMain && Thread.isMainThread { fire(); return }
+            if syncIfMain && Thread.isMainThread { store?.notifyComponentsChanged(); return }
             lock.lock(); if pending { lock.unlock(); return }; pending = true; lock.unlock()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.lock.lock(); self.pending = false; self.lock.unlock()
-                self.fire()
+                self.store?.notifyComponentsChanged()
             }
         }
-        private func fire() { kind == .image ? store?.bumpImageRevision() : store?.notifyComponentsChanged() }
     }
 
     /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nve.res.draw_list`,
@@ -343,7 +291,7 @@ public final class NveSceneStore: ObservableObject {
                             opacity: opacity, accessibilityLabel: a11yLabel ?? input.placeholder, accessibilityHint: hint))
                     }
                 }
-            } else if includeSelectable, !t.isImage(i), !t.hasRegisteredPaintComponent(i) {
+            } else if includeSelectable, !t.hasRegisteredPaintComponent(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
                     if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,

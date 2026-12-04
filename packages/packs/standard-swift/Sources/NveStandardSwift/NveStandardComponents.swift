@@ -2,24 +2,25 @@ import NveCanvasSwiftUI
 import NveChartsSwiftUI
 import NveDateTextSwiftUI
 import NveGaugeSwiftUI
+import NveImageSwiftUI
 import NveProgressSwiftUI
 import NveSvgSwiftUI
 import NveSwiftUI
 import NveToggleSwiftUI
 
-/// Registers the 7 standard SwiftUI `PaintComponent` module leaves (`nve.svg`, `nve.canvas`,
-/// `nve.toggle`, `nve.gauge`, `nve.progress`, `nve.date_text`, `nve.chart`).
+/// Registers the 8 standard SwiftUI `PaintComponent` module leaves (`nve.svg`, `nve.canvas`,
+/// `nve.image`, `nve.toggle`, `nve.gauge`, `nve.progress`, `nve.date_text`, `nve.chart`).
 public enum NveStandardComponents {
-    /// Registers all 7 standard visual `PaintComponent` modules onto `registry`.
+    /// Registers all 8 standard visual `PaintComponent` modules onto `registry`.
     public static func register(on registry: NveSwiftUIComponentRegistry) {
         registry.register([
-            NveSvgPaintComponent(), NveCanvasPaintComponent(), NveTogglePaintComponent(),
-            NveGaugePaintComponent(), NveProgressPaintComponent(), NveDateTextPaintComponent(),
-            NveChartPaintComponent(),
+            NveSvgPaintComponent(), NveCanvasPaintComponent(), NveImagePaintComponent(),
+            NveTogglePaintComponent(), NveGaugePaintComponent(), NveProgressPaintComponent(),
+            NveDateTextPaintComponent(), NveChartPaintComponent(),
         ])
     }
 
-    /// Creates a new `NveSwiftUIComponentRegistry` pre-populated with all 7 standard components.
+    /// Creates a new `NveSwiftUIComponentRegistry` pre-populated with all 8 standard components.
     public static func makeRegistry() -> NveSwiftUIComponentRegistry {
         let registry = NveSwiftUIComponentRegistry()
         register(on: registry)

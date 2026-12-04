@@ -9,11 +9,8 @@ if(NOT TARGET nve_backend_apple)
   set(_nve_apple_core_dir "${CMAKE_CURRENT_SOURCE_DIR}/Sources/NveAppleCore")
 
   set(_nve_apple_sources
-    "${_nve_apple_core_dir}/nve_apple_image_decoder.m"
-    "${_nve_apple_core_dir}/nve_apple_image_core.m"
     "${_nve_apple_core_dir}/nve_apple_text_core.m"
     "${_nve_apple_core_dir}/nve_apple_text_hints_core.m"
-    "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleImageCache.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTextLayout.mm"
@@ -65,7 +62,6 @@ if(NOT TARGET nve_backend_apple)
     "-framework QuartzCore"
     "-framework CoreGraphics"
     "-framework CoreText"
-    "-framework ImageIO"
   )
   if(IOS)
     target_link_libraries(nve_backend_apple PUBLIC "-framework UIKit")

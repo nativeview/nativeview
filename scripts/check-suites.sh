@@ -482,7 +482,7 @@ suite_ios_simulator_sdk() {
   cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
-    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
       echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
       return 1
     fi
@@ -490,8 +490,8 @@ suite_ios_simulator_sdk() {
     cmake --build "$base_dir" --target nve_backend_apple --parallel || return 1
   fi
 
-  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
+  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;image;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"`).
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;image;toggle;gauge;progress;date-text;charts;camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
     otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {
@@ -502,8 +502,12 @@ suite_ios_simulator_sdk() {
       echo "error: full nve_ios_shell missing WebKit" >&2
       return 1
     }
+    otool -L "$all_dir/nve_ios_shell" | grep -q 'ImageIO' || {
+      echo "error: full nve_ios_shell missing ImageIO" >&2
+      return 1
+    }
   else
-    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_toggle_apple nve_gauge_apple nve_progress_apple nve_date_text_apple nve_charts_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
+    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_image_apple nve_toggle_apple nve_gauge_apple nve_progress_apple nve_date_text_apple nve_charts_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
   fi
 
   # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).
@@ -637,7 +641,7 @@ suite_swiftui_kit() {
     --package-path "$REPO_ROOT/packages/backends/swiftui" \
     --scratch-path "$BUILD_ROOT/backend-swiftui" \
     -Xswiftc -warnings-as-errors
-  for mod in svg canvas toggle gauge progress date-text charts; do
+  for mod in media-fit svg canvas image toggle gauge progress date-text charts; do
     swift test \
       --package-path "$REPO_ROOT/packages/modules/$mod" \
       --scratch-path "$BUILD_ROOT/${mod}-apple" \

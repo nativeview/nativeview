@@ -112,6 +112,12 @@ class TablePluginRegistry {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
   }
+  void clear_all_plugins() noexcept {
+    for (const RegisteredComponent &e : entries_) e.plugin->clear();
+  }
+  void notify_memory_pressure(NveMemoryPressureLevel level) noexcept {
+    for (const RegisteredComponent &e : entries_) e.plugin->on_memory_pressure(level);
+  }
   void prune_paint_state(const nve::host::SceneReader &scene) noexcept {
     for (const RegisteredComponent &e : entries_)
       if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->prune_inactive(scene);

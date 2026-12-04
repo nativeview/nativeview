@@ -70,6 +70,8 @@ TARGET_TRIPLE="arm64-apple-ios${IOS_MIN}-simulator"
 SWIFT_OBJ_LIBS=()
 for obj in \
   "$PRODUCTS_DIR/NveHost.o" \
+  "$PRODUCTS_DIR/NveMediaFit.o" \
+  "$PRODUCTS_DIR/NveImageApple.o" \
   "$PRODUCTS_DIR/NveSvgApple.o" \
   "$PRODUCTS_DIR/NveGaugeApple.o" \
   "$PRODUCTS_DIR/NveProgressApple.o" \

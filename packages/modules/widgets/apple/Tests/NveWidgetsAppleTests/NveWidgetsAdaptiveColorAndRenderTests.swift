@@ -2,6 +2,7 @@ import Foundation
 import NveDateTextApple
 import NveGaugeApple
 import NveHost
+import NveImageApple
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
@@ -379,8 +380,8 @@ final class NveWidgetsAdaptiveColorAndRenderTests: XCTestCase {
         let b = TestWidgetSceneBuilder()
         let imgNode = b.addChild(to: b.rootNode)
         let imgRes = b.addImageUrlResource(tmpUrl.path)
-        b.setRow(node: imgNode, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: imgRes)
+        b.setRow(node: imgNode, key: NveImageTables.Image.key, words: NveImageTables.Image.words, defaults: NveImageTables.Image.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveImageTables.Image.src, raw: imgRes)
         }
         b.setRow(node: imgNode, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.width, raw: TestWidgetSceneBuilder.encodePoints(50))

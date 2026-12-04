@@ -1,7 +1,6 @@
 #import "NveAppleComponentHostInternal.h"
-#import "NveAppleImageCache.h"
 
-/// OS memory pressure: trims every image cache and, when critical, the reconciler's inline images.
+/// OS memory pressure: forwards pressure / background notifications to registered component plugins.
 @implementation NveAppleComponentHost (MemoryPressure)
 
 - (void)_installMemoryPressureObservers {
@@ -17,13 +16,10 @@
       NveAppleComponentHost *strongSelf = weakSelf;
       if (strongSelf == nil || strongSelf->_memoryPressureSource == nil) return;
       const unsigned long flags = dispatch_source_get_data(strongSelf->_memoryPressureSource);
-      const auto level = (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0u
-                             ? nve::apple::MemoryPressureLevel::Critical
-                             : nve::apple::MemoryPressureLevel::Moderate;
-      nve::apple::trim_all_image_caches(level);
-      if (level == nve::apple::MemoryPressureLevel::Critical) {
-        [strongSelf->_reconciler clearInlineImages];
-      }
+      const NveMemoryPressureLevel level = (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0u
+                                               ? NVE_MEMORY_PRESSURE_CRITICAL
+                                               : NVE_MEMORY_PRESSURE_MODERATE;
+      [strongSelf notifyMemoryPressure:level];
     });
     dispatch_resume(source);
     _memoryPressureSource = source;
@@ -35,11 +31,9 @@
                                                 queue:[NSOperationQueue mainQueue]
                                            usingBlock:^(NSNotification * _Nonnull note) {
                                              (void)note;
-                                             nve::apple::trim_all_image_caches(
-                                                 nve::apple::MemoryPressureLevel::Critical);
                                              NveAppleComponentHost *strongSelf = weakSelf;
                                              if (strongSelf != nil) {
-                                               [strongSelf->_reconciler clearInlineImages];
+                                               [strongSelf notifyMemoryPressure:NVE_MEMORY_PRESSURE_CRITICAL];
                                              }
                                            }];
   _didEnterBackgroundObserver = [center addObserverForName:UIApplicationDidEnterBackgroundNotification
@@ -47,11 +41,9 @@
                                                      queue:[NSOperationQueue mainQueue]
                                                 usingBlock:^(NSNotification * _Nonnull note) {
                                                   (void)note;
-                                                  nve::apple::trim_all_image_caches(
-                                                      nve::apple::MemoryPressureLevel::Background);
                                                   NveAppleComponentHost *strongSelf = weakSelf;
                                                   if (strongSelf != nil) {
-                                                    [strongSelf->_reconciler clearInlineImages];
+                                                    [strongSelf notifyMemoryPressure:NVE_MEMORY_PRESSURE_BACKGROUND];
                                                   }
                                                 }];
 #endif

@@ -35,6 +35,14 @@ image_cache = "c_api::IMAGE_CACHE_ABI_DESC"
 [package.metadata.nve.component]
 optional = true
 
+[package.metadata.nve.component.apple]
+subdir = "image/apple"
+target = "nve::image_apple"
+raw_targets = ["nve_image_apple"]
+header = "\"NveAppleImagePlugin.h\""
+objc = true
+factory = "nve::image::apple::make_image_view_component"
+
 [package.metadata.nve.component.gtk]
 subdir = "image/gtk"
 target = "nve::image_gtk"

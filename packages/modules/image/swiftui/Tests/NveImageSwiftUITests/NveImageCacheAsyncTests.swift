@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import NveHost
-import NveSwiftUI
+import NveImageSwiftUI
+import NveMediaFit
 import UniformTypeIdentifiers
 import XCTest
 
@@ -61,7 +62,7 @@ final class NveImageCacheAsyncTests: XCTestCase {
 
         // Placement with `.scaleDown` against a 500x400 box MUST see natural 1024x768 (> box -> contain),
         // not the 128x96 decoded thumbnail (< box -> unscaled center).
-        let placement = try XCTUnwrap(NveImagePlacement.compute(
+        let placement = try XCTUnwrap(NveImageDrawRect.compute(
             destination: CGRect(x: 0, y: 0, width: 500, height: 400),
             imageSize: decoded.naturalSize,
             fit: .scaleDown
@@ -104,7 +105,7 @@ final class NveImageCacheAsyncTests: XCTestCase {
             ready.increment()
         }
         XCTAssertNil(initial)
-        cache.drain()  // returns only after the decode delivered its callback
+        cache.drain()
         XCTAssertEqual(ready.count, 1)
         XCTAssertEqual(cache.decodeCount, 1)
 
@@ -148,7 +149,6 @@ final class NveImageCacheAsyncTests: XCTestCase {
     }
 
     func testByteBudgetEvictionAndMemoryPressureTrimLevels() throws {
-        // Budget fits ~3 128x128 RGBA images (~64 KiB each -> 200 KiB cap).
         let cache = NveImageCache(maxEntries: 32, maxBytes: 200 * 1024, observeSystemPressure: false)
         for i in 0 ..< 6 {
             let png = makeTestPngData(width: 128, height: 128, r: UInt8(i * 40), g: 100, b: 150)

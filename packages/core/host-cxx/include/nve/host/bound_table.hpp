@@ -12,6 +12,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <unordered_map>
 
 #include "runtime_session.hpp"
 #include "table_reader.hpp"

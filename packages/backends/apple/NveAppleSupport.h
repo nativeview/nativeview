@@ -21,7 +21,6 @@ typedef UIFont NvePlatformFont;
 - (void)setNveContentBox:(CGRect)contentBox;
 @end
 
-#import "NveAppleImageCache.h"
 #import "NveAppleValueBridge.h"
 
 #include <nve/generated/nve_abi.generated.h>
@@ -37,12 +36,11 @@ typedef UIFont NvePlatformFont;
 namespace nve::apple {
 
 /// Native view class realized for a core runtime node, derived from its attached core tables
-/// (`nve.text_input` > `nve.image` > `nve.scroll` > leaf `nve.text` > container).
+/// (`nve.text_input` > `nve.scroll` > leaf `nve.text` > container).
 enum class NodeKind : uint8_t {
   Container = 0,
   Text,
   TextInput,
-  Image,
   Scroll,
 };
 
@@ -142,9 +140,6 @@ struct NodeView {
   uint32_t drag_events{0u};
   uint8_t drag_accept{0u};
   uint8_t drop_effect{0u};
-  uint32_t image_resource{0u};
-  ImageResizeMode image_fit{ImageResizeMode::Cover};
-  uint32_t image_tint_rgba{0u};
   uint8_t scroll_axes{NVE_SCROLL_AXES_VERTICAL};
   uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
   uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};
