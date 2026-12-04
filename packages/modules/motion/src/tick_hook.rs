@@ -47,13 +47,16 @@ impl MotionRuntimeTickHook {
     }
 
     /// Binds `waker` onto the underlying [`MotionClock`] so off-tick starts/retargets wake the
-    /// hosting runtime slot immediately.
+    /// hosting runtime slot immediately. Drops the clock lock before invoking `waker.wake()`.
     #[inline]
     pub fn bind_waker(&self, waker: SlotWaker) {
-        self.clock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .bind_waker(waker);
+        let should_wake = {
+            let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+            clock.set_waker_deferred(waker.clone())
+        };
+        if should_wake {
+            waker.wake();
+        }
     }
 }
 

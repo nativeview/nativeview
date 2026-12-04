@@ -33,7 +33,8 @@ impl SurfaceRuntime {
 
     /// Registers a [`FrameTickHook`] at [`TickPriority::NORMAL`], returning its [`TickHookId`] and
     /// a bound zero-alloc [`SlotWaker`]. Triggers the wake bridge immediately if initial demand is
-    /// [`TickDemand::NextFrame`].
+    /// non-idle ([`TickDemand::NextFrame`] or [`TickDemand::AfterMs`]) so an idle host learns of
+    /// the new schedule.
     pub fn add_tick_hook(
         &mut self,
         hook: Box<dyn FrameTickHook>,
@@ -43,7 +44,8 @@ impl SurfaceRuntime {
 
     /// Registers a [`FrameTickHook`] at explicit `priority`, returning its [`TickHookId`] and a
     /// bound zero-alloc [`SlotWaker`]. Triggers the wake bridge immediately if initial demand is
-    /// [`TickDemand::NextFrame`].
+    /// non-idle ([`TickDemand::NextFrame`] or [`TickDemand::AfterMs`]) so an idle host learns of
+    /// the new schedule.
     pub fn add_tick_hook_with_priority(
         &mut self,
         priority: TickPriority,
@@ -52,7 +54,7 @@ impl SurfaceRuntime {
         let (id, slot, demand) = self.with_write(|inner| {
             Ok(inner.state.tick_hooks.push_with_priority(priority, hook))
         })?;
-        if demand == TickDemand::NextFrame {
+        if !demand.is_idle() {
             self.core.wake.trigger();
         }
         Ok((id, self.core.frame_waker.slot(slot)))
@@ -248,6 +250,10 @@ impl RuntimeInner {
             }
         }
 
+        // Step active scroll physics with zero steady-state allocations (`LaidOutScene` reuses its
+        // internal `step_visual_scratch` / `step_clamped_scratch` buffers). Visual offset changes
+        // mark `needs_publish` so `NvSceneView::scroll_offsets` updates; clamped changes are
+        // retained inside `LaidOutScene` for scroll-event dispatch without forcing layout.
         let mut scroll_physics_active = false;
         if self
             .state

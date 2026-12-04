@@ -370,3 +370,121 @@ fn warm_idle_deadline_wake_and_tick_active_are_zero_alloc() {
     assert_eq!(allocs, 0, "steady-state wake/has_due/next_demand/tick_active must be 0-alloc");
     assert_eq!(woke_calls.load(Ordering::Relaxed), 32);
 }
+
+#[test]
+fn u64_max_idle_and_saturated_deadline_never_collide() {
+    let mut store = NodeStore::new();
+    let mut reg = FrameTickRegistry::new();
+    let idle_ticks = Arc::new(AtomicU32::new(0));
+    reg.push(Box::new(CountingHook {
+        remaining: Arc::new(AtomicU32::new(0)),
+        ticks: Arc::clone(&idle_ticks),
+    }));
+
+    // Idle hook at now_ms == u64::MAX must NEVER look due or report NextFrame.
+    assert!(!reg.has_due(u64::MAX));
+    assert_eq!(reg.next_demand(u64::MAX), TickDemand::Idle);
+    {
+        let mut tx = store.tx();
+        assert_eq!(reg.tick_active(&mut tx, 0.016, u64::MAX), TickDemand::Idle);
+    }
+    assert_eq!(idle_ticks.load(Ordering::Relaxed), 0);
+
+    // Saturated deadline: now_ms = u64::MAX - 10 with AfterMs(500) saturates deadline to u64::MAX.
+    let timer_ticks = Arc::new(AtomicU32::new(0));
+    let mut reg2 = FrameTickRegistry::new();
+    let (_, slot, _) = reg2.push(Box::new(RepeatingTimerHook {
+        interval_ms: 500,
+        ticks: Arc::clone(&timer_ticks),
+        max_ticks: 2,
+        tag: "sat",
+        log: None,
+    }));
+    reg2.slot_waker(slot).wake();
+    {
+        let mut tx = store.tx();
+        let d = reg2.tick_active(&mut tx, 0.016, u64::MAX - 10);
+        // Deadline saturated at u64::MAX -> remaining is 10ms, NOT Idle!
+        assert_eq!(d, TickDemand::AfterMs(10));
+    }
+    assert_eq!(timer_ticks.load(Ordering::Relaxed), 1);
+    assert!(!reg2.has_due(u64::MAX - 5));
+    assert_eq!(reg2.next_demand(u64::MAX - 5), TickDemand::AfterMs(5));
+    assert!(reg2.has_due(u64::MAX));
+    assert_eq!(reg2.next_demand(u64::MAX), TickDemand::NextFrame);
+    {
+        let mut tx = store.tx();
+        assert_eq!(reg2.tick_active(&mut tx, 0.016, u64::MAX), TickDemand::Idle);
+    }
+    assert_eq!(timer_ticks.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn refresh_active_never_starves_deadlines_and_handles_backward_now_ms() {
+    let mut store = NodeStore::new();
+    let mut reg = FrameTickRegistry::new();
+    let ticks = Arc::new(AtomicU32::new(0));
+    reg.push(Box::new(RepeatingTimerHook {
+        interval_ms: 1_000,
+        ticks: Arc::clone(&ticks),
+        max_ticks: 5,
+        tag: "t",
+        log: None,
+    }));
+
+    // Initial deadline is 1000 (base 0 + 1000).
+    assert_eq!(reg.next_demand(0), TickDemand::AfterMs(1_000));
+    // Repeated unrelated refresh_active calls at t=500 and t=900 must NOT push deadline past 1000.
+    reg.refresh_active(500);
+    assert_eq!(reg.next_demand(500), TickDemand::AfterMs(500));
+    reg.refresh_active(900);
+    assert_eq!(reg.next_demand(900), TickDemand::AfterMs(100));
+    // Backward now_ms must not underflow or panic; deadline remains 1000.
+    assert!(!reg.has_due(200));
+    assert_eq!(reg.next_demand(200), TickDemand::AfterMs(800));
+    // Fires cleanly on schedule at t=1000.
+    assert!(reg.has_due(1_000));
+    {
+        let mut tx = store.tx();
+        assert_eq!(reg.tick_active(&mut tx, 0.016, 1_000), TickDemand::AfterMs(1_000));
+    }
+    assert_eq!(ticks.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn removing_last_overflow_slot_clears_stale_woken_overflow_for_future_slots() {
+    let mut store = NodeStore::new();
+    let mut reg = FrameTickRegistry::new();
+    for _ in 0..64 {
+        reg.push(Box::new(CountingHook {
+            remaining: Arc::new(AtomicU32::new(0)),
+            ticks: Arc::new(AtomicU32::new(0)),
+        }));
+    }
+    let (id64, slot64, _) = reg.push(Box::new(CountingHook {
+        remaining: Arc::new(AtomicU32::new(0)),
+        ticks: Arc::new(AtomicU32::new(0)),
+    }));
+    assert_eq!(slot64, 64);
+
+    // Wake overflow slot 64, then remove it BEFORE draining wakes.
+    reg.slot_waker(slot64).wake();
+    assert!(reg.remove(id64));
+
+    // Push a brand-new Idle overflow slot 65: it must NOT inherit the stale overflow wake!
+    let ticks65 = Arc::new(AtomicU32::new(0));
+    let (_id65, slot65, demand65) = reg.push(Box::new(CountingHook {
+        remaining: Arc::new(AtomicU32::new(0)),
+        ticks: Arc::clone(&ticks65),
+    }));
+    assert_eq!(slot65, 65);
+    assert_eq!(demand65, TickDemand::Idle);
+    assert!(!reg.has_pending_wakes());
+    assert!(!reg.has_due(100));
+    assert_eq!(reg.next_demand(100), TickDemand::Idle);
+    {
+        let mut tx = store.tx();
+        assert_eq!(reg.tick_active(&mut tx, 0.016, 100), TickDemand::Idle);
+    }
+    assert_eq!(ticks65.load(Ordering::Relaxed), 0);
+}

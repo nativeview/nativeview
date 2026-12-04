@@ -3,46 +3,16 @@
 //!
 //! Computes the exact millisecond delay until the earliest displayed boundary across every live
 //! [`DateText`] row in `NodeStore`, returns [`TickDemand::Idle`] when no time-varying rows exist
-//! or every bounded countdown has expired, and marks due rows paint-dirty without mutating their
-//! authored words.
+//! or every bounded countdown has expired, and marks only rows whose formatted output actually
+//! changed paint-dirty without mutating their authored words.
 
-use nativeview_engine::{FrameTickHook, TickDemand};
+use nativeview_engine::{FrameTickHook, TickDemand, WallClock};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 
-use crate::{DateText, DateTextMode};
-
-#[derive(Debug, Clone, Copy)]
-enum WallClock {
-    /// Reads `SystemTime::now()` on native targets (falls back to `now_ms as i64` on `wasm32`).
-    System,
-    /// Deterministic wall clock anchored at `epoch_ms_at_zero + now_ms`.
-    OffsetMs(i64),
-}
-
-impl WallClock {
-    #[inline]
-    fn now_epoch_ms(self, now_ms: u64) -> i64 {
-        match self {
-            Self::OffsetMs(base) => base.saturating_add(i64::try_from(now_ms).unwrap_or(i64::MAX)),
-            Self::System => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let _ = now_ms;
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    i64::try_from(now_ms).unwrap_or(i64::MAX)
-                }
-            }
-        }
-    }
-}
+use crate::{DateText, DateTextMode, StackTextBuf};
 
 /// Computes the exact millisecond delay until the formatted string of one [`DateText`] row next
-/// changes at `wall_ms` (Unix epoch milliseconds), or `None` when static/expired.
+/// changes at `wall_ms` (Unix epoch milliseconds), or `None` when static/expired/inverted.
 #[inline]
 pub fn next_date_text_change_ms(
     start_epoch_s: i64,
@@ -75,7 +45,7 @@ pub fn next_date_text_change_ms(
             if target_epoch_s == 0 && start_epoch_s == 0 {
                 return None;
             }
-            if now_s >= target_epoch_s {
+            if now_s >= target_epoch_s || (start_epoch_s != 0 && start_epoch_s >= target_epoch_s) {
                 return None;
             }
             if start_epoch_s != 0 && now_s < start_epoch_s {
@@ -136,6 +106,7 @@ pub struct DateTextTickHook {
     self_dirty_frame: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for DateTextTickHook {
     fn default() -> Self {
         Self::new()
@@ -143,11 +114,20 @@ impl Default for DateTextTickHook {
 }
 
 impl DateTextTickHook {
-    /// Creates a hook using the system wall clock on native targets.
+    /// Creates a hook using the native system wall clock ([`WallClock::system`]).
+    ///
+    /// On `wasm32`, construct via [`Self::with_wall_clock`] or [`Self::with_epoch_offset_ms`].
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub const fn new() -> Self {
+        Self::with_wall_clock(WallClock::system())
+    }
+
+    /// Creates a hook backed by an explicit [`WallClock`] (works on all targets including `wasm32`).
+    #[inline]
+    pub const fn with_wall_clock(clock: WallClock) -> Self {
         Self {
-            clock: WallClock::System,
+            clock,
             last_demand: TickDemand::NextFrame,
             last_tick_epoch_s: None,
             self_dirty_frame: 0,
@@ -158,12 +138,7 @@ impl DateTextTickHook {
     /// `epoch_ms_at_zero + now_ms` (ideal for tests and `wasm32`).
     #[inline]
     pub const fn with_epoch_offset_ms(epoch_ms_at_zero: i64) -> Self {
-        Self {
-            clock: WallClock::OffsetMs(epoch_ms_at_zero),
-            last_demand: TickDemand::NextFrame,
-            last_tick_epoch_s: None,
-            self_dirty_frame: 0,
-        }
+        Self::with_wall_clock(WallClock::offset_ms(epoch_ms_at_zero))
     }
 }
 
@@ -186,9 +161,7 @@ impl FrameTickHook for DateTextTickHook {
                 TickDemand::NextFrame
             };
         }
-        if self.last_demand == TickDemand::Idle
-            || changes.tables.iter().any(|t| t.slot == DateText::slot())
-        {
+        if changes.table(DateText::slot()).is_some() {
             return TickDemand::NextFrame;
         }
         self.last_demand
@@ -198,42 +171,48 @@ impl FrameTickHook for DateTextTickHook {
         let wall_ms = self.clock.now_epoch_ms(now_ms);
         let now_s = wall_ms.div_euclid(1_000);
         let prev_s = self.last_tick_epoch_s;
-        let second_advanced = prev_s.is_some_and(|p| now_s != p);
 
         let mut earliest_ms: Option<u32> = None;
         let mut dirtied_any = false;
+        let mut prev_buf = StackTextBuf::new();
+        let mut cur_buf = StackTextBuf::new();
+
         let count = tx.store().row_owners::<DateText>().len();
         for i in 0..count {
             let id = tx.store().row_owners::<DateText>()[i];
-            let Some(row) = tx.store().try_row::<DateText>(id) else {
-                continue;
+            let (next_ms, output_changed) = {
+                let Some(row) = tx.store().try_row::<DateText>(id) else {
+                    continue;
+                };
+                let next_ms = next_date_text_change_ms(
+                    row.start_epoch_s(),
+                    row.target_epoch_s(),
+                    row.mode(),
+                    row.fallback().is_empty(),
+                    wall_ms,
+                );
+                let changed = if let Some(prev) = prev_s
+                    && now_s != prev
+                    && row.is_time_varying()
+                {
+                    let a = row.resolve_str(prev, &mut prev_buf);
+                    let b = row.resolve_str(now_s, &mut cur_buf);
+                    a != b
+                } else {
+                    false
+                };
+                (next_ms, changed)
             };
-            let mode = row.mode();
-            let start_s = row.start_epoch_s();
-            let target_s = row.target_epoch_s();
-            let fb_empty = row.fallback().is_empty();
-            let time_varying = row.is_time_varying();
 
-            let next_ms = next_date_text_change_ms(start_s, target_s, mode, fb_empty, wall_ms);
             if let Some(delay) = next_ms {
                 earliest_ms = Some(match earliest_ms {
                     Some(cur) => cur.min(delay),
                     None => delay,
                 });
             }
-
-            if second_advanced && time_varying {
-                let should_dirty = match mode {
-                    DateTextMode::BoundedCountdown => {
-                        // Repaint while counting down AND on the exact final tick crossing `target`.
-                        prev_s.is_some_and(|p| p < target_s)
-                    }
-                    _ => next_ms.is_some(),
-                };
-                if should_dirty {
-                    tx.mark_table_paint_dirty::<DateText>(id);
-                    dirtied_any = true;
-                }
+            if output_changed {
+                tx.mark_table_paint_dirty::<DateText>(id);
+                dirtied_any = true;
             }
         }
 
@@ -257,22 +236,27 @@ mod tests {
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
-    fn boundary_delay_matches_exact_formatted_text_change() {
-        // Verify for every live mode that text at `now_s + secs - 1` equals `now_s` and
-        // text at `now_s + secs` differs!
-        let cases = [
+    fn boundary_delay_matches_exact_formatted_text_change_across_all_tiers_and_negative_epochs() {
+        let mut cases: Vec<(i64, i64, DateTextMode, &str, i64)> = vec![
             (0, 1060, DateTextMode::Timer, "", 1000),
             (1000, 1060, DateTextMode::BoundedCountdown, "", 1030),
             (1000, 1060, DateTextMode::BoundedCountdown, "", 990),
-            (0, 1045, DateTextMode::Relative, "", 1000),
-            (0, 1000 + 7259, DateTextMode::Relative, "", 1000),
-            (0, 1000 - 3600, DateTextMode::Offset, "", 1000),
-            (0, 1000 + 86_405, DateTextMode::Relative, "", 1000),
+            (1050, 0, DateTextMode::Timer, "", 1000),
+            // Negative epoch alignment.
+            (0, -440, DateTextMode::Timer, "", -500),
+            (-600, -400, DateTextMode::BoundedCountdown, "", -500),
         ];
+        // Exact Relative/Offset tier boundaries (counting down AND counting up).
+        for delta in [3_599i64, 3_600, 3_601, 86_399, 86_400, 86_401] {
+            for mode in [DateTextMode::Relative, DateTextMode::Offset] {
+                cases.push((0, 100_000 + delta, mode, "", 100_000));
+                cases.push((0, 100_000 - delta, mode, "", 100_000));
+            }
+        }
         for (start, target, mode, fb, now_s) in cases {
             let delay_ms = next_date_text_change_ms(start, target, mode, fb.is_empty(), now_s * 1_000)
                 .expect("time-varying must have delay");
-            assert_eq!(delay_ms % 1_000, 0, "aligned at sub_ms=0");
+            assert_eq!(delay_ms % 1_000, 0, "aligned at sub_ms=0 for {mode:?} ({start},{target},{now_s})");
             let secs = i64::from(delay_ms / 1_000);
             let mut base = String::new();
             let mut before = String::new();
@@ -280,20 +264,23 @@ mod tests {
             DateText::format_into(start, target, mode, fb, now_s, &mut base);
             DateText::format_into(start, target, mode, fb, now_s + secs - 1, &mut before);
             DateText::format_into(start, target, mode, fb, now_s + secs, &mut after);
-            assert_eq!(base, before, "must not change early for {mode:?} at {now_s}");
-            assert_ne!(base, after, "must change at exact boundary for {mode:?} at {now_s}");
+            assert_eq!(base, before, "must not change early for {mode:?} ({start},{target},{now_s})");
+            assert_ne!(base, after, "must change at boundary for {mode:?} ({start},{target},{now_s})");
         }
+        // Negative wall_ms sub-second alignment (-500.250s -> 750ms until -500.000s).
+        assert_eq!(next_date_text_change_ms(0, -400, DateTextMode::Timer, true, -500_250), Some(250));
+        // Inverted BoundedCountdown (start >= target) is strictly None / Idle!
+        assert_eq!(next_date_text_change_ms(1_100, 1_000, DateTextMode::BoundedCountdown, true, 900_000), None);
+        assert_eq!(next_date_text_change_ms(1_000, 1_000, DateTextMode::BoundedCountdown, true, 900_000), None);
     }
 
     #[test]
-    fn date_text_tick_hook_deadlines_expiry_and_zero_alloc() {
+    fn date_text_tick_hook_deadlines_selective_dirty_no_spurious_wake_and_zero_alloc() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-
-        // Flush initial ROOT creation commit.
         store.tx().commit_into(&mut changes);
 
-        // 1. Empty store -> Idle, 0 allocs.
+        // 1. Empty store -> Idle.
         let mut hook = DateTextTickHook::with_epoch_offset_ms(1_000_000);
         {
             let mut tx = store.tx();
@@ -302,109 +289,87 @@ mod tests {
         }
         assert!(changes.is_empty());
 
-        // 2. Static Date / Time nodes -> Idle.
-        let static_node = {
+        // 2. Static Date row + inverted BoundedCountdown -> Idle, and unrelated commits NEVER wake!
+        let (static_node, inverted_node) = {
             let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n]);
-            DateTextRow::write(
-                &mut tx,
-                n,
-                &DateTextRow {
-                    start_epoch_s: 0,
-                    target_epoch_s: 1_700_000_000,
-                    mode: DateTextMode::Date,
-                    fallback: String::new(),
-                },
-            );
+            let a = tx.create();
+            let b = tx.create();
+            tx.set_children(NodeId::ROOT, &[a, b]);
+            DateTextRow::write(&mut tx, a, &DateTextRow {
+                start_epoch_s: 0, target_epoch_s: 1_700_000_000, mode: DateTextMode::Date, fallback: String::new(),
+            });
+            DateTextRow::write(&mut tx, b, &DateTextRow {
+                start_epoch_s: 1_200, target_epoch_s: 1_100, mode: DateTextMode::BoundedCountdown, fallback: String::new(),
+            });
             tx.commit_into(&mut changes);
-            n
+            (a, b)
         };
+        assert_eq!(hook.demand_on_commit(&store, &changes), TickDemand::NextFrame);
         {
             let mut tx = store.tx();
             assert_eq!(hook.tick(&mut tx, 0.016, 500), TickDemand::Idle);
             tx.commit_into(&mut changes);
         }
-
-        // 3. Relative >= 1h away -> aligned minute boundary (up to 60_000 ms).
-        let rel_node = {
-            let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[static_node, n]);
-            DateTextRow::write(
-                &mut tx,
-                n,
-                &DateTextRow {
-                    start_epoch_s: 0,
-                    target_epoch_s: 1_000 - 3_600,
-                    mode: DateTextMode::Relative,
-                    fallback: String::new(),
-                },
-            );
-            tx.commit_into(&mut changes);
-            n
-        };
+        // Unrelated commit (creating a plain child without touching DateText) must keep demand Idle!
         {
             let mut tx = store.tx();
-            // wall_ms = 1_000_000 + 0 = 1000.000s -> delta = 3600s counting up -> 60_000ms.
-            assert_eq!(hook.tick(&mut tx, 0.016, 0), TickDemand::AfterMs(60_000));
+            let plain = tx.create();
+            tx.set_children(NodeId::ROOT, &[static_node, inverted_node, plain]);
             tx.commit_into(&mut changes);
         }
+        assert_eq!(
+            hook.demand_on_commit(&store, &changes),
+            TickDemand::Idle,
+            "unrelated commits must never wake static DateText rows"
+        );
 
-        // 4. Add a BoundedCountdown expiring in 2 seconds -> dominates with <= 1000ms aligned to second boundary!
-        let countdown = {
+        // 3. Co-resident 1s Timer + multi-hour Relative + future-start Timer:
+        //    ticking at +1s dirties ONLY the 1s Timer, never the coarse Relative or future-start row!
+        let (fast_timer, coarse_rel, future_timer) = {
             let mut tx = store.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[static_node, n]);
-            tx.remove(rel_node);
-            DateTextRow::write(
-                &mut tx,
-                n,
-                &DateTextRow {
-                    start_epoch_s: 1_000,
-                    target_epoch_s: 1_002,
-                    mode: DateTextMode::BoundedCountdown,
-                    fallback: "0:00".to_owned(),
-                },
-            );
+            let f = tx.create();
+            let r = tx.create();
+            let u = tx.create();
+            tx.set_children(NodeId::ROOT, &[static_node, f, r, u]);
+            DateTextRow::write(&mut tx, f, &DateTextRow {
+                start_epoch_s: 1_000, target_epoch_s: 1_002, mode: DateTextMode::BoundedCountdown, fallback: "0:00".to_owned(),
+            });
+            DateTextRow::write(&mut tx, r, &DateTextRow {
+                start_epoch_s: 0, target_epoch_s: 1_000 - 3_600, mode: DateTextMode::Relative, fallback: String::new(),
+            });
+            DateTextRow::write(&mut tx, u, &DateTextRow {
+                start_epoch_s: 1_050, target_epoch_s: 0, mode: DateTextMode::Timer, fallback: String::new(),
+            });
             tx.commit_into(&mut changes);
-            n
+            (f, r, u)
         };
-        // At sub_ms=250 -> 750ms until next second boundary.
         {
             let mut tx = store.tx();
             assert_eq!(hook.tick(&mut tx, 0.016, 250), TickDemand::AfterMs(750));
             tx.commit_into(&mut changes);
         }
-        // Advance to t=1001.000s (now_ms=1000): dirties countdown for repaint, demands AfterMs(1000).
         {
             let mut tx = store.tx();
             assert_eq!(hook.tick(&mut tx, 0.016, 1_000), TickDemand::AfterMs(1_000));
             tx.commit_into(&mut changes);
-            assert!(changes.touched.contains(&countdown));
+            assert!(changes.touched.contains(&fast_timer), "1s countdown must dirty");
+            assert!(!changes.touched.contains(&coarse_rel), "coarse multi-hour Relative must NOT dirty at 1s");
+            assert!(!changes.touched.contains(&future_timer), "unstarted future Timer must NOT dirty at 1s");
         }
-        // Advance to t=1002.000s (now_ms=2000): expires! Dirties final 0:00 frame and demands Idle!
+        // Expire countdown at t=1002s -> dirties final 0:00 frame; coarse_rel (58s left) / future_timer (49s left) take over.
         {
             let mut tx = store.tx();
-            assert_eq!(hook.tick(&mut tx, 0.016, 2_000), TickDemand::Idle);
+            assert_eq!(hook.tick(&mut tx, 0.016, 2_000), TickDemand::AfterMs(49_000));
             tx.commit_into(&mut changes);
-            assert!(changes.touched.contains(&countdown));
-        }
-        // Subsequent tick at t=1003.000s stays Idle with zero dirty writes.
-        {
-            let mut tx = store.tx();
-            assert_eq!(hook.tick(&mut tx, 0.016, 3_000), TickDemand::Idle);
-            tx.commit_into(&mut changes);
-            assert!(changes.is_empty());
+            assert!(changes.touched.contains(&fast_timer));
         }
 
-        // 5. CountingAlloc == 0 on active Timer ticks!
+        // 4. CountingAlloc == 0 on active Timer ticks!
         {
             let mut tx = store.tx();
-            tx.edit::<DateText>(countdown).mode(DateTextMode::Timer);
+            tx.edit::<DateText>(fast_timer).mode(DateTextMode::Timer);
             tx.commit_into(&mut changes);
         }
-        // Warm buffers once.
         {
             let mut tx = store.tx();
             let _ = hook.tick(&mut tx, 0.016, 4_000);

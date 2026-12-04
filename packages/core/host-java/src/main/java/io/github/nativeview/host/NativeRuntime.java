@@ -168,6 +168,8 @@ public final class NativeRuntime {
     /**
      * Advances one frame at monotonic {@code nowMs} via {@code tick_ex}; writes
      * {@code [changed, demand, nextTickMs]} into {@code outOutcome3} (nullable, length &gt;= 3).
+     * {@code nextTickMs} is clamped to {@link Integer#MAX_VALUE} (`INT32_MAX`) to avoid signed
+     * {@code int} wraparound across JNI.
      */
     public static native int tickEx(long handle, float dtSeconds, long nowMs, int[] outOutcome3);
 

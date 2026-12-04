@@ -279,14 +279,25 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   c.eq(focusEx.changed, true, 'dispatchEventBatchEx focus move marks scene changed');
   c.eq(focusEx.disposition, nvInputDispositionPassThrough, 'passive focus move reports PASS_THROUGH');
 
-  // 1d. `tickEx`: returns TickOutcome with changed flag and NV_TICK_DEMAND_*.
+  // 1d. `tickEx`: verifies exact changed flag, steady-state Idle demand, and disposed rejection.
   final tickEx1 = attached.tickEx(0.016, 1000);
-  c.that(
-      tickEx1.demand == nvTickDemandIdle ||
-          tickEx1.demand == nvTickDemandNextFrame ||
-          tickEx1.demand == nvTickDemandAfterMs,
-      'tickEx returns valid NV_TICK_DEMAND_* (${tickEx1.demand})');
+  c.eq(tickEx1.changed, true, 'tickEx publishes pending focus frame');
+  c.eq(tickEx1.demand, nvTickDemandIdle, 'tickEx settles to IDLE on kitchen sink');
+  c.eq(tickEx1.nextTickMs, 0, 'tickEx IDLE reports nextTickMs == 0');
   c.eq(tickEx1.flags, 0, 'tickEx reserved flags == 0');
+  final tickEx2 = attached.tickEx(0.016, 1016);
+  c.eq(tickEx2.changed, false, 'subsequent steady-state tickEx reports changed == false');
+  c.eq(tickEx2.demand, nvTickDemandIdle, 'steady-state tickEx stays IDLE');
+  c.eq(tickEx2.nextTickMs, 0, 'steady-state tickEx nextTickMs == 0');
+  final ephemeral = RuntimeSession(api, width: 100, height: 100, scaleFactor: 1);
+  ephemeral.dispose();
+  var disposedThrew = false;
+  try {
+    ephemeral.tickEx(0.016, 1032);
+  } on StateError {
+    disposedThrew = true;
+  }
+  c.eq(disposedThrew, true, 'disposed RuntimeSession rejects tickEx with StateError');
 
   // 2. `setIntrinsicSizeInvalidatedListener`: register, re-register, and clear cleanly.
   attached.setIntrinsicSizeInvalidatedListener(() {});

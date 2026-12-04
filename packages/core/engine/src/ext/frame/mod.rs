@@ -178,6 +178,61 @@ pub trait FrameTickHook: Send {
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, now_ms: u64) -> TickDemand;
 }
 
+/// Zero-allocation wall-clock epoch source mapping monotonic `now_ms` to Unix epoch milliseconds.
+///
+/// Shared by wall-clock [`FrameTickHook`] consumers (`date-text`, `progress`). On `wasm32`,
+/// `std::time::SystemTime::now()` is unavailable, so callers construct an explicit
+/// [`Self::offset_ms`] or [`Self::custom`] clock instead of falling back to 1970.
+#[derive(Debug, Clone, Copy)]
+pub enum WallClock {
+    /// Reads `std::time::SystemTime::now()` on native targets.
+    #[cfg(not(target_arch = "wasm32"))]
+    System,
+    /// Deterministic wall clock anchored at `epoch_ms_at_zero + now_ms`.
+    OffsetMs(i64),
+    /// Zero-allocation callback mapping monotonic `now_ms` to Unix epoch milliseconds.
+    Custom(fn(u64) -> i64),
+}
+
+impl WallClock {
+    /// Uses the OS wall clock (`SystemTime::now()`). Unavailable on `wasm32`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub const fn system() -> Self {
+        Self::System
+    }
+
+    /// Deterministic wall clock anchored at `epoch_ms_at_zero + now_ms`.
+    #[inline]
+    pub const fn offset_ms(epoch_ms_at_zero: i64) -> Self {
+        Self::OffsetMs(epoch_ms_at_zero)
+    }
+
+    /// Custom zero-allocation clock mapping monotonic `now_ms` to Unix epoch milliseconds.
+    #[inline]
+    pub const fn custom(f: fn(u64) -> i64) -> Self {
+        Self::Custom(f)
+    }
+
+    /// Evaluates the Unix epoch timestamp in milliseconds at monotonic `now_ms`.
+    #[inline]
+    pub fn now_epoch_ms(self, now_ms: u64) -> i64 {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::System => {
+                let _ = now_ms;
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            }
+            Self::OffsetMs(base) => {
+                base.saturating_add(i64::try_from(now_ms).unwrap_or(i64::MAX))
+            }
+            Self::Custom(f) => f(now_ms),
+        }
+    }
+}
+
 /// Wall-clock delta timer shared by `SurfaceRuntime` and desktop hosts (`skia-shell`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FrameClock {

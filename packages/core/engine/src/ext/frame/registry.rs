@@ -39,8 +39,8 @@ pub struct FrameTickRegistry {
     timed_mask: u64,
     /// Monotonic deadlines (`now_ms.saturating_add(delay_ms)`) for timed slots `< 64`.
     deadlines_ms: [u64; 64],
-    /// Minimum deadline across all timed slots (`< 64` and overflow); `u64::MAX` when none.
-    earliest_deadline_ms: u64,
+    /// Minimum deadline across all timed slots (`< 64` and overflow); `None` when no timed slot is armed.
+    earliest_deadline_ms: Option<u64>,
     /// Per-slot scheduling state for slots `>= 64` (`slots[64 + i]`); empty unless `slots.len() > 64`.
     overflow: Vec<OverflowState>,
     /// Number of live overflow slots (`>= 64`) currently demanding `NextFrame`.
@@ -86,7 +86,7 @@ impl FrameTickRegistry {
             active_mask: 0,
             timed_mask: 0,
             deadlines_ms: [u64::MAX; 64],
-            earliest_deadline_ms: u64::MAX,
+            earliest_deadline_ms: None,
             overflow: Vec::new(),
             overflow_active_count: 0,
             overflow_live_count: 0,
@@ -233,6 +233,9 @@ impl FrameTickRegistry {
                 deadline_ms: u64::MAX,
             };
             self.overflow_live_count -= 1;
+            if self.overflow_live_count == 0 {
+                self.woken_overflow.store(false, Ordering::Release);
+            }
         }
         self.recompute_earliest_deadline();
         true
@@ -354,20 +357,18 @@ impl FrameTickRegistry {
 
     #[inline]
     fn recompute_earliest_deadline(&mut self) {
-        let mut earliest = u64::MAX;
+        let mut earliest: Option<u64> = None;
         let mut tm = self.timed_mask;
         while tm != 0 {
             let slot = tm.trailing_zeros() as usize;
             tm &= tm - 1;
             let d = self.deadlines_ms[slot];
-            if d < earliest {
-                earliest = d;
-            }
+            earliest = Some(earliest.map_or(d, |cur| cur.min(d)));
         }
         if self.overflow_live_count > 0 {
             for ov in &self.overflow {
-                if ov.timed && ov.deadline_ms < earliest {
-                    earliest = ov.deadline_ms;
+                if ov.timed {
+                    earliest = Some(earliest.map_or(ov.deadline_ms, |cur| cur.min(ov.deadline_ms)));
                 }
             }
         }
@@ -490,7 +491,7 @@ impl FrameTickRegistry {
         self.drain_woken_if_pending();
         self.active_mask != 0
             || self.overflow_active_count > 0
-            || self.earliest_deadline_ms <= now_ms
+            || self.earliest_deadline_ms.is_some_and(|d| d <= now_ms)
     }
 
     /// Returns the aggregate [`TickDemand`] across all live hooks at `now_ms` in O(1) time with
@@ -505,14 +506,11 @@ impl FrameTickRegistry {
         if self.active_mask != 0 || self.overflow_active_count > 0 {
             return TickDemand::NextFrame;
         }
-        if self.earliest_deadline_ms == u64::MAX {
-            return TickDemand::Idle;
+        match self.earliest_deadline_ms {
+            None => TickDemand::Idle,
+            Some(d) if d <= now_ms => TickDemand::NextFrame,
+            Some(d) => TickDemand::AfterMs((d - now_ms).min(u64::from(u32::MAX)) as u32),
         }
-        if self.earliest_deadline_ms <= now_ms {
-            return TickDemand::NextFrame;
-        }
-        let rem = self.earliest_deadline_ms - now_ms;
-        TickDemand::AfterMs(rem.min(u64::from(u32::MAX)) as u32)
     }
 
     /// Ticks all due hooks in strict `(priority ASC, id ASC)` order and returns the merged
@@ -530,7 +528,7 @@ impl FrameTickRegistry {
         self.drain_woken_if_pending();
 
         let mut due_low = self.active_mask;
-        if self.timed_mask != 0 && self.earliest_deadline_ms <= now_ms {
+        if self.timed_mask != 0 && self.earliest_deadline_ms.is_some_and(|d| d <= now_ms) {
             let mut tm = self.timed_mask;
             while tm != 0 {
                 let slot = tm.trailing_zeros() as usize;
@@ -543,7 +541,7 @@ impl FrameTickRegistry {
 
         if due_low == 0
             && self.overflow_active_count == 0
-            && self.earliest_deadline_ms > now_ms
+            && self.earliest_deadline_ms.is_none_or(|d| d > now_ms)
         {
             return self.next_demand(now_ms);
         }

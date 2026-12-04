@@ -244,9 +244,11 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_tickEx(
       std::isfinite(dt) && dt > 0.0f ? dt : 0.0f,
       now_ms > 0 ? static_cast<uint64_t>(now_ms) : 0u, &out);
   if (out_outcome3 != nullptr && env->GetArrayLength(out_outcome3) >= 3) {
+    const jint clamped_ms = out.next_tick_ms > static_cast<uint32_t>(INT32_MAX)
+                                ? static_cast<jint>(INT32_MAX)
+                                : static_cast<jint>(out.next_tick_ms);
     const jint vals[3] = {static_cast<jint>(out.changed != 0u ? 1 : 0),
-                          static_cast<jint>(out.demand),
-                          static_cast<jint>(out.next_tick_ms)};
+                          static_cast<jint>(out.demand), clamped_ms};
     env->SetIntArrayRegion(out_outcome3, 0, 3, vals);
   }
   return status_of(*s, st);

@@ -236,17 +236,25 @@ impl MotionClock {
         self.preference = preference;
     }
 
+    /// Stores `waker` without invoking it, returning `true` if tracks are already active and
+    /// the caller should wake outside any surrounding lock.
+    #[inline]
+    pub(crate) fn set_waker_deferred(&mut self, waker: SlotWaker) -> bool {
+        self.waker = Some(waker);
+        self.active_count > 0
+    }
+
     /// Binds a zero-allocation [`SlotWaker`] so starting or retargeting any active track
     /// off-tick wakes the hosting `SurfaceRuntime` immediately.
     ///
     /// If tracks are already active when bound, wakes the slot immediately.
     #[inline]
     pub fn bind_waker(&mut self, waker: SlotWaker) {
-        let should_wake = self.active_count > 0;
-        if should_wake {
-            waker.wake();
+        if self.set_waker_deferred(waker)
+            && let Some(ref w) = self.waker
+        {
+            w.wake();
         }
-        self.waker = Some(waker);
     }
 
     /// Builder variant of [`Self::bind_waker`].

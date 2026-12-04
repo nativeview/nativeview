@@ -31,14 +31,14 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/qt", 5_781),
     ("packages/backends/skia", 19_138),
     ("packages/backends/skia-desktop", 10_082),
-    ("packages/backends/swiftui", 5_274),
+    ("packages/backends/swiftui", 5_276),
     ("packages/backends/web", 15_016),
     ("packages/backends/web-runtime", 4_000),
     ("packages/backends/windows", 4_072),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 1_593),
+    ("hosts/android-shell", 1_595),
     ("hosts/gtk-shell", 213),
     ("hosts/ios-shell", 618),
     ("hosts/macos-shell", 1_215),

@@ -473,11 +473,12 @@ impl SurfaceRuntime {
                 ));
             }
             let (x, y, changed) = scene.apply_scroll_delta(store, id, dx, dy);
+            let active_physics = scene.has_active_scroll_physics();
             state.needs_publish |= changed;
-            Ok((x, y, changed))
+            Ok((x, y, changed || active_physics))
         })
-        .map(|(x, y, changed)| {
-            if changed {
+        .map(|(x, y, should_wake)| {
+            if should_wake {
                 self.core.wake.trigger();
             }
             (x, y)

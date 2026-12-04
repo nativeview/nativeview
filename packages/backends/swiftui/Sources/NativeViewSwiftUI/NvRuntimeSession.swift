@@ -167,29 +167,6 @@ public final class NvRuntimeSession {
         try bytes.withUnsafeBufferPointer { try check(api.pointee.submit_nv02(handle, NvBufferSlice(ptr: $0.baseAddress, len: $0.count))) }
     }
 
-    /// Renders, reconciles, lays out, and publishes; `true` when a new scene was published.
-    @discardableResult public func tick(dt: Float = 0) throws -> Bool {
-        var changed: UInt32 = 0; try check(api.pointee.tick(handle, dt, &changed)); return changed != 0
-    }
-
-    /// Advances one frame at monotonic `nowMs` via `tick_ex`, returning `(changed, demand, nextTickMs)`.
-    @discardableResult public func tickEx(dt: Float = 0, nowMs: UInt64 = 0) throws -> (changed: Bool, demand: UInt32, nextTickMs: UInt32) {
-        var out = NvTickOutcome(); try check(api.pointee.tick_ex(handle, dt, nowMs, &out))
-        return (out.changed != 0, out.demand, out.next_tick_ms)
-    }
-
-    /// Dispatches host input; `true` when the app requested a re-render.
-    @discardableResult public func dispatch(_ batch: NvEventBatch) throws -> Bool {
-        var changed: UInt32 = 0; try check(api.pointee.dispatch_events(handle, batch, &changed)); return changed != 0
-    }
-
-    /// Dispatches host input via `dispatch_events_ex`, returning `(changed, NV_INPUT_DISPOSITION_*)`.
-    @discardableResult public func dispatchEx(_ batch: NvEventBatch) throws -> (changed: Bool, disposition: UInt32) {
-        var changed: UInt32 = 0, disp: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
-        try check(api.pointee.dispatch_events_ex(handle, batch, &changed, &disp))
-        return (changed != 0, disp)
-    }
-
     /// Topmost interactive node at `point` (`.null` when none).
     public func hitTest(_ point: CGPoint) throws -> NodeId {
         var raw: UInt32 = 0
@@ -514,7 +491,7 @@ public final class NvRuntimeSession {
         return String(decoding: buf.prefix(min(written, needed)), as: UTF8.self)
     }
 
-    private func check(_ status: Int32) throws {
+    func check(_ status: Int32) throws {
         guard status != Int32(NV_RUNTIME_OK.rawValue) else { return }
         throw NvRuntimeError.status(code: status, message: lastError)
     }

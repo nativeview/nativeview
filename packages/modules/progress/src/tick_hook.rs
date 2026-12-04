@@ -5,38 +5,10 @@
 //! when every progress bar is determinate, indeterminate, finished, or absent, and marks active
 //! rows paint-dirty on due ticks with zero heap allocations.
 
-use nativeview_engine::{FrameTickHook, TickDemand};
+use nativeview_engine::{FrameTickHook, TickDemand, WallClock};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 
 use crate::Progress;
-
-#[derive(Debug, Clone, Copy)]
-enum WallClock {
-    System,
-    OffsetMs(i64),
-}
-
-impl WallClock {
-    #[inline]
-    fn now_epoch_ms(self, now_ms: u64) -> i64 {
-        match self {
-            Self::OffsetMs(base) => base.saturating_add(i64::try_from(now_ms).unwrap_or(i64::MAX)),
-            Self::System => {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let _ = now_ms;
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    i64::try_from(now_ms).unwrap_or(i64::MAX)
-                }
-            }
-        }
-    }
-}
 
 /// Computes the next repaint delay in milliseconds for one timer-interval [`Progress`] row at
 /// `wall_ms` (Unix epoch milliseconds), or `None` when determinate, indeterminate, or finished.
@@ -83,6 +55,7 @@ pub struct ProgressTickHook {
     self_dirty_frame: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for ProgressTickHook {
     fn default() -> Self {
         Self::new()
@@ -90,11 +63,20 @@ impl Default for ProgressTickHook {
 }
 
 impl ProgressTickHook {
-    /// Creates a hook using the system wall clock on native targets.
+    /// Creates a hook using the native system wall clock ([`WallClock::system`]).
+    ///
+    /// On `wasm32`, construct via [`Self::with_wall_clock`] or [`Self::with_epoch_offset_ms`].
+    #[cfg(not(target_arch = "wasm32"))]
     #[inline]
     pub const fn new() -> Self {
+        Self::with_wall_clock(WallClock::system())
+    }
+
+    /// Creates a hook backed by an explicit [`WallClock`] (works on all targets including `wasm32`).
+    #[inline]
+    pub const fn with_wall_clock(clock: WallClock) -> Self {
         Self {
-            clock: WallClock::System,
+            clock,
             last_demand: TickDemand::NextFrame,
             last_tick_wall_ms: None,
             self_dirty_frame: 0,
@@ -105,12 +87,7 @@ impl ProgressTickHook {
     /// `epoch_ms_at_zero + now_ms` (ideal for tests and `wasm32`).
     #[inline]
     pub const fn with_epoch_offset_ms(epoch_ms_at_zero: i64) -> Self {
-        Self {
-            clock: WallClock::OffsetMs(epoch_ms_at_zero),
-            last_demand: TickDemand::NextFrame,
-            last_tick_wall_ms: None,
-            self_dirty_frame: 0,
-        }
+        Self::with_wall_clock(WallClock::offset_ms(epoch_ms_at_zero))
     }
 }
 
@@ -133,9 +110,7 @@ impl FrameTickHook for ProgressTickHook {
                 TickDemand::NextFrame
             };
         }
-        if self.last_demand == TickDemand::Idle
-            || changes.tables.iter().any(|t| t.slot == Progress::slot())
-        {
+        if changes.table(Progress::slot()).is_some() {
             return TickDemand::NextFrame;
         }
         self.last_demand
@@ -201,9 +176,10 @@ mod tests {
     nativeview_test_support::install_counting_allocator!();
 
     #[test]
-    fn progress_tick_hook_cadence_expiry_and_zero_alloc() {
+    fn progress_tick_hook_cadence_no_spurious_wake_expiry_and_zero_alloc() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
+        store.tx().commit_into(&mut changes);
         let mut hook = ProgressTickHook::with_epoch_offset_ms(1_000_000);
 
         // 1. Empty store -> Idle.
@@ -213,8 +189,8 @@ mod tests {
             tx.commit_into(&mut changes);
         }
 
-        // 2. Determinate and indeterminate bars -> Idle.
-        let det_node = {
+        // 2. Determinate and indeterminate bars -> Idle, and unrelated commits NEVER wake!
+        let (det_node, ind_node) = {
             let mut tx = store.tx();
             let a = tx.create();
             let b = tx.create();
@@ -222,13 +198,25 @@ mod tests {
             ProgressRow::write(&mut tx, a, &ProgressRow { value: 0.4, total: 1.0, ..Default::default() });
             ProgressRow::write(&mut tx, b, &ProgressRow { indeterminate: true, timer_start_s: 1_000, timer_end_s: 1_100, ..Default::default() });
             tx.commit_into(&mut changes);
-            a
+            (a, b)
         };
+        assert_eq!(hook.demand_on_commit(&store, &changes), TickDemand::NextFrame);
         {
             let mut tx = store.tx();
             assert_eq!(hook.tick(&mut tx, 0.016, 100), TickDemand::Idle);
             tx.commit_into(&mut changes);
         }
+        {
+            let mut tx = store.tx();
+            let plain = tx.create();
+            tx.set_children(NodeId::ROOT, &[det_node, ind_node, plain]);
+            tx.commit_into(&mut changes);
+        }
+        assert_eq!(
+            hook.demand_on_commit(&store, &changes),
+            TickDemand::Idle,
+            "unrelated commits must never wake determinate Progress rows"
+        );
 
         // 3. Long timer interval (600s) -> 1000ms aligned cadence; medium (60s) -> 500ms; short (10s) -> 250ms.
         assert_eq!(next_progress_tick_ms(false, 1_000, 1_600, 1_000_250), Some(750));

@@ -31,6 +31,7 @@ pub use app::{
 pub use app_module::NvAppModule;
 pub use ext::frame::{
     FrameTickHook, FrameTickRegistry, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
+    WallClock,
 };
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};

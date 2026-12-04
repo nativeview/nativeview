@@ -150,11 +150,27 @@ fn add_remove_tick_hook_slot_waker_survives_priority_and_drop() {
         .expect("add input");
     assert_eq!(wake_count.load(Ordering::Relaxed), 1, "NextFrame hook wakes on add");
 
+    // Adding an AfterMs hook on an idle wake bridge must also trigger wake so hosts arm timers.
+    assert!(rt.wake_bridge().take_pending());
+    let (id_after, _waker_after) = rt
+        .add_tick_hook_with_priority(
+            TickPriority::TIMER,
+            Box::new(DemandHook {
+                demand: Arc::new(Mutex::new(TickDemand::AfterMs(500))),
+                ticks: Arc::new(AtomicU32::new(0)),
+                tag: "after",
+                log: None,
+            }),
+        )
+        .expect("add after");
+    assert_eq!(wake_count.load(Ordering::Relaxed), 2, "AfterMs hook wakes idle host on add");
+    assert!(rt.remove_tick_hook(id_after).expect("remove after"));
+
     // Drain the coalesced pending flag, then wake motion off-tick via its SlotWaker;
     // input must still execute BEFORE motion.
     assert!(rt.wake_bridge().take_pending());
     waker_motion.wake();
-    assert_eq!(wake_count.load(Ordering::Relaxed), 2);
+    assert_eq!(wake_count.load(Ordering::Relaxed), 3);
     let out = rt.tick_ex(0.016, 100).expect("tick_ex");
     assert_eq!(out.demand, TickDemand::NextFrame);
     assert_eq!(*log.lock().unwrap(), vec!["input", "motion"]);
