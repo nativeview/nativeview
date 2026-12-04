@@ -1,0 +1,1147 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version without leading v (e.g. 0.1.0 or 0.1.0-rc.1)'
+        required: true
+        type: string
+      dry_run:
+        description: 'Run Stage 1-2 verification and packaging without publishing'
+        required: false
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+# Deny-all at workflow root; every job grants only its minimal required scope.
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Stage 1: Preflight Gate (semver, version parity, codegen, upstream dioxus,
+  #          Layer-0 cargo package without --no-verify, npm & pub dry-runs)
+  # ---------------------------------------------------------------------------
+  verify-and-codegen:
+    name: Stage 1 · Verify & Codegen
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve & validate strict SemVer tag
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="v${INPUT_VERSION#v}"
+            DRY_RUN="${INPUT_DRY_RUN:-true}"
+          else
+            TAG="$REF_NAME"
+            DRY_RUN="false"
+          fi
+
+          if ! [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' failed strict SemVer validation."
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE="true"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "prerelease=$PRERELEASE"
+            echo "dry_run=$DRY_RUN"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release tag=$TAG version=$VERSION prerelease=$PRERELEASE dry_run=$DRY_RUN"
+
+      - name: Verify cross-ecosystem version parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/check-release-versions.py --version "${{ steps.meta.outputs.version }}"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+
+      - name: Materialize and verify ABI codegen
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          cargo xtask codegen abi --check
+
+      - name: Run architectural invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p nativeview-arch-invariants
+
+      - name: Verify upstream dioxus-core compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/check-upstream-dioxus.sh
+
+      - name: Verify Layer-0 crates with full cargo package (no --no-verify)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for crate in \
+            nativeview-abi-macros \
+            nativeview-dioxus-macros \
+            nativeview-hash \
+            nativeview-i18n \
+            nativeview-module-build \
+            nativeview-timer; do
+            echo "Packaging Layer-0 crate: $crate"
+            cargo package --locked -p "$crate"
+          done
+
+      - name: Dry-run npm packaging & import hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/publish-npm.sh --version "${{ steps.meta.outputs.version }}" --dry-run
+
+      - name: Dry-run pub.dev packaging & .pubignore checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/publish-pub.sh --version "${{ steps.meta.outputs.version }}" --dry-run --skip-codegen
+
+  # ---------------------------------------------------------------------------
+  # Stage 2: Native Matrix, XCFramework, Unified SDK, and npm Staging
+  # ---------------------------------------------------------------------------
+  build-cli:
+    name: Stage 2 · CLI (${{ matrix.target }})
+    needs: verify-and-codegen
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive_ext: tar.xz
+            bin_name: nv
+          - target: x86_64-apple-darwin
+            os: macos-14
+            archive_ext: tar.xz
+            bin_name: nv
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            archive_ext: tar.xz
+            bin_name: nv
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            archive_ext: tar.xz
+            bin_name: nv
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive_ext: zip
+            bin_name: nv.exe
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+
+      - name: Build nativeview-cli (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p nativeview-cli --target "${{ matrix.target }}"
+
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          set -euo pipefail
+          BIN_PATH="target/${TARGET}/release/${BIN_NAME}"
+          strip "$BIN_PATH" || true
+          mkdir -p "dist/release" "dist/cli-bin/${TARGET}"
+          cp "$BIN_PATH" "dist/cli-bin/${TARGET}/${BIN_NAME}"
+          STAGE_DIR="dist/stage/nv-v${VERSION}-${TARGET}"
+          mkdir -p "$STAGE_DIR"
+          cp "$BIN_PATH" "${STAGE_DIR}/${BIN_NAME}"
+          [ -f LICENSE ] && cp LICENSE "$STAGE_DIR/" || true
+          [ -f README.md ] && cp README.md "$STAGE_DIR/" || true
+          tar -cJf "dist/release/nv-v${VERSION}-${TARGET}.tar.xz" -C "dist/stage" "nv-v${VERSION}-${TARGET}"
+
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $binPath = "target/$env:TARGET/release/$env:BIN_NAME"
+          New-Item -ItemType Directory -Force -Path "dist/release", "dist/cli-bin/$env:TARGET", "dist/stage/nv-v$env:VERSION-$env:TARGET" | Out-Null
+          Copy-Item $binPath "dist/cli-bin/$env:TARGET/$env:BIN_NAME"
+          Copy-Item $binPath "dist/stage/nv-v$env:VERSION-$env:TARGET/$env:BIN_NAME"
+          if (Test-Path LICENSE) { Copy-Item LICENSE "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
+          if (Test-Path README.md) { Copy-Item README.md "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
+          Compress-Archive -Path "dist/stage/nv-v$env:VERSION-$env:TARGET/*" -DestinationPath "dist/release/nv-v$env:VERSION-$env:TARGET.zip" -Force
+
+      - name: Upload CLI release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+      - name: Upload raw CLI binary for npm staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin-${{ matrix.target }}
+          path: dist/cli-bin/${{ matrix.target }}/*
+          if-no-files-found: error
+
+  build-xcframework:
+    name: Stage 2 · Apple NvRuntime.xcframework
+    needs: verify-and-codegen
+    runs-on: macos-14
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (Apple targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios, aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: xcframework
+
+      - name: Materialize ABI headers & build NvRuntime.xcframework
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          mkdir -p dist/xcframework
+          scripts/build-xcframework.sh --out dist/xcframework
+          test -f dist/xcframework/NvRuntime.xcframework.zip
+          if [ ! -f dist/xcframework/NvRuntime.xcframework.zip.sha256 ]; then
+            shasum -a 256 dist/xcframework/NvRuntime.xcframework.zip | awk '{print $1}' > dist/xcframework/NvRuntime.xcframework.zip.sha256
+          fi
+
+      - name: Upload XCFramework artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-xcframework
+          path: |
+            dist/xcframework/NvRuntime.xcframework.zip
+            dist/xcframework/NvRuntime.xcframework.zip.sha256
+          if-no-files-found: error
+
+  build-runtimes:
+    name: Stage 2 · Runtimes (${{ matrix.target }})
+    needs: verify-and-codegen
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            kind: unix-desktop
+          - target: x86_64-apple-darwin
+            os: macos-14
+            kind: unix-desktop
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            kind: unix-desktop
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            kind: unix-desktop
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            kind: windows-desktop
+          - target: android-all
+            os: ubuntu-22.04
+            kind: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (desktop)
+        if: matrix.kind != 'android'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Rust toolchain (Android 4-ABI)
+        if: matrix.kind == 'android'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android, armv7-linux-androideabi, i686-linux-android
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: runtimes-${{ matrix.target }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config zstd clang
+
+      - name: Install zstd on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+
+      - name: Setup Android NDK (android-all)
+        if: matrix.kind == 'android'
+        uses: android-actions/setup-android@v3
+
+      - name: Materialize ABI headers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+
+      - name: Build & package Unix desktop runtime and nv-skia-shell
+        if: matrix.kind == 'unix-desktop'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p nativeview-runtime --target "$TARGET"
+          cargo build --locked --release -p nativeview-skia-shell --target "$TARGET"
+
+          mkdir -p dist/release
+          RT_STAGE="dist/stage/libnv_runtime-v${VERSION}-${TARGET}"
+          mkdir -p "${RT_STAGE}/include"
+          cp "target/${TARGET}/release/libnv_runtime.a" "${RT_STAGE}/"
+          for ext in dylib so; do
+            if [ -f "target/${TARGET}/release/libnv_runtime.${ext}" ]; then
+              cp "target/${TARGET}/release/libnv_runtime.${ext}" "${RT_STAGE}/"
+            fi
+          done
+          cp packages/core/host-cxx/include/nv/generated/nv_abi.generated.h "${RT_STAGE}/include/"
+          tar --zstd -cf "dist/release/libnv_runtime-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "libnv_runtime-v${VERSION}-${TARGET}"
+
+          SKIA_STAGE="dist/stage/nv-skia-shell-v${VERSION}-${TARGET}"
+          mkdir -p "$SKIA_STAGE"
+          cp "target/${TARGET}/release/nv-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
+          tar --zstd -cf "dist/release/nv-skia-shell-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "nv-skia-shell-v${VERSION}-${TARGET}"
+
+      - name: Build & package Windows runtime, nv-skia-shell, and nv_accessibility_windows
+        if: matrix.kind == 'windows-desktop'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo build --locked --release -p nativeview-runtime --target $env:TARGET
+          cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET
+          cargo build --locked --release -p nativeview-accessibility-windows --target $env:TARGET
+
+          New-Item -ItemType Directory -Force -Path "dist/release" | Out-Null
+
+          $rtStage = "dist/stage/libnv_runtime-v$env:VERSION-$env:TARGET"
+          New-Item -ItemType Directory -Force -Path "$rtStage/include" | Out-Null
+          foreach ($f in @("nv_runtime.lib", "nv_runtime.dll", "nv_runtime.dll.lib")) {
+            $src = "target/$env:TARGET/release/$f"
+            if (Test-Path $src) { Copy-Item $src "$rtStage/$f" }
+          }
+          Copy-Item "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h" "$rtStage/include/"
+          Compress-Archive -Path "$rtStage/*" -DestinationPath "dist/release/libnv_runtime-v$env:VERSION-$env:TARGET.zip" -Force
+
+          $skiaStage = "dist/stage/nv-skia-shell-v$env:VERSION-$env:TARGET"
+          New-Item -ItemType Directory -Force -Path $skiaStage | Out-Null
+          Copy-Item "target/$env:TARGET/release/nv-skia-shell.exe" "$skiaStage/nv-skia-shell.exe"
+          Compress-Archive -Path "$skiaStage/*" -DestinationPath "dist/release/nv-skia-shell-v$env:VERSION-$env:TARGET.zip" -Force
+
+          $a11yStage = "dist/stage/nv_accessibility_windows-v$env:VERSION-$env:TARGET"
+          New-Item -ItemType Directory -Force -Path $a11yStage | Out-Null
+          foreach ($f in @("nv_accessibility_windows.dll", "nv_accessibility_windows.dll.lib")) {
+            $src = "target/$env:TARGET/release/$f"
+            if (Test-Path $src) { Copy-Item $src "$a11yStage/$f" }
+          }
+          Compress-Archive -Path "$a11yStage/*" -DestinationPath "dist/release/nv_accessibility_windows-v$env:VERSION-$env:TARGET.zip" -Force
+
+      - name: Build & package Android 4-ABI runtime archive
+        if: matrix.kind == 'android'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK_HOME" ]; then
+            sdkmanager --install "ndk;27.2.12479018"
+            NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+          fi
+          TOOLCHAIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="${TOOLCHAIN}:${PATH}"
+
+          STAGE="dist/stage/libnv_runtime-v${VERSION}-android-all"
+          mkdir -p dist/release "$STAGE/lib"
+
+          declare -A ABI_MAP=(
+            ["aarch64-linux-android"]="arm64-v8a:aarch64-linux-android24-clang"
+            ["x86_64-linux-android"]="x86_64:x86_64-linux-android24-clang"
+            ["armv7-linux-androideabi"]="armeabi-v7a:armv7a-linux-androideabi24-clang"
+            ["i686-linux-android"]="x86:i686-linux-android24-clang"
+          )
+
+          for target in aarch64-linux-android x86_64-linux-android armv7-linux-androideabi i686-linux-android; do
+            IFS=':' read -r abi cc_bin <<< "${ABI_MAP[$target]}"
+            target_upper="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
+            export "CARGO_TARGET_${target_upper}_LINKER=${TOOLCHAIN}/${cc_bin}"
+            export "CC_${target//-/_}=${TOOLCHAIN}/${cc_bin}"
+            export "AR_${target//-/_}=${TOOLCHAIN}/llvm-ar"
+
+            cargo build --locked --release -p nativeview-runtime --target "$target"
+            mkdir -p "${STAGE}/lib/${abi}" "${STAGE}/jniLibs/${abi}"
+            cp "target/${target}/release/libnv_runtime.a" "${STAGE}/lib/${abi}/"
+
+            if [ -f hosts/android-shell/CMakeLists.txt ]; then
+              cmake -S hosts/android-shell -B "build/android-shell-${abi}" -G Ninja \
+                -DCMAKE_TOOLCHAIN_FILE="${NDK_HOME}/build/cmake/android.toolchain.cmake" \
+                -DANDROID_ABI="${abi}" \
+                -DANDROID_PLATFORM=android-24 \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a"
+              cmake --build "build/android-shell-${abi}"
+              find "build/android-shell-${abi}" -name 'libnv_android_shell.so' -exec cp {} "${STAGE}/jniLibs/${abi}/" \;
+            fi
+          done
+
+          tar --zstd -cf "dist/release/libnv_runtime-v${VERSION}-android-all.tar.zst" -C dist/stage "libnv_runtime-v${VERSION}-android-all"
+
+      - name: Upload runtime release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-runtimes-${{ matrix.target }}
+          path: dist/release/*
+          if-no-files-found: error
+
+  build-sdk:
+    name: Stage 2 · Unified SDK (.tar.gz + .tar.zst)
+    needs: [verify-and-codegen, build-xcframework, build-runtimes]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install zstd
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Download prebuilt archives for sdk-manifest.json checksums
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-{xcframework,runtimes-*}
+          merge-multiple: true
+          path: dist/prebuilt-inputs
+
+      - name: Package unified SDK tarballs
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          NV_RELEASE_ARTIFACTS_DIR: ${{ github.workspace }}/dist/prebuilt-inputs
+        run: |
+          set -euo pipefail
+          mkdir -p dist/sdk
+          scripts/package-sdk.sh --version "$VERSION" --out dist/sdk
+          test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.gz"
+          test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.zst"
+
+      - name: Upload SDK release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-sdk
+          path: |
+            dist/sdk/nativeview-sdk-v*.tar.gz
+            dist/sdk/nativeview-sdk-v*.tar.zst
+          if-no-files-found: error
+
+  build-npm-stage:
+    name: Stage 2 · npm Dist & Platform Staging
+    needs: [verify-and-codegen, build-cli, build-xcframework]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Download CLI binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cli-bin-*
+          path: dist/cli-raw
+
+      - name: Download XCFramework checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: release-xcframework
+          path: dist/xcframework
+
+      - name: Stage npm tarballs & verify import/dist hygiene
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          mkdir -p dist/cli-binaries dist/npm-stage
+          for dir in dist/cli-raw/cli-bin-*; do
+            triple="${dir##*cli-bin-}"
+            mkdir -p "dist/cli-binaries/${triple}"
+            cp -R "${dir}/." "dist/cli-binaries/${triple}/"
+          done
+          export NV_XCFRAMEWORK_SHA256
+          NV_XCFRAMEWORK_SHA256="$(tr -d '[:space:]' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
+          scripts/publish-npm.sh \
+            --version "$VERSION" \
+            --dry-run \
+            --cli-artifacts-dir dist/cli-binaries \
+            --out-dir dist/npm-stage
+
+      - name: Upload staged npm tarballs
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-stage
+          path: dist/npm-stage/*.tgz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Stage 3: GitHub Release, SHA256SUMS.txt & SLSA L3 Provenance Attestation
+  # ---------------------------------------------------------------------------
+  github-release:
+    name: Stage 3 · GitHub Release & Provenance
+    needs: [verify-and-codegen, build-cli, build-xcframework, build-runtimes, build-sdk, build-npm-stage]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout (installers)
+        uses: actions/checkout@v4
+
+      - name: Download all Stage 2 release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Collect installers & generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/installers/nativeview-installer.sh release-assets/nativeview-installer.sh
+          cp scripts/installers/nativeview-installer.ps1 release-assets/nativeview-installer.ps1
+          rm -f release-assets/*.sha256 release-assets/SHA256SUMS.txt
+          (
+            cd release-assets
+            find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
+
+      - name: Upload SHA256SUMS.txt for downstream jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-checksums
+          path: release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Attest SLSA build provenance for every release archive
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/*.tar.xz
+            release-assets/*.tar.zst
+            release-assets/*.tar.gz
+            release-assets/*.zip
+
+      - name: Create or update GitHub Release (idempotent)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify-and-codegen.outputs.tag }}
+          PRERELEASE: ${{ needs.verify-and-codegen.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          RELEASE_JSON=""
+          IS_DRAFT="false"
+          EXISTING_ASSETS=""
+
+          if RELEASE_JSON="$(gh release view "$TAG" --json isDraft,assets 2>/dev/null)"; then
+            IS_DRAFT="$(python3 -c 'import json,sys; print(str(json.loads(sys.stdin.read()).get("isDraft", False)).lower())' <<< "$RELEASE_JSON")"
+            EXISTING_ASSETS="$(python3 -c 'import json,sys; print("\n".join(a["name"] for a in json.loads(sys.stdin.read()).get("assets", [])))' <<< "$RELEASE_JSON")"
+            echo "Release $TAG already exists (isDraft=$IS_DRAFT)."
+          else
+            CREATE_FLAGS=(--draft --title "NativeView ${TAG}" --generate-notes)
+            if [ "$PRERELEASE" = "true" ]; then
+              CREATE_FLAGS+=(--prerelease)
+            fi
+            gh release create "$TAG" "${CREATE_FLAGS[@]}"
+            IS_DRAFT="true"
+            echo "Created draft release $TAG."
+          fi
+
+          for asset in release-assets/*; do
+            name="$(basename "$asset")"
+            if [ "$IS_DRAFT" = "true" ]; then
+              gh release upload "$TAG" "$asset" --clobber
+            elif grep -Fxq "$name" <<< "$EXISTING_ASSETS"; then
+              echo "Skipping already-published asset: $name"
+            else
+              gh release upload "$TAG" "$asset"
+            fi
+          done
+
+          if [ "$IS_DRAFT" = "true" ]; then
+            EDIT_FLAGS=(--draft=false)
+            if [ "$PRERELEASE" = "true" ]; then
+              EDIT_FLAGS+=(--prerelease)
+            fi
+            gh release edit "$TAG" "${EDIT_FLAGS[@]}"
+            echo "Published GitHub Release $TAG."
+          fi
+
+  # ---------------------------------------------------------------------------
+  # Stage 4: Multi-Registry Publishing (gated on `environment: release`)
+  # ---------------------------------------------------------------------------
+  publish-crates:
+    name: Stage 4a · crates.io (OIDC)
+    needs: [verify-and-codegen, github-release]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Detect crates.io auth mode (OIDC vs RC bootstrap token)
+        id: auth-mode
+        shell: bash
+        env:
+          BOOTSTRAP_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "$BOOTSTRAP_TOKEN" ]; then
+            echo "use_oidc=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "use_oidc=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Authenticate to crates.io via OIDC Trusted Publishing
+        id: crates-auth
+        if: steps.auth-mode.outputs.use_oidc == 'true'
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish workspace crates in topological order
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN || steps.crates-auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::Neither OIDC token nor CRATES_IO_BOOTSTRAP_TOKEN is available."
+            exit 1
+          fi
+          scripts/publish-crates.sh --version "$VERSION"
+
+  publish-maven:
+    name: Stage 4b · Maven Central (21 Artifacts + Readiness Poll)
+    needs: [verify-and-codegen, github-release, build-runtimes]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check Maven Central idempotency before building
+        id: maven-check
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          HOST_POM="https://repo1.maven.org/maven2/io/github/nativeview/nativeview-host-java/${VERSION}/nativeview-host-java-${VERSION}.pom"
+          STD_POM="https://repo1.maven.org/maven2/io/github/nativeview/nativeview-standard-android/${VERSION}/nativeview-standard-android-${VERSION}.pom"
+          HOST_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "$HOST_POM" || echo 000)"
+          STD_CODE="$(curl -sS -o /dev/null -w '%{http_code}' "$STD_POM" || echo 000)"
+          if [ "$HOST_CODE" = "200" ] && [ "$STD_CODE" = "200" ]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            echo "Maven Central already serves version ${VERSION}; skipping Gradle upload."
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup JDK 21
+        if: steps.maven-check.outputs.already_published != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Setup Android SDK & NDK
+        if: steps.maven-check.outputs.already_published != 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Rust toolchain (for ABI codegen)
+        if: steps.maven-check.outputs.already_published != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download Android 4-ABI runtime archive
+        if: steps.maven-check.outputs.already_published != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-runtimes-android-all
+          path: dist/android-runtime
+
+      - name: Publish and release to Maven Central
+        if: steps.maven-check.outputs.already_published != 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+          cargo xtask codegen abi
+          mkdir -p dist/android-unpacked
+          tar --zstd -xf "dist/android-runtime/libnv_runtime-v${VERSION}-android-all.tar.zst" -C dist/android-unpacked
+          export NV_ANDROID_RUNTIME_DIR
+          NV_ANDROID_RUNTIME_DIR="${PWD}/dist/android-unpacked/libnv_runtime-v${VERSION}-android-all"
+          ./gradlew -c gradle/publish-settings.gradle.kts publishAndReleaseToMavenCentral --no-daemon
+
+      - name: Poll repo1.maven.org for HTTP 200 propagation (up to 25 min)
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          URLS=(
+            "https://repo1.maven.org/maven2/io/github/nativeview/nativeview-host-java/${VERSION}/nativeview-host-java-${VERSION}.pom"
+            "https://repo1.maven.org/maven2/io/github/nativeview/nativeview-standard-android/${VERSION}/nativeview-standard-android-${VERSION}.pom"
+          )
+          MAX_SECONDS=1500
+          START_TS="$(date +%s)"
+          DELAY=15
+
+          while true; do
+            ALL_OK="true"
+            for url in "${URLS[@]}"; do
+              code="$(curl -sS -o /dev/null -w '%{http_code}' "$url" || echo 000)"
+              echo "Maven Central check ${url} -> HTTP ${code}"
+              if [ "$code" != "200" ]; then
+                ALL_OK="false"
+              fi
+            done
+            if [ "$ALL_OK" = "true" ]; then
+              echo "Maven Central propagation confirmed for ${VERSION}."
+              break
+            fi
+            ELAPSED=$(( $(date +%s) - START_TS ))
+            if [ "$ELAPSED" -ge "$MAX_SECONDS" ]; then
+              echo "::error::Timed out after ${ELAPSED}s waiting for Maven Central propagation of ${VERSION}."
+              exit 1
+            fi
+            sleep "$DELAY"
+            if [ "$DELAY" -lt 60 ]; then
+              DELAY=$(( DELAY * 2 ))
+              [ "$DELAY" -gt 60 ] && DELAY=60
+            fi
+          done
+
+  publish-swift-mirror:
+    name: Stage 4c · SwiftPM Mirror (nativeview-swift)
+    needs: [verify-and-codegen, github-release, build-xcframework]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mint GitHub App token for nativeview-swift
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: nativeview
+          repositories: nativeview-swift
+
+      - name: Setup Rust toolchain (for ABI codegen)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Download XCFramework archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-xcframework
+          path: dist/xcframework
+
+      - name: Stage & push nativeview-swift tag (idempotent)
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          MIRROR_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          REMOTE_URL="https://x-access-token:${MIRROR_TOKEN}@github.com/nativeview/nativeview-swift.git"
+
+          if git ls-remote --exit-code --tags "$REMOTE_URL" "refs/tags/${VERSION}" >/dev/null 2>&1; then
+            echo "Tag ${VERSION} already exists on nativeview/nativeview-swift; skipping push (idempotent)."
+            exit 0
+          fi
+
+          cargo xtask codegen abi
+          python3 scripts/stage-swift-mirror.py \
+            --version "$VERSION" \
+            --xcframework-zip dist/xcframework/NvRuntime.xcframework.zip \
+            --out dist/nativeview-swift-staged
+
+          git clone "$REMOTE_URL" dist/nativeview-swift-repo
+          (
+            cd dist/nativeview-swift-repo
+            git config user.name "nativeview-release-bot[bot]"
+            git config user.email "release-bot@nativeview.dev"
+            find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+            cp -R ../nativeview-swift-staged/. .
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "Release ${VERSION}"
+            fi
+            git tag -a "${VERSION}" -m "NativeView SwiftPM ${VERSION}"
+            git push origin HEAD
+            git push origin "refs/tags/${VERSION}"
+          )
+
+  publish-pub:
+    name: Stage 4d · pub.dev (OIDC)
+    needs: [verify-and-codegen, github-release]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (for ABI codegen)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+
+      - name: Materialize generated Dart files & publish 13 packages
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          scripts/publish-pub.sh --version "$VERSION" --skip-codegen
+
+  publish-npm:
+    name: Stage 4f · npm (@nativeview/*, OIDC)
+    needs: [verify-and-codegen, github-release, publish-maven, build-cli, build-xcframework]
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (for ABI codegen)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js 22 & npm >= 11.5.1
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Upgrade npm CLI for OIDC Trusted Publishing
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install -g 'npm@^11.5.1'
+          npm --version
+
+      - name: Download CLI binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cli-bin-*
+          path: dist/cli-raw
+
+      - name: Download XCFramework checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: release-xcframework
+          path: dist/xcframework
+
+      - name: Publish 16 @nativeview/* packages via OIDC + Provenance
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo xtask codegen abi
+          mkdir -p dist/cli-binaries
+          for dir in dist/cli-raw/cli-bin-*; do
+            triple="${dir##*cli-bin-}"
+            mkdir -p "dist/cli-binaries/${triple}"
+            cp -R "${dir}/." "dist/cli-binaries/${triple}/"
+          done
+          export NV_XCFRAMEWORK_SHA256
+          NV_XCFRAMEWORK_SHA256="$(tr -d '[:space:]' < dist/xcframework/NvRuntime.xcframework.zip.sha256)"
+          scripts/publish-npm.sh \
+            --version "$VERSION" \
+            --cli-artifacts-dir dist/cli-binaries
+
+  publish-homebrew:
+    name: Stage 4e · Homebrew Tap (after all registries)
+    needs:
+      - verify-and-codegen
+      - github-release
+      - publish-crates
+      - publish-maven
+      - publish-swift-mirror
+      - publish-pub
+      - publish-npm
+    if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' && needs.verify-and-codegen.outputs.prerelease != 'true' }}
+    runs-on: ubuntu-22.04
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Mint GitHub App token for homebrew-tap
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: nativeview
+          repositories: homebrew-tap
+
+      - name: Download SHA256SUMS.txt
+        uses: actions/download-artifact@v4
+        with:
+          name: release-checksums
+          path: dist/checksums
+
+      - name: Update nativeview/homebrew-tap Formula/nativeview.rb (idempotent)
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+          TAP_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          TAP_URL="https://x-access-token:${TAP_TOKEN}@github.com/nativeview/homebrew-tap.git"
+          git clone "$TAP_URL" dist/homebrew-tap
+          mkdir -p dist/homebrew-tap/Formula
+
+          python3 scripts/update-homebrew-formula.py \
+            --version "$VERSION" \
+            --checksums dist/checksums/SHA256SUMS.txt \
+            --out dist/homebrew-tap/Formula/nativeview.rb
+
+          (
+            cd dist/homebrew-tap
+            git config user.name "nativeview-release-bot[bot]"
+            git config user.email "release-bot@nativeview.dev"
+            if git diff --quiet -- Formula/nativeview.rb && [ -z "$(git status --porcelain -- Formula/nativeview.rb)" ]; then
+              echo "Formula/nativeview.rb already up to date for ${VERSION}; skipping push."
+              exit 0
+            fi
+            git add Formula/nativeview.rb
+            git commit -m "nativeview ${VERSION}"
+            git push origin HEAD
+          )
+
+  # ---------------------------------------------------------------------------
+  # Stage 5: Clean-Room Consumer Smoke Verification (Linux + macOS)
+  # ---------------------------------------------------------------------------
+  smoke-release:
+    name: Stage 5 · Clean-Room Consumer Smoke (${{ matrix.os }})
+    needs:
+      - verify-and-codegen
+      - github-release
+      - publish-crates
+      - publish-maven
+      - publish-swift-mirror
+      - publish-pub
+      - publish-npm
+      - publish-homebrew
+    if: >-
+      ${{
+        !failure() && !cancelled() &&
+        needs.verify-and-codegen.outputs.dry_run != 'true' &&
+        needs.publish-crates.result == 'success' &&
+        needs.publish-maven.result == 'success' &&
+        needs.publish-swift-mirror.result == 'success' &&
+        needs.publish-pub.result == 'success' &&
+        needs.publish-npm.result == 'success' &&
+        (needs.publish-homebrew.result == 'success' || needs.publish-homebrew.result == 'skipped')
+      }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+    steps:
+      - name: Checkout (smoke script only)
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run clean-room consumer smoke suite
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          scripts/smoke-release.sh --version "$VERSION"
