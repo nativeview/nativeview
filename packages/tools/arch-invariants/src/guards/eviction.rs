@@ -157,17 +157,24 @@ fn scan_non_rust_node_kind_enum(
     for (line_idx, line) in code_no_strings.lines().enumerate() {
         let ln = line_idx + 1;
         let toks: Vec<&str> = ident_tokens(line).collect();
+        let mut scan_from = 0usize;
         if !in_enum_body {
             let has_enum_node_kind = toks.windows(2).any(|w| w == ["enum", "NodeKind"])
                 || toks.windows(3).any(|w| w == ["enum", "class", "NodeKind"]);
             if has_enum_node_kind {
                 awaiting_brace = true;
+                if let Some(pos) = line.find("NodeKind") {
+                    scan_from = pos + "NodeKind".len();
+                }
             }
         }
         if awaiting_brace || in_enum_body {
             let mut body_start = if in_enum_body { Some(0usize) } else { None };
-            for (idx, ch) in line.char_indices() {
-                if ch == '{' {
+            for (rel_idx, ch) in line[scan_from..].char_indices() {
+                let idx = scan_from + rel_idx;
+                if ch == ';' && awaiting_brace && !in_enum_body {
+                    awaiting_brace = false;
+                } else if ch == '{' {
                     if awaiting_brace && !in_enum_body {
                         in_enum_body = true;
                         awaiting_brace = false;

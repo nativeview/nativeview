@@ -1,4 +1,4 @@
-//! `Scroll`, `TextInput`, and `Link` sparse tables.
+//! `Scroll` and `TextInput` sparse tables.
 
 use nve_store::{NveTable, Str, WordEnum};
 

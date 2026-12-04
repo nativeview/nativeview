@@ -418,3 +418,27 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
     assert!(renderer.plugin_inline_css(n1).is_none());
     assert!(renderer.plugin_inner_html(n1).is_none());
 }
+
+#[test]
+fn is_safe_web_url_is_zero_alloc_on_normal_urls() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, allocs) = count_allocs(|| {
+        assert!(nve_backend_web::is_safe_web_url(black_box("https://example.com/docs")));
+        assert!(nve_backend_web::is_safe_web_url(black_box("http://localhost:8080/a")));
+        assert!(nve_backend_web::is_safe_web_url(black_box("mailto:hi@example.com")));
+        assert!(nve_backend_web::is_safe_web_url(black_box("/docs/start")));
+        assert!(nve_backend_web::is_safe_web_url(black_box("  https://example.com  ")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("javascript:alert(1)")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("data:text/html,<script>")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("data:image/svg+xml,<svg>")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("vbscript:msgbox(1)")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("file:///etc/passwd")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("//evil.com")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("/\\evil.com")));
+        assert!(!nve_backend_web::is_safe_web_url(black_box("   ")));
+    });
+    assert_eq!(allocs, 0, "is_safe_web_url must perform 0 heap allocations on non-smuggled URLs");
+    // Control-char-smuggled URLs fall back to Cow::Owned and are still rejected.
+    assert!(!nve_backend_web::is_safe_web_url("java\tscript:alert(1)"));
+    assert!(!nve_backend_web::is_safe_web_url("java\nscript:alert(1)"));
+}

@@ -607,7 +607,6 @@ pub fn is_native_tag(tag: &str) -> bool {
             | "text"
             | "span"
             | "p"
-            | "a"
             | "pressable"
             | "button"
             | "scrollview"

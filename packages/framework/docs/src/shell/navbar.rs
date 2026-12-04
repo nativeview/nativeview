@@ -416,16 +416,22 @@ pub fn DocsNavbar() -> Element {
                 }
 
                 if let Some(repo_url) = github_url {
-                    pressable {
-                        test_id: "docs-github-link",
-                        nve_show_on: ShowOn(MediaQuery::min_width(960)),
-                        accessibility_role: "link",
-                        accessibility_label: "GitHub repository",
-                        nve_table: nve_ui::link_href_attr(repo_url),
-                        nve_style: github_style,
-                        text {
-                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
-                            "GitHub"
+                    {
+                        let ext_listeners = nve_ui::external_link_listeners(&repo_url);
+                        rsx! {
+                            pressable {
+                                test_id: "docs-github-link",
+                                nve_show_on: ShowOn(MediaQuery::min_width(960)),
+                                accessibility_role: "link",
+                                accessibility_label: "GitHub repository",
+                                nve_table: nve_ui::link_href_attr(repo_url),
+                                nve_style: github_style,
+                                ..ext_listeners,
+                                text {
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
+                                    "GitHub"
+                                }
+                            }
                         }
                     }
                 }

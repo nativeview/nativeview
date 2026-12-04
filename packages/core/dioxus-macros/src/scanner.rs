@@ -155,7 +155,6 @@ pub(crate) fn is_native_tag(tag: &str) -> bool {
             | "text"
             | "span"
             | "p"
-            | "a"
             | "pressable"
             | "button"
             | "scrollview"
@@ -491,5 +490,10 @@ mod tests {
         assert!(is_native_tag("view"));
         assert!(is_native_tag("text"));
         assert!(is_native_tag("scrollview"));
+    }
+
+    #[test]
+    fn a_is_not_a_builtin_native_tag() {
+        assert!(!is_native_tag("a"), "`a` is a standalone `nve-linking` component (`Link`), not a native tag");
     }
 }

@@ -121,7 +121,7 @@ impl WebBackend {
                 } else {
                     (existing, false)
                 };
-                self.sync_full_element(store, nid, &el, tag);
+                self.sync_full_element(store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();
                 }

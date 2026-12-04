@@ -159,12 +159,11 @@ pub fn PageFooter() -> Element {
             if let Some(url) = edit_url {
                 view {
                     nve_style: TypedStyle::new().flex_row(),
-                    pressable {
-                        test_id: "docs-edit-link",
-                        accessibility_role: "link",
-                        accessibility_label: "Edit this page on GitHub",
-                        nve_table: nve_ui::link_href_attr(url),
-                        nve_style: edit_style,
+                    nve_ui::Link {
+                        test_id: Some("docs-edit-link".to_owned()),
+                        accessibility_label: Some("Edit this page on GitHub".to_owned()),
+                        href: url,
+                        nve_style: Some(edit_style),
                         text {
                             nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(500).color(theme.text.link),
                             "Edit this page on GitHub ↗"

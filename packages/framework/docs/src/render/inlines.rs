@@ -228,6 +228,8 @@ fn InlineNodeView(
             );
 
             let is_hard_nav = internal_target.is_none();
+            #[cfg(not(target_arch = "wasm32"))]
+            let external_href = is_hard_nav.then(|| href.clone());
             let link_table = TableAttr::chain(
                 nve_ui::link_href_attr(href),
                 crate::render::html_hard_nav_attr(is_hard_nav),
@@ -242,6 +244,11 @@ fn InlineNodeView(
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
+                        } else {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(ref ext_url) = external_href {
+                                nve_ui::open_external_url(ext_url);
+                            }
                         }
                     },
                     if has_children {
@@ -282,6 +289,8 @@ fn InlineNodeView(
                 false,
             );
             let is_hard_nav = internal_target.is_none();
+            #[cfg(not(target_arch = "wasm32"))]
+            let external_href = is_hard_nav.then(|| href.clone());
             let link_table = TableAttr::chain(
                 nve_ui::link_href_attr(href),
                 crate::render::html_hard_nav_attr(is_hard_nav),
@@ -294,6 +303,11 @@ fn InlineNodeView(
                     onpress: move |_| {
                         if let Some((route, anchor)) = internal_target.clone() {
                             navigate_to_target(state, route, anchor);
+                        } else {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if let Some(ref ext_url) = external_href {
+                                nve_ui::open_external_url(ext_url);
+                            }
                         }
                     },
                     text {

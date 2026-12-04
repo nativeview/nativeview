@@ -10,10 +10,11 @@ pub fn is_safe_web_url(url: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    let cleaned: String = trimmed
-        .chars()
-        .filter(|&c| !matches!(c, '\t' | '\n' | '\r'))
-        .collect();
+    let cleaned: std::borrow::Cow<'_, str> = if trimmed.bytes().any(|b| matches!(b, b'\t' | b'\n' | b'\r')) {
+        std::borrow::Cow::Owned(trimmed.chars().filter(|&c| !matches!(c, '\t' | '\n' | '\r')).collect())
+    } else {
+        std::borrow::Cow::Borrowed(trimmed)
+    };
     if cleaned.is_empty() {
         return false;
     }

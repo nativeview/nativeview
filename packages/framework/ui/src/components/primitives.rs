@@ -5,9 +5,11 @@
 //! `nve.progress`, `nve.date_text`, `nve.chart`) via value-keyed [`table_attr`] and composes
 //! caller [`TableAttr`]s via [`TableAttr::chain_opt`] with zero extra wrapper nodes.
 
-use dioxus_core::EventHandler;
+use std::sync::Arc;
+
+use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
-use nve_abi::ColorRgba;
+use nve_abi::{ColorRgba, SurfaceToken};
 pub use nve_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartHeatmapCell, ChartKind, ChartPalette, ChartPoint,
     ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
@@ -16,12 +18,15 @@ pub use nve_charts::{
 use nve_charts::ChartRow;
 use nve_date_text::DateTextRow;
 pub use nve_date_text::DateTextMode;
+use nve_dioxus::dioxus_elements::events as nve_events;
 use nve_dioxus::prelude::*;
 use nve_gauge::GaugeRow;
 pub use nve_gauge::GaugeStyle;
 use nve_image::ImageRow;
 pub use nve_image::{ImageFit, ImageSampling, ImageSrc};
-pub use nve_linking::{LinkRel, LinkRow, LinkTarget};
+use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
+use nve_linking::DirectLinkingClient;
+pub use nve_linking::{LinkRel, LinkRow, LinkTarget, LinkingBackend};
 use nve_progress::ProgressRow;
 use nve_store::Rgba;
 
@@ -50,11 +55,71 @@ pub fn link_href_attr(href: impl Into<String>) -> TableAttr {
     link_table_attr(href, LinkTarget::Default, LinkRel::EMPTY)
 }
 
+/// Provides a [`LinkingBackend`] into the current Dioxus scope for [`Link`] and
+/// [`open_external_url`].
+#[inline]
+pub fn provide_linking_backend(backend: Arc<dyn LinkingBackend>) {
+    dioxus_core::provide_context(backend);
+}
+
+/// Opens a safe external hyperlink (`http://`, `https://`, `mailto:`, `tel:`) via the registered
+/// `nve-linking` backend:
+///
+/// 1. Dioxus context `Arc<dyn LinkingBackend>` (via [`provide_linking_backend`]),
+/// 2. Bound `DirectHostHandle` (`DirectLinkingClient::from_env`),
+/// 3. Process-global `DirectLinkingClient::from_global` (e.g. `skia-shell` / `web-shell`).
+///
+/// Rejects unsafe or non-external URLs and no-ops gracefully (returning `false`) when no linking
+/// backend is registered.
+pub fn open_external_url(url: &str) -> bool {
+    let Ok(url) = nve_linking::validate_external_link_url(url) else {
+        return false;
+    };
+    if dioxus_core::Runtime::try_current().is_some() {
+        if let Some(backend) = dioxus_core::try_consume_context::<Arc<dyn LinkingBackend>>() {
+            return backend.open_url(url).is_ok();
+        }
+        if let Some(handle) = nve_dioxus::direct_host::try_use_direct_host()
+            && let Some(env) = handle.peek_env()
+            // SAFETY: `DirectHostHandle` guarantees `env` remains valid while bound to the
+            // surface, and `client` is dropped synchronously before returning.
+            && let Some(client) = unsafe {
+                DirectLinkingClient::from_env(env, Arc::clone(handle.local_async()))
+            }
+        {
+            return GeneratedLinkingBackend::open_url(&client, url).is_ok();
+        }
+    }
+    if let Some(client) = DirectLinkingClient::from_global(SurfaceToken::NULL) {
+        return GeneratedLinkingBackend::open_url(&client, url).is_ok();
+    }
+    false
+}
+
+/// Returns native `onpress` listener attributes opening `href` via [`open_external_url`] when
+/// `href` is a safe external URL on non-WASM targets (empty on `wasm32`, where `<a href>` uses
+/// native browser navigation).
+pub fn external_link_listeners(href: &str) -> Vec<Attribute> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if nve_linking::is_safe_external_link_url(href) {
+        let ext_url = href.to_owned();
+        return vec![nve_events::onpress(move |_| {
+            open_external_url(&ext_url);
+        })];
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = href;
+    Vec::new()
+}
+
 /// Cross-platform hyperlink (`nve.link`) backed by `nve-linking`.
 ///
 /// Attaches [`nve_linking::Link`] via value-keyed [`table_attr`], `Interaction { cursor: Pointer,
 /// focusable: true }`, and `Accessibility { role: Some(AriaRole::Link) }` on a single `pressable`
-/// node, composing any caller [`TableAttr`] via [`TableAttr::chain_opt`].
+/// node, composing any caller [`TableAttr`] via [`TableAttr::chain_opt`]. When `onpress` is `None`
+/// on native targets and `href` is a safe external URL (`http://`, `https://`, `mailto:`, `tel:`),
+/// attaches a default `onpress` handler calling [`open_external_url`] so native hosts subscribe
+/// `InteractionEvent::Press` and open the URL on click or Enter.
 #[component]
 pub fn Link(
     #[props(into)] href: String,
@@ -68,33 +133,24 @@ pub fn Link(
     #[props(default)] nve_table: Option<TableAttr>,
     children: Element,
 ) -> Element {
+    let listeners = if let Some(cb) = onpress {
+        vec![nve_events::onpress(move |ev| cb.call(ev))]
+    } else {
+        external_link_listeners(&href)
+    };
     let combined_table = TableAttr::chain_opt(Some(link_table_attr(href, target, rel)), nve_table);
     let style = nve_style.unwrap_or_default();
 
-    if let Some(cb) = onpress {
-        rsx! {
-            pressable {
-                test_id: test_id,
-                accessibility_role: "link",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                nve_table: combined_table,
-                nve_style: style,
-                onpress: move |ev| cb.call(ev),
-                {children}
-            }
-        }
-    } else {
-        rsx! {
-            pressable {
-                test_id: test_id,
-                accessibility_role: "link",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                nve_table: combined_table,
-                nve_style: style,
-                {children}
-            }
+    rsx! {
+        pressable {
+            test_id: test_id,
+            accessibility_role: "link",
+            accessibility_label: accessibility_label,
+            accessibility_hint: accessibility_hint,
+            nve_table: combined_table,
+            nve_style: style,
+            ..listeners,
+            {children}
         }
     }
 }

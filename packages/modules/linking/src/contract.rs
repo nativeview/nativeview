@@ -72,6 +72,40 @@ pub fn validate_linking_url(raw: &str) -> Result<&str, ServiceError> {
     Ok(url)
 }
 
+/// Validates that `raw` is a safe external hyperlink URL (`http://`, `https://`, `mailto:`, or
+/// `tel:`) that automatic link-press handlers may open with the system handler.
+///
+/// Enforces [`validate_linking_url`] and restricts the scheme to `http`/`https` (with a non-empty
+/// `//authority`), `mailto:`, or `tel:`. Rejects `javascript:`, `file:`, `data:`, `vbscript:`,
+/// custom schemes, relative paths, and protocol-relative URLs.
+pub fn validate_external_link_url(raw: &str) -> Result<&str, ServiceError> {
+    let url = validate_linking_url(raw)?;
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return Err(ServiceError::InvalidArg("URL must include a scheme".to_owned()));
+    };
+    let ok = if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+        let bytes = rest.as_bytes();
+        bytes.len() > 2 && bytes[0] == b'/' && bytes[1] == b'/' && !matches!(bytes[2], b'/' | b'\\')
+    } else {
+        (scheme.eq_ignore_ascii_case("mailto") || scheme.eq_ignore_ascii_case("tel"))
+            && !rest.is_empty()
+    };
+    if ok {
+        Ok(url)
+    } else {
+        Err(ServiceError::InvalidArg(
+            "URL scheme is not an allowed external hyperlink (http, https, mailto, tel)".to_owned(),
+        ))
+    }
+}
+
+/// Returns `true` when `raw` passes [`validate_external_link_url`] (zero heap allocation on the
+/// fast accept path).
+#[inline]
+pub fn is_safe_external_link_url(raw: &str) -> bool {
+    validate_external_link_url(raw).is_ok()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingUrl {
     target: u32,
@@ -286,5 +320,43 @@ mod tests {
         let mut q = PendingUrlQueue::default();
         assert_eq!(run_queue_script(&mut q), Ok(()));
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn external_link_url_policy_accepts_safe_schemes_and_rejects_dangerous_or_relative() {
+        for ok in [
+            "https://example.com",
+            "  https://example.com/docs?q=1#top \n",
+            "HTTP://localhost:8080/a",
+            "mailto:hi@example.com",
+            "tel:+15551234567",
+        ] {
+            assert!(
+                is_safe_external_link_url(ok),
+                "expected safe external link URL: {ok:?}"
+            );
+        }
+        for bad in [
+            "",
+            "   ",
+            "/docs/intro",
+            "./local",
+            "#anchor",
+            "//evil.com",
+            "https://",
+            "https:///etc/passwd",
+            "https://\\evil.com",
+            "javascript:alert(1)",
+            "java\tscript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "nve://internal-deep-link",
+        ] {
+            assert!(
+                !is_safe_external_link_url(bad),
+                "expected external link URL to be rejected: {bad:?}"
+            );
+        }
     }
 }

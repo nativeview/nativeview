@@ -59,6 +59,9 @@ pub fn DocsApp() -> Element {
     let initial_route = initial.active_route.clone();
     let state_handle = initial.config.state_handle.clone();
     let state_sig = use_hook(move || {
+        if let Some(linking) = initial.host_services.slots().get_arc::<dyn nve_ui::LinkingBackend>() {
+            nve_ui::provide_linking_backend(linking);
+        }
         let sig = provide_context(DocsState::new_maybe_sync(initial));
         state_handle.bind(sig);
         sig

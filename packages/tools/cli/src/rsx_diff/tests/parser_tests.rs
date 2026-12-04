@@ -119,7 +119,6 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
         "text",
         "span",
         "p",
-        "a",
         "pressable",
         "button",
         "scrollview",
@@ -138,6 +137,10 @@ fn only_native_tags_have_patchable_attributes_and_static_test_ids() {
     assert!(
         !crate::rsx_diff::attrs::is_native_tag("image"),
         "`image` is a standalone module component, not a built-in native tag"
+    );
+    assert!(
+        !crate::rsx_diff::attrs::is_native_tag("a"),
+        "`a` is a standalone `nve-linking` component (`Link`), not a built-in native tag"
     );
 }
 

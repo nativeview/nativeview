@@ -2,12 +2,17 @@
 //! sanitized `href`, `target` / `rel` (including automatic `noopener noreferrer` on `_blank`),
 //! `effective_tab_index` interaction, inline rich paragraphs, and dirty-word-gated DOM sync.
 
-use nve_backend_web::{SsrDocumentOptions, WebBackend};
+use std::hint::black_box;
+
+use nve_backend_web::{SsrDocumentOptions, WebBackend, WebTableSystem};
 use nve_engine::StoreBackend;
 use nve_linking::{Link, LinkRel, LinkTarget};
 use nve_linking_web::{install_linking_web, LinkWebSystem};
 use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{DebugId, Interaction, TextContent, Typography};
+use nve_test_support::count_allocs;
+
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn link_web_system_emits_anchor_attrs_target_blank_rel_and_sanitizes_urls() {
@@ -193,4 +198,201 @@ fn inline_link_inside_multi_run_paragraph_emits_inline_anchor() {
         html.contains("Hello ") && html.contains("bold ") && html.contains("docs") && html.contains("Solo"),
         "all inline text runs must appear in SSR markup, got:\n{html}"
     );
+}
+
+#[test]
+fn link_web_system_row_mutations_dirty_words_and_blank_nofollow_combo() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let link = {
+        let mut tx = store.tx();
+        let link = tx.create();
+        tx.set_children(NodeId::ROOT, &[link]);
+        tx.edit::<Link>(link)
+            .href("https://example.com/start")
+            .target(LinkTarget::Blank)
+            .rel(LinkRel::NOFOLLOW);
+        tx.commit_into(&mut changes);
+        link
+    };
+
+    let mut web = WebBackend::new();
+    install_linking_web(&mut web);
+    web.commit(&store, &changes).expect("initial commit");
+
+    let attr = |web: &WebBackend, name: &str| -> Option<String> {
+        web.renderer()
+            .plugin_attrs(link)
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+
+    // Blank | NOFOLLOW -> "noopener noreferrer nofollow".
+    assert_eq!(attr(&web, "href").as_deref(), Some("https://example.com/start"));
+    assert_eq!(attr(&web, "target").as_deref(), Some("_blank"));
+    assert_eq!(attr(&web, "rel").as_deref(), Some("noopener noreferrer nofollow"));
+
+    // Dirty-word gating: mutate ONLY target/rel (Blank -> Default, clear rel); href remains intact
+    // while both target and auto-added noopener noreferrer are removed.
+    let mut c_target = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Link>(link)
+            .target(LinkTarget::Default)
+            .rel(LinkRel::EMPTY);
+        tx.commit_into(&mut c_target);
+    }
+    web.commit(&store, &c_target).expect("target/rel mutation");
+    assert_eq!(attr(&web, "href").as_deref(), Some("https://example.com/start"));
+    assert_eq!(attr(&web, "target"), None);
+    assert_eq!(attr(&web, "rel"), None);
+
+    // Mutate href valid -> "" removes href.
+    let mut c_empty = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Link>(link).href("");
+        tx.commit_into(&mut c_empty);
+    }
+    web.commit(&store, &c_empty).expect("empty href mutation");
+    assert_eq!(attr(&web, "href"), None);
+
+    // Restore valid href, then mutate to an unsafe URL -> removes href.
+    let mut c_restore = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Link>(link).href("https://example.com/ok");
+        tx.commit_into(&mut c_restore);
+    }
+    web.commit(&store, &c_restore).expect("restore href");
+    assert_eq!(attr(&web, "href").as_deref(), Some("https://example.com/ok"));
+
+    let mut c_unsafe = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Link>(link).href("javascript:alert(1)");
+        tx.commit_into(&mut c_unsafe);
+    }
+    web.commit(&store, &c_unsafe).expect("unsafe href mutation");
+    assert_eq!(attr(&web, "href"), None);
+}
+
+#[test]
+fn link_web_system_rejects_malformed_and_dangerous_url_matrix() {
+    let bad_urls = [
+        "data:text/html,<script>alert(1)</script>",
+        "data:image/svg+xml,<svg onload=alert(1)>",
+        "vbscript:msgbox(1)",
+        "file:///etc/passwd",
+        "//evil.com",
+        "/\\evil.com",
+        "java\tscript:alert(1)",
+        "   ",
+    ];
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let nodes: Vec<NodeId> = {
+        let mut tx = store.tx();
+        let ids: Vec<NodeId> = bad_urls
+            .iter()
+            .map(|url| {
+                let id = tx.create();
+                tx.edit::<Link>(id).href(url);
+                id
+            })
+            .collect();
+        tx.set_children(NodeId::ROOT, &ids);
+        tx.commit_into(&mut changes);
+        ids
+    };
+
+    let mut web = WebBackend::new();
+    install_linking_web(&mut web);
+    web.commit(&store, &changes).expect("commit matrix");
+
+    for (id, url) in nodes.into_iter().zip(bad_urls) {
+        let href = web
+            .renderer()
+            .plugin_attrs(id)
+            .iter()
+            .find(|(k, _)| k == "href");
+        assert!(href.is_none(), "unsafe URL {url:?} must never produce href attr");
+    }
+    let html = web.render_ssr(&store).html;
+    assert!(!html.contains("href="), "unsafe URL matrix leaked href into SSR: {html}");
+}
+
+#[test]
+fn web_backend_without_link_web_system_degrades_gracefully() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Link>(n)
+            .href("https://example.com")
+            .target(LinkTarget::Blank);
+        tx.edit::<TextContent>(n).text("Fallback");
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit without LinkWebSystem");
+    assert_ne!(web.table_registry().resolve_tag(&store, node).0, "a");
+    assert!(web.renderer().plugin_attrs(node).is_empty());
+    let html = web.render_ssr(&store).html;
+    assert!(!html.contains("<a "), "no <a> without LinkWebSystem: {html}");
+    assert!(!html.contains("href="), "no href without LinkWebSystem: {html}");
+    assert!(html.contains("Fallback"), "text content still renders: {html}");
+}
+
+#[test]
+fn link_web_system_write_ssr_attrs_is_zero_alloc_on_preallocated_buffer() {
+    // Positive control: CountingAlloc must detect a real heap allocation.
+    let (_, probe) = count_allocs(|| {
+        let v = black_box(vec![1u8; 64]);
+        assert_eq!(v.len(), 64);
+    });
+    assert!(probe >= 1, "CountingAlloc positive probe must observe >= 1 alloc");
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (safe, blank_nofollow, unsafe_link) = {
+        let mut tx = store.tx();
+        let safe = tx.create();
+        let blank_nofollow = tx.create();
+        let unsafe_link = tx.create();
+        tx.set_children(NodeId::ROOT, &[safe, blank_nofollow, unsafe_link]);
+        tx.edit::<Link>(safe).href("https://example.com/docs");
+        tx.edit::<Link>(blank_nofollow)
+            .href("https://example.com/ext")
+            .target(LinkTarget::Blank)
+            .rel(LinkRel::NOFOLLOW);
+        tx.edit::<Link>(unsafe_link).href("javascript:alert(1)");
+        tx.commit_into(&mut changes);
+        (safe, blank_nofollow, unsafe_link)
+    };
+
+    let mut buf = String::with_capacity(512);
+    let sys = LinkWebSystem::new();
+    let (_, allocs) = count_allocs(|| {
+        for id in [safe, blank_nofollow, unsafe_link] {
+            buf.clear();
+            sys.write_ssr_attrs(&store, id, None, &mut buf);
+            black_box(buf.len());
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "LinkWebSystem::write_ssr_attrs must perform 0 heap allocations into a preallocated buffer"
+    );
+
+    buf.clear();
+    sys.write_ssr_attrs(&store, blank_nofollow, None, &mut buf);
+    assert!(buf.contains("href=\"https://example.com/ext\""), "buf={buf}");
+    assert!(buf.contains("target=\"_blank\""), "buf={buf}");
+    assert!(buf.contains("rel=\"noopener noreferrer nofollow\""), "buf={buf}");
 }

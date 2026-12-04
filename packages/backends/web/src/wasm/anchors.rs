@@ -118,7 +118,7 @@ impl WebBackend {
                     } else {
                         self.renderer.registry().resolve_tag(store, aid)
                     };
-                    self.sync_full_element(store, aid, &ael, tag);
+                    self.sync_full_element(store, aid, &ael, tag, false);
                 }
             }
         }

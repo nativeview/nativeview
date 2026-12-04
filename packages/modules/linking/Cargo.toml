@@ -40,6 +40,7 @@ workspace = true
 # `nve codegen abi` writes the Swift bindings of `src/spec.rs` and `nve.link` table mirrors.
 [package.metadata.nve]
 swift_target = "NveLinkingApple"
+java_package = "dev.nve.linking"
 tables = ["Link"]
 
 [package.metadata.nve.direct_host]

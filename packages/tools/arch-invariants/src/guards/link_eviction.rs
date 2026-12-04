@@ -27,6 +27,8 @@ const LINK_EVICTION_SPEC: EvictionSpec = EvictionSpec {
         "NveLinkTarget",
         "NveLinkRel",
         "NveLinkingTables",
+        "NVE_LINKING_TABLES",
+        "nveLinkingTables",
         "NVE_TEXT_RUN_FLAG_LINK",
         "TEXT_RUN_FLAG_LINK",
         "textRunFlagLink",
@@ -111,6 +113,18 @@ mod tests {
             ("packages/backends/gtk/NveGtkStyleA11y.cpp", "bool has_link = true;"),
             ("packages/backends/gtk/a.cpp", "#include <nve/linking/nve_linking_tables.generated.h>"),
             ("packages/core/host-cxx/include/nve/host/a.hpp", "struct Link { int x; };"),
+            (
+                "packages/core/host-ts/src/tables.ts",
+                "export const t = NVE_LINKING_TABLES;",
+            ),
+            (
+                "packages/core/host-dart/lib/src/tables.dart",
+                "final t = nveLinkingTables;",
+            ),
+            (
+                "packages/core/host-cxx/include/nve/host/scene_nodes.hpp",
+                "void foo(); enum class NodeKind : uint8_t { Link = 1 };",
+            ),
         ];
         for (rel, src) in bad_cases {
             assert!(!scan(rel, src).is_empty(), "expected violation on {rel}: {src}");
@@ -143,6 +157,10 @@ mod tests {
             (
                 "packages/core/host-cxx/include/nve/host/retained_tree.hpp",
                 "uint32_t link_target = 0u;",
+            ),
+            (
+                "packages/core/host-cxx/include/nve/host/scene_nodes.hpp",
+                "enum class NodeKind : uint8_t;\nenum class AriaRole : uint8_t { Link = 3 };",
             ),
         ];
         for (rel, src) in ok_cases {

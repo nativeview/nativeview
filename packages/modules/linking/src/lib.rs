@@ -17,7 +17,8 @@ pub mod native;
 use std::sync::{Arc, Mutex};
 
 pub use contract::{
-    validate_linking_url, PendingUrlQueue, BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
+    is_safe_external_link_url, validate_external_link_url, validate_linking_url, PendingUrlQueue,
+    BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
 };
 pub use spec::{
     box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NveModLinkingHostOps,

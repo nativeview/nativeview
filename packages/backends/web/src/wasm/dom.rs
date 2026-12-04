@@ -147,11 +147,11 @@ impl WebBackend {
         created_set.clear();
         let mut retagged = std::mem::take(&mut self.retagged_scratch);
         retagged.clear();
+        let mut deferred_anchors = Vec::new();
         for &id in &changes.created {
-            if !store.is_live(id) {
+            if !store.is_live(id) || !created_set.insert(id) {
                 continue;
             }
-            created_set.insert(id);
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
             let (el, restore_focus) = if let Some(adopted) = self.live_elements.get(&id).cloned() {
                 if adopted.tag_name().eq_ignore_ascii_case(tag) {
@@ -167,7 +167,7 @@ impl WebBackend {
                 self.live_elements.insert(id, fresh.clone());
                 (fresh, false)
             };
-            self.sync_full_element(store, id, &el, tag);
+            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -220,7 +220,7 @@ impl WebBackend {
                 self.live_elements.insert(id, fresh.clone());
                 (fresh, false)
             };
-            self.sync_full_element(store, id, &el, tag);
+            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -242,29 +242,10 @@ impl WebBackend {
             Some(&self.live_elements),
             &retagged,
         );
-        // Re-sync `tabindex` on any `<a>` element whose plugin attributes (e.g. `href`) may have
-        // been created or mutated in Step 4 so `<a href="...">` never emits redundant `tabindex="0"`.
-        for &id in created_set
-            .iter()
-            .chain(changes.touched.iter())
-            .chain(retagged.iter())
-        {
-            if !store.is_live(id) {
-                continue;
-            }
-            if let Some(el) = self.live_elements.get(&id)
-                && el.tag_name().eq_ignore_ascii_case("a")
-                && let Some(inter) = store.try_row::<Interaction>(id)
-            {
-                let ti_str = crate::table_system::effective_tab_index(
-                    "a",
-                    el.get_attribute("href").is_some_and(|h| !h.is_empty()),
-                    inter.focusable(),
-                    inter.disabled(),
-                    inter.tab_index(),
-                )
-                .map(|idx| idx.to_string());
-                set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
+        // Sync deferred `<a>` `tabindex` ONCE after Step 4 so plugin-written `href` is present.
+        for id in deferred_anchors {
+            if let Some(el) = self.live_elements.get(&id).cloned() && let Some(inter) = store.try_row::<Interaction>(id) {
+                self.sync_element_tabindex(id, &el, "a", inter);
             }
         }
         // A retagged element is a fresh element: imperative plugin state must be re-applied.
@@ -415,13 +396,17 @@ impl WebBackend {
         was_active
     }
 
-    pub(crate) fn sync_full_element(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        el: &web_sys::Element,
-        tag: &str,
-    ) {
+    fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: nve_tables::tables::InteractionRef<'_>) {
+        let mut buf = [0u8; 8];
+        let has_href = tag.eq_ignore_ascii_case("a") && el.get_attribute("href").is_some_and(|h| !h.is_empty());
+        let ti = crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index())
+            .map(|idx| format_tab_index(idx, &mut buf));
+        self.record_roving_tabindex_loss(id, el, ti);
+        set_or_remove_attr(el, "tabindex", ti.unwrap_or(""));
+    }
+
+    /// Returns `true` when `defer_anchor_tabindex` deferred an `<a>` `tabindex` sync until after Step 4.
+    pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, tag: &str, defer_anchor_tabindex: bool) -> bool {
         let active = self.renderer.registry().active_mask(store, id);
         let resolved =
             self.stylesheet
@@ -484,16 +469,9 @@ impl WebBackend {
             if inter.disabled() || crate::aria::should_remove_core_attr("aria-disabled", self.renderer.plugin_attrs(id)) {
                 set_or_remove_attr(el, "aria-disabled", if inter.disabled() { "true" } else { "" });
             }
-            let ti_str = crate::table_system::effective_tab_index(
-                &el.tag_name(),
-                el.get_attribute("href").is_some_and(|h| !h.is_empty()),
-                inter.focusable(),
-                inter.disabled(),
-                inter.tab_index(),
-            )
-            .map(|idx| idx.to_string());
-            self.record_roving_tabindex_loss(id, el, ti_str.as_deref());
-            set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
+            if !(defer_anchor_tabindex && tag.eq_ignore_ascii_case("a")) {
+                self.sync_element_tabindex(id, el, tag, inter);
+            }
             let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
             set_or_remove_attr(el, "data-nve-capture", cap);
             set_bool_attr(el, "data-nve-keep-focus", inter.keep_focus_on_press());
@@ -531,6 +509,21 @@ impl WebBackend {
         self.sync_requested_scroll(store, id, el, true);
         if let Some(doc) = el.owner_document() {
             self.sync_own_text_node(&doc, store, id, el, tag);
+        }
+        defer_anchor_tabindex && tag.eq_ignore_ascii_case("a") && store.has::<Interaction>(id)
+    }
+}
+
+#[inline]
+fn format_tab_index(idx: i16, buf: &mut [u8; 8]) -> &str {
+    match idx {
+        0 => "0",
+        -1 => "-1",
+        n => {
+            let (mut pos, mut v) = (buf.len(), n.unsigned_abs());
+            while v > 0 { pos -= 1; buf[pos] = b'0' + (v % 10) as u8; v /= 10; }
+            if n < 0 { pos -= 1; buf[pos] = b'-'; }
+            std::str::from_utf8(&buf[pos..]).unwrap_or("")
         }
     }
 }

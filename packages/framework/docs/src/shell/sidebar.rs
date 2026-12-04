@@ -294,10 +294,9 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                 false,
             );
             rsx! {
-                pressable {
-                    accessibility_role: "link",
-                    nve_table: nve_ui::link_href_attr(href),
-                    nve_style: ext_style,
+                nve_ui::Link {
+                    href: href,
+                    nve_style: Some(ext_style),
                     text {
                         nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "{title} ↗"

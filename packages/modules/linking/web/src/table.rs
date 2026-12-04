@@ -24,9 +24,9 @@ const fn link_target_attr(target: LinkTarget) -> &'static str {
     }
 }
 
-/// Formats effective `rel` tokens into a compact stack-backed/static string without heap allocs
-/// when `rel_flags` is empty. Returns a `&'static str` covering all 8 combinations of the 3-bit
-/// [`LinkRel`] mask with zero heap allocation!
+/// Formats effective `rel` tokens as a `&'static str` covering all 8 combinations of the 3-bit
+/// [`LinkRel`] mask with zero heap allocation (automatically adding `noopener noreferrer` for
+/// [`LinkTarget::Blank`]).
 #[inline]
 const fn link_rel_attr(target: LinkTarget, rel: LinkRel) -> &'static str {
     let flags = if matches!(target, LinkTarget::Blank) {
