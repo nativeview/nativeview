@@ -6,8 +6,18 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::panic::Location;
 use std::rc::Rc;
+#[cfg(debug_assertions)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::Waker;
+
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(transparent)]
+pub(crate) struct RuntimeId(u64);
+
+#[cfg(debug_assertions)]
+static NEXT_RUNTIME_ID: AtomicU64 = AtomicU64::new(1);
 
 use crate::boundary::CapturedError;
 use crate::effect::FlushResult;
@@ -41,6 +51,8 @@ pub struct UntrackedReadWarning {
 }
 
 pub(crate) struct RuntimeInner {
+    #[cfg(debug_assertions)]
+    pub(crate) id: RuntimeId,
     pub(crate) core: RefCell<RuntimeCore>,
     pub(crate) state_slab: RefCell<StateSlab>,
     pub(crate) current_scope: Cell<ScopeId>,
@@ -149,6 +161,8 @@ impl ReactiveRuntime {
     pub fn with_flush_mode(mode: FlushMode) -> Self {
         Self {
             inner: Rc::new(RuntimeInner {
+                #[cfg(debug_assertions)]
+                id: RuntimeId(NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed)),
                 core: RefCell::new(RuntimeCore::new()),
                 state_slab: RefCell::new(StateSlab::new()),
                 current_scope: Cell::new(ScopeId::ROOT),

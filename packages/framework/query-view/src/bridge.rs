@@ -146,6 +146,7 @@ impl Drop for SlotTaskGuard {
 pub struct QueryBridge {
     client: ErasedQueryClient,
     provider_scope: ScopeId,
+    dead_trigger: Trigger,
     sleep: SleepHandle,
     slots: Rc<RefCell<BridgeSlots>>,
 }
@@ -166,6 +167,7 @@ impl QueryBridge {
         Self {
             client,
             provider_scope,
+            dead_trigger: Trigger::new_in_scope(provider_scope),
             sleep,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
@@ -203,6 +205,7 @@ impl QueryBridge {
         for trig in to_dispose {
             trig.dispose();
         }
+        self.dead_trigger.dispose();
     }
 
     #[inline]
@@ -324,8 +327,14 @@ impl QueryBridge {
     }
 
     /// Acquires (or refcount-increments) the detached [`Trigger`] for `slot`.
+    ///
+    /// Returns an already-disposed sentinel [`Trigger`] without allocating if the owning
+    /// [`QueryClientProvider`] has already unmounted.
     pub fn acquire_slot_trigger(&self, slot: QuerySlotId, initial_ver: u32) -> Trigger {
         let mut slots = self.slots.borrow_mut();
+        if !slots.alive {
+            return self.dead_trigger;
+        }
         let idx = slot.index();
         if idx >= slots.triggers.len() {
             slots.triggers.resize_with(idx + 1, || None);

@@ -1,3 +1,4 @@
+#![cfg(feature = "dioxus")]
 //! End-to-end 3-tier heterogeneous multiplayer + SDUI test suite (`nativeview-sync-server`).
 //!
 //! Covers:

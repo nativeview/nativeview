@@ -230,6 +230,19 @@ fn end_to_end_sync_delta_and_30hz_cursor_reconcile_are_true_zero_alloc() {
         lww_allocs, 0,
         "end-to-end LWW delta -> Trigger::notify -> ReactiveSurface::reconcile must perform 0 heap allocations (saw {lww_allocs})"
     );
+    let scalar_node = surface
+        .store()
+        .get_by_test_id("synced-scalar")
+        .expect("synced-scalar node");
+    let scalar_vis = surface
+        .store()
+        .try_row::<Visual>(scalar_node)
+        .expect("Visual row on synced-scalar");
+    assert!(
+        (scalar_vis.opacity() - 0.09).abs() < 1e-6,
+        "synced-scalar Visual::opacity must reflect final step=109 (0.09), got {}",
+        scalar_vis.opacity()
+    );
 
     // 3. TRUE 0-alloc end-to-end: 30 Hz remote cursor ingest -> poll_work ->
     //    presence_cursor_trigger.notify -> ReactiveSurface::reconcile updating Transform!

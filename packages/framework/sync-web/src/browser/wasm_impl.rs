@@ -1,11 +1,10 @@
 //! Generic `wasm32-unknown-unknown` browser runtime shared by [`super::BrowserSyncClient`]
 //! (`feature = "dioxus"`) and [`super::ViewBrowserSyncClient`] (`feature = "view"`).
 
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_sync::{Shared, SyncClient};
-
+use super::room_handle::{BrowserRoomHandle, MappedOutboundWake};
 use super::BrowserSyncClock;
 use crate::config::{ActiveTransportKind, WebSyncConfig, WebSyncError};
 use crate::deframer::WireStreamDeframer;
@@ -15,88 +14,45 @@ use crate::js_transport::{
     start_presence_loop, LiveBrowserTransport, PageLifecycleGuard, PresenceLoopGuard,
 };
 
-#[derive(Clone, Copy)]
-pub(crate) enum MappedOutboundWake {
-    Sync,
-    Presence,
+pub(crate) struct BrowserSyncState<R> {
+    inner: RefCell<BrowserSyncInner<R>>,
+    /// Set whenever `shutdown_inner` is requested (including re-entrantly during an active
+    /// `RefCell` borrow) so teardown executes immediately once the outer borrow ends, breaking the
+    /// `Rc<BrowserSyncState>` <-> `LiveBrowserTransport` closure cycle.
+    pending_shutdown: Cell<bool>,
 }
 
-pub(crate) trait BrowserRoomHandle: Clone + 'static {
-    fn set_browser_clock(&self);
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R>;
-    fn clear_cursor(&self);
-    fn set_mapped_outbound_cb(&self, cb: Rc<dyn Fn(MappedOutboundWake)>) -> u64;
-}
-
-#[cfg(feature = "dioxus")]
-impl BrowserRoomHandle for nativeview_sync_dioxus::RoomHandle {
-    fn set_browser_clock(&self) {
-        self.set_clock(Shared::new(BrowserSyncClock::new()));
-    }
-
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
-        self.with_client_mut(f)
-    }
-
-    fn clear_cursor(&self) {
-        self.clear_local_cursor();
-    }
-
-    fn set_mapped_outbound_cb(&self, cb: Rc<dyn Fn(MappedOutboundWake)>) -> u64 {
-        self.set_outbound_callback(Shared::new(move |kind| {
-            let mapped = match kind {
-                nativeview_sync_dioxus::OutboundWakeKind::Presence => MappedOutboundWake::Presence,
-                nativeview_sync_dioxus::OutboundWakeKind::SyncDelta
-                | nativeview_sync_dioxus::OutboundWakeKind::Lifecycle => MappedOutboundWake::Sync,
-            };
-            cb(mapped);
-        }))
-    }
-}
-
-#[cfg(feature = "view")]
-impl BrowserRoomHandle for nativeview_sync_view::RoomHandle {
-    fn set_browser_clock(&self) {
-        self.set_clock(Shared::new(BrowserSyncClock::new()));
-    }
-
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
-        self.with_client_mut(f)
-    }
-
-    fn clear_cursor(&self) {
-        self.clear_local_cursor();
-    }
-
-    fn set_mapped_outbound_cb(&self, cb: Rc<dyn Fn(MappedOutboundWake)>) -> u64 {
-        self.set_outbound_callback(Shared::new(move |kind| {
-            let mapped = match kind {
-                nativeview_sync_view::OutboundWakeKind::Presence => MappedOutboundWake::Presence,
-                nativeview_sync_view::OutboundWakeKind::SyncDelta
-                | nativeview_sync_view::OutboundWakeKind::Lifecycle => MappedOutboundWake::Sync,
-            };
-            cb(mapped);
-        }))
-    }
-}
-
-pub(crate) struct BrowserSyncInner<R> {
+struct BrowserSyncInner<R> {
     driver: WebSyncDriver,
     deframer: WireStreamDeframer,
     room: R,
     transport: Option<LiveBrowserTransport>,
     loop_guard: Option<PresenceLoopGuard>,
     gen_seq: u64,
+    closed: bool,
 }
 
-fn ensure_presence_loop_running<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
-    let Ok(mut st) = inner.try_borrow_mut() else {
+/// RAII guard declared BEFORE borrowing `state.inner` so its `Drop` runs AFTER `RefMut` releases,
+/// draining any re-entrant `shutdown_inner` request that hit `try_borrow_mut()` contention.
+struct ShutdownDrainGuard<'a, R: BrowserRoomHandle>(&'a Rc<BrowserSyncState<R>>);
+
+impl<R: BrowserRoomHandle> Drop for ShutdownDrainGuard<'_, R> {
+    fn drop(&mut self) {
+        if self.0.pending_shutdown.get() {
+            shutdown_inner(self.0);
+        }
+    }
+}
+
+fn ensure_presence_loop_running<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.loop_guard.is_some() {
+    if st.closed || st.loop_guard.is_some() {
         return;
     }
-    let weak = Rc::downgrade(inner);
+    let weak = Rc::downgrade(state);
     st.loop_guard = Some(start_presence_loop(33, move || {
         if let Some(rc) = weak.upgrade() {
             flush_tick(&rc);
@@ -107,39 +63,43 @@ fn ensure_presence_loop_running<R: BrowserRoomHandle>(inner: &Rc<RefCell<Browser
 pub(crate) fn connect_browser<R: BrowserRoomHandle>(
     config: WebSyncConfig,
     room: R,
-) -> Result<(Rc<RefCell<BrowserSyncInner<R>>>, u64, PageLifecycleGuard), WebSyncError> {
+) -> Result<(Rc<BrowserSyncState<R>>, u64, PageLifecycleGuard), WebSyncError> {
     room.set_browser_clock();
     let caps = detect_wasm_capabilities();
     let max_frame = config.max_frame_bytes;
     let driver = WebSyncDriver::new(config, caps);
-    let inner = Rc::new(RefCell::new(BrowserSyncInner {
-        driver,
-        deframer: WireStreamDeframer::new(max_frame),
-        room: room.clone(),
-        transport: None,
-        loop_guard: None,
-        gen_seq: 0,
-    }));
+    let state = Rc::new(BrowserSyncState {
+        inner: RefCell::new(BrowserSyncInner {
+            driver,
+            deframer: WireStreamDeframer::new(max_frame),
+            room: room.clone(),
+            transport: None,
+            loop_guard: None,
+            gen_seq: 0,
+            closed: false,
+        }),
+        pending_shutdown: Cell::new(false),
+    });
 
-    let initial_transport = inner.borrow_mut().driver.begin_connect()?;
-    start_transport(&inner, initial_transport)?;
+    let initial_transport = state.inner.borrow_mut().driver.begin_connect()?;
+    start_transport(&state, initial_transport)?;
 
-    let inner_out = Rc::clone(&inner);
+    let state_out = Rc::clone(&state);
     let outbound_token = room.set_mapped_outbound_cb(Rc::new(move |kind| match kind {
-        MappedOutboundWake::Sync => flush_sync_now(&inner_out),
-        MappedOutboundWake::Presence => flush_tick(&inner_out),
+        MappedOutboundWake::Sync => flush_sync_now(&state_out),
+        MappedOutboundWake::Presence => flush_tick(&state_out),
     }));
 
-    let inner_ph = Rc::clone(&inner);
-    let inner_vis = Rc::clone(&inner);
+    let state_ph = Rc::clone(&state);
+    let state_vis = Rc::clone(&state);
     let lifecycle = attach_page_lifecycle(
-        move || shutdown_inner(&inner_ph),
-        move |hidden| on_visibility(&inner_vis, hidden),
+        move || shutdown_inner(&state_ph),
+        move |hidden| on_visibility(&state_vis, hidden),
     );
 
-    ensure_presence_loop_running(&inner);
+    ensure_presence_loop_running(&state);
 
-    Ok((inner, outbound_token, lifecycle))
+    Ok((state, outbound_token, lifecycle))
 }
 
 fn close_transport_local<R: BrowserRoomHandle>(
@@ -161,23 +121,34 @@ fn close_transport_local<R: BrowserRoomHandle>(
 }
 
 fn start_transport_or_retry<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     kind: ActiveTransportKind,
     now_ms: u64,
 ) {
-    if start_transport(inner, kind).is_err()
-        && let Ok(mut st) = inner.try_borrow_mut()
-    {
-        close_transport_local(&mut st, now_ms, true);
+    if state.pending_shutdown.get() {
+        shutdown_inner(state);
+        return;
+    }
+    if start_transport(state, kind).is_err() {
+        let _guard = ShutdownDrainGuard(state);
+        if let Ok(mut st) = state.inner.try_borrow_mut()
+            && !st.closed
+        {
+            close_transport_local(&mut st, now_ms, true);
+        }
     }
 }
 
 fn start_transport<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     kind: ActiveTransportKind,
 ) -> Result<(), WebSyncError> {
+    let _guard = ShutdownDrainGuard(state);
     let (gen_id, ws_url, wt_url, cert_hash) = {
-        let mut st = inner.borrow_mut();
+        let mut st = state.inner.borrow_mut();
+        if st.closed || state.pending_shutdown.get() {
+            return Ok(());
+        }
         st.gen_seq = st.gen_seq.wrapping_add(1);
         st.deframer.reset();
         if let Some(old) = st.transport.take() {
@@ -193,9 +164,9 @@ fn start_transport<R: BrowserRoomHandle>(
 
     let live = match kind {
         ActiveTransportKind::WebSocket => {
-            let i_open = Rc::clone(inner);
-            let i_bin = Rc::clone(inner);
-            let i_close = Rc::clone(inner);
+            let i_open = Rc::clone(state);
+            let i_bin = Rc::clone(state);
+            let i_close = Rc::clone(state);
             let ws = open_websocket(
                 &ws_url,
                 move || on_open(&i_open, gen_id, ActiveTransportKind::WebSocket, false),
@@ -206,10 +177,10 @@ fn start_transport<R: BrowserRoomHandle>(
         }
         ActiveTransportKind::WebTransport => {
             let url = wt_url.unwrap_or(ws_url);
-            let i_open = Rc::clone(inner);
-            let i_chunk = Rc::clone(inner);
-            let i_dgram = Rc::clone(inner);
-            let i_close = Rc::clone(inner);
+            let i_open = Rc::clone(state);
+            let i_chunk = Rc::clone(state);
+            let i_dgram = Rc::clone(state);
+            let i_close = Rc::clone(state);
             let wt = open_webtransport(
                 &url,
                 cert_hash.as_ref(),
@@ -224,21 +195,29 @@ fn start_transport<R: BrowserRoomHandle>(
         }
     };
 
-    inner.borrow_mut().transport = Some(live);
+    {
+        let mut st = state.inner.borrow_mut();
+        if st.closed || state.pending_shutdown.get() {
+            live.close();
+            return Ok(());
+        }
+        st.transport = Some(live);
+    }
     Ok(())
 }
 
 fn on_open<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     gen_id: u64,
     kind: ActiveTransportKind,
     has_dgrams: bool,
 ) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.gen_seq != gen_id {
+    if st.closed || st.gen_seq != gen_id {
         return;
     }
     match st
@@ -255,15 +234,16 @@ fn on_open<R: BrowserRoomHandle>(
 }
 
 fn on_ws_binary<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     gen_id: u64,
     bytes: &[u8],
 ) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.gen_seq != gen_id {
+    if st.closed || st.gen_seq != gen_id {
         return;
     }
     let mut fatal_err = false;
@@ -295,15 +275,16 @@ fn on_ws_binary<R: BrowserRoomHandle>(
 }
 
 fn on_wt_chunk<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     gen_id: u64,
     chunk: &[u8],
 ) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.gen_seq != gen_id {
+    if st.closed || st.gen_seq != gen_id {
         return;
     }
     let mut fatal_err = false;
@@ -347,15 +328,16 @@ fn on_wt_chunk<R: BrowserRoomHandle>(
 }
 
 fn on_wt_datagram<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
     gen_id: u64,
     dgram: &[u8],
 ) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.gen_seq != gen_id {
+    if st.closed || st.gen_seq != gen_id {
         return;
     }
     let BrowserSyncInner { driver, room, .. } = &mut *st;
@@ -364,21 +346,26 @@ fn on_wt_datagram<R: BrowserRoomHandle>(
     });
 }
 
-fn on_closed<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>, gen_id: u64) {
+fn on_closed<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, gen_id: u64) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
-    if st.gen_seq != gen_id {
+    if st.closed || st.gen_seq != gen_id {
         return;
     }
     close_transport_local(&mut st, now, true);
 }
 
-fn flush_sync_now<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
-    let Ok(mut st) = inner.try_borrow_mut() else {
+fn flush_sync_now<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
+    if st.closed {
+        return;
+    }
     let BrowserSyncInner {
         driver,
         room,
@@ -392,12 +379,16 @@ fn flush_sync_now<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>
     }
 }
 
-fn flush_tick<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
+fn flush_tick<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let next_connect = {
-        let Ok(mut st) = inner.try_borrow_mut() else {
+        let _guard = ShutdownDrainGuard(state);
+        let Ok(mut st) = state.inner.try_borrow_mut() else {
             return;
         };
+        if st.closed {
+            return;
+        }
         let mut reconnect_kind = None;
         let mut close_now = false;
         {
@@ -430,22 +421,31 @@ fn flush_tick<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
         reconnect_kind
     };
     if let Some(kind) = next_connect {
-        start_transport_or_retry(inner, kind, now);
+        start_transport_or_retry(state, kind, now);
     }
 }
 
-fn on_visibility<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>, hidden: bool) {
+fn on_visibility<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, hidden: bool) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     if hidden {
-        let room_opt = inner.try_borrow().ok().map(|st| st.room.clone());
+        let room_opt = state
+            .inner
+            .try_borrow()
+            .ok()
+            .filter(|st| !st.closed)
+            .map(|st| st.room.clone());
         if let Some(room) = room_opt {
             room.clear_cursor();
         }
     }
     let next_connect = {
-        let Ok(mut st) = inner.try_borrow_mut() else {
+        let _guard = ShutdownDrainGuard(state);
+        let Ok(mut st) = state.inner.try_borrow_mut() else {
             return;
         };
+        if st.closed {
+            return;
+        }
         let BrowserSyncInner {
             driver,
             room,
@@ -472,15 +472,21 @@ fn on_visibility<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>,
         reconnect_kind
     };
     if let Some(kind) = next_connect {
-        start_transport_or_retry(inner, kind, now);
+        start_transport_or_retry(state, kind, now);
     }
 }
 
-pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
+pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+    state.pending_shutdown.set(true);
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
+    state.pending_shutdown.set(false);
+    if st.closed {
+        return;
+    }
+    st.closed = true;
     {
         let BrowserSyncInner {
             driver,
@@ -508,13 +514,15 @@ pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyn
     close_transport_local(&mut st, now, false);
 }
 
-pub(crate) fn go_offline_inner<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
-) -> bool {
+pub(crate) fn go_offline_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) -> bool {
     let now = BrowserSyncClock::new().monotonic_now_ms();
-    let Ok(mut st) = inner.try_borrow_mut() else {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return false;
     };
+    if st.closed {
+        return false;
+    }
     st.loop_guard.take();
     let paused = {
         let BrowserSyncInner { driver, room, .. } = &mut *st;
@@ -526,22 +534,38 @@ pub(crate) fn go_offline_inner<R: BrowserRoomHandle>(
 }
 
 pub(crate) fn reconnect_inner<R: BrowserRoomHandle>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
 ) -> Result<(), WebSyncError> {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let kind = {
-        let mut st = inner
+        let _guard = ShutdownDrainGuard(state);
+        let mut st = state
+            .inner
             .try_borrow_mut()
             .map_err(|_| WebSyncError::Transport("browser sync driver busy".to_owned()))?;
+        if st.closed || state.pending_shutdown.get() {
+            return Err(WebSyncError::Transport(
+                "browser sync client already closed".to_owned(),
+            ));
+        }
         let BrowserSyncInner { driver, room, .. } = &mut *st;
         room.with_sync_client_mut(|c| driver.reconnect(c, now))
             .ok_or(WebSyncError::InvalidConfig(
                 "RoomHandle must wrap a SyncClient for BrowserSyncClient",
             ))??
     };
-    ensure_presence_loop_running(inner);
-    if let Err(err) = start_transport(inner, kind) {
-        if let Ok(mut st) = inner.try_borrow_mut() {
+    if state.pending_shutdown.get() {
+        shutdown_inner(state);
+        return Err(WebSyncError::Transport(
+            "browser sync client already closed".to_owned(),
+        ));
+    }
+    ensure_presence_loop_running(state);
+    if let Err(err) = start_transport(state, kind) {
+        let _guard = ShutdownDrainGuard(state);
+        if let Ok(mut st) = state.inner.try_borrow_mut()
+            && !st.closed
+        {
             close_transport_local(&mut st, now, true);
         }
         return Err(err);
@@ -549,24 +573,26 @@ pub(crate) fn reconnect_inner<R: BrowserRoomHandle>(
     Ok(())
 }
 
-pub(crate) fn phase_inner<R>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) -> DriverPhase {
-    inner
+pub(crate) fn phase_inner<R>(state: &Rc<BrowserSyncState<R>>) -> DriverPhase {
+    state
+        .inner
         .try_borrow()
         .map(|st| st.driver.phase())
         .unwrap_or(DriverPhase::Closed)
 }
 
-pub(crate) fn is_offline_inner<R>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) -> bool {
-    inner
+pub(crate) fn is_offline_inner<R>(state: &Rc<BrowserSyncState<R>>) -> bool {
+    state
+        .inner
         .try_borrow()
         .map(|st| st.driver.is_offline())
         .unwrap_or(false)
 }
 
 pub(crate) fn active_transport_inner<R>(
-    inner: &Rc<RefCell<BrowserSyncInner<R>>>,
+    state: &Rc<BrowserSyncState<R>>,
 ) -> Option<ActiveTransportKind> {
-    inner.try_borrow().ok().and_then(|st| match st.driver.phase() {
+    state.inner.try_borrow().ok().and_then(|st| match st.driver.phase() {
         DriverPhase::Connecting { transport }
         | DriverPhase::Handshaking { transport }
         | DriverPhase::Ready { transport, .. } => Some(transport),
@@ -574,10 +600,14 @@ pub(crate) fn active_transport_inner<R>(
     })
 }
 
-pub(crate) fn request_digest_inner<R: BrowserRoomHandle>(inner: &Rc<RefCell<BrowserSyncInner<R>>>) {
-    let Ok(mut st) = inner.try_borrow_mut() else {
+pub(crate) fn request_digest_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+    let _guard = ShutdownDrainGuard(state);
+    let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
     };
+    if st.closed {
+        return;
+    }
     let BrowserSyncInner {
         driver,
         room,

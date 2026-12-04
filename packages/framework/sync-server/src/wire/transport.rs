@@ -309,7 +309,19 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
         if let Some(mut prev) = self.client.take() {
             prev.shutdown();
         }
-        let client = ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, wake)?;
+        self.active_session_id = 0;
+        let old_token = core::mem::replace(&mut self.outbound_cb_token, 0);
+        self.room.clear_outbound_callback(old_token);
+        let new_token = self.room.install_outbound_wake(wake.clone());
+        let client =
+            match ReconnectingWireClient::connect_sync(uri, client_cfg, reconnect_cfg, wake) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.room.clear_outbound_callback(new_token);
+                    return Err(e.into());
+                }
+            };
+        self.outbound_cb_token = new_token;
         self.client = Some(client);
         Ok(())
     }

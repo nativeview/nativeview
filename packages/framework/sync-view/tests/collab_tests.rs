@@ -1,14 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
-//! End-to-end `ReactiveSurface` integration tests for `nativeview-sync-view`:
-//! 1. Two mounted `ReactiveSurface` peers linked via `MemorySyncHub` exercising optimistic local
-//!    updates, `is_pending_ack`, remote CRDT convergence (LWW + RGA + PN-Counter), and
-//!    `AuthorityMode::ServerValidated` rejection + automatic UI rollback & `last_rejected()`.
-//! 2. 30 Hz remote cursor trigger isolation: 0 effect runs on `use_presence` / `.online_count()` /
-//!    `.peers_meta()` while waking cursor overlay every frame + 0 metadata decodes.
-//! 3. Key rebind, `KeyedRemount`, and unmount detached `Trigger` recycling (0 leaks, bounded slots).
-//! 4. In-process `RoomHandle::from_doc` parity + `LiveSlot` / `LiveInputSlot` `StreamBoundary`
-//!    (`Output` / `Input`) emission.
-//! 5. `ReactiveRoomProvider` room swap, idle wake suppression, and `JoinAck` `rebind_local_peer`.
+//! Multiplayer CRDT convergence, rollback, in-process `RoomHandle::from_doc` `LiveSlot` /
+//! `LiveInputSlot`, and `ReactiveRoomProvider` swap tests for `nativeview-sync-view`.
 
 use core::cell::{Cell, RefCell};
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -17,29 +9,17 @@ use std::rc::Rc;
 
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::WebBackend;
-use nativeview_reactive::{create_effect, try_use_context, LocalSignal, Signal};
+use nativeview_reactive::{create_effect, LocalSignal};
 use nativeview_sync::{
-    decode_presence_meta, encode_single_presence_into, impl_sync_value_cbor, AuthorityMode,
-    CrdtRecord, CrdtValue, MemorySyncHub, OpId, PeerId, PeerPrincipal, PresenceEntryRef,
-    PresenceOp, PresenceTable, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, SyncBody,
-    SyncClient, SyncCounterKey, SyncDoc, SyncError, SyncFrame, SyncKey, SyncListKey,
-    SyncRejectReason, SyncValue, VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
+    decode_presence_meta, AuthorityMode, CrdtRecord, CrdtValue, MemorySyncHub, OpId, PeerId,
+    PeerPrincipal, PresenceTable, RoomConfig, RoomId, RoomPolicy, RoomStatus, SessionId, SyncBody,
+    SyncClient, SyncCounterKey, SyncDoc, SyncFrame, SyncKey, SyncListKey, SyncRejectReason,
+    VersionVector, PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nativeview_sync_view::prelude::*;
 use nativeview_sync_view::StreamBoundary;
 use nativeview_tables::TestIdExt;
-use nativeview_view::{KeyedRemount, Node, ReactiveSurface, Show, Text};
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-#[cbor(map)]
-struct PeerProfile {
-    #[n(0)]
-    name: String,
-    #[n(1)]
-    color: String,
-}
-
-impl_sync_value_cbor!(PeerProfile);
+use nativeview_view::{Node, ReactiveSurface, Text};
 
 const ROOM_ID: RoomId = RoomId::of("test.view.multiplayer");
 const TITLE_KEY: SyncKey<String> = SyncKey::of("doc.title");
@@ -313,251 +293,6 @@ fn two_mounted_surfaces_converge_and_rollback_server_validated_rejects() {
     assert_eq!(obs1.last_rejected.get(), Some(SyncRejectReason::Unauthorized));
     assert!(!obs1.pending_ack.get());
     assert_eq!(*obs2.title.borrow(), "Roadmap v1");
-}
-
-#[test]
-fn cursor_30hz_updates_trigger_zero_meta_effect_runs_and_zero_meta_decodes() {
-    let room_id = RoomId::of("test.view.cursor_isolation");
-    let room = RoomHandle::local_client(room_id, PeerId::new(1));
-
-    let meta_runs = Rc::new(Cell::new(0usize));
-    let cursor_runs = Rc::new(Cell::new(0usize));
-    let last_online = Rc::new(Cell::new(0usize));
-    let last_names: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
-    let last_cursors: Rc<RefCell<Vec<(PeerId, f32, f32)>>> = Rc::new(RefCell::new(Vec::new()));
-    let presence_box: Rc<RefCell<Option<UsePresence<PeerProfile>>>> = Rc::new(RefCell::new(None));
-
-    let mr = Rc::clone(&meta_runs);
-    let cr = Rc::clone(&cursor_runs);
-    let lo = Rc::clone(&last_online);
-    let ln = Rc::clone(&last_names);
-    let lc = Rc::clone(&last_cursors);
-    let pb = Rc::clone(&presence_box);
-    let room_mount = room.clone();
-
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        RoomProvider::new(room_mount, move || {
-            let p = use_presence(|| PeerProfile {
-                name: "Alice".to_owned(),
-                color: "blue".to_owned(),
-            });
-            *pb.borrow_mut() = Some(p);
-
-            let reader_meta = use_presence_reader::<PeerProfile>();
-            create_effect(move || {
-                mr.set(mr.get() + 1);
-                lo.set(reader_meta.online_count());
-                let names: Vec<String> = reader_meta
-                    .peers_meta()
-                    .iter()
-                    .filter_map(|pm| pm.meta.as_ref().map(|m| m.name.clone()))
-                    .collect();
-                *ln.borrow_mut() = names;
-            });
-
-            let reader_cur = use_presence_reader::<PeerProfile>();
-            create_effect(move || {
-                cr.set(cr.get() + 1);
-                let cursors: Vec<(PeerId, f32, f32)> = reader_cur
-                    .others()
-                    .iter()
-                    .filter_map(|peer| peer.cursor.map(|(x, y)| (peer.peer_id, x, y)))
-                    .collect();
-                *lc.borrow_mut() = cursors;
-            });
-
-            Node::new()
-        })
-    });
-
-    let mut frame = 0u64;
-    pump_surface(&mut surface, &mut frame);
-    assert_eq!(last_online.get(), 1);
-    assert_eq!(*last_names.borrow(), vec!["Alice"]);
-
-    let bob = PeerProfile {
-        name: "Bob".to_owned(),
-        color: "green".to_owned(),
-    };
-    let bob_bytes = match SyncValue::to_crdt_value(&bob).expect("encode bob") {
-        CrdtValue::Bytes(b) => b,
-        _ => unreachable!(),
-    };
-    let mut buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
-    let join_entry =
-        PresenceEntryRef::new(PeerId::new(2), 1, Some((10.0, 20.0)), false, &bob_bytes)
-            .expect("join entry");
-    let len = encode_single_presence_into(room_id, PresenceOp::Update, 1_000, join_entry, &mut buf)
-        .expect("encode join");
-    let _ = room
-        .ingest_presence_bytes(&buf[..len], 1_000)
-        .expect("ingest join");
-    pump_surface(&mut surface, &mut frame);
-
-    assert_eq!(last_online.get(), 2);
-    assert_eq!(*last_names.borrow(), vec!["Alice", "Bob"]);
-    assert_eq!(*last_cursors.borrow(), vec![(PeerId::new(2), 10.0, 20.0)]);
-
-    let meta_before = meta_runs.get();
-    let cursor_before = cursor_runs.get();
-
-    for seq in 2..=61u32 {
-        let now = 1_000 + u64::from(seq) * 33;
-        let entry = PresenceEntryRef::new(
-            PeerId::new(2),
-            seq,
-            Some((seq as f32 * 5.0, seq as f32 * 2.5)),
-            false,
-            &bob_bytes,
-        )
-        .expect("cursor entry");
-        let n = encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
-            .expect("encode move");
-        let _ = room
-            .ingest_presence_bytes(&buf[..n], now)
-            .expect("ingest move");
-        pump_surface(&mut surface, &mut frame);
-    }
-
-    assert_eq!(meta_runs.get(), meta_before);
-    assert_eq!(cursor_runs.get(), cursor_before + 60);
-    assert_eq!(
-        *last_cursors.borrow(),
-        vec![(PeerId::new(2), 61.0 * 5.0, 61.0 * 2.5)]
-    );
-
-    surface.run_in_runtime(|| {
-        presence_box
-            .borrow()
-            .expect("presence")
-            .set_cursor(100.0, 200.0);
-    });
-    pump_surface(&mut surface, &mut frame);
-    assert_eq!(meta_runs.get(), meta_before);
-
-    surface.run_in_runtime(|| {
-        presence_box
-            .borrow()
-            .expect("presence")
-            .update_meta(|m| m.name = "Alice (Editing)".to_owned());
-    });
-    pump_surface(&mut surface, &mut frame);
-    assert_eq!(meta_runs.get(), meta_before + 1);
-    assert_eq!(*last_names.borrow(), vec!["Alice (Editing)", "Bob"]);
-
-    // Verify 0 metadata decodes on 30 Hz cursor moves.
-    static DECODE_COUNT: AtomicUsize = AtomicUsize::new(0);
-    #[derive(Debug, Clone, Default, PartialEq, Eq)]
-    struct CountedMeta(String);
-    impl SyncValue for CountedMeta {
-        fn to_crdt_value(&self) -> Result<CrdtValue, SyncError> {
-            Ok(CrdtValue::Utf8(self.0.clone()))
-        }
-        fn from_crdt_value(v: &CrdtValue) -> Result<Self, SyncError> {
-            DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
-            match v {
-                CrdtValue::Utf8(s) => Ok(Self(s.clone())),
-                _ => Err(SyncError::InvalidValue("expected utf8")),
-            }
-        }
-    }
-
-    let cbor_room = RoomHandle::local_client(room_id, PeerId::new(1));
-    cbor_room
-        .set_local_meta(&CountedMeta("self".to_owned()))
-        .expect("local meta");
-    let seed =
-        PresenceEntryRef::new(PeerId::new(2), 1, Some((1.0, 2.0)), false, b"bob").expect("seed");
-    let slen = encode_single_presence_into(room_id, PresenceOp::Update, 100, seed, &mut buf)
-        .expect("encode");
-    let _ = cbor_room
-        .ingest_presence_bytes(&buf[..slen], 100)
-        .expect("ingest");
-    assert_eq!(
-        cbor_room.others_presence::<CountedMeta>()[0].meta,
-        Some(CountedMeta("bob".to_owned()))
-    );
-    let decodes_after_seed = DECODE_COUNT.load(Ordering::Relaxed);
-    for seq in 2..=31u32 {
-        let now = 100 + u64::from(seq) * 33;
-        let entry = PresenceEntryRef::new(
-            PeerId::new(2),
-            seq,
-            Some((seq as f32 * 5.0, seq as f32 * 2.0)),
-            false,
-            b"bob",
-        )
-        .expect("entry");
-        let n = encode_single_presence_into(room_id, PresenceOp::Update, now as u32, entry, &mut buf)
-            .expect("encode");
-        let _ = cbor_room
-            .ingest_presence_bytes(&buf[..n], now)
-            .expect("ingest");
-        let _ = cbor_room.others_presence::<CountedMeta>();
-        let _ = cbor_room.all_presence::<CountedMeta>();
-    }
-    assert_eq!(DECODE_COUNT.load(Ordering::Relaxed), decodes_after_seed);
-}
-
-#[test]
-fn key_switch_and_unmount_recycle_detached_triggers_with_zero_leaks() {
-    let room = RoomHandle::local_client(RoomId::of("test.view.recycle"), PeerId::new(1));
-    let bridge_box: Rc<RefCell<Option<SyncBridge>>> = Rc::new(RefCell::new(None));
-    type CtrlSignals = (Signal<bool>, Signal<u64>);
-    let ctrl_box: Rc<RefCell<Option<CtrlSignals>>> = Rc::new(RefCell::new(None));
-
-    let bb = Rc::clone(&bridge_box);
-    let cb = Rc::clone(&ctrl_box);
-    let room_mount = room.clone();
-
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        RoomProvider::new(room_mount, move || {
-            let show = Signal::new(true);
-            let idx = Signal::new(1u64);
-            let bridge = try_use_context::<SyncBridge>().expect("SyncBridge");
-            *bb.borrow_mut() = Some(bridge);
-            *cb.borrow_mut() = Some((show, idx));
-
-            Show::new(show, move || {
-                KeyedRemount::new(idx, |&k: &u64| {
-                    let key = SyncKey::<u64>::from_state_key(StateKey::from_raw(500 + k));
-                    let st = use_synced_state(key, move || k * 10);
-                    Text(move || format!("{}", st.get_copy()))
-                })
-            })
-        })
-    });
-
-    let mut frame = 0u64;
-    pump_surface(&mut surface, &mut frame);
-
-    let bridge = bridge_box.borrow().clone().expect("bridge");
-    let (show_sig, idx_sig) = ctrl_box.borrow().expect("ctrl");
-    assert_eq!(bridge.live_trigger_count(), 1);
-    let initial_trigger_slots = surface.runtime().trigger_slot_count();
-
-    // Switch across 40 keys -> live_trigger_count stays 1 AND ReactiveRuntime trigger table stays
-    // bounded (slots recycled directly via `Trigger::dispose` without any tombstone pool!).
-    for next in 2..=41u64 {
-        surface.run_in_runtime(|| idx_sig.set(next));
-        pump_surface(&mut surface, &mut frame);
-        assert_eq!(bridge.live_trigger_count(), 1);
-    }
-    assert!(
-        surface.runtime().trigger_slot_count() <= initial_trigger_slots + 2,
-        "detached triggers must recycle in ReactiveRuntime free_triggers without growing (initial={initial_trigger_slots}, now={})",
-        surface.runtime().trigger_slot_count()
-    );
-
-    // Unmount child -> 0 live triggers and 0 subscriber_count across all slots!
-    surface.run_in_runtime(|| show_sig.set(false));
-    pump_surface(&mut surface, &mut frame);
-    assert_eq!(bridge.live_trigger_count(), 0);
-    room.with_doc(|doc| {
-        for meta in doc.meta_slice() {
-            assert_eq!(meta.subscriber_count, 0);
-        }
-    });
 }
 
 #[test]

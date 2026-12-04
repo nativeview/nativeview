@@ -8,6 +8,12 @@
     target_os = "unknown",
     any(feature = "dioxus", feature = "view")
 ))]
+mod room_handle;
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    any(feature = "dioxus", feature = "view")
+))]
 mod wasm_impl;
 
 use crate::config::{BrowserCapabilities, WebSyncConfig, WebSyncError};
@@ -95,7 +101,7 @@ macro_rules! define_browser_sync_client {
         pub struct $name {
             room: $room_ty,
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            inner: std::rc::Rc<core::cell::RefCell<wasm_impl::BrowserSyncInner<$room_ty>>>,
+            inner: std::rc::Rc<wasm_impl::BrowserSyncState<$room_ty>>,
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
             outbound_token: u64,
             #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

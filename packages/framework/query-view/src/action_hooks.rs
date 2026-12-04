@@ -12,6 +12,7 @@ use crate::bridge::{consume_bridge, ErasedQueryClient, OptimisticDropGuard, Quer
 
 struct ActionUiState<O, E> {
     pending_count: u32,
+    latest_seq: u64,
     data: Option<Shared<O>>,
     error: Option<Shared<RpcError<E>>>,
 }
@@ -20,6 +21,7 @@ impl<O, E> Default for ActionUiState<O, E> {
     fn default() -> Self {
         Self {
             pending_count: 0,
+            latest_seq: 0,
             data: None,
             error: None,
         }
@@ -28,6 +30,7 @@ impl<O, E> Default for ActionUiState<O, E> {
 
 pub(crate) struct PendingGuard<O: 'static, E: 'static> {
     sig: Option<LocalSignal<ActionUiState<O, E>>>,
+    pub(crate) req_seq: u64,
 }
 
 impl<O: 'static, E: 'static> Drop for PendingGuard<O, E> {
@@ -78,9 +81,17 @@ where
 
     pub fn reset(&self) {
         let _ = self.ui.try_write(|w| {
+            w.latest_seq = w.latest_seq.wrapping_add(1);
             w.data = None;
             w.error = None;
         });
+    }
+
+    #[inline]
+    pub(crate) fn is_latest_seq(&self, req_seq: u64) -> bool {
+        self.ui
+            .try_with(|st| st.latest_seq == req_seq)
+            .unwrap_or(false)
     }
 
     /// Awaits action `P` directly (useful inside async handlers and [`crate::ActionForm`]).
@@ -105,13 +116,9 @@ where
         P::Output: Clone,
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
-        let client = self.bridge.with(|b| b.client().clone());
+        let (client, pending_guard) = self.begin_pending_guard();
+        let req_seq = pending_guard.req_seq;
         let ui = self.ui;
-        let _ = ui.try_write(|w| {
-            w.pending_count = w.pending_count.saturating_add(1);
-            w.error = None;
-        });
-        let _pending_guard = PendingGuard { sig: Some(ui) };
 
         match client
             .execute_action_optimistic::<P, _>(&args, optimistic)
@@ -119,58 +126,78 @@ where
         {
             Ok((reply, _refetch)) => {
                 let _ = ui.try_write(|w| {
-                    w.data = Some(Shared::new(reply.value.clone()));
-                    w.error = None;
+                    if w.latest_seq == req_seq {
+                        w.data = Some(Shared::new(reply.value.clone()));
+                        w.error = None;
+                    }
                 });
                 Ok(reply)
             }
             Err(err) => {
                 let shared = Shared::new(err);
                 let _ = ui.try_write(|w| {
-                    w.error = Some(Shared::clone(&shared));
+                    if w.latest_seq == req_seq {
+                        w.error = Some(Shared::clone(&shared));
+                    }
                 });
                 Err(shared)
             }
         }
     }
 
-    /// Synchronously resolves the provider-owned [`ErasedQueryClient`], increments `pending_count`,
-    /// and returns an RAII guard BEFORE spawning so same-frame unmount never panics and double
-    /// submits in [`crate::ActionForm`] are blocked immediately.
+    /// Synchronously resolves the provider-owned [`ErasedQueryClient`], increments `pending_count`
+    /// and `latest_seq`, and returns an RAII guard BEFORE spawning so same-frame unmount never
+    /// panics, double submits in [`crate::ActionForm`] are blocked immediately, and stale
+    /// out-of-order responses or post-`reset()` settlements never clobber newer UI state.
     pub(crate) fn begin_pending_guard(
         &self,
     ) -> (ErasedQueryClient, PendingGuard<P::Output, P::Error>) {
         let client = self.bridge.with(|b| b.client().clone());
         let ui = self.ui;
+        let mut req_seq = 0u64;
         let _ = ui.try_write(|w| {
             w.pending_count = w.pending_count.saturating_add(1);
+            w.latest_seq = w.latest_seq.wrapping_add(1);
+            req_seq = w.latest_seq;
             w.error = None;
         });
-        (client, PendingGuard { sig: Some(ui) })
+        (
+            client,
+            PendingGuard {
+                sig: Some(ui),
+                req_seq,
+            },
+        )
     }
 
     pub(crate) async fn call_with_pending_guard(
         &self,
         client: ErasedQueryClient,
         args: P::Args,
-        _pending_guard: PendingGuard<P::Output, P::Error>,
+        pending_guard: PendingGuard<P::Output, P::Error>,
     ) -> Result<CallReply<P::Output>, Shared<RpcError<P::Error>>>
     where
         P::Output: Clone,
     {
+        let req_seq = pending_guard.req_seq;
+        let _pending_guard = pending_guard;
         let ui = self.ui;
         match client.execute_action::<P>(&args).await {
             Ok((reply, _refetch)) => {
                 let _ = ui.try_write(|w| {
-                    w.data = Some(Shared::new(reply.value.clone()));
-                    w.error = None;
+                    if w.latest_seq == req_seq {
+                        w.data = Some(Shared::new(reply.value.clone()));
+                        w.error = None;
+                    }
                 });
                 Ok(reply)
             }
             Err(err) => {
                 let shared = Shared::new(err);
                 let _ = ui.try_write(|w| {
-                    w.error = Some(Shared::clone(&shared));
+                    if w.latest_seq == req_seq {
+                        w.error = Some(Shared::clone(&shared));
+                    }
                 });
                 Err(shared)
             }
@@ -206,7 +233,11 @@ where
     {
         let bridge = self.bridge.with(Clone::clone);
         let (client, pending_guard) = self.begin_pending_guard();
+        let req_seq = pending_guard.req_seq;
         let opt_handle = client.apply_optimistic(optimistic);
+        if opt_handle.touched_count() > 0 {
+            let _ = bridge.flush_dirty_slots();
+        }
         let mut opt_guard = OptimisticDropGuard {
             client: client.clone(),
             handle: Some(opt_handle),
@@ -220,13 +251,17 @@ where
             match client.execute_action_with_handle::<P>(&args, handle).await {
                 Ok((reply, _refetch)) => {
                     let _ = ui.try_write(|w| {
-                        w.data = Some(Shared::new(reply.value));
-                        w.error = None;
+                        if w.latest_seq == req_seq {
+                            w.data = Some(Shared::new(reply.value));
+                            w.error = None;
+                        }
                     });
                 }
                 Err(err) => {
                     let _ = ui.try_write(|w| {
-                        w.error = Some(Shared::new(err));
+                        if w.latest_seq == req_seq {
+                            w.error = Some(Shared::new(err));
+                        }
                     });
                 }
             }

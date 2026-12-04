@@ -7,14 +7,19 @@ use std::any::Any;
 use std::rc::Rc;
 
 use crate::ids::{CallbackId, DepId, InlineSubSet, ScopeId, TriggerId};
+#[cfg(debug_assertions)]
+use crate::runtime::RuntimeId;
 use crate::runtime::{try_with_runtime, with_runtime, CallbackSlot, ScopeGuard, TriggerSlot};
 
-/// 8-byte `Copy` zero-payload reactive dependency (`InlineSubSet` only, 0 allocs on notify).
+/// 8-byte (release) `Copy` zero-payload reactive dependency (`InlineSubSet` only, 0 allocs on
+/// notify). In debug builds, carries `runtime_id` to catch cross-runtime misuse loudly.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Trigger {
     pub(crate) index: u32,
     pub(crate) generation: u32,
+    #[cfg(debug_assertions)]
+    pub(crate) runtime_id: RuntimeId,
 }
 
 impl fmt::Debug for Trigger {
@@ -47,6 +52,8 @@ impl Trigger {
             Self {
                 index: id.index,
                 generation: id.generation,
+                #[cfg(debug_assertions)]
+                runtime_id: rt.id,
             }
         })
     }
@@ -62,6 +69,8 @@ impl Trigger {
             Self {
                 index: id.index,
                 generation: id.generation,
+                #[cfg(debug_assertions)]
+                runtime_id: rt.id,
             }
         })
     }
@@ -92,6 +101,11 @@ impl Trigger {
     #[inline]
     pub fn dispose(self) {
         let _ = try_with_runtime(|rt| {
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                self.runtime_id, rt.id,
+                "Trigger::dispose called on a different ReactiveRuntime than the one that created it"
+            );
             rt.core.borrow_mut().dispose_trigger_slot(self.trigger_id());
         });
     }
@@ -112,6 +126,11 @@ impl Trigger {
     pub fn track(self) {
         let caller = Location::caller();
         let _ = try_with_runtime(|rt| {
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                self.runtime_id, rt.id,
+                "Trigger::track called on a different ReactiveRuntime than the one that created it"
+            );
             if rt
                 .core
                 .borrow()
@@ -127,6 +146,11 @@ impl Trigger {
     #[inline]
     pub fn notify(self) {
         let _ = try_with_runtime(|rt| {
+            #[cfg(debug_assertions)]
+            debug_assert_eq!(
+                self.runtime_id, rt.id,
+                "Trigger::notify called on a different ReactiveRuntime than the one that created it"
+            );
             let id = self.trigger_id();
             let notified = {
                 let mut core = rt.core.borrow_mut();
@@ -268,5 +292,38 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
     pub fn call(self, arg: In) -> Out {
         self.try_call(arg)
             .expect("Callback::call on disposed callback")
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::Trigger;
+    use crate::ReactiveRuntime;
+
+    #[test]
+    #[should_panic(expected = "Trigger::dispose called on a different ReactiveRuntime")]
+    fn trigger_dispose_cross_runtime_panics_in_debug() {
+        let rt1 = ReactiveRuntime::new();
+        let rt2 = ReactiveRuntime::new();
+        let trig = rt1.run(Trigger::new_detached);
+        rt2.run(|| trig.dispose());
+    }
+
+    #[test]
+    #[should_panic(expected = "Trigger::track called on a different ReactiveRuntime")]
+    fn trigger_track_cross_runtime_panics_in_debug() {
+        let rt1 = ReactiveRuntime::new();
+        let rt2 = ReactiveRuntime::new();
+        let trig = rt1.run(Trigger::new_detached);
+        rt2.run(|| trig.track());
+    }
+
+    #[test]
+    #[should_panic(expected = "Trigger::notify called on a different ReactiveRuntime")]
+    fn trigger_notify_cross_runtime_panics_in_debug() {
+        let rt1 = ReactiveRuntime::new();
+        let rt2 = ReactiveRuntime::new();
+        let trig = rt1.run(Trigger::new_detached);
+        rt2.run(|| trig.notify());
     }
 }

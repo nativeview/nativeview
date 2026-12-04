@@ -17,6 +17,9 @@ use nativeview_rpc::{
     procedures, BoxFuture, CborCodec, DomainStatus, Procedure, RawCall, RawReply, ReplyKind,
     RpcCodec, RpcStatus, Tag64, Transport, TransportError,
 };
+use std::collections::VecDeque;
+
+use nativeview_reactive::try_use_context;
 use nativeview_tables::tables::TextContent;
 use nativeview_view::{Node, ReactiveSurface, Text};
 
@@ -101,7 +104,7 @@ struct ActionTestTransport {
 struct ActionTestState {
     server_title: Mutex<String>,
     get_calls: AtomicUsize,
-    action_gate: Mutex<Option<Arc<Gate>>>,
+    action_gates: Mutex<VecDeque<Arc<Gate>>>,
 }
 
 impl ActionTestTransport {
@@ -110,18 +113,18 @@ impl ActionTestTransport {
             inner: Arc::new(ActionTestState {
                 server_title: Mutex::new(initial.to_owned()),
                 get_calls: AtomicUsize::new(0),
-                action_gate: Mutex::new(None),
+                action_gates: Mutex::new(VecDeque::new()),
             }),
         }
     }
 
     fn arm_action_gate(&self) -> Arc<Gate> {
         let g = Gate::new();
-        *self
-            .inner
-            .action_gate
+        self.inner
+            .action_gates
             .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&g));
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Arc::clone(&g));
         g
     }
 
@@ -159,10 +162,10 @@ impl Transport for ActionTestTransport {
             }
             if req.name == RenameTodo::NAME {
                 let gate = inner
-                    .action_gate
+                    .action_gates
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .take();
+                    .pop_front();
                 if let Some(g) = gate {
                     g.wait().await;
                 }
@@ -335,5 +338,199 @@ fn use_action_optimistic_rollback_and_tag_invalidation_refetch() {
     assert!(
         transport.get_calls() >= 2,
         "tag invalidation must trigger automatic GetTodo refetch"
+    );
+}
+
+#[test]
+fn use_action_ignores_stale_out_of_order_settlements_and_post_reset_clobbering() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let transport = ActionTestTransport::new("Initial");
+    let client =
+        erased_query_client_with_clock(transport.clone(), clock, QueryClientConfig::default());
+
+    let action_slot: Rc<RefCell<Option<UseAction<RenameTodo>>>> = Rc::new(RefCell::new(None));
+    let action_capture = Rc::clone(&action_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        QueryClientProvider::new(client, move || {
+            let act = use_action::<RenameTodo>();
+            *action_capture.borrow_mut() = Some(act);
+            Text("action-race")
+        })
+    });
+
+    let mut frame = 0u64;
+    pump_settled(&mut surface, &mut frame);
+    let act = action_slot.borrow().expect("captured UseAction");
+
+    // 1. Out-of-order settlement: req1 starts, req2 starts, req2 settles first ("Second"),
+    //    then req1 settles late (with Err) -> req1 MUST NOT overwrite req2's data or set error!
+    let gate1 = transport.arm_action_gate();
+    let gate2 = transport.arm_action_gate();
+    surface.run_in_runtime(|| {
+        act.run(RenameArgs {
+            id: 1,
+            title: "Stale First".to_owned(),
+            fail: true,
+        });
+        act.run(RenameArgs {
+            id: 1,
+            title: "Fresh Second".to_owned(),
+            fail: false,
+        });
+    });
+    pump_settled(&mut surface, &mut frame);
+    assert!(surface.run_in_runtime(|| act.is_pending()));
+
+    gate2.open();
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        surface.run_in_runtime(|| act.data().map(|d| d.title.clone())),
+        Some("Fresh Second".to_owned())
+    );
+    assert!(surface.run_in_runtime(|| act.error().is_none()));
+    assert!(surface.run_in_runtime(|| act.is_pending()));
+
+    gate1.open();
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        surface.run_in_runtime(|| act.data().map(|d| d.title.clone())),
+        Some("Fresh Second".to_owned()),
+        "late stale settlement must not clobber newer action data"
+    );
+    assert!(
+        surface.run_in_runtime(|| act.error().is_none()),
+        "late stale error must not clobber newer action success"
+    );
+    assert!(!surface.run_in_runtime(|| act.is_pending()));
+
+    // 2. Same race with late Ok settling after a newer Ok -> newer data still wins!
+    let gate3 = transport.arm_action_gate();
+    let gate4 = transport.arm_action_gate();
+    surface.run_in_runtime(|| {
+        act.run(RenameArgs {
+            id: 1,
+            title: "Stale Ok".to_owned(),
+            fail: false,
+        });
+        act.run(RenameArgs {
+            id: 1,
+            title: "Newer Ok".to_owned(),
+            fail: false,
+        });
+    });
+    pump_settled(&mut surface, &mut frame);
+    gate4.open();
+    pump_settled(&mut surface, &mut frame);
+    gate3.open();
+    pump_settled(&mut surface, &mut frame);
+    assert_eq!(
+        surface.run_in_runtime(|| act.data().map(|d| d.title.clone())),
+        Some("Newer Ok".to_owned())
+    );
+
+    // 3. `reset()` mid-flight prevents late Ok AND late Err from repopulating data/error!
+    let gate_ok = transport.arm_action_gate();
+    surface.run_in_runtime(|| {
+        act.run(RenameArgs {
+            id: 1,
+            title: "Should Not Appear".to_owned(),
+            fail: false,
+        });
+    });
+    pump_settled(&mut surface, &mut frame);
+    surface.run_in_runtime(|| act.reset());
+    assert!(surface.run_in_runtime(|| act.data().is_none()));
+    assert!(surface.run_in_runtime(|| act.error().is_none()));
+
+    gate_ok.open();
+    pump_settled(&mut surface, &mut frame);
+    assert!(
+        surface.run_in_runtime(|| act.data().is_none()),
+        "late Ok after reset() must not repopulate data"
+    );
+    assert!(surface.run_in_runtime(|| act.error().is_none()));
+    assert!(!surface.run_in_runtime(|| act.is_pending()));
+
+    let gate_err = transport.arm_action_gate();
+    surface.run_in_runtime(|| {
+        act.run(RenameArgs {
+            id: 1,
+            title: "Should Not Err".to_owned(),
+            fail: true,
+        });
+    });
+    pump_settled(&mut surface, &mut frame);
+    surface.run_in_runtime(|| act.reset());
+    gate_err.open();
+    pump_settled(&mut surface, &mut frame);
+    assert!(surface.run_in_runtime(|| act.data().is_none()));
+    assert!(
+        surface.run_in_runtime(|| act.error().is_none()),
+        "late Err after reset() must not repopulate error"
+    );
+    assert!(!surface.run_in_runtime(|| act.is_pending()));
+}
+
+#[test]
+fn query_bridge_run_optimistic_action_flushes_immediately_and_commits() {
+    let clock = Shared::new(ManualClock::new(1_000));
+    let transport = ActionTestTransport::new("Before");
+    let client =
+        erased_query_client_with_clock(transport.clone(), clock, QueryClientConfig::default());
+
+    let bridge_slot: Rc<RefCell<Option<QueryBridge>>> = Rc::new(RefCell::new(None));
+    let bridge_capture = Rc::clone(&bridge_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        QueryClientProvider::new(client, move || {
+            let q = use_query::<GetTodo>(1u64);
+            *bridge_capture.borrow_mut() = try_use_context::<QueryBridge>();
+            Node::new().child(Text(move || {
+                q.data()
+                    .map(|t| t.title.clone())
+                    .unwrap_or_else(|| "loading".to_owned())
+            }))
+        })
+    });
+
+    let mut frame = 0u64;
+    pump_settled(&mut surface, &mut frame);
+    assert!(all_text(&surface).contains("Before"));
+
+    let bridge = bridge_slot.borrow().clone().expect("QueryBridge");
+    let gate = transport.arm_action_gate();
+    let spawned = surface.run_in_runtime(|| {
+        bridge.run_optimistic_action::<RenameTodo, _>(
+            RenameArgs {
+                id: 1,
+                title: "Committed Via Bridge".to_owned(),
+                fail: false,
+            },
+            |tx| {
+                let _ = tx.update_query::<GetTodo>(&1u64, |prev| Todo {
+                    id: prev.id,
+                    title: "Optimistic Bridge Preview".to_owned(),
+                });
+            },
+        )
+    });
+    assert!(spawned);
+    // Notice: without waiting for `poll_work` wake, `reconcile` alone already sees the flushed
+    // trigger notification from `run_optimistic_action`!
+    frame += 1;
+    let _ = surface.reconcile(nativeview_abi::FrameId(frame));
+    assert!(
+        all_text(&surface).contains("Optimistic Bridge Preview"),
+        "run_optimistic_action must flush dirty slots synchronously, got: {}",
+        all_text(&surface)
+    );
+
+    gate.open();
+    pump_settled(&mut surface, &mut frame);
+    assert!(
+        all_text(&surface).contains("Committed Via Bridge"),
+        "got: {}",
+        all_text(&surface)
     );
 }

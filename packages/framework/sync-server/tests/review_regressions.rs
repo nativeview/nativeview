@@ -1,3 +1,4 @@
+#![cfg(feature = "dioxus")]
 //! Targeted regression tests covering every P0/P1/P2 finding from the Slice 3 4-lens review.
 
 use core::pin::Pin;

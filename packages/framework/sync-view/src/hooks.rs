@@ -160,15 +160,17 @@ where
         if old_key == key {
             return;
         }
-        let (new_slot, new_trig) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
-        release_slot(&bridge, old_slot);
+        // Evaluate `default()` before mutating slots so a panic never leaks `new_trig` or
+        // double-releases `old_slot` on scope cleanup.
         let fallback = Shared::new(default());
+        let (new_slot, new_trig) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
         self.state.with_mut(|st| {
             st.key = key;
             st.slot = new_slot;
             st.slot_trigger = new_trig;
             st.default_value = fallback;
         });
+        release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 
@@ -204,6 +206,9 @@ where
     T: SyncValue + MaybeSend + MaybeSync + 'static,
 {
     let bridge = consume_bridge();
+    // Evaluate `default()` before retaining a slot or allocating a detached trigger so a panic
+    // inside `default()` never leaks resources.
+    let fallback = Shared::new(default());
     let (slot, slot_trigger) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
     let rebind_trigger = Trigger::new();
     let state = StoredValue::new(SyncedStateInner {
@@ -212,7 +217,7 @@ where
         slot,
         slot_trigger,
         rebind_trigger,
-        default_value: Shared::new(default()),
+        default_value: fallback,
     });
 
     on_cleanup(move || {
@@ -343,12 +348,12 @@ where
         }
         let (new_slot, new_trig) =
             acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::RgaList);
-        release_slot(&bridge, old_slot);
         self.state.with_mut(|st| {
             st.key = key;
             st.slot = new_slot;
             st.slot_trigger = new_trig;
         });
+        release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 
@@ -461,12 +466,12 @@ impl UseSyncedCounter {
         }
         let (new_slot, new_trig) =
             acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::PnCounter);
-        release_slot(&bridge, old_slot);
         self.state.with_mut(|st| {
             st.key = key;
             st.slot = new_slot;
             st.slot_trigger = new_trig;
         });
+        release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 

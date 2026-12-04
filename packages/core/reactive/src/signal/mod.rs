@@ -640,7 +640,10 @@ const _: () = {
     assert!(size_of::<StoredValue<String>>() == 8);
     assert!(size_of::<ReadSignal<i32>>() == 8);
     assert!(size_of::<WriteSignal<i32>>() == 8);
+    #[cfg(not(debug_assertions))]
     assert!(size_of::<Trigger>() == 8);
+    #[cfg(debug_assertions)]
+    assert!(size_of::<Trigger>() == 16);
     assert!(size_of::<CopyProp<i32>>() == 8);
     assert!(size_of::<Callback<i32, ()>>() == 8);
 };

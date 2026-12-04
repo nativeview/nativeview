@@ -19,6 +19,7 @@ use nativeview_rpc::{
     RpcStatus, Tag64, Transport, TransportError,
 };
 use nativeview_tables::tables::Visual;
+use nativeview_tables::TestIdExt;
 use nativeview_view::{table_effect, Node, ReactiveSurface};
 
 use nativeview_test_support::count_allocs;
@@ -105,7 +106,7 @@ fn steady_state_query_flush_reconcile_and_warm_reads_are_zero_alloc() {
             let q = use_query_with::<GetMetric>(1u64, QueryOptions::default().stale_time_ms(60_000));
             let bridge = try_use_context::<QueryBridge>().expect("QueryBridge");
             *cap_mount.borrow_mut() = Some((bridge, q));
-            Node::new().with(table_effect(
+            Node::new().test_id("metric-node").with(table_effect(
                 move || q.data().map_or(0u32, |m| m.score),
                 |tx, node, &score: &u32| {
                     tx.edit::<Visual>(node).opacity((score % 100) as f32 * 0.01);
@@ -128,12 +129,27 @@ fn steady_state_query_flush_reconcile_and_warm_reads_are_zero_alloc() {
         42
     );
 
-    // Warm one quiet flush + warm read cycle.
+    // Warm dirty flush + reconcile + read buffers so steady-state Vec/ChangeSet capacities exist.
+    for warm_score in 1..=3u32 {
+        let _ = client
+            .set_query_data::<GetMetric>(&1u64, Metric { id: 1, score: warm_score })
+            .expect("warm set_query_data");
+        surface.run_in_runtime(|| {
+            let _ = bridge.flush_dirty_slots();
+        });
+        frame += 1;
+        let _ = surface.reconcile(nativeview_abi::FrameId(frame));
+    }
+    let _ = client
+        .set_query_data::<GetMetric>(&1u64, Metric { id: 1, score: 42 })
+        .expect("restore score 42");
     surface.run_in_runtime(|| {
         let _ = bridge.flush_dirty_slots();
         let _ = q.snapshot();
         let _ = q.data();
     });
+    frame += 1;
+    let _ = surface.reconcile(nativeview_abi::FrameId(frame));
 
     let (_, probe) = count_allocs(|| black_box(vec![9u8; 32]));
     assert!(probe >= 1);
@@ -188,5 +204,43 @@ fn steady_state_query_flush_reconcile_and_warm_reads_are_zero_alloc() {
     assert_eq!(
         reconcile_allocs, 0,
         "steady-state QueryClientProvider poll_work + reconcile must do 0 allocs (saw {reconcile_allocs})"
+    );
+
+    // 4. Live dirty mutation: `set_query_data` -> `QueryBridge::flush_dirty_slots` ->
+    //    `Trigger::notify` -> `ReactiveSurface::reconcile` -> `Visual::opacity` mutation = 0 allocs!
+    let mut dirty_reconciled = 0usize;
+    let mut dirty_allocs = 0usize;
+    for score in 10..110u32 {
+        let _ = client
+            .set_query_data::<GetMetric>(&1u64, Metric { id: 1, score })
+            .expect("live set_query_data");
+        let (changed, step_allocs) = count_allocs(|| {
+            let updated = surface.run_in_runtime(|| bridge.flush_dirty_slots());
+            frame += 1;
+            let changes = surface.reconcile(nativeview_abi::FrameId(frame));
+            updated > 0 && !changes.is_empty()
+        });
+        assert!(changed, "live mutation score={score} must produce non-empty ChangeSet");
+        dirty_reconciled += 1;
+        dirty_allocs += step_allocs;
+    }
+    assert_eq!(dirty_reconciled, 100);
+    assert_eq!(
+        dirty_allocs, 0,
+        "live dirty QueryBridge::flush_dirty_slots -> Trigger::notify -> ReactiveSurface::reconcile must do 0 allocs (saw {dirty_allocs})"
+    );
+
+    let metric_node = surface
+        .store()
+        .get_by_test_id("metric-node")
+        .expect("metric node");
+    let vis = surface
+        .store()
+        .try_row::<Visual>(metric_node)
+        .expect("Visual row");
+    assert!(
+        (vis.opacity() - 0.09).abs() < 1e-6,
+        "final Visual::opacity must reflect score=109 (0.09), got {}",
+        vis.opacity()
     );
 }

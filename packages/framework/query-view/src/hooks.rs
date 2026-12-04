@@ -8,8 +8,8 @@ use core::marker::PhantomData;
 use bytes::Bytes;
 use nativeview_query::{QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared};
 use nativeview_reactive::{
-    create_effect, on_cleanup, throw_error, try_use_context, untrack, StoredValue, SuspendGuard,
-    SuspenseContext, Trigger, UiError,
+    create_effect, current_scope_id, on_cleanup, on_cleanup_in_scope, throw_error, try_use_context,
+    untrack, ScopeId, StoredValue, SuspendGuard, SuspenseContext, Trigger, UiError,
 };
 use nativeview_rpc::{encode_args, CborCodec, Procedure, Query, RpcCodec, RpcError};
 use nativeview_view::{BranchUpdate, MatchSwitch, View};
@@ -26,6 +26,24 @@ pub fn use_query_client() -> ErasedQueryClient {
     consume_bridge().client().clone()
 }
 
+/// Per-reader-scope suspense & boundary tracking entry so a hoisted `UseQuery` handle can be read
+/// across sibling `QuerySuspense` boundaries or inside shorter-lived `ErrorBoundary` / `Show`
+/// scopes without colliding or deadlocking when a reader scope unmounts.
+struct ReaderSuspenseEntry {
+    scope: ScopeId,
+    suspend_guard: Option<SuspendGuard>,
+    boundary_record: Option<(BoundaryQuerySet, QueryHandle)>,
+}
+
+impl ReaderSuspenseEntry {
+    fn release(&mut self) -> Option<SuspendGuard> {
+        if let Some((set, handle)) = self.boundary_record.take() {
+            set.forget(handle);
+        }
+        self.suspend_guard.take()
+    }
+}
+
 struct QueryHookState<T> {
     bridge: QueryBridge,
     handle: QueryHandle,
@@ -37,31 +55,57 @@ struct QueryHookState<T> {
     fetched_for_key: bool,
     external_wait_seq: Option<u32>,
     previous_data: Option<Shared<T>>,
-    /// Descendant-owned RAII guard keeping the enclosing [`SuspenseContext`] suspended while this
-    /// hook is waiting on a pending query. Auto-drops on settlement, key rebind, or scope disposal.
-    suspend_guard: Option<SuspendGuard>,
-    /// Single boundary handle attribution released on key rebind and scope disposal.
-    boundary_record: Option<(BoundaryQuerySet, QueryHandle)>,
+    readers: Vec<ReaderSuspenseEntry>,
 }
 
 impl<T> QueryHookState<T> {
-    fn record_in_boundary(&mut self, set: BoundaryQuerySet, handle: QueryHandle) {
-        if self
+    fn ensure_reader(&mut self, scope: ScopeId) -> (&mut ReaderSuspenseEntry, bool) {
+        if let Some(pos) = self.readers.iter().position(|r| r.scope == scope) {
+            (&mut self.readers[pos], false)
+        } else {
+            self.readers.push(ReaderSuspenseEntry {
+                scope,
+                suspend_guard: None,
+                boundary_record: None,
+            });
+            (self.readers.last_mut().expect("just pushed"), true)
+        }
+    }
+
+    fn record_in_boundary(
+        &mut self,
+        scope: ScopeId,
+        set: BoundaryQuerySet,
+        handle: QueryHandle,
+    ) -> bool {
+        let (entry, is_new) = self.ensure_reader(scope);
+        if entry
             .boundary_record
             .as_ref()
             .is_some_and(|(s, h)| *h == handle && s.ptr_eq(&set))
         {
-            return;
+            return is_new;
         }
-        self.release_boundary_record();
+        if let Some((old_set, old_handle)) = entry.boundary_record.take() {
+            old_set.forget(old_handle);
+        }
         set.record(handle);
-        self.boundary_record = Some((set, handle));
+        entry.boundary_record = Some((set, handle));
+        is_new
     }
 
-    fn release_boundary_record(&mut self) {
-        if let Some((set, handle)) = self.boundary_record.take() {
-            set.forget(handle);
-        }
+    fn clear_readers_for_rebind(&mut self) -> Vec<SuspendGuard> {
+        self.readers
+            .iter_mut()
+            .filter_map(ReaderSuspenseEntry::release)
+            .collect()
+    }
+
+    fn drain_all_readers(&mut self) -> Vec<SuspendGuard> {
+        self.readers
+            .drain(..)
+            .filter_map(|mut e| e.release())
+            .collect()
     }
 }
 
@@ -85,8 +129,27 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    fn release_suspend_guard(&self) {
-        let guard = self.state.with_mut(|st| st.suspend_guard.take());
+    fn register_reader_cleanup(&self, reader_scope: ScopeId) {
+        let state = self.state;
+        on_cleanup_in_scope(reader_scope, move || {
+            let dropped_guard = state
+                .try_write(|st| {
+                    let pos = st.readers.iter().position(|r| r.scope == reader_scope)?;
+                    st.readers.swap_remove(pos).release()
+                })
+                .ok()
+                .flatten();
+            drop(dropped_guard);
+        });
+    }
+
+    fn release_suspend_guard(&self, reader_scope: ScopeId) {
+        let guard = self.state.with_mut(|st| {
+            st.readers
+                .iter_mut()
+                .find(|r| r.scope == reader_scope)
+                .and_then(|r| r.suspend_guard.take())
+        });
         drop(guard);
     }
 
@@ -183,7 +246,7 @@ where
             return;
         }
 
-        let (old_handle, old_data, old_guard, rebind_trig) = self.state.with_mut(|st| {
+        let (old_handle, old_data, old_guards, rebind_trig) = self.state.with_mut(|st| {
             let prev = if options.keep_previous_data {
                 st.bridge
                     .client()
@@ -193,10 +256,10 @@ where
             } else {
                 None
             };
-            st.release_boundary_record();
-            (st.handle, prev, st.suspend_guard.take(), st.rebind_trigger)
+            let guards = st.clear_readers_for_rebind();
+            (st.handle, prev, guards, st.rebind_trigger)
         });
-        drop(old_guard);
+        drop(old_guards);
 
         let new_handle = bridge
             .client()
@@ -230,10 +293,13 @@ where
     where
         P::Error: core::fmt::Debug,
     {
+        let reader_scope = current_scope_id();
         match self.suspend_result()? {
             Ok(data) => {
                 self.state.with(|st| {
-                    if let Some((ref set, handle)) = st.boundary_record {
+                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope)
+                        && let Some((ref set, handle)) = entry.boundary_record
+                    {
                         set.clear_errored_handle(handle);
                     }
                 });
@@ -241,7 +307,9 @@ where
             }
             Err(err) => {
                 self.state.with(|st| {
-                    if let Some((ref set, handle)) = st.boundary_record {
+                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope)
+                        && let Some((ref set, handle)) = entry.boundary_record
+                    {
                         set.retain_errored(handle);
                     }
                 });
@@ -268,11 +336,16 @@ where
             )
         });
 
-        // Attribute `handle` to the nearest `QuerySuspense` boundary for per-boundary dehydration.
+        let reader_scope = current_scope_id();
+
+        // Attribute `handle` to the nearest `QuerySuspense` boundary for this reader scope.
         if let Some(boundary_set) = try_use_context::<BoundaryQuerySet>() {
-            self.state.with_mut(|st| {
-                st.record_in_boundary(boundary_set, handle);
-            });
+            let is_new = self
+                .state
+                .with_mut(|st| st.record_in_boundary(reader_scope, boundary_set, handle));
+            if is_new {
+                self.register_reader_cleanup(reader_scope);
+            }
         }
 
         rebind_trig.track();
@@ -280,7 +353,7 @@ where
         let snap = bridge.client().read::<P>(handle);
 
         if let Some(data) = snap.data {
-            self.release_suspend_guard();
+            self.release_suspend_guard(reader_scope);
             return Some(Ok(data));
         }
 
@@ -301,13 +374,13 @@ where
                 .state
                 .with(|st| st.previous_data.as_ref().map(Shared::clone));
             if let Some(prev) = prev {
-                self.release_suspend_guard();
+                self.release_suspend_guard(reader_scope);
                 return Some(Ok(prev));
             }
         }
 
         if has_current_error && let Some(err) = snap.error {
-            self.release_suspend_guard();
+            self.release_suspend_guard(reader_scope);
             return Some(Err(err));
         }
 
@@ -328,13 +401,23 @@ where
             }
         }
 
-        // Acquire RAII `SuspendGuard` on the enclosing `SuspenseContext` (idempotent).
-        let needs_guard = self.state.with(|st| st.suspend_guard.is_none());
+        // Acquire RAII `SuspendGuard` on this reader scope's enclosing `SuspenseContext` (idempotent).
+        let needs_guard = self.state.with(|st| {
+            st.readers
+                .iter()
+                .find(|r| r.scope == reader_scope)
+                .is_none_or(|r| r.suspend_guard.is_none())
+        });
         if needs_guard && let Some(suspense_ctx) = try_use_context::<SuspenseContext>() {
             let guard = suspense_ctx.suspend();
-            self.state.with_mut(|st| {
-                st.suspend_guard = Some(guard);
+            let is_new = self.state.with_mut(|st| {
+                let (entry, is_new) = st.ensure_reader(reader_scope);
+                entry.suspend_guard = Some(guard);
+                is_new
             });
+            if is_new {
+                self.register_reader_cleanup(reader_scope);
+            }
         }
 
         None
@@ -467,16 +550,15 @@ where
         fetched_for_key: false,
         external_wait_seq: None,
         previous_data: None,
-        suspend_guard: None,
-        boundary_record: None,
+        readers: Vec::new(),
     });
 
     on_cleanup(move || {
-        if let Ok((bridge, handle, guard)) = state.try_write(|st| {
-            st.release_boundary_record();
-            (st.bridge.clone(), st.handle, st.suspend_guard.take())
+        if let Ok((bridge, handle, guards)) = state.try_write(|st| {
+            let guards = st.drain_all_readers();
+            (st.bridge.clone(), st.handle, guards)
         }) {
-            drop(guard);
+            drop(guards);
             bridge.client().unsubscribe(handle);
             bridge.release_slot_trigger(handle.slot);
         }

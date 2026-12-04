@@ -367,13 +367,17 @@ pub(crate) async fn run_ui_host_session_core<S, Sub, Pr, OnOut>(
                             let _ = surface.dispatch_events(buf.as_validated());
                             flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
                             frame_id = frame_id.saturating_add(1);
-                            if reconcile_host_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
-                                flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                                if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
-                                {
-                                    break;
-                                }
+                            let changed = reconcile_host_surface_quiescent(
+                                &mut surface,
+                                &mut frame_id,
+                                &mut merged,
+                            );
+                            flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
+                            if changed
+                                && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                                && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                            {
+                                break;
                             }
                         }
                     }
@@ -392,24 +396,24 @@ pub(crate) async fn run_ui_host_session_core<S, Sub, Pr, OnOut>(
                 }
                 let _ = sub.resync_if_needed(now_ms);
                 frame_id = frame_id.saturating_add(1);
-                if reconcile_host_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
-                    flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                        && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
-                    {
-                        break;
-                    }
+                let changed = reconcile_host_surface_quiescent(&mut surface, &mut frame_id, &mut merged);
+                flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
+                if changed
+                    && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                {
+                    break;
                 }
             }
             _ = surface.wait_for_work() => {
                 frame_id = frame_id.saturating_add(1);
-                if reconcile_host_surface_quiescent(&mut surface, &mut frame_id, &mut merged) {
-                    flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
-                    if let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
-                        && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
-                    {
-                        break;
-                    }
+                let changed = reconcile_host_surface_quiescent(&mut surface, &mut frame_id, &mut merged);
+                flush_host_records(&sub, &mut host_records, &mut outbound, &mut on_host_outbound);
+                if changed
+                    && let Ok(Some(out)) = projection.emit_commit(surface.store(), &merged)
+                    && !send_output_or_shutdown(&output_tx, &mut shutdown_rx, out).await
+                {
+                    break;
                 }
             }
             _ = async {

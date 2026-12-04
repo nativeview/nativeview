@@ -105,6 +105,7 @@ impl SyncBridge {
         for trig in to_dispose {
             trig.dispose();
         }
+        self.status_trigger.dispose();
     }
 
     #[inline]
@@ -133,8 +134,14 @@ impl SyncBridge {
     }
 
     /// Acquires (or increments refcount on) the detached [`Trigger`] for `slot`.
+    ///
+    /// Returns an already-disposed sentinel [`Trigger`] without allocating if the owning
+    /// [`RoomProvider`] has already unmounted.
     pub fn acquire_slot_trigger(&self, slot: SyncSlotId, initial_ver: u32) -> Trigger {
         let mut slots = self.slots.borrow_mut();
+        if !slots.alive {
+            return self.status_trigger;
+        }
         let idx = slot.index();
         if idx >= slots.triggers.len() {
             slots.triggers.resize_with(idx + 1, || None);

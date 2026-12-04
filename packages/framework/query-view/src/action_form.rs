@@ -11,7 +11,7 @@ use nativeview_query::Shared;
 use nativeview_reactive::{on_cleanup, Callback, LocalSignal, StoredValue};
 use nativeview_rpc::{
     Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
-    RpcError,
+    RpcError, DEFAULT_MAX_FORM_FIELDS,
 };
 use nativeview_style::TypedStyle;
 use nativeview_view::{
@@ -28,60 +28,13 @@ fn field_errors_to_pairs(errs: &FieldErrors) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Decodes `application/x-www-form-urlencoded` payload text emitted by `HtmlFormEvent::Submit`.
-fn decode_urlencoded_pairs(raw: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for pair in raw.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        out.push((percent_decode(k), percent_decode(v)));
-    }
-    out
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b'%' if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
-                    out.push((hi << 4) | lo);
-                    i += 3;
-                    continue;
-                }
-                out.push(b'%');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[inline]
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 #[derive(Default)]
 struct ActionFormState {
     values: Vec<(String, String)>,
+    /// True iff `set_field` wrote controlled values since mount / `reset` / last DOM submit.
+    /// Prevents an explicit empty DOM submit payload (`""`) from resurrecting stale controlled
+    /// values once DOM-serialized payloads are driving the form.
+    controlled_dirty: bool,
     field_errors: Vec<(String, String)>,
     form_error: Option<String>,
     submit_count: u32,
@@ -134,9 +87,28 @@ where
             } else {
                 st.values.push((name.clone(), value));
             }
+            st.controlled_dirty = true;
             st.field_errors.retain(|(k, _)| *k != name);
             st.form_error = None;
         });
+    }
+
+    pub(crate) fn set_form_error(&self, message: impl Into<String>) {
+        let message = message.into();
+        let _ = self.state.try_write(|st| {
+            st.field_errors.clear();
+            st.form_error = Some(message);
+        });
+    }
+
+    pub(crate) fn clear_controlled_dirty(&self) {
+        let _ = self.state.try_write(|st| {
+            st.controlled_dirty = false;
+        });
+    }
+
+    pub(crate) fn has_controlled_values(&self) -> bool {
+        self.state.with(|st| st.controlled_dirty)
     }
 
     pub fn field_value(&self, name: &str) -> String {
@@ -173,6 +145,7 @@ where
     pub fn reset(&self) {
         let _ = self.state.try_write(|st| {
             st.values.clear();
+            st.controlled_dirty = false;
             st.field_errors.clear();
             st.form_error = None;
         });
@@ -203,6 +176,7 @@ where
             }
             Ok(typed_args) => {
                 let (client, pending_guard) = self.action.begin_pending_guard();
+                let req_seq = pending_guard.req_seq;
                 let state = self.state;
                 let action = self.action;
                 let mounted_cb = self.mounted.with(Rc::clone);
@@ -216,12 +190,16 @@ where
                         .await
                     {
                         Ok(reply) => {
+                            if !action.is_latest_seq(req_seq) {
+                                return;
+                            }
                             let _ = state.try_write(|st| {
                                 st.submit_count = st.submit_count.saturating_add(1);
                                 st.field_errors.clear();
                                 st.form_error = None;
                                 if reset_on_success {
                                     st.values.clear();
+                                    st.controlled_dirty = false;
                                 }
                             });
                             if mounted_cb.get()
@@ -231,6 +209,9 @@ where
                             }
                         }
                         Err(err) => {
+                            if !action.is_latest_seq(req_seq) {
+                                return;
+                            }
                             let _ = state.try_write(|st| match err.as_ref() {
                                 RpcError::Domain { error, .. }
                                     if error.field_errors().is_some() =>
@@ -453,10 +434,26 @@ where
                 listener: Rc::new(move |ev_cx| {
                     let text = ev_cx.event().text();
                     if text.is_empty() {
-                        ctrl.submit(reset_on_success, on_success, on_error);
+                        if ctrl.has_controlled_values() {
+                            ctrl.submit(reset_on_success, on_success, on_error);
+                        } else {
+                            ctrl.submit_pairs(
+                                FormPairs::default(),
+                                reset_on_success,
+                                on_success,
+                                on_error,
+                            );
+                        }
                     } else {
-                        let pairs = FormPairs::from_pairs(decode_urlencoded_pairs(text));
-                        ctrl.submit_pairs(pairs, reset_on_success, on_success, on_error);
+                        ctrl.clear_controlled_dirty();
+                        match FormPairs::from_urlencoded_limited(text, DEFAULT_MAX_FORM_FIELDS) {
+                            Ok(pairs) => {
+                                ctrl.submit_pairs(pairs, reset_on_success, on_success, on_error);
+                            }
+                            Err(msg) => {
+                                ctrl.set_form_error(msg);
+                            }
+                        }
                     }
                 }),
             })

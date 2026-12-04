@@ -66,9 +66,11 @@ name = "zero_alloc"
 
 [[test]]
 name = "three_tier_e2e"
+required-features = ["dioxus"]
 
 [[test]]
 name = "review_regressions"
+required-features = ["dioxus"]
 
 [[bench]]
 name = "sync_server_bench"

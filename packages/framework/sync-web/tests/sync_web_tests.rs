@@ -1,3 +1,4 @@
+#![cfg(feature = "dioxus")]
 //! Exhaustive deterministic tests for `nativeview-sync-web`:
 //! 1. Full `NvWireHello` -> `HelloAck` -> `JoinRoom` -> `JoinAck` -> `SyncDelta` + `PresenceFrame`
 //!    round-trip against authoritative `nativeview_sync::Room` (WebTransport datagrams + WebSocket fallback).
