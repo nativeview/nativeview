@@ -413,9 +413,32 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android NDK (android-all)
+      - name: Setup Android SDK & NDK (android-all)
         if: matrix.kind == 'android'
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK root not found at '$SDK_ROOT'."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -mindepth 3 -maxdepth 3 -path '*/bin/sdkmanager' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under '${SDK_ROOT}/cmdline-tools/*/bin'."
+            exit 1
+          fi
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
       - name: Materialize ABI headers
         shell: bash
@@ -505,7 +528,7 @@ jobs:
         run: |
           set -euo pipefail
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
-          if [ -z "$NDK_HOME" ]; then
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
             sdkmanager --install "ndk;27.2.12479018"
             NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           fi
@@ -530,8 +553,10 @@ jobs:
             export "AR_${target//-/_}=${TOOLCHAIN}/llvm-ar"
 
             cargo rustc --locked --release -p nativeview-runtime --target "$target" --crate-type staticlib
+            cargo rustc --locked --release -p nativeview-image --features c-api --target "$target" --lib --crate-type cdylib -- -C link-arg=-Wl,-soname,libnativeview_image.so
             mkdir -p "${STAGE}/lib/${abi}" "${STAGE}/jniLibs/${abi}"
             cp "target/${target}/release/libnv_runtime.a" "${STAGE}/lib/${abi}/"
+            cp "target/${target}/release/libnativeview_image.so" "${STAGE}/jniLibs/${abi}/"
 
             if [ -f hosts/android-shell/CMakeLists.txt ]; then
               cmake -S hosts/android-shell -B "build/android-shell-${abi}" -G Ninja \
@@ -539,9 +564,12 @@ jobs:
                 -DANDROID_ABI="${abi}" \
                 -DANDROID_PLATFORM=android-24 \
                 -DCMAKE_BUILD_TYPE=Release \
-                -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a"
+                -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a" \
+                -DNV_IMAGE_CACHE_PREBUILT_LIB="${PWD}/target/${target}/release/libnativeview_image.so"
               cmake --build "build/android-shell-${abi}"
               find "build/android-shell-${abi}" -name 'libnv_android_shell.so' -exec cp {} "${STAGE}/jniLibs/${abi}/" \;
+              test -f "${STAGE}/jniLibs/${abi}/libnv_android_shell.so"
+              test -f "${STAGE}/jniLibs/${abi}/libnativeview_image.so"
             fi
           done
 
@@ -900,7 +928,38 @@ jobs:
 
       - name: Setup Android SDK & NDK
         if: steps.maven-check.outputs.skip_upload != 'true'
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK root not found at '$SDK_ROOT'."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -mindepth 3 -maxdepth 3 -path '*/bin/sdkmanager' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under '${SDK_ROOT}/cmdline-tools/*/bin'."
+            exit 1
+          fi
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+
+          PACKAGES=()
+          [ -d "${SDK_ROOT}/platforms/android-36" ] || PACKAGES+=("platforms;android-36")
+          [ -d "${SDK_ROOT}/build-tools/36.0.0" ] || PACKAGES+=("build-tools;36.0.0")
+          [ -x "${SDK_ROOT}/cmake/3.22.1/bin/cmake" ] || PACKAGES+=("cmake;3.22.1")
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            "$SDKMANAGER" --install "${PACKAGES[@]}"
+          fi
 
       - name: Setup Rust toolchain (for ABI codegen)
         if: steps.maven-check.outputs.skip_upload != 'true'
@@ -924,6 +983,14 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          if [ -n "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ] && [[ "${ORG_GRADLE_PROJECT_signingInMemoryKey}" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+            ORG_GRADLE_PROJECT_signingInMemoryKey="$(printf '%s' "$ORG_GRADLE_PROJECT_signingInMemoryKey" | tr -d '[:space:]' | base64 --decode)"
+            export ORG_GRADLE_PROJECT_signingInMemoryKey
+          fi
+          if [ -n "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ] && [[ "${ORG_GRADLE_PROJECT_signingInMemoryKey}" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+            echo "::error::GPG_SIGNING_KEY does not contain an ASCII-armored PGP private key block even after base64 decoding."
+            exit 1
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zstd cmake ninja-build
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -932,7 +999,7 @@ jobs:
             NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           fi
           export ANDROID_NDK_HOME="$NDK_HOME"
-          sdkmanager --install "cmake;3.22.1"
+          [ -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake" ] || sdkmanager --install "cmake;3.22.1"
           test -d "$ANDROID_NDK_HOME"
           test -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake"
           cargo xtask codegen abi
@@ -940,7 +1007,7 @@ jobs:
           tar --zstd -xf "dist/android-runtime/libnv_runtime-v${VERSION}-android-all.tar.zst" -C dist/android-unpacked
           export NV_ANDROID_RUNTIME_DIR
           NV_ANDROID_RUNTIME_DIR="${PWD}/dist/android-unpacked/libnv_runtime-v${VERSION}-android-all"
-          ./gradlew -c gradle/publish-settings.gradle.kts -PnativeviewVersion="$VERSION" publishAndReleaseToMavenCentral --no-daemon
+          ./gradlew -c gradle/publish-settings.gradle.kts -PnativeviewVersion="$VERSION" publishAndReleaseToMavenCentral --no-daemon --no-parallel
 
       - name: Poll repo1.maven.org for HTTP 200 propagation (up to 35 min)
         shell: bash
@@ -1043,6 +1110,9 @@ jobs:
           git clone "$REMOTE_URL" dist/nativeview-swift-repo
           (
             cd dist/nativeview-swift-repo
+            if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+              git symbolic-ref HEAD refs/heads/main
+            fi
             git config user.name "nativeview-release-bot[bot]"
             git config user.email "release-bot@nativeview.org"
             find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
@@ -1123,7 +1193,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm CLI for OIDC Trusted Publishing
         shell: bash
@@ -1165,10 +1234,17 @@ jobs:
           NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
         run: |
           set -euo pipefail
+          NPMRC_FILE="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
           if [ -n "${NPM_BOOTSTRAP_TOKEN:-}" ]; then
             export NODE_AUTH_TOKEN="$NPM_BOOTSTRAP_TOKEN"
+            printf "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n" > "$NPMRC_FILE"
+            chmod 600 "$NPMRC_FILE"
           else
             unset NODE_AUTH_TOKEN
+            if [ -f "$NPMRC_FILE" ]; then
+              grep -v '_authToken' "$NPMRC_FILE" > "${NPMRC_FILE}.tmp" || true
+              mv "${NPMRC_FILE}.tmp" "$NPMRC_FILE"
+            fi
           fi
           cargo xtask codegen abi
           mkdir -p dist/cli-binaries
@@ -1239,6 +1315,9 @@ jobs:
 
           (
             cd dist/homebrew-tap
+            if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+              git symbolic-ref HEAD refs/heads/main
+            fi
             git config user.name "nativeview-release-bot[bot]"
             git config user.email "release-bot@nativeview.org"
             if git diff --quiet -- Formula/nativeview.rb && [ -z "$(git status --porcelain -- Formula/nativeview.rb)" ]; then
