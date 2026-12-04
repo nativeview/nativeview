@@ -52,6 +52,9 @@ int32_t nve_linking_apple_open_url(const uint8_t* url, size_t url_len) {
 #if TARGET_OS_OSX
       NSWorkspace* ws = [NSWorkspace sharedWorkspace];
       if (ws == nil) return NVE_LINKING_APPLE_UNSUPPORTED;
+      // Pre-check LaunchServices before `openURL:` so unregistered custom schemes return
+      // `IO_ERROR` cleanly instead of popping a modal Finder "Choose Application / App Store" alert.
+      if ([ws URLForApplicationToOpenURL:ns_url] == nil) return NVE_LINKING_APPLE_IO_ERROR;
       return [ws openURL:ns_url] ? NVE_LINKING_APPLE_OK : NVE_LINKING_APPLE_IO_ERROR;
 #elif TARGET_OS_IPHONE && !TARGET_OS_WATCH
       void (^open_block)(void) = ^{

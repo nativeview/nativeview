@@ -112,7 +112,12 @@ target_compile_options(nve_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wa
 target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_test_macos_shell)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nve_apple_mobile_hints_insets_test)
 
+# Compile the `dlopen`'d test fixture with `OBJCXX` so it always uses the exact same compiler and
+# ASan runtime as `nve_macos_os_modules_test` even when `CMAKE_CXX_COMPILER` (AppleClang) differs
+# from `CMAKE_OBJCXX_COMPILER` (Homebrew LLVM).
+set_source_files_properties(tests/test_direct_ffi_app.cpp PROPERTIES LANGUAGE OBJCXX)
 add_library(nve_test_dylib_direct_ffi SHARED tests/test_direct_ffi_app.cpp)
+set_target_properties(nve_test_dylib_direct_ffi PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_compile_options(nve_test_dylib_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
 target_link_libraries(nve_test_dylib_direct_ffi PRIVATE
   nve::clipboard_cxx
