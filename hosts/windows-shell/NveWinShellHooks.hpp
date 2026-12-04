@@ -57,38 +57,26 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
     handle_ = nve_a11y_win_create(hwnd, is_focused ? 1 : 0, &action_cb, this);
   }
   ~AccessKitWinA11yProvider() override {
-    if (handle_ != nullptr) {
-      nve_a11y_win_destroy(handle_);
-      handle_ = nullptr;
-    }
+    if (handle_ != nullptr) { nve_a11y_win_destroy(handle_); handle_ = nullptr; }
   }
   AccessKitWinA11yProvider(const AccessKitWinA11yProvider&) = delete;
   AccessKitWinA11yProvider& operator=(const AccessKitWinA11yProvider&) = delete;
-
   [[nodiscard]] bool valid() const noexcept { return handle_ != nullptr; }
-
-  bool is_active() const noexcept override {
-    return handle_ != nullptr && nve_a11y_win_is_active(handle_) != 0;
-  }
-  void activate() noexcept override {
-    if (handle_ != nullptr) nve_a11y_win_activate(handle_);
-  }
+  bool is_active() const noexcept override { return handle_ != nullptr && nve_a11y_win_is_active(handle_) != 0; }
+  void activate() noexcept override { if (handle_ != nullptr) nve_a11y_win_activate(handle_); }
   bool wants_wm_getobject(LPARAM lparam) const noexcept override {
     return handle_ != nullptr && nve_a11y_win_wants_wm_getobject(static_cast<intptr_t>(lparam)) != 0;
   }
   bool handle_wm_getobject(WPARAM wparam, LPARAM lparam, LRESULT* out_result) noexcept override {
     if (handle_ == nullptr || out_result == nullptr) return false;
     intptr_t res = 0;
-    if (nve_a11y_win_handle_wm_getobject(handle_, static_cast<uintptr_t>(wparam),
-                                         static_cast<intptr_t>(lparam), &res) != 0) {
+    if (nve_a11y_win_handle_wm_getobject(handle_, static_cast<uintptr_t>(wparam), static_cast<intptr_t>(lparam), &res) != 0) {
       *out_result = static_cast<LRESULT>(res);
       return true;
     }
     return false;
   }
-  void set_window_focus(bool focused) noexcept override {
-    if (handle_ != nullptr) nve_a11y_win_set_window_focus(handle_, focused ? 1 : 0);
-  }
+  void set_window_focus(bool focused) noexcept override { if (handle_ != nullptr) nve_a11y_win_set_window_focus(handle_, focused ? 1 : 0); }
   void sync_scene(const host::RuntimeSceneGuard& guard, uint32_t focused_node_id,
                   float scale_factor, const char* window_title_utf8) noexcept override {
     if (handle_ == nullptr || !nve_a11y_win_is_active(handle_)) return;
@@ -144,14 +132,15 @@ class AccessKitWinA11yProvider final : public WinA11yProvider {
   };
 }
 
-/// Attaches a non-owning `WinDesktopMenuHost` to `win` via `set_message_hook` + `set_on_hwnd_teardown`.
+/// Attaches a non-owning `WinDesktopMenuHost` to `win` via `set_message_hook`, `set_on_hwnd_ready`,
+/// and `set_on_hwnd_teardown` (safe pre-`create()`, post-`create()`, and on re-attach).
 inline void attach_win_desktop_menu(NveWinHostWindow& win,
                                     nve::desktop_menu::WinDesktopMenuHost& menu) {
-  if (HWND hwnd = win.hwnd(); hwnd != nullptr) {
-    menu.bind_window_hwnd(win.surface_id(), hwnd);
-  }
-  win.set_message_hook([&menu](uint32_t sid, HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
-                               LRESULT* out_result) -> bool {
+  const uint32_t tb_msg = nve::desktop_menu::WinDesktopMenuHost::taskbar_created_message();
+  // Invoke any prior teardown before installing the new binding so re-attaching never leaks.
+  win.set_on_hwnd_teardown([&menu](uint32_t sid) { menu.unbind_window_hwnd(sid); });
+  win.set_message_hook([&menu, tb_msg](uint32_t sid, HWND hwnd, UINT msg, WPARAM wparam,
+                                       LPARAM lparam, LRESULT* out_result) -> bool {
     const bool is_menu_msg =
         msg == WM_COMMAND || msg == nve::desktop_menu::kWmNveShowContextMenu ||
         msg == nve::desktop_menu::kWmNveTrayCallback || msg == nve::desktop_menu::kWmNveMenuInvoke;
@@ -162,13 +151,14 @@ inline void attach_win_desktop_menu(NveWinHostWindow& win,
       }
       return false;
     }
-    const uint32_t tb_msg = nve::desktop_menu::WinDesktopMenuHost::taskbar_created_message();
     if (tb_msg != 0u && msg == tb_msg) {
       (void)menu.handle_window_message(sid, hwnd, msg, wparam, lparam);
     }
     return false;
   });
-  win.set_on_hwnd_teardown([&menu](uint32_t sid) { menu.unbind_window_hwnd(sid); });
+  win.set_on_hwnd_ready([&menu](uint32_t sid, HWND hwnd) {
+    if (hwnd != nullptr) menu.bind_window_hwnd(sid, hwnd);
+  });
 }
 
 /// Builds a pre-dispatch Win32 message translator applying `WinDesktopMenuHost` accelerators.

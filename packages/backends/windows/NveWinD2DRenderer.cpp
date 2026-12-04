@@ -37,8 +37,9 @@ struct Pushed {
 class Painter {
  public:
   Painter(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
-          const DirectWriteTextMeasurer& text, D2DPaintCache& cache, const Rect* dirty) noexcept
-      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), text_(text), cache_(cache), dirty_(dirty) {}
+          const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, D2DPaintCache& cache,
+          const Rect* dirty) noexcept
+      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), tree_(tree), text_(text), cache_(cache), dirty_(dirty) {}
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
@@ -54,8 +55,9 @@ class Painter {
                            std::max(0.0f, radius - bw), true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
-      if (!n.image.empty() || (n.canvas && !n.draw_list.empty()) || (n.svg && !n.svg_picture.empty())) {
-        media(n, r, content, radius);
+      const bool has_before_paint = (n.active_paint & tree_.components().paint_before_mask()).any();
+      if (!n.image.empty() || has_before_paint) {
+        media(n, r, content, radius, has_before_paint);
       }
       if (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput) text(n, content);
     }
@@ -86,6 +88,17 @@ class Painter {
         } else {
           rt_->DrawRectangle(to_d2d(inset), brush_, bw);
         }
+      }
+    }
+    if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
+        (dirty_ == nullptr || dirty_->intersects(r))) {
+      Layer fg_clip;
+      bool fg_axis = false;
+      if (push_clip(r, corner_radius(n, r), fg_clip, fg_axis)) {
+        WinPaintContext ctx{rt_, dc_, factory_, brush_};
+        (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, host::PaintLayer::Foreground,
+                                            NveLayoutRect{r.x, r.y, r.width, r.height});
+        pop_clip(fg_clip, fg_axis);
       }
     }
     pop_layer(p.group);
@@ -152,8 +165,8 @@ class Painter {
     }
   }
 
-  /// Image and canvas content placed in `content`, clipped to the node's (rounded) box `r`.
-  void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius) {
+  /// Image and BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
+  void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius, bool has_before_paint) {
     Layer clip;
     bool axis = false;
     if (!push_clip(r, radius, clip, axis)) return;
@@ -164,11 +177,10 @@ class Painter {
         rt_->DrawBitmap(bmp, to_d2d(placed->dst), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
       }
     }
-    if (n.canvas && !n.draw_list.empty()) {
-      (void)render_draw_list_to_d2d(rt_, brush_, factory_, to_d2d(content), n.draw_list);
-    }
-    if (n.svg && !n.svg_picture.empty()) {
-      (void)render_svg_to_d2d(rt_, brush_, factory_, cache_, n.id, to_d2d(content), n.svg_picture, n.svg_tint);
+    if (has_before_paint) {
+      WinPaintContext ctx{rt_, dc_, factory_, brush_};
+      (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, host::PaintLayer::BeforeBorders,
+                                          NveLayoutRect{content.x, content.y, content.width, content.height});
     }
     pop_clip(clip, axis);
   }
@@ -251,104 +263,13 @@ class Painter {
   ID2D1DeviceContext* dc_;  // `rt_`'s Direct2D 1.1 face (effects); null before Windows 8
   ID2D1Factory* factory_;
   ID2D1SolidColorBrush* brush_;
+  const NveWinVisualTree& tree_;
   const DirectWriteTextMeasurer& text_;
   D2DPaintCache& cache_;
   const Rect* dirty_;
 };
 
 }  // namespace
-
-canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
-                                                     ID2D1Factory* factory, const D2D1_RECT_F& bounds,
-                                                     std::span<const uint8_t> bytes) noexcept {
-  using namespace nve::canvas;
-  if (rt == nullptr || brush == nullptr || bytes.empty()) return DrawListDecodeResult{DrawListError::Ok, 0u, 0u};
-  const DrawListDecodeResult check = validate_draw_list(bytes);
-  if (!check.ok()) return check;
-  const float bw = bounds.right - bounds.left;
-  const float bh = bounds.bottom - bounds.top;
-  if (!(bw > 0.0f && bh > 0.0f)) return DrawListDecodeResult{DrawListError::Ok, 0u, bytes.size()};
-
-  ID2D1StrokeStyle* round = nullptr;
-  if (factory != nullptr) {
-    const D2D1_STROKE_STYLE_PROPERTIES props =
-        D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
-    (void)factory->CreateStrokeStyle(&props, nullptr, 0u, &round);
-  }
-  D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
-  rt->GetTransform(&prev);
-  rt->PushAxisAlignedClip(bounds, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-  rt->SetTransform(D2D1::Matrix3x2F::Translation(bounds.left, bounds.top) * prev);
-
-  struct Visitor {
-    ID2D1RenderTarget* rt;
-    ID2D1SolidColorBrush* brush;
-    ID2D1Factory* factory;
-    ID2D1StrokeStyle* stroke;
-    float w, h;
-
-    void color(DrawColorRgba c) const {
-      brush->SetColor(D2D1::ColorF(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, c.a / 255.0f));
-    }
-    void on_clear(const DrawClearOp& op) {
-      color(op.color);
-      rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), brush);
-    }
-    void on_fill_rect(const DrawFillRectOp& op) {
-      if (op.w <= 0.0f || op.h <= 0.0f || op.color.a == 0u) return;
-      color(op.color);
-      rt->FillRectangle(D2D1::RectF(op.x, op.y, op.x + op.w, op.y + op.h), brush);
-    }
-    void on_fill_rounded_rect(const DrawFillRoundedRectOp& op) {
-      if (op.w <= 0.0f || op.h <= 0.0f || op.color.a == 0u) return;
-      const float r = std::clamp(op.radius, 0.0f, 0.5f * std::min(op.w, op.h));
-      color(op.color);
-      rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(op.x, op.y, op.x + op.w, op.y + op.h), r, r), brush);
-    }
-    void on_fill_circle(const DrawFillCircleOp& op) {
-      if (op.radius <= 0.0f || op.color.a == 0u) return;
-      color(op.color);
-      rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(op.cx, op.cy), op.radius, op.radius), brush);
-    }
-    void on_stroke_line(const DrawStrokeLineOp& op) {
-      if (op.width <= 0.0f || op.color.a == 0u) return;
-      color(op.color);
-      rt->DrawLine(D2D1::Point2F(op.x0, op.y0), D2D1::Point2F(op.x1, op.y1), brush, op.width, stroke);
-    }
-    void on_stroke_polyline(const DrawStrokePolylineOp& op) {
-      if (op.points.size() < 2u || op.width <= 0.0f || op.color.a == 0u) return;
-      color(op.color);
-      ID2D1PathGeometry* path = nullptr;
-      ID2D1GeometrySink* sink = nullptr;
-      if (factory != nullptr && SUCCEEDED(factory->CreatePathGeometry(&path)) && SUCCEEDED(path->Open(&sink))) {
-        sink->BeginFigure(D2D1::Point2F(op.points[0].x, op.points[0].y), D2D1_FIGURE_BEGIN_HOLLOW);
-        for (size_t i = 1u; i < op.points.size(); ++i) sink->AddLine(D2D1::Point2F(op.points[i].x, op.points[i].y));
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        if (SUCCEEDED(sink->Close())) rt->DrawGeometry(path, brush, op.width, stroke);
-      } else {
-        for (size_t i = 1u; i < op.points.size(); ++i) {
-          rt->DrawLine(D2D1::Point2F(op.points[i - 1u].x, op.points[i - 1u].y),
-                       D2D1::Point2F(op.points[i].x, op.points[i].y), brush, op.width, stroke);
-        }
-      }
-      if (sink != nullptr) sink->Release();
-      if (path != nullptr) path->Release();
-    }
-    void on_clip_rect(const DrawClipRectOp& op) {
-      rt->PushAxisAlignedClip(D2D1::RectF(op.x, op.y, op.x + std::max(0.0f, op.w), op.y + std::max(0.0f, op.h)),
-                              D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    }
-    void on_restore_clip(const DrawRestoreClipOp&) {
-      rt->PopAxisAlignedClip();
-    }
-  } visitor{rt, brush, factory, round, bw, bh};
-
-  (void)stream_validated_draw_list(bytes, visitor);
-  rt->SetTransform(prev);
-  rt->PopAxisAlignedClip();
-  if (round != nullptr) round->Release();
-  return check;
-}
 
 HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, const NveWinVisualTree& tree,
                               const DirectWriteTextMeasurer& text, D2DPaintCache& cache, const Rect* dirty) {
@@ -368,7 +289,7 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   }
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
   (void)rt->QueryInterface(IID_PPV_ARGS(&dc));
-  Painter painter(rt, dc.Get(), factory, brush, text, cache, dirty);
+  Painter painter(rt, dc.Get(), factory, brush, tree, text, cache, dirty);
   tree.walk(painter);
   for (const NveOverlayItem& ov : tree.top_layer().overlays()) {
     if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {

@@ -81,10 +81,18 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 
 void NveQtWidget::Impl::clear_views() {
   tree_.clear(adapter_);  // hands `set_top_layers` an empty list: scrims and inertness drop
+  native_components_.clear_plugins();
   modal_focus_.clear();
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
+}
+
+void NveQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
+  QtNodeView* v = find(node_id);
+  if (v == nullptr) return;
+  ++v->redraw_count;
+  if (v->frame != nullptr) v->frame->update();
 }
 
 void NveQtWidget::Impl::on_frame0_booted() {
@@ -161,6 +169,10 @@ NveQtWidget::~NveQtWidget() = default;
 QtHost& NveQtWidget::host() noexcept { return *impl_; }
 const QtHost& NveQtWidget::host() const noexcept { return *impl_; }
 
+bool NveQtWidget::registerNativeViewComponent(std::unique_ptr<QtWidgetNativeViewComponent> component) {
+  return register_qt_native_component(*impl_, std::move(component));
+}
+
 QWidget* NveQtWidget::nativeWidgetForNodeId(uint32_t nodeId) const {
   if (host::node_index(nodeId) == host::kRootIndex) return const_cast<NveQtWidget*>(this);
   const QtNodeView* v = impl_->find(nodeId);
@@ -181,12 +193,7 @@ std::optional<NodeSemantics> NveQtWidget::accessibilityInfoForNodeId(uint32_t no
   return v != nullptr ? std::optional<NodeSemantics>(v->sem) : std::nullopt;
 }
 
-std::span<const uint8_t> NveQtWidget::canvasDrawListForNodeId(uint32_t nodeId) const {
-  const QtNodeView* v = impl_->find(nodeId);
-  return v != nullptr && v->frame != nullptr ? v->frame->draw_list() : std::span<const uint8_t>{};
-}
-
-uint64_t NveQtWidget::canvasRedrawCountForNodeId(uint32_t nodeId) const {
+uint64_t NveQtWidget::componentRedrawCountForNodeId(uint32_t nodeId) const {
   const QtNodeView* v = impl_->find(nodeId);
   return v != nullptr ? v->redraw_count : 0u;
 }
@@ -295,5 +302,62 @@ void NveQtWidget::keyPressEvent(QKeyEvent* event) {
 }
 
 bool NveQtWidget::focusNextPrevChild(bool next) { return impl_->trap_tab(next) || QWidget::focusNextPrevChild(next); }
+
+uint16_t NveQtWidget::Impl::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
+                                            uint32_t index) const noexcept {
+  const NveNodeRow* row = scene.row(index);
+  if (row != nullptr) {
+    if (auto* n = host->native_components_.native_for_slot(row->primary_slot)) return n->subtag(scene, tables, index);
+  }
+  const bool rp = row != nullptr && host->paint_components().has_realizing_paint(row->primary_slot);
+  return static_cast<uint16_t>(core_native_kind(host::read_node(scene, tables, index, {}), rp));
+}
+
+QtNodeView* NveQtWidget::Impl::Adapter::adopt_mounted(uint32_t id, uint8_t primary_slot, QWidget* w,
+                                                      QtWidgetNativeViewComponent* native) {
+  auto* v = new QtNodeView();
+  v->host = host; v->id = id; v->kind = NativeKind::NativeComponent; v->primary_slot = primary_slot;
+  v->widget = w != nullptr ? w : new QWidget();
+  v->content = native->child_container(v->widget);
+  if (v->content == nullptr) v->content = v->widget;
+  v->widget->setProperty(kNodeIdProperty, QVariant::fromValue<qulonglong>(id));
+  return v;
+}
+
+QWidget* NveQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
+  QtNodeView* v = view;
+  if (v == nullptr) return nullptr;
+  host->forget_overlay(v);
+  host->scroll_dirty_.erase(v);
+  host->restack_.erase(v->content);
+  v->content->setProperty(kScrollOwnerProperty, QVariant());
+  const QObjectList children = v->content->children();
+  for (QObject* child : children) {
+    if (auto* w = qobject_cast<QWidget*>(child);
+        w != nullptr && (w->property(kNodeIdProperty).isValid() || dynamic_cast<NveQtShadowWidget*>(w) != nullptr)) {
+      w->hide();
+      w->setParent(nullptr);
+    }
+  }
+  if (v->frame != nullptr) v->frame->detach();
+  if (v->line != nullptr) { v->line->detach(); v->line->disconnect(v->line); }
+  if (v->text_edit != nullptr) { v->text_edit->detach(); v->text_edit->disconnect(v->text_edit); }
+  if (v->scroll != nullptr) {
+    v->scroll->horizontalScrollBar()->disconnect(v->scroll);
+    v->scroll->verticalScrollBar()->disconnect(v->scroll);
+  }
+  delete v->shadow;
+  QWidget* w = v->widget;
+  w->hide();
+  w->setParent(nullptr);
+  delete v;
+  view = nullptr;
+  return w;
+}
+
+void NveQtWidget::Impl::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
+                                                  QtNodeView*& v, uint32_t index) {
+  if (v != nullptr) update(v, host::read_node(scene, tables, index, {}));
+}
 
 }  // namespace nve::qt

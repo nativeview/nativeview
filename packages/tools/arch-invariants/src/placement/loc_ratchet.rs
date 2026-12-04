@@ -49,7 +49,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 995),
     ("hosts/windows-shell", 678),
-    ("packages/core/host-cxx", 9_382),
+    ("packages/core/host-cxx", 9_651),
     ("packages/core/host-dart", 5_249),
     ("packages/core/host-java", 4_733),
     ("packages/core/host-services", 3_870),

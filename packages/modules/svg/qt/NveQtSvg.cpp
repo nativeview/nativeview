@@ -1,13 +1,15 @@
-// `nve.svg` on Qt (Widgets + Quick share it): flat `nve.res.svg_picture` replayed onto
-// `QPainterPath`s and painted with `QPainter::fillPath` / `strokePath`.
-#include "NveQtPaint.hpp"
+// `nve.svg` on Qt 6 (Widgets + Quick share it): flat `nve.res.svg_picture` replayed onto
+// `QPainterPath`s and painted with `QPainter::fillPath` / `strokePath` as a `QtPaintComponent`.
+#include <nve/svg/paint_state.hpp>
+#include <nve/svg/qt/svg_paint_component.hpp>
 
 #include <QPainterPath>
 #include <QPen>
 
+#include <algorithm>
 #include <cmath>
 
-namespace nve::qt {
+namespace nve::svg_qt {
 
 namespace {
 
@@ -38,6 +40,30 @@ struct PainterPathBackend {
   void reset() { path.clear(); }
 };
 
+class QtSvgPaintComponent final : public nve::qt::QtPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_SVG_DESC.key; }
+
+  void prepare_batch(const host::SceneReader&, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, host::PaintInvalidator invalidator) override {
+    state_.prepare_batch(table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, invalidator);
+  }
+
+  bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    if (ctx.painter == nullptr) return false;
+    const svg::SvgPaintState::Entry* e = state_.find(node_id);
+    if (e == nullptr || e->bytes.empty()) return false;
+    return paint_svg(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), e->bytes, e->tint);
+  }
+
+  void clear() noexcept override { state_.clear(); }
+
+ private:
+  svg::SvgPaintState state_;
+};
+
 }  // namespace
 
 bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
@@ -53,4 +79,8 @@ bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes
   return drawn;
 }
 
-}  // namespace nve::qt
+std::unique_ptr<nve::qt::QtPaintComponent> make_svg_paint_component() {
+  return std::make_unique<QtSvgPaintComponent>();
+}
+
+}  // namespace nve::svg_qt

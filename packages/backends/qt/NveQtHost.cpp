@@ -193,6 +193,7 @@ void QtHost::shutdown() noexcept {
   session_->set_event_sink({});
   syncing_ = true;
   clear_views();
+  paint_components_.clear_plugins();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
@@ -243,6 +244,12 @@ bool QtHost::is_paired() const noexcept { return session_->runtime().pair_is_con
 bool QtHost::submit_frame(std::span<const uint8_t> nve2) {
   if (session_->runtime().submit_nve2(nve2) != NVE_RUNTIME_OK) return false;
   (void)pump();
+  return true;
+}
+
+bool QtHost::register_paint_component(std::unique_ptr<QtPaintComponent> component) {
+  if (!paint_components_.register_paint(std::move(component))) return false;
+  force_resync();
   return true;
 }
 
@@ -526,50 +533,36 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   return box_visual(node, std::move(shadows));
 }
 
-std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node) {
+bool QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node) {
   const auto become = [&paint](NodeContent kind) {
     if (kind != NodeContent::Text) {
       paint.text.clear();
       paint.text_formats.clear();
     }
     if (kind != NodeContent::Image) paint.image = QImage();
-    if (kind != NodeContent::Canvas) paint.draw_list.clear();
-    if (kind != NodeContent::Svg) {
-      paint.svg_picture.clear();
-      paint.svg_tint.reset();
-    }
     paint.content = kind;
   };
-  if (modules_.svg.has(node.index) && !modules_.canvas.has(node.index)) {
-    const svg::SvgData row = modules_.svg.at(node.index);
-    const bool same_tint = paint.content == NodeContent::Svg && paint.svg_tint == row.tint;
-    if (same_tint && resource_unchanged(row.picture, ids.svg_picture)) return std::nullopt;
-    ids.svg_picture = row.picture;
-    const std::span<const uint8_t> bytes = scene_resource(row.picture, svg::kSvgPictureKind);
-    if (same_tint && std::ranges::equal(bytes, paint.svg_picture)) return std::nullopt;
-    become(NodeContent::Svg);
-    paint.svg_picture.assign(bytes.begin(), bytes.end());
-    paint.svg_tint = row.tint;
-    return NodeContent::Svg;
+  paint.node_id = node.id;
+  const uint8_t prev_slot = paint.primary_slot;
+  const host::SlotMask128 prev_mask = paint.active_paint;
+  const NveNodeRow* row = scene_ != nullptr ? scene_->reader().row(node.index) : nullptr;
+  paint.primary_slot = row != nullptr ? row->primary_slot : NVE_PRIMARY_SLOT_NONE;
+  paint.active_paint = row != nullptr ? paint_components_.active_paint_mask(*row) : host::SlotMask128{};
+  const bool component_changed =
+      (paint.primary_slot != prev_slot &&
+       (paint_components_.has_realizing_paint(prev_slot) || paint_components_.has_realizing_paint(paint.primary_slot))) ||
+      paint.active_paint != prev_mask;
+  if (paint_components_.has_realizing_paint(paint.primary_slot)) {
+    ids.image_src = 0u; ids.image_tint.reset();
+    const bool was_core = paint.content != NodeContent::None;
+    become(NodeContent::None);
+    return component_changed || was_core;
   }
-  ids.svg_picture = 0u;
-  if (modules_.canvas.has(node.index)) {
-    const uint32_t id = modules_.canvas.at(node.index).draw_list;
-    if (paint.content == NodeContent::Canvas && resource_unchanged(id, ids.draw_list)) return std::nullopt;
-    ids.draw_list = id;
-    // A new id (or redefined bytes) may still carry the shown draw list: redraw only on new bytes.
-    const std::span<const uint8_t> bytes = scene_resource(id, canvas::kDrawListKind);
-    if (paint.content == NodeContent::Canvas && std::ranges::equal(bytes, paint.draw_list)) return std::nullopt;
-    become(NodeContent::Canvas);
-    paint.draw_list.assign(bytes.begin(), bytes.end());
-    return NodeContent::Canvas;
-  }
-  ids.draw_list = 0u;
   if (node.kind == host::NodeKind::Image) {
     const std::optional<uint32_t> tint = node.image.tint;
     if (paint.content == NodeContent::Image && resource_unchanged(node.image.src, ids.image_src) &&
         paint.fit == node.image.fit && ids.image_tint == tint) {
-      return std::nullopt;
+      return component_changed;
     }
     ids.image_src = node.image.src;
     ids.image_tint = tint;
@@ -579,12 +572,12 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
     }
     if (!image.isNull() && tint.has_value()) image = tinted_image(image, qcolor(*tint));
     if (paint.content == NodeContent::Image && paint.fit == node.image.fit && image.cacheKey() == paint.image.cacheKey()) {
-      return std::nullopt;  // the same decoded (untinted) image
+      return component_changed;  // the same decoded (untinted) image
     }
     become(NodeContent::Image);
     paint.image = image;
     paint.fit = node.image.fit;
-    return NodeContent::Image;
+    return true;
   }
   ids.image_src = 0u;
   ids.image_tint.reset();
@@ -606,17 +599,17 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
     QtTextStyle style = text_style(node.text_style);
     if (paint.content == NodeContent::Text && text == paint.text && style == paint.style &&
         formats_equal(formats, paint.text_formats)) {
-      return std::nullopt;
+      return component_changed;
     }
     become(NodeContent::Text);
     paint.text = std::move(text);
     paint.style = std::move(style);
     paint.text_formats = std::move(formats);
-    return NodeContent::Text;
+    return true;
   }
-  if (paint.content == NodeContent::None) return std::nullopt;
+  if (paint.content == NodeContent::None) return component_changed;
   become(NodeContent::None);
-  return NodeContent::None;
+  return true;
 }
 
 void QtHost::measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,

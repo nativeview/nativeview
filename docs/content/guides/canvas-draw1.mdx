@@ -67,9 +67,9 @@ Every platform host decodes the exact same `nve.res.draw_list` word stream via R
 | :--- | :--- | :--- |
 | **Desktop Skia** | Skia `Canvas` (Metal / Vulkan / D3D12) or software `PixelBuffer` | `packages/modules/canvas/skia` |
 | **Web WASM** | HTML5 `<canvas>` 2D (`CanvasRenderingContext2D`) | `packages/modules/canvas/web` |
-| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `hosts/windows-shell/NveWinD2DRenderer.cpp` |
-| **Linux GTK4** | Cairo (`cairo_t` via `GtkDrawingArea` / `GtkSnapshot`) | `hosts/gtk-shell/NveGtkMedia.cpp` |
-| **Qt 6** | `QPainter` (Widgets & Quick texture) | `hosts/qt-shell/NveQtDrawList.cpp` |
+| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/NveWinD2DCanvas.cpp` |
+| **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/NveGtkCanvas.cpp` |
+| **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/NveQtCanvas.cpp` |
 | **Android JNI** | `android.graphics.Canvas` (`NveCanvasView.java`) | `packages/backends/android/src/main/java/dev/nve/android/NveCanvasView.java` |
 | **Jetpack Compose** | Compose `Canvas` (`DrawScope`) | `packages/backends/compose/src/main/kotlin/dev/nve/compose/NveDrawListPainter.kt` |
 | **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NveSwiftUI/NveDrawListRenderer.swift` |

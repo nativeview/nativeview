@@ -69,15 +69,17 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   r.solid = false;
   const bool focused = focused_ == v.id;
   r.painted = raster(size, dpr, [&](QPainter& p) {
-    paint_node(p, QRectF(QPointF(), size), v.paint);  // the raster is the cache
+    paint_node(p, QRectF(QPointF(), size), v.paint, &paint_components());  // the raster is the cache
     if (v.is_input) paint_input(p, QRectF(QPointF(), size), v, focused);
   });
-  switch (v.paint.content) {
-    case NodeContent::Text: ++stats_.textRasterizations; break;
-    case NodeContent::Image: ++stats_.imageRasterizations; break;
-    case NodeContent::Canvas: ++stats_.canvasRasterizations; break;
-    case NodeContent::Svg: ++stats_.svgRasterizations; break;
-    case NodeContent::None: v.is_input ? ++stats_.textRasterizations : ++stats_.boxRasterizations; break;
+  if (v.paint.active_paint.any()) {
+    ++stats_.componentRasterizations;
+  } else {
+    switch (v.paint.content) {
+      case NodeContent::Text: ++stats_.textRasterizations; break;
+      case NodeContent::Image: ++stats_.imageRasterizations; break;
+      case NodeContent::None: v.is_input ? ++stats_.textRasterizations : ++stats_.boxRasterizations; break;
+    }
   }
 }
 
@@ -112,6 +114,38 @@ void paint_input(QPainter& p, const QRectF& box, const QuickNodeView& v, bool fo
     p.fillRect(QRectF(std::min(x, content.right() - 1.0), content.top(), 1.0, line), style.color);
   }
   p.restore();
+}
+
+uint16_t NveQtQuickItem::Impl::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
+                                               uint32_t index) const noexcept {
+  if (const NveNodeRow* row = scene.row(index))
+    if (auto* n = host->native_components_.native_for_slot(row->primary_slot)) return n->subtag(scene, tables, index);
+  return 0u;
+}
+
+QuickNodeView* NveQtQuickItem::Impl::Adapter::adopt_mounted(uint32_t id, uint8_t primary_slot, QQuickItem* item,
+                                                            QtQuickNativeViewComponent*) {
+  auto* v = new QuickNodeView();
+  v->id = id; v->primary_slot = primary_slot; v->native_item = item;
+  if (item != nullptr && item->parentItem() == nullptr) item->setParentItem(host->owner_);
+  return v;
+}
+
+QQuickItem* NveQtQuickItem::Impl::Adapter::detach_unmounted(uint32_t id, Handle& view) {
+  QQuickItem* item = std::exchange(view->native_item, nullptr);
+  if (item != nullptr) item->setParentItem(nullptr);
+  destroy(id, view);
+  return item;
+}
+
+void NveQtQuickItem::Impl::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
+                                                     QuickNodeView*& v, uint32_t index) {
+  if (v == nullptr) return;
+  host->update_record(*v, host::read_node(scene, tables, index, {}));
+  if (v->native_item != nullptr) {
+    v->native_item->setPosition(host->origin_of(*v)); v->native_item->setSize(v->local.size());
+    v->native_item->setVisible(v->visible); v->native_item->setOpacity(v->opacity);
+  }
 }
 
 }  // namespace nve::qt

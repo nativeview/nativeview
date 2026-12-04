@@ -136,7 +136,10 @@ void NveQtNodeWidget::resizeEvent(QResizeEvent* event) {
 
 void NveQtNodeWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
-  paint_node(p, QRectF(rect()), paint_);
+  const QtPaintRegistry* components = (view_ != nullptr && view_->host != nullptr)
+                                          ? &view_->host->paint_components()
+                                          : nullptr;
+  paint_node(p, QRectF(rect()), paint_, components);
 }
 
 void NveQtNodeWidget::mousePressEvent(QMouseEvent* event) {

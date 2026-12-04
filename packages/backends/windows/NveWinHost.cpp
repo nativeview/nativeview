@@ -173,6 +173,14 @@ void NveWinHost::set_event_callback(EventCallback callback) { session_->set_even
 
 void NveWinHost::set_wake_poster(host::HostSession::WakePoster poster) { session_->set_wake_poster(std::move(poster)); }
 
+bool NveWinHost::register_paint_component(std::unique_ptr<WinPaintComponent> component) {
+  return tree_.register_paint_component(std::move(component));
+}
+
+bool NveWinHost::register_native_view_component(std::unique_ptr<WinNativeViewComponent> component) {
+  return tree_.register_native_view_component(std::move(component));
+}
+
 size_t NveWinHost::pump() {
   if (syncing_) return 0u;  // re-entrant wake raised while mirroring
   const auto alive = alive_;  // the event sink may destroy this host during the pump

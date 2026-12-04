@@ -1,13 +1,18 @@
-// Flat `nve.res.draw_list` canvas draw lists painted with `QPainter` (Widgets and Quick hosts).
+// Flat `nve.res.draw_list` canvas draw lists painted with `QPainter` as a `QtPaintComponent`
+// (shared by Qt Widgets and Qt Quick hosts).
+#include <nve/canvas/paint_state.hpp>
+#include <nve/canvas/qt/canvas_paint_component.hpp>
+
 #include "NveQtPaint.hpp"
 
 #include <QPaintDevice>
+#include <QPainterPath>
 #include <QPen>
 
 #include <algorithm>
 #include <cmath>
 
-namespace nve::qt {
+namespace nve::canvas_qt {
 
 namespace {
 
@@ -21,7 +26,7 @@ QPen stroke_pen(DrawColorRgba color, float width) {
 
 struct PainterVisitor {
   QPainter& p;
-  QRectF bounds;      // local (0, 0, w, h)
+  QRectF bounds;       // local (0, 0, w, h)
   bool replace_clear;  // image devices: `Clear` replaces pixels (transparent clears work)
 
   void on_clear(const DrawClearOp& op) {
@@ -42,7 +47,7 @@ struct PainterVisitor {
 
   void on_fill_rounded_rect(const DrawFillRoundedRectOp& op) {
     if (op.w <= 0.0f || op.h <= 0.0f || op.color.a == 0u) return;
-    p.fillPath(rounded_path(QRectF(op.x, op.y, op.w, op.h), static_cast<qreal>(op.radius)), color_of(op.color));
+    p.fillPath(nve::qt::rounded_path(QRectF(op.x, op.y, op.w, op.h), static_cast<qreal>(op.radius)), color_of(op.color));
   }
 
   void on_fill_circle(const DrawFillCircleOp& op) {
@@ -74,9 +79,7 @@ struct PainterVisitor {
     p.setClipRect(QRectF(op.x, op.y, std::max(0.0f, op.w), std::max(0.0f, op.h)), Qt::IntersectClip);
   }
 
-  void on_restore_clip(const DrawRestoreClipOp&) {
-    p.restore();
-  }
+  void on_restore_clip(const DrawRestoreClipOp&) { p.restore(); }
 };
 
 struct PainterSaveGuard {
@@ -87,9 +90,33 @@ struct PainterSaveGuard {
   PainterSaveGuard& operator=(const PainterSaveGuard&) = delete;
 };
 
+class QtCanvasPaintComponent final : public nve::qt::QtPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_CANVAS_DESC.key; }
+
+  void prepare_batch(const host::SceneReader&, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, host::PaintInvalidator invalidator) override {
+    state_.prepare_batch(table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, invalidator);
+  }
+
+  bool paint(nve::qt::QtPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    if (ctx.painter == nullptr) return false;
+    const std::span<const uint8_t> bytes = state_.bytes_for(node_id);
+    if (bytes.empty()) return false;
+    return paint_draw_list(*ctx.painter, QRectF(0.0, 0.0, content_rect.width, content_rect.height), bytes).ok();
+  }
+
+  void clear() noexcept override { state_.clear(); }
+
+ private:
+  CanvasPaintState state_;
+};
+
 }  // namespace
 
-DrawListDecodeResult paint_draw_list(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes) {
+canvas::DrawListDecodeResult paint_draw_list(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes) {
   if (bytes.empty()) return DrawListDecodeResult{DrawListError::Ok, 0u, 0u};
   const DrawListDecodeResult check = validate_draw_list(bytes);
   if (!check.ok()) return check;
@@ -121,4 +148,8 @@ QImage rasterize_draw_list(std::span<const uint8_t> bytes, QSizeF size, qreal dp
   return img;
 }
 
-}  // namespace nve::qt
+std::unique_ptr<nve::qt::QtPaintComponent> make_canvas_paint_component() {
+  return std::make_unique<QtCanvasPaintComponent>();
+}
+
+}  // namespace nve::canvas_qt

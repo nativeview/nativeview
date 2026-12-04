@@ -147,15 +147,20 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
         }
       }
       break;  // child EDITs and the frame set their own
-    case WM_COMMAND:
+    case WM_COMMAND: {
       if (inputs_.on_command(wparam, lparam)) return 0;
       if (message_hook_) {
+        const auto alive = alive_;
+        const auto hook = message_hook_;
+        const uint32_t sid = options_.surface_id;
         LRESULT hook_res = 0;
-        if (message_hook_(options_.surface_id, hwnd, msg, wparam, lparam, &hook_res)) {
+        if (hook(sid, hwnd, msg, wparam, lparam, &hook_res)) {
           return hook_res;
         }
+        if (!alive->load(std::memory_order_acquire)) return 0;
       }
       break;
+    }
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC:  // read-only / disabled EDITs
       if (HBRUSH brush = inputs_.on_ctl_color(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam))) {
@@ -190,6 +195,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
       message_hook_ = {};
+      on_hwnd_ready_ = {};
       if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
         teardown(options_.surface_id);
       }
@@ -207,11 +213,15 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       return 0;
     }
     default:
-      if (message_hook_) {
+      if (msg >= WM_USER && message_hook_) {
+        const auto alive = alive_;
+        const auto hook = message_hook_;
+        const uint32_t sid = options_.surface_id;
         LRESULT hook_res = 0;
-        if (message_hook_(options_.surface_id, hwnd, msg, wparam, lparam, &hook_res)) {
+        if (hook(sid, hwnd, msg, wparam, lparam, &hook_res)) {
           return hook_res;
         }
+        if (!alive->load(std::memory_order_acquire)) return 0;
       }
       break;
   }

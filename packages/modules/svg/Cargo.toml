@@ -46,3 +46,24 @@ raw_targets = ["nve_svg_apple"]
 header = "\"NveAppleSvgPlugin.h\""
 objc = true
 factory = "nve::svg::apple::make_svg_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "svg/gtk"
+target = "nve::svg_gtk"
+raw_targets = ["nve_svg_gtk"]
+header = "<nve/svg/gtk/svg_paint_component.hpp>"
+factory = "nve::svg_gtk::make_svg_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "svg/qt"
+target = "nve::svg_qt"
+raw_targets = ["nve_svg_qt"]
+header = "<nve/svg/qt/svg_paint_component.hpp>"
+factory = "nve::svg_qt::make_svg_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "svg/windows"
+target = "nve::svg_windows"
+raw_targets = ["nve_svg_windows"]
+header = "<nve/svg/windows/svg_paint_component.hpp>"
+factory = "nve::svg_windows::make_svg_paint_component"

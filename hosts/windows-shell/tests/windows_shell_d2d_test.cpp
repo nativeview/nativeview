@@ -6,6 +6,7 @@
 
 #include "NveWinShellHooks.hpp"
 #include "NveWinWindowManager.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <nve/canvas/draw_list_encoder.hpp>
 #include <nve/host/core_resources.hpp>
@@ -154,7 +155,9 @@ void test_directwrite_measurer() {
   layout->Release();
 }
 
+#if NVE_MOD_CANVAS
 void test_draw_list_pixels() {
+  using nve::canvas_windows::render_draw_list_to_d2d;
   const DrawPoint line[] = {{0.0f, 18.0f}, {39.0f, 18.0f}};
   DrawListEncoder e;
   e.clear(DrawColorRgba::rgb(255, 255, 255))
@@ -207,6 +210,7 @@ void test_draw_list_pixels() {
   NVE_CHECK(s.pixel(35, 5) == 0xFF000000u);
   NVE_CHECK(s.pixel(25, 10) == 0xFF0000FFu);
 }
+#endif
 
 void place(h::Nve2Writer& w, uint32_t id, float x, float y, float width, float height) {
   w.create(id);
@@ -657,11 +661,53 @@ void test_wm_dpichanged_syncs_once_at_the_new_scale() {
   pump_messages();
 }
 
+/// Exercises `attach_win_desktop_menu` (pre-create + re-attach + WM_COMMAND + teardown) and
+/// `make_win_menu_translator` on a live hidden Win32 window.
+void test_desktop_menu_hooks_and_translator() {
+  nve::desktop_menu::WinDesktopMenuHost menu_a;
+  nve::desktop_menu::WinDesktopMenuHost menu_b;
+  auto window = std::make_unique<NveWinHostWindow>(
+      WinHostWindowOptions{.title = "menu-hooks", .width = 240, .height = 160, .surface_id = 41u, .quit_on_destroy = false});
+  // Safe pre-create attach: binds automatically when `create()` builds the HWND.
+  attach_win_desktop_menu(*window, menu_a);
+  std::string error;
+  NVE_CHECK(window->create(::GetModuleHandleW(nullptr), &error));
+  // Safe re-attach: unbinds `menu_a` cleanly before binding `menu_b`.
+  attach_win_desktop_menu(*window, menu_b);
+  // Pre-dispatch accelerator translator handles null and unbound HWNDs cleanly.
+  auto translator = make_win_menu_translator(menu_b);
+  MSG msg{};
+  NVE_CHECK(!translator(msg));
+  msg.hwnd = window->hwnd();
+  msg.message = WM_KEYDOWN;
+  msg.wParam = 'A';
+  NVE_CHECK(!translator(msg));
+  // Unhandled WM_COMMAND and custom >= WM_USER messages fall through cleanly; WM_COMMAND destroying
+  // the window synchronously must not UAF `this`.
+  ::SendMessageW(window->hwnd(), WM_COMMAND, MAKEWPARAM(9999, 0), 0);
+  ::SendMessageW(window->hwnd(), WM_APP + 77u, 0, 0);
+  bool destroyed = false;
+  window->set_message_hook([&](uint32_t, HWND, UINT m, WPARAM, LPARAM, LRESULT*) -> bool {
+    if (m == WM_COMMAND) {
+      destroyed = true;
+      window.reset();
+    }
+    return false;
+  });
+  ::SendMessageW(msg.hwnd, WM_COMMAND, MAKEWPARAM(1234, 0), 0);
+  NVE_CHECK(destroyed && window == nullptr);
+  pump_messages();
+  menu_a.shutdown();
+  menu_b.shutdown();
+}
+
 }  // namespace
 
 void nve_test_win_direct2d() {
   test_directwrite_measurer();
+#if NVE_MOD_CANVAS
   test_draw_list_pixels();
+#endif
   test_scene_pixels();
   test_shadow_effect_pixels();
   test_paint_cache_images();
@@ -671,4 +717,5 @@ void nve_test_win_direct2d() {
   test_window_uia_and_ime_messages();
   test_wm_dpichanged_syncs_once_at_the_new_scale();
   test_window_manager_windows();
+  test_desktop_menu_hooks_and_translator();
 }

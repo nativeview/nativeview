@@ -8,9 +8,6 @@
 #include "NveWinHost.hpp"
 #include "NveWinTextInputs.hpp"
 
-#include <nve/canvas/draw_list.hpp>
-#include <nve/svg/svg.hpp>
-
 #include <d2d1_1.h>
 #include <windows.h>
 #include <wrl/client.h>
@@ -121,20 +118,6 @@ struct WinWindowHooks {
 /// released deterministically with it: WIC-decoded bitmaps (bounded LRU, own WIC factory) and
 /// per-node DirectWrite layouts (rebuilt when text / style / box change, dropped with the node).
 /// UI-thread only.
-/// One `nve.svg` shape recorded in `viewBox` space: its geometry (fill mode baked in) and its
-/// untinted paints (`svg::tinted` applies a node's tint when painting).
-struct SvgShape {
-  Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
-  svg::Paint paint;
-};
-
-/// A node's picture as Direct2D geometry, valid for the picture's `content_hash`.
-struct SvgGeometry {
-  uint64_t content_hash = 0u;
-  svg::picture::Header header{};
-  std::vector<SvgShape> shapes;
-};
-
 class D2DPaintCache {
  public:
   D2DPaintCache() = default;
@@ -158,14 +141,7 @@ class D2DPaintCache {
   /// (`NveWinD2DShadow.cpp`).
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
                      bool inset);
-  /// Node `node`'s `nve.svg` picture as one `ID2D1PathGeometry` per shape, rebuilt only when the
-  /// picture's `content_hash` changes (tints resolve `currentColor` at paint time; geometry and the round stroke
-  /// style are factory resources, so a render-target change keeps them). `nullptr` for a
-  /// malformed picture.
-  const SvgGeometry* svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes);
-  /// Round-capped, round-joined stroke style of `factory` (SVG `stroke-linecap="round"`).
-  ID2D1StrokeStyle* round_stroke(ID2D1Factory* factory);
-  /// Drops layouts, shadows and svg geometry of nodes `tree` no longer has.
+  /// Drops layouts and shadows of nodes `tree` no longer has.
   void prune(const NveWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
   void release() noexcept;
@@ -208,26 +184,7 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> recorder_brush_;
   std::unordered_map<uint32_t, NodeShadows> shadows_;
-  ID2D1Factory* svg_factory_ = nullptr;  // owner of `svgs_` and `round_stroke_`
-  std::unordered_map<uint32_t, SvgGeometry> svgs_;
-  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_stroke_;
-  void bind_factory(ID2D1Factory* factory) noexcept;
 };
-
-/// Paints all 8 flat `nve.res.draw_list` opcodes into `bounds` (validated first; clip stack
-/// balanced even for corrupt payloads or unbalanced clips). `factory` builds polylines / stroke
-/// styles (nullable).
-canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush,
-                                                     ID2D1Factory* factory, const D2D1_RECT_F& bounds,
-                                                     std::span<const uint8_t> bytes) noexcept;
-
-/// Paints node `node`'s flat `nve.res.svg_picture` into `bounds` (uniform `xMidYMid meet`,
-/// `tint` = CSS `color` of `currentColor` paints) from `cache`'s per-shape `ID2D1PathGeometry` (`SetFillMode` alternate /
-/// winding, `AddQuadraticBezier` / `AddBezier`) with `FillGeometry` / round-capped `DrawGeometry`.
-/// Malformed or undrawable pictures (or a null `factory`) paint nothing (`false`).
-bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory, D2DPaintCache& cache,
-                       uint32_t node, const D2D1_RECT_F& bounds, std::span<const uint8_t> bytes,
-                       std::optional<uint32_t> tint) noexcept;
 
 /// Paints `tree` (one `BeginDraw` / `EndDraw`) onto any render target: the window's
 /// `ID2D1HwndRenderTarget` or an offscreen `ID2D1DCRenderTarget`. `factory` created `rt`; `cache`
@@ -261,9 +218,16 @@ class NveWinHostWindow {
   static int run_message_loop(WinMessageTranslator translator = {});
   /// Installs an optional `WNDPROC` message hook for `WM_COMMAND` and custom window messages.
   void set_message_hook(WinMessageHook hook) { message_hook_ = std::move(hook); }
-  /// Invoked once right before the HWND detaches / is destroyed (e.g. unbinding desktop menus).
+  /// Invoked when the HWND is ready (immediately if already created, or during `create()`).
+  void set_on_hwnd_ready(std::function<void(uint32_t, HWND)> callback) {
+    on_hwnd_ready_ = std::move(callback);
+    if (hwnd_ != nullptr && on_hwnd_ready_) on_hwnd_ready_(options_.surface_id, hwnd_);
+  }
+  /// Invoked once right before the HWND detaches / is destroyed (or replaced while live).
   void set_on_hwnd_teardown(std::function<void(uint32_t)> callback) {
-    on_hwnd_teardown_ = std::move(callback);
+    if (auto prev = std::exchange(on_hwnd_teardown_, std::move(callback)); prev && hwnd_ != nullptr) {
+      prev(options_.surface_id);
+    }
   }
 
   /// Renders the current tree to a `.bmp` (client size x DPI scale).
@@ -328,6 +292,7 @@ class NveWinHostWindow {
   WinWindowHooks hooks_;
   std::unique_ptr<NveWinHost> host_;
   WinMessageHook message_hook_;
+  std::function<void(uint32_t, HWND)> on_hwnd_ready_;
   std::function<void(uint32_t)> on_hwnd_teardown_;
   WinTextInputs inputs_;
   D2DPaintCache cache_;

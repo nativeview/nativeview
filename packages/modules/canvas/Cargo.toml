@@ -39,3 +39,24 @@ raw_targets = ["nve_canvas_apple"]
 header = "\"NveAppleCanvasPlugin.h\""
 objc = true
 factory = "nve::canvas::apple::make_canvas_paint_component"
+
+[package.metadata.nve.component.gtk]
+subdir = "canvas/gtk"
+target = "nve::canvas_gtk"
+raw_targets = ["nve_canvas_gtk"]
+header = "<nve/canvas/gtk/canvas_paint_component.hpp>"
+factory = "nve::canvas_gtk::make_canvas_paint_component"
+
+[package.metadata.nve.component.qt]
+subdir = "canvas/qt"
+target = "nve::canvas_qt"
+raw_targets = ["nve_canvas_qt"]
+header = "<nve/canvas/qt/canvas_paint_component.hpp>"
+factory = "nve::canvas_qt::make_canvas_paint_component"
+
+[package.metadata.nve.component.windows]
+subdir = "canvas/windows"
+target = "nve::canvas_windows"
+raw_targets = ["nve_canvas_windows"]
+header = "<nve/canvas/windows/canvas_paint_component.hpp>"
+factory = "nve::canvas_windows::make_canvas_paint_component"

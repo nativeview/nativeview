@@ -90,6 +90,7 @@ NveGtkHost* NveGtkWindowManager::open_window(
       .height = static_cast<float>(spec.height),
       .scale_factor = 1.0f,
   });
+  if (host_initializer_) host_initializer_(*host);
   host->attach_window_resize(window);
   GtkWidget* root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_vexpand(host->host_widget(), TRUE);
@@ -132,6 +133,7 @@ NveGtkHost* NveGtkWindowManager::open_headless_controller(uint32_t surface_id, b
   if (!begin_headless_controller_wm(surface_id, sync_wm)) return nullptr;
   auto host = std::make_unique<NveGtkHost>(GtkHostConfig{
       .surface_id = surface_id, .width = 1.0f, .height = 1.0f, .scale_factor = 1.0f});
+  if (host_initializer_) host_initializer_(*host);
   host->hibernate();
   NveGtkHost* raw = host.get();
   Entry entry{};

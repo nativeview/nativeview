@@ -6,11 +6,13 @@
 
 #include "NveWinDirectModules.hpp"
 #include "NveWinWindowManager.hpp"
+#include "nve_host_modules.generated.h"
 #include <nve/os_modules/win_display_layout.h>
 #include <windows/nve_app_scene_win_core.h>
 
 #include <cmath>
 
+#include <nve/canvas/canvas.hpp>
 #include <nve/canvas/draw_list_encoder.hpp>
 #if defined(NVE_RUNTIME_TEST_HAS_WIRE)
 #include <nve/host/testing/loopback_pair_server.hpp>
@@ -37,12 +39,32 @@ std::vector<uint8_t> sparkline(float y) {
 
 void test_canvas_nodes() {
   constexpr uint32_t kCanvas = 2u;
+  const std::vector<uint8_t> first = sparkline(10.0f);
+  NVE_CHECK(validate_draw_list(first).ok());
+
+  // Zero-plugin graceful fallback: plain view with zero redraws.
+  {
+    ScriptedApp app;
+    h::Nve2Writer& w = app.w;
+    w.create(1u);
+    w.create(kCanvas);
+    sized(w, kCanvas, 120.0f, 40.0f);
+    w.define_resource(5u, kDrawListKind, first);
+    w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
+    const uint32_t kids[] = {kCanvas};
+    w.set_children(1u, kids);
+    const auto host_owner = make_host();
+    NVE_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+    const WinNodeVisual* view = host_owner->visual_tree().find(kCanvas);
+    NVE_CHECK(view != nullptr && !view->active_paint.any() && view->redraw_count == 0u);
+  }
+
+#if NVE_MOD_CANVAS
   ScriptedApp app;
   h::Nve2Writer& w = app.w;
   w.create(1u);
   w.create(kCanvas);
   sized(w, kCanvas, 120.0f, 40.0f);
-  const std::vector<uint8_t> first = sparkline(10.0f);
   w.define_resource(5u, kDrawListKind, first);
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 1u);
@@ -51,12 +73,12 @@ void test_canvas_nodes() {
 
   const auto host_owner = make_host();
   NveWinHost& host = *host_owner;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(app.renders == 1u);
   const WinNodeVisual* view = host.visual_tree().find(kCanvas);
-  NVE_CHECK(view != nullptr && view->canvas && view->draw_list == first && view->redraw_count == 1u);
+  NVE_CHECK(view != nullptr && view->active_paint.any() && view->redraw_count == 1u);
   NVE_CHECK(approx(view->local.width, 120.0, 0.01) && approx(view->local.height, 40.0, 0.01));
-  NVE_CHECK(validate_draw_list(view->draw_list).ok());
 
   // Unrelated change: no redraw.
   w.set(kCanvas, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(1, 1, 1));
@@ -73,12 +95,13 @@ void test_canvas_nodes() {
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 3u);
   w.release_resource(5u);
   flush(host);
-  NVE_CHECK(view->redraw_count == 2u && view->draw_list == second);
+  NVE_CHECK(view->redraw_count == 2u);
   // Detaching the canvas row turns the node back into a plain view.
   w.detach(kCanvas, NVE_TABLE_CANVAS_DESC);
   flush(host);
   const WinNodeVisual* plain = host.visual_tree().find(kCanvas);
-  NVE_CHECK(plain != nullptr && !plain->canvas && plain->draw_list.empty());
+  NVE_CHECK(plain != nullptr && !plain->active_paint.any());
+#endif
 }
 
 void test_scroll_containers() {

@@ -2,12 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(nve_backend_windows LANGUAGES C CXX)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveHostStack.cmake")
-
-if(MSVC)
-  set(_nve_win_backend_warnings /W4 /Zc:__cplusplus /utf-8 /permissive-)
-else()
-  set(_nve_win_backend_warnings -Wall -Wextra -Werror)
-endif()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveDesktopToolkits.cmake")
 
 if(NOT TARGET nve_backend_windows)
   # Portable core (retained visual tree + runtime controller + window manager): builds on every OS.
@@ -33,7 +28,6 @@ if(NOT TARGET nve_backend_windows)
       NveWinHostWindowMessages.cpp
       NveWinTextInputs.cpp
       NveWinD2DRenderer.cpp
-      NveWinD2DSvg.cpp
       NveWinD2DMedia.cpp
       NveWinD2DShadow.cpp
     )
@@ -61,14 +55,9 @@ if(NOT TARGET nve_backend_windows)
   endif()
 
   target_include_directories(nve_backend_windows PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_compile_options(nve_backend_windows PRIVATE ${_nve_win_backend_warnings})
+  nve_set_desktop_warnings(nve_backend_windows)
   target_link_libraries(nve_backend_windows PUBLIC
     nve::host_cxx
     nve::runtime
-  )
-  # Transitional M3b PRIVATE links until M4-4 evicts svg/canvas into component plugins.
-  target_link_libraries(nve_backend_windows PRIVATE
-    nve::canvas_cxx
-    nve::svg_cxx
   )
 endif()

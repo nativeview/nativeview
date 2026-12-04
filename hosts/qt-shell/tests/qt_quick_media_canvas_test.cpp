@@ -2,8 +2,10 @@
 // content-keyed cache, texture reuse), `nve.canvas` draw lists (pixels, generation redraws,
 // corrupt payloads, detach), typography, and the accessible node tree (roles, names, states,
 // values, heading attributes, press action, geometry, change / focus / destroy events).
+#include "nve_host_modules.generated.h"
 #include "qt_quick_helpers.hpp"
 
+#include <nve/canvas/canvas.hpp>
 #include <nve/canvas/draw_list_encoder.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/testing/scratch_dir.hpp>
@@ -63,17 +65,25 @@ void test_images_and_canvas() {
 
   QuickHarness q(QSize(320, 60));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   QImage img = q.grab();
-  NVE_CHECK(same_rgb(img.pixelColor(20, 10), 0, 255, 0));    // data URL, cover
-  NVE_CHECK(same_rgb(img.pixelColor(60, 10), 255, 0, 0));    // bytes
-  NVE_CHECK(same_rgb(img.pixelColor(100, 10), 0, 0, 255));   // tinted
+  NVE_CHECK(same_rgb(img.pixelColor(20, 10), 0, 255, 0));       // data URL, cover
+  NVE_CHECK(same_rgb(img.pixelColor(60, 10), 255, 0, 0));       // bytes
+  NVE_CHECK(same_rgb(img.pixelColor(100, 10), 0, 0, 255));      // tinted
   NVE_CHECK(same_rgb(img.pixelColor(140, 10), 255, 255, 255));  // broken: nothing painted
   NVE_CHECK(same_rgb(img.pixelColor(180, 10), 255, 0, 0) && same_rgb(img.pixelColor(162, 10), 255, 255, 255));
+#if NVE_MOD_CANVAS
   NVE_CHECK(same_rgb(img.pixelColor(205, 10), 255, 0, 0) && same_rgb(img.pixelColor(235, 10), 0, 0, 255));
+#endif
   NVE_CHECK(same_rgb(img.pixelColor(260, 10), 255, 0, 0));
   const SceneGraphStats first = item.sceneGraphStats();
-  NVE_CHECK(first.imageRasterizations == 6u && first.canvasRasterizations == 1u);
+  NVE_CHECK(first.imageRasterizations == 6u);
+#if NVE_MOD_CANVAS
+  NVE_CHECK(first.componentRasterizations == 1u);
+#else
+  NVE_CHECK(first.componentRasterizations == 0u);
+#endif
   // Content-keyed: the green URL + the red bytes (decoded once for kBytes / kTint / kContain /
   // kSame); the broken source is not cached.
   NVE_CHECK(item.host().images().size() == 2u && item.host().images().hits() >= 3u);
@@ -83,13 +93,14 @@ void test_images_and_canvas() {
   flush(item.host());
   (void)q.grab();
   NVE_CHECK(item.sceneGraphStats().imageRasterizations == first.imageRasterizations);
-  NVE_CHECK(item.sceneGraphStats().canvasRasterizations == first.canvasRasterizations);
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations == first.componentRasterizations);
   // Tint change: one image re-rasterized.
   w.set(kTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 255, 0));
   flush(item.host());
   NVE_CHECK(same_rgb(q.at(100, 10), 0, 255, 0));
   NVE_CHECK(item.sceneGraphStats().imageRasterizations == first.imageRasterizations + 1u);
 
+#if NVE_MOD_CANVAS
   // Canvas: a new draw list + generation redraws; a corrupt one paints only the background.
   w.define_resource(71u, c::kDrawListKind, two_rects(c::DrawColorRgba::rgb(0, 255, 0)));
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 71u);
@@ -97,7 +108,7 @@ void test_images_and_canvas() {
   w.release_resource(70u);
   flush(item.host());
   NVE_CHECK(same_rgb(q.at(235, 10), 0, 255, 0));
-  NVE_CHECK(item.sceneGraphStats().canvasRasterizations == first.canvasRasterizations + 1u);
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations == first.componentRasterizations + 1u);
   std::vector<uint8_t> corrupt = two_rects(c::DrawColorRgba::rgb(0, 0, 0));
   corrupt.resize(corrupt.size() - 4u);  // truncate the last word while keeping 4-byte wire alignment
   w.define_resource(72u, c::kDrawListKind, corrupt);
@@ -111,6 +122,7 @@ void test_images_and_canvas() {
   w.detach(kCanvas, NVE_TABLE_CANVAS_DESC);
   flush(item.host());
   NVE_CHECK(same_rgb(q.at(205, 10), 9, 9, 9) && item.sceneGraphStats().solidRectNodes == solid + 1u);
+#endif
 }
 
 /// O(changed) sync contracts: moved-only records get a new box (and are re-rasterized only when
@@ -144,6 +156,7 @@ void test_moves_and_republished_resources() {
 
   QuickHarness q(QSize(400, 200));
   ProbeItem& item = *q.item;
+  nve::host_modules::register_component_plugins(item.host());
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
   (void)q.grab();
   NVE_CHECK(item.nodeRect(kText).width() == 200.0 && same_rgb(q.at(52, 10), 0, 0, 0));  // shadow 4px right
@@ -157,7 +170,7 @@ void test_moves_and_republished_resources() {
   NVE_CHECK(after.nodesMoved >= before.nodesMoved + 1u && item.nodeRect(kText).width() == 300.0);
   NVE_CHECK(after.textRasterizations == before.textRasterizations + 1u);
   NVE_CHECK(after.imageRasterizations == before.imageRasterizations);
-  NVE_CHECK(after.canvasRasterizations == before.canvasRasterizations);
+  NVE_CHECK(after.componentRasterizations == before.componentRasterizations);
   // A taller first child: later siblings move down, re-rasterizing nothing.
   const QRectF img = item.nodeRect(kImg);
   before = after;
@@ -168,10 +181,12 @@ void test_moves_and_republished_resources() {
   NVE_CHECK(after.nodesMoved >= before.nodesMoved + 3u && item.nodeRect(kImg).y() == img.y() + 20.0);
   NVE_CHECK(after.textRasterizations == before.textRasterizations);
   NVE_CHECK(after.imageRasterizations == before.imageRasterizations);
-  NVE_CHECK(after.canvasRasterizations == before.canvasRasterizations);
+  NVE_CHECK(after.componentRasterizations == before.componentRasterizations);
+#if NVE_MOD_CANVAS
   const QRectF canvas = item.nodeRect(kCanvas);
   const QPoint red_px = canvas.topLeft().toPoint() + QPoint(5, 5);
   NVE_CHECK(same_rgb(moved.pixelColor(red_px), 255, 0, 0));  // drawn at its new place
+#endif
   NVE_CHECK(same_rgb(moved.pixelColor(img.center().toPoint() + QPoint(0, 20)), 255, 0, 0));
 
   // Same id, new bytes: exactly their readers re-decode.
@@ -183,10 +198,12 @@ void test_moves_and_republished_resources() {
   flush(item.host());
   const QImage republished = q.grab();
   after = item.sceneGraphStats();
-  NVE_CHECK(after.canvasRasterizations == before.canvasRasterizations + 1u);
+#if NVE_MOD_CANVAS
+  NVE_CHECK(after.componentRasterizations == before.componentRasterizations + 1u);
+  NVE_CHECK(same_rgb(republished.pixelColor(canvas.topLeft().toPoint() + QPoint(30, 5)), 0, 255, 0));
+#endif
   NVE_CHECK(after.imageRasterizations == before.imageRasterizations + 1u);
   NVE_CHECK(after.textRasterizations == before.textRasterizations);
-  NVE_CHECK(same_rgb(republished.pixelColor(canvas.topLeft().toPoint() + QPoint(30, 5)), 0, 255, 0));
   NVE_CHECK(same_rgb(republished.pixelColor(img.center().toPoint() + QPoint(0, 20)), 0, 0, 255));
   NVE_CHECK(same_rgb(republished.pixelColor(60, 10), 0, 0, 0));  // the shadow now reaches 12px
   // A new id carrying the bytes already shown: no redraw.
@@ -196,7 +213,7 @@ void test_moves_and_republished_resources() {
   w.release_resource(70u);
   flush(item.host());
   (void)q.grab();
-  NVE_CHECK(item.sceneGraphStats().canvasRasterizations == before.canvasRasterizations);
+  NVE_CHECK(item.sceneGraphStats().componentRasterizations == before.componentRasterizations);
 }
 
 void test_typography_and_accessibility() {

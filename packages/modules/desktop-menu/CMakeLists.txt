@@ -19,3 +19,8 @@ nve_define_os_module(
 if(TARGET nve_desktop_menu_gtk AND TARGET nve_desktop_menu_linux)
   target_link_libraries(nve_desktop_menu_gtk PRIVATE nve::desktop_menu_linux)
 endif()
+
+if(APPLE AND NOT IOS AND TARGET nve_desktop_menu_apple)
+  target_sources(nve_desktop_menu_apple PRIVATE qt/NveQtAppleWindow.mm)
+  set_source_files_properties(qt/NveQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()

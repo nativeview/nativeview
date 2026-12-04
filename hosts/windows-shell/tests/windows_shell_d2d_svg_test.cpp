@@ -3,6 +3,8 @@
 // hostile payloads, untouched transform and clip state).
 #include "windows_d2d_offscreen.hpp"
 
+#include "nve_host_modules.generated.h"
+
 #include <nve_svg_native_fixture.hpp>
 
 #include <cstring>
@@ -10,8 +12,12 @@
 
 namespace {
 
+#if NVE_MOD_SVG
 using namespace nve::win;
 using namespace nve::win::test;
+using nve::svg_windows::D2DSvgCache;
+using nve::svg_windows::SvgGeometry;
+using nve::svg_windows::render_svg_to_d2d;
 namespace fixture = nve::svg::fixture;
 
 /// Straight RGBA of a premultiplied 0xAARRGGBB pixel.
@@ -23,7 +29,7 @@ fixture::Rgba8 straight(uint32_t argb) {
 
 constexpr uint32_t kNode = 7u;
 
-bool paint(Offscreen& s, D2DPaintCache& cache, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
+bool paint(Offscreen& s, D2DSvgCache& cache, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
   s.rt->BeginDraw();
   s.rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
   const bool drawn =
@@ -37,7 +43,7 @@ bool paint(Offscreen& s, D2DPaintCache& cache, std::span<const uint8_t> bytes, s
 }
 
 bool paint(Offscreen& s, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
-  D2DPaintCache cache;
+  D2DSvgCache cache;
   return paint(s, cache, bytes, tint);
 }
 
@@ -79,7 +85,7 @@ void test_geometry_cache() {
     return [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
   };
   Offscreen s(100, 100);
-  D2DPaintCache cache;
+  D2DSvgCache cache;
   NVE_CHECK(paint(s, cache, bytes, std::nullopt));
   const SvgGeometry* first = cache.svg(s.factory, kNode, bytes);
   NVE_CHECK(first != nullptr && !first->shapes.empty());
@@ -116,17 +122,44 @@ void test_geometry_cache() {
   NVE_CHECK(cache.svg(s.factory, kNode, std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)) == nullptr);
   NVE_CHECK(!paint(s, cache, std::span<const uint8_t>(bytes.data(), 8u), std::nullopt) && s.pixel(15, 15) == 0u);
 
-  // Held across `prune`, so the rebuilt geometry cannot reuse its address.
+  // Held across `erase`, so the rebuilt geometry cannot reuse its address.
   const Microsoft::WRL::ComPtr<ID2D1PathGeometry> held = cache.svg(s.factory, kNode, bytes)->shapes.front().geometry;
   NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == held.Get());
-  const NveWinVisualTree empty;
-  cache.prune(empty);  // node 7 is gone: its geometry is dropped and rebuilt on demand
+  cache.erase(kNode);  // node 7 is gone: its geometry is dropped and rebuilt on demand
   NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() != held.Get());
 }
+
+/// End-to-end D2D scene painting via `WinSvgPaintComponent` registered on `NveWinHost`.
+void test_svg_scene_component_pixels() {
+  constexpr uint32_t kSvg = 2u;
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  ScriptedApp app;
+  nve::host::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kSvg);
+  sized(w, kSvg, 100.0f, 100.0f);
+  w.define_resource(5u, nve::svg::kSvgPictureKind, bytes);
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_PICTURE, 5u);
+  const uint32_t kids[] = {kSvg};
+  w.set_children(1u, kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 100.0f, .height = 100.0f});
+  nve::host_modules::register_component_plugins(*host_owner);
+  NVE_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+  Offscreen s(100u, 100u);
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
+                                            host_owner->text_measurer(), s.cache)));
+  const auto sampler = [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
+  NVE_CHECK(fixture::check_pixels(sampler, 0, false, "d2d scene svg component") == 0);
+}
+#endif
 
 }  // namespace
 
 void nve_test_win_direct2d_svg() {
+#if NVE_MOD_SVG
   test_fixture_pixels();
   test_geometry_cache();
+  test_svg_scene_component_pixels();
+#endif
 }

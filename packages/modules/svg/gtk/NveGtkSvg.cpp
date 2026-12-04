@@ -1,10 +1,13 @@
-// `nve.svg` on GTK: flat `nve.res.svg_picture` replayed onto cairo paths (`cairo_curve_to`, with
-// quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding).
-#include "NveGtkHost.hpp"
+// `nve.svg` on GTK4: flat `nve.res.svg_picture` replayed onto cairo paths (`cairo_curve_to`, with
+// quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding) as a
+// `GtkPaintComponent` plugin.
+#include <nve/svg/gtk/svg_paint_component.hpp>
+#include <nve/svg/paint_state.hpp>
 
+#include <algorithm>
 #include <cmath>
 
-namespace nve::gtk {
+namespace nve::svg_gtk {
 
 namespace {
 
@@ -51,6 +54,30 @@ struct CairoPathBackend {
   void reset() noexcept { cairo_new_path(cr); }
 };
 
+class GtkSvgPaintComponent final : public nve::gtk::GtkPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_SVG_DESC.key; }
+
+  void prepare_batch(const host::SceneReader&, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, host::PaintInvalidator invalidator) override {
+    state_.prepare_batch(table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, invalidator);
+  }
+
+  bool paint(nve::gtk::GtkPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+    const svg::SvgPaintState::Entry* e = state_.find(node_id);
+    if (e == nullptr || e->bytes.empty()) return false;
+    return render_svg_to_cairo(ctx.cr, static_cast<double>(content_rect.width),
+                               static_cast<double>(content_rect.height), e->bytes, e->tint);
+  }
+
+  void clear() noexcept override { state_.clear(); }
+
+ private:
+  svg::SvgPaintState state_;
+};
+
 }  // namespace
 
 bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
@@ -68,4 +95,8 @@ bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<con
   return drawn;
 }
 
-}  // namespace nve::gtk
+std::unique_ptr<nve::gtk::GtkPaintComponent> make_svg_paint_component() {
+  return std::make_unique<GtkSvgPaintComponent>();
+}
+
+}  // namespace nve::svg_gtk

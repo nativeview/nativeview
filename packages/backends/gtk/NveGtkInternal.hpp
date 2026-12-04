@@ -27,7 +27,7 @@ struct GtkScrimSlot {
 };
 
 /// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
-enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, Canvas, Svg };
+enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, NativeComponent };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
 struct GtkNodeView {
@@ -83,14 +83,11 @@ struct GtkNodeView {
   bool preedit_ended_awaiting_commit = false;
   bool synced = false;
 
-  // Image / canvas: the resource ids applied (kept per `RetainedTree::resource_unchanged`).
+  // Image: the resource id applied (kept per `RetainedTree::resource_unchanged`).
   uint32_t image_src = 0u;
-  uint32_t canvas_res = 0u;
-  std::vector<uint8_t> draw_list;
-  // `nve.svg`: picture resource id, its flat bytes, and the tint they are painted with.
-  uint32_t svg_res = 0u;
-  std::vector<uint8_t> svg_picture;
-  std::optional<uint32_t> svg_tint;
+  // Zero-overhead component dispatch state (updated on dirty sync, read in 1 branch on snapshot).
+  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
+  host::SlotMask128 active_paint{};
   bool extents_dirty = false;  // queued in `NveGtkHost::dirty_scroll_extents_`
   uint64_t redraw_count = 0u;
 
@@ -111,8 +108,9 @@ struct MappedKey {
   uint32_t key_code = 0u;
 };
 
-/// `module_kind`: what a node's module row makes it (`Canvas`, `Svg`; `Fixed` when none).
-[[nodiscard]] WidgetKind widget_kind(const host::NodeData& node, WidgetKind module_kind) noexcept;
+/// Core widget kind for `node` (`realizing_paint` forces `WidgetKind::Fixed` so `PaintComponent`
+/// draws inside `GtkWidgetClass::snapshot` with zero extra widgets).
+[[nodiscard]] WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint = false) noexcept;
 /// Construct-only in GTK4: part of the view tag, so a role change recreates the widget.
 [[nodiscard]] GtkAccessibleRole accessible_role(const host::NodeData& node) noexcept;
 [[nodiscard]] GtkNodeSemantics node_semantics(const host::NodeData& node,

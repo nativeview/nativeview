@@ -131,6 +131,7 @@ NveGtkHost::~NveGtkHost() {
   syncing_ = true;
   clear_top_layer_scrims();
   tree_.clear(adapter_);
+  components_.clear_plugins();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
   textures_.clear();
@@ -228,6 +229,18 @@ bool NveGtkHost::submit_frame(std::span<const uint8_t> nve2) {
   return true;
 }
 
+bool NveGtkHost::register_paint_component(std::unique_ptr<GtkPaintComponent> component) {
+  if (!components_.register_paint(std::move(component))) return false;
+  tree_.force_resync();
+  return true;
+}
+
+bool NveGtkHost::register_native_view_component(std::unique_ptr<GtkNativeViewComponent> component) {
+  if (!components_.register_native(std::move(component))) return false;
+  tree_.force_resync();
+  return true;
+}
+
 // --- App state & dev loop ----------------------------------------------------------------------
 
 bool NveGtkHost::save_state(std::string_view path, uint32_t schema_version) {
@@ -295,8 +308,6 @@ void NveGtkHost::sync_views() {
   {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
-      canvas_.bind(guard->reader());
-      svg_.bind(guard->reader());
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
       modal_focus_.update(tree_.top_layer(), focused_node_id_);

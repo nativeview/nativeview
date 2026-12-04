@@ -49,15 +49,15 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
     },
     Required {
-        file: "packages/backends/gtk/NveGtkSvg.cpp",
+        file: "packages/modules/svg/gtk/NveGtkSvg.cpp",
         tokens: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
     },
     Required {
-        file: "packages/backends/qt/NveQtSvg.cpp",
+        file: "packages/modules/svg/qt/NveQtSvg.cpp",
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
-        file: "packages/backends/windows/NveWinD2DSvg.cpp",
+        file: "packages/modules/svg/windows/NveWinD2DSvg.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
 ];
@@ -67,6 +67,10 @@ pub const DRIVERS: &[Required] = &[
     Required {
         file: "packages/modules/svg/cxx/include/nve/svg/svg.hpp",
         tokens: &["nve/generated/nve_svg_picture.generated.hpp", "stream_validated"],
+    },
+    Required {
+        file: "packages/modules/svg/cxx/include/nve/svg/paint_state.hpp",
+        tokens: &["NVE_TABLE_SVG_PICTURE", "NVE_TABLE_SVG_TINT"],
     },
     Required {
         file: "packages/modules/svg/android/src/main/java/dev/nve/modules/svg/SvgPicture.java",
@@ -108,18 +112,28 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
         tokens: &["NveSvgTablePainter("],
     },
-    Required { file: "packages/backends/gtk/NveGtkHost.cpp", tokens: &["svg_.bind("] },
-    Required { file: "packages/backends/gtk/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
-    Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NveGtkWindowManager"] },
-    Required { file: "packages/backends/qt/NveQtPaint.hpp", tokens: &["svg.bind("] },
-    Required { file: "packages/backends/qt/NveQtHost.hpp", tokens: &["modules_.bind("] },
+    Required {
+        file: "packages/modules/svg/gtk/NveGtkSvg.cpp",
+        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_cairo("],
+    },
+    Required { file: "packages/backends/gtk/NveGtkReconciler.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NveGtkWindowManager", "register_component_plugins("] },
+    Required {
+        file: "packages/modules/svg/qt/NveQtSvg.cpp",
+        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
+    },
+    Required { file: "packages/backends/qt/NveQtHost.hpp", tokens: &["paint_components_.bind("] },
     Required { file: "packages/backends/qt/NveQtWidget.cpp", tokens: &["sync_tree("] },
     Required { file: "packages/backends/qt/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
-    Required { file: "packages/backends/qt/NveQtPaint.cpp", tokens: &["paint_svg("] },
-    Required { file: "hosts/qt-shell/main.cpp", tokens: &["NveQtWindowManager"] },
-    Required { file: "packages/backends/windows/NveWinVisualTree.cpp", tokens: &["svg_.bind("] },
-    Required { file: "packages/backends/windows/NveWinD2DRenderer.cpp", tokens: &["render_svg_to_d2d("] },
-    Required { file: "hosts/windows-shell/main.cpp", tokens: &["NveWinWindowManager"] },
+    Required { file: "packages/backends/qt/NveQtPaint.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/qt-shell/main.cpp", tokens: &["NveQtWindowManager", "register_component_plugins("] },
+    Required {
+        file: "packages/modules/svg/windows/NveWinD2DSvg.cpp",
+        tokens: &["NVE_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
+    },
+    Required { file: "packages/backends/windows/NveWinVisualTree.cpp", tokens: &["components_.bind("] },
+    Required { file: "packages/backends/windows/NveWinD2DRenderer.cpp", tokens: &["paint_node("] },
+    Required { file: "hosts/windows-shell/main.cpp", tokens: &["NveWinWindowManager", "register_component_plugins("] },
 ];
 
 /// `hosts/*` directories with no native svg renderer of their own, and why.

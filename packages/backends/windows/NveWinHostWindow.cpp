@@ -190,6 +190,7 @@ NveWinHostWindow::~NveWinHostWindow() {
   alive_->store(false, std::memory_order_release);
   on_destroy_ = {};
   message_hook_ = {};
+  on_hwnd_ready_ = {};
   wake_hwnd_.store(nullptr, std::memory_order_release);
   if (host_ != nullptr) {
     host_->set_wake_poster({});  // drains in-flight wakes
@@ -269,6 +270,9 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   if (hooks_.apply_window_style) {
     hooks_.apply_window_style(hwnd_, options_);
   }
+  if (on_hwnd_ready_) {
+    on_hwnd_ready_(options_.surface_id, hwnd_);
+  }
   // Initialize injected UIA provider before `show()` (never inside `WM_GETOBJECT`).
   if (hooks_.create_a11y_provider) {
     a11y_ = hooks_.create_a11y_provider(hwnd_, ::GetFocus() == hwnd_,
@@ -346,17 +350,23 @@ void NveWinHostWindow::set_title(std::string_view title) {
 
 void NveWinHostWindow::set_bounds(int x, int y, int width, int height) {
   if (hwnd_ == nullptr || width <= 0 || height <= 0) return;
-  uint32_t target_dpi = ::GetDpiForWindow(hwnd_);
-  if (target_dpi == 0u) target_dpi = 96u;
-  int32_t phys_x = ::MulDiv(x, static_cast<int>(target_dpi), 96);
-  int32_t phys_y = ::MulDiv(y, static_cast<int>(target_dpi), 96);
-  int32_t phys_w = ::MulDiv(width, static_cast<int>(target_dpi), 96);
-  int32_t phys_h = ::MulDiv(height, static_cast<int>(target_dpi), 96);
+  uint32_t target_dpi = 96u;
+  int32_t phys_x = 0;
+  int32_t phys_y = 0;
+  int32_t phys_w = 0;
+  int32_t phys_h = 0;
   if (hooks_.logical_rect_to_physical) {
     hooks_.logical_rect_to_physical(
         static_cast<float>(x), static_cast<float>(y),
         static_cast<float>(width), static_cast<float>(height),
         &phys_x, &phys_y, &phys_w, &phys_h, &target_dpi);
+  } else {
+    target_dpi = ::GetDpiForWindow(hwnd_);
+    if (target_dpi == 0u) target_dpi = 96u;
+    phys_x = ::MulDiv(x, static_cast<int>(target_dpi), 96);
+    phys_y = ::MulDiv(y, static_cast<int>(target_dpi), 96);
+    phys_w = ::MulDiv(width, static_cast<int>(target_dpi), 96);
+    phys_h = ::MulDiv(height, static_cast<int>(target_dpi), 96);
   }
   if (target_dpi == 0u) target_dpi = 96u;
   RECT outer{0, 0, phys_w, phys_h};
@@ -432,6 +442,7 @@ bool NveWinHostWindow::ensure_render_target() {
 
 void NveWinHostWindow::discard_render_target() noexcept {
   cache_.release();  // its bitmaps belong to the target
+  if (host_ != nullptr) host_->prune_paint_resources();
   if (render_target_ == nullptr) return;
   render_target_->Release();
   render_target_ = nullptr;

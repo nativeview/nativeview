@@ -171,10 +171,6 @@ void NveGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) 
     gtk_fixed_move(GTK_FIXED(parent), w, static_cast<double>(node.local.x), static_cast<double>(node.local.y));
   }
   mark_scroll_extents(parent);
-  if (v.kind == WidgetKind::Canvas || v.kind == WidgetKind::Svg) {
-    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(w), px(v.local.width));
-    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(w), px(v.local.height));
-  }
 }
 
 void NveGtkHost::mark_scroll_extents(GtkWidget* container) {
@@ -187,34 +183,12 @@ void NveGtkHost::mark_scroll_extents(GtkWidget* container) {
   }
 }
 
-void NveGtkHost::update_canvas(GtkNodeView& v, uint32_t index) {
-  const uint32_t id = canvas_.at(index).draw_list;
-  if (v.synced && tree_.resource_unchanged(scene_->reader(), id, v.canvas_res)) return;
-  v.canvas_res = id;
-  // A new id (or redefined bytes) may still carry the shown draw list: redraw only on new bytes.
-  const std::span<const uint8_t> bytes = scene_resource(id, canvas::kDrawListKind);
-  if (v.synced && std::ranges::equal(bytes, v.draw_list)) return;
-  v.draw_list.assign(bytes.begin(), bytes.end());  // drawn later, after the scene is released
+void NveGtkHost::invalidate_node_paint(uint32_t node_id) noexcept {
+  GtkNodeView* const* found = tree_.find(node_id);
+  if (found == nullptr || *found == nullptr) return;
+  GtkNodeView& v = **found;
   ++v.redraw_count;
-  gtk_widget_queue_draw(v.widget);
-}
-
-WidgetKind NveGtkHost::module_kind(uint32_t index) const noexcept {
-  if (canvas_.has(index)) return WidgetKind::Canvas;
-  return svg_.has(index) ? WidgetKind::Svg : WidgetKind::Fixed;
-}
-
-void NveGtkHost::update_svg(GtkNodeView& v, uint32_t index) {
-  const svg::SvgData row = svg_.at(index);
-  const bool retint = v.svg_tint != row.tint;
-  v.svg_tint = row.tint;
-  if (v.synced && tree_.resource_unchanged(scene_->reader(), row.picture, v.svg_res) && !retint) return;
-  v.svg_res = row.picture;
-  const std::span<const uint8_t> bytes = scene_resource(row.picture, svg::kSvgPictureKind);
-  if (v.synced && !retint && std::ranges::equal(bytes, v.svg_picture)) return;
-  v.svg_picture.assign(bytes.begin(), bytes.end());  // drawn later, after the scene is released
-  ++v.redraw_count;
-  gtk_widget_queue_draw(v.widget);
+  if (v.widget != nullptr) gtk_widget_queue_draw(v.widget);
 }
 
 void NveGtkHost::update_text_input(GtkNodeView& v, const host::NodeData& node) {
@@ -309,19 +283,20 @@ void NveGtkHost::update_scroll_extents() {
   dirty_scroll_extents_.clear();
 }
 
-std::span<const uint8_t> NveGtkHost::canvas_draw_list_for_node_id(uint32_t node_id) const noexcept {
-  GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
-  return v != nullptr && *v != nullptr ? std::span<const uint8_t>((*v)->draw_list) : std::span<const uint8_t>();
+bool NveGtkHost::paint_node_to_cairo(uint32_t node_id, cairo_t* cr, double width, double height,
+                                     host::PaintLayer layer) const {
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height) || width <= 0.0 || height <= 0.0) {
+    return false;
+  }
+  GtkNodeView* const* found = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
+  if (found == nullptr || *found == nullptr) return false;
+  const GtkNodeView& v = **found;
+  GtkPaintContext ctx{cr};
+  const NveLayoutRect rect{0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)};
+  return components_.paint_node(ctx, v.id, v.primary_slot, v.active_paint, layer, rect);
 }
 
-std::pair<std::span<const uint8_t>, std::optional<uint32_t>> NveGtkHost::svg_for_node_id(
-    uint32_t node_id) const noexcept {
-  GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
-  if (v == nullptr || *v == nullptr) return {};
-  return {std::span<const uint8_t>((*v)->svg_picture), (*v)->svg_tint};
-}
-
-uint64_t NveGtkHost::canvas_redraw_count_for_node_id(uint32_t node_id) const noexcept {
+uint64_t NveGtkHost::component_redraw_count_for_node_id(uint32_t node_id) const noexcept {
   GtkNodeView* const* v = const_cast<host::RetainedTree<Adapter>&>(tree_).find(node_id);
   return v != nullptr && *v != nullptr ? (*v)->redraw_count : 0u;
 }

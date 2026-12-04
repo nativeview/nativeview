@@ -26,8 +26,7 @@ struct SceneGraphStats {
   uint64_t nodesMoved = 0u;         // records whose box alone changed (`move`: nothing decoded)
   uint64_t textRasterizations = 0u;
   uint64_t imageRasterizations = 0u;
-  uint64_t canvasRasterizations = 0u;
-  uint64_t svgRasterizations = 0u;
+  uint64_t componentRasterizations = 0u;
   uint64_t boxRasterizations = 0u;  // boxes without content (rounded / border / shadows)
   uint64_t solidRectNodes = 0u;     // plain backgrounds drawn without a texture
   uint64_t texturesReused = 0u;     // dirty nodes whose painted texture was still valid
@@ -61,6 +60,9 @@ class NveQtQuickItem : public QQuickItem {
   /// The runtime surface: app sources, state, props, hot patches, input dispatch, pumping.
   [[nodiscard]] QtHost& host() noexcept;
 
+  /// Registers a `QQuickItem`-backed `NativeViewComponent` plugin on this Quick surface.
+  bool registerNativeViewComponent(std::unique_ptr<QtQuickNativeViewComponent> component);
+
   Q_INVOKABLE bool loadDylib(const QString& path);
   /// State-preserving hot reload of the loaded (or another) `cdylib`; a failure keeps the app.
   Q_INVOKABLE bool hotReload(const QString& path = {});
@@ -87,6 +89,8 @@ class NveQtQuickItem : public QQuickItem {
   /// Focused node (`0` when none).
   [[nodiscard]] uint32_t focusedNodeId() const noexcept;
   [[nodiscard]] SceneGraphStats sceneGraphStats() const noexcept;
+  /// Redraws scheduled for a node's `QtPaintComponent` plugins.
+  [[nodiscard]] uint64_t componentRedrawCountForNodeId(uint32_t node_id) const noexcept;
   /// Retained node wrapper of `node_id` in the tree `updatePaintNode` returned (tests).
   [[nodiscard]] static const QSGNode* retainedSGNodeForNodeId(const QSGNode* root, uint32_t node_id) noexcept;
 

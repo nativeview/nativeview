@@ -4,6 +4,7 @@
 #include "NveWinHostWindow.hpp"
 #include "NveWinShellHooks.hpp"
 #include "NveWinWindowManager.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
@@ -71,6 +72,9 @@ int screenshot(Options& o) {
             .scale_factor = o.scale,
         },
         &error);
+    if (host != nullptr) {
+      nve::host_modules::register_component_plugins(*host);
+    }
     if (host == nullptr) {
       std::cerr << "[nve-windows-shell] " << error << "\n";
       rc = 1;
@@ -128,6 +132,7 @@ int run_window(Options& o) {
   {
     nve::win::NveWinWindowManager wm;
     wm.set_window_hooks(nve::win::make_win_shell_window_hooks());
+    wm.set_host_initializer([](NveWinHost& h) { nve::host_modules::register_component_plugins(h); });
     auto& app_scene = direct_modules.app_scene();
     nve::os_modules::wire_snake_wm_to_app_scene(
         app_scene, direct_modules.desktop_menu(), wm,

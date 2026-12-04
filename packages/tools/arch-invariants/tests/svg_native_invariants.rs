@@ -63,7 +63,7 @@ fn synthetic_sources_with_every_token_pass() {
 
 #[test]
 fn a_token_only_in_comments_fails() {
-    let file = "packages/backends/gtk/NveGtkReconciler.cpp";
+    let file = "packages/modules/svg/gtk/NveGtkSvg.cpp";
     for doctored in [
         "// (void)render_svg_to_cairo(cr, w, h, pic, tint);\n",
         "/* render_svg_to_cairo(cr, w, h, pic, tint); */ int x = 0;\n",
@@ -75,7 +75,7 @@ fn a_token_only_in_comments_fails() {
             "comment-only call site must fail: {doctored:?} -> {v:?}"
         );
     }
-    let renderer = "packages/backends/qt/NveQtSvg.cpp";
+    let renderer = "packages/modules/svg/qt/NveQtSvg.cpp";
     let commented = all_tokens(renderer).replace("Qt::OddEvenFill", "/* Qt::OddEvenFill */");
     let v = check_sources(reader(renderer, commented), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == renderer && v.snippet == "Qt::OddEvenFill"), "{v:?}");

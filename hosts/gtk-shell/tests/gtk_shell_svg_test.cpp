@@ -1,8 +1,10 @@
-// GTK host `nve.svg`: the shared cross-host fixture painted through cairo paths (fill rules, true
-// quadratic / cubic curves, round strokes, meet aspect, tint, hostile payloads) and live `nve.svg`
-// nodes (`GtkDrawingArea`, picture bytes, tint / republish redraws, no spurious redraws, detach).
+// GTK host `nve.svg`: zero-plugin no-op check plus (when `NVE_MOD_SVG` is linked) the shared
+// cross-host fixture painted through cairo paths and live `nve.svg` nodes painted inside
+// `GtkFixed::snapshot` (`GTK_IS_FIXED`, zero `GtkDrawingArea`, tint / republish redraws, detach).
 #include "gtk_test_helpers.hpp"
+#include "nve_host_modules.generated.h"
 
+#include <nve/svg/svg.hpp>
 #include <nve_svg_native_fixture.hpp>
 
 #include <vector>
@@ -14,18 +16,11 @@ using namespace nve::gtk::test;
 namespace fixture = nve::svg::fixture;
 namespace h = nve::host;
 
-/// Renders `bytes` into a fresh `w x h` ARGB32 surface and returns a straight-RGBA sampler.
 struct Surface {
   cairo_surface_t* s;
-  bool drawn;
+  bool drawn = false;
 
-  Surface(int w, int hgt, std::span<const uint8_t> bytes, std::optional<uint32_t> tint)
-      : s(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, hgt)) {
-    cairo_t* cr = cairo_create(s);
-    drawn = render_svg_to_cairo(cr, w, hgt, bytes, tint);
-    cairo_destroy(cr);
-    cairo_surface_flush(s);
-  }
+  Surface(int w, int hgt) : s(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, hgt)) {}
   ~Surface() { cairo_surface_destroy(s); }
 
   fixture::Rgba8 operator()(int x, int y) const {
@@ -37,29 +32,72 @@ struct Surface {
   }
 };
 
+void test_svg_zero_plugin_noop() {
+  constexpr uint32_t kSvg = 2u;
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kSvg);
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(100.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(100.0f));
+  w.define_resource(5u, nve::svg::kSvgPictureKind, bytes);
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_PICTURE, 5u);
+  const uint32_t kids[] = {kSvg};
+  w.set_children(1u, kids);
+
+  NveGtkHost host;  // zero plugins registered
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* widget = host.widget_for_node_id(kSvg);
+  NVE_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
+  NVE_CHECK(host.component_redraw_count_for_node_id(kSvg) == 0u);
+  Surface surf(100, 100);
+  cairo_t* cr = cairo_create(surf.s);
+  NVE_CHECK(!host.paint_node_to_cairo(kSvg, cr, 100.0, 100.0));
+  cairo_destroy(cr);
+}
+
+#if NVE_MOD_SVG
+Surface paint_direct(int w, int hgt, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
+  Surface out(w, hgt);
+  cairo_t* cr = cairo_create(out.s);
+  out.drawn = nve::svg_gtk::render_svg_to_cairo(cr, w, hgt, bytes, tint);
+  cairo_destroy(cr);
+  cairo_surface_flush(out.s);
+  return out;
+}
+
+Surface paint_host_node(const NveGtkHost& host, uint32_t node_id, int w, int hgt) {
+  Surface out(w, hgt);
+  cairo_t* cr = cairo_create(out.s);
+  out.drawn = host.paint_node_to_cairo(node_id, cr, w, hgt);
+  cairo_destroy(cr);
+  cairo_surface_flush(out.s);
+  return out;
+}
+
 void test_cairo_fixture() {
   const std::vector<uint8_t> bytes = fixture::picture_bytes();
-  const Surface square(100, 100, bytes, std::nullopt);
+  const Surface square = paint_direct(100, 100, bytes, std::nullopt);
   NVE_CHECK(square.drawn);
   NVE_CHECK(fixture::check_pixels(square, 0, false, "cairo 100x100") == 0);
-  const Surface wide(200, 100, bytes, std::nullopt);
+  const Surface wide = paint_direct(200, 100, bytes, std::nullopt);
   NVE_CHECK(fixture::check_pixels(wide, 50, false, "cairo 200x100") == 0);
   NVE_CHECK(wide(20, 20).a == 0u && wide(180, 20).a == 0u);
   const uint32_t tint = fixture::tint();
-  const Surface tinted(100, 100, bytes, tint);
+  const Surface tinted = paint_direct(100, 100, bytes, tint);
   NVE_CHECK(fixture::check_pixels(tinted, 0, true, "cairo tint") == 0);
-  const Surface doubled(200, 200, bytes, std::nullopt);  // strokes scale with the picture
-  // The untinted `currentColor` stroke: black at 60 % (alpha 153).
+  const Surface doubled = paint_direct(200, 200, bytes, std::nullopt);  // strokes scale with the picture
   NVE_CHECK(fixture::near_rgba8(doubled(50, 117), {0u, 0u, 0u, 153u}) && doubled(50, 127).a == 0u);
 
   std::vector<uint8_t> unknown = bytes;
   unknown[28] = 77u;
   for (const std::vector<uint8_t>& bad :
        {std::vector<uint8_t>{}, std::vector<uint8_t>(bytes.begin(), bytes.end() - 4), unknown}) {
-    const Surface s(20, 20, bad, std::nullopt);
+    const Surface s = paint_direct(20, 20, bad, std::nullopt);
     NVE_CHECK(!s.drawn && s(10, 10).a == 0u);
   }
-  NVE_CHECK(!render_svg_to_cairo(nullptr, 10.0, 10.0, bytes, std::nullopt));
+  NVE_CHECK(!nve::svg_gtk::render_svg_to_cairo(nullptr, 10.0, 10.0, bytes, std::nullopt));
 }
 
 void test_svg_nodes() {
@@ -77,44 +115,48 @@ void test_svg_nodes() {
   w.set_children(1u, kids);
 
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* area = host.widget_for_node_id(kSvg);
-  NVE_CHECK(area != nullptr && GTK_IS_DRAWING_AREA(area));
-  NVE_CHECK(gtk_drawing_area_get_content_width(GTK_DRAWING_AREA(area)) == 100);
-  const auto shown = host.svg_for_node_id(kSvg);
-  NVE_CHECK(std::ranges::equal(shown.first, bytes) && !shown.second);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 1u);
+  NVE_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
+  NVE_CHECK(request_width(area) == 100 && request_height(area) == 100);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kSvg) == 1u);
+  const Surface initial = paint_host_node(host, kSvg, 100, 100);
+  NVE_CHECK(initial.drawn && fixture::check_pixels(initial, 0, false, "gtk node initial") == 0);
 
   // Unrelated change: no redraw.
   w.set(kSvg, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(1, 1, 1));
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 1u);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kSvg) == 1u);
   // Tint: one redraw, painted in the tint.
   const uint32_t tint = fixture::tint();
   w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, tint);
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 2u);
-  const auto tinted = host.svg_for_node_id(kSvg);
-  NVE_CHECK(tinted.second == tint);
-  const Surface px(100, 100, tinted.first, tinted.second);
-  NVE_CHECK(fixture::check_pixels(px, 0, true, "gtk node tint") == 0);
-  // Same id republished with new bytes: one redraw with them.
+  NVE_CHECK(host.component_redraw_count_for_node_id(kSvg) == 2u);
+  const Surface px = paint_host_node(host, kSvg, 100, 100);
+  NVE_CHECK(px.drawn && fixture::check_pixels(px, 0, true, "gtk node tint") == 0);
+  // Same id republished with broken bytes: one redraw, paints nothing.
   std::vector<uint8_t> broken = bytes;
   broken[28] = 99u;
   w.define_resource(5u, nve::svg::kSvgPictureKind, broken);
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 3u);
-  NVE_CHECK(std::ranges::equal(host.svg_for_node_id(kSvg).first, broken));
+  NVE_CHECK(host.component_redraw_count_for_node_id(kSvg) == 3u);
+  NVE_CHECK(!paint_host_node(host, kSvg, 100, 100).drawn);
   NVE_CHECK(host.widget_for_node_id(kSvg) == area);
-  // Detaching the svg row turns the node back into a plain view.
+  // Detaching the svg row leaves the plain GtkFixed view with no active paint.
   w.detach(kSvg, NVE_TABLE_SVG_DESC);
   flush(host);
-  NVE_CHECK(GTK_IS_FIXED(host.widget_for_node_id(kSvg)) && host.svg_for_node_id(kSvg).first.empty());
+  NVE_CHECK(host.widget_for_node_id(kSvg) == area && GTK_IS_FIXED(area));
+  NVE_CHECK(!paint_host_node(host, kSvg, 100, 100).drawn);
 }
+#endif
 
 }  // namespace
 
 void nve_test_gtk_svg() {
+  test_svg_zero_plugin_noop();
+#if NVE_MOD_SVG
   test_cairo_fixture();
   test_svg_nodes();
+#endif
 }

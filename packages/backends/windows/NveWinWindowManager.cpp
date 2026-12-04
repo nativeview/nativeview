@@ -48,6 +48,7 @@ NveWinHostWindow* NveWinWindowManager::open_window(
   opts.material = spec.material;
   auto win = std::make_unique<NveWinHostWindow>(opts, window_hooks_);
   if (!win->create(instance)) return nullptr;
+  if (host_initializer_) host_initializer_(win->host());
   if (spec.x != 0 || spec.y != 0) win->set_bounds(spec.x, spec.y, spec.width, spec.height);
   win->set_on_close_request([this](uint32_t sid) { return request_close(sid); });
   if (spec.transient_dismiss) {
@@ -89,6 +90,7 @@ NveWinHost* NveWinWindowManager::open_headless_window(
       .height = static_cast<float>(spec.height),
   });
   if (!host) return nullptr;
+  if (host_initializer_) host_initializer_(*host);
   NveWinHost* raw = host.get();
   Entry entry{};
   entry.headless_host = std::move(host);
@@ -102,6 +104,7 @@ NveWinHost* NveWinWindowManager::open_headless_controller(uint32_t surface_id, b
     if (sync_wm) rollback_wm_open(surface_id);
     return nullptr;
   }
+  if (host_initializer_) host_initializer_(*host);
   NveWinHost* raw = host.get();
   Entry entry{};
   entry.spec.surface_id = surface_id;

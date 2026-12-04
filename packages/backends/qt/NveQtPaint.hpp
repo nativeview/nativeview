@@ -1,12 +1,11 @@
 // Shared Qt painting for the Widgets and Quick hosts: colors, box visuals (background, border,
-// radius, outer / inset box shadows), image fit and tint, and the flat draw-list canvas painter.
+// radius, outer / inset box shadows), image fit and tint, and `QtPaintComponent` dispatch.
 #pragma once
 
+#include "NveQtComponent.hpp"
 #include "NveQtShadow.hpp"
 #include "NveQtText.hpp"
 
-#include <nve/canvas/canvas.hpp>
-#include <nve/svg/svg.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/scene_nodes.hpp>
 
@@ -63,43 +62,17 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v);
 /// Paints `image` into `box` with `fit`, clipped to the rounded box.
 void paint_image(QPainter& p, const QRectF& box, qreal radius, const QImage& image, uint8_t fit);
 
-/// Paints all 8 flat `nve.res.draw_list` opcodes into `bounds` (validated first; balanced
-/// save/restore even on unbalanced clip stacks). `Clear` replaces pixels on image devices and
-/// blends elsewhere.
-canvas::DrawListDecodeResult paint_draw_list(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes);
-
-/// Rasterizes a draw list into a HiDPI premultiplied image (null when empty, invalid, or zero-sized).
-[[nodiscard]] QImage rasterize_draw_list(std::span<const uint8_t> bytes, QSizeF size, qreal dpr);
-
-/// Paints a flat `nve.res.svg_picture` into `bounds` with `QPainterPath`s (`fillPath` with
-/// `Qt::OddEvenFill` / `Qt::WindingFill`, round-capped `strokePath`), uniform `xMidYMid meet`,
-/// `tint` is the CSS `color` of `currentColor` paints; malformed or undrawable pictures paint
-/// nothing (`false`).
-bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint);
-
-/// Capability-module tables a node's content can come from, bound once per sync.
-struct ModuleTables {
-  canvas::CanvasTable canvas;
-  svg::SvgTable svg;
-
-  void bind(const host::SceneReader& scene) {
-    canvas.bind(scene);
-    svg.bind(scene);
-  }
-  /// Resource a module row paints (draw list / picture): a republish under it re-runs `update`.
-  [[nodiscard]] uint32_t resource(uint32_t index) const noexcept {
-    if (canvas.has(index)) return canvas.at(index).draw_list;
-    return svg.has(index) ? svg.at(index).picture : 0u;
-  }
-};
-
-/// What a node paints between its background and its border.
-enum class NodeContent : uint8_t { None, Text, Image, Canvas, Svg };
+/// Core content a node paints between its background and its border (capability plugins paint via
+/// `QtPaintComponent` when `active_paint` is non-empty).
+enum class NodeContent : uint8_t { None, Text, Image };
 
 /// Everything one node paints inside its own box (outer shadows paint separately, below it).
 struct NodePaint {
+  uint32_t node_id = 0u;
+  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
+  host::SlotMask128 active_paint{};
   BoxVisual visual;
-  QRectF content_box;  // relative to the node's box origin
+  QRectF content_box;         // relative to the node's box origin
   bool clip_rounded = false;  // `overflow` clipping with rounded corners
   NodeContent content = NodeContent::None;
   QString text;
@@ -107,19 +80,18 @@ struct NodePaint {
   QList<QTextLayout::FormatRange> text_formats;
   QImage image;
   uint8_t fit = NVE_IMAGE_FIT_COVER;
-  std::vector<uint8_t> draw_list;  // owned: painted after the scene is released
-  std::vector<uint8_t> svg_picture;  // owned `nve.res.svg_picture` bytes
-  std::optional<uint32_t> svg_tint;
   // Repaint cache (a widget repaints its unchanged node often: hover, expose, scrolling).
   mutable TextLayoutCache text_layout;
 
   [[nodiscard]] bool paints_only_background() const noexcept {
-    return content == NodeContent::None && !visual.has_border() && !visual.has_inset_shadow() && visual.radius <= 0.0;
+    return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
+           !visual.has_inset_shadow() && visual.radius <= 0.0;
   }
 };
 
 /// Paints `n` into `box` (the node's rect, origin = the node's top-left): background, inset
-/// shadows, content (text / image / canvas, clipped to the rounded box), border.
-void paint_node(QPainter& p, const QRectF& box, const NodePaint& n);
+/// shadows, `BeforeBorders` paint components or core content (text / image), border, and optional
+/// `Foreground` paint components.
+void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components = nullptr);
 
 }  // namespace nve::qt

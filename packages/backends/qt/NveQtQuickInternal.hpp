@@ -91,8 +91,10 @@ struct QuickNodeView {
   NodeSemantics sem;
   bool synced = false;
 
-  AppliedResources applied;  // re-decode resources only on change
-  uint64_t canvas_redraws = 0u;
+  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
+  QQuickItem* native_item = nullptr;  // optional `QtQuickNativeViewComponent` child item
+  AppliedResources applied;           // re-decode resources only on change
+  uint64_t component_redraws = 0u;
 
   // Scene-graph bookkeeping (render side reads; GUI side bumps).
   uint64_t paint_generation = 1u;  // bumped when anything painted changes
@@ -126,12 +128,18 @@ class NveQtQuickItem::Impl final : public QtHost {
   Impl(NveQtQuickItem* owner, QtHostConfig config);
   ~Impl() override;
 
-  struct Adapter : QtAdapterBase<Impl> {
-    using Handle = QuickNodeView*;
-    uint32_t tag(const host::NodeData&) const { return 0u; }  // one record type for every kind
+  struct Adapter : QtBatchAdapterBase<Adapter, Impl, QuickNodeView, QQuickItem*, QtQuickSyncContext> {
+    using Base = QtBatchAdapterBase<Adapter, Impl, QuickNodeView, QQuickItem*, QtQuickSyncContext>;
+    using Base::Base;
+    static QQuickItem** native_slot(QuickNodeView* v) noexcept { return &v->native_item; }
+    QtQuickSyncContext sync_ctx() const noexcept { return QtQuickSyncContext{host->owner_}; }
+    uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
+    Handle adopt_mounted(uint32_t id, uint8_t primary_slot, QQuickItem* item, QtQuickNativeViewComponent*);
+    QQuickItem* detach_unmounted(uint32_t id, Handle& view);
+    void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
+                          uint32_t index);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
-    /// Geometry-only change (`read_geometry` data): new box, repainted only when its size changed.
     void move(Handle& view, const host::NodeGeometry& node);
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
@@ -206,8 +214,9 @@ class NveQtQuickItem::Impl final : public QtHost {
 
   NveQtQuickItem* owner_;
   QString dylib_path_;
+  host::ComponentRegistry<QtPaintContext, QQuickItem*, QtQuickSyncContext> native_components_;
   host::RetainedTree<Adapter> tree_;
-  Adapter adapter_{{this}};
+  Adapter adapter_{this};
   /// A mounted open overlay (paint order, bottom -> top): its record and ABI item.
   struct TopLayerMount {
     QuickNodeView* view = nullptr;
@@ -240,16 +249,18 @@ class NveQtQuickItem::Impl final : public QtHost {
   uint32_t pressed_ = 0u;           // press target (activation on release over it)
   std::vector<uint32_t> hovered_;   // hovered path, root-most first
 
+  void invalidate_node_paint(uint32_t node_id) noexcept override;
+
  protected:
   void clear_views() override;
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
   void after_sync() override;
   void on_frame0_booted() override;
+  void force_resync() noexcept override { tree_.force_resync(); }
 
  private:
   void move_record(QuickNodeView& v, const host::NodeGeometry& node);
   void update_record(QuickNodeView& v, const host::NodeData& node);
-  void update_content(QuickNodeView& v, const host::NodeData& node);
   void update_input(QuickNodeView& v, const host::NodeData& node);
   void rasterize(QuickNodeView& v, qreal dpr);
 };

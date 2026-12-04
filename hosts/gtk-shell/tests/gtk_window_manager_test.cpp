@@ -2,6 +2,7 @@
 #include "NveGtkWindowManager.hpp"
 
 #include <linux/nve_app_scene_linux_core.h>
+#include <nve/os_modules/app_scene_wm_wiring.hpp>
 
 #include <cmath>
 #include <cstdlib>
@@ -290,4 +291,54 @@ void nve_test_gtk_window_manager() {
   bound_wm.close_all();
   mods.app_scene().bind_window_manager(nullptr, nullptr);
   mods.unregister_all();
+
+  // Verify shared `wire_snake_wm_to_app_scene` + `GtkFlyoutHooks` wiring end-to-end.
+  {
+    nve::gtk::NveGtkDirectModules wired_mods;
+    NVE_GTK_WM_CHECK(wired_mods.register_all(api));
+    nve::gtk::NveGtkWindowManager wired_wm;
+    int configure_calls = 0;
+    int reposition_calls = 0;
+    uint32_t detached_sid = 0u;
+    wired_wm.set_flyout_hooks(nve::gtk::GtkFlyoutHooks{
+        .configure_flyout = [&](GtkWindow* win, NveWmRect r, uint8_t) {
+          if (win != nullptr && r.width > 0.0f) ++configure_calls;
+          return true;
+        },
+        .update_flyout_position = [&](GtkWindow* win, NveWmRect r, uint8_t) {
+          if (win != nullptr && r.width > 0.0f) ++reposition_calls;
+          return true;
+        },
+    });
+    nve::os_modules::wire_snake_wm_to_app_scene(
+        wired_mods.app_scene(), wired_mods.desktop_menu(), wired_wm,
+        []() {},
+        [&](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec, const nve::hybrid::ScreenRect& b) {
+          const auto p = nve::app_scene::to_shell_params(sid, spec, b, "GTK Wired");
+          auto gs = nve::app_scene::convert_shell_params<nve::gtk::GtkWindowSpec>(
+              p, [](const std::string& t) { return t; });
+          gs.preferred_edge = p.preferred_edge;
+          (void)wired_wm.open_window(gs, nullptr, false, /*sync_wm=*/false);
+        },
+        [&](uint32_t sid) { detached_sid = sid; });
+    nve::hybrid::SurfaceOpenSpec fspec{};
+    fspec.surfaceKey = "wired-flyout";
+    fspec.role = nve::hybrid::SurfaceRole::AnchoredFlyout;
+    fspec.initialBounds = nve::hybrid::ScreenRect{10.0f, 20.0f, 220.0f, 180.0f};
+    fspec.anchorKind = nve::hybrid::FlyoutAnchorKind::ScreenRect;
+    fspec.anchorRect = nve::hybrid::ScreenRect{100.0f, 0.0f, 24.0f, 24.0f};
+    fspec.chrome = nve::hybrid::FlyoutChrome::FloatingPanel;
+    fspec.sizing = nve::hybrid::FlyoutSizing::Fixed;
+    fspec.dismiss = nve::hybrid::DismissPolicy::Transient;
+    const uint32_t fsid = wired_mods.app_scene().openSurface(tok, fspec);
+    NVE_GTK_WM_CHECK(fsid != 0u && configure_calls == 1);
+    NVE_GTK_WM_CHECK(wired_wm.set_bounds(fsid, 30, 40, 260, 200));
+    NVE_GTK_WM_CHECK(reposition_calls == 1);
+    wired_mods.app_scene().closeSurface(tok, fsid, true);
+    NVE_GTK_WM_CHECK(detached_sid == fsid);
+    wired_mods.app_scene().set_callbacks({});
+    wired_wm.close_all();
+    wired_mods.app_scene().bind_window_manager(nullptr, nullptr);
+    wired_mods.unregister_all();
+  }
 }

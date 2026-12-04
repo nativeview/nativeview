@@ -236,9 +236,9 @@
         "id": "gtk",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, Cairo DrawList/SVG, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase with injected flyout hooks).",
+        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, NveGtkPaintFixed PaintComponent + NativeViewComponent contracts, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase; svg/canvas live in nve::svg_gtk and nve::canvas_gtk).",
         "gaps": [
-          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; no embedded WebView/Video adapters."
+          "No embedded WebView/Video adapters yet."
         ]
       },
       {
@@ -251,9 +251,9 @@
         "id": "qt",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, QTextLayout measurer, QPainter DrawList/SVG, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin).",
+        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, shared QPainter PaintComponent + NativeViewComponent contracts, QTextLayout measurer, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin; svg/canvas live in nve::svg_qt and nve::canvas_qt).",
         "gaps": [
-          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; no embedded native WebView/Video adapters."
+          "No embedded native WebView/Video adapters yet."
         ]
       },
       {
@@ -299,9 +299,9 @@
         "id": "windows",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite/WIC backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager plus Win32 NveWinHostWindow, D2D renderer/SVG/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams).",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite/WIC backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager with PaintComponent + NativeViewComponent contracts, Win32 NveWinHostWindow, D2D renderer/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams; svg/canvas live in nve::svg_windows and nve::canvas_windows).",
         "gaps": [
-          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
+          "Live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
         ]
       }
     ],
@@ -554,11 +554,14 @@
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone nve.canvas NveTable + CanvasPainter with flat-word DrawList (nve.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nve-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nve-canvas-web), and generated decoders in all host languages.",
+        "summary": "Standalone nve.canvas NveTable + CanvasPainter with flat-word DrawList (nve.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nve-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nve-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nve::canvas_{gtk,qt,windows}), and generated decoders in all host languages.",
         "gaps": [
           "Standalone canvas example app and full cross-host visual parity matrix remain open."
         ]
@@ -842,12 +845,14 @@
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "cross-verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.svg NveTable + nve.res.svg_picture FlatResource with compile-time svg_picture! macro, CSS currentColor tint, full path + arc support, inline <svg> web leaf, cached native Skia picture leaf (1x/2x goldens), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and native vector path rendering across every host.",
+        "summary": "Standalone nve.svg NveTable + nve.res.svg_picture FlatResource with compile-time svg_picture! macro, CSS currentColor tint, full path + arc support, inline <svg> web leaf, cached native Skia picture leaf (1x/2x goldens), GTK4/Qt/Windows PaintComponent plugins (nve::svg_{gtk,qt,windows}), widget leaves (SwiftUI Canvas, Android RemoteViews, Windows Adaptive Cards), and native vector path rendering across every host.",
         "gaps": [
           "mirror_directional awaits resolved per-node direction in the host scene ABI.",
           "Direct2D SVG pixel suite remains to run live on Windows."

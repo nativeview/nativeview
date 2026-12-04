@@ -116,8 +116,8 @@ void set_or_reset_double(GtkAccessible* acc, GtkAccessibleProperty prop, float v
 
 namespace gtk_internal {
 
-WidgetKind widget_kind(const host::NodeData& node, WidgetKind module_kind) noexcept {
-  if (module_kind != WidgetKind::Fixed) return module_kind;
+WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint) noexcept {
+  if (realizing_paint) return WidgetKind::Fixed;
   switch (node.kind) {
     case host::NodeKind::Text: return WidgetKind::Label;
     case host::NodeKind::Image: return WidgetKind::Picture;

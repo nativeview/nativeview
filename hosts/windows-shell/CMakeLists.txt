@@ -5,20 +5,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Default desktop shell modules (override with -DNVE_MODULES="" for zero-plugin builds).
+set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated NVE modules linked into nve-windows-shell")
+
 option(NVE_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nve_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
 set(NVE_RNW_EXTRA_INCLUDE_DIRS "" CACHE STRING "Extra include directories for react-native-windows / Windows App SDK")
 set(NVE_RNW_LIBS "" CACHE STRING "Libraries to link when NVE_WITH_RNW_FABRIC=ON")
 
-# `nve::host_cxx` + `nve::runtime` (libnve_runtime) + `nve::canvas_cxx` + app-module fixtures.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveDesktopToolkits.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
-
-if(MSVC)
-  set(_nve_win_warnings /W4 /Zc:__cplusplus /utf-8 /permissive-)
-else()
-  set(_nve_win_warnings -Wall -Wextra -Werror)
-endif()
 
 add_subdirectory(
   "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/windows"
@@ -130,9 +127,8 @@ if(NVE_WITH_RNW_FABRIC)
   target_include_directories(nve_rnw_component PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   # The header / TU guard on this define: without it the target compiles to nothing.
   target_compile_definitions(nve_rnw_component PUBLIC NVE_WITH_RNW_FABRIC=1)
-  target_compile_options(nve_rnw_component PRIVATE ${_nve_win_warnings})
+  nve_set_desktop_warnings(nve_rnw_component)
   target_link_libraries(nve_rnw_component PUBLIC nve::backend_windows windowsapp ${NVE_RNW_LIBS})
-  target_link_libraries(nve_rnw_component PRIVATE nve::canvas_cxx nve::svg_cxx)
   if(RNW_GENERATED_DIR)
     target_include_directories(nve_rnw_component PUBLIC "${RNW_GENERATED_DIR}")
   endif()
@@ -144,14 +140,12 @@ endif()
 if(WIN32)
   add_executable(nve_windows_shell main.cpp)
   target_include_directories(nve_windows_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_compile_options(nve_windows_shell PRIVATE ${_nve_win_warnings})
+  nve_set_desktop_warnings(nve_windows_shell)
   if(MINGW)  # `wmain` entry point (MSVC picks it up by itself)
     target_link_options(nve_windows_shell PRIVATE -municode)
   endif()
   target_link_libraries(nve_windows_shell PRIVATE
     nve::backend_windows
-    nve::canvas_cxx
-    nve::svg_cxx
     uiautomationcore
     nve_accessibility_windows
   )
@@ -189,7 +183,7 @@ if(WIN32)
     COMMENT "Staging nve_accessibility_windows.dll next to nve_windows_shell_test"
   )
 endif()
-target_compile_options(nve_windows_shell_test PRIVATE ${_nve_win_warnings})
+nve_set_desktop_warnings(nve_windows_shell_test)
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)
 nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
 target_link_libraries(nve_windows_shell_test PRIVATE
@@ -205,7 +199,14 @@ if(NOT NVE_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): l
   target_compile_definitions(nve_windows_shell_test PRIVATE NVE_RUNTIME_TEST_HAS_WIRE=1)
 endif()
 add_test(NAME windows_shell_test COMMAND nve_windows_shell_test)
-nve_host_sanitize(nve_backend_windows nve_windows_shell_test)
+
+# Minimal consumer compile-check: links ONLY `nve::backend_windows` (zero `nve::{svg,canvas}_cxx`).
+add_executable(nve_windows_backend_consumer_check tests/windows_backend_consumer_check.cpp)
+nve_set_desktop_warnings(nve_windows_backend_consumer_check)
+target_link_libraries(nve_windows_backend_consumer_check PRIVATE nve::backend_windows)
+add_test(NAME windows_backend_consumer_check COMMAND nve_windows_backend_consumer_check)
+
+nve_host_sanitize(nve_backend_windows nve_windows_shell_test nve_windows_backend_consumer_check)
 if(TARGET nve_windows_shell)
   nve_host_sanitize(nve_windows_shell)
 endif()

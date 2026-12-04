@@ -41,6 +41,7 @@ NveQtWidget* NveQtWindowManager::openWindow(
           static_cast<float>(spec.height),
       },
       nullptr);
+  if (host_initializer_) host_initializer_(widget->host());
   Qt::WindowFlags flags = spec.borderless_flyout
                               ? (Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
                               : (spec.always_on_top ? (Qt::Window | Qt::WindowStaysOnTopHint)
@@ -136,6 +137,7 @@ bool NveQtWindowManager::attachQuickWindow(
     window->hide();
   }
 
+  if (host != nullptr && host_initializer_) host_initializer_(*host);
   QtManagedEntry entry{};
   entry.spec = spec;
   entry.spec.cascade_close = spec.cascade_close || spec.modal;
@@ -152,6 +154,7 @@ bool NveQtWindowManager::attachQuickWindow(
 NveQtWidget* NveQtWindowManager::openHeadlessController(uint32_t surfaceId, bool syncWm) {
   if (!begin_headless_controller_wm(surfaceId, syncWm)) return nullptr;
   auto* widget = new NveQtWidget(QtHostConfig{surfaceId, 1.0f, 1.0f});
+  if (host_initializer_) host_initializer_(widget->host());
   widget->hide();
   QtManagedEntry entry{};
   entry.spec.surface_id = surfaceId;

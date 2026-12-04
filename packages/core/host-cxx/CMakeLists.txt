@@ -122,7 +122,7 @@ if(NVE_HOST_CXX_BUILD_TESTS)
 
   if(NVE_HOST_CXX_WITH_RUNTIME)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveRuntime.cmake")
-    foreach(_suite runtime_session runtime_hooks runtime_scene_builder retained_tree retained_tree_batch retained_tree_contents retained_tree_top_layer scene_text_slab window_manager)
+    foreach(_suite runtime_session runtime_hooks runtime_scene_builder retained_tree retained_tree_batch retained_tree_contents retained_tree_top_layer scene_text_slab window_manager component_registry managed_window_ops)
       set(_target nve_host_${_suite}_test)
       add_executable(${_target} tests/test_${_suite}.cpp)
       set_target_properties(${_target} PROPERTIES

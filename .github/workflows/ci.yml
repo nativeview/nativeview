@@ -184,23 +184,31 @@ jobs:
             --web-shell-dist hosts/web-shell
           node examples/nve-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nve-landing-shots
 
-      - name: Build and test Qt 6 host shell (Widgets + Quick, offscreen)
+      - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
         run: |
+          cmake -S packages/backends/qt -B build/backend-qt-standalone -G Ninja -DNVE_MODULES=""
+          cmake --build build/backend-qt-standalone
           cmake -S hosts/qt-shell -B build/qt-shell -G Ninja
           cmake --build build/qt-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             ctest --test-dir build/qt-shell --output-on-failure
 
-      - name: Build and test GTK4 host shell (Xvfb)
+      - name: Build and test GTK4 backend & host shell (Xvfb)
         run: |
+          cmake -S packages/backends/gtk -B build/backend-gtk-standalone -G Ninja -DNVE_MODULES=""
+          cmake --build build/backend-gtk-standalone
           cmake -S hosts/gtk-shell -B build/gtk-shell -G Ninja
           cmake --build build/gtk-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell --output-on-failure
 
       # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
-      - name: Cross-build Windows host shell (MinGW-w64 GCC -Werror)
+      - name: Cross-build Windows backend & host shell (MinGW-w64 GCC -Werror)
         run: |
+          cmake -S packages/backends/windows -B build/backend-windows-mingw -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+            -DNVE_MODULES=""
+          cmake --build build/backend-windows-mingw
           cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
           cmake --build build/windows-shell-mingw
@@ -446,9 +454,11 @@ jobs:
           cargo run -p nve-skia-shell -- --help
           cargo bench --no-run
 
-      - name: Build and test Windows host shell
+      - name: Build and test Windows backend & host shell
         shell: pwsh
         run: |
+          cmake -S packages/backends/windows -B build/backend-windows-standalone -G Ninja -DNVE_MODULES=""
+          cmake --build build/backend-windows-standalone
           cmake -S hosts/windows-shell -B build/windows-shell -G Ninja
           cmake --build build/windows-shell
           $env:NVE_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path

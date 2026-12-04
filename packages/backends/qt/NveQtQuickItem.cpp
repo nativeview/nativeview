@@ -135,6 +135,7 @@ QPointF NveQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 
 void NveQtQuickItem::Impl::clear_views() {
   tree_.clear(adapter_);
+  native_components_.clear_plugins();
   root_.children.clear();
   mark_children_dirty(root_);
   top_layers_.clear();
@@ -144,6 +145,13 @@ void NveQtQuickItem::Impl::clear_views() {
   modal_focus_.clear();
   hovered_.clear();
   mark_dirty(root_);
+}
+
+void NveQtQuickItem::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
+  QuickNodeView* v = find(node_id);
+  if (v == nullptr || v == &root_) return;
+  ++v->component_redraws;
+  bump_paint(*v);
 }
 
 size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
@@ -205,6 +213,14 @@ void NveQtQuickItem::Impl::Adapter::update(QuickNodeView*& v, const host::NodeDa
 void NveQtQuickItem::Impl::Adapter::move(QuickNodeView*& v, const host::NodeGeometry& node) {
   ++host->stats_.nodesMoved;
   host->move_record(*v, node);
+  if (v->native_item != nullptr) {
+    v->native_item->setPosition(host->origin_of(*v));
+    v->native_item->setSize(v->local.size());
+    if (auto* native = host->native_components_.native_for_slot(v->primary_slot)) {
+      QtQuickSyncContext ctx{host->owner_};
+      native->move(ctx, v->native_item, node);
+    }
+  }
 }
 
 void NveQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
@@ -317,9 +333,8 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
     v.paint.clip_rounded = overflow_clips;
     repaint = true;
   }
-  if (const std::optional<NodeContent> repainted = resolve_content(v.paint, v.applied, node)) {
+  if (resolve_content(v.paint, v.applied, node)) {
     repaint = true;
-    if (*repainted == NodeContent::Canvas || *repainted == NodeContent::Svg) ++v.canvas_redraws;
   }
 
   v.scrollable = node.scrollable();
@@ -427,6 +442,10 @@ int NveQtQuickItem::registerQmlType() { return qmlRegisterType<NveQtQuickItem>("
 
 QtHost& NveQtQuickItem::host() noexcept { return *impl_; }
 
+bool NveQtQuickItem::registerNativeViewComponent(std::unique_ptr<QtQuickNativeViewComponent> component) {
+  return register_qt_native_component(*impl_, std::move(component));
+}
+
 bool NveQtQuickItem::loadDylib(const QString& path) {
   const bool was_loaded = impl_->is_loaded();
   if (!impl_->load_dylib(path.toStdString())) return false;
@@ -503,6 +522,11 @@ SceneGraphStats NveQtQuickItem::sceneGraphStats() const noexcept {
   SceneGraphStats s = impl_->stats_;
   s.sceneGeneration = impl_->frame_id_;
   return s;
+}
+
+uint64_t NveQtQuickItem::componentRedrawCountForNodeId(uint32_t node_id) const noexcept {
+  const QuickNodeView* v = impl_->find(node_id);
+  return v != nullptr ? v->component_redraws : 0u;
 }
 
 const QSGNode* NveQtQuickItem::retainedSGNodeForNodeId(const QSGNode* root, uint32_t node_id) noexcept {

@@ -1,15 +1,15 @@
-// `nve.svg` on Windows: flat `nve.res.svg_picture` recorded once per node into Direct2D path
-// geometries (`D2DPaintCache::svg`) and painted under the node's `viewBox` transform.
-#include "NveWinHostWindow.hpp"
+// `nve.svg` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D path
+// geometry recording (`ID2D1PathGeometry`, `AddQuadraticBezier`, `D2D1_FILL_MODE_ALTERNATE`)
+// under `#if defined(_WIN32)`.
+#include <nve/svg/paint_state.hpp>
+#include <nve/svg/windows/svg_paint_component.hpp>
 
-#include <wrl/client.h>
-
+#include <algorithm>
 #include <cmath>
-#include <optional>
-#include <vector>
 
-namespace nve::win {
+namespace nve::svg_windows {
 
+#if defined(_WIN32)
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -49,7 +49,8 @@ struct D2DGeometryRecorder {
           break;
         case 1u: sink->AddLine(D2D1::Point2F(s.v[0], s.v[1])); break;
         case 2u:
-          sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(D2D1::Point2F(s.v[0], s.v[1]), D2D1::Point2F(s.v[2], s.v[3])));
+          sink->AddQuadraticBezier(
+              D2D1::QuadraticBezierSegment(D2D1::Point2F(s.v[0], s.v[1]), D2D1::Point2F(s.v[2], s.v[3])));
           break;
         case 3u:
           sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(s.v[0], s.v[1]), D2D1::Point2F(s.v[2], s.v[3]),
@@ -75,16 +76,20 @@ D2D1::ColorF to_color(svg::SvgColor c) { return D2D1::ColorF(c.r / 255.0f, c.g /
 
 }  // namespace
 
-// --- D2DPaintCache: svg -----------------------------------------------------------------------
-
-void D2DPaintCache::bind_factory(ID2D1Factory* factory) noexcept {
-  if (factory == svg_factory_) return;  // geometry and stroke styles belong to one factory
+void D2DSvgCache::clear() noexcept {
   svgs_.clear();
   round_stroke_.Reset();
-  svg_factory_ = factory;
+  factory_ = nullptr;
 }
 
-ID2D1StrokeStyle* D2DPaintCache::round_stroke(ID2D1Factory* factory) {
+void D2DSvgCache::bind_factory(ID2D1Factory* factory) noexcept {
+  if (factory == factory_) return;
+  svgs_.clear();
+  round_stroke_.Reset();
+  factory_ = factory;
+}
+
+ID2D1StrokeStyle* D2DSvgCache::round_stroke(ID2D1Factory* factory) {
   bind_factory(factory);
   if (round_stroke_ == nullptr && factory != nullptr) {
     const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
@@ -94,10 +99,9 @@ ID2D1StrokeStyle* D2DPaintCache::round_stroke(ID2D1Factory* factory) {
   return round_stroke_.Get();
 }
 
-const SvgGeometry* D2DPaintCache::svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes) {
+const SvgGeometry* D2DSvgCache::svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes) {
   if (factory == nullptr) return nullptr;
   bind_factory(factory);
-  // A cache hit reads only the header: `content_hash` covers every word after it.
   svg::picture::Header head{};
   if (svg::picture::decode_header(bytes, head) != svg::picture::Error::Ok) {
     svgs_.erase(node);
@@ -116,9 +120,9 @@ const SvgGeometry* D2DPaintCache::svg(ID2D1Factory* factory, uint32_t node, std:
   return &(svgs_[node] = std::move(built));
 }
 
-bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory, D2DPaintCache& cache,
-                       uint32_t node, const D2D1_RECT_F& bounds, std::span<const uint8_t> bytes,
-                       std::optional<uint32_t> tint) noexcept {
+bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
+                       D2DSvgCache& cache, uint32_t node, const D2D1_RECT_F& bounds,
+                       std::span<const uint8_t> bytes, std::optional<uint32_t> tint) noexcept {
   if (rt == nullptr || brush == nullptr || factory == nullptr || !std::isfinite(bounds.left) ||
       !std::isfinite(bounds.top)) {
     return false;
@@ -128,7 +132,7 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
   try {
     picture = cache.svg(factory, node, bytes);
     round = cache.round_stroke(factory);
-  } catch (...) {  // allocation failure while recording: paint nothing this frame
+  } catch (...) {
     return false;
   }
   if (picture == nullptr) return false;
@@ -155,5 +159,67 @@ bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1
   rt->PopAxisAlignedClip();
   return true;
 }
+#endif
 
-}  // namespace nve::win
+namespace {
+
+class WinSvgPaintComponent final : public nve::win::WinPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NVE_TABLE_SVG_DESC.key; }
+
+  void prepare_batch(const host::SceneReader&, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, host::PaintInvalidator invalidator) override {
+#if defined(_WIN32)
+    const auto drop_cb = [](void* ctx, uint32_t nid) noexcept { static_cast<D2DSvgCache*>(ctx)->erase(nid); };
+    state_.prepare_batch(table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, invalidator,
+                         drop_cb, &cache_);
+#else
+    state_.prepare_batch(table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources, invalidator);
+#endif
+  }
+
+  bool paint(nve::win::WinPaintContext& ctx, uint32_t node_id, const NveLayoutRect& content_rect) override {
+#if defined(_WIN32)
+    const svg::SvgPaintState::Entry* e = state_.find(node_id);
+    if (e == nullptr || e->bytes.empty()) return false;
+    const D2D1_RECT_F bounds =
+        D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
+                    content_rect.y + content_rect.height);
+    return render_svg_to_d2d(ctx.rt, ctx.brush, ctx.factory, cache_, node_id, bounds, e->bytes, e->tint);
+#else
+    (void)ctx;
+    (void)node_id;
+    (void)content_rect;
+    return false;
+#endif
+  }
+
+  void clear() noexcept override {
+    state_.clear();
+#if defined(_WIN32)
+    cache_.clear();
+#endif
+  }
+
+  void prune_resources() noexcept override {
+#if defined(_WIN32)
+    cache_.clear();
+#endif
+  }
+
+ private:
+  svg::SvgPaintState state_;
+#if defined(_WIN32)
+  D2DSvgCache cache_;
+#endif
+};
+
+}  // namespace
+
+std::unique_ptr<nve::win::WinPaintComponent> make_svg_paint_component() {
+  return std::make_unique<WinSvgPaintComponent>();
+}
+
+}  // namespace nve::svg_windows

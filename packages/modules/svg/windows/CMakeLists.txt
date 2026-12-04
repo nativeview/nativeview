@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 project(nve_svg_windows LANGUAGES C CXX)
 
-# Header-only C++20 `nve.svg` Windows / Adaptive Cards 1.5 leaf: decodes `nve.svg` +
-# `nve.res.svg_picture` (reusing `nve::svg_cxx`), emits explicit-dimension base64 `<svg>` data-URIs
-# (plus an `#ifdef _WIN32` Direct2D/WIC PNG fallback), and writes AC 1.5 `Image` JSON fragments.
+# C++20 `nve.svg` Windows leaf: Direct2D `WinPaintComponent` plugin (`NveWinD2DSvg.cpp`) plus the
+# header-only Adaptive Cards 1.5 helper (reusing `nve::svg_cxx`, zero `nve::runtime` dependency).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveCodegen.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveDesktopToolkits.cmake")
 nve_ensure_abi_codegen()
 
 option(NVE_SVG_WINDOWS_BUILD_TESTS "Build the nve_svg_windows test suite" ${PROJECT_IS_TOP_LEVEL})
@@ -14,14 +14,25 @@ if(NOT TARGET nve::svg_cxx OR (NVE_SVG_WINDOWS_BUILD_TESTS AND NOT TARGET nve::s
 endif()
 
 if(NOT TARGET nve_svg_windows)
-  add_library(nve_svg_windows INTERFACE)
+  add_library(nve_svg_windows STATIC NveWinD2DSvg.cpp)
   add_library(nve::svg_windows ALIAS nve_svg_windows)
-  target_include_directories(nve_svg_windows INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(nve_svg_windows INTERFACE nve::svg_cxx)
-  target_compile_features(nve_svg_windows INTERFACE cxx_std_20)
+  set_target_properties(nve_svg_windows PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+  )
+  target_include_directories(nve_svg_windows PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../backends/windows"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../packages/core/host-cxx/include"
+  )
+  target_link_libraries(nve_svg_windows PUBLIC nve::svg_cxx)
+  target_compile_features(nve_svg_windows PUBLIC cxx_std_20)
   if(WIN32)
-    target_link_libraries(nve_svg_windows INTERFACE d2d1 windowscodecs ole32)
+    target_compile_definitions(nve_svg_windows PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_link_libraries(nve_svg_windows PUBLIC d2d1 windowscodecs ole32)
   endif()
+  nve_set_desktop_warnings(nve_svg_windows)
 endif()
 
 if(NVE_SVG_WINDOWS_BUILD_TESTS)
@@ -41,7 +52,7 @@ if(NVE_SVG_WINDOWS_BUILD_TESTS)
 
   # Standalone header self-containment checks.
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_svg_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nve/svg/windows/detail/wic_png.hpp>\n#include <nve/svg/windows/adaptive_card.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nve/svg/windows/detail/wic_png.hpp>\n#include <nve/svg/windows/adaptive_card.hpp>\n#include <nve/svg/windows/svg_paint_component.hpp>\n")
   add_library(nve_svg_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nve_svg_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

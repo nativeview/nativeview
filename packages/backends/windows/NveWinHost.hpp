@@ -99,6 +99,17 @@ class NveWinHost {
   /// Called on the UI thread while `sync_views` holds a live `RuntimeSceneGuard` (UIA sync).
   void set_on_scene_sync(SceneSyncCallback callback) { on_scene_sync_ = std::move(callback); }
 
+  /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin.
+  bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
+  bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);
+  bool register_component(std::unique_ptr<WinPaintComponent> component) {
+    return register_paint_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
+    return register_native_view_component(std::move(component));
+  }
+  void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
+
   /// Ticks the runtime and mirrors the scene; returns the views created or updated.
   size_t pump();
 

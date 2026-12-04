@@ -59,8 +59,11 @@ class NveGtkWindowManager
   NveGtkWindowManager(const NveGtkWindowManager&) = delete;
   NveGtkWindowManager& operator=(const NveGtkWindowManager&) = delete;
 
+  using HostInitializer = std::function<void(NveGtkHost&)>;
+
   void set_application(GtkApplication* app) noexcept { app_ = app; }
   void set_flyout_hooks(GtkFlyoutHooks hooks) { flyout_hooks_ = std::move(hooks); }
+  void set_host_initializer(HostInitializer init) { host_initializer_ = std::move(init); }
 
   NveGtkHost* open_window(const GtkWindowSpec& spec, GtkApplication* app = nullptr,
                           bool present = false, bool sync_wm = true);
@@ -96,6 +99,7 @@ class NveGtkWindowManager
 
   GtkApplication* app_{nullptr};
   GtkFlyoutHooks flyout_hooks_{};
+  HostInitializer host_initializer_{};
 };
 
 }  // namespace nve::gtk

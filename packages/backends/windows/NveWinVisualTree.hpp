@@ -5,8 +5,8 @@
 // `decode_box_shadows`; nothing here re-validates them.
 #pragma once
 
-#include <nve/canvas/canvas.hpp>
-#include <nve/svg/svg.hpp>
+#include "NveWinComponent.hpp"
+
 #include <nve/host/core_resources.hpp>
 #include <nve/host/retained_tree.hpp>
 #include <nve/host/runtime_session.hpp>
@@ -124,11 +124,12 @@ struct WinNodeVisual {
   uint32_t id = 0u;      // packed `NodeId`
   uint32_t parent = 0u;  // packed `NodeId` (the root's id for top-level nodes)
   host::NodeKind kind = host::NodeKind::View;
-  bool canvas = false;
-  bool svg = false;  // `nve.svg` (only without an `nve.canvas` row)
+  uint8_t primary_slot = 0u;
+  host::SlotMask128 active_paint{};
+  WinNativeViewHandle native_view{};
   Rect local;    // relative to the parent's (unscrolled) origin
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text,
-                 // images and canvases draw here
+                 // images and paint components draw here
   host::VisualStyle visual;
   std::vector<host::BoxShadow> shadows;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
@@ -137,14 +138,9 @@ struct WinNodeVisual {
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
   uint32_t image_res = 0u;
-  uint32_t canvas_res = 0u;
   WinImageSource image;
   uint8_t image_fit = NVE_IMAGE_FIT_COVER;
-  std::vector<uint8_t> draw_list;  // flat `u32`-word `nve.res.draw_list`
-  uint32_t svg_res = 0u;
-  std::vector<uint8_t> svg_picture;  // flat `nve.res.svg_picture`
-  std::optional<uint32_t> svg_tint;
-  uint64_t redraw_count = 0u;  // canvas / svg repaints
+  uint64_t redraw_count = 0u;  // paint-component invalidation count
   WinTextInput input;
   host::ScrollData scroll;
   host::InteractionData interaction;
@@ -220,6 +216,22 @@ struct ImagePlacement {
 
 class NveWinVisualTree {
  public:
+  NveWinVisualTree() = default;
+
+  /// Registers a `WinPaintComponent` or `WinNativeViewComponent` plugin (zero-overhead slot-indexed dispatch).
+  bool register_paint_component(std::unique_ptr<WinPaintComponent> component);
+  bool register_native_view_component(std::unique_ptr<WinNativeViewComponent> component);
+  bool register_component(std::unique_ptr<WinPaintComponent> component) {
+    return register_paint_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<WinNativeViewComponent> component) {
+    return register_native_view_component(std::move(component));
+  }
+  [[nodiscard]] const WinComponentRegistry& components() const noexcept { return components_; }
+  [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
+  /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
+  void prune_paint_resources() noexcept { components_.prune_paint_resources(); }
+
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.
   size_t sync(const host::RuntimeSceneGuard& scene);
   /// Destroys every view.
@@ -294,7 +306,24 @@ class NveWinVisualTree {
   struct Adapter {
     using Handle = std::unique_ptr<WinNodeVisual>;
     NveWinVisualTree* tree = nullptr;
-    uint32_t tag(const host::NodeData& node) const;
+    void begin_sync(const host::SceneReader& scene, bool incremental);
+    void finish_sync() noexcept {}
+    uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
+    bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept;
+    bool handles_slot_batch(uint8_t primary_slot) const noexcept;
+    void mount_batch(const host::SceneReader& scene, const host::SceneTables& tables, uint8_t primary_slot,
+                     std::span<host::MountItem<Handle>> items);
+    void unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items);
+    void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
+                          uint32_t index);
+    bool wants_table_prepare(uint8_t slot) const noexcept;
+    void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                       const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                       std::span<const uint32_t> detached_owners, std::span<const uint32_t> resource_dirty_owners,
+                       host::ResourceBinder& binder);
+    bool wants_table_sync(uint8_t slot) const noexcept;
+    void sync_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                    std::span<const host::SyncItem<Handle>> items, std::span<const uint32_t> detached_owners);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
     /// Geometry-only change (`moved_indices`): the parent-relative rect. Absolute rects are never
@@ -304,11 +333,6 @@ class NveWinVisualTree {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const {
-      if (tree->canvas_.has(node.index)) return tree->canvas_.at(node.index).draw_list;
-      return tree->svg_.has(node.index) ? tree->svg_.at(node.index).picture : 0u;
-    }
   };
 
  private:
@@ -321,6 +345,7 @@ class NveWinVisualTree {
   [[nodiscard]] bool reread(const WinNodeVisual& v, uint32_t prev, uint32_t id) const noexcept {
     return !v.synced || !tree_.resource_unchanged(scene_->reader(), id, prev);
   }
+  void invalidate_node_paint(uint32_t node_id) noexcept;
   void apply_scroll_offsets(const host::SceneReader& scene);
   void resort(std::vector<uint32_t>& paint_order, std::span<const uint32_t> children) const;
   void settle_damage();
@@ -347,9 +372,8 @@ class NveWinVisualTree {
   }
 
   host::SceneTables tables_;
-  canvas::CanvasTable canvas_;
-  svg::SvgTable svg_;
-  host::RetainedTree<Adapter> tree_;
+  WinComponentRegistry components_;
+  host::RetainedTree<Adapter> tree_{host::TreeSyncMode::SnapshotTree};
   Adapter adapter_{this};
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync`
   uint32_t root_id_ = 0u;

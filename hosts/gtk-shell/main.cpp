@@ -2,6 +2,7 @@
 // paired `nve dev` server) in native GTK4 windows/flyouts via `AppScene` + `g_application_hold`.
 #include "NveGtkDirectModules.hpp"
 #include "NveGtkWindowManager.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
@@ -74,19 +75,15 @@ void on_activate(GtkApplication* app, gpointer data) {
   }
   s->direct_modules.set_application(app);
   s->wm.set_application(app);
+  s->wm.set_host_initializer([](NveGtkHost& h) { nve::host_modules::register_component_plugins(h); });
   s->shared_module = nve::host::load_launch_module(api, *s, "nve-gtk-shell");
-
   auto& app_scene = s->direct_modules.app_scene();
   s->wm.set_flyout_hooks(nve::gtk::GtkFlyoutHooks{
-      .configure_flyout = [](GtkWindow* win, NveWmRect r, uint8_t edge) {
-        return nve::app_scene::GtkAppSceneHost::configure_flyout_window(
-            win, nve::hybrid::ScreenRect{r.x, r.y, r.width, r.height},
-            static_cast<nve::hybrid::FlyoutEdge>(edge));
+      .configure_flyout = [](GtkWindow* w, NveWmRect r, uint8_t e) {
+        return nve::app_scene::GtkAppSceneHost::configure_flyout_window(w, {r.x, r.y, r.width, r.height}, static_cast<nve::hybrid::FlyoutEdge>(e));
       },
-      .update_flyout_position = [](GtkWindow* win, NveWmRect r, uint8_t edge) {
-        return nve::app_scene::GtkAppSceneHost::update_flyout_position(
-            win, nve::hybrid::ScreenRect{r.x, r.y, r.width, r.height},
-            static_cast<nve::hybrid::FlyoutEdge>(edge));
+      .update_flyout_position = [](GtkWindow* w, NveWmRect r, uint8_t e) {
+        return nve::app_scene::GtkAppSceneHost::update_flyout_position(w, {r.x, r.y, r.width, r.height}, static_cast<nve::hybrid::FlyoutEdge>(e));
       },
   });
   nve::os_modules::wire_snake_wm_to_app_scene(

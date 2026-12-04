@@ -546,6 +546,7 @@ run_desktop_host_ctest() {
 }
 
 suite_windows_host() {
+  cmake_build_host packages/backends/windows backend-windows-standalone -DNVE_MODULES="" || return 1
   run_desktop_host_ctest windows-shell
 }
 
@@ -553,17 +554,22 @@ suite_windows_host() {
 # modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only (callers
 # require ninja, so `CMAKE_GEN_ARGS` selects it).
 suite_windows_mingw_cross() {
+  cmake_build_host packages/backends/windows backend-windows-mingw \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+    -DNVE_MODULES="" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES=camera
+    -DNVE_MODULES="svg;canvas;camera"
 }
 
 suite_qt6_host() {
+  cmake_build_host packages/backends/qt backend-qt-standalone -DNVE_MODULES="" || return 1
   # `qt_shell_test` / `qt_quick_test` set their own offscreen platform.
   run_desktop_host_ctest qt-shell
 }
 
 suite_gtk4_host() {
+  cmake_build_host packages/backends/gtk backend-gtk-standalone -DNVE_MODULES="" || return 1
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
     run_desktop_host_ctest gtk-shell xvfb-run -a
   else

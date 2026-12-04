@@ -39,21 +39,10 @@ struct MappedQtKey {
 [[nodiscard]] MappedQtKey map_qt_key(const QKeyEvent& event, bool composing = false);
 [[nodiscard]] Qt::CursorShape qt_cursor_shape(uint8_t cursor) noexcept;
 
-/// Base for `QtHost` `RetainedTree` adapters: supplies `host` and `module_resource` once.
-template <class Derived>
-struct QtAdapterBase {
-  Derived* host = nullptr;
-  [[nodiscard]] uint32_t module_resource(const host::NodeData& node) const noexcept {
-    return host->module_resource(node);
-  }
-};
-
 /// Resource ids a view last decoded (kept per `QtHost::resource_unchanged`), plus the image tint.
 struct AppliedResources {
   uint32_t image_src = 0u;
   std::optional<uint32_t> image_tint;
-  uint32_t draw_list = 0u;
-  uint32_t svg_picture = 0u;
   uint32_t box_shadows = 0u;
 };
 
@@ -88,6 +77,13 @@ class QtHost {
   [[nodiscard]] bool is_paired() const noexcept;
   /// Applies one `NVE2` frame directly (C++ apps without an `nve_get_interface` module).
   bool submit_frame(std::span<const uint8_t> nve2);
+
+  // --- Component plugins (shared by Qt Widgets & Qt Quick) ----------------------------------
+  bool register_paint_component(std::unique_ptr<QtPaintComponent> component);
+  bool register_component(std::unique_ptr<QtPaintComponent> component) {
+    return register_paint_component(std::move(component));
+  }
+  [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
 
   // --- App state & dev loop -----------------------------------------------------------------
   /// App-state files (`state.nve`, written atomically by the runtime).
@@ -149,10 +145,7 @@ class QtHost {
   [[nodiscard]] const QtHostConfig& config() const noexcept { return config_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
   [[nodiscard]] NveQtImageCache& images() noexcept { return images_; }
-  /// Resource id attached to `node` by a module table (`nve.canvas` draw list or `nve.svg` picture).
-  [[nodiscard]] uint32_t module_resource(const host::NodeData& node) const noexcept {
-    return modules_.resource(node.index);
-  }
+  [[nodiscard]] const host::RuntimeSceneGuard* active_scene() const noexcept { return scene_; }
 
  protected:
   QtHost(QObject* ui, QtHostConfig config);
@@ -168,13 +161,17 @@ class QtHost {
   virtual void after_sync() {}
   /// Runs right after `boot_frame0_*` replaces the scene so hosts clear stale focus/input state.
   virtual void on_frame0_booted() {}
+  /// Forces the derived host's `RetainedTree` to run a full pass after plugin registration.
+  virtual void force_resync() noexcept {}
+  /// Marks `node_id` for repaint after a `QtPaintComponent` invalidates it during `prepare_batch`.
+  virtual void invalidate_node_paint(uint32_t node_id) noexcept { (void)node_id; }
 
   using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
 
-  /// Binds module tables and reconciles `tree` against `scene`, routing `resource_unchanged` to it.
+  /// Binds component plugins and reconciles `tree` against `scene`, routing `resource_unchanged` to it.
   template <class Adapter>
   size_t sync_tree(const host::SceneReader& scene, host::RetainedTree<Adapter>& tree, Adapter& adapter) {
-    modules_.bind(scene);
+    paint_components_.bind(scene);
     struct Reset {
       QtHost* self;
       const void* prev_tree;
@@ -199,10 +196,10 @@ class QtHost {
   /// In `sync_views`: whether a view may keep what it decoded from resource `applied` now that
   /// its node reads `id` (same id, incremental sync, bytes not redefined this frame).
   [[nodiscard]] bool resource_unchanged(uint32_t id, uint32_t applied) const noexcept;
-  /// Resolves `node`'s content into `paint` (in `sync_views`): a `nve.canvas` draw list or an
-  /// `nve.svg` picture (redrawn on new bytes / tint), a decoded (content-keyed cache, tinted)
-  /// image, or leaf text; the content kind repainted, `nullopt` when unchanged.
-  std::optional<NodeContent> resolve_content(NodePaint& paint, AppliedResources& applied, const host::NodeData& node);
+  /// Resolves `node`'s core content into `paint` (in `sync_views`): a decoded (content-keyed cache,
+  /// tinted) image or leaf text; updates `node_id`/`primary_slot`/`active_paint`; `true` when the
+  /// node's painted state changed and requires repaint.
+  bool resolve_content(NodePaint& paint, AppliedResources& applied, const host::NodeData& node);
   /// `node`'s box visuals; box shadows are re-decoded only when their resource changed (else
   /// taken from `previous`).
   [[nodiscard]] BoxVisual resolve_visual(const host::NodeData& node, AppliedResources& applied,
@@ -241,7 +238,7 @@ class QtHost {
   const void* active_tree_ = nullptr;
   ResourceUnchangedFn resource_unchanged_fn_ = nullptr;
   host::SceneTables tables_;
-  ModuleTables modules_;
+  QtPaintRegistry paint_components_;
   bool syncing_ = false;
   NveQtImageCache images_{64u};
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);

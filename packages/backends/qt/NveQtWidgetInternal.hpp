@@ -25,8 +25,15 @@ namespace nve::qt {
 
 struct QtNodeView;
 
-/// Native widget family of a node; the `RetainedTree` tag, so a change recreates the view.
-enum class NativeKind : uint32_t { Node, LineEdit, TextEdit, Scroll };
+/// Native widget family of a node; the `RetainedTree` subtag, so a change recreates the view.
+enum class NativeKind : uint32_t { Node, LineEdit, TextEdit, Scroll, NativeComponent };
+
+inline NativeKind core_native_kind(const host::NodeData& node, bool realizing_paint) noexcept {
+  if (realizing_paint) return NativeKind::Node;
+  if (node.kind == host::NodeKind::TextInput)
+    return node.input.multiline ? NativeKind::TextEdit : NativeKind::LineEdit;
+  return node.scrollable() ? NativeKind::Scroll : NativeKind::Node;
+}
 
 inline constexpr const char* kNodeIdProperty = "nveNodeId";
 
@@ -75,7 +82,6 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   [[nodiscard]] uint8_t fit() const noexcept { return paint_.fit; }
   [[nodiscard]] const BoxVisual& visual() const noexcept { return paint_.visual; }
   [[nodiscard]] QRectF content_box() const noexcept { return paint_.content_box; }
-  [[nodiscard]] std::span<const uint8_t> draw_list() const noexcept { return paint_.draw_list; }
 
   [[nodiscard]] const NodeSemantics& semantics() const noexcept override;
   void activate() override;
@@ -219,8 +225,9 @@ struct QtNodeView {
   host::ControlledText text;
   uint32_t max_length = 0u;
 
+  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
   AppliedResources applied;
-  uint64_t redraw_count = 0u;  // canvas / svg repaints
+  uint64_t redraw_count = 0u;  // `QtPaintComponent` repaints
 };
 
 class NveQtWidget::Impl final : public QtHost {
@@ -228,13 +235,19 @@ class NveQtWidget::Impl final : public QtHost {
   Impl(NveQtWidget* owner, QtHostConfig config);
   ~Impl() override;
 
-  /// `RetainedTree` adapter (NveQtWidgetReconciler.cpp).
-  struct Adapter : QtAdapterBase<Impl> {
-    using Handle = QtNodeView*;
-    uint32_t tag(const host::NodeData& node) const;
+  /// `RetainedTree` adapter (NveQtWidgetReconciler.cpp / NveQtWidget.cpp).
+  struct Adapter : QtBatchAdapterBase<Adapter, Impl, QtNodeView, QWidget*, QtWidgetSyncContext> {
+    using Base = QtBatchAdapterBase<Adapter, Impl, QtNodeView, QWidget*, QtWidgetSyncContext>;
+    using Base::Base;
+    static QWidget** native_slot(QtNodeView* v) noexcept { return &v->widget; }
+    QtWidgetSyncContext sync_ctx() const noexcept { return QtWidgetSyncContext{host->content_root_}; }
+    uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
+    Handle adopt_mounted(uint32_t id, uint8_t primary_slot, QWidget* w, QtWidgetNativeViewComponent* native);
+    QWidget* detach_unmounted(uint32_t id, Handle& view);
+    void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
+                          uint32_t index);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
-    /// Geometry-only change (`read_geometry` data): reposition and re-box, nothing decoded.
     void move(Handle& view, const host::NodeGeometry& node);
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
@@ -282,8 +295,9 @@ class NveQtWidget::Impl final : public QtHost {
   size_t active_scrim_count_ = 0u;
   std::unique_ptr<QObject> press_filter_;  // a `PressFilter` on the application
   host::OverlayFocusRestore modal_focus_;
+  host::ComponentRegistry<QtPaintContext, QWidget*, QtWidgetSyncContext> native_components_;
   host::RetainedTree<Adapter> tree_;
-  Adapter adapter_{{this}};
+  Adapter adapter_{this};
   /// Scroll views whose content extent (or programmatic target) may have changed this sync:
   /// their children, a child's box, their own size, or their scroll settings.
   std::unordered_set<QtNodeView*> scroll_dirty_;
@@ -297,11 +311,14 @@ class NveQtWidget::Impl final : public QtHost {
   uint32_t drag_session_seq_ = 0u;
   bool tearing_down_ = false;
 
+  void invalidate_node_paint(uint32_t node_id) noexcept override;
+
  protected:
   void clear_views() override;
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
   void after_sync() override;
   void on_frame0_booted() override;
+  void force_resync() noexcept override { tree_.force_resync(); }
 
  private:
   friend struct Adapter;

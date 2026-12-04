@@ -8,6 +8,7 @@
 #include <nve/host/managed_window_ops.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -39,6 +40,10 @@ class NveWinWindowManager
   ~NveWinWindowManager();
   NveWinWindowManager(const NveWinWindowManager&) = delete;
   NveWinWindowManager& operator=(const NveWinWindowManager&) = delete;
+
+  using HostInitializer = std::function<void(NveWinHost&)>;
+  /// Optional callback invoked on every `NveWinHost` right after creation (e.g. registering component plugins).
+  void set_host_initializer(HostInitializer init) { host_initializer_ = std::move(init); }
 
 #if defined(_WIN32)
   void set_window_hooks(WinWindowHooks hooks) { window_hooks_ = std::move(hooks); }
@@ -73,6 +78,7 @@ class NveWinWindowManager
 #if defined(_WIN32)
   WinWindowHooks window_hooks_{};
 #endif
+  HostInitializer host_initializer_;
   bool quit_posted_{false};
 };
 

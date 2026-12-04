@@ -1,5 +1,8 @@
 #include "NveQtDirectModules.hpp"
+#include "NveQtStatePersister.hpp"
 #include "NveQtWindowManager.hpp"
+
+#include <nve/os_modules/app_scene_wm_wiring.hpp>
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -368,5 +371,39 @@ void nve_test_qt_window_manager() {
     appScene.set_callbacks({});
     boundWm.closeAllWindows();
     appScene.bind_window_manager(nullptr, nullptr);
+  }
+
+  // Verify shared `wire_qt_wm_to_app_scene` wiring end-to-end.
+  {
+    nve::qt::NveQtDirectModules wiredMods;
+    const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+    NVE_QT_WM_CHECK(wiredMods.register_all(api));
+    nve::qt::NveQtWindowManager wiredWm;
+    uint32_t detachedSid = 0u;
+    nve::os_modules::wire_qt_wm_to_app_scene(
+        wiredMods.app_scene(), wiredMods.desktop_menu(), wiredWm,
+        []() {},
+        [&](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec, const nve::hybrid::ScreenRect& b) {
+          const auto p = nve::app_scene::to_shell_params(sid, spec, b, "Qt Wired");
+          auto ws = nve::app_scene::convert_shell_params<nve::qt::QtWindowSpec>(
+              p, [](const std::string& t) { return QString::fromStdString(t); });
+          (void)wiredWm.openWindow(ws, false, /*syncWm=*/false);
+        },
+        [&](uint32_t sid) { detachedSid = sid; },
+        [](std::string_view t) { return QString::fromUtf8(t.data(), static_cast<qsizetype>(t.size())); },
+        [](int x, int y, int w, int h) { return QRect(x, y, w, h); });
+    nve::hybrid::SurfaceOpenSpec wspec{};
+    wspec.surfaceKey = "wired-win";
+    wspec.role = nve::hybrid::SurfaceRole::Secondary;
+    wspec.title = "Wired";
+    wspec.initialBounds = nve::hybrid::ScreenRect{20.0f, 30.0f, 320.0f, 200.0f};
+    const uint32_t sid = wiredMods.app_scene().openSurface(NveSurfaceToken{1u, 1u}, wspec);
+    NVE_QT_WM_CHECK(sid != 0u && wiredWm.widgetForSurface(sid) != nullptr);
+    wiredMods.app_scene().closeSurface(NveSurfaceToken{1u, 1u}, sid, true);
+    NVE_QT_WM_CHECK(detachedSid == sid && wiredWm.widgetForSurface(sid) == nullptr);
+    wiredMods.app_scene().set_callbacks({});
+    wiredWm.closeAllWindows();
+    wiredMods.app_scene().bind_window_manager(nullptr, nullptr);
+    wiredMods.unregister_all();
   }
 }

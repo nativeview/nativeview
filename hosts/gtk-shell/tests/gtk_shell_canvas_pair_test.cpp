@@ -3,7 +3,9 @@
 // (content extents, user scroll -> event + runtime offset, programmatic scroll, overflow views),
 // and paired thin-client lifecycle.
 #include "gtk_test_helpers.hpp"
+#include "nve_host_modules.generated.h"
 
+#include <nve/canvas/canvas.hpp>
 #include <nve/canvas/draw_list_encoder.hpp>
 
 #include <vector>
@@ -22,6 +24,38 @@ uint32_t pixel(cairo_surface_t* s, int x, int y) {
   return *reinterpret_cast<const uint32_t*>(data + y * stride + x * 4);  // premultiplied ARGB32
 }
 
+std::vector<uint8_t> solid_canvas(DrawColorRgba bg) {
+  DrawListEncoder e;
+  e.clear(bg).fill_rect(0.0f, 0.0f, 120.0f, 40.0f, bg);
+  return e.finish();
+}
+
+void test_canvas_zero_plugin_noop() {
+  constexpr uint32_t kCanvas = 2u;
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kCanvas);
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
+  w.define_resource(5u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(255, 0, 0)));
+  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
+  const uint32_t kids[] = {kCanvas};
+  w.set_children(1u, kids);
+
+  NveGtkHost host;  // zero plugins registered
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* widget = host.widget_for_node_id(kCanvas);
+  NVE_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
+  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 0u);
+  cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 40);
+  cairo_t* cr = cairo_create(s);
+  NVE_CHECK(!host.paint_node_to_cairo(kCanvas, cr, 120.0, 40.0));
+  cairo_destroy(cr);
+  cairo_surface_destroy(s);
+}
+
+#if NVE_MOD_CANVAS
 void test_cairo_renderer() {
   const DrawPoint line[] = {{0.0f, 18.0f}, {39.0f, 18.0f}};
   DrawListEncoder e;
@@ -35,13 +69,13 @@ void test_cairo_renderer() {
   const std::vector<uint8_t> bytes = e.finish();
   cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 40, 20);
   cairo_t* cr = cairo_create(s);
-  const DrawListDecodeResult res = render_draw_list_to_cairo(cr, 40.0, 20.0, bytes);
+  const DrawListDecodeResult res = nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bytes);
   NVE_CHECK(res.ok() && res.ops_decoded == 7u);
-  NVE_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);   // red rect
-  NVE_CHECK(pixel(s, 17, 5) == 0xFFFFFFFFu);  // blue clipped away
-  NVE_CHECK(pixel(s, 25, 5) == 0xFF0000FFu);  // blue inside the clip
-  NVE_CHECK(pixel(s, 35, 5) == 0xFF00FF00u);  // circle centre
-  NVE_CHECK(pixel(s, 20, 18) == 0xFF000000u); // polyline
+  NVE_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);    // red rect
+  NVE_CHECK(pixel(s, 17, 5) == 0xFFFFFFFFu);   // blue clipped away
+  NVE_CHECK(pixel(s, 25, 5) == 0xFF0000FFu);   // blue inside the clip
+  NVE_CHECK(pixel(s, 35, 5) == 0xFF00FF00u);   // circle centre
+  NVE_CHECK(pixel(s, 20, 18) == 0xFF000000u);  // polyline
 
   // Corrupt payloads (truncated word stream & unaligned bytes): rejected before painting, cairo state stays balanced.
   std::vector<uint8_t> bad = bytes;
@@ -49,18 +83,18 @@ void test_cairo_renderer() {
   std::vector<uint8_t> unaligned = bytes;
   unaligned.pop_back();
   cairo_save(cr);
-  NVE_CHECK(render_draw_list_to_cairo(cr, 40.0, 20.0, bad).error == DrawListError::Truncated);
-  NVE_CHECK(render_draw_list_to_cairo(cr, 40.0, 20.0, unaligned).error == DrawListError::Unaligned);
+  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, bad).error == DrawListError::Truncated);
+  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unaligned).error == DrawListError::Unaligned);
   cairo_restore(cr);
   NVE_CHECK(cairo_status(cr) == CAIRO_STATUS_SUCCESS);
   // An unbalanced clip stack is unwound: drawing afterwards is unclipped.
   DrawListEncoder unbalanced;
   unbalanced.clip_rect(0.0f, 0.0f, 1.0f, 1.0f);
-  NVE_CHECK(render_draw_list_to_cairo(cr, 40.0, 20.0, unbalanced.finish()).ok());
+  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, unbalanced.finish()).ok());
   cairo_set_source_rgb(cr, 0.0, 1.0, 0.0);
   cairo_paint(cr);
   NVE_CHECK(pixel(s, 30, 15) == 0xFF00FF00u);
-  NVE_CHECK(render_draw_list_to_cairo(cr, 0.0, 20.0, bytes).ok());  // zero-size: no-op
+  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 0.0, 20.0, bytes).ok());  // zero-size: no-op
 
   // 66 nested clips + 2 restores: overflow absorbs clips #65/#66 so clip #64 stays active.
   DrawListEncoder deep;
@@ -74,7 +108,7 @@ void test_cairo_renderer() {
       .fill_rect(0.0f, 0.0f, 40.0f, 20.0f, DrawColorRgba::rgb(255, 0, 0))
       .restore_clip()
       .fill_rect(20.0f, 5.0f, 10.0f, 10.0f, DrawColorRgba::rgb(0, 0, 255));
-  NVE_CHECK(render_draw_list_to_cairo(cr, 40.0, 20.0, deep.finish()).ok());
+  NVE_CHECK(nve::canvas_gtk::render_draw_list_to_cairo(cr, 40.0, 20.0, deep.finish()).ok());
   NVE_CHECK(pixel(s, 5, 5) == 0xFFFF0000u);
   NVE_CHECK(pixel(s, 35, 5) == 0xFF000000u);
   NVE_CHECK(pixel(s, 25, 10) == 0xFF0000FFu);
@@ -83,72 +117,74 @@ void test_cairo_renderer() {
   cairo_surface_destroy(s);
 }
 
-std::vector<uint8_t> sparkline(float y) {
-  const DrawPoint pts[] = {{0.0f, y}, {10.0f, 2.0f}, {20.0f, y}};
-  DrawListEncoder e;
-  // Flat `u32`-word draw list (naturally 4-byte aligned for NVE2 DefineResources).
-  e.clear(DrawColorRgba::rgb(250, 250, 250))
-      .clip_rect(0.0f, 0.0f, 120.0f, 40.0f)
-      .stroke_polyline(pts, 1.5f, DrawColorRgba::rgb(37, 99, 235))
-      .restore_clip()
-      .fill_rect(0.0f, 0.0f, 2.0f, 2.0f, DrawColorRgba::rgb(37, 99, 235));
-  return e.finish();
+uint32_t sample_canvas_node(const NveGtkHost& host, uint32_t node_id, bool* out_drawn = nullptr) {
+  cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 40);
+  cairo_t* cr = cairo_create(s);
+  const bool drawn = host.paint_node_to_cairo(node_id, cr, 120.0, 40.0);
+  if (out_drawn != nullptr) *out_drawn = drawn;
+  const uint32_t p = pixel(s, 10, 10);
+  cairo_destroy(cr);
+  cairo_surface_destroy(s);
+  return p;
 }
 
 void test_canvas_nodes() {
   constexpr uint32_t kCanvas = 2u;
+  constexpr uint32_t kPlain = 3u;
   ScriptedApp app;
   h::Nve2Writer& w = app.w;
   w.create(1u);
   w.create(kCanvas);
+  w.create(kPlain);
   w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
   w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(40.0f));
-  const std::vector<uint8_t> first = sparkline(10.0f);
-  w.define_resource(5u, kDrawListKind, first);
+  w.define_resource(5u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(255, 0, 0)));
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 5u);
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 1u);
-  const uint32_t kids[] = {kCanvas};
+  const uint32_t kids[] = {kCanvas, kPlain};
   w.set_children(1u, kids);
 
   NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NVE_CHECK(app.renders == 1u);  // module resource kinds (`nve.res.draw_list`) reach the replica
   GtkWidget* area = host.widget_for_node_id(kCanvas);
-  NVE_CHECK(area != nullptr && GTK_IS_DRAWING_AREA(area));
-  NVE_CHECK(gtk_drawing_area_get_content_width(GTK_DRAWING_AREA(area)) == 120);
-  NVE_CHECK(gtk_drawing_area_get_content_height(GTK_DRAWING_AREA(area)) == 40);
-  const auto shown = host.canvas_draw_list_for_node_id(kCanvas);
-  NVE_CHECK(std::vector<uint8_t>(shown.begin(), shown.end()) == first);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kCanvas) == 1u);
+  NVE_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
+  NVE_CHECK(request_width(area) == 120 && request_height(area) == 40);
+  bool drawn = false;
+  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFFFF0000u && drawn);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
+  // Plain node has zero active paint and zero redraws.
+  NVE_CHECK(!sample_canvas_node(host, kPlain, &drawn) || !drawn);
+  NVE_CHECK(!drawn && host.component_redraw_count_for_node_id(kPlain) == 0u);
 
   // New frame with an unrelated change: no redraw.
   w.set(kCanvas, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(1, 1, 1));
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kCanvas) == 1u);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 1u);
   // New draw list + generation: one redraw with the new bytes.
-  const std::vector<uint8_t> second = sparkline(30.0f);
-  w.define_resource(6u, kDrawListKind, second);
+  w.define_resource(6u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(0, 255, 0)));
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 6u);
   w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_GENERATION, 2u);
   w.release_resource(5u);
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kCanvas) == 2u);
-  const auto now = host.canvas_draw_list_for_node_id(kCanvas);
-  NVE_CHECK(std::vector<uint8_t>(now.begin(), now.end()) == second);
+  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 2u);
+  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF00FF00u && drawn);
   NVE_CHECK(host.widget_for_node_id(kCanvas) == area);
   // The same draw list id republished with new bytes (node row untouched): `dirty_resources`
   // re-applies the canvas, which redraws with the new bytes.
-  const std::vector<uint8_t> third = sparkline(5.0f);
-  w.define_resource(6u, kDrawListKind, third);
+  w.define_resource(6u, kDrawListKind, solid_canvas(DrawColorRgba::rgb(0, 0, 255)));
   flush(host);
-  NVE_CHECK(host.canvas_redraw_count_for_node_id(kCanvas) == 3u);
-  const auto republished = host.canvas_draw_list_for_node_id(kCanvas);
-  NVE_CHECK(std::vector<uint8_t>(republished.begin(), republished.end()) == third);
-  // Detaching the canvas row turns the node back into a plain view.
+  NVE_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 3u);
+  NVE_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFF0000FFu && drawn);
+  // Detaching the canvas row keeps the GtkFixed widget and clears active paint.
   w.detach(kCanvas, NVE_TABLE_CANVAS_DESC);
   flush(host);
-  NVE_CHECK(GTK_IS_FIXED(host.widget_for_node_id(kCanvas)) && host.canvas_draw_list_for_node_id(kCanvas).empty());
+  NVE_CHECK(host.widget_for_node_id(kCanvas) == area && GTK_IS_FIXED(area));
+  (void)sample_canvas_node(host, kCanvas, &drawn);
+  NVE_CHECK(!drawn);
 }
+#endif
 
 void test_scroll_views() {
   constexpr uint32_t kScroll = 2u, kTall = 3u, kOverflow = 4u, kWide = 5u;
@@ -260,8 +296,11 @@ void test_paired_lifecycle() {
 }  // namespace
 
 void nve_test_gtk_canvas_scroll_and_pair() {
+  test_canvas_zero_plugin_noop();
+#if NVE_MOD_CANVAS
   test_cairo_renderer();
   test_canvas_nodes();
+#endif
   test_scroll_views();
   test_paired_lifecycle();
 }

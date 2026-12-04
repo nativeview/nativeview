@@ -1,12 +1,11 @@
 //! Shrink-only ratchet baselines for multi-language `[INV:module-and-host-boundaries]` (strict mode).
 //!
-//! M3b-1..5 retired all `PACKAGES_TO_HOSTS_BASELINE` and `HOST_SDK_TARGETS_BASELINE` debt; both
-//! tables are permanently locked empty. Only the remaining M4-4 transitional `PRIVATE` CMake
-//! `svg_cxx` / `canvas_cxx` links remain in [`TRANSITIONAL_BACKEND_MODULE_DEPS`]. Adding a row
-//! requires a `Placement-Growth:` commit trailer (`crate::placement::growth`); any row whose
-//! violation is gone fails immediately as stale so retired debt cannot return.
+//! M3b-1..5 and M4-1..4 retired all `PACKAGES_TO_HOSTS_BASELINE`, `HOST_SDK_TARGETS_BASELINE`,
+//! and `TRANSITIONAL_BACKEND_MODULE_DEPS` debt; all three tables are permanently locked empty.
+//! Adding a row requires a `Placement-Growth:` commit trailer (`crate::placement::growth`); any
+//! row whose violation is gone fails immediately as stale so retired debt cannot return.
 
-/// Plan slice that retires a remaining multi-language boundary ratchet entry.
+/// Plan slice tag for synthetic unit tests of multi-language boundary ratchets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BoundarySlice {
     /// Qt, GTK, Windows `svg`/`canvas` eviction (`packages/modules/{svg,canvas}/{qt,gtk,windows}`).
@@ -30,15 +29,6 @@ pub struct BoundaryBaselineRow {
     pub why: &'static str,
 }
 
-const fn row(
-    manifest: &'static str,
-    target: &'static str,
-    retired_by: BoundarySlice,
-    why: &'static str,
-) -> BoundaryBaselineRow {
-    BoundaryBaselineRow { manifest, target, retired_by, why }
-}
-
 /// Strict-mode lock: zero `packages/**` (or shared `cxx/cmake/**`) references into `hosts/**` are
 /// permitted after M3b-5. Must remain permanently empty.
 pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
@@ -47,47 +37,9 @@ pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 /// approved thin shells after M3b-5. Must remain permanently empty.
 pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[];
 
-/// Transitional `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx` links permitted in extracted CMake
-/// backends (`packages/backends/{qt,gtk,windows}/CMakeLists.txt`) strictly until M4-4 eviction.
-/// `PUBLIC` / `INTERFACE` links and any other module target are always rejected.
-pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[
-    row(
-        "packages/backends/gtk/CMakeLists.txt",
-        "nve::canvas_cxx",
-        BoundarySlice::M4_4,
-        "NveGtkMedia and NveGtkReconciler link nve::canvas_cxx privately until M4-4 evicts canvas",
-    ),
-    row(
-        "packages/backends/gtk/CMakeLists.txt",
-        "nve::svg_cxx",
-        BoundarySlice::M4_4,
-        "NveGtkSvg and NveGtkReconciler link nve::svg_cxx privately until M4-4 evicts svg",
-    ),
-    row(
-        "packages/backends/qt/CMakeLists.txt",
-        "nve::canvas_cxx",
-        BoundarySlice::M4_4,
-        "NveQtDrawList and NveQtPaint link nve::canvas_cxx privately until M4-4 evicts canvas",
-    ),
-    row(
-        "packages/backends/qt/CMakeLists.txt",
-        "nve::svg_cxx",
-        BoundarySlice::M4_4,
-        "NveQtSvg and NveQtPaint link nve::svg_cxx privately until M4-4 evicts svg",
-    ),
-    row(
-        "packages/backends/windows/CMakeLists.txt",
-        "nve::canvas_cxx",
-        BoundarySlice::M4_4,
-        "NveWinD2DMedia and NveWinVisualTree link nve::canvas_cxx privately until M4-4 evicts canvas",
-    ),
-    row(
-        "packages/backends/windows/CMakeLists.txt",
-        "nve::svg_cxx",
-        BoundarySlice::M4_4,
-        "NveWinD2DSvg and NveWinVisualTree link nve::svg_cxx privately until M4-4 evicts svg",
-    ),
-];
+/// Strict-mode lock: M4-1..4 evicted all transitional `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx`
+/// backend links. Must remain permanently empty.
+pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[];
 
 /// Approved thin-shell CMake library targets in `hosts/**` (JNI entrypoint & RN-Windows bridge).
 pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[
@@ -131,16 +83,9 @@ mod tests {
             HOST_SDK_TARGETS_BASELINE.is_empty(),
             "M3b-1..5 retired all host SDK library targets; HOST_SDK_TARGETS_BASELINE must stay empty: {HOST_SDK_TARGETS_BASELINE:?}"
         );
-        for entry in TRANSITIONAL_BACKEND_MODULE_DEPS {
-            assert_eq!(
-                entry.retired_by,
-                BoundarySlice::M4_4,
-                "only M4-4 transitional CMake backend->module deps may remain: {entry:?}"
-            );
-            assert!(
-                TRANSITIONAL_ALLOWED_TARGETS.contains(&entry.target),
-                "unexpected transitional target: {entry:?}"
-            );
-        }
+        assert!(
+            TRANSITIONAL_BACKEND_MODULE_DEPS.is_empty(),
+            "M4-1..4 retired all transitional CMake backend->module deps; TRANSITIONAL_BACKEND_MODULE_DEPS must stay empty: {TRANSITIONAL_BACKEND_MODULE_DEPS:?}"
+        );
     }
 }

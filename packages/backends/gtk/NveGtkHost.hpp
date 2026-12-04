@@ -3,8 +3,8 @@
 #include <cairo.h>
 #include <gtk/gtk.h>
 
-#include <nve/canvas/canvas.hpp>
-#include <nve/svg/svg.hpp>
+#include "NveGtkComponent.hpp"
+
 #include <nve/host/core_resources.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
@@ -91,17 +91,6 @@ class GtkTextureLruCache {
   uint64_t misses_ = 0u;
 };
 
-/// Paints all 8 flat `nve.res.draw_list` opcodes onto `cr` (validated first; balanced save/restore
-/// even on corrupt payloads or unbalanced clip stacks).
-canvas::DrawListDecodeResult render_draw_list_to_cairo(cairo_t* cr, double width, double height,
-                                                       std::span<const uint8_t> bytes) noexcept;
-
-/// Paints a flat `nve.res.svg_picture` into `width x height` of `cr` with cairo paths (uniform
-/// `xMidYMid meet`; `tint` is the CSS `color` of `currentColor` paints); malformed or undrawable
-/// pictures paint nothing (`false`).
-bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
-                         std::optional<uint32_t> tint) noexcept;
-
 struct GtkHostConfig {
   uint32_t surface_id = 1u;
   float width = 640.0f;
@@ -110,12 +99,13 @@ struct GtkHostConfig {
 };
 
 /// Native GTK4 host: one `libnve_runtime` surface (`HostSession`) mirrored into retained GTK
-/// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed`, Text → `GtkLabel`,
-/// Image → `GtkPicture` (LRU `GdkTexture`s), TextInput → `GtkEntry` / `GtkTextView`,
-/// Scroll → `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`), `nve.canvas` /
-/// `nve.svg` → `GtkDrawingArea` (cairo flat draw list / cairo paths). Scoped CSS for visuals and inherited typography, GTK
-/// accessible roles/properties/states, Pango text measurement fed to layout, press / text /
-/// submit / focus / scroll events, live resize, and hot-reload / paired / app-state lifecycles.
+/// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed` (subclass supporting
+/// `GtkPaintComponent` via `GtkWidgetClass::snapshot`), Text → `GtkLabel`, Image → `GtkPicture`
+/// (LRU `GdkTexture`s), TextInput → `GtkEntry` / `GtkTextView`, Scroll → `GtkScrolledWindow`,
+/// Link → `GtkFixed` (link role, opens `href`), plus opt-in `GtkNativeViewComponent` plugins.
+/// Scoped CSS for visuals and inherited typography, GTK accessible roles/properties/states, Pango
+/// text measurement fed to layout, press / text / submit / focus / scroll events, live resize, and
+/// hot-reload / paired / app-state lifecycles.
 class NveGtkHost {
  public:
   using EventCallback = host::HostSession::EventSink;
@@ -145,6 +135,17 @@ class NveGtkHost {
   [[nodiscard]] bool is_paired() const noexcept;
   /// Applies one `NVE2` frame directly (C++ apps without an `nve_get_interface` module).
   bool submit_frame(std::span<const uint8_t> nve2);
+
+  // --- Component plugins (zero-overhead 128-slot dispatch) ----------------------------------
+  bool register_paint_component(std::unique_ptr<GtkPaintComponent> component);
+  bool register_native_view_component(std::unique_ptr<GtkNativeViewComponent> component);
+  bool register_component(std::unique_ptr<GtkPaintComponent> component) {
+    return register_paint_component(std::move(component));
+  }
+  bool register_component(std::unique_ptr<GtkNativeViewComponent> component) {
+    return register_native_view_component(std::move(component));
+  }
+  [[nodiscard]] const GtkComponentRegistry& components() const noexcept { return components_; }
 
   // --- App state & dev loop -----------------------------------------------------------------
   /// App-state files are the runtime's crash-atomic, checksummed `StateFile`.
@@ -237,12 +238,11 @@ class NveGtkHost {
   /// Geometry-only `Adapter::move`s (position, size, scroll extents) since creation.
   [[nodiscard]] uint64_t reconcile_move_count() const noexcept { return reconcile_move_count_; }
   [[nodiscard]] const GtkTextureLruCache& texture_cache() const noexcept { return textures_; }
-  [[nodiscard]] std::span<const uint8_t> canvas_draw_list_for_node_id(uint32_t node_id) const noexcept;
-  /// Picture bytes and tint an `nve.svg` drawing area paints (empty when none).
-  [[nodiscard]] std::pair<std::span<const uint8_t>, std::optional<uint32_t>> svg_for_node_id(
-      uint32_t node_id) const noexcept;
-  /// Redraws scheduled for an `nve.canvas` / `nve.svg` drawing area (new bytes or tint).
-  [[nodiscard]] uint64_t canvas_redraw_count_for_node_id(uint32_t node_id) const noexcept;
+  /// Paints any active `GtkPaintComponent` on `node_id` into `cr` (`width x height`).
+  [[nodiscard]] bool paint_node_to_cairo(uint32_t node_id, cairo_t* cr, double width, double height,
+                                         host::PaintLayer layer = host::PaintLayer::BeforeBorders) const;
+  /// Redraws scheduled for a node's `GtkPaintComponent`s.
+  [[nodiscard]] uint64_t component_redraw_count_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] const std::string& active_css() const noexcept { return active_css_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 
@@ -250,7 +250,24 @@ class NveGtkHost {
   struct Adapter {
     using Handle = GtkNodeView*;
     NveGtkHost* host = nullptr;
-    uint32_t tag(const host::NodeData& node) const;
+    void begin_sync(const host::SceneReader& scene, bool incremental);
+    void finish_sync() {}
+    uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
+    bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept;
+    bool handles_slot_batch(uint8_t primary_slot) const noexcept;
+    void mount_batch(const host::SceneReader& scene, const host::SceneTables& tables, uint8_t primary_slot,
+                     std::span<host::MountItem<Handle>> items);
+    void unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items);
+    void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
+                          uint32_t index);
+    bool wants_table_prepare(uint8_t slot) const noexcept;
+    void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
+                       const host::TableReader& table, std::span<const uint32_t> dirty_owners,
+                       std::span<const uint32_t> detached_owners,
+                       std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder);
+    bool wants_table_sync(uint8_t slot) const noexcept;
+    void sync_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                    std::span<const host::SyncItem<Handle>> items, std::span<const uint32_t> detached_owners);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
     void move(Handle& view, const host::NodeGeometry& node);
@@ -258,11 +275,6 @@ class NveGtkHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const {
-      if (host->canvas_.has(node.index)) return host->canvas_.at(node.index).draw_list;
-      return host->svg_.has(node.index) ? host->svg_.at(node.index).picture : 0u;
-    }
   };
 
  private:
@@ -283,12 +295,9 @@ class NveGtkHost {
   void apply_semantics(GtkNodeView& view, const host::NodeData& node);
   void apply_css(GtkNodeView& view, const host::NodeData& node);
   void update_image(GtkNodeView& view, const host::NodeData& node);
-  void update_canvas(GtkNodeView& view, uint32_t index);
-  void update_svg(GtkNodeView& view, uint32_t index);
-  /// The widget kind `index`'s module row makes (`Canvas`, `Svg`; `Fixed` when none).
-  [[nodiscard]] WidgetKind module_kind(uint32_t index) const noexcept;
-  /// Position, size, and canvas content size from `node`'s geometry; marks the enclosing scroll
-  /// view's extents dirty.
+  void invalidate_node_paint(uint32_t node_id) noexcept;
+  void apply_chrome(GtkNodeView& view, const host::NodeData& node);
+  /// Position and size from `node`'s geometry; marks the enclosing scroll view's extents dirty.
   void apply_geometry(GtkNodeView& view, const host::NodeGeometry& node);
   /// Queues the scroll view owning content `container` (if any) for `update_scroll_extents`.
   void mark_scroll_extents(GtkWidget* container);
@@ -359,8 +368,7 @@ class NveGtkHost {
   GtkHostConfig config_;
   std::unique_ptr<host::HostSession> session_;
   host::SceneTables tables_;
-  canvas::CanvasTable canvas_;
-  svg::SvgTable svg_;
+  GtkComponentRegistry components_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
