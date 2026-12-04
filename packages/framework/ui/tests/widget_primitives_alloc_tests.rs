@@ -10,7 +10,10 @@ use nve_dioxus::prelude::*;
 use nve_store::{NodeId, Transaction};
 use nve_tables::tables::{Link, Visual};
 use nve_test_support::count_allocs;
-use nve_ui::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use nve_ui::{
+    AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
+    TypedTextStyle,
+};
 
 nve_test_support::install_counting_allocator!();
 

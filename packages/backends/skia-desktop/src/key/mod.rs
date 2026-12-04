@@ -83,7 +83,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Dispatches a direct typed `InteractionEvent::KeyDown` event targeting the focused node (or
-    /// `NodeId::ROOT` when unfocused, letting `DioxusSurface` bubble or fall back to `Shortcuts`).
+    /// `NodeId::ROOT` when unfocused, letting `DioxusSurface` bubble or fall back to global key targets).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn handle_keydown_ex(
         &mut self,

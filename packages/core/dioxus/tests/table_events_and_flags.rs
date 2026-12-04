@@ -13,7 +13,7 @@ use nve_abi::{
 use nve_dioxus::prelude::*;
 use nve_dioxus::{table_attr, table_attr_fn, table_listener_attr, DioxusSurface, TableListenerAttr};
 use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{Interaction, Shortcuts};
+use nve_tables::tables::Interaction;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,10 +103,6 @@ fn global_key_target_receives_fallback_keydown_without_shortcuts_row() {
     let store = surface.store();
     let global_node = store.children(NodeId::ROOT)[0];
     assert!(store.row::<Interaction>(global_node).global_key_target());
-    assert!(
-        !store.has::<Shortcuts>(global_node),
-        "global_key_target must work without a Shortcuts table row"
-    );
 
     // Send KeyDown targeted at NodeId::ROOT (outside `global_node`), so bubbling misses
     // `global_node` and exercises the `resolve_shortcuts_listener` fallback.

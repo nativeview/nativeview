@@ -4,9 +4,10 @@
 
 use dioxus_core::Element;
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::{rsx, NveStreamSlot, TypedStyle};
-pub use nve_tables::tables::{
-    StreamBoundary, StreamSlotRole, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+use nve_dioxus::{rsx, TypedStyle};
+pub use nve_web_html::{
+    NveStreamSlot, StreamBoundary, StreamSlotRole, NVE_STREAM_SLOT_ATTR,
+    NVE_STREAM_SLOT_ROLE_ATTR,
 };
 
 /// Replaceable live output slot emitting `StreamBoundary { stream_slot: id, slot_role: Some(Output) }`.

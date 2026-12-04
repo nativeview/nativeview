@@ -5,12 +5,12 @@
 use nve_abi::Key64;
 use nve_store::{FlatResource, ValidatedWords};
 
-use crate::shortcuts::PackedShortcutRule;
+use crate::registry::PackedShortcutRule;
 
 /// Maximum number of active shortcut bindings serialized in one [`ShortcutBindings`] blob.
 pub const MAX_SHORTCUT_BINDINGS: usize = 256;
 
-/// Owned list of packed shortcut rules published via [`crate::tables::Shortcuts`].
+/// Owned list of packed shortcut rules published via [`crate::Shortcuts`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShortcutBindings {
     pub rules: Vec<PackedShortcutRule>,

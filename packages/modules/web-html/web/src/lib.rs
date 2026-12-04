@@ -8,6 +8,7 @@
 
 mod overlay;
 mod semantics;
+mod stream_boundary;
 mod table_cell;
 
 pub use overlay::ClientRect;
@@ -23,6 +24,7 @@ use nve_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker, WebHtml,
 };
 pub use semantics::HtmlSemanticsWebSystem;
+pub use stream_boundary::StreamBoundaryWebSystem;
 pub use table_cell::HtmlTableCellWebSystem;
 
 /// Registers every `nve-web-html` live + SSR plugin onto `registry`.
@@ -34,6 +36,7 @@ pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
         .register(HtmlFormWebSystem)
         .register(HtmlFormControlWebSystem)
         .register(HtmlTableCellWebSystem)
+        .register(StreamBoundaryWebSystem)
         .register(HtmlDataAttrsWebSystem);
 }
 
@@ -409,8 +412,7 @@ mod tests {
     use nve_store::ChangeSet;
     use nve_backend_web::html::FOSTER_PARENT_TRAP_TAGS;
     use nve_backend_web::{StreamingError, WebBackend};
-    use nve_tables::tables::StreamBoundary;
-    use nve_web_html::{FormMethod, HtmlSemantics, SemanticElement};
+    use nve_web_html::{FormMethod, HtmlSemantics, SemanticElement, StreamBoundary};
 
     /// `<select>` without `<option>` children is unusable, so `SemanticElement` deliberately does
     /// not offer it; 3P plugins produce it (see [`SelectTagSystem`]).

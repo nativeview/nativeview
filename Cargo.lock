@@ -2922,6 +2922,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-adaptive-paint"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "nve-abi",
+ "nve-dioxus",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-app-scene"
 version = "0.1.0"
 dependencies = [
@@ -2967,6 +2980,7 @@ dependencies = [
  "nve-layout-yoga",
  "nve-progress-schema",
  "nve-scaffold",
+ "nve-shortcuts",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -3109,6 +3123,7 @@ dependencies = [
  "nve-layout-yoga",
  "nve-motion",
  "nve-runtime",
+ "nve-shortcuts",
  "nve-store",
  "nve-svg",
  "nve-svg-skia",
@@ -3290,6 +3305,7 @@ dependencies = [
  "dioxus-core",
  "notify",
  "nve-abi",
+ "nve-adaptive-paint",
  "nve-app-scene",
  "nve-backend-headless",
  "nve-backend-skia",
@@ -3537,6 +3553,7 @@ dependencies = [
  "nve-progress-schema",
  "nve-progress-web",
  "nve-router",
+ "nve-shortcuts-web",
  "nve-store",
  "nve-studio-workspace",
  "nve-svg-web",
@@ -4217,6 +4234,7 @@ dependencies = [
  "nve-test-support",
  "nve-timer",
  "nve-ui",
+ "nve-web-html",
  "nve-web-html-web",
 ]
 
@@ -4339,6 +4357,29 @@ dependencies = [
  "minicbor",
  "nve-rpc",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-shortcuts"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-shortcuts-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-shortcuts",
+ "nve-store",
+ "web-sys",
 ]
 
 [[package]]
@@ -4590,6 +4631,7 @@ dependencies = [
  "nve-sync",
  "nve-tables",
  "nve-test-support",
+ "nve-web-html",
  "nve-web-html-web",
 ]
 
@@ -4623,6 +4665,8 @@ dependencies = [
  "nve-sync-dioxus",
  "nve-tables",
  "nve-test-support",
+ "nve-web-html",
+ "nve-web-html-web",
  "nve-wire",
  "nve-wire-core",
  "tokio",
@@ -4775,6 +4819,7 @@ dependencies = [
  "dioxus-signals",
  "nve-abi",
  "nve-accessibility",
+ "nve-adaptive-paint",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -4790,6 +4835,7 @@ dependencies = [
  "nve-motion",
  "nve-progress",
  "nve-rpc",
+ "nve-shortcuts",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -4873,9 +4919,14 @@ name = "nve-web-html"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
  "nve-abi",
  "nve-codec",
+ "nve-dioxus",
  "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -4935,6 +4986,7 @@ dependencies = [
  "nve-linking-web",
  "nve-motion-web",
  "nve-rpc",
+ "nve-shortcuts-web",
  "nve-store",
  "nve-studio-workspace",
  "nve-svg-web",
@@ -4995,6 +5047,7 @@ dependencies = [
  "criterion",
  "minicbor",
  "nve-abi",
+ "nve-adaptive-paint",
  "nve-codec",
  "nve-engine",
  "nve-hash",

@@ -31,6 +31,7 @@ nve-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
 nve-codegen = { workspace = true }
 # Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)
+nve-adaptive-paint = { workspace = true }
 nve-app-scene = { workspace = true }
 nve-blur = { workspace = true }
 nve-camera = { workspace = true }

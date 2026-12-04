@@ -477,6 +477,18 @@
         ]
       },
       {
+        "id": "adaptive-paint",
+        "category": "ui-primitive",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "android": "verified",
+          "cxx": "verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone nve.adaptive_paint sparse 4-word NveTable, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, TypedStyle StyleExtension integration (dioxus feature), and generated C/C++, Swift, and Java table mirrors consumed by packages/modules/widgets."
+      },
+      {
         "id": "app-scene",
         "category": "os-service",
         "level": "L2",
@@ -881,6 +893,17 @@
         ]
       },
       {
+        "id": "shortcuts",
+        "category": "input",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {
+          "web": "verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone sparse 1-word nve.shortcuts NveTable, nve.res.shortcut_bindings FlatResource, zero-alloc priority-scoped ShortcutRegistry (physical vs logical keys, ModFlags::PRIMARY, modal barriers, text-input/IME suppression), ActiveShortcuts matcher, and nve-shortcuts-web WebTableSystem + InputInterceptor leaf."
+      },
+      {
         "id": "storage",
         "category": "storage",
         "level": "L1",
@@ -1034,7 +1057,7 @@
           "web": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone nve.web_html NveTable + nve.res.data_attrs FlatResource for semantic HTML and form attributes in nve-web-html-web."
+        "summary": "Standalone nve.web_html NveTable + nve.res.data_attrs FlatResource + nve.stream_boundary NveTable (NveStreamSlot / StreamSlotRole) for semantic HTML, form attributes, and DSD streaming slots in nve-web-html-web."
       },
       {
         "id": "webview",

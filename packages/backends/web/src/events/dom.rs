@@ -39,7 +39,7 @@ impl EventSinks {
     /// Delivers the native changes the browser already applied but has not fired the bridged
     /// DOM event for yet ([`crate::NativeEventSweep`]), in their own host dispatch and render, so
     /// the key down or focus change about to be handled sees them: a key down's
-    /// `preventDefault()` decisions read the committed `Shortcuts`, and a focus change reopening
+    /// `preventDefault()` decisions read committed key hooks, and a focus change reopening
     /// a light-dismissed `[popover]` (whose `toggle` Chromium fires in a later task) must not be
     /// undone by that late close. A change seen at a key down always happened in an earlier task
     /// (close watchers act after it); one seen at a focus change happened before it (the
@@ -243,7 +243,7 @@ impl RootEventDelegator {
             st.tracker.has_active_of::<TextInput>(TextInputEvent::Submit) || st.input_count > 0;
         let want_keydown = !self.suspended
             && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
-                || !st.active_shortcuts.is_empty()
+                || st.global_key_target_count > 0
                 || want_submit
                 || !self.key_hooks.is_empty());
         let want_pointer_core = st.capture_count > 0

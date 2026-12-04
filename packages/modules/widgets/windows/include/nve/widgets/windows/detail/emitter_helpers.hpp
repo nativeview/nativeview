@@ -12,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include <nve/adaptive_paint/nve_adaptive_paint_tables.generated.h>
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/scene_reader.hpp>

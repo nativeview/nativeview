@@ -56,6 +56,7 @@ members = [
     "packages/tools/scaffold",
     "packages/modules/accessibility",
     "packages/modules/accessibility/windows",
+    "packages/modules/adaptive-paint",
     "packages/modules/app-scene",
     "packages/modules/app-scene/web",
     "packages/modules/blur",
@@ -101,6 +102,8 @@ members = [
     "packages/modules/progress/skia",
     "packages/modules/progress/web",
     "packages/modules/secure-store",
+    "packages/modules/shortcuts",
+    "packages/modules/shortcuts/web",
     "packages/modules/storage",
     "packages/modules/svg",
     "packages/modules/svg/macros",
@@ -209,6 +212,7 @@ nve-backend-web = { version = "0.1.0", path = "packages/backends/web" }
 nve-backend-web-runtime = { version = "0.1.0", path = "packages/backends/web-runtime" }
 nve-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
 nve-accessibility-windows = { version = "0.1.0", path = "packages/modules/accessibility/windows" }
+nve-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
 nve-app-scene = { version = "0.1.0", path = "packages/modules/app-scene" }
 nve-app-scene-web = { version = "0.1.0", path = "packages/modules/app-scene/web" }
 nve-blur = { version = "0.1.0", path = "packages/modules/blur" }
@@ -254,6 +258,8 @@ nve-progress = { version = "0.1.0", path = "packages/modules/progress" }
 nve-progress-skia = { version = "0.1.0", path = "packages/modules/progress/skia" }
 nve-progress-web = { version = "0.1.0", path = "packages/modules/progress/web" }
 nve-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
+nve-shortcuts = { version = "0.1.0", path = "packages/modules/shortcuts" }
+nve-shortcuts-web = { version = "0.1.0", path = "packages/modules/shortcuts/web" }
 nve-svg = { version = "0.1.0", path = "packages/modules/svg" }
 nve-svg-macros = { version = "0.1.0", path = "packages/modules/svg/macros" }
 nve-svg-skia = { version = "0.1.0", path = "packages/modules/svg/skia" }

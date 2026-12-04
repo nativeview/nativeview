@@ -5,9 +5,8 @@ use core::fmt::Write as _;
 
 use nve_tables::tables::{
     DebugId, DragDrop, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay, OverlayFlags,
-    PointerCaptureMode, PointerEvents, Scroll, StreamBoundary, TextContent, TextInput, Transform,
-    Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
-    NVE_SUSPENSE_ATTR,
+    PointerCaptureMode, PointerEvents, Scroll, TextContent, TextInput, Transform, Typography,
+    Visibility, Visual,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -40,8 +39,8 @@ pub(crate) fn effective_tab_index(
     (focusable && !disabled && !native_focusable).then_some(0)
 }
 
-/// Emits shared core HTML attributes (`DebugId`, `StreamBoundary`, `Link`, `TextInput`,
-/// `Interaction`, `Accessibility`) for a single `NodeStore` node, used by both
+/// Emits shared core HTML attributes (`DebugId`, `Link`, `TextInput`, `Interaction`,
+/// `Accessibility`) for a single `NodeStore` node, used by both
 /// [`crate::WebBackend::render_ssr`] and [`WebStoreRenderer::render_ssr`].
 pub(crate) fn write_core_ssr_attrs(
     store: &NodeStore,
@@ -63,19 +62,6 @@ pub(crate) fn write_core_ssr_attrs(
         let slot_s = dbg.slot();
         if !slot_s.is_empty() {
             write_attr("slot", slot_s, out);
-        }
-    }
-    if let Some(boundary) = store.try_row::<StreamBoundary>(id) {
-        for (name, val) in [
-            (NVE_STREAM_SLOT_ATTR, boundary.stream_slot()),
-            (NVE_SUSPENSE_ATTR, boundary.suspense()),
-        ] {
-            if !val.is_empty() {
-                write_attr(name, val, out);
-            }
-        }
-        if let Some(role) = boundary.slot_role() {
-            write_attr(NVE_STREAM_SLOT_ROLE_ATTR, role.as_attr(), out);
         }
     }
     let mut has_href = false;

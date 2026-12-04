@@ -3,14 +3,14 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use nve_abi::NodeId;
-use nve_backend_web::events::WebEventState;
 use nve_engine::{resolve_focus_recovery, snapshot_focus_anchor, FocusAnchor};
+use nve_shortcuts::{
+    ActiveShortcuts, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutBindings, ShortcutInput,
+    ShortcutRegistry, ShortcutSpec, Shortcuts,
+};
 use nve_store::{ChangeSet, NodeStore};
 use nve_tables::interaction::FocusModality;
-use nve_tables::tables::{register_core_tables, Interaction, ShortcutBindings, Shortcuts};
-use nve_tables::{
-    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
-};
+use nve_tables::tables::{register_core_tables, Interaction};
 
 fn build_registry(count: usize) -> ShortcutRegistry {
     let mut reg = ShortcutRegistry::new();
@@ -59,7 +59,7 @@ fn bench_shortcuts(c: &mut Criterion) {
         });
     });
 
-    // Populate a NodeStore with 32 active PackedShortcutRules and sync into WebEventState.
+    // Populate a NodeStore with 32 active PackedShortcutRules and sync into ActiveShortcuts.
     let reg_32 = build_registry(32);
     let mut packed = Vec::new();
     reg_32.collect_active_packed(&mut packed);
@@ -73,12 +73,12 @@ fn bench_shortcuts(c: &mut Criterion) {
         tx.set_children(NodeId::ROOT, &[host]);
         tx.commit_into(&mut changes);
     }
-    let mut web_events = WebEventState::new();
-    web_events.sync(&store, &changes, |_, _, _| {});
+    let mut active_shortcuts = ActiveShortcuts::new();
+    active_shortcuts.sync(&store, &changes);
 
     c.bench_function("web_matches_prevent_default_shortcut_32_bindings", |b| {
         b.iter(|| {
-            black_box(web_events.matches_prevent_default_shortcut(
+            black_box(active_shortcuts.matches_prevent_default(
                 black_box(&hit_input),
                 black_box(PlatformKeyStyle::Apple),
             ))

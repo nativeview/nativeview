@@ -2,11 +2,10 @@ use nve_tables::TestIdExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
-use nve_backend_web::events::WebEventState;
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
+use nve_shortcuts::{ActiveShortcuts, ShortcutBindings, Shortcuts};
 use nve_store::NveTable;
-use nve_tables::tables::{ShortcutBindings, Shortcuts};
 use nve_tables::{FocusModality, LayoutDirection};
 use nve_ui::{
     use_shortcut, Dialog, FocusScope, FocusableEntry, ModFlags, Orientation, PhysicalKeyCode,
@@ -89,15 +88,15 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     }
     assert_eq!(total_rules, 3, "root scope should publish Cmd+K, /, and Cmd+O (closed keep_mounted dialog omitted)");
 
-    let mut web_events = WebEventState::new();
-    web_events.sync(store, surface.last_changes(), |_, _, _| {});
+    let mut active_shortcuts = ActiveShortcuts::new();
+    active_shortcuts.sync(store, surface.last_changes());
     let cyrillic_k = ShortcutInput {
         key: "л",
         code: "KeyK",
         meta: true,
         ..Default::default()
     };
-    assert!(web_events.matches_prevent_default_shortcut(&cyrillic_k, PlatformKeyStyle::Apple));
+    assert!(active_shortcuts.matches_prevent_default(&cyrillic_k, PlatformKeyStyle::Apple));
 
     // 2. Dispatch Cyrillic Cmd+K targeting NodeId::ROOT (unfocused!) -> falls back to Shortcuts owner!
     let mut batch = EventBatchBuf::new();
@@ -153,9 +152,9 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     );
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = surface.reconcile(FrameId(2));
-    web_events.sync(surface.store(), surface.last_changes(), |_, _, _| {});
+    active_shortcuts.sync(surface.store(), surface.last_changes());
     assert!(
-        !web_events.matches_prevent_default_shortcut(&cyrillic_k, PlatformKeyStyle::Apple),
+        !active_shortcuts.matches_prevent_default(&cyrillic_k, PlatformKeyStyle::Apple),
         "open modal dialog must block background Cmd+K in published Shortcuts table"
     );
 

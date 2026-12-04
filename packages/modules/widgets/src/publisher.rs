@@ -6,11 +6,10 @@ use nve_abi::{
     slab_ptr, ByteLen, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView, SceneFact,
     NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NVE_RUNTIME_SCHEMA_HASH,
 };
+use nve_adaptive_paint::{AdaptivePaint, SystemColor};
 use nve_hash::Key64;
 use nve_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
-use nve_tables::tables::{
-    AdaptivePaint, Display, Image, ImageSrc, ImageSrcView, Layout, SystemColor,
-};
+use nve_tables::tables::{Display, Image, ImageSrc, ImageSrcView, Layout};
 
 use crate::producer::{BudgetKind, WidgetError};
 

@@ -1,4 +1,4 @@
-//! `Interaction`, `Accessibility`, `DebugId`, and `StreamBoundary` sparse tables.
+//! `Interaction`, `Accessibility`, and `DebugId` sparse tables.
 
 use nve_store::{NveTable, Res, Str, WordEnum};
 
@@ -68,7 +68,7 @@ pub struct Interaction {
     #[effect(semantics, events)]
     pub roving_focus_group: bool,
     /// Receives fallback global `KeyDown` events when no focused ancestor handles them (e.g.
-    /// `Shortcuts`, command palettes, media key handlers) without requiring a `Shortcuts` row.
+    /// global shortcut providers, command palettes, media key handlers) without a table-specific fallback.
     #[effect(semantics, events)]
     pub global_key_target: bool,
     #[effect(paint)]
@@ -472,64 +472,6 @@ pub struct DebugId {
     pub slot: Str,
 }
 
-/// DOM attribute marking a pending Declarative Shadow DOM streaming slot root
-/// (`<slot name="nve-slot-{id}">` in the streaming SSR shell).
-pub const NVE_STREAM_SLOT_ATTR: &str = "data-nve-stream-slot";
-
-/// DOM attribute marking a `<QuerySuspense>` boundary container whose direct children swap from
-/// the pending stream slot to resolved content.
-pub const NVE_SUSPENSE_ATTR: &str = "data-nve-suspense";
-
-/// DOM attribute distinguishing replaceable output slots from stable input slots.
-pub const NVE_STREAM_SLOT_ROLE_ATTR: &str = "data-nve-slot-role";
-
-/// Role of a streaming slot boundary ([`NVE_STREAM_SLOT_ROLE_ATTR`]); `None` on the column means
-/// "not a stream slot" (no attribute emitted).
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
-pub enum StreamSlotRole {
-    /// Replaceable async/live output slot (receives out-of-order Light DOM chunks).
-    #[default]
-    Output = 0,
-    /// Stable input slot hosting active `<Form>` / `<input>` controls (never overwritten live).
-    Input = 1,
-}
-
-impl StreamSlotRole {
-    /// The [`NVE_STREAM_SLOT_ROLE_ATTR`] value.
-    #[inline]
-    pub const fn as_attr(self) -> &'static str {
-        match self {
-            Self::Output => "output",
-            Self::Input => "input",
-        }
-    }
-
-    /// Parses an [`NVE_STREAM_SLOT_ROLE_ATTR`] value; unknown values are `None`.
-    #[inline]
-    pub fn from_attr(value: &str) -> Option<Self> {
-        match value {
-            "output" => Some(Self::Output),
-            "input" => Some(Self::Input),
-            _ => None,
-        }
-    }
-}
-
-/// Streaming SSR boundary markers ([`NVE_STREAM_SLOT_ATTR`], [`NVE_SUSPENSE_ATTR`],
-/// [`NVE_STREAM_SLOT_ROLE_ATTR`]) consumed by web streaming shell rendering, slot resolution
-/// checks, and structural hydration.
-#[derive(NveTable)]
-#[nve_table(name = "nve.stream_boundary", storage = "sparse", flags = "publish")]
-pub struct StreamBoundary {
-    #[effect(semantics)]
-    pub stream_slot: Str,
-    #[effect(semantics)]
-    pub suspense: Str,
-    #[effect(semantics)]
-    pub slot_role: Option<StreamSlotRole>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -566,5 +508,18 @@ mod tests {
         assert!(row.captures_text_keys());
         assert!(!row.roving_focus_group());
         assert!(row.global_key_target());
+    }
+
+    #[test]
+    fn resolve_focus_visible_matrix_matches_w3c_semantics() {
+        use crate::{resolve_focus_visible, FocusModality};
+        assert!(resolve_focus_visible(FocusModality::Pointer, FocusModality::Pointer, true));
+        assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, true));
+        assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, true));
+        assert!(!resolve_focus_visible(FocusModality::Pointer, FocusModality::Keyboard, false));
+        assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, false));
+        assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Keyboard, false));
+        assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, false));
+        assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Programmatic, false));
     }
 }

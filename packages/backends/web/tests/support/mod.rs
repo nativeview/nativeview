@@ -3,10 +3,9 @@
 
 #![allow(dead_code)]
 
-use nve_backend_web::{WebBackend, WebTableSystem};
-use nve_tables::tables::{
-    Accessibility, AriaRole, StreamBoundary, TextContent, Typography, Visual,
-};
+use nve_backend_web::html::write_attr as push_attr;
+use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
+use nve_tables::tables::{Accessibility, AriaRole, TextContent, Typography, Visual};
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, Str, TableSlot, Transaction};
 
@@ -30,9 +29,63 @@ impl WebTableSystem for TagOverrideSystem {
     }
 }
 
+/// 3P streaming boundary test table exercising `WebTableCaps::SSR_SLOT` without module deps.
+#[derive(NveTable)]
+#[nve_table(name = "test.stream_marker", storage = "sparse", flags = "publish")]
+pub struct TestStreamMarker {
+    #[effect(semantics)]
+    stream_slot: Str,
+    #[effect(semantics)]
+    suspense: Str,
+}
+
+pub struct TestStreamMarkerSystem;
+
+impl WebTableSystem for TestStreamMarkerSystem {
+    fn slot(&self) -> TableSlot {
+        TestStreamMarker::slot()
+    }
+
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_SLOT
+    }
+
+    fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        store
+            .try_row::<TestStreamMarker>(node)
+            .map(|r| r.stream_slot())
+            .filter(|s| !s.is_empty())
+    }
+
+    fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool {
+        store
+            .try_row::<TestStreamMarker>(node)
+            .is_some_and(|r| !r.suspense().is_empty())
+    }
+
+    fn write_ssr_attrs(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) {
+        let Some(row) = store.try_row::<TestStreamMarker>(node) else {
+            return;
+        };
+        if !row.stream_slot().is_empty() {
+            push_attr("data-nve-stream-slot", row.stream_slot(), out);
+        }
+        if !row.suspense().is_empty() {
+            push_attr("data-nve-suspense", row.suspense(), out);
+        }
+    }
+}
+
 pub fn web() -> WebBackend {
     let mut web = WebBackend::new();
     web.register_table_system(TagOverrideSystem);
+    web.register_table_system(TestStreamMarkerSystem);
     web
 }
 
@@ -73,13 +126,13 @@ pub fn tagged(tx: &mut Transaction<'_>, id: u32, tag: &str) -> NodeId {
 
 pub fn suspense(tx: &mut Transaction<'_>, id: u32, slot: &str) -> NodeId {
     let n = node(tx, id);
-    tx.edit::<StreamBoundary>(n).suspense(slot);
+    tx.edit::<TestStreamMarker>(n).suspense(slot);
     n
 }
 
 pub fn stream_slot(tx: &mut Transaction<'_>, id: u32, slot: &str) -> NodeId {
     let n = node(tx, id);
-    tx.edit::<StreamBoundary>(n).stream_slot(slot);
+    tx.edit::<TestStreamMarker>(n).stream_slot(slot);
     n
 }
 

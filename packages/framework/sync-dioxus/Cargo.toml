@@ -9,6 +9,7 @@ description = "Dioxus 0.7 reactive multiplayer/SDUI bridge, dense recycled slot-
 nve-sync = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-tables = { workspace = true }
+nve-web-html = { workspace = true, features = ["dioxus"] }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }

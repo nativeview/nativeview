@@ -178,6 +178,10 @@ pub struct WebKeyContext {
     /// remote's vendor Back): the app consuming it then suppresses the browser default, like
     /// `Escape` ([`should_prevent_default_close_key`]).
     pub close_request: bool,
+    /// Set by a pass-through interceptor (e.g. `nve-shortcuts-web`) that wants the browser's
+    /// default action suppressed synchronously (`ev.prevent_default()`) while still dispatching
+    /// `KeyDown` to the app.
+    pub prevent_default: bool,
     /// Mount root of the surface this key is scoped to (shared with the listener: no JS handle
     /// is cloned per key).
     #[cfg(target_arch = "wasm32")]
@@ -277,7 +281,15 @@ impl WebKeyHooks {
         if !outcome.is_consumed() {
             outcome = match app() {
                 consumed @ Some(false) => Self::app_consumed(key, &cx, consumed),
-                _ => DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx),
+                _ => {
+                    let def =
+                        DefaultActionChain::run_default_shared(&self.default_actions, &ev, &mut cx);
+                    if def == Disposition::PassThrough && cx.prevent_default {
+                        Disposition::ConsumedPreventDefault
+                    } else {
+                        def
+                    }
+                }
             };
         }
         *self.batch.borrow_mut() = batch;
@@ -285,12 +297,15 @@ impl WebKeyHooks {
     }
 
     /// The outcome of a key down the app consumed: [`Disposition::ConsumedPreventDefault`] for a
-    /// close key ([`should_prevent_default_close_key`]), else [`Disposition::Consumed`];
+    /// close key ([`should_prevent_default_close_key`]) or when a pass-through interceptor marked
+    /// [`WebKeyContext::prevent_default`], else [`Disposition::Consumed`];
     /// [`Disposition::PassThrough`] when it did not (`unconsumed != Some(false)`).
     fn app_consumed(key: &WebKeyDown<'_>, cx: &WebKeyContext, unconsumed: Option<bool>) -> Disposition {
         if unconsumed != Some(false) {
             Disposition::PassThrough
-        } else if should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed) {
+        } else if cx.prevent_default
+            || should_prevent_default_close_key(key.key, cx.close_request, key.flags(), unconsumed)
+        {
             Disposition::ConsumedPreventDefault
         } else {
             Disposition::Consumed
@@ -464,6 +479,7 @@ mod wasm {
                 is_multiline_input,
                 owned_arrows,
                 close_request: false,
+                prevent_default: false,
                 surface_root: Some(Rc::clone(surface)),
             },
         };
@@ -496,22 +512,6 @@ mod wasm {
             return Some(false);
         }
 
-        let shortcut_input = nve_tables::ShortcutInput {
-            key: down.key,
-            code: down.code,
-            key_code: down.key_code,
-            meta: flags.meta(),
-            ctrl: flags.ctrl(),
-            shift: flags.shift(),
-            alt: flags.alt(),
-            repeat: down.repeat,
-            is_composing: down.is_composing,
-            in_text_input: down.in_text_input,
-        };
-        let shortcut_prevent = {
-            let st = sinks.state.borrow();
-            st.matches_prevent_default_shortcut(&shortcut_input, st.platform_key_style)
-        };
         let key_hit =
             sinks.find(chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
         let nearest_summary_matches = key_hit.is_some_and(|(_, key_el)| {
@@ -536,7 +536,7 @@ mod wasm {
             down.cx.owned_arrows,
             key_hit.is_some(),
         );
-        if shortcut_prevent || widget_prevent {
+        if widget_prevent {
             ev.prevent_default();
         }
         let target_id = key_hit.or_else(|| chain.first()).map_or(NodeId::ROOT, |&(id, _)| id);

@@ -80,6 +80,7 @@ multi-window = ["nve-backend-web-runtime/multi-window"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-shortcuts-web = { workspace = true }
 nve-system-env = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }

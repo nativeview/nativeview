@@ -24,6 +24,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
+        .package(path: "../adaptive-paint"),
         .package(path: "../media-fit"),
         .package(path: "../image"),
         .package(path: "../svg"),
@@ -63,6 +64,7 @@ let package = Package(
                 "CNveWidgetsScene",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NveAdaptivePaintApple", package: "adaptive-paint"),
                 .product(name: "NveMediaFit", package: "media-fit"),
                 .product(name: "NveImageApple", package: "image"),
                 .product(name: "NveSvgApple", package: "svg"),
@@ -81,6 +83,7 @@ let package = Package(
                 "CNveWidgetsScene",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NveAdaptivePaintApple", package: "adaptive-paint"),
                 .product(name: "NveMediaFit", package: "media-fit"),
                 .product(name: "NveImageApple", package: "image"),
                 .product(name: "NveSvgApple", package: "svg"),

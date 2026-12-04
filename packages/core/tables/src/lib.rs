@@ -18,8 +18,6 @@ pub mod paint;
 pub mod semantics;
 pub use semantics::query as semantics_query;
 pub mod test_id;
-pub mod shortcuts;
-pub use shortcuts::keys as shortcuts_keys;
 pub mod snapshots;
 pub mod style;
 pub use style::ext as style_ext;
@@ -62,13 +60,6 @@ pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
     stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
 };
-pub use shortcuts::{
-    KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
-    ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
-};
-pub use shortcuts_keys::{
-    KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
-};
 pub use snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,
     apply_patch_view_to_layout, apply_patch_view_to_layout_ext, apply_patch_view_to_visual,
@@ -77,11 +68,10 @@ pub use snapshots::{
 pub use style_ext::StylePatchExt;
 pub use test_id::TestIdExt;
 pub use tables::{
-    AdaptivePaint, Alignment, ContainerType, Display, FlexWrap, ImageSampling, Isolation,
+    Alignment, AriaSortDirection, ContainerType, Display, FlexWrap, ImageSampling, Isolation,
     OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags, OverlayLayer,
-    OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side,
-    AriaSortDirection, SystemColor, TableSemantics, TableSortDirection, TextAlign, UserSelect,
-    is_translucent_opacity,
+    OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, Side, TableSemantics,
+    TableSortDirection, TextAlign, UserSelect, is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

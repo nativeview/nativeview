@@ -33,6 +33,7 @@ nve-svg-skia = { workspace = true }
 nve-interop = { workspace = true }
 nve-layout-yoga = { workspace = true }
 nve-runtime = { workspace = true }
+nve-shortcuts = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

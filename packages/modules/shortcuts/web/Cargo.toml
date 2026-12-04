@@ -1,0 +1,26 @@
+[package]
+name = "nve-shortcuts-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web backend plugin (`WebTableSystem` + `InputInterceptor`) syncing `nve.shortcuts` for synchronous browser `preventDefault()` with zero coupling inside `nve-backend-web`."
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-backend-web = { workspace = true }
+nve-engine = { workspace = true }
+nve-shortcuts = { workspace = true }
+nve-store = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { workspace = true, features = ["Navigator", "Window"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "shortcuts_web_bench"
+harness = false
+
+[lints]
+workspace = true

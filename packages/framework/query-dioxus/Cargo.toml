@@ -11,6 +11,7 @@ nve-query = { workspace = true }
 nve-timer = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-ui = { workspace = true }
+nve-web-html = { workspace = true, features = ["dioxus"] }
 bytes = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }

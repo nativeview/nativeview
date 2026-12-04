@@ -55,6 +55,7 @@ pub use nve_example_issues_client::register_web_systems as register_issues_web_s
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
     nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
+    let _ = nve_shortcuts_web::install_shortcuts_web(backend);
     backend
         .register_table_system(nve_image_web::ImageWebSystem)
         .register_table_system(nve_canvas_web::CanvasWebSystem::new())

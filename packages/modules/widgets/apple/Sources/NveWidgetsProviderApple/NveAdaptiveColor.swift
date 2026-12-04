@@ -1,5 +1,8 @@
 import Foundation
+import NveAdaptivePaintApple
 import NveHost
+
+public typealias NveSystemColor = NveAdaptivePaintTables.Values.SystemColor
 #if canImport(SwiftUI)
 import SwiftUI
 #endif

@@ -26,8 +26,9 @@ impl WebTableCaps {
     pub const STYLE: Self = Self(1 << 4);
     pub const STRUCTURAL_CSS: Self = Self(1 << 5);
     pub const REMOVE_NODE: Self = Self(1 << 6);
+    pub const SSR_SLOT: Self = Self(1 << 7);
     /// Conservative mask enabling every capability flag.
-    pub const ALL: Self = Self(0x7F);
+    pub const ALL: Self = Self(0xFF);
 
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
@@ -82,6 +83,15 @@ pub trait WebTableSystem: Send + Sync + 'static {
 
     /// Emits SSR inner HTML into `out`. Returning `true` suppresses normal child traversal.
     fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool { false }
+
+    /// Optional Declarative Shadow DOM streaming slot ID if `node` opens a `<slot>` boundary.
+    ///
+    /// Systems overriding this or [`Self::is_ssr_stream_wrapper`] MUST include
+    /// [`WebTableCaps::SSR_SLOT`] in [`Self::capabilities`].
+    fn ssr_stream_slot<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> { None }
+
+    /// Whether `node` is a transparent streaming boundary wrapper for HTML5 placement hygiene.
+    fn is_ssr_stream_wrapper(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
 
     /// Emits extra inline CSS declarations into `out` (e.g. `backdrop-filter:...;`).
     fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {}
@@ -141,6 +151,7 @@ pub struct WebTableRegistry {
     style_providers: u128,
     structural_css: u128,
     remove_node: u128,
+    ssr_slot: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -161,6 +172,7 @@ impl WebTableRegistry {
             style_providers: 0,
             structural_css: 0,
             remove_node: 0,
+            ssr_slot: 0,
             revision: 0,
         }
     }
@@ -183,6 +195,7 @@ impl WebTableRegistry {
         self.style_providers = (self.style_providers & !bit) | if caps.contains(WebTableCaps::STYLE) { bit } else { 0 };
         self.structural_css = (self.structural_css & !bit) | if caps.contains(WebTableCaps::STRUCTURAL_CSS) { bit } else { 0 };
         self.remove_node = (self.remove_node & !bit) | if caps.contains(WebTableCaps::REMOVE_NODE) { bit } else { 0 };
+        self.ssr_slot = (self.ssr_slot & !bit) | if caps.contains(WebTableCaps::SSR_SLOT) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
@@ -213,6 +226,35 @@ impl WebTableRegistry {
     #[inline]
     pub fn owns_children(&self, store: &NodeStore, node: NodeId) -> bool {
         self.owns_children != 0 && (store.node_tables(node).raw() & self.owns_children) != 0
+    }
+
+    /// Resolves `node`'s streaming SSR slot ID across registered [`WebTableCaps::SSR_SLOT`] plugins.
+    #[inline]
+    pub fn ssr_stream_slot<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        let mask = self.ssr_slot;
+        if mask == 0 {
+            return None;
+        }
+        let active = store.node_tables(node).raw() & mask;
+        if active == 0 {
+            return None;
+        }
+        self.find_map_in_mask(active, |sys| sys.ssr_stream_slot(store, node))
+    }
+
+    /// Whether any registered [`WebTableCaps::SSR_SLOT`] plugin marks `node` as a transparent
+    /// streaming boundary wrapper.
+    #[inline]
+    pub fn is_ssr_stream_wrapper(&self, store: &NodeStore, node: NodeId) -> bool {
+        let mask = self.ssr_slot;
+        if mask == 0 {
+            return false;
+        }
+        let active = store.node_tables(node).raw() & mask;
+        active != 0
+            && self
+                .find_map_in_mask(active, |sys| sys.is_ssr_stream_wrapper(store, node).then_some(()))
+                .is_some()
     }
 
     /// Invokes `f` for each plugin in `mask` in descending `priority()` order, fast-pathing 0/1-bit masks.

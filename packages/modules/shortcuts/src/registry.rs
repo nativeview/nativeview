@@ -4,10 +4,8 @@
 //! - [`ShortcutRegistry::resolve`] (UI dispatch in `nve-ui`), and
 //! - `WebEventState::matches_prevent_default_shortcut` (synchronous Web `preventDefault()`).
 
-pub mod keys;
-
-use keys::{KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle};
-use crate::tables::resources::MAX_SHORTCUT_BINDINGS;
+use crate::bindings::MAX_SHORTCUT_BINDINGS;
+use crate::keys::{KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle};
 
 /// Typed handle identifying a mounted shortcut scope (`#[repr(transparent)]`).
 #[repr(transparent)]

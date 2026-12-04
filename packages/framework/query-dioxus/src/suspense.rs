@@ -11,9 +11,10 @@ use dioxus_core::{
 use dioxus_core_macro::{component, Props};
 use nve_dioxus::rsx;
 use nve_dioxus::prelude::dioxus_elements;
-pub use nve_dioxus::NVE_SUSPENSE_ATTR;
-use nve_dioxus::{ErrorBoundary, ErrorFallback, NveStreamSlot, UiErrorReport};
+use nve_dioxus::{ErrorBoundary, ErrorFallback, UiErrorReport};
 use nve_query::{QueryHandle, QueryMode};
+pub use nve_web_html::NVE_SUSPENSE_ATTR;
+use nve_web_html::{suspense_boundary_attr, NveStreamSlot};
 
 use crate::bridge::DioxusQueryBridge;
 
@@ -382,7 +383,7 @@ pub fn QuerySuspense(
     if nested_ssr {
         return rsx! {
             view {
-                "data-nve-suspense": "{slot_id}",
+                nve_table: suspense_boundary_attr(slot_id.clone()),
                 ErrorBoundary {
                     fallback: error_fallback,
                     on_error: move |report: UiErrorReport| {
@@ -408,7 +409,7 @@ pub fn QuerySuspense(
 
     rsx! {
         view {
-            "data-nve-suspense": "{slot_id}",
+            nve_table: suspense_boundary_attr(slot_id.clone()),
             SuspenseBoundary {
                 fallback: move |ctx: SuspenseContext| {
                     if let (Some(reg), Some(key)) = (&registry_for_fb, boundary_key) {

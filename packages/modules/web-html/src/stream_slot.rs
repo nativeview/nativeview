@@ -1,0 +1,49 @@
+//! Declarative Shadow DOM `<slot>` streaming marker component ([`NveStreamSlot`] / [`SuspenseSlot`])
+//! and [`suspense_boundary_attr`] writing [`StreamBoundary`] directly via `nve_table`
+//! (`feature = "dioxus"`).
+
+use dioxus_core::Element;
+use dioxus_core_macro::{component, Props};
+use nve_dioxus::prelude::dioxus_elements;
+use nve_dioxus::{rsx, table_attr, TableAttr, TypedStyle};
+
+use crate::stream_boundary::{StreamBoundary, StreamSlotRole};
+
+/// Builds a value-keyed [`TableAttr`] attaching `StreamBoundary { suspense: slot_id }` to a node.
+#[inline]
+pub fn suspense_boundary_attr(slot_id: impl Into<String>) -> TableAttr {
+    table_attr::<StreamBoundary, _>(slot_id.into(), |tx, node, id| {
+        tx.edit::<StreamBoundary>(node).suspense(id);
+    })
+}
+
+/// Declarative async/streaming slot boundary emitting [`StreamBoundary`] (`data-nve-stream-slot` +
+/// `data-nve-slot-role`) around fallback children so `nve-backend-web` + `StreamBoundaryWebSystem`
+/// emit `<slot name="nve-slot-{slot_id}">...</slot>` inside Declarative Shadow DOM during Stage-1
+/// SSR and stream Light DOM replacements out-of-order.
+#[component]
+pub fn NveStreamSlot(
+    slot_id: String,
+    #[props(default = StreamSlotRole::Output)] role: StreamSlotRole,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    children: Element,
+) -> Element {
+    let boundary_attr = table_attr::<StreamBoundary, _>((slot_id, role), |tx, node, (id, r)| {
+        tx.edit::<StreamBoundary>(node)
+            .stream_slot(id)
+            .slot_role(Some(*r));
+    });
+    rsx! {
+        view {
+            test_id: test_id,
+            nve_table: boundary_attr,
+            nve_style: nve_style,
+            {children}
+        }
+    }
+}
+
+/// Ergonomic alias for [`NveStreamSlot`] (`SuspenseSlot { slot_id: "feed", ... }`).
+pub use self::NveStreamSlot as SuspenseSlot;
+pub use self::NveStreamSlotProps as SuspenseSlotProps;

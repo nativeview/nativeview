@@ -21,7 +21,7 @@ use nve_query_dioxus::prelude::*;
 use nve_ssr::{
     SsrError, SsrLocalPool, SsrLocalPoolConfig, SsrPageOptions, StreamPlan, generate_csp_nonce,
 };
-use nve_web_html::{HtmlSemantics, SemanticElement};
+use nve_web_html::{HtmlSemantics, NveStreamSlot, SemanticElement};
 
 use support::*;
 

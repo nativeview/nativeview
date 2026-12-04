@@ -9,8 +9,8 @@ use nve_abi::{
     DragDropEvent, EventEnum, EventId, EventSet, InteractionEvent, LayoutEvent, ScrollEvent,
     TextInputEvent,
 };
-use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, Shortcuts, TextInput};
-use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore, NveTable, TableSlot, TableStorage, Transaction};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, TextInput};
+use nve_store::{ChangeSet, HasEvents, NodeId, NodeStore, NveTable, TableSlot, Transaction};
 
 use crate::table_attr::{TableAttr, TableWriter};
 
@@ -70,11 +70,10 @@ impl NveMutationWriter {
         None
     }
 
-    /// Resolves a live fallback global-key target (`Interaction::global_key_target` or sparse
-    /// [`Shortcuts`] table) listening to [`InteractionEvent::KeyDown`] (zero allocations; O(1)
-    /// single-branch fast path when no `global_key_target` or `Shortcuts` nodes exist).
+    /// Resolves a live fallback global-key target (`Interaction::global_key_target`) listening to
+    /// [`InteractionEvent::KeyDown`] (zero allocations; O(1) single-branch fast path when no
+    /// `global_key_target` nodes exist).
     pub fn resolve_shortcuts_listener(&self) -> Option<ElementId> {
-        let slot = Interaction::slot();
         let bit = InteractionEvent::KeyDown.bit();
         if !self.global_key_targets.is_empty() {
             for &nid in &self.global_key_targets {
@@ -87,18 +86,6 @@ impl NveMutationWriter {
                 {
                     return Some(el_id);
                 }
-            }
-        }
-        let TableStorage {
-            owners, row_count, ..
-        } = self.store.table_storage(Shortcuts::slot())?;
-        for &nid in owners.iter().take(row_count) {
-            if !nid.is_null()
-                && self.store.is_live(nid)
-                && (self.store.node_events_mask(slot, nid) & bit) != 0
-                && let Some(el_id) = self.element_id_of(nid)
-            {
-                return Some(el_id);
             }
         }
         None

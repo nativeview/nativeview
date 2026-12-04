@@ -10,11 +10,11 @@ use nve_abi::{
     Key64, SceneFact, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE,
     NVE_RUNTIME_SCHEMA_HASH,
 };
+use nve_adaptive_paint::{AdaptivePaint, SystemColor};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba};
 use nve_svg::{Svg, SvgPicture};
 use nve_tables::tables::{
-    register_core_tables, AdaptivePaint, Display, Image, ImageSrc, Layout, SystemColor,
-    TextContent, Visual,
+    register_core_tables, Display, Image, ImageSrc, Layout, TextContent, Visual,
 };
 use nve_toggle::{Toggle, ToggleRow};
 use nve_widgets::{

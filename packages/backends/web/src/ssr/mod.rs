@@ -10,7 +10,7 @@ pub mod variants;
 use core::fmt::Write as _;
 
 use nve_abi::Xxh64Hasher;
-use nve_tables::tables::{StreamBoundary, TextContent, TextInput};
+use nve_tables::tables::{TextContent, TextInput};
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NVE_BASE_RESET_CSS};
@@ -221,7 +221,7 @@ impl WebBackend {
         let active = registry.active_mask(store, id);
         let (tag, _ns) = registry.resolve_tag_with_active(store, id, active);
         let wrapped_in_slot = match stream.as_deref_mut() {
-            Some(state) => state.open_slot(store, id, out)?,
+            Some(state) => state.open_slot(registry, store, id, out)?,
             None => false,
         };
         let resolved = sheet.resolve_node_with_active(store, id, registry, active);
@@ -252,7 +252,7 @@ impl WebBackend {
             write_attr("style", &inline, out);
         }
 
-        // Core table attributes: DebugId, StreamBoundary, Link, TextInput, Accessibility, Interaction
+        // Core table attributes: DebugId, Link, TextInput, Accessibility, Interaction
         let id_scope = self.id_scope.as_deref();
         write_core_ssr_attrs(store, id, tag, id_scope, out);
 
@@ -284,7 +284,7 @@ impl WebBackend {
             if let Some(state) = stream.as_deref_mut() {
                 state.ancestor_tags.push(AncestorTag {
                     tag,
-                    is_suspense_wrapper: store.try_row::<StreamBoundary>(id).is_some_and(|b| !b.suspense().is_empty()),
+                    is_suspense_wrapper: registry.is_ssr_stream_wrapper(store, id),
                 });
             }
             if suppressed_children {

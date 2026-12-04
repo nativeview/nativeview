@@ -171,7 +171,6 @@ fn value_sets_reach_swift_and_dart() {
     }
     for set in [
         "CursorKind",
-        "StreamSlotRole",
         "BoxSizing",
         "Direction",
         "InputMode",

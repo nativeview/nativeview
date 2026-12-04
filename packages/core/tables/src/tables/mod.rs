@@ -5,7 +5,6 @@
 //! (SVG, Canvas, Blur, WebView, Video, Camera, WebElement, WebHtml, 3P plugins) define their own
 //! tables in standalone crates under `packages/modules/<cap>/`.
 
-pub mod adaptive_paint;
 pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;
@@ -13,24 +12,18 @@ pub mod layout;
 pub mod media;
 pub mod overlay;
 pub mod resources;
-pub mod shortcuts;
 pub mod table_semantics;
 pub mod visual;
 
 #[cfg(test)]
 mod tests;
 
-pub use adaptive_paint::{
-    AdaptivePaint, AdaptivePaintMut, AdaptivePaintRef, SemanticTone, SystemColor,
-};
 pub use box_shadow::BoxShadow;
 pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
     Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaHasPopup, AriaLive,
     AriaOrientation, AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef,
     Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents,
-    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR, StreamBoundary,
-    StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
@@ -50,11 +43,9 @@ pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
     BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
     GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView, ImageSrc,
-    ImageSrcView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, ShortcutBindings,
-    ShortcutBindingsIter, ShortcutBindingsView, StateRules, StateRulesIter, StateRulesView,
-    MAX_SHORTCUT_BINDINGS,
+    ImageSrcView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules,
+    StateRulesIter, StateRulesView,
 };
-pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
 pub use table_semantics::{
     ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
     TableSemanticsRef, TableSortDirection,
@@ -107,14 +98,11 @@ define_core_tables!(
     Accessibility,
     TableSemantics,
     DebugId,
-    StreamBoundary,
     Link,
     Scroll,
     Image,
     TextInput,
     Overlay,
-    Shortcuts,
-    AdaptivePaint,
 );
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].

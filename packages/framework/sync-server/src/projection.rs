@@ -18,8 +18,9 @@ use nve_backend_web::{
 };
 use nve_server::validate_same_origin_redirect;
 use nve_store::wire::WireEncoder;
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{StreamBoundary, StreamSlotRole};
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable as _};
+use nve_web_html::{StreamBoundary, StreamSlotRole};
+use nve_web_html_web::StreamBoundaryWebSystem;
 
 use crate::SyncServerError;
 
@@ -257,10 +258,13 @@ impl HtmlDsdProjection {
     }
 
     pub fn with_live_flag(
-        backend: WebBackend,
+        mut backend: WebBackend,
         config: HtmlDsdConfig,
         live_active: Arc<AtomicBool>,
     ) -> Self {
+        if backend.table_registry().get(StreamBoundary::slot()).is_none() {
+            backend.table_registry_mut().register(StreamBoundaryWebSystem);
+        }
         live_active.store(false, Ordering::Release);
         Self {
             backend,

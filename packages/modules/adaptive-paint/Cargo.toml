@@ -1,0 +1,40 @@
+[package]
+name = "nve-adaptive-paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NVE adaptive paint capability module: nve.adaptive_paint sparse table, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, and optional TypedStyle integration."
+
+[features]
+default = []
+# Enables `AdaptiveStyleExt` and `StyleExtension` integration on `nve_dioxus::TypedStyle`.
+dioxus = ["dep:nve-dioxus"]
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-store = { workspace = true }
+nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false, optional = true }
+
+[dev-dependencies]
+dioxus-core = { workspace = true }
+nve-tables = { workspace = true }
+nve-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "adaptive_paint_bench"
+harness = false
+
+[[test]]
+name = "typed_style_integration"
+required-features = ["dioxus"]
+
+[lints]
+workspace = true
+
+[package.metadata.nve]
+swift_target = "NveAdaptivePaintApple"
+java_package = "dev.nve.modules.adaptivepaint"
+tables = ["AdaptivePaint"]

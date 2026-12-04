@@ -15,12 +15,14 @@ spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-adaptive-paint = { workspace = true, features = ["dioxus"] }
 nve-charts = { workspace = true }
 nve-codec = { workspace = true }
 nve-date-text = { workspace = true }
 nve-gauge = { workspace = true }
 nve-layout = { workspace = true, optional = true }
 nve-progress = { workspace = true }
+nve-shortcuts = { workspace = true }
 nve-tables = { workspace = true }
 nve-toggle = { workspace = true }
 nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }

@@ -1,33 +1,15 @@
 use std::hint::black_box;
 
+use nve_shortcuts::{
+    KeyMatchKind, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
+    PlatformKeyStyle, ShortcutBindings, ShortcutInput, ShortcutRegistry, ShortcutSpec, Shortcuts,
+    MAX_SHORTCUT_BINDINGS,
+};
 use nve_store::wire::{WireDecoder, WireEncoder};
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
-use nve_tables::tables::{
-    core_realization_order, register_core_tables, ShortcutBindings, Shortcuts, MAX_SHORTCUT_BINDINGS,
-};
-use nve_tables::{
-    resolve_focus_visible, FocusModality, KeyMatchKind, ModFlags, NamedShortcutKey,
-    PackedShortcutRule, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry,
-    ShortcutSpec,
-};
+use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, NveTable, ValidatedWords};
 
 use nve_test_support::count_allocs;
 nve_test_support::install_counting_allocator!();
-
-#[test]
-fn resolve_focus_visible_matrix_matches_w3c_semantics() {
-    // Text inputs always show focus-visible regardless of modality.
-    assert!(resolve_focus_visible(FocusModality::Pointer, FocusModality::Pointer, true));
-    assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, true));
-    assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, true));
-
-    // Non-text controls: Keyboard -> true, Pointer -> false, Programmatic -> follows last_input.
-    assert!(!resolve_focus_visible(FocusModality::Pointer, FocusModality::Keyboard, false));
-    assert!(resolve_focus_visible(FocusModality::Keyboard, FocusModality::Pointer, false));
-    assert!(resolve_focus_visible(FocusModality::Programmatic, FocusModality::Keyboard, false));
-    assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Pointer, false));
-    assert!(!resolve_focus_visible(FocusModality::Programmatic, FocusModality::Programmatic, false));
-}
 
 #[test]
 fn physical_logical_named_shortcuts_handle_international_layouts_ime_and_scopes() {
@@ -209,7 +191,7 @@ fn shortcut_resolve_and_collect_are_strictly_zero_allocation() {
 
 #[test]
 fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
-    register_core_tables();
+    let _ = Shortcuts::slot();
     let rules = vec![
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
             .allow_in_text_input()
@@ -249,7 +231,6 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
 
     // Full NVE2 store wire roundtrip via `Shortcuts` table.
     let mut src = NodeStore::new();
-    src.set_realization_order(core_realization_order());
     let mut changes = ChangeSet::default();
     let n = {
         let mut tx = src.tx();
@@ -264,7 +245,6 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nve2_wire() {
     enc.encode(&src, &changes, &mut frame);
 
     let mut dst = NodeStore::replica();
-    dst.set_realization_order(core_realization_order());
     let mut dec = WireDecoder::default();
     let mut dst_tx = dst.tx();
     dec.apply(&mut dst_tx, &frame).expect("wire decode Shortcuts");

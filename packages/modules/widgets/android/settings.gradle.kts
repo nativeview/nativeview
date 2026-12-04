@@ -19,6 +19,9 @@ rootProject.name = "nve-widgets-android"
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
+    includeBuild("../../adaptive-paint/android") {
+        name = "nve-adaptive-paint-android"
+    }
     includeBuild("../../media-fit/android") {
         name = "nve-media-fit-android"
     }

@@ -6,8 +6,7 @@ use crate::css::Keyword;
 use nve_abi::table::effect;
 use nve_tables::tables::{
     DebugId, DragDrop, Interaction, Link, LinkRel, LinkTarget, Overlay, PointerCaptureMode, Scroll,
-    StreamBoundary, TableSemantics, TextInput, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
-    NVE_SUSPENSE_ATTR,
+    TableSemantics, TextInput,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use wasm_bindgen::JsCast;
@@ -452,14 +451,6 @@ impl WebBackend {
         }
         set_or_remove_attr(el, "data-testid", dbg.map_or("", |d| d.test_id()));
         set_or_remove_attr(el, "slot", dbg.map_or("", |d| d.slot()));
-        let boundary = store.try_row::<StreamBoundary>(id);
-        set_or_remove_attr(el, NVE_STREAM_SLOT_ATTR, boundary.map_or("", |b| b.stream_slot()));
-        set_or_remove_attr(el, NVE_SUSPENSE_ATTR, boundary.map_or("", |b| b.suspense()));
-        set_or_remove_attr(
-            el,
-            NVE_STREAM_SLOT_ROLE_ATTR,
-            boundary.and_then(|b| b.slot_role()).map_or("", |r| r.as_attr()),
-        );
 
         if let Some(link) = store.try_row::<Link>(id) {
             let href = link.href();

@@ -12,6 +12,7 @@ import android.widget.RemoteViews;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.mediafit.generated.NveMediaFitValues;
+import dev.nve.modules.adaptivepaint.generated.NveAdaptivePaintTables;
 import dev.nve.modules.image.generated.NveImageTables;
 import dev.nve.modules.toggle.generated.NveToggleTables;
 import dev.nve.modules.widgets.generated.NveWidgetsTables;
@@ -219,7 +220,7 @@ public final class WidgetRemoteViewsLowerer {
             this.imageTable = reader.findTable(NveImageTables.Image.KEY);
             this.linkTable = reader.findTable(NveTables.Link.KEY);
             this.a11yTable = reader.findTable(NveTables.Accessibility.KEY);
-            this.adaptiveTable = reader.findTable(NveTables.AdaptivePaint.KEY);
+            this.adaptiveTable = reader.findTable(NveAdaptivePaintTables.AdaptivePaint.KEY);
             this.styleTable = reader.findTable(NveWidgetsTables.WidgetStyle.KEY);
             this.actionTable = reader.findTable(NveWidgetsTables.WidgetAction.KEY);
             this.toggleTable = reader.findTable(NveToggleTables.Toggle.KEY);
@@ -369,7 +370,7 @@ public final class WidgetRemoteViewsLowerer {
             } else if ((styleFlags & WidgetTypes.WIDGET_STYLE_ACCENTABLE) != 0) {
                 WidgetAdaptiveColors.applyTextColor(
                         context, rv, R.id.nve_w_text,
-                        WidgetAdaptiveColors.resolveSystemRole(context, NveTables.Values.SystemColor.ACCENT));
+                        WidgetAdaptiveColors.resolveSystemRole(context, NveAdaptivePaintTables.Values.SystemColor.ACCENT));
             }
 
             applyPadding(node, rv, R.id.nve_w_text);
@@ -404,7 +405,7 @@ public final class WidgetRemoteViewsLowerer {
                     context, rv, R.id.nve_w_separator,
                     bg.hasColor()
                             ? bg
-                            : WidgetAdaptiveColors.resolveSystemRole(context, NveTables.Values.SystemColor.BORDER_SUBTLE));
+                            : WidgetAdaptiveColors.resolveSystemRole(context, NveAdaptivePaintTables.Values.SystemColor.BORDER_SUBTLE));
             return new LoweredNode(rv, R.id.nve_w_separator);
         }
 

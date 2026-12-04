@@ -9,6 +9,7 @@ import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveTables;
+import dev.nve.modules.adaptivepaint.generated.NveAdaptivePaintTables;
 
 /**
  * Resolves and applies NVE adaptive colors onto Android {@link RemoteViews} with strict 3-tier
@@ -34,7 +35,7 @@ public final class WidgetAdaptiveColors {
 
     /** Immutable resolved color descriptor for a single background, foreground, or border slot. */
     public static final class ResolvedColor {
-        public static final ResolvedColor NONE = new ResolvedColor(Mode.NONE, NveTables.Values.SystemColor.NONE, 0, 0);
+        public static final ResolvedColor NONE = new ResolvedColor(Mode.NONE, NveAdaptivePaintTables.Values.SystemColor.NONE, 0, 0);
 
         public final Mode mode;
         public final int systemRole;
@@ -76,9 +77,9 @@ public final class WidgetAdaptiveColors {
         final int vRow = reader.rowOf(visualTable, nodeIndex);
         final int fixedRgba = vRow >= 0 ? visualTable.color(vRow, NveTables.Visual.BACKGROUND) : 0;
         final int aRow = reader.rowOf(adaptiveTable, nodeIndex);
-        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.BG_SYSTEM) : 0;
-        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_BG);
-        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_BG) : 0;
+        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveAdaptivePaintTables.AdaptivePaint.BG_SYSTEM) : 0;
+        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_BG);
+        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_BG) : 0;
         return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, false);
     }
 
@@ -93,9 +94,9 @@ public final class WidgetAdaptiveColors {
         final boolean hasFixed = tRow >= 0 && typoTable.isExplicit(tRow, NveTables.Typography.COLOR);
         final int fixedRgba = hasFixed ? typoTable.color(tRow, NveTables.Typography.COLOR) : 0;
         final int aRow = reader.rowOf(adaptiveTable, nodeIndex);
-        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.FG_SYSTEM) : 0;
-        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_FG);
-        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_FG) : 0;
+        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveAdaptivePaintTables.AdaptivePaint.FG_SYSTEM) : 0;
+        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_FG);
+        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_FG) : 0;
         return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, true);
     }
 
@@ -109,9 +110,9 @@ public final class WidgetAdaptiveColors {
         final int vRow = reader.rowOf(visualTable, nodeIndex);
         final int fixedRgba = vRow >= 0 ? visualTable.color(vRow, NveTables.Visual.BORDER_COLOR) : 0;
         final int aRow = reader.rowOf(adaptiveTable, nodeIndex);
-        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.BORDER_SYSTEM) : 0;
-        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_BORDER);
-        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_BORDER) : 0;
+        final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveAdaptivePaintTables.AdaptivePaint.BORDER_SYSTEM) : 0;
+        final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_BORDER);
+        final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveAdaptivePaintTables.AdaptivePaint.DARK_BORDER) : 0;
         return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, false);
     }
 
@@ -129,7 +130,7 @@ public final class WidgetAdaptiveColors {
      */
     public static ResolvedColor resolveSlot(
             Context context, int systemRole, boolean hasDark, int darkRgba, int fixedRgba, boolean isForeground) {
-        if (systemRole != NveTables.Values.SystemColor.NONE) {
+        if (systemRole != NveAdaptivePaintTables.Values.SystemColor.NONE) {
             return resolveSystemRole(context, systemRole);
         }
         if (hasDark) {
@@ -137,11 +138,11 @@ public final class WidgetAdaptiveColors {
                     ? Rgba.toArgb(fixedRgba)
                     : (isForeground ? 0xFF000000 : 0x00000000);
             final int darkArgb = Rgba.toArgb(darkRgba);
-            return new ResolvedColor(Mode.DYNAMIC_PAIR, NveTables.Values.SystemColor.NONE, lightArgb, darkArgb);
+            return new ResolvedColor(Mode.DYNAMIC_PAIR, NveAdaptivePaintTables.Values.SystemColor.NONE, lightArgb, darkArgb);
         }
         if (fixedRgba != 0 && (isForeground || Rgba.a(fixedRgba) != 0)) {
             final int argb = Rgba.toArgb(fixedRgba);
-            return new ResolvedColor(Mode.FIXED, NveTables.Values.SystemColor.NONE, argb, argb);
+            return new ResolvedColor(Mode.FIXED, NveAdaptivePaintTables.Values.SystemColor.NONE, argb, argb);
         }
         return ResolvedColor.NONE;
     }
@@ -174,54 +175,54 @@ public final class WidgetAdaptiveColors {
     }
 
     /**
-     * Resolves one of the 17 {@link NveTables.Values.SystemColor} roles into its Light/Dark ARGB
+     * Resolves one of the 17 {@link NveAdaptivePaintTables.Values.SystemColor} roles into its Light/Dark ARGB
      * pair, sourcing dynamic Material You {@code @android:color/system_*} tones on API 31+.
      */
     public static ResolvedColor resolveSystemRole(Context context, int role) {
         switch (role) {
-            case NveTables.Values.SystemColor.SURFACE_CANVAS:
+            case NveAdaptivePaintTables.Values.SystemColor.SURFACE_CANVAS:
                 return systemPair(context, role, android.R.color.system_neutral1_50, android.R.color.system_neutral1_900,
                         0xFFF1F5F9, 0xFF0F172A);
-            case NveTables.Values.SystemColor.SURFACE_BASE:
+            case NveAdaptivePaintTables.Values.SystemColor.SURFACE_BASE:
                 return systemPair(context, role, android.R.color.system_neutral1_10, android.R.color.system_neutral1_900,
                         0xFFFFFFFF, 0xFF1C1B1F);
-            case NveTables.Values.SystemColor.SURFACE_ELEVATED:
+            case NveAdaptivePaintTables.Values.SystemColor.SURFACE_ELEVATED:
                 return systemPair(context, role, android.R.color.system_neutral1_0, android.R.color.system_neutral1_800,
                         0xFFFFFFFF, 0xFF2B2930);
-            case NveTables.Values.SystemColor.SURFACE_SUBTLE:
+            case NveAdaptivePaintTables.Values.SystemColor.SURFACE_SUBTLE:
                 return systemPair(context, role, android.R.color.system_neutral2_50, android.R.color.system_neutral2_800,
                         0xFFF4F4F5, 0xFF27272A);
-            case NveTables.Values.SystemColor.LABEL_PRIMARY:
+            case NveAdaptivePaintTables.Values.SystemColor.LABEL_PRIMARY:
                 return systemPair(context, role, android.R.color.system_neutral1_900, android.R.color.system_neutral1_50,
                         0xFF0F172A, 0xFFF8FAFC);
-            case NveTables.Values.SystemColor.LABEL_SECONDARY:
+            case NveAdaptivePaintTables.Values.SystemColor.LABEL_SECONDARY:
                 return systemPair(context, role, android.R.color.system_neutral2_700, android.R.color.system_neutral2_200,
                         0xFF475569, 0xFFCBD5E1);
-            case NveTables.Values.SystemColor.LABEL_TERTIARY:
+            case NveAdaptivePaintTables.Values.SystemColor.LABEL_TERTIARY:
                 return systemPair(context, role, android.R.color.system_neutral2_500, android.R.color.system_neutral2_400,
                         0xFF64748B, 0xFF94A3B8);
-            case NveTables.Values.SystemColor.BORDER_SUBTLE:
+            case NveAdaptivePaintTables.Values.SystemColor.BORDER_SUBTLE:
                 return systemPair(context, role, android.R.color.system_neutral2_200, android.R.color.system_neutral2_700,
                         0xFFE2E8F0, 0xFF334155);
-            case NveTables.Values.SystemColor.BORDER_STRONG:
+            case NveAdaptivePaintTables.Values.SystemColor.BORDER_STRONG:
                 return systemPair(context, role, android.R.color.system_neutral2_400, android.R.color.system_neutral2_500,
                         0xFFCBD5E1, 0xFF475569);
-            case NveTables.Values.SystemColor.ACCENT:
+            case NveAdaptivePaintTables.Values.SystemColor.ACCENT:
                 return systemPair(context, role, android.R.color.system_accent1_600, android.R.color.system_accent1_200,
                         0xFF2563EB, 0xFF60A5FA);
-            case NveTables.Values.SystemColor.ON_ACCENT:
+            case NveAdaptivePaintTables.Values.SystemColor.ON_ACCENT:
                 return systemPair(context, role, android.R.color.system_neutral1_0, android.R.color.system_accent1_900,
                         0xFFFFFFFF, 0xFF0F172A);
-            case NveTables.Values.SystemColor.ACCENT_SUBTLE:
+            case NveAdaptivePaintTables.Values.SystemColor.ACCENT_SUBTLE:
                 return systemPair(context, role, android.R.color.system_accent1_100, android.R.color.system_accent1_800,
                         0xFFDBEAFE, 0xFF1E3A8A);
-            case NveTables.Values.SystemColor.SUCCESS:
+            case NveAdaptivePaintTables.Values.SystemColor.SUCCESS:
                 return new ResolvedColor(Mode.SYSTEM, role, 0xFF16A34A, 0xFF4ADE80);
-            case NveTables.Values.SystemColor.WARNING:
+            case NveAdaptivePaintTables.Values.SystemColor.WARNING:
                 return new ResolvedColor(Mode.SYSTEM, role, 0xFFD97706, 0xFFFBBF24);
-            case NveTables.Values.SystemColor.DANGER:
+            case NveAdaptivePaintTables.Values.SystemColor.DANGER:
                 return new ResolvedColor(Mode.SYSTEM, role, 0xFFDC2626, 0xFFF87171);
-            case NveTables.Values.SystemColor.INFO:
+            case NveAdaptivePaintTables.Values.SystemColor.INFO:
                 return new ResolvedColor(Mode.SYSTEM, role, 0xFF0284C7, 0xFF38BDF8);
             default:
                 return ResolvedColor.NONE;

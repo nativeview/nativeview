@@ -27,7 +27,6 @@ pub use app::nve_app;
 pub use app::runtime_app;
 pub mod shared_atom;
 pub mod signal_archive;
-pub mod stream_slot;
 mod surface;
 pub mod render_probe;
 pub mod table_attr;
@@ -65,11 +64,11 @@ pub use nve_abi::{
     DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
 };
 pub use nve_tables::tables::{
-    AdaptivePaint, Alignment, AriaRole, AriaTriState, Display, DragAcceptMask, DragDrop,
-    DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow,
-    OverflowAnchor, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor,
-    TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
+    Alignment, AriaRole, AriaTriState, Display, DragAcceptMask, DragDrop, DragDropEvent,
+    DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow, OverflowAnchor,
+    OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    WordBreak,
 };
 pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch};
 pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
@@ -105,11 +104,6 @@ pub use signal_archive::{
     SignalRegistry, SignalRegistryHandle, SignalSlotId, SignalTableSnapshot, SignalValue,
     SignalValueTag, NVE_SIGNAL_ARCHIVE_MAGIC, NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
 };
-pub use stream_slot::{
-    NveStreamSlot, NveStreamSlotProps, StreamSlotRole, SuspenseSlot, SuspenseSlotProps,
-    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_NAME_PREFIX, NVE_STREAM_SLOT_ROLE_ATTR,
-    NVE_SUSPENSE_ATTR,
-};
 pub use surface::DioxusSurface;
 pub use actions::{PressAction, ToggleAction};
 pub use table_attr::{
@@ -126,9 +120,9 @@ pub use traits::{
     ViewportChangeMask, BUILTIN_TRAIT_COUNT, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
 };
 pub use typed_style::{
-    parse_flex_align, parse_flex_direction, parse_flex_justify, AdaptiveColor, AdaptivePaintSpec,
-    PendingResponsiveRule, PendingStateRule, PendingStylePatch, ShowOn, TypedStyle,
-    NVE_SHOW_ON_ATTR, NVE_TYPED_STYLE_ATTR,
+    parse_flex_align, parse_flex_direction, parse_flex_justify, PendingResponsiveRule,
+    PendingStateRule, PendingStylePatch, ShowOn, StyleExtension, TypedStyle, NVE_SHOW_ON_ATTR,
+    NVE_TYPED_STYLE_ATTR,
 };
 pub use writer::{
     table_listener_attr, DropAccept, DropEffectAttr, NveMutationWriter, StoreMutationTx,
@@ -179,7 +173,6 @@ pub mod prelude {
         throw_error, throw_ui_error, ui_error, CapturedError, ErrorBoundary, ErrorBoundaryProps,
         ErrorBoundaryReset, ErrorContext, ErrorFallback, UiError, UiErrorReport,
     };
-    pub use crate::stream_slot::{NveStreamSlot, StreamSlotRole, SuspenseSlot};
     pub use crate::actions::{PressAction, ToggleAction};
     pub use crate::table_attr::{
         table_attr, table_attr_fn, table_attr_fn_with_clear, TableAttr, TableWriter,
@@ -194,7 +187,7 @@ pub mod prelude {
         TraitScope, TraitStore, TraitSwitch, UiDensity, VerticalSizeClass,
     };
     pub use crate::typed_style::{
-        AdaptiveColor, AdaptivePaintSpec, PendingStylePatch, ShowOn, TypedStyle, NVE_SHOW_ON_ATTR,
+        PendingStylePatch, ShowOn, StyleExtension, TypedStyle, NVE_SHOW_ON_ATTR,
         NVE_TYPED_STYLE_ATTR,
     };
     pub use crate::direct_host::{
@@ -232,11 +225,11 @@ pub mod prelude {
     pub use nve_tables::container::ContainerQuery;
     pub use nve_tables::media::{MediaQuery, ResponsiveRule};
     pub use nve_tables::tables::{
-        AdaptivePaint, AlignSelf, Alignment, ContainerType, Display, DragAcceptMask, DragDrop,
-        DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow,
-        OverflowAnchor, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-        OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor,
-        TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
+        AlignSelf, Alignment, ContainerType, Display, DragAcceptMask, DragDrop, DragDropEvent,
+        DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow, OverflowAnchor,
+        OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
+        PointerCaptureMode, PointerEvents, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+        WordBreak,
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};

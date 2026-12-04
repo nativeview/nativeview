@@ -98,7 +98,10 @@ pub use shortcuts::{
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
 pub use nve_dioxus::TypedStyle;
-pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+pub use surface::{
+    AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
+    SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+};
 #[cfg(feature = "overlays")]
 pub use components::roles::toast_tone;
 pub use components::roles::{
@@ -182,7 +185,10 @@ pub mod prelude {
     };
     #[cfg(feature = "spatial-focus")]
     pub use crate::spatial_focus::*;
-    pub use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+    pub use crate::surface::{
+        AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
+        SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+    };
     pub use crate::theme::{
         use_theme, use_theme_signal, Accent, AppBrand, Appearance, ChartPalette, ColorHex, Theme,
         ThemeConfig, ThemeMode, ThemeProvider,

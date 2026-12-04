@@ -389,6 +389,7 @@ pub fn hydrate_docs_app(
 
     let mut backend = WebBackend::hydrate_into(container.clone());
     crate::register_web_systems(backend.table_registry_mut());
+    let _ = nve_shortcuts_web::install_shortcuts_web(&mut backend);
     backend.set_viewport(
         DOCS_SURFACE_ID,
         Viewport {

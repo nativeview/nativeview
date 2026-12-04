@@ -12,6 +12,7 @@
 #include <optional>
 #include <string_view>
 
+#include <nve/adaptive_paint/nve_adaptive_paint_tables.generated.h>
 #include <nve/date_text/windows/adaptive_card.hpp>
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/table_reader.hpp>

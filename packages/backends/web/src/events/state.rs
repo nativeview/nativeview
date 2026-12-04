@@ -7,11 +7,9 @@ use std::rc::Rc;
 use nve_abi::hash::HashMap;
 use nve_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nve_tables::tables::{
-    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, ShortcutBindings, Shortcuts,
-    TextInput,
+    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput,
 };
-use nve_tables::{PackedShortcutRule, PlatformKeyStyle, ShortcutInput};
-use nve_store::{ChangeSet, HasEvents, NodeStore, NveTable, SurfaceEventTracker, TableSlot, TableStorage};
+use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
 
 use nve_engine::drag::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
@@ -56,6 +54,8 @@ pub const NODE_KIND_LINK: u8 = 1 << 1;
 pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
 /// Dense node-kind flag: node carries `Interaction::disabled() == true`.
 pub const NODE_KIND_DISABLED: u8 = 1 << 3;
+/// Dense node-kind flag: node carries `Interaction::global_key_target() == true`.
+pub const NODE_KIND_GLOBAL_KEY_TARGET: u8 = 1 << 4;
 
 /// Per-surface event subscription tracker + dense node-index kind flags.
 #[derive(Debug, Clone)]
@@ -66,11 +66,9 @@ pub struct WebEventState {
     pub drag_payloads: HashMap<NodeId, (String, String)>,
     pub input_count: u32,
     pub capture_count: u32,
+    pub global_key_target_count: u32,
     pub draggable_count: u32,
     pub drop_target_count: u32,
-    /// Cached active declarative shortcut rules synced from `Shortcuts` rows for synchronous Web `preventDefault()`.
-    pub active_shortcuts: Vec<PackedShortcutRule>,
-    pub platform_key_style: PlatformKeyStyle,
     /// Whether the app left the keydown being delivered unconsumed, reported by the host right
     /// after its synchronous dispatch ([`crate::WebBackend::report_key_unconsumed`]) and read
     /// back inside the same DOM `keydown` callback (`None`: not dispatched).
@@ -98,29 +96,11 @@ impl WebEventState {
             drag_payloads: HashMap::default(),
             input_count: 0,
             capture_count: 0,
+            global_key_target_count: 0,
             draggable_count: 0,
             drop_target_count: 0,
-            active_shortcuts: Vec::new(),
-            platform_key_style: detect_platform_key_style(),
             app_key_unconsumed: None,
         }
-    }
-
-    /// Returns `true` if the highest-priority active shortcut rule matching `input` requests
-    /// `preventDefault()` (matching `ShortcutRegistry::resolve` priority shadowing).
-    #[inline]
-    pub fn matches_prevent_default_shortcut(
-        &self,
-        input: &ShortcutInput<'_>,
-        platform: PlatformKeyStyle,
-    ) -> bool {
-        if self.active_shortcuts.is_empty() || input.is_ime_composition() {
-            return false;
-        }
-        self.active_shortcuts
-            .iter()
-            .find(|rule| rule.matches_non_ime(input, platform))
-            .is_some_and(|rule| rule.prevent_default())
     }
 
     #[inline]
@@ -184,6 +164,9 @@ impl WebEventState {
                 if (prev & NODE_KIND_CAPTURE_PRIMARY) != 0 {
                     self.capture_count = self.capture_count.saturating_sub(1);
                 }
+                if (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0 {
+                    self.global_key_target_count = self.global_key_target_count.saturating_sub(1);
+                }
                 self.node_kinds[idx] = 0;
             }
             if idx < self.drag_meta.len() {
@@ -215,6 +198,9 @@ impl WebEventState {
                 } else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown {
                     next |= NODE_KIND_CAPTURE_PRIMARY;
                 }
+                if inter.global_key_target() {
+                    next |= NODE_KIND_GLOBAL_KEY_TARGET;
+                }
             }
             let idx = id.index();
             let prev = self.node_kinds.get(idx).copied().unwrap_or(0);
@@ -236,6 +222,17 @@ impl WebEventState {
                 ) {
                     (false, true) => self.capture_count += 1,
                     (true, false) => self.capture_count = self.capture_count.saturating_sub(1),
+                    _ => {}
+                }
+                match (
+                    (prev & NODE_KIND_GLOBAL_KEY_TARGET) != 0,
+                    (next & NODE_KIND_GLOBAL_KEY_TARGET) != 0,
+                ) {
+                    (false, true) => self.global_key_target_count += 1,
+                    (true, false) => {
+                        self.global_key_target_count =
+                            self.global_key_target_count.saturating_sub(1);
+                    }
                     _ => {}
                 }
             }
@@ -289,35 +286,7 @@ impl WebEventState {
                 }
             }
         }
-        self.sync_active_shortcuts(store, changes);
         self.tracker.sync(store, changes, on_transition);
-    }
-
-    fn sync_active_shortcuts(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        let should_refresh = changes.table(Shortcuts::slot()).is_some()
-            || !changes.removed.is_empty()
-            || !changes.resources_defined.is_empty()
-            || !changes.resources_released.is_empty();
-        if !should_refresh {
-            return;
-        }
-        self.active_shortcuts.clear();
-        let Some(TableStorage {
-            owners, row_count, ..
-        }) = store.table_storage(Shortcuts::slot())
-        else {
-            return;
-        };
-        for &nid in owners.iter().take(row_count) {
-            if nid.is_null() || !store.is_live(nid) {
-                continue;
-            }
-            if let Some(row) = store.try_row::<Shortcuts>(nid)
-                && let Some(view) = store.resource::<ShortcutBindings>(row.bindings())
-            {
-                self.active_shortcuts.extend(view.iter());
-            }
-        }
     }
 
     /// Whether any live node is draggable or has an active `DragStart`/`DragEnd` listener.
@@ -352,22 +321,10 @@ impl WebEventState {
         self.drag_payloads.clear();
         self.input_count = 0;
         self.capture_count = 0;
+        self.global_key_target_count = 0;
         self.draggable_count = 0;
         self.drop_target_count = 0;
-        self.active_shortcuts.clear();
     }
-}
-
-fn detect_platform_key_style() -> PlatformKeyStyle {
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
-            let platform = nav.platform().unwrap_or_default();
-            let ua = nav.user_agent().unwrap_or_default();
-            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
-        }
-    }
-    PlatformKeyStyle::current_compile_target()
 }
 
 /// Returns `true` if `id` or any ancestor up to the root has `Interaction::disabled() == true`.

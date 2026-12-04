@@ -27,6 +27,8 @@ nve-store = { workspace = true }
 nve-sync = { workspace = true }
 nve-sync-dioxus = { workspace = true }
 nve-tables = { workspace = true }
+nve-web-html = { workspace = true }
+nve-web-html-web = { workspace = true }
 nve-wire = { workspace = true, features = ["client", "server"] }
 nve-wire-core = { workspace = true }
 tokio = { workspace = true }

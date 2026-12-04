@@ -1,5 +1,6 @@
 import CNveAbi
 import Foundation
+import NveAdaptivePaintApple
 import NveDateTextApple
 import NveGaugeApple
 import NveHost
@@ -189,9 +190,9 @@ final class NveWidgetLoweringTests: XCTestCase {
             TestWidgetSceneBuilder.setField(&r, NveTables.Visual.borderWidth, raw: Float(1.5).bitPattern)
             TestWidgetSceneBuilder.setField(&r, NveTables.Visual.borderRadius, raw: Float(16).bitPattern)
         }
-        b.setRow(node: b.rootNode, key: NveTables.AdaptivePaint.key, words: NveTables.AdaptivePaint.words, defaults: NveTables.AdaptivePaint.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.bgSystem, raw: NveSystemColor.surfaceElevated.rawValue)
-            TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.borderSystem, raw: NveSystemColor.borderSubtle.rawValue)
+        b.setRow(node: b.rootNode, key: NveAdaptivePaintTables.AdaptivePaint.key, words: NveAdaptivePaintTables.AdaptivePaint.words, defaults: NveAdaptivePaintTables.AdaptivePaint.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveAdaptivePaintTables.AdaptivePaint.bgSystem, raw: NveSystemColor.surfaceElevated.rawValue)
+            TestWidgetSceneBuilder.setField(&r, NveAdaptivePaintTables.AdaptivePaint.borderSystem, raw: NveSystemColor.borderSubtle.rawValue)
         }
         b.setRow(node: b.rootNode, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.paddingTop, raw: TestWidgetSceneBuilder.encodePoints(12))
@@ -263,8 +264,8 @@ final class NveWidgetLoweringTests: XCTestCase {
         b.setRow(node: btn, key: NveTables.Typography.key, words: NveTables.Typography.words, defaults: NveTables.Typography.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Typography.color, raw: Rgba(r: 255, g: 255, b: 255, a: 255).packed)
         }
-        b.setRow(node: btn, key: NveTables.AdaptivePaint.key, words: NveTables.AdaptivePaint.words, defaults: NveTables.AdaptivePaint.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.fgSystem, raw: NveSystemColor.onAccent.rawValue)
+        b.setRow(node: btn, key: NveAdaptivePaintTables.AdaptivePaint.key, words: NveAdaptivePaintTables.AdaptivePaint.words, defaults: NveAdaptivePaintTables.AdaptivePaint.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveAdaptivePaintTables.AdaptivePaint.fgSystem, raw: NveSystemColor.onAccent.rawValue)
         }
         let btnLabel = b.addChild(to: btn)
         let btnSpan = b.internText("Primary")

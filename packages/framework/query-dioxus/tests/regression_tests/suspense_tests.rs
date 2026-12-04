@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use nve_abi::SurfaceId;
-use nve_backend_web::WebBackend;
 use nve_dioxus::prelude::*;
 use nve_dioxus::DioxusSurface;
 use nve_query::{ManualClock, QueryClientConfig, QueryMode, QueryOptions, Shared};
@@ -18,7 +17,7 @@ use nve_rpc::{
     TransportError,
 };
 
-use crate::{pump_settled, render_once, GetItem, Item, ItemErr, NoopFlagWaker};
+use crate::{new_web_backend, pump_settled, render_once, GetItem, Item, ItemErr, NoopFlagWaker};
 
 #[derive(Clone, Default)]
 struct SuspenseTransport {
@@ -181,7 +180,7 @@ fn two_sibling_query_suspense_boundaries_sharing_one_key_both_resolve_with_one_r
         }
 
         let mut frame = 0u64;
-        let mut web = WebBackend::new();
+        let mut web = new_web_backend();
         let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
         let mut surface = DioxusSurface::new(SurfaceId::ROOT, SiblingApp).with_context(client.clone());
         if mode == QueryMode::Ssr {
@@ -307,7 +306,7 @@ fn domain_and_protocol_errors_render_error_boundary_and_hydrate_with_zero_refetc
     }
 
     let mut frame = 0u64;
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut ssr_surface = DioxusSurface::new(SurfaceId::ROOT, ErrApp)
         .with_context(ssr_client.clone())
@@ -357,7 +356,7 @@ fn domain_and_protocol_errors_render_error_boundary_and_hydrate_with_zero_refetc
     assert_eq!(cli_client.hydrate_bytes(&blob).unwrap(), 2);
 
     let mut cli_frame = 0u64;
-    let mut cli_web = WebBackend::new();
+    let mut cli_web = new_web_backend();
     let mut cli_surface = DioxusSurface::new(SurfaceId::new(2, 0), ErrApp).with_context(cli_client);
     let cli_html = render_once(&mut cli_surface, &mut cli_web, &mut cli_frame);
     let _ = pump_settled(&mut cli_surface, &mut cli_web, &waker, &mut cli_frame);
@@ -422,7 +421,7 @@ fn keep_previous_data_does_not_re_suspend_on_key_switch() {
     }
 
     let mut frame = 0u64;
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, KeepPrevApp)
         .with_context(client)
@@ -506,7 +505,7 @@ fn ssr_plain_use_query_never_fetches_while_suspend_attributes_handles_and_flatte
     }
 
     let mut frame = 0u64;
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, SsrApp)
         .with_context(client)
@@ -606,7 +605,7 @@ fn stream_pending_suspends_without_rpc_then_resolves_via_chunk_or_finish_ssr_str
     }
 
     let mut frame = 0u64;
-    let mut web = WebBackend::new();
+    let mut web = new_web_backend();
     let waker = Waker::from(Arc::new(NoopFlagWaker(AtomicBool::new(false))));
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, StreamBootApp).with_context(cli_client.clone());
 

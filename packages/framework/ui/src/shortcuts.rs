@@ -12,16 +12,52 @@ use dioxus_signals::CopyValue;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashMap;
 use nve_dioxus::prelude::*;
-use nve_dioxus::table_attr_fn;
-use nve_tables::tables::{Display, ShortcutBindings, Shortcuts};
-pub use nve_tables::{
+use nve_dioxus::{TableAttr, TableWriter};
+pub use nve_shortcuts::{
     KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
-    PlatformKeyStyle, ShortcutId, ShortcutInput, ShortcutInputPolicy, ShortcutRegistry,
-    ShortcutScopeId, ShortcutSpec,
+    PlatformKeyStyle, ShortcutBindings, ShortcutId, ShortcutInput, ShortcutInputPolicy,
+    ShortcutRegistry, ShortcutScopeId, ShortcutSpec, Shortcuts,
 };
+use nve_store::{NodeId, NveTable, TableSlot, Transaction};
+use nve_tables::tables::{Display, Interaction};
 
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
+
+/// Writes `Interaction::global_key_target(true)` and `Shortcuts::bindings` with value-keyed
+/// equality so unchanged shortcut sets skip resource rewrites on unrelated renders.
+struct ShortcutsTableWriter {
+    rules: Vec<PackedShortcutRule>,
+}
+
+impl TableWriter for ShortcutsTableWriter {
+    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        tx.edit::<Interaction>(node).global_key_target(true);
+        tx.edit::<Shortcuts>(node)
+            .bindings(Some(ShortcutBindings::new(self.rules.clone())));
+    }
+
+    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
+        if tx.store().has::<Interaction>(node) {
+            tx.edit::<Interaction>(node).global_key_target(false);
+        }
+        tx.detach::<Shortcuts>(node);
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "type-erased Dioxus attribute diff: runs once per ShortcutProvider render after TypeId match"
+    )]
+    fn writes_same(&self, other: &dyn TableWriter) -> bool {
+        (other as &dyn std::any::Any)
+            .downcast_ref::<Self>()
+            .is_some_and(|o| o.rules == self.rules)
+    }
+
+    fn target_table(&self) -> Option<TableSlot> {
+        Some(Shortcuts::slot())
+    }
+}
 
 type ShortcutCallback = Rc<RefCell<Box<dyn FnMut()>>>;
 
@@ -122,9 +158,8 @@ pub fn ShortcutProvider(
         packed_scratch.clone()
     };
 
-    let shortcuts_table = table_attr_fn(move |tx, node| {
-        tx.edit::<Shortcuts>(node)
-            .bindings(Some(ShortcutBindings::new(active_rules.clone())));
+    let shortcuts_table = TableAttr::new(ShortcutsTableWriter {
+        rules: active_rules,
     });
 
     let wrapper_style = match nve_style {

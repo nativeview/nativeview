@@ -40,6 +40,7 @@ android {
 
 dependencies {
     implementation("dev.nve:nve-host-java")
+    implementation("dev.nve:nve-adaptive-paint-android")
     implementation("dev.nve:nve-media-fit-android")
     implementation("dev.nve:nve-image-android")
     implementation("dev.nve:nve-svg-android")
