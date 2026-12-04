@@ -17,6 +17,11 @@ pub const DEFAULT_REST_VELOCITY: f32 = 1e-3;
 
 const MIN_MASS: f64 = 1e-4;
 const MIN_STIFFNESS: f64 = 1e-4;
+const MIN_OMEGA: f64 = 1e-2;
+const MAX_OMEGA: f64 = 1e18;
+const MIN_RESPONSE_S: f64 = 0.01;
+const MAX_RESPONSE_S: f64 = 600.0;
+const MAX_DAMPING_RATIO: f64 = 1e10;
 const CRITICAL_EPS: f64 = 1e-6;
 
 /// Physical spring parameters for an interruptible damped harmonic oscillator.
@@ -96,10 +101,11 @@ impl SpringSpec {
     }
 
     /// Critically damped spring (`zeta = 1.0`, `mass = 1.0`) from natural angular frequency
-    /// `omega` in rad/s (`stiffness = omega^2`, `damping = 2 * omega`).
+    /// `omega` in rad/s (`stiffness = omega^2`, `damping = 2 * omega`, clamped to
+    /// `[1e-2, 1e18]` so `stiffness` never overflows `f32` or underflows `MIN_STIFFNESS`).
     #[inline]
     pub fn from_omega(omega: f32) -> Self {
-        let w = f64::from(positive_or(omega, 20.0));
+        let w = f64::from(positive_or(omega, 20.0)).clamp(MIN_OMEGA, MAX_OMEGA);
         Self {
             stiffness: (w * w) as f32,
             damping: (2.0 * w) as f32,
@@ -111,15 +117,15 @@ impl SpringSpec {
 
     /// Parameterizes a unit-mass spring from dimensionless `damping_ratio` (`zeta`, where `1.0` is
     /// critically damped, `< 1.0` under-damped, `> 1.0` over-damped) and undamped natural period
-    /// `response_s` in seconds (clamped to `>= 0.01`).
+    /// `response_s` in seconds (clamped to `[0.01, 600.0]`).
     #[inline]
     pub fn from_damping_ratio(damping_ratio: f32, response_s: f32) -> Self {
         let response = if response_s.is_finite() && response_s > 0.0 {
-            f64::from(response_s).max(0.01)
+            f64::from(response_s).clamp(MIN_RESPONSE_S, MAX_RESPONSE_S)
         } else {
             0.35
         };
-        let zeta = f64::from(non_negative_or(damping_ratio, 1.0));
+        let zeta = f64::from(non_negative_or(damping_ratio, 1.0)).min(MAX_DAMPING_RATIO);
         let omega0 = TAU / response;
         Self {
             stiffness: (omega0 * omega0) as f32,
@@ -132,13 +138,13 @@ impl SpringSpec {
 
     /// Apple SwiftUI-style intuitive spring parameterization:
     ///
-    /// - `duration_s`: perceptual settle duration in seconds (clamped to `>= 0.01`).
+    /// - `duration_s`: perceptual settle duration in seconds (clamped to `[0.01, 600.0]`).
     /// - `bounce`: bounciness in `[-1.0, 1.0]` (`0.0` = critically damped, `> 0.0` = underdamped
     ///   with overshoot, `< 0.0` = overdamped). Clamped internally to `[-0.95, 0.99]` so damping
     ///   stays strictly positive and finite.
     pub fn from_duration_bounce(duration_s: f32, bounce: f32) -> Self {
         let duration = if duration_s.is_finite() && duration_s > 0.0 {
-            f64::from(duration_s).max(0.01)
+            f64::from(duration_s).clamp(MIN_RESPONSE_S, MAX_RESPONSE_S)
         } else {
             0.35
         };
@@ -164,15 +170,14 @@ impl SpringSpec {
     }
 
     /// Sanitized physical `(mass, stiffness, damping)` in `f64` — the single source every derived
-    /// quantity and [`SpringState::step`] use (non-finite values fall back to
-    /// [`SpringSpec::snappy`] defaults).
+    /// quantity and [`SpringState::step`] use (invalid/non-finite values fall back to
+    /// [`SpringSpec::new`]'s [`SpringSpec::snappy`] defaults).
     #[inline]
     fn physical(&self) -> (f64, f64, f64) {
-        let or = |v: f32, fallback: f64| if v.is_finite() { f64::from(v) } else { fallback };
         (
-            or(self.mass, 1.0).max(MIN_MASS),
-            or(self.stiffness, 400.0).max(MIN_STIFFNESS),
-            or(self.damping, 30.0).max(0.0),
+            f64::from(positive_or(self.mass, 1.0)).max(MIN_MASS),
+            f64::from(positive_or(self.stiffness, 400.0)).max(MIN_STIFFNESS),
+            f64::from(non_negative_or(self.damping, 30.0)),
         )
     }
 
@@ -191,24 +196,74 @@ impl SpringSpec {
         (c / (2.0 * (k * m).sqrt())) as f32
     }
 
-    /// Time in seconds for a step response to stay within `0.1 %` of its target: the slowest
-    /// decay envelope (`zeta * omega_0` underdamped, the slow root overdamped, `(1 + x) e^-x`
-    /// critically damped) reaching `1e-3`, clamped to `[0.01, 10]`.
+    /// Time in seconds for a step response envelope to stay within `0.1 %` (`1e-3`) of its
+    /// target, continuous across all damping ratios `zeta` (including `zeta == 1`) and clamped
+    /// to `[0.01, 10]`.
     pub fn settle_duration_s(&self) -> f32 {
         const LN_1E3: f64 = 6.907_755_278_982_137;
-        const CRITICAL_X: f64 = 9.233_413; // (1 + x) e^-x = 1e-3
-        let omega = f64::from(self.angular_frequency());
-        let zeta = f64::from(self.damping_ratio());
-        let secs = if (zeta - 1.0).abs() <= 1e-3 {
-            CRITICAL_X / omega
-        } else if zeta < 1.0 {
-            LN_1E3 / (zeta * omega).max(1e-6)
+        const MIN_SECS: f64 = 0.01;
+        const MAX_SECS: f64 = 10.0;
+        let (m, k, c) = self.physical();
+        let omega = (k / m).sqrt();
+        let zeta = c / (2.0 * (k * m).sqrt());
+        if zeta <= 0.0 {
+            return MAX_SECS as f32;
+        }
+        let max_tau = MAX_SECS * omega;
+        let tau = if zeta < 1.0 {
+            // Smooth, globally log-concave upper envelope matching `(1 + tau) e^-tau` at
+            // `zeta -> 1-` with near-matched slope:
+            // `E(tau) = e^(-zeta * tau) * (1 + zeta * tau / sqrt(1 + 0.5 * (1 - zeta^2) * tau^2))`.
+            let tau0 = LN_1E3 / zeta;
+            if tau0 >= max_tau {
+                return MAX_SECS as f32;
+            }
+            let d2 = 0.5 * (1.0 - zeta * zeta);
+            let mut tau = tau0;
+            for _ in 0..8 {
+                let denom = (1.0 + d2 * tau * tau).sqrt();
+                let q = zeta * tau / denom;
+                let g = -zeta * tau + (1.0 + q).ln() + LN_1E3;
+                if g.abs() < 1e-12 {
+                    break;
+                }
+                let dq = zeta / (denom * denom * denom);
+                let dg = -zeta + dq / (1.0 + q);
+                if !dg.is_finite() || dg >= 0.0 {
+                    break;
+                }
+                tau -= g / dg;
+            }
+            tau
         } else {
-            // Slow overdamped root `omega (zeta - sqrt(zeta^2 - 1))`, rationalized so large
-            // `zeta` does not cancel catastrophically.
-            LN_1E3 / (omega / (zeta + (zeta * zeta - 1.0).sqrt())).max(1e-6)
+            // Exact overdamped / critically damped step response magnitude:
+            // `f(tau) = e^(-r1 * tau) * (0.5 * (1 + e^(-2 s tau)) + zeta * tau * phi(2 s tau))`
+            // with `s = sqrt(zeta^2 - 1)`, `r1 = 1 / (zeta + s)`, `phi(u) = (1 - e^-u) / u`.
+            let s = (zeta * zeta - 1.0).sqrt();
+            let r1 = 1.0 / (zeta + s);
+            let tau0 = LN_1E3 / r1;
+            if tau0 >= max_tau {
+                return MAX_SECS as f32;
+            }
+            let mut tau = tau0;
+            for _ in 0..8 {
+                let u = 2.0 * s * tau;
+                let exp_neg_u = (-u).exp();
+                let phi = if u > 1e-12 { -(-u).exp_m1() / u } else { 1.0 - 0.5 * u };
+                let amp = 0.5 * (1.0 + exp_neg_u) + zeta * tau * phi;
+                let g = -r1 * tau + amp.ln() + LN_1E3;
+                if g.abs() < 1e-12 {
+                    break;
+                }
+                let dg = -(tau * phi) / amp;
+                if !dg.is_finite() || dg >= 0.0 {
+                    break;
+                }
+                tau -= g / dg;
+            }
+            tau
         };
-        secs.clamp(0.01, 10.0) as f32
+        (tau / omega).clamp(MIN_SECS, MAX_SECS) as f32
     }
 }
 

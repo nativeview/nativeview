@@ -162,13 +162,23 @@ impl EasingCurve {
         Self::Step { count, position }
     }
 
-    /// Evaluates the curve at normalized progress `t` (`<= 0` → `0`, `>= 1` → `1`).
+    /// Evaluates the curve at normalized progress `t` (`< 0` or non-finite → `0`, `>= 1` → `1`).
+    ///
+    /// Matches CSS Easing Functions Level 1 §2.3.1 for [`Self::Step`]: `t == 0.0` evaluates the
+    /// step function directly (`JumpStart` and `JumpBoth` jump immediately at `t = 0.0`).
     pub fn evaluate(&self, t: f32) -> f32 {
-        if !t.is_finite() || t <= 0.0 {
+        if !t.is_finite() || t < 0.0 {
             return 0.0;
         }
         if t >= 1.0 {
             return 1.0;
+        }
+        if let Self::Step { count, position } = *self {
+            let min_count = if position == StepPosition::JumpNone { 2 } else { 1 };
+            return eval_step(count.max(min_count), position, t);
+        }
+        if t == 0.0 {
+            return 0.0;
         }
         match self.sanitized() {
             Self::Linear => t,
@@ -227,8 +237,9 @@ fn unit(v: f32) -> f32 {
 
 #[inline]
 fn eval_step(count: u32, position: StepPosition, t: f32) -> f32 {
+    let t = if t == 0.0 { 0.0_f64 } else { f64::from(t) };
     let n = f64::from(count.max(1));
-    let mut step = (f64::from(t) * n).floor();
+    let mut step = (t * n).floor();
     let jumps = match position {
         StepPosition::JumpStart => {
             step += 1.0;
@@ -246,11 +257,13 @@ fn eval_step(count: u32, position: StepPosition, t: f32) -> f32 {
             n + 1.0
         }
     };
-    (step / jumps).clamp(0.0, 1.0) as f32
+    let res = (step / jumps).clamp(0.0, 1.0) as f32;
+    if res == 0.0 { 0.0 } else { res }
 }
 
 /// Evaluates a CSS cubic Bezier `(0,0) -> (x1,y1) -> (x2,y2) -> (1,1)` at `x = t` using
-/// bracketed Newton-Raphson with guaranteed bisection fallback (`< 1e-6` accuracy).
+/// bracketed Newton-Raphson with guaranteed bisection fallback (`< 1e-6` accuracy even on
+/// flat-`dx` curves).
 fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     let (x1, y1, x2, y2, t) = (
         f64::from(x1),
@@ -271,14 +284,15 @@ fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     let sample_dx = |u: f64| (3.0 * ax * u + 2.0 * bx) * u + cx;
     let sample_y = |u: f64| ((ay * u + by) * u + cy) * u;
 
+    let tol = 1e-12_f64.min(1e-6 * t.min(1.0 - t));
     let mut lo = 0.0_f64;
     let mut hi = 1.0_f64;
     let mut u = t;
 
     for _ in 0..8 {
         let err = sample_x(u) - t;
-        if err.abs() < 1e-7 {
-            return sample_y(u) as f32;
+        if err.abs() < tol {
+            return finite_bezier_y(sample_y(u));
         }
         if err < 0.0 {
             lo = u;
@@ -286,7 +300,7 @@ fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
             hi = u;
         }
         let dx = sample_dx(u);
-        if dx.abs() > 1e-6 {
+        if dx.abs() > 1e-12 {
             let candidate = u - err / dx;
             if candidate > lo && candidate < hi {
                 u = candidate;
@@ -296,9 +310,9 @@ fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
         u = 0.5 * (lo + hi);
     }
 
-    for _ in 0..24 {
+    for _ in 0..40 {
         let err = sample_x(u) - t;
-        if err.abs() < 1e-7 || (hi - lo) < 1e-7 {
+        if err.abs() < tol || (hi - lo) < 1e-10 {
             break;
         }
         if err < 0.0 {
@@ -308,7 +322,19 @@ fn solve_cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
         }
         u = 0.5 * (lo + hi);
     }
-    sample_y(u) as f32
+    finite_bezier_y(sample_y(u))
+}
+
+#[inline]
+fn finite_bezier_y(y_f64: f64) -> f32 {
+    let y = y_f64 as f32;
+    if y.is_finite() {
+        y
+    } else if y_f64.is_finite() {
+        y_f64.signum() as f32 * f32::MAX
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]

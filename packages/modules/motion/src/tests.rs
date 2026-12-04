@@ -308,19 +308,31 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
     for cut in 0..words.len() {
         assert!(!Transitions::validate(&words[..cut]), "cut {cut}");
     }
-    let hostile: [(usize, u32); 6] = [
+    let hostile: [(usize, u32); 10] = [
         (1, 11),                         // unknown property
         (1, 8 << 8),                     // unknown easing tag
         (1, 2 << 16),                    // reduced-motion flag out of range
         (12, f32::NAN.to_bits()),        // cubic-bezier y1 = NaN
         (11, 2.0f32.to_bits()),          // cubic-bezier x1 > 1
         (18, 0.0f32.to_bits()),          // spring stiffness = 0
+        (26, 4),                         // step: invalid StepPosition discriminant 4
+        (25, 0),                         // step: count = 0
+        (27, 1),                         // step: non-zero padding w[5]
+        (28, 1),                         // step: non-zero padding w[6]
     ];
     for (i, w) in hostile {
         let mut bad = words.clone();
         bad[i] = w;
         assert!(!Transitions::validate(&bad), "word {i} = {w:#x} must fail");
     }
+    // Step: JumpNone with count = 1 must also be rejected on the wire.
+    let mut bad_jump_none = words.clone();
+    bad_jump_none[25] = 1;
+    bad_jump_none[26] = crate::StepPosition::JumpNone as u32;
+    assert!(
+        !Transitions::validate(&bad_jump_none),
+        "JumpNone with count = 1 must fail wire validation"
+    );
     // Producers write the canonical curve: non-finite spring parameters sanitize, custom rest
     // thresholds (a live-state property) drop out, and an undamped spring is rejected.
     let decode = |spec: TransitionSpec| {
@@ -338,6 +350,17 @@ fn transitions_resource_roundtrips_and_rejects_hostile_words() {
     assert_eq!(decode(canonical).map(|s| s.easing), Some(canonical.easing.sanitized()));
     let undamped = TransitionSpec::all(10).easing(EasingCurve::Spring(SpringSpec::new(100.0, 0.0, 1.0)));
     assert_eq!(decode(undamped), None, "an undamped spring never settles");
+    let step_zero = TransitionSpec::all(10).easing(EasingCurve::steps(0, crate::StepPosition::JumpEnd));
+    assert_eq!(
+        decode(step_zero).map(|s| s.easing),
+        Some(EasingCurve::steps(1, crate::StepPosition::JumpEnd))
+    );
+    let step_jump_none_one =
+        TransitionSpec::all(10).easing(EasingCurve::steps(1, crate::StepPosition::JumpNone));
+    assert_eq!(
+        decode(step_jump_none_one).map(|s| s.easing),
+        Some(EasingCurve::steps(2, crate::StepPosition::JumpNone))
+    );
 }
 
 #[test]

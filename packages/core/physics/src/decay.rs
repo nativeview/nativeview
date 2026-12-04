@@ -95,6 +95,10 @@ impl DecaySpec {
 
     /// Evaluates exact `(position, velocity)` at `elapsed_s` seconds from `(start_pos, start_vel)`
     /// without mutating state.
+    ///
+    /// Clamps `start_vel` to `[-self.max_velocity, self.max_velocity]` consistently with
+    /// [`Self::projected_distance`], [`Self::stop_time_s`], [`Self::time_to_reach`], and
+    /// [`DecayState::step`], so `evaluate(0.0, v, stop_time_s(v)).0 == projected_distance(v)`.
     #[inline]
     pub fn evaluate(&self, start_pos: f32, start_vel: f32, elapsed_s: f32) -> (f32, f32) {
         if !start_pos.is_finite() {
@@ -103,45 +107,49 @@ impl DecaySpec {
         if !start_vel.is_finite() || start_vel == 0.0 {
             return (start_pos, 0.0);
         }
+        let max_v = self.max_vel_f64();
+        let v0 = f64::from(start_vel).clamp(-max_v, max_v);
         if !elapsed_s.is_finite() || elapsed_s <= 0.0 {
-            return (start_pos, start_vel);
+            return (start_pos, v0 as f32);
         }
         let k = self.decay_rate();
         let t = f64::from(elapsed_s);
         let x0 = f64::from(start_pos);
-        let v0 = f64::from(start_vel);
-        let cur_v = v0 * (k * t).exp();
-        let cur_x = x0 + (v0 / k) * (k * t).exp_m1();
+        let cur_v = (v0 * (k * t).exp()) as f32;
+        let cur_x = (x0 + (v0 / k) * (k * t).exp_m1()) as f32;
         if !cur_x.is_finite() || !cur_v.is_finite() {
             (start_pos, 0.0)
         } else {
-            (cur_x as f32, cur_v as f32)
+            (cur_x, cur_v)
         }
     }
 
     /// Exact closed-form elapsed time `t >= 0` when a trajectory starting at
-    /// `(start_pos, start_vel)` reaches `target_pos`, or `None` if unreachable.
+    /// `(start_pos, start_vel)` (with `start_vel` clamped to `[-self.max_velocity,
+    /// self.max_velocity]`) reaches `target_pos`, or `None` if unreachable.
     #[inline]
     pub fn time_to_reach(&self, start_pos: f32, start_vel: f32, target_pos: f32) -> Option<f32> {
         if !start_pos.is_finite() || !start_vel.is_finite() || !target_pos.is_finite() {
             return None;
         }
-        let v0 = f64::from(start_vel);
+        let max_v = self.max_vel_f64();
+        let v0 = f64::from(start_vel).clamp(-max_v, max_v);
         if v0.abs() <= 1e-6 {
             return None;
         }
         let k = self.decay_rate();
         let q = 1.0 + k * (f64::from(target_pos) - f64::from(start_pos)) / v0;
         if q > 0.0 {
-            let t = q.ln() / k;
+            let t = (q.ln() / k) as f32;
             if t.is_finite() && t >= 0.0 {
-                return Some(t as f32);
+                return Some(if t == 0.0 { 0.0 } else { t });
             }
         }
         None
     }
 
-    /// Total signed distance traveled from `velocity` until `|v| == stop_velocity_eps`.
+    /// Total signed distance traveled from `velocity` (clamped to `[-self.max_velocity,
+    /// self.max_velocity]`) until `|v| == stop_velocity_eps`.
     #[inline]
     pub fn projected_distance(&self, velocity: f32) -> f32 {
         if !velocity.is_finite() {
@@ -154,7 +162,12 @@ impl DecaySpec {
             return 0.0;
         }
         let k = self.decay_rate();
-        (-(v - v.signum() * eps) / k) as f32
+        let dist = (-(v - v.signum() * eps) / k) as f32;
+        if dist.is_finite() {
+            dist
+        } else {
+            v.signum() as f32 * f32::MAX
+        }
     }
 
     /// Exact inverse of [`Self::projected_distance`]: initial launch velocity required to travel
@@ -186,7 +199,8 @@ impl DecaySpec {
             return 0.0;
         }
         let k = self.decay_rate();
-        ((eps / v_abs).ln() / k).max(0.0) as f32
+        let t = ((eps / v_abs).ln() / k).max(0.0) as f32;
+        if t.is_finite() { t } else { 0.0 }
     }
 }
 
@@ -238,9 +252,7 @@ impl DecayState {
         if !dt_s.is_finite() || dt_s <= 0.0 {
             return false;
         }
-        let max_v = positive_or(spec.max_velocity, DEFAULT_MAX_VELOCITY);
-        let v0 = self.velocity.clamp(-max_v, max_v);
-        let (next_x, next_v) = spec.evaluate(self.value, v0, dt_s);
+        let (next_x, next_v) = spec.evaluate(self.value, self.velocity, dt_s);
         self.value = next_x;
         self.velocity = next_v;
         if self.is_settled(spec) {

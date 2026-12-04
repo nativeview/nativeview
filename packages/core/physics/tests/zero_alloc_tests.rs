@@ -14,6 +14,22 @@ nativeview_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 
+const fn assert_copy<T: Copy>() {}
+
+const _: () = {
+    assert_copy::<CubicBezier>();
+    assert_copy::<DecaySpec>();
+    assert_copy::<DecayState>();
+    assert_copy::<EasingCurve>();
+    assert_copy::<RubberBandSpec>();
+    assert_copy::<SmoothWheelSpec>();
+    assert_copy::<SpringSpec>();
+    assert_copy::<SpringState>();
+    assert_copy::<StepPosition>();
+    assert_copy::<VelocityTracker>();
+    assert_copy::<VelocityTrackerConfig>();
+};
+
 #[test]
 fn counting_alloc_positive_probe_and_thread_isolation() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());

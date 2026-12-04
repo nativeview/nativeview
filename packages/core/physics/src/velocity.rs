@@ -71,11 +71,12 @@ impl VelocityTracker {
     }
 
     /// Creates a tracker seeded with an existing `velocity` estimate (for stateless EMA updates).
+    /// Non-finite seeds are sanitized to `0.0`.
     #[inline]
     pub const fn with_velocity(config: VelocityTrackerConfig, velocity: f32) -> Self {
         Self {
             config,
-            velocity,
+            velocity: if velocity.is_finite() { velocity } else { 0.0 },
             last_ms: None,
         }
     }
@@ -105,23 +106,27 @@ impl VelocityTracker {
             dt_ms.max(self.config.min_dt_ms)
         };
 
-        let max_v = positive_or(self.config.max_velocity, 6000.0);
-        let alpha = sanitize_alpha(self.config.alpha);
-        let dt_s = (effective_dt_ms as f32) * 0.001;
-        let inst = (delta / dt_s).clamp(-max_v, max_v);
-        self.velocity = if self.velocity == 0.0 {
+        let max_v = f64::from(positive_or(self.config.max_velocity, 6000.0));
+        let alpha = f64::from(sanitize_alpha(self.config.alpha));
+        let dt_s = (effective_dt_ms as f64) * 0.001;
+        let inst = (f64::from(delta) / dt_s).clamp(-max_v, max_v);
+        let next = if !self.velocity.is_finite() || self.velocity == 0.0 {
             inst
         } else {
-            (alpha * inst + (1.0 - alpha) * self.velocity).clamp(-max_v, max_v)
+            (alpha * inst + (1.0 - alpha) * f64::from(self.velocity)).clamp(-max_v, max_v)
         };
+        self.velocity = next as f32;
     }
 
     /// Records a displacement `delta` observed at monotonic timestamp `now_ms`.
+    /// Backward timestamps (`now_ms < prev_ms`) are ignored without mutating state.
     #[inline]
     pub fn record_at(&mut self, delta: f32, now_ms: u64) {
         match self.last_ms {
             Some(prev_ms) => {
-                let dt_ms = now_ms.saturating_sub(prev_ms);
+                let Some(dt_ms) = now_ms.checked_sub(prev_ms) else {
+                    return;
+                };
                 self.last_ms = Some(now_ms);
                 self.record_dt(delta, dt_ms);
             }

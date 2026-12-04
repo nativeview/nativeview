@@ -72,9 +72,11 @@ impl SmoothWheelSpec {
             return (if settled { target } else { pos }, settled);
         }
         let tau = f64::from(self.tau_s);
-        let alpha = 1.0 - (-f64::from(dt_s) / tau).exp();
+        let alpha = -(-f64::from(dt_s) / tau).exp_m1();
         let next = (f64::from(pos) + (f64::from(target) - f64::from(pos)) * alpha) as f32;
-        if !next.is_finite() || (target - next).abs() < eps {
+        let ulp_tol = eps.max(target.abs() * f32::EPSILON * 4.0);
+        let ulp_stalled = next == pos && (target - pos).abs() <= ulp_tol;
+        if !next.is_finite() || (target - next).abs() < eps || ulp_stalled {
             (target, true)
         } else {
             (next, false)

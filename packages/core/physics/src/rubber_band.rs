@@ -54,15 +54,22 @@ impl RubberBandSpec {
         if !raw.is_finite() || raw == 0.0 {
             return 0.0;
         }
-        let c = positive_or(self.c, DEFAULT_RUBBER_BAND_C);
-        let min_vp = positive_or(self.min_viewport, DEFAULT_MIN_RUBBER_VIEWPORT);
+        let c = f64::from(positive_or(self.c, DEFAULT_RUBBER_BAND_C));
+        let min_vp = f64::from(positive_or(self.min_viewport, DEFAULT_MIN_RUBBER_VIEWPORT));
         let d = if viewport.is_finite() {
-            viewport.max(min_vp)
+            f64::from(viewport).max(min_vp)
         } else {
             min_vp
         };
-        let c_abs = c * raw.abs();
-        raw.signum() * (c_abs * d) / (d + c_abs)
+        let c_abs = c * f64::from(raw).abs();
+        let mag = (c_abs * d) / (d + c_abs);
+        let mag = if mag.is_finite() { mag.min(d) } else { d };
+        let res = (f64::from(raw.signum()) * mag) as f32;
+        if res.is_finite() {
+            res
+        } else {
+            raw.signum() * (d as f32)
+        }
     }
 
     /// Exact inverse of [`Self::forward`] for smooth drag unwinding (clamps visual magnitude to
@@ -72,15 +79,21 @@ impl RubberBandSpec {
         if !visual.is_finite() || visual == 0.0 {
             return 0.0;
         }
-        let c = positive_or(self.c, DEFAULT_RUBBER_BAND_C);
-        let min_vp = positive_or(self.min_viewport, DEFAULT_MIN_RUBBER_VIEWPORT);
+        let c = f64::from(positive_or(self.c, DEFAULT_RUBBER_BAND_C));
+        let min_vp = f64::from(positive_or(self.min_viewport, DEFAULT_MIN_RUBBER_VIEWPORT));
         let d = if viewport.is_finite() {
-            viewport.max(min_vp)
+            f64::from(viewport).max(min_vp)
         } else {
             min_vp
         };
-        let v = visual.abs().min(d * 0.95);
-        visual.signum() * (v * d) / (c * (d - v))
+        let v = f64::from(visual).abs().min(d * 0.95);
+        let mag = (v * d) / (c * (d - v));
+        let res = (f64::from(visual.signum()) * mag) as f32;
+        if res.is_finite() {
+            res
+        } else {
+            visual.signum() * f32::MAX
+        }
     }
 }
 
