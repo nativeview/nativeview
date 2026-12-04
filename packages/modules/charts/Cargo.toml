@@ -27,3 +27,14 @@ swift_target = "NveChartsApple"
 java_package = "dev.nve.modules.charts"
 tables = ["Chart"]
 codecs = ["CHART_SPEC_CODEC_DESC"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "charts/apple"
+target = "nve::charts_apple"
+raw_targets = ["nve_charts_apple"]
+header = "\"NveAppleChartsPlugin.h\""
+objc = true
+factory = "nve::charts::apple::make_charts_paint_component"

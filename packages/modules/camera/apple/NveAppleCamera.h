@@ -48,10 +48,10 @@ struct CameraPreviewProps {
 CameraPreviewError extract_camera_preview_props(const nve::host::RowRef &row,
                                                 CameraPreviewProps &out) noexcept;
 
-/// Returns a `TablePlugin` binding `nve.camera.preview` (`NVE_TABLE_CAMERA_PREVIEW_DESC`) to
+/// Returns a `NativeViewComponent` binding `nve.camera.preview` (`NVE_TABLE_CAMERA_PREVIEW_DESC`) to
 /// `NveAppleCameraPreviewView`. When `core` is non-null, live `AVCaptureVideoPreviewLayer`
 /// attachment and layout updates route directly to `NveCameraAppleCore`.
-std::shared_ptr<TablePlugin> make_camera_table_plugin(NveCameraAppleCore *_Nullable core = nullptr);
+std::shared_ptr<NativeViewComponent> make_camera_table_plugin(NveCameraAppleCore *_Nullable core = nullptr);
 
 }  // namespace nve::apple
 

@@ -248,7 +248,7 @@ CameraPreviewError extract_camera_preview_props(const nve::host::RowRef &row,
 
 namespace {
 
-class CameraApplePlugin final : public TablePlugin {
+class CameraApplePlugin final : public NativeViewComponent {
  public:
   explicit CameraApplePlugin(NveCameraAppleCore *core)
       : core_obj_(core != nullptr ? (__bridge id)nve_camera_apple_core_objc_handle(core) : nil) {}
@@ -292,7 +292,7 @@ class CameraApplePlugin final : public TablePlugin {
 
 }  // namespace
 
-std::shared_ptr<TablePlugin> make_camera_table_plugin(NveCameraAppleCore *core) {
+std::shared_ptr<NativeViewComponent> make_camera_table_plugin(NveCameraAppleCore *core) {
   return std::make_shared<CameraApplePlugin>(core);
 }
 

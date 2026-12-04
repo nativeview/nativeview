@@ -77,7 +77,7 @@ add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 
-foreach(_suite parity hit_test svg top_layer external_drag text_fit)
+foreach(_suite parity hit_test svg paint_components top_layer external_drag text_fit)
   add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_test_macos_shell)
@@ -86,6 +86,8 @@ foreach(_suite parity hit_test svg top_layer external_drag text_fit)
 endforeach()
 target_link_libraries(nve_macos_parity_test PRIVATE nve::canvas_apple nve::canvas_cxx)
 target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_apple nve::svg_cxx_fixture)
+target_link_libraries(nve_macos_paint_components_test PRIVATE
+  nve::toggle_apple nve::gauge_apple nve::progress_apple nve::date_text_apple nve::charts_apple)
 
 add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -163,6 +165,11 @@ nve_host_sanitize(
   nve_haptics_apple
   nve_svg_apple
   nve_canvas_apple
+  nve_toggle_apple
+  nve_gauge_apple
+  nve_progress_apple
+  nve_date_text_apple
+  nve_charts_apple
   nve_blur_apple
   nve_video_apple
   nve_video_view_apple

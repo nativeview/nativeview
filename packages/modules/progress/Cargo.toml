@@ -21,3 +21,14 @@ workspace = true
 swift_target = "NveProgressApple"
 java_package = "dev.nve.modules.progress"
 tables = ["Progress"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "progress/apple"
+target = "nve::progress_apple"
+raw_targets = ["nve_progress_apple"]
+header = "\"NveAppleProgressPlugin.h\""
+objc = true
+factory = "nve::progress::apple::make_progress_paint_component"

@@ -71,7 +71,7 @@ namespace nve::webview::apple {
 
 namespace {
 
-class WebViewTablePlugin final : public nve::apple::TablePlugin {
+class WebViewTablePlugin final : public nve::apple::NativeViewComponent {
  public:
   explicit WebViewTablePlugin(NveWebViewAppleRegistry* registry) noexcept
       : registry_(registry != nullptr ? registry : nve_webview_apple_registry_shared()) {
@@ -118,7 +118,7 @@ class WebViewTablePlugin final : public nve::apple::TablePlugin {
 
 }  // namespace
 
-std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin(
+std::shared_ptr<nve::apple::NativeViewComponent> make_webview_table_plugin(
     NveWebViewAppleRegistry* _Nullable registry) {
   return std::make_shared<WebViewTablePlugin>(registry);
 }

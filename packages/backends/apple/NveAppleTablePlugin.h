@@ -119,8 +119,5 @@ class NativeViewComponent : public ComponentPlugin {
   virtual void destroy_view(NvePlatformView *_Nonnull view, uint32_t node_id) { (void)view; (void)node_id; }
 };
 
-/// Existing Apple native-view plugin alias (`NativeViewComponent`).
-using TablePlugin = NativeViewComponent;
-
 }  // namespace nve::apple
 #endif

@@ -622,4 +622,15 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   return n;
 }
 
+/// Zero-allocation lookup of the nearest inherited `nve.typography.color` along `idx`'s ancestors.
+[[nodiscard]] inline uint32_t resolve_inherited_text_color(const SceneReader& scene, const SceneTables& t, uint32_t idx) noexcept {
+  for (uint32_t cur = idx, depth = 0u; depth < scene.node_capacity() && scene.is_live(cur); ++depth) {
+    if (const RowRef r = t.typography.at(cur); r.present() && r.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) return r.bits(NVE_TABLE_TYPOGRAPHY_COLOR);
+    const NveNodeRow* row = scene.row(cur);
+    if (row == nullptr || row->parent == 0u || node_index(row->parent) == cur) break;
+    cur = node_index(row->parent);
+  }
+  return 0xFF000000u;
+}
+
 }  // namespace nve::host

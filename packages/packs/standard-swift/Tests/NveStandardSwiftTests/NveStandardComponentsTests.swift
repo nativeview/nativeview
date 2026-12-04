@@ -3,11 +3,21 @@ import CoreGraphics
 import Foundation
 import NveCanvasApple
 import NveCanvasSwiftUI
+import NveChartsApple
+import NveChartsSwiftUI
+import NveDateTextApple
+import NveDateTextSwiftUI
+import NveGaugeApple
+import NveGaugeSwiftUI
 import NveHost
+import NveProgressApple
+import NveProgressSwiftUI
 import NveStandardSwift
 import NveSvgApple
 import NveSvgSwiftUI
 import NveSwiftUI
+import NveToggleApple
+import NveToggleSwiftUI
 import SwiftUI
 import XCTest
 
@@ -53,6 +63,7 @@ private final class StandardSceneDouble: @unchecked Sendable {
     var rows: [NveNodeRow] = [NveNodeRow()]
     var rects: [NveLayoutRect] = [NveLayoutRect()]
     var children: [UInt32] = []
+    var textSlab: [UInt8] = []
     var tables: [Table] = []
     var resources: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     var frameId: UInt64 = 1
@@ -68,9 +79,17 @@ private final class StandardSceneDouble: @unchecked Sendable {
         rows = [NveNodeRow()]
         rects = [NveLayoutRect()]
         children = []
+        textSlab = []
         tables = []
         resources = [:]
         frameId = 1
+    }
+
+    func intern(_ s: String) -> (off: UInt32, len: UInt32) {
+        let off = UInt32(textSlab.count)
+        let bytes = Array(s.utf8)
+        textSlab.append(contentsOf: bytes)
+        return (off, UInt32(bytes.count))
     }
 
     @discardableResult
@@ -175,11 +194,11 @@ private final class StandardSceneDouble: @unchecked Sendable {
         }
         return NveSceneView(
             schema_hash: NVE_RUNTIME_SCHEMA_HASH, frame_id: frameId, node_capacity: UInt32(rows.count),
-            dirty_count: 0, removed_count: 0, text_slab_len: 0, children_slab_len: UInt32(children.count),
+            dirty_count: 0, removed_count: 0, text_slab_len: UInt32(textSlab.count), children_slab_len: UInt32(children.count),
             table_count: UInt32(tableViews.count), scroll_count: 0, scene_epoch: 1,
             dirty_resource_count: 0, moved_count: 0, paragraph_count: 0, paragraph_run_count: 0,
             paragraph_text_len: 0, overlay_count: 0, rows: pin(rows), rects: pin(rects),
-            text_slab: nil, children_slab: pin(children), dirty_indices: nil, removed_ids: nil,
+            text_slab: pin(textSlab), children_slab: pin(children), dirty_indices: nil, removed_ids: nil,
             tables: pin(tableViews), scroll_offsets: nil, dirty_resources: nil, moved_indices: nil,
             node_to_paragraph: nil, paragraphs: nil, paragraph_runs: nil, paragraph_text: nil,
             overlays: nil, facts: UnsafePointer(facts.entries.baseAddress), fact_count: facts.count
@@ -218,12 +237,12 @@ final class NveStandardComponentsTests: XCTestCase {
         StandardSceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersSvgAndCanvasPainters() {
+    func testStandardComponentsRegistersAllSevenPainters() {
         let registry = NveStandardComponents.makeRegistry()
-        XCTAssertEqual(registry.count, 2)
+        XCTAssertEqual(registry.count, 7)
         // Re-registering replaces by tableKey without growing the registry.
         NveStandardComponents.register(on: registry)
-        XCTAssertEqual(registry.count, 2)
+        XCTAssertEqual(registry.count, 7)
     }
 
     @MainActor
@@ -354,5 +373,123 @@ final class NveStandardComponentsTests: XCTestCase {
         XCTAssertGreaterThan(svgPx.0, 180, "NveSvgPaintComponent painted magenta-tinted currentColor fill")
         XCTAssertGreaterThan(svgPx.2, 160)
         XCTAssertLessThan(svgPx.1, 60)
+    }
+
+    @MainActor
+    func testStandardComponentsRendersAllSevenVisualComponentsEndToEnd() throws {
+        let d = StandardSceneDouble.shared
+        // 7 tiles of 60x60 side-by-side: canvas, svg, toggle, gauge, progress, date-text, chart
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 420, height: 60))
+        let canvasNode = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 60, height: 60))
+        let svgNode = d.addNode(parent: root, rect: CGRect(x: 60, y: 0, width: 60, height: 60))
+        let toggleNode = d.addNode(parent: root, rect: CGRect(x: 120, y: 14, width: 60, height: 32))
+        let gaugeNode = d.addNode(parent: root, rect: CGRect(x: 180, y: 24, width: 60, height: 12))
+        let progressNode = d.addNode(parent: root, rect: CGRect(x: 240, y: 24, width: 60, height: 12))
+        let dateNode = d.addNode(parent: root, rect: CGRect(x: 300, y: 10, width: 60, height: 40))
+        let chartNode = d.addNode(parent: root, rect: CGRect(x: 360, y: 0, width: 60, height: 60))
+        d.setChildren(root, [canvasNode, svgNode, toggleNode, gaugeNode, progressNode, dateNode, chartNode])
+
+        d.edit(NveTables.Visual.key, words: NveTables.Visual.words, sparse: false, defaults: NveTables.Visual.defaults, root) {
+            StandardSceneDouble.put(&$0, NveTables.Visual.background, Rgba.pack(0, 0, 0))
+        }
+        d.edit(NveCanvasTables.Canvas.key, words: NveCanvasTables.Canvas.words, sparse: true, defaults: NveCanvasTables.Canvas.defaults, canvasNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveCanvasTables.Canvas.drawList, 21)
+            StandardSceneDouble.put(&$0, NveCanvasTables.Canvas.generation, 1)
+        }
+        d.resources[21] = (NveDrawList.kind.value, packU32Words([
+            1, NveDrawListOpcode.fillRect.rawValue,
+            Float(0).bitPattern, Float(0).bitPattern, Float(60).bitPattern, Float(60).bitPattern,
+            Rgba.pack(240, 20, 20),
+        ]))
+        d.edit(NveSvgTables.Svg.key, words: NveSvgTables.Svg.words, sparse: true, defaults: NveSvgTables.Svg.defaults, svgNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveSvgTables.Svg.picture, 22)
+            StandardSceneDouble.put(&$0, NveSvgTables.Svg.tint, Rgba.pack(20, 230, 40))
+        }
+        let svgBody: [UInt32] = [
+            Float(0).bitPattern, Float(0).bitPattern, Float(10).bitPattern, Float(10).bitPattern,
+            NveSvgPictureOpcode.moveTo.rawValue, Float(0).bitPattern, Float(0).bitPattern,
+            NveSvgPictureOpcode.lineTo.rawValue, Float(10).bitPattern, Float(0).bitPattern,
+            NveSvgPictureOpcode.lineTo.rawValue, Float(10).bitPattern, Float(10).bitPattern,
+            NveSvgPictureOpcode.lineTo.rawValue, Float(0).bitPattern, Float(10).bitPattern,
+            NveSvgPictureOpcode.close.rawValue,
+            NveSvgPictureOpcode.paintPath.rawValue,
+            NveSvgPictureRenderer.paintFill | NveSvgPictureRenderer.paintFillCurrentColor,
+            Rgba.pack(0, 0, 0), 0, Float(0).bitPattern,
+        ]
+        var svgH = Xxh64Hasher(seed: 0); for w in svgBody { svgH.update(u32: w) }; let svgD = svgH.digest()
+        d.resources[22] = (NveSvgPicture.kind.value, packU32Words([6, UInt32(truncatingIfNeeded: svgD), UInt32(truncatingIfNeeded: svgD >> 32)] + svgBody))
+
+        d.edit(NveToggleTables.Toggle.key, words: NveToggleTables.Toggle.words, sparse: true, defaults: NveToggleTables.Toggle.defaults, toggleNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveToggleTables.Toggle.checked, 1)
+            StandardSceneDouble.put(&$0, NveToggleTables.Toggle.tint, Rgba.pack(30, 120, 245))
+        }
+        d.edit(NveGaugeTables.Gauge.key, words: NveGaugeTables.Gauge.words, sparse: true, defaults: NveGaugeTables.Gauge.defaults, gaugeNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveGaugeTables.Gauge.value, Float(0.8).bitPattern)
+            StandardSceneDouble.put(&$0, NveGaugeTables.Gauge.min, Float(0).bitPattern)
+            StandardSceneDouble.put(&$0, NveGaugeTables.Gauge.max, Float(1).bitPattern)
+            StandardSceneDouble.put(&$0, NveGaugeTables.Gauge.style, NveGaugeTables.Values.GaugeStyle.linear.rawValue)
+            StandardSceneDouble.put(&$0, NveGaugeTables.Gauge.tint, Rgba.pack(240, 180, 20))
+        }
+        d.edit(NveProgressTables.Progress.key, words: NveProgressTables.Progress.words, sparse: true, defaults: NveProgressTables.Progress.defaults, progressNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveProgressTables.Progress.value, Float(0.75).bitPattern)
+            StandardSceneDouble.put(&$0, NveProgressTables.Progress.total, Float(1).bitPattern)
+            StandardSceneDouble.put(&$0, NveProgressTables.Progress.tint, Rgba.pack(20, 220, 220))
+        }
+        d.edit(NveTables.Typography.key, words: NveTables.Typography.words, sparse: true, defaults: NveTables.Typography.defaults, dateNode) {
+            $0[0] |= NveTables.Typography.color.explicitMask | NveTables.Typography.fontSize.explicitMask
+            StandardSceneDouble.put(&$0, NveTables.Typography.color, Rgba.pack(245, 245, 245))
+            StandardSceneDouble.put(&$0, NveTables.Typography.fontSize, Float(16).bitPattern)
+        }
+        let fb = d.intern("12:34")
+        d.edit(NveDateTextTables.DateText.key, words: NveDateTextTables.DateText.words, sparse: true, defaults: NveDateTextTables.DateText.defaults, dateNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveDateTextTables.DateText.mode, NveDateTextTables.Values.DateTextMode.timer.rawValue)
+            $0[Int(NveDateTextTables.DateText.fallback.word)] = fb.off
+            $0[Int(NveDateTextTables.DateText.fallback.word) + 1] = fb.len
+        }
+        // Heatmap single cell filling chartNode with amber series2
+        let chartBody: [UInt32] = [
+            UInt32(NveChartKind.heatmap.rawValue), 0, 0, 0, 0, Float(0).bitPattern, Float(1).bitPattern,
+            NveChartSpecOpcode.heatmapCell.rawValue, 0, 0, Float(1).bitPattern, 2, 0, 0,
+        ]
+        var chH = Xxh64Hasher(seed: 0); chH.update(packU32Words(chartBody)); let chD = chH.digest()
+        d.resources[23] = (NveChartsTables.Chart.specResourceKind.value, packU32Words([1, UInt32(truncatingIfNeeded: chD), UInt32(truncatingIfNeeded: chD >> 32)] + chartBody))
+        d.edit(NveChartsTables.Chart.key, words: NveChartsTables.Chart.words, sparse: true, defaults: NveChartsTables.Chart.defaults, chartNode, primary: true) {
+            StandardSceneDouble.put(&$0, NveChartsTables.Chart.spec, 23)
+        }
+
+        let controller = try NveSurfaceController(
+            surfaceId: 53, getInterface: noApp, runtimeApi: StandardSceneDouble.api,
+            components: NveStandardComponents.makeRegistry()
+        )
+        controller.store.sync()
+        let r = ImageRenderer(content: Canvas { ctx, _ in NveSceneRenderer.draw(store: controller.store, into: &ctx) }.frame(width: 420, height: 60))
+        r.scale = 1
+        let cg = try XCTUnwrap(r.cgImage)
+
+        // 1. Canvas: red
+        XCTAssertGreaterThan(pixelAt(cg, x: 30, y: 30).0, 200)
+        // 2. SVG: green
+        XCTAssertGreaterThan(pixelAt(cg, x: 90, y: 30).1, 200)
+        // 3. Toggle: blue track on left half of centered capsule
+        XCTAssertGreaterThan(pixelAt(cg, x: 136, y: 30).2, 180)
+        // 4. Gauge: yellow bar at 20% width
+        XCTAssertGreaterThan(pixelAt(cg, x: 195, y: 30).0, 180)
+        XCTAssertGreaterThan(pixelAt(cg, x: 195, y: 30).1, 140)
+        // 5. Progress: cyan bar at 30% width
+        XCTAssertGreaterThan(pixelAt(cg, x: 260, y: 30).1, 180)
+        XCTAssertGreaterThan(pixelAt(cg, x: 260, y: 30).2, 180)
+        // 6. DateText: at least 15 bright white glyph pixels inside x=300..<360
+        var whiteGlyphs = 0
+        for y in 10..<50 {
+            for x in 300..<360 {
+                let p = pixelAt(cg, x: x, y: y)
+                if p.0 > 120 && p.1 > 120 && p.2 > 120 { whiteGlyphs += 1 }
+            }
+        }
+        XCTAssertGreaterThan(whiteGlyphs, 15, "NveDateTextPaintComponent must render visible glyph pixels")
+        // 7. Chart: warm amber heatmap cell in x=360..<420
+        let chPx = pixelAt(cg, x: 390, y: 30)
+        XCTAssertGreaterThan(chPx.0, 150)
+        XCTAssertGreaterThan(chPx.1, 110)
     }
 }

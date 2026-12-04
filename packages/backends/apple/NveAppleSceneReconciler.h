@@ -52,10 +52,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// native view per live node, O(changed) per frame (removed, dirty, moved — geometry only — and the
 /// clean views whose resource bytes were rewritten), inherited typography cascades, subviews in
 /// paint order (scene order by `z_index`), scroll content sizes, `nve.image` sources decoded
-/// once per resource version, and opt-in `TablePlugin` module views with exact-once command dispatch.
+/// once per resource version, and opt-in `NativeViewComponent` module views with exact-once command dispatch.
 @interface NveAppleSceneReconciler : NSObject
 
-/// Weak back-reference to the owning `NveAppleComponentHost` (handed to `TablePlugin` callbacks).
+/// Weak back-reference to the owning `NveAppleComponentHost` (handed to `NativeViewComponent` callbacks).
 @property (nonatomic, weak, nullable) NveAppleComponentHost *componentHost;
 /// Views (re)applied by the last sync (`update`s), geometry-only moves, and removals.
 @property (nonatomic, readonly) uint32_t lastReconciledDirtyCount;

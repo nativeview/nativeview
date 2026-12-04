@@ -353,7 +353,7 @@ jobs:
             -DNVE_SKIP_CODEGEN=ON \
             -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
             -DNVE_HOST_SANITIZE=OFF \
-            -DNVE_MODULES="svg;canvas;camera;blur;video;webview"
+            -DNVE_MODULES="svg;canvas;toggle;gauge;progress;date-text;charts;camera;blur;video;webview"
           cmake --build build/ios-shell-all --target nve_ios_shell --parallel
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'AVFoundation'
           otool -L build/ios-shell-all/nve_ios_shell | grep -q 'WebKit'
@@ -370,7 +370,7 @@ jobs:
           cmake --build build/modules/camera-apple
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
-      - name: Test Apple Core, SwiftUI backend, SVG/Canvas modules, and Standard Swift pack
+      - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
         run: |
           cargo build --locked -p nve-runtime -p nve-host-fixtures
           export NVE_RUNTIME_LIB="$PWD/target/debug/libnve_runtime.dylib"
@@ -379,6 +379,11 @@ jobs:
           swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/svg -Xswiftc -warnings-as-errors
           swift test --package-path packages/modules/canvas -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/toggle -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/gauge -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/progress -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/date-text -Xswiftc -warnings-as-errors
+          swift test --package-path packages/modules/charts -Xswiftc -warnings-as-errors
           swift test --package-path packages/packs/standard-swift -Xswiftc -warnings-as-errors
 
       - name: Setup Flutter

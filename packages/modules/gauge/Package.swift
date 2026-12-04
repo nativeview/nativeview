@@ -6,9 +6,11 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
         .library(name: "NveGaugeApple", targets: ["NveGaugeApple"]),
+        .library(name: "NveGaugeSwiftUI", targets: ["NveGaugeSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
+        .package(path: "../../backends/swiftui"),
     ],
     targets: [
         .target(
@@ -18,6 +20,15 @@ let package = Package(
             ],
             path: "apple/Sources/NveGaugeApple"
         ),
+        .target(
+            name: "NveGaugeSwiftUI",
+            dependencies: [
+                "NveGaugeApple",
+                .product(name: "NveSwiftUI", package: "swiftui"),
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NveGaugeSwiftUI"
+        ),
         .testTarget(
             name: "NveGaugeAppleTests",
             dependencies: [
@@ -25,6 +36,17 @@ let package = Package(
                 .product(name: "NveHost", package: "host-swift"),
             ],
             path: "apple/Tests/NveGaugeAppleTests"
+        ),
+        .testTarget(
+            name: "NveGaugeSwiftUITests",
+            dependencies: [
+                "NveGaugeSwiftUI",
+                "NveGaugeApple",
+                .product(name: "NveSwiftUI", package: "swiftui"),
+                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "CNveAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Tests/NveGaugeSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

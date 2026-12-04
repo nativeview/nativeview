@@ -21,3 +21,14 @@ workspace = true
 swift_target = "NveGaugeApple"
 java_package = "dev.nve.modules.gauge"
 tables = ["Gauge"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "gauge/apple"
+target = "nve::gauge_apple"
+raw_targets = ["nve_gauge_apple"]
+header = "\"NveAppleGaugePlugin.h\""
+objc = true
+factory = "nve::gauge::apple::make_gauge_paint_component"

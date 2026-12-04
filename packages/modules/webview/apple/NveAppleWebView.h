@@ -15,12 +15,12 @@ namespace nve::webview::apple {
 /// `about:blank`). Rejects `javascript:`, `file:`, `data:`, `vbscript:`, `//`, and control bytes.
 bool is_safe_apple_webview_url(std::string_view url) noexcept;
 
-/// Returns a slim `TablePlugin` binding `nve.web_view` (`NVE_TABLE_WEB_VIEW_DESC`, 0 commands,
+/// Returns a slim `NativeViewComponent` binding `nve.web_view` (`NVE_TABLE_WEB_VIEW_DESC`, 0 commands,
 /// 0 table events) to `NveAppleWebViewContainer`, attaching the Direct-FFI session's `WKWebView`
 /// by `session_id` with a strict 1-to-1 mount lock.
 ///
 /// When `registry` is `nullptr`, uses `nve_webview_apple_registry_shared()`.
-std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin(
+std::shared_ptr<nve::apple::NativeViewComponent> make_webview_table_plugin(
     NveWebViewAppleRegistry* _Nullable registry = nullptr);
 
 }  // namespace nve::webview::apple

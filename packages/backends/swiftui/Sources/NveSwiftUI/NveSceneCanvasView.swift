@@ -129,7 +129,7 @@ public enum NveSceneRenderer {
         }
     }
 
-    private static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
+    public static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
         switch w {
         case ..<150: return .ultraLight
         case ..<250: return .thin

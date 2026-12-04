@@ -24,3 +24,14 @@ workspace = true
 swift_target = "NveDateTextApple"
 java_package = "dev.nve.modules.datetext"
 tables = ["DateText"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "date-text/apple"
+target = "nve::date_text_apple"
+raw_targets = ["nve_date_text_apple"]
+header = "\"NveAppleDateTextPlugin.h\""
+objc = true
+factory = "nve::date_text::apple::make_date_text_paint_component"

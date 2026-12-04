@@ -40,7 +40,7 @@ namespace nve::blur::apple {
 
 namespace {
 
-class BlurTablePlugin final : public nve::apple::TablePlugin {
+class BlurTablePlugin final : public nve::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NVE_TABLE_BLUR_SURFACE_KEY; }
   bool needs_view_data() const noexcept override { return true; }
@@ -87,7 +87,7 @@ class BlurTablePlugin final : public nve::apple::TablePlugin {
 
 }  // namespace
 
-std::shared_ptr<nve::apple::TablePlugin> make_blur_table_plugin() {
+std::shared_ptr<nve::apple::NativeViewComponent> make_blur_table_plugin() {
   return std::make_shared<BlurTablePlugin>();
 }
 

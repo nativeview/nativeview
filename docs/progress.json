@@ -208,9 +208,9 @@
         "id": "apple",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) with pluggable PaintComponent / NativeViewComponent registry (zero legacy TablePlugin alias) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
         "gaps": [
-          "Native view and camera host adapters remain opt-in build flags; transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-1."
+          "Optional Apple PaintComponent and NativeViewComponent module adapters remain opt-in via -DNVE_MODULES."
         ]
       },
       {
@@ -275,7 +275,7 @@
         "id": "swiftui",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (optional Apple Direct-FFI OS modules live in packages/packs/standard-swift).",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NveSwiftUIPaintComponent registry + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
         "gaps": [
           "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
@@ -582,9 +582,9 @@
           "web": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, plus native Apple Swift Charts (NveChartsApple), Android Canvas/Compose (dev.nve.modules.charts), and zero-copy C++20 (nve_charts_cxx) host leaves.",
+        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, Apple UIKit/AppKit CoreGraphics PaintComponent (nve::charts_apple) + SwiftUI PaintComponent (NveChartsSwiftUI, wired into standard-swift) + Swift Charts (NveChartsApple), Android Canvas/Compose (dev.nve.modules.charts), and zero-copy C++20 (nve_charts_cxx) host leaves.",
         "gaps": [
-          "End-to-end host integration wiring (iOS/macOS SwiftUI host, Android Compose host, and cross-host pixel parity goldens) remain open for L3-L4."
+          "Android Compose host integration wiring and cross-host pixel parity goldens remain open for L3-L4."
         ]
       },
       {
@@ -625,7 +625,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, Swift 6 SwiftUI/WidgetKit leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.date_text NveTable (Timer, BoundedCountdown, Relative, Time, Date, Offset) with deterministic Rust formatter, <time> web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::date_text_apple) + SwiftUI PaintComponent (NveDateTextSwiftUI) + WidgetKit leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "desktop-menu",
@@ -685,7 +685,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, Swift 6 native Gauge leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.gauge NveTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::gauge_apple) + SwiftUI PaintComponent (NveGaugeSwiftUI) + Swift 6 Gauge leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "haptics",
@@ -806,7 +806,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, Swift 6 ProgressView leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
+        "summary": "Standalone pure-spec nve.progress NveTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::progress_apple) + SwiftUI PaintComponent (NveProgressSwiftUI) + Swift 6 ProgressView leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
         "id": "secure-store",
@@ -905,7 +905,7 @@
           "windows": "verified"
         },
         "disposition": "keep",
-        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, Swift 6 Toggle leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
+        "summary": "Standalone pure-spec nve.toggle NveTable with non-destructive switch ARIA web leaf, 0-alloc Skia leaf, Apple UIKit/AppKit PaintComponent (nve::toggle_apple) + SwiftUI PaintComponent (NveToggleSwiftUI) + Swift 6 Toggle leaf, zero-AndroidX RemoteViews leaf, and C++20 Adaptive Cards 1.5 action-backed Windows leaf."
       },
       {
         "id": "tv",

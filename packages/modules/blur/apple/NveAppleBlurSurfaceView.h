@@ -28,9 +28,9 @@ struct BlurSurfaceProps {
 };
 
 #if !TARGET_OS_WATCH
-/// Returns a `TablePlugin` binding `nve.blur_surface` (`NVE_TABLE_BLUR_SURFACE_DESC`) to
+/// Returns a `NativeViewComponent` binding `nve.blur_surface` (`NVE_TABLE_BLUR_SURFACE_DESC`) to
 /// `NveAppleBlurSurfaceView` via `nve::host::BoundTable`.
-std::shared_ptr<nve::apple::TablePlugin> make_blur_table_plugin();
+std::shared_ptr<nve::apple::NativeViewComponent> make_blur_table_plugin();
 #endif
 
 }  // namespace nve::blur::apple
