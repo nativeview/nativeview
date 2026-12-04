@@ -878,6 +878,15 @@
         "summary": "Standalone pure-spec nv.progress NvTable (determinate, indeterminate, timer-interval fraction_at) with <progress> web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & live-repainting Flutter leaves (nativeview_progress_dart/nativeview_progress_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::progress_apple) + SwiftUI PaintComponent (NativeViewProgressSwiftUI) + Swift 6 ProgressView leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_progress_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::progress_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
+        "id": "scroll-physics",
+        "category": "input",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep",
+        "summary": "Pluggable zero-allocation scroll physics engine (PooledScrollPhysics<B> implementing nativeview_layout::ScrollPhysicsEngine over nativeview-physics closed-form solvers), composable Flutter-style ScrollBehavior decorators (ClampBoundary/RubberBandBoundary, ExponentialDecayFling/NoFling, FreeScroll/PageSnap/FixedExtentSnap/DetentSnap, SpringReturn, SmoothWheel/InstantWheel), platform presets (Apple/Android/Windows/Linux preserving macOS native momentum), and sparse per-container nv.scroll_physics overrides auto-honoring Scroll::paging."
+      },
+      {
         "id": "secure-store",
         "category": "os-service",
         "level": "L2",

@@ -14,7 +14,6 @@ categories = ["rendering", "gui"]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
-nativeview-physics = { workspace = true }
 nativeview-store = { workspace = true }
 taffy = { workspace = true }
 
@@ -22,7 +21,7 @@ taffy = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "scroll_physics_bench"
+name = "scroll_anchor_bench"
 harness = false
 
 [dev-dependencies]

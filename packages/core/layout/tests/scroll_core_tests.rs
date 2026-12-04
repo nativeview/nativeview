@@ -1,0 +1,572 @@
+//! Core tests for `InstantScrollPhysics` default, `Scroll::axes` enforcement, `Shift+Wheel`
+//! normalization, `overscroll-behavior` 3x3 chaining & per-axis isolation, Layer-1 CSS scroll
+//! anchoring (`overflow-anchor: auto | none`), and custom [`ScrollPhysicsEngine`] contract hooks.
+
+use nativeview_engine::Viewport;
+use nativeview_layout::{
+    InstantScrollPhysics, LaidOutScene, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
+    ScrollInputKind, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    TaffyStoreLayout, normalize_shift_wheel,
+};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{
+    Display, FlexDirection, Layout, Overflow, OverflowAnchor, OverscrollBehavior, Scroll,
+    ScrollAxes, Visual, register_core_tables,
+};
+
+fn make_single_scroller(
+    axes: ScrollAxes,
+    vp_w: f32,
+    vp_h: f32,
+    content_w: f32,
+    content_h: f32,
+) -> (NodeStore, LaidOutScene, NodeId) {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let sc = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        let child = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(vp_w))
+            .height(Length::points(vp_h));
+        tx.edit::<Layout>(sc)
+            .width(Length::points(vp_w))
+            .height(Length::points(vp_h))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(sc).axes(axes).bounce(true);
+        tx.edit::<Layout>(child)
+            .width(Length::points(content_w))
+            .height(Length::points(content_h))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[child]);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        sc
+    };
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: vp_w,
+        height: vp_h,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    (store, scene, sc)
+}
+
+#[test]
+fn instant_scroll_physics_is_zero_sized_default_with_immediate_clamping() {
+    assert_eq!(std::mem::size_of::<InstantScrollPhysics>(), 0);
+    let (store, mut scene, sc) =
+        make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 1000.0);
+    assert!(!scene.has_active_scroll_physics());
+    assert_eq!(scene.scroll_overscroll(sc), (0.0, 0.0));
+
+    let out = scene.apply_scroll_chain(&store, sc, 0.0, 120.0, ScrollInputKind::DiscreteLines);
+    assert!(out.consumed_y && out.any_visual_changed && out.any_clamped_changed);
+    assert!(!out.active_physics);
+    assert!((scene.scroll_offset(sc).1 - 120.0).abs() < 1e-3);
+    assert_eq!(scene.step_scroll_physics(&store, 1.0 / 60.0), (false, false));
+
+    // Past top edge produces zero overscroll and zero active animations.
+    let _ = scene.apply_scroll_chain(
+        &store,
+        sc,
+        0.0,
+        -500.0,
+        ScrollInputKind::SmoothPixels {
+            phase: ScrollTouchPhase::Started,
+            timestamp_ms: 10,
+        },
+    );
+    assert_eq!(scene.scroll_offset(sc).1, 0.0);
+    assert_eq!(scene.scroll_overscroll(sc), (0.0, 0.0));
+    assert!(!scene.has_active_scroll_physics());
+}
+
+#[test]
+fn scroll_axes_enforced_across_clamp_delta_and_reconcile() {
+    let (mut store, mut scene, sc) =
+        make_single_scroller(ScrollAxes::Vertical, 100.0, 100.0, 500.0, 500.0);
+    assert_eq!(
+        scene.set_scroll_offset_clamped(&store, sc, 80.0, 120.0),
+        (0.0, 120.0, true)
+    );
+    assert_eq!(
+        scene.apply_scroll_delta(&store, sc, 40.0, 30.0),
+        (0.0, 150.0, true)
+    );
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Horizontal)
+            .requested_scroll_x(Some(90.0))
+            .requested_scroll_y(Some(200.0))
+            .requested_scroll_seq(1);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert_eq!(scene.scroll_offset(sc), (90.0, 0.0));
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::None);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert_eq!(scene.scroll_offset(sc), (0.0, 0.0));
+}
+
+#[test]
+fn shift_wheel_normalization_matrix_and_zero_macos_double_swap() {
+    assert_eq!(normalize_shift_wheel(0.0, 40.0, true), (40.0, 0.0));
+    assert_eq!(normalize_shift_wheel(0.0, -48.0, true), (-48.0, 0.0));
+    assert_eq!(normalize_shift_wheel(40.0, 0.0, true), (40.0, 0.0));
+    assert_eq!(normalize_shift_wheel(12.0, 30.0, true), (12.0, 30.0));
+    assert_eq!(normalize_shift_wheel(0.0, 40.0, false), (0.0, 40.0));
+    assert_eq!(normalize_shift_wheel(f32::NAN, 40.0, true), (40.0, 0.0));
+    assert_eq!(normalize_shift_wheel(0.0, f32::INFINITY, true), (0.0, 0.0));
+}
+
+#[test]
+fn instant_overscroll_behavior_chaining_and_per_axis_isolation() {
+    for inner_ob in [
+        OverscrollBehavior::Auto,
+        OverscrollBehavior::Contain,
+        OverscrollBehavior::None,
+    ] {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (outer, inner) = {
+            let mut tx = store.tx();
+            let outer = tx.create();
+            let inner = tx.create();
+            let leaf = tx.create();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(200.0))
+                .height(Length::points(200.0));
+            tx.edit::<Layout>(outer)
+                .width(Length::points(200.0))
+                .height(Length::points(200.0))
+                .flex_direction(FlexDirection::Column);
+            tx.edit::<Scroll>(outer)
+                .axes(ScrollAxes::Vertical)
+                .overscroll_behavior_y(OverscrollBehavior::Auto);
+            tx.edit::<Layout>(inner)
+                .width(Length::points(200.0))
+                .height(Length::points(500.0))
+                .flex_shrink(0.0)
+                .flex_direction(FlexDirection::Column);
+            tx.edit::<Scroll>(inner)
+                .axes(ScrollAxes::Vertical)
+                .overscroll_behavior_y(inner_ob);
+            tx.edit::<Layout>(leaf)
+                .width(Length::points(200.0))
+                .height(Length::points(900.0))
+                .flex_shrink(0.0);
+            tx.set_children(inner, &[leaf]);
+            tx.set_children(outer, &[inner]);
+            tx.set_children(NodeId::ROOT, &[outer]);
+            tx.commit_into(&mut changes);
+            (outer, inner)
+        };
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport {
+            width: 200.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        });
+        scene.commit_frame(&store, &changes);
+        let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 100.0);
+        let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 0.0);
+
+        let _ = scene.apply_scroll_chain(&store, inner, 0.0, -50.0, ScrollInputKind::Instant);
+        match inner_ob {
+            OverscrollBehavior::Auto => {
+                assert!((scene.scroll_offset(outer).1 - 50.0).abs() < 0.1);
+            }
+            OverscrollBehavior::Contain | OverscrollBehavior::None => {
+                assert!((scene.scroll_offset(outer).1 - 100.0).abs() < 0.1);
+            }
+        }
+    }
+
+    // Horizontal carousel with `overscroll-behavior: contain` never blocks vertical outer feed.
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (v_feed, h_carousel) = {
+        let mut tx = store.tx();
+        let v_feed = tx.create();
+        let h_carousel = tx.create();
+        let wide_child = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0));
+        tx.edit::<Layout>(v_feed)
+            .width(Length::points(200.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(v_feed).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(h_carousel)
+            .width(Length::points(200.0))
+            .height(Length::points(600.0))
+            .flex_shrink(0.0);
+        tx.edit::<Scroll>(h_carousel)
+            .axes(ScrollAxes::Horizontal)
+            .overscroll_behavior_x(OverscrollBehavior::Contain)
+            .overscroll_behavior_y(OverscrollBehavior::Contain);
+        tx.edit::<Layout>(wide_child)
+            .width(Length::points(800.0))
+            .height(Length::points(600.0))
+            .flex_shrink(0.0);
+        tx.set_children(h_carousel, &[wide_child]);
+        tx.set_children(v_feed, &[h_carousel]);
+        tx.set_children(NodeId::ROOT, &[v_feed]);
+        tx.commit_into(&mut changes);
+        (v_feed, h_carousel)
+    };
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 200.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+    let _ = scene.apply_scroll_chain(&store, h_carousel, 0.0, 60.0, ScrollInputKind::Instant);
+    assert!((scene.scroll_offset(v_feed).1 - 60.0).abs() < 0.1);
+}
+
+#[test]
+fn custom_scroll_physics_engine_contract_hooks_work_on_laid_out_scene() {
+    struct LinearStepEngine {
+        active_node: Option<(NodeId, f32, f32)>,
+    }
+
+    impl ScrollPhysicsEngine for LinearStepEngine {
+        fn on_scroll_delta(
+            &mut self,
+            ctx: &ScrollContainerCtx<'_>,
+            dx: f32,
+            dy: f32,
+            kind: ScrollInputKind,
+            out: &mut ScrollDeltaResult,
+        ) {
+            InstantScrollPhysics.on_scroll_delta(ctx, dx, dy, kind, out);
+            if matches!(kind, ScrollInputKind::SmoothPixels { phase: ScrollTouchPhase::Moved, .. })
+                && out.clamped_changed
+            {
+                self.active_node = Some((ctx.node, out.next_offset.1, ctx.max_offset.1));
+            }
+        }
+
+        fn on_gesture_end(
+            &mut self,
+            _store: &NodeStore,
+            _scroll: &mut ScrollOffsets,
+            _now_ms: ScrollTimestampMs,
+            cancelled: bool,
+            _out_visual: &mut Vec<NodeId>,
+        ) {
+            if cancelled {
+                self.active_node = None;
+            }
+        }
+
+        fn step(
+            &mut self,
+            _store: &NodeStore,
+            _bounds: &dyn ScrollBoundsLookup,
+            scroll: &mut ScrollOffsets,
+            dt_s: f32,
+            out_visual: &mut Vec<NodeId>,
+            out_clamped: &mut Vec<NodeId>,
+        ) -> bool {
+            let Some((id, mut y, max_y)) = self.active_node else {
+                return false;
+            };
+            y = (y + 100.0 * dt_s).min(max_y);
+            scroll.set_raw(id, 0.0, y);
+            out_visual.push(id);
+            out_clamped.push(id);
+            if y >= max_y - 0.1 {
+                self.active_node = None;
+                false
+            } else {
+                self.active_node = Some((id, y, max_y));
+                true
+            }
+        }
+
+        fn has_active(&self) -> bool {
+            self.active_node.is_some()
+        }
+
+        fn px_per_line(&self) -> f32 {
+            64.0
+        }
+
+        fn cancel_node(&mut self, node: NodeId) {
+            if self.active_node.is_some_and(|(id, _, _)| id == node) {
+                self.active_node = None;
+            }
+        }
+
+        fn clear(&mut self) {
+            self.active_node = None;
+        }
+    }
+
+    let (store, mut scene, sc) =
+        make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 400.0);
+    scene.set_scroll_physics(Box::new(LinearStepEngine { active_node: None }));
+    assert_eq!(scene.scroll_px_per_line(), 64.0);
+
+    let out = scene.apply_scroll_chain(
+        &store,
+        sc,
+        0.0,
+        20.0,
+        ScrollInputKind::SmoothPixels {
+            phase: ScrollTouchPhase::Moved,
+            timestamp_ms: 16,
+        },
+    );
+    assert!(out.active_physics);
+    let (active, vis) = scene.step_scroll_physics(&store, 0.5);
+    assert!(active && vis);
+    assert!((scene.scroll_offset(sc).1 - 70.0).abs() < 1e-2);
+    assert!(scene.last_physics_clamped_changed().contains(&sc));
+
+    let _ = scene.set_scroll_offset_clamped(&store, sc, 0.0, 10.0);
+    assert!(!scene.has_active_scroll_physics());
+}
+
+#[test]
+fn layer1_scroll_anchoring_pins_visible_item_and_gates_clip_and_hidden_subtrees() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (banner, scroller, wrapper, mut items) = {
+        let mut tx = store.tx();
+        let banner = tx.create();
+        let sc = tx.create();
+        let wrap = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(600.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Layout>(banner)
+            .width(Length::points(300.0))
+            .height(Length::points(40.0))
+            .flex_shrink(0.0);
+        tx.edit::<Layout>(sc)
+            .width(Length::points(300.0))
+            .height(Length::points(300.0))
+            .flex_shrink(0.0)
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        tx.edit::<Layout>(wrap)
+            .width(Length::points(300.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        let mut items = Vec::new();
+        for _ in 0..20 {
+            let item = tx.create();
+            tx.edit::<Layout>(item)
+                .width(Length::points(300.0))
+                .height(Length::points(50.0))
+                .flex_shrink(0.0);
+            items.push(item);
+        }
+        tx.set_children(wrap, &items);
+        tx.set_children(sc, &[wrap]);
+        tx.set_children(NodeId::ROOT, &[banner, sc]);
+        tx.commit_into(&mut changes);
+        (banner, sc, wrap, items)
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 300.0,
+        height: 600.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+    let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 250.0);
+    let _ = scene.reconcile_scroll_offsets(&store);
+
+    let anchor_item = items[5];
+    let screen_y_before = scene.layout_of(anchor_item).unwrap().y
+        - scene.layout_of(scroller).unwrap().y
+        - scene.scroll_offset(scroller).1;
+
+    // 1. Prepend 180px above visible viewport -> scroll_y shifts 250 -> 430.
+    {
+        let mut tx = store.tx();
+        let mut prepended = Vec::new();
+        for h in [35.0f32, 65.0, 80.0] {
+            let n = tx.create();
+            tx.edit::<Layout>(n)
+                .width(Length::points(300.0))
+                .height(Length::points(h))
+                .flex_shrink(0.0);
+            prepended.push(n);
+        }
+        prepended.extend_from_slice(&items);
+        items = prepended;
+        tx.set_children(wrapper, &items);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    let screen_y_after = scene.layout_of(anchor_item).unwrap().y
+        - scene.layout_of(scroller).unwrap().y
+        - scene.scroll_offset(scroller).1;
+    assert!((screen_y_after - screen_y_before).abs() <= 1.0);
+    assert!((scene.scroll_offset(scroller).1 - 430.0).abs() <= 1.0);
+
+    // 2. Growing banner above scroller shifts container itself -> delta == 0.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(banner).height(Length::points(120.0));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert!((scene.scroll_offset(scroller).1 - 430.0).abs() <= 1.0);
+
+    // 3. `OverflowAnchor::None` disables compensation cleanly.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller)
+            .overflow_anchor(OverflowAnchor::None);
+        let extra = tx.create();
+        tx.edit::<Layout>(extra)
+            .width(Length::points(300.0))
+            .height(Length::points(90.0))
+            .flex_shrink(0.0);
+        items.insert(0, extra);
+        tx.set_children(wrapper, &items);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert!((scene.scroll_offset(scroller).1 - 430.0).abs() <= 1.0);
+}
+
+#[test]
+fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subtrees() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, clip_box, clipped_inner, mid_wrap, item_a, item_b) = {
+        let mut tx = store.tx();
+        let scroller = tx.create();
+        let clip_box = tx.create();
+        let clipped_inner = tx.create();
+        let mid_wrap = tx.create();
+        let item_a = tx.create();
+        let item_b = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(300.0));
+        tx.edit::<Layout>(scroller)
+            .width(Length::points(240.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0)
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Both);
+        tx.edit::<Layout>(clip_box)
+            .width(Length::points(600.0))
+            .height(Length::points(260.0))
+            .flex_shrink(0.0)
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(clip_box).overflow_y(Overflow::Hidden);
+        tx.edit::<Layout>(clipped_inner)
+            .width(Length::points(600.0))
+            .height(Length::points(40.0))
+            .margin_top(Length::points(120.0))
+            .flex_shrink(0.0);
+        tx.edit::<Layout>(mid_wrap)
+            .width(Length::points(600.0))
+            .flex_shrink(0.0)
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Layout>(item_a)
+            .width(Length::points(600.0))
+            .height(Length::points(160.0))
+            .flex_shrink(0.0);
+        tx.edit::<Layout>(item_b)
+            .width(Length::points(600.0))
+            .height(Length::points(600.0))
+            .flex_shrink(0.0);
+        tx.set_children(clip_box, &[clipped_inner]);
+        tx.set_children(mid_wrap, &[item_a]);
+        tx.set_children(scroller, &[clip_box, mid_wrap, item_b]);
+        tx.set_children(NodeId::ROOT, &[scroller]);
+        tx.commit_into(&mut changes);
+        (scroller, clip_box, clipped_inner, mid_wrap, item_a, item_b)
+    };
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport {
+        width: 300.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    });
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+
+    let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 100.0);
+    {
+        let mut tx = store.tx();
+        let top_spacer = tx.create();
+        tx.edit::<Layout>(top_spacer)
+            .width(Length::points(600.0))
+            .height(Length::points(60.0))
+            .flex_shrink(0.0);
+        tx.edit::<Layout>(clip_box).margin_left(Length::points(50.0));
+        tx.edit::<Layout>(clipped_inner).margin_top(Length::points(180.0));
+        tx.set_children(scroller, &[top_spacer, clip_box, mid_wrap, item_b]);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    let (sx, sy) = scene.scroll_offset(scroller);
+    assert!(sx.abs() < 0.5);
+    assert!((sy - 160.0).abs() <= 1.0);
+
+    let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 330.0);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(mid_wrap).display(Display::None);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert!((scene.scroll_offset(scroller).1 - 170.0).abs() <= 1.0);
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(mid_wrap).display(Display::Flex);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let _ = scene.reconcile_scroll_offsets(&store);
+    let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 330.0);
+    scene.capture_scroll_anchors(&store);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(mid_wrap).display(Display::None);
+        tx.commit_into(&mut changes);
+    }
+    let _ = scene.reconcile_scroll_offsets(&store);
+    assert!((scene.scroll_offset(scroller).1 - 330.0).abs() <= 1.0);
+    let _ = item_a;
+}

@@ -38,20 +38,20 @@ pub use paragraph::measure::{
     run_text_slice, sanitize_run_font_size, single_run_text_style,
 };
 pub use scene::{
-    ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CloseRequestAction, SceneGeometry, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
+    CloseRequestAction, SceneGeometry, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
     CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome, InteractionChange,
-    ItemCount, ItemPaintPhase, LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, NoCommitHooks,
+    InstantScrollPhysics, ItemCount, ItemPaintPhase, LaidOutScene, NoCommitHooks,
     OverlayState, PressOutcome, ResolvedOverlay, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,
-    ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool, ScrollPhysicsProfile,
-    ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem, StackingNodeRole,
-    StackingOverrides, StackingPlan, StackingScope,
+    ScrollAxis, ScrollBoundsLookup, ScrollChainOutcome, ScrollContainerCtx, ScrollDeltaResult,
+    ScrollInputKind, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    StackingBucket, StackingItem, StackingNodeRole, StackingOverrides, StackingPlan, StackingScope,
     StackingStyleSource, StyleCascade, EffectiveBox, ResponsivePatches, NoResponsivePatches, TopLayerScope,
     PressedOverlay, TopLayerPress, ZOrder, bucket_for_sc_z, close_request_owner, hide_popovers_until,
     top_layer_press, topmost_modal_index,
-    classify_node_sc_with_parent_display, compute_scroll_content_size,
+    classify_node_sc_with_parent_display, compute_scroll_content_size, default_px_per_line,
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, layout_snapshot_of,
     normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
-    rubber_band_forward, rubber_band_inverse, scroll_axes_allow, visual_snapshot_of,
+    scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive::text::ResponsiveTextEnv;

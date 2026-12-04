@@ -65,6 +65,7 @@ desktop = [
     "dep:nativeview-runtime",
     "dep:nativeview-backend-skia",
     "dep:nativeview-backend-skia-desktop",
+    "dep:nativeview-scroll-physics",
 ]
 
 web = [
@@ -246,6 +247,7 @@ nativeview-linking = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
+nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }
 nativeview-text-input = { workspace = true, optional = true }

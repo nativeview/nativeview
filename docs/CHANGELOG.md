@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pluggable & Composable Engine Seams (Rank 1 — Physics & Scroll Physics)
+
+- **Shared `nativeview-physics` Core Crate & Solver Deduplication (Slice P1a — `f4c28234b`, `5b85fa2d6`)**:
+  - Added zero-dependency, zero-allocation `packages/core/physics` (`SpringSpec`/`SpringState`, `DecaySpec`/`DecayState`, `RubberBandSpec`, `SmoothWheelSpec`, `VelocityTracker`, `CubicBezier`/`EasingCurve`) and deduplicated `packages/modules/motion`, `packages/framework/ui`, and scroll physics onto it.
+- **Core `ScrollPhysicsEngine` Seam & Standalone `packages/modules/scroll-physics` (Slice P1b)**:
+  - Extracted hardcoded `ScrollPhysicsPool` and `ScrollPhysicsProfile` out of `packages/core/layout` into a zero-cost `ScrollPhysicsEngine` trait defaulting to ZST `InstantScrollPhysics` (`0 B`, `0` allocs for `nativeview-runtime`, `HeadlessBackend`, and OS-native hosts) while keeping unified ancestor chaining, `Scroll::axes`, `OverscrollBehavior`, and Layer-1 scroll anchoring in `nativeview-layout`.
+  - Shipped standalone `packages/modules/scroll-physics` (`nativeview-scroll-physics`) with `PooledScrollPhysics<B>`, composable Flutter-style `ScrollBehavior` decorators (`ClampBoundary`, `RubberBandBoundary`, `ExponentialDecayFling`, `NoFling`, `FreeScroll`, `PageSnap`, `FixedExtentSnap`, `DetentSnap`, `SpringReturn`, `SmoothWheel`, `InstantWheel`, `ComposedScrollBehavior`), platform presets (`Apple`/`Android`/`Windows`/`Linux`), and sparse per-container `nv.scroll_physics` (`ScrollPhysics`) overrides auto-honoring `Scroll::paging`.
+  - Wired `SkiaBackend::set_scroll_physics`, `DesktopSession::set_scroll_physics`, and `hosts/skia-shell` (`PlatformScrollPhysics::platform_default()`) with zero module dependencies in core or backends (`[INV:module-and-host-boundaries]`).
+
+---
+
 ## Consistent `nativeview` / `nv` Migration & Unified `v0.1.0` Multi-Registry Release Pipeline
 
 - **Atomic Repo-Wide `nativeview` / `nv` Migration & `[INV:zero-legacy-prefix]` (`84117b2cf`, `c18e31c4f`, `9b8aa12dc`, `9ed47bd86`)**:

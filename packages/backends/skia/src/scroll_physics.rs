@@ -3,29 +3,35 @@
 //! [`crate::retained::CompositorScene`].
 
 use nativeview_abi::NodeId;
-use nativeview_layout::{
-    ScrollChainOutcome, ScrollInputKind, ScrollPhysicsProfile, StoreLayoutEngine,
-};
+use nativeview_layout::{ScrollChainOutcome, ScrollInputKind, ScrollPhysicsEngine, StoreLayoutEngine};
 use nativeview_store::NodeStore;
 
 use crate::SkiaBackend;
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
-    pub fn scroll_physics_profile(&self) -> ScrollPhysicsProfile {
-        self.layout_tree.scene().scroll_physics().profile()
+    pub fn set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>) {
+        self.layout_tree.scene_mut().set_scroll_physics(engine);
     }
 
     #[inline]
-    pub fn set_scroll_physics_profile(&mut self, profile: ScrollPhysicsProfile) {
-        self.layout_tree.scene_mut().set_scroll_physics_profile(profile);
+    pub fn scroll_physics(&self) -> &dyn ScrollPhysicsEngine {
+        self.layout_tree.scene().scroll_physics()
+    }
+
+    #[inline]
+    pub fn scroll_physics_mut(&mut self) -> &mut dyn ScrollPhysicsEngine {
+        self.layout_tree.scene_mut().scroll_physics_mut()
+    }
+
+    #[inline]
+    pub fn scroll_px_per_line(&self) -> f32 {
+        self.layout_tree.scene().scroll_px_per_line()
     }
 
     #[inline]
     pub fn set_scroll_synthetic_momentum(&mut self, enabled: bool) {
-        self.layout_tree
-            .scene_mut()
-            .set_scroll_synthetic_momentum(enabled);
+        self.layout_tree.scene_mut().set_scroll_synthetic_momentum(enabled);
     }
 
     #[inline]
@@ -52,17 +58,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// and updates the retained compositor property tree + open overlays in O(affected) with zero
     /// steady-state heap allocations.
     pub fn apply_scroll_chain(
-        &mut self,
-        store: &NodeStore,
-        start: NodeId,
-        dx: f32,
-        dy: f32,
-        kind: ScrollInputKind,
+        &mut self, store: &NodeStore, start: NodeId, dx: f32, dy: f32, kind: ScrollInputKind,
     ) -> ScrollChainOutcome {
-        let outcome = self
-            .layout_tree
-            .scene_mut()
-            .apply_scroll_chain(store, start, dx, dy, kind);
+        let outcome = self.layout_tree.scene_mut().apply_scroll_chain(store, start, dx, dy, kind);
         if outcome.any_visual_changed {
             self.sync_scroll_physics_nodes(store, false);
         }
@@ -73,10 +71,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// seconds and patches the retained compositor property tree in O(active) with zero heap
     /// allocations. Returns `(still_active, any_visual_changed)`.
     pub fn step_scroll_physics(&mut self, store: &NodeStore, dt_s: f32) -> (bool, bool) {
-        let (still_active, any_visual_changed) = self
-            .layout_tree
-            .scene_mut()
-            .step_scroll_physics(store, dt_s);
+        let (still_active, any_visual_changed) =
+            self.layout_tree.scene_mut().step_scroll_physics(store, dt_s);
         if any_visual_changed {
             self.sync_scroll_physics_nodes(store, true);
         }

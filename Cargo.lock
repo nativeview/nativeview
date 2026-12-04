@@ -2778,6 +2778,7 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-rpc-wire",
  "nativeview-runtime",
+ "nativeview-scroll-physics",
  "nativeview-server",
  "nativeview-shortcuts",
  "nativeview-ssr",
@@ -3993,7 +3994,6 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
- "nativeview-physics",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4293,6 +4293,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-scroll-physics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-physics",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "winit",
+]
+
+[[package]]
 name = "nativeview-secure-store"
 version = "0.1.0"
 dependencies = [
@@ -4375,6 +4392,7 @@ dependencies = [
  "nativeview-motion-skia",
  "nativeview-progress-skia",
  "nativeview-runtime",
+ "nativeview-scroll-physics",
  "nativeview-secure-store",
  "nativeview-store",
  "nativeview-svg-skia",

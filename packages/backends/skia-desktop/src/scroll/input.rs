@@ -2,7 +2,7 @@
 //! [`DesktopSession`] and [`DesktopWindowHost`].
 
 use nativeview_abi::{EventBatchBuf, NodeId, ScrollEvent, TimestampUs};
-use nativeview_layout::{normalize_shift_wheel, ScrollInputKind, ScrollTouchPhase};
+use nativeview_layout::{normalize_shift_wheel, ScrollInputKind, ScrollPhysicsEngine, ScrollTouchPhase};
 use nativeview_tables::tables::Scroll;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::ModifiersState;
@@ -130,11 +130,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         modifiers: ModifiersState,
     ) -> (f32, f32, CoalescedWheelKind) {
         let scale = self.viewport.scale_factor.max(0.001);
-        let px_per_line = self
-            .replica
-            .backend()
-            .scroll_physics_profile()
-            .px_per_line();
+        let px_per_line = self.replica.backend().scroll_px_per_line();
         match delta {
             MouseScrollDelta::LineDelta(lx, ly) => {
                 let (dx, dy) = normalize_shift_wheel(
@@ -304,9 +300,13 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         self.dispatch_app_events(batch.as_validated())
     }
-}
 
-impl<A: DesktopApp> DesktopSession<A> {
+    /// Installs a custom [`ScrollPhysicsEngine`] onto this session's `SkiaBackend`.
+    #[inline]
+    pub fn set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>) {
+        self.replica.backend_mut().set_scroll_physics(engine);
+    }
+
     /// Routes a `winit` wheel/trackpad event with full `LineDelta`/`PixelDelta`, `TouchPhase`,
     /// and `Shift+Wheel` normalization (zero macOS double-swap).
     pub fn handle_wheel_logical(

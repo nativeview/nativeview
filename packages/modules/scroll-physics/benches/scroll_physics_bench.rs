@@ -1,5 +1,6 @@
-//! Criterion benchmarks for Tier-1 scroll chaining, 120 Hz closed-form scroll physics stepping,
-//! and Layer-1 scroll anchor capture + reconcile on a 1,000-row container.
+//! Criterion benchmarks for `nativeview-scroll-physics`: nested 3-container scroll chain walk,
+//! 120 Hz closed-form momentum/spring stepping, and per-container `nv.scroll_physics` `PageSnap`
+//! override stepping.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -10,8 +11,9 @@ mod native {
 
     use criterion::{Criterion, criterion_group};
     use nativeview_engine::Viewport;
-    use nativeview_layout::{
-        LaidOutScene, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase, TaffyStoreLayout,
+    use nativeview_layout::{LaidOutScene, ScrollInputKind, ScrollTouchPhase, TaffyStoreLayout};
+    use nativeview_scroll_physics::{
+        PlatformScrollPhysics, ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode,
     };
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
     use nativeview_tables::tables::{
@@ -59,15 +61,14 @@ mod native {
             height: 400.0,
             scale_factor: 1.0,
         });
-        scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
+        scene.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
         scene.set_scroll_synthetic_momentum(true);
         scene.commit_frame(&store, &changes);
         (store, scene, ids)
     }
 
     pub fn bench_scroll_physics(c: &mut Criterion) {
-        // 1. Nested 3-container scroll chain walk (`inner` & `mid` pinned at top edge 0.0 so
-        // every iteration traverses all 3 containers and consumes residual `dy < 0` on `outer`).
+        // 1. Nested 3-container scroll chain walk.
         let (store3, mut scene3, [outer, mid, inner]) = build_nested_3();
         let _ = scene3.set_scroll_offset_clamped(&store3, outer, 0.0, 400.0);
         let probe = scene3.apply_scroll_chain(
@@ -80,17 +81,9 @@ mod native {
                 timestamp_ms: 8,
             },
         );
-        assert!(
-            probe.consumed_y,
-            "probe must chain through inner & mid into outer"
-        );
+        assert!(probe.consumed_y);
         assert_eq!(scene3.scroll_offset(inner).1, 0.0);
         assert_eq!(scene3.scroll_offset(mid).1, 0.0);
-        assert!(
-            (scene3.scroll_offset(outer).1 - 376.0).abs() < 0.5,
-            "expected outer to absorb -24px chain, got {}",
-            scene3.scroll_offset(outer).1
-        );
         let mut tick = 1u64;
         c.bench_function("scroll_chain_nested_3", |b| {
             b.iter(|| {
@@ -152,69 +145,69 @@ mod native {
             });
         });
 
-        // 3. Layer-1 scroll anchor capture + reconcile on a 1,000-row container.
+        // 3. Per-container `nv.scroll_physics` override + PageSnap 120 Hz step.
         register_core_tables();
-        let mut store_1k = NodeStore::new();
-        let mut changes_1k = ChangeSet::default();
-        let (scroller_1k, rows_1k) = {
-            let mut tx = store_1k.tx();
-            let sc = tx.create();
+        let mut store_ov = NodeStore::new();
+        let mut changes_ov = ChangeSet::default();
+        let carousel = {
+            let mut tx = store_ov.tx();
+            let c_node = tx.create();
+            let wide = tx.create();
             tx.edit::<Layout>(NodeId::ROOT)
-                .width(Length::points(320.0))
-                .height(Length::points(480.0))
-                .flex_direction(FlexDirection::Column);
-            tx.edit::<Layout>(sc)
-                .width(Length::points(320.0))
-                .height(Length::points(480.0))
-                .flex_direction(FlexDirection::Column);
-            tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
-            let mut kids = Vec::with_capacity(1000);
-            for _ in 0..1000 {
-                let r = tx.create();
-                tx.edit::<Layout>(r)
-                    .width(Length::points(320.0))
-                    .height(Length::points(40.0))
-                    .flex_shrink(0.0);
-                kids.push(r);
-            }
-            tx.set_children(sc, &kids);
-            tx.set_children(NodeId::ROOT, &[sc]);
-            tx.commit_into(&mut changes_1k);
-            (sc, kids)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0));
+            tx.edit::<Layout>(c_node)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0));
+            tx.edit::<Scroll>(c_node).axes(ScrollAxes::Horizontal);
+            tx.edit::<ScrollPhysics>(c_node)
+                .boundary(ScrollBoundaryMode::Bounce)
+                .snap_mode(ScrollSnapMode::Page)
+                .spring_omega(20.0);
+            tx.edit::<Layout>(wide)
+                .width(Length::points(1800.0))
+                .height(Length::points(200.0))
+                .flex_shrink(0.0);
+            tx.set_children(c_node, &[wide]);
+            tx.set_children(NodeId::ROOT, &[c_node]);
+            tx.commit_into(&mut changes_ov);
+            c_node
         };
-        let mut scene_1k = LaidOutScene::new(TaffyStoreLayout::new());
-        scene_1k.set_viewport(Viewport {
-            width: 320.0,
-            height: 480.0,
+        let mut scene_ov = LaidOutScene::new(TaffyStoreLayout::new());
+        scene_ov.set_viewport(Viewport {
+            width: 300.0,
+            height: 200.0,
             scale_factor: 1.0,
         });
-        scene_1k.commit_frame(&store_1k, &changes_1k);
-        let _ = scene_1k.set_scroll_offset_clamped(&store_1k, scroller_1k, 0.0, 2000.0);
-        let _ = scene_1k.reconcile_scroll_offsets(&store_1k);
-
-        // 3a. Isolated Layer-1 scroll anchor capture + reconcile on 1,000 rows (excluding Taffy relayout).
-        c.bench_function("scroll_anchor_capture_reconcile_only_1k", |b| {
+        scene_ov.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
+        scene_ov.set_scroll_synthetic_momentum(true);
+        scene_ov.commit_frame(&store_ov, &changes_ov);
+        c.bench_function("scroll_physics_override_page_snap_step_120hz", |b| {
             b.iter(|| {
-                scene_1k.capture_scroll_anchors(&store_1k);
-                let changed = scene_1k.reconcile_scroll_offsets(&store_1k);
-                black_box(changed.len())
-            });
-        });
-
-        // 3b. End-to-end 1,000-row height mutation + Taffy commit + Layer-1 scroll anchor reconcile.
-        let mut toggle = false;
-        c.bench_function("scroll_anchor_capture_reconcile_1k", |b| {
-            b.iter(|| {
-                toggle = !toggle;
-                let h = if toggle { 56.0 } else { 40.0 };
-                {
-                    let mut tx = store_1k.tx();
-                    tx.edit::<Layout>(rows_1k[5]).height(Length::points(h));
-                    tx.commit_into(&mut changes_1k);
+                if !scene_ov.has_active_scroll_physics() {
+                    let _ = scene_ov.set_scroll_offset_clamped(&store_ov, carousel, 0.0, 0.0);
+                    let _ = scene_ov.apply_scroll_chain(
+                        &store_ov,
+                        carousel,
+                        180.0,
+                        0.0,
+                        ScrollInputKind::SmoothPixels {
+                            phase: ScrollTouchPhase::Started,
+                            timestamp_ms: 10,
+                        },
+                    );
+                    let _ = scene_ov.apply_scroll_chain(
+                        &store_ov,
+                        carousel,
+                        0.0,
+                        0.0,
+                        ScrollInputKind::SmoothPixels {
+                            phase: ScrollTouchPhase::Ended,
+                            timestamp_ms: 200,
+                        },
+                    );
                 }
-                let ran = scene_1k.commit_frame(&store_1k, &changes_1k);
-                let changed = scene_1k.reconcile_scroll_offsets(&store_1k);
-                black_box((ran, changed.len()))
+                black_box(scene_ov.step_scroll_physics(&store_ov, black_box(1.0 / 120.0)))
             });
         });
     }

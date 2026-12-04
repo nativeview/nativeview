@@ -48,15 +48,13 @@ pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until
 pub use overlay::scene::OverlayState;
 pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
 pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
+pub use scroll::engine::{
+    InstantScrollPhysics, ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
+    ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    default_px_per_line, normalize_shift_wheel,
+};
 pub use scroll::extent::{
     compute_scroll_content_size, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
-};
-pub use scroll::physics::{
-    ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
-    normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
-};
-pub use scroll::physics_pool::{
-    ActiveScrollEntry, MAX_ACTIVE_SCROLL_ENTRIES, ScrollPhysicsPool, ScrollTimestampMs,
 };
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
@@ -78,6 +76,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) interaction: InteractionTracker,
     pub(crate) interaction_epoch: u64,
     pub(crate) scroll: ScrollOffsets,
+    pub(crate) scroll_physics: Box<dyn ScrollPhysicsEngine>,
     pub(crate) overlays: OverlayState,
     /// Cached reusable CSS 2.1 Appendix E stacking plan for hit-testing (retains capacity across
     /// rebuilds for 0 steady-state heap allocations). Keyed by [`StackingCacheKey`].
@@ -139,6 +138,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction: InteractionTracker::new(),
             interaction_epoch: 1,
             scroll: ScrollOffsets::default(),
+            scroll_physics: Box::new(InstantScrollPhysics),
             overlays: OverlayState::default(),
             stacking_cache: Cell::new(StackingPlan::default()),
             stacking_cache_key: Cell::new(StackingCacheKey::default()),
@@ -210,6 +210,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             interaction: self.interaction,
             interaction_epoch: self.interaction_epoch,
             scroll: self.scroll,
+            scroll_physics: self.scroll_physics,
             overlays: self.overlays,
             stacking_cache: self.stacking_cache,
             stacking_cache_key: self.stacking_cache_key,
@@ -297,11 +298,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         for &id in &changes.removed {
             let _ = self.interaction.remove_node_slice(id);
             self.scroll.remove(id);
+            self.scroll_physics.cancel_node(id);
             self.bump_interaction_epoch();
         }
         if let Some(tc) = changes.table(Scroll::slot()) {
             for &id in &tc.detached {
                 self.scroll.remove(id);
+                self.scroll_physics.cancel_node(id);
             }
         }
         for &id in changes.created.iter().chain(&changes.touched) {
@@ -361,6 +364,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.clear();
         self.bump_interaction_epoch();
         self.scroll.clear();
+        self.scroll_physics.clear();
         self.overlays.clear();
         let mut plan = self.stacking_cache.take();
         plan.clear();

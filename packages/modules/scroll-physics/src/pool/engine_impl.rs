@@ -1,0 +1,440 @@
+//! [`ScrollPhysicsEngine`] implementation for [`PooledScrollPhysics<B>`].
+
+use nativeview_layout::{
+    ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollInputKind,
+    ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+};
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{OverscrollBehavior, Scroll};
+
+use crate::axis::AxisPhase;
+use crate::behavior::ScrollBehavior;
+use crate::resolve::{
+    is_in_ancestor_chain, push_unique, reconcile_axis, resolve_bounce, resolve_decay,
+    resolve_smooth_wheel, resolve_snap_target, resolve_spring,
+};
+
+use super::{
+    ActiveScrollEntry, GestureLatch, MAX_ACTIVE_SCROLL_ENTRIES, PooledScrollPhysics,
+};
+
+impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
+    fn on_gesture_start(&mut self, store: &NodeStore, start: NodeId, now_ms: ScrollTimestampMs) {
+        self.latch = GestureLatch {
+            target: start,
+            active_phase: true,
+            last_event_ms: now_ms,
+        };
+        let reduced = self.reduced_motion;
+        let min_fling = self.behavior.min_fling_velocity();
+        for e in &mut self.entries {
+            if is_in_ancestor_chain(store, start, e.node) {
+                for ax in [&mut e.x, &mut e.y] {
+                    if ax.phase.is_animating() {
+                        ax.phase = AxisPhase::Dragging;
+                        ax.vel = 0.0;
+                        ax.start_pos = ax.overscroll;
+                        ax.start_vel = 0.0;
+                        ax.elapsed_s = 0.0;
+                        ax.last_input_ms = now_ms;
+                    }
+                }
+            } else {
+                let spring = resolve_spring(&self.behavior, store, e.node);
+                if e.x.phase == AxisPhase::Dragging {
+                    let _ = e.x.finish_drag(
+                        true,
+                        false,
+                        reduced,
+                        None,
+                        min_fling,
+                        spring,
+                        |_| None,
+                        0,
+                    );
+                }
+                if e.y.phase == AxisPhase::Dragging {
+                    let _ = e.y.finish_drag(
+                        true,
+                        false,
+                        reduced,
+                        None,
+                        min_fling,
+                        spring,
+                        |_| None,
+                        0,
+                    );
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn latched_target(&self) -> Option<NodeId> {
+        self.latch.active_phase.then_some(self.latch.target)
+    }
+
+    #[inline]
+    fn on_gesture_move(&mut self, now_ms: ScrollTimestampMs) {
+        self.latch.last_event_ms = now_ms;
+    }
+
+    fn on_scroll_delta(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        dx: f32,
+        dy: f32,
+        kind: ScrollInputKind,
+        out: &mut ScrollDeltaResult,
+    ) {
+        let mut rem_x = dx;
+        let mut rem_y = dy;
+        let mut next_x = ctx.offset.0;
+        let mut next_y = ctx.offset.1;
+
+        self.apply_axis_delta(
+            ctx,
+            false,
+            kind,
+            &mut rem_x,
+            ctx.offset.1,
+            &mut next_x,
+            &mut out.consumed_x,
+            &mut out.visual_changed,
+            &mut out.clamped_changed,
+            &mut out.auto_overscroll_x,
+        );
+        self.apply_axis_delta(
+            ctx,
+            true,
+            kind,
+            &mut rem_y,
+            next_x,
+            &mut next_y,
+            &mut out.consumed_y,
+            &mut out.visual_changed,
+            &mut out.clamped_changed,
+            &mut out.auto_overscroll_y,
+        );
+
+        out.next_offset = (next_x, next_y);
+        out.remaining = (rem_x, rem_y);
+        self.prune_idle();
+    }
+
+    fn on_outermost_overscroll(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        axis: ScrollAxis,
+        rem: f32,
+        kind: ScrollInputKind,
+    ) -> bool {
+        if rem.abs() <= 1e-4 {
+            return false;
+        }
+        let (touch_phase, now_ms) = match kind {
+            ScrollInputKind::SmoothPixels {
+                phase,
+                timestamp_ms,
+            } => (phase, ScrollTimestampMs::new(timestamp_ms)),
+            _ => return false,
+        };
+        let is_y = axis == ScrollAxis::Y;
+        let is_phased_drag = touch_phase != ScrollTouchPhase::None;
+        let seed_ms = self.seed_ms(is_phased_drag, now_ms);
+        let (pos, max, viewport, ob) = if is_y {
+            (
+                ctx.offset.1,
+                ctx.max_offset.1,
+                ctx.viewport.1,
+                ctx.overscroll_behavior.1,
+            )
+        } else {
+            (
+                ctx.offset.0,
+                ctx.max_offset.0,
+                ctx.viewport.0,
+                ctx.overscroll_behavior.0,
+            )
+        };
+        let Some(rb) = resolve_bounce(&self.behavior, ctx.store, ctx.node, ctx.bounce_requested, ob)
+        else {
+            return false;
+        };
+        let idx = self.get_or_insert_idx(ctx.node, ctx.offset.0, ctx.offset.1, seed_ms);
+        let spring = resolve_spring(&self.behavior, ctx.store, ctx.node);
+        let min_fling = self.behavior.min_fling_velocity();
+        let reduced = self.reduced_motion;
+        let ax = self.entries[idx].axis_mut(is_y);
+        let dt_ms = now_ms.saturating_sub(ax.last_input_ms);
+        ax.sync_bounds(pos, max, viewport, Some(rb), OverscrollBehavior::Auto);
+        let changed = ax.apply_rubber_band_drag(rem, dt_ms);
+        ax.last_input_ms = now_ms;
+        if !is_phased_drag {
+            let _ = ax.finish_drag(true, false, reduced, None, min_fling, spring, |_| None, 0);
+        }
+        self.prune_idle();
+        changed
+    }
+
+    fn on_gesture_end(
+        &mut self,
+        store: &NodeStore,
+        scroll: &mut ScrollOffsets,
+        now_ms: ScrollTimestampMs,
+        cancelled: bool,
+        out_visual: &mut Vec<NodeId>,
+    ) {
+        let allow_mom = self.synthetic_momentum;
+        let reduced = self.reduced_motion;
+        let min_fling = self.behavior.min_fling_velocity();
+        for idx in 0..self.entries.len() {
+            let id = self.entries[idx].node;
+            let decay = resolve_decay(&self.behavior, store, id);
+            let spring = resolve_spring(&self.behavior, store, id);
+            let paused_x = now_ms.saturating_sub(self.entries[idx].x.last_input_ms);
+            let paused_y = now_ms.saturating_sub(self.entries[idx].y.last_input_ms);
+            let snap_x = self.entries[idx].x.finish_drag(
+                cancelled,
+                allow_mom,
+                reduced,
+                decay,
+                min_fling,
+                spring,
+                |q| resolve_snap_target(&self.behavior, store, id, q),
+                paused_x,
+            );
+            let snap_y = self.entries[idx].y.finish_drag(
+                cancelled,
+                allow_mom,
+                reduced,
+                decay,
+                min_fling,
+                spring,
+                |q| resolve_snap_target(&self.behavior, store, id, q),
+                paused_y,
+            );
+            if snap_x || snap_y {
+                let (nx, ny) = (self.entries[idx].x.pos, self.entries[idx].y.pos);
+                scroll.set_raw(id, nx, ny);
+                push_unique(out_visual, id);
+            }
+        }
+        self.latch = GestureLatch::default();
+        self.prune_idle();
+    }
+
+    fn step(
+        &mut self,
+        store: &NodeStore,
+        bounds: &dyn ScrollBoundsLookup,
+        scroll: &mut ScrollOffsets,
+        dt_s: f32,
+        out_visual: &mut Vec<NodeId>,
+        out_clamped: &mut Vec<NodeId>,
+    ) -> bool {
+        if self.entries.is_empty() || dt_s <= 0.0 || !dt_s.is_finite() {
+            return self.has_active();
+        }
+        let mut pending_chains =
+            [(NodeId::NULL, false, 0.0f32, 0.0f32); MAX_ACTIVE_SCROLL_ENTRIES * 2];
+        let mut pending_count = 0usize;
+        let min_fling = self.behavior.min_fling_velocity();
+        let mut i = 0usize;
+        while i < self.entries.len() {
+            let entry = self.entries[i];
+            let id = entry.node;
+            if !store.is_live(id) || !store.has::<Scroll>(id) {
+                self.entries.swap_remove(i);
+                continue;
+            }
+            let can_chain_x = (entry.x.phase == AxisPhase::Momentum
+                && entry.x.overscroll_behavior == OverscrollBehavior::Auto
+                && entry.x.vel != 0.0)
+                .then(|| Self::find_ancestor_with_room(store, bounds, scroll, id, false, entry.x.vel))
+                .flatten();
+            let can_chain_y = (entry.y.phase == AxisPhase::Momentum
+                && entry.y.overscroll_behavior == OverscrollBehavior::Auto
+                && entry.y.vel != 0.0)
+                .then(|| Self::find_ancestor_with_room(store, bounds, scroll, id, true, entry.y.vel))
+                .flatten();
+
+            let decay = resolve_decay(&self.behavior, store, id);
+            let spring = resolve_spring(&self.behavior, store, id);
+            let wheel = resolve_smooth_wheel(&self.behavior, store, id, self.reduced_motion);
+
+            let (xv, xc, x_chain) = self.entries[i].x.step(
+                dt_s,
+                decay,
+                min_fling,
+                spring,
+                wheel,
+                can_chain_x.is_some(),
+            );
+            let (yv, yc, y_chain) = self.entries[i].y.step(
+                dt_s,
+                decay,
+                min_fling,
+                spring,
+                wheel,
+                can_chain_y.is_some(),
+            );
+            let nx = self.entries[i].x.pos;
+            let ny = self.entries[i].y.pos;
+
+            if xc || yc {
+                scroll.set_raw(id, nx, ny);
+                push_unique(out_clamped, id);
+            }
+            if xv || yv {
+                push_unique(out_visual, id);
+            }
+
+            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_x, x_chain)
+                && pending_count < pending_chains.len()
+            {
+                pending_chains[pending_count] = (anc, false, v_hit, t_rem);
+                pending_count += 1;
+            }
+            if let (Some(anc), Some((v_hit, t_rem))) = (can_chain_y, y_chain)
+                && pending_count < pending_chains.len()
+            {
+                pending_chains[pending_count] = (anc, true, v_hit, t_rem);
+                pending_count += 1;
+            }
+            i += 1;
+        }
+        // Apply boundary momentum transfers after the main loop so no chained ancestor steps twice.
+        for &(anc, is_y, v_hit, t_rem) in &pending_chains[..pending_count] {
+            self.chain_momentum_to_ancestor(
+                store,
+                bounds,
+                scroll,
+                anc,
+                is_y,
+                v_hit,
+                t_rem,
+                out_visual,
+                out_clamped,
+            );
+        }
+        self.prune_idle();
+        self.has_active()
+    }
+
+    #[inline]
+    fn overscroll(&self, id: NodeId) -> (f32, f32) {
+        if self.entries.is_empty() {
+            return (0.0, 0.0);
+        }
+        self.entries
+            .iter()
+            .find(|e| e.node == id)
+            .map_or((0.0, 0.0), |e| (e.x.overscroll, e.y.overscroll))
+    }
+
+    #[inline]
+    fn has_active(&self) -> bool {
+        self.entries.iter().any(ActiveScrollEntry::is_animating)
+    }
+
+    #[inline]
+    fn px_per_line(&self) -> f32 {
+        self.behavior.px_per_line()
+    }
+
+    #[inline]
+    fn cancel_node(&mut self, id: NodeId) {
+        if let Some(idx) = self.entry_idx(id) {
+            self.entries.swap_remove(idx);
+        }
+        if self.latch.target == id {
+            self.latch = GestureLatch::default();
+        }
+    }
+
+    fn reconcile_node(
+        &mut self,
+        id: NodeId,
+        new_pos: (f32, f32),
+        max: (f32, f32),
+        anchor_delta: (f32, f32),
+        explicit_seek: bool,
+    ) {
+        let Some(idx) = self.entry_idx(id) else {
+            return;
+        };
+        if explicit_seek {
+            self.entries.swap_remove(idx);
+            return;
+        }
+        let e = &mut self.entries[idx];
+        reconcile_axis(&mut e.x, new_pos.0, max.0, anchor_delta.0);
+        reconcile_axis(&mut e.y, new_pos.1, max.1, anchor_delta.1);
+    }
+
+    fn prune_missing(&mut self, store: &NodeStore) {
+        let mut i = 0;
+        while i < self.entries.len() {
+            let id = self.entries[i].node;
+            if !store.is_live(id) || !store.has::<Scroll>(id) {
+                self.entries.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        if self.latch.active_phase
+            && (!store.is_live(self.latch.target) || !store.has::<Scroll>(self.latch.target))
+        {
+            self.latch = GestureLatch::default();
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.latch = GestureLatch::default();
+    }
+
+    fn set_reduced_motion(
+        &mut self,
+        reduced: bool,
+        scroll: &mut ScrollOffsets,
+        out_visual: &mut Vec<NodeId>,
+        out_clamped: &mut Vec<NodeId>,
+    ) -> bool {
+        self.reduced_motion = reduced;
+        let mut snapped = false;
+        if reduced {
+            for e in &mut self.entries {
+                let id = e.node;
+                let mut changed = false;
+                if matches!(e.x.phase, AxisPhase::SmoothWheel | AxisPhase::Snap) {
+                    e.x.pos = e.x.target.clamp(0.0, e.x.max);
+                    e.x.vel = 0.0;
+                    e.x.phase = AxisPhase::Idle;
+                    changed = true;
+                }
+                if matches!(e.y.phase, AxisPhase::SmoothWheel | AxisPhase::Snap) {
+                    e.y.pos = e.y.target.clamp(0.0, e.y.max);
+                    e.y.vel = 0.0;
+                    e.y.phase = AxisPhase::Idle;
+                    changed = true;
+                }
+                if changed {
+                    scroll.set_raw(id, e.x.pos, e.y.pos);
+                    push_unique(out_visual, id);
+                    push_unique(out_clamped, id);
+                    snapped = true;
+                }
+            }
+            self.prune_idle();
+        }
+        snapped
+    }
+
+    #[inline]
+    fn set_synthetic_momentum(&mut self, enabled: bool) {
+        self.synthetic_momentum = enabled;
+    }
+}

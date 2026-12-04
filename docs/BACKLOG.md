@@ -16,8 +16,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
-- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the 5-tier zero-overhead pluggability roadmap:
-  - **Rank 1 (active)**: `packages/core/physics` (`nativeview-physics` shared T1 math deduplicating `motion`, `scroll-physics`, and `ui`) + core `ScrollPhysicsEngine` trait (`InstantScrollPhysics` default in `nativeview-layout`) + standalone `packages/modules/scroll-physics` (composable `ScrollBehavior` decorators + `nv.scroll_physics` per-container overrides).
+- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the remaining 5-tier zero-overhead pluggability roadmap (Rank 1 landed: `nativeview-physics` + core `ScrollPhysicsEngine` + `packages/modules/scroll-physics`):
   - **Rank 2**: `InputInterceptor` / `DefaultAction` chains on `SurfaceRuntime` + unified zero-alloc `FocusTraversalPolicy` (unifying Tab, TV spatial D-pad, and roving focus; replacing 6 duplicated Tab loops).
   - **Rank 3**: Unified `FrameTickRegistry` + `FrameWaker` wiring in `SurfaceRuntime` + cross-platform `VsyncPacer` trait.
   - **Rank 4**: `MemoryPressureHub` (`MemoryTrimParticipant`) + generic `ResourceDecoder` / `AssetSource` in `packages/core/resources`.
