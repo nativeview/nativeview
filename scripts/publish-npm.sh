@@ -583,6 +583,10 @@ trap cleanup EXIT
 
 PACK_DIR="${OUT_DIR:-$WORK_TMP/tarballs}"
 mkdir -p "$PACK_DIR"
+PACK_DIR="$(cd "$PACK_DIR" && pwd)"
+if [ -n "$CLI_ARTIFACTS_DIR" ]; then
+  CLI_ARTIFACTS_DIR="$(cd "$CLI_ARTIFACTS_DIR" && pwd)"
+fi
 CLI_STAGE_ROOT="$WORK_TMP/cli-platforms"
 mkdir -p "$CLI_STAGE_ROOT"
 
