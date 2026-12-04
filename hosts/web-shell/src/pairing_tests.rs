@@ -7,7 +7,7 @@ use nativeview_abi::{
     EventBatchBuf, FrameId, InteractionEvent, LayoutEvent, NodeId, TimestampUs,
 };
 use nativeview_backend_web::WebBackend;
-use nativeview_engine::Viewport;
+use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_wire::{
     decode_frame_ack_payload, NvWireFrame, NvWireKind, NvWireRejectReason, NvWireServer,
     NvWireServerConfig, FRAME_ACK_STATUS_APPLIED, NV_WIRE_MAGIC,

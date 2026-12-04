@@ -9,7 +9,6 @@ use nativeview_abi::{
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::ext::frame::FrameClock;
 use nativeview_engine::{
     BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
@@ -19,7 +18,7 @@ use nativeview_resources::{MemoryPressureHub, MemoryTrimReport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::ReactiveSurface;
 
-use crate::session_app::{DioxusWebApp, ReactiveWebApp, WebSessionApp};
+use crate::session_app::{ReactiveWebApp, WebSessionApp};
 use crate::session_host::OwnedHostBridge;
 use crate::wake::RafVsyncPacer;
 
@@ -80,23 +79,6 @@ impl Drop for WebAppSession {
 }
 
 impl WebAppSession {
-    /// Hosts a Dioxus `surface`; `register` installs its app family's web plugins (the same
-    /// function its SSR server calls), so client and server resolve identical tags.
-    pub fn new(
-        surface_id: SurfaceId,
-        surface: DioxusSurface,
-        register: fn(&mut WebTableRegistry),
-        backend: WebBackend,
-        viewport: Viewport,
-    ) -> Self {
-        Self::with_app(
-            surface_id,
-            Box::new(DioxusWebApp::new(surface, register)),
-            backend,
-            viewport,
-        )
-    }
-
     /// Hosts a reactive [`ReactiveRuntimeApp`] alongside its web table registrar.
     pub fn new_reactive(sid: SurfaceId, app: ReactiveRuntimeApp, register: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
         Self::with_app(sid, Box::new(ReactiveWebApp::new(app, register)), backend, vp)
@@ -324,7 +306,7 @@ impl WebAppSession {
         self.render_and_submit().map(Some)
     }
 
-    /// Polls ready Dioxus async tasks/effects and renders incremental frames until the scheduler
+    /// Polls ready async tasks/effects and renders incremental frames until the scheduler
     /// rests with `waker` armed, bounded to avoid starving browser painting.
     pub fn pump_async_work_with<F: FnMut()>(
         &mut self,

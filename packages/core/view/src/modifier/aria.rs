@@ -575,6 +575,9 @@ impl Modifier for ScrollProps {
                 m.extra |= extra;
             });
         }
+        // A `ScrollProps` modifier declares a scroll container: materialise the `Scroll` row even
+        // when every field keeps its default.
+        cx.tx.edit::<Scroll>(node);
         bind_prop(cx, node, self.axes, |tx, n, v| {
             tx.edit::<Scroll>(n).axes(v);
         });

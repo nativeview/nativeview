@@ -24,7 +24,6 @@ wasm-bindgen-exports = []
 nativeview-abi = { workspace = true }
 nativeview-app = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }

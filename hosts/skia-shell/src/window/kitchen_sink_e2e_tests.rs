@@ -11,15 +11,15 @@
 
 use nativeview_tables::TestIdExt;
 use nativeview_abi::{ColorRgba, NodeId, SurfaceId};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::{CursorKind, FocusModality, InteractionState};
-use nativeview_dioxus::DioxusRuntimeApp;
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_tables::tables::Scroll;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{DesktopSession, RuntimeAppDesktopBridge};
 
-type KitchenSinkSession = DesktopSession<RuntimeAppDesktopBridge<DioxusRuntimeApp>>;
+type KitchenSinkSession = DesktopSession<RuntimeAppDesktopBridge<ReactiveRuntimeApp>>;
 
 fn visual_rect(session: &KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
     let id = session.store().find_by_test_id(tid)
@@ -122,9 +122,9 @@ fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(
 
 #[test]
 fn kitchen_sink_desktop_session_behavioral_e2e() {
-    let surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let app = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
     let mut session = DesktopSession::new(
-        RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface)),
+        RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport {
             width: 1280.0,

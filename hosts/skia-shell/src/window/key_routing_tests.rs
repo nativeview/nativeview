@@ -6,11 +6,11 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, SurfaceId, ValidatedEvent};
-use nativeview_inspector_skia::InspectorFlags;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, KEY_DOWN};
 use nativeview_engine::Viewport;
+use nativeview_inspector_skia::InspectorFlags;
+use nativeview_view::Node;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{DesktopApp, DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
@@ -43,9 +43,9 @@ impl<A: DesktopApp> InputInterceptor<DesktopSession<A>> for Late {
 
 #[test]
 fn interceptors_may_register_and_dispatch_while_they_run() {
-    let surface = DioxusSurface::new(SurfaceId::ROOT, || rsx! { view {} });
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
     let mut session = DesktopSession::new(
-        RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface)),
+        RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 },
         ColorRgba::BLACK,

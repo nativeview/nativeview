@@ -4,7 +4,7 @@ Module-free web host runtime powering `hosts/web-shell` and custom browser/SSR/m
 
 Provides:
 
-- Cross-target [`WebAppSession`] and the [`WebSessionApp`] / [`DioxusWebApp`] seams over `nativeview-backend-web`.
+- Cross-target [`WebAppSession`] and the [`WebSessionApp`] / [`ReactiveWebApp`] seams over `nativeview-backend-web`.
 - Lightweight Direct-FFI host dispatch (`WebDirectState`, `NV_IFACE_DIRECT_HOST = 6`) and lean `NV_IFACE_HOST = 5` bridge ownership.
 - Coalesced microtask/macrotask async wake scheduling (`WakeScheduler`, `WebAsyncWakeGuard`), snapshot persistence lifecycle, multi-window coordination (`WebMultiWindowHost`), and dev pairing/hot-reload clients (`PairedWebSession`, `PairedWebHost`).
 - Zero optional `packages/modules/*` dependencies: capability table systems, OS services, and app-specific adapters are injected by the host binary/bundle.

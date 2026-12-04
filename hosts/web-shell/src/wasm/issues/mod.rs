@@ -3,9 +3,10 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web_runtime::{DEFAULT_SURFACE_ID, MountHook, MountMode, MountedSurface, WebAppSession};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_example_issues_api::parse_comments_issue_query;
+use nativeview_reactive::provide_context;
 use nativeview_example_issues_client::browser::{BrowserIssuesRoot, IssuesBootConfig, browser_query_client};
 use nativeview_example_issues_client::wasm_query_stream::{QueryStreamGuard, SeedHashesFn, attach_nv_query_stream};
 use wasm_bindgen::prelude::*;
@@ -15,7 +16,7 @@ use crate::wasm_shell::{WebAppController, start_shell_surface};
 #[cfg(feature = "issues-probes")]
 pub mod probe;
 
-/// Mounts the cross-platform `examples/fullstack-issues` Dioxus app onto `#<mount_id>`.
+/// Mounts the cross-platform `examples/fullstack-issues` reactive app onto `#<mount_id>`.
 #[wasm_bindgen]
 pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebAppController, JsValue> {
     let window = web_sys::window();
@@ -37,8 +38,10 @@ pub fn start_issues_app(mount_id: &str, api_base: Option<String>) -> Result<WebA
     start_shell_surface(
         "IssuesApp", DEFAULT_SURFACE_ID, mount_id, None, has_ssr, MountMode::Standalone,
         move |sid, backend, vp| {
-            let surface = DioxusSurface::new(sid, BrowserIssuesRoot).with_context(IssuesBootConfig { client, featured_issue_id, stream_guard });
-            WebAppSession::new(sid, surface, crate::register_issues_web_systems, backend, vp)
+            let app = ReactiveRuntimeApp::from_view(sid, move || {
+                provide_context(IssuesBootConfig { client, featured_issue_id, stream_guard }); BrowserIssuesRoot::new()
+            });
+            WebAppSession::new_reactive(sid, app, crate::register_issues_web_systems, backend, vp)
         },
         mount_hook,
     )

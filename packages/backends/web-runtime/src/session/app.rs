@@ -1,5 +1,5 @@
-//! Application seam ([`WebSessionApp`]) and generic [`DioxusWebApp`] / [`ReactiveWebApp`]
-//! adapters for [`crate::session::WebAppSession`].
+//! Application seam ([`WebSessionApp`]) and generic [`ReactiveWebApp`]
+//! adapter for [`crate::session::WebAppSession`].
 
 use std::any::Any;
 use std::ops::{Deref, DerefMut};
@@ -8,7 +8,6 @@ use std::sync::Arc;
 use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::{ReactiveSurface, View};
@@ -108,102 +107,6 @@ pub trait WebSessionApp: 'static {
 
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
-}
-
-/// Generic [`WebSessionApp`] hosting any [`DioxusSurface`] with its web plugin registrar.
-pub struct DioxusWebApp {
-    surface: DioxusSurface,
-    register: fn(&mut WebTableRegistry),
-}
-
-impl DioxusWebApp {
-    pub fn new(surface: DioxusSurface, register: fn(&mut WebTableRegistry)) -> Self {
-        Self { surface, register }
-    }
-
-    pub fn surface(&self) -> &DioxusSurface {
-        &self.surface
-    }
-
-    pub fn surface_mut(&mut self) -> &mut DioxusSurface {
-        &mut self.surface
-    }
-}
-
-impl WebSessionApp for DioxusWebApp {
-    fn register_web_systems(&self, backend: &mut WebBackend) {
-        (self.register)(backend.table_registry_mut());
-    }
-
-    fn commit_to_timed(
-        &mut self,
-        frame_id: FrameId,
-        backend: &mut WebBackend,
-    ) -> Result<(u64, BackendApplyStats), BackendError> {
-        self.surface.commit_to_timed(frame_id, backend)
-    }
-
-    fn store(&self) -> &NodeStore {
-        self.surface.store()
-    }
-
-    fn store_mut(&mut self) -> Option<&mut NodeStore> {
-        Some(self.surface.store_mut())
-    }
-
-    #[cfg(feature = "dev")]
-    fn apply_hot_patch(&mut self, patch: &nativeview_engine::HotPatchMsg) -> bool {
-        self.surface.apply_hot_patch(patch)
-    }
-
-    fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
-        self.surface.poll_work(waker)
-    }
-
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.surface.dispatch_events(events)
-    }
-
-    fn take_unconsumed_key(&mut self) -> bool {
-        self.surface.take_unconsumed_key()
-    }
-
-    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        self.surface.dispatch_window_inset_events(batch).0
-    }
-
-    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool {
-        self.surface.bind_direct_host(env)
-    }
-
-    fn dispatch_direct_completion(
-        &mut self,
-        local_req_id: u64,
-        status: i32,
-        payload: &[u8],
-    ) -> bool {
-        self.surface
-            .dispatch_direct_completion(local_req_id, status, payload)
-    }
-
-    fn dispatch_direct_event(
-        &mut self,
-        service_id: HostServiceId,
-        event_id: u32,
-        flags: u32,
-        payload: &[u8],
-    ) -> bool {
-        self.surface
-            .dispatch_direct_event(service_id, event_id, flags, payload)
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-
-    fn as_any_mut(&mut self) -> &mut dyn Any {
-        self
-    }
 }
 
 type CanonicalReactiveFactory = Arc<dyn Fn(SurfaceId) -> ReactiveRuntimeApp>;

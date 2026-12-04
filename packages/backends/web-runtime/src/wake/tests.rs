@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::task::{Poll, Wake, Waker};
 
 use nativeview_abi::{SurfaceId, TimestampUs};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::Viewport;
+use nativeview_reactive::{spawn, LocalSignal};
+use nativeview_view::{Node, Text};
 
 use super::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 use crate::session::{AsyncPumpOutcome, WebAppSession};
@@ -121,45 +122,42 @@ fn cap_hitting_burst_with_mid_pump_wakes_schedules_only_macrotask() {
         }
     }
 
-    #[component]
-    fn BurstApp() -> Element {
-        let gate = dioxus_core::consume_context::<StepGate>();
-        let outer_waker = dioxus_core::consume_context::<Waker>();
-        let mut count = use_signal(|| 0u32);
-        let gate_for_task = gate.clone();
-        use_hook(move || {
-            spawn(async move {
-                for step in 1..=24u32 {
-                    core::future::poll_fn(|cx| {
-                        if gate_for_task.ready.swap(false, Ordering::AcqRel) {
-                            Poll::Ready(())
-                        } else {
-                            *gate_for_task.waker.borrow_mut() = Some(cx.waker().clone());
-                            Poll::Pending
-                        }
-                    })
-                    .await;
-                    count.set(step);
-                }
-            });
-        });
-        let cur = count();
-        if cur > 0 && cur < 24 {
-            // Exercise real mid-pump wakes directly against `TestFrameWaker` during 0..MAX_PUMPS.
-            outer_waker.wake_by_ref();
-            gate.trigger();
-        }
-        rsx! { text { "BURST:{cur}" } }
-    }
-
     let fw = TestFrameWaker::new();
     let gate = StepGate::default();
-    let surface = DioxusSurface::new(SurfaceId::ROOT, BurstApp)
-        .with_context(gate.clone())
-        .with_context(Waker::from(Arc::clone(&fw)));
-    let mut session = WebAppSession::new(
+    let gate_view = gate.clone();
+    let outer_waker_view = Waker::from(Arc::clone(&fw));
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        let count = LocalSignal::new(0u32);
+        let gate_for_task = gate_view.clone();
+        spawn(async move {
+            for step in 1..=24u32 {
+                core::future::poll_fn(|cx| {
+                    if gate_for_task.ready.swap(false, Ordering::AcqRel) {
+                        Poll::Ready(())
+                    } else {
+                        *gate_for_task.waker.borrow_mut() = Some(cx.waker().clone());
+                        Poll::Pending
+                    }
+                })
+                .await;
+                count.set(step);
+            }
+        });
+        let gate_render = gate_view.clone();
+        let outer_render = outer_waker_view.clone();
+        Text(move || {
+            let cur = count.get();
+            if cur > 0 && cur < 24 {
+                // Exercise real mid-pump wakes directly against `TestFrameWaker` during 0..MAX_PUMPS.
+                outer_render.wake_by_ref();
+                gate_render.trigger();
+            }
+            format!("BURST:{cur}")
+        })
+    });
+    let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        surface,
+        app,
         |_| {},
         WebBackend::new(),
         Viewport::default(),
@@ -308,44 +306,53 @@ fn pump_async_work_with_clears_prior_wakes_per_iteration_and_preserves_final_pol
         final_poll: PollGate,
     }
 
-    #[component]
-    fn PumpOrderApp() -> Element {
-        let outer_waker = dioxus_core::consume_context::<Waker>();
-        let gates = dioxus_core::consume_context::<PumpGates>();
-        let mut clicks = use_signal(|| 0u32);
-        let mut async_done = use_signal(|| 0u32);
-        let mut render_wake_step = use_signal(|| 0u32);
-        let rw_wake_fired = use_hook(|| Rc::new(core::cell::Cell::new(false)));
-        let mut final_poll_done = use_signal(|| false);
+    let fw = TestFrameWaker::new();
+    let gates = PumpGates::default();
+    let outer_waker_view = Waker::from(Arc::clone(&fw));
+    let gates_view = gates.clone();
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        let clicks = LocalSignal::new(0u32);
+        let async_done = LocalSignal::new(0u32);
+        let render_wake_step = LocalSignal::new(0u32);
+        let rw_wake_fired = Rc::new(core::cell::Cell::new(false));
+        let final_poll_done = LocalSignal::new(false);
 
-        // Fire a one-shot wake on `outer_waker` INSIDE `pump_async_work_with` iteration 0's
-        // `render_and_submit()` when `render_wake_step` transitions to 1 (one-shot so sub-test #3
-        // stays completely decoupled from sub-test #2). Iteration 1 MUST call `on_before_poll`
-        // before the settling `poll_work` so this render-pass wake schedules 0 trailing microtasks!
-        let rw = render_wake_step();
-        if rw == 1 && !rw_wake_fired.replace(true) {
-            outer_waker.wake_by_ref();
-        }
-
-        let rw_gate = gates.render_wake.clone();
-        let outer_for_final = outer_waker.clone();
-        let gate_for_final = gates.final_poll.clone();
-        rsx! {
-            view {
-                text { "CLICKS:{clicks()}:ASYNC:{async_done()}:RW:{rw}:FINAL:{final_poll_done()}" }
-                pressable {
-                    test_id: "spawn-btn",
-                    onpress: move |_| {
-                        clicks += 1;
-                        spawn(async move {
-                            async_done += 1;
-                        });
-                    },
-                    "Spawn"
+        let outer_for_render = outer_waker_view.clone();
+        let rw_gate = gates_view.render_wake.clone();
+        let outer_for_final = outer_waker_view.clone();
+        let gate_for_final = gates_view.final_poll.clone();
+        Node::new()
+            .child(Text(move || {
+                // Fire a one-shot wake on `outer_waker` INSIDE `pump_async_work_with` iteration 0's
+                // `render_and_submit()` when `render_wake_step` transitions to 1 (one-shot so sub-test #3
+                // stays completely decoupled from sub-test #2). Iteration 1 MUST call `on_before_poll`
+                // before the settling `poll_work` so this render-pass wake schedules 0 trailing microtasks!
+                let rw = render_wake_step.get();
+                if rw == 1 && !rw_wake_fired.replace(true) {
+                    outer_for_render.wake_by_ref();
                 }
-                pressable {
-                    test_id: "render-wake-btn",
-                    onpress: move |_| {
+                format!(
+                    "CLICKS:{}:ASYNC:{}:RW:{rw}:FINAL:{}",
+                    clicks.get(),
+                    async_done.get(),
+                    final_poll_done.get()
+                )
+            }))
+            .child(
+                Node::new()
+                    .test_id("spawn-btn")
+                    .on_press(move |_| {
+                        clicks.with_mut(|v| *v += 1);
+                        spawn(async move {
+                            async_done.with_mut(|v| *v += 1);
+                        });
+                    })
+                    .child(Text("Spawn")),
+            )
+            .child(
+                Node::new()
+                    .test_id("render-wake-btn")
+                    .on_press(move |_| {
                         let gate = rw_gate.clone();
                         spawn(async move {
                             // Park behind an external gate so `render_wake_step.set(1)` cannot
@@ -362,12 +369,13 @@ fn pump_async_work_with_clears_prior_wakes_per_iteration_and_preserves_final_pol
                             .await;
                             render_wake_step.set(1);
                         });
-                    },
-                    "RenderWake"
-                }
-                pressable {
-                    test_id: "final-poll-wake-btn",
-                    onpress: move |_| {
+                    })
+                    .child(Text("RenderWake")),
+            )
+            .child(
+                Node::new()
+                    .test_id("final-poll-wake-btn")
+                    .on_press(move |_| {
                         let outer = outer_for_final.clone();
                         let gate = gate_for_final.clone();
                         spawn(async move {
@@ -378,9 +386,9 @@ fn pump_async_work_with_clears_prior_wakes_per_iteration_and_preserves_final_pol
                                     Poll::Ready(())
                                 } else {
                                     *gate.task_waker.borrow_mut() = Some(cx.waker().clone());
-                                    // Poll 1 runs synchronously inside `dioxus_core::spawn()`;
+                                    // Poll 1 runs inside `run_direct()`'s `pump_async_work_with()`;
                                     // poll 2 runs INSIDE the settling `poll_work()` call (returning
-                                    // `false` because no scope is dirty yet), waking `outer`!
+                                    // `false` because no signal is dirty yet), waking `outer`!
                                     if polls == 2 {
                                         outer.wake_by_ref();
                                     }
@@ -390,21 +398,13 @@ fn pump_async_work_with_clears_prior_wakes_per_iteration_and_preserves_final_pol
                             .await;
                             final_poll_done.set(true);
                         });
-                    },
-                    "FinalPollWake"
-                }
-            }
-        }
-    }
-
-    let fw = TestFrameWaker::new();
-    let gates = PumpGates::default();
-    let surface = DioxusSurface::new(SurfaceId::ROOT, PumpOrderApp)
-        .with_context(Waker::from(Arc::clone(&fw)))
-        .with_context(gates.clone());
-    let mut session = WebAppSession::new(
+                    })
+                    .child(Text("FinalPollWake")),
+            )
+    });
+    let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        surface,
+        app,
         |_| {},
         WebBackend::new(),
         Viewport::default(),

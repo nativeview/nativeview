@@ -6,7 +6,7 @@
 //!    - Raw `WebBackend`: an open modal `<dialog>` holds a nested open NV `[popover]` and a
 //!      non-NV `<div popover="manual">`; two modality flips (`close()` + `show()` / `showModal()`)
 //!      queue `close` events that find the dialog reopened.
-//!    - Dioxus `nativeview-ui::Dialog`: an open modal `Dialog` holds an `onclose`-less nested NV
+//!    - Reactive `nativeview-ui::Dialog`: an open modal `Dialog` holds an `onclose`-less nested NV
 //!      `[popover="manual"]`.
 //! 2. `check`: zero bridged events from the modality flips; then hide the raw non-NV popover,
 //!    hide the NV popovers, and close the raw `<dialog>`.
@@ -14,19 +14,20 @@
 //!    - Raw `WebBackend`: both NV closes arrive target-only (`bubbles == false`,
 //!      `NV_EVENT_FLAG_NO_BUBBLE`), the non-NV popover emits zero events, and the store stays
 //!      open (the bridge never writes app state).
-//!    - Dioxus `Dialog`: the nested `onclose`-less popover's `close` is queued target-only for its
+//!    - Reactive `Dialog`: the nested `onclose`-less popover's `close` is queued target-only for its
 //!      own node; pumping it renders nothing and leaves the enclosing `Dialog` open and `:modal`.
 
 use std::cell::RefCell;
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{table_attr_fn, DioxusSurface};
 use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::Accessibility;
 use nativeview_ui::prelude::*;
+use nativeview_view::{Text, View, table_fn, view};
 use nativeview_web_html::{HtmlSemantics, PopoverMode, SemanticElement};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -64,35 +65,19 @@ thread_local! {
     static ARMED: RefCell<Option<Armed>> = const { RefCell::new(None) };
 }
 
-#[component]
-fn BareNestedPopoverDialogApp() -> Element {
-    let mut open = use_signal(|| true);
-    let bare_popover = table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node)
-            .popover(Some(PopoverMode::Manual))
-            .data_nv_open(true);
-    });
-    rsx! {
-        ThemeProvider {
-            theme: Theme::DARK,
-            view {
-                text {
-                    test_id: "cb-dialog-state",
-                    if open() { "open" } else { "closed" }
-                }
-                Dialog {
-                    open: open(),
-                    keep_mounted: true,
-                    test_id: "cb-dialog",
-                    title: "Nested Close Probe",
-                    on_open_change: move |next: bool| open.set(next),
+fn bare_nested_popover_dialog_app() -> impl View {
+    let open = LocalSignal::new(true);
+    let state_text = Text(move || if open.get() { "open" } else { "closed" }).test_id("cb-dialog-state");
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            Node {
+                {state_text}
+                Dialog(open: open, keep_mounted: true, test_id: "cb-dialog", title: "Nested Close Probe", on_open_change: move |next: bool| open.set(next)) {
                     // Nested overlay WITHOUT `onclose`: its target-only `toggle` close must never
                     // bubble into the enclosing `Dialog`'s `onclose`.
-                    view {
-                        test_id: "cb-bare-popover",
-                        nv_table: bare_popover,
-                        text { "bare" }
-                    }
+                    Node(test_id: "cb-bare-popover", with: table_fn(|tx, node| {
+                        tx.edit::<HtmlSemantics>(node).popover(Some(PopoverMode::Manual)).data_nv_open(true);
+                    })) { Text("bare") }
                 }
             }
         }
@@ -117,7 +102,7 @@ fn drain_custom_events(web: &mut WebBackend) -> Vec<(NodeId, String, bool)> {
         .collect()
 }
 
-/// Phase 1: mount + modality flips while open + mount Dioxus Dialog with bare nested popover.
+/// Phase 1: mount + modality flips while open + mount reactive Dialog with bare nested popover.
 #[wasm_bindgen]
 pub fn nv_probe_close_bridge_arm() -> String {
     report(arm())
@@ -170,7 +155,7 @@ fn arm() -> ProbeResult {
     check(matches(&raw_pop, ":popover-open"), "raw non-NV popover open")?;
     let _ = drain_custom_events(&mut web);
 
-    // Dioxus `Dialog` holding an `onclose`-less nested `[popover="manual"]`.
+    // Reactive `Dialog` holding an `onclose`-less nested `[popover="manual"]`.
     let nested_host = doc.create_element("div").map_err(|_| "create nested host")?;
     body_el
         .append_child(&nested_host)
@@ -181,9 +166,9 @@ fn arm() -> ProbeResult {
         height: 840.0,
         scale_factor: 1.0,
     };
-    let mut nested_session = WebAppSession::new(
+    let mut nested_session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        DioxusSurface::new(SurfaceId::ROOT, BareNestedPopoverDialogApp),
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, bare_nested_popover_dialog_app),
         crate::register_issues_web_systems,
         nested_backend,
         viewport,
@@ -197,7 +182,7 @@ fn arm() -> ProbeResult {
                 &query(&nested_host, "[data-testid=\"cb-bare-popover\"]")?,
                 ":popover-open",
             ),
-        "Dioxus Dialog and nested bare popover must both open in the top layer",
+        "Reactive Dialog and nested bare popover must both open in the top layer",
     )?;
 
     ARMED.with(|a| {
@@ -231,7 +216,7 @@ pub fn nv_probe_close_bridge_check() -> String {
             .dyn_ref::<web_sys::HtmlDialogElement>()
             .ok_or("not a <dialog>")?
             .close();
-        // Hide the bare `onclose`-less popover inside the Dioxus `Dialog`.
+        // Hide the bare `onclose`-less popover inside the reactive `Dialog`.
         nv_probe_hide_popover(&query(
             &armed.nested_host,
             "[data-testid=\"cb-bare-popover\"]",
@@ -240,7 +225,7 @@ pub fn nv_probe_close_bridge_check() -> String {
     }))
 }
 
-/// Phase 3 (after native close / toggle tasks ran): target-only closes + Dioxus Dialog stays open.
+/// Phase 3 (after native close / toggle tasks ran): target-only closes + reactive Dialog stays open.
 #[wasm_bindgen]
 pub fn nv_probe_close_bridge_finish() -> String {
     let result = with_armed(|armed| {

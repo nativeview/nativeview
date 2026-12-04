@@ -13,7 +13,7 @@ name = "nativeview-docs-site"
 path = "src/bin/nativeview_docs_site/main.rs"
 
 [features]
-default = ["cdylib-export"]
+default = ["cdylib-export", "island-frame0"]
 cdylib-export = []
 island-frame0 = ["dep:nativeview-example-kitchen-sink", "dep:nativeview-studio-workspace"]
 
