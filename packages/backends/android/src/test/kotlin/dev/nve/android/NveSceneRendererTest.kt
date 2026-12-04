@@ -10,7 +10,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
-import dev.nve.host.ImageSource
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
@@ -305,18 +304,4 @@ class NveSceneRendererTest : RendererTestBase() {
         assertTrue(view(enabled, 4).isEnabled)
     }
 
-    @Test
-    fun dirtyResourcesRebindOnlyTheirViews() {
-        host.resources[9] = imageSourceBytes(1, byteArrayOf(1, 2, 3))
-        apply(scene(1))
-        assertEquals(listOf(9), host.resourceCalls)
-        apply(scene(2).also { it.dirty = intArrayOf(3) })
-        assertEquals("clean resources are not re-read", listOf(9), host.resourceCalls)
-        apply(scene(3).also { it.dirty = intArrayOf(); it.dirtyResources.add(9) })
-        assertEquals("a dirty id rebinds its image", listOf(9, 9), host.resourceCalls)
-        apply(scene(4).also { it.dirty = intArrayOf(); it.dirtyResources.add(11) })
-        assertEquals("unrelated dirty ids touch nothing", listOf(9, 9), host.resourceCalls)
-        apply(scene(5).also { it.dirty = intArrayOf(8); it.dirtyResources.add(9) })
-        assertEquals("a dirty image showing a dirty resource decodes once", listOf(9, 9, 9), host.resourceCalls)
-    }
 }

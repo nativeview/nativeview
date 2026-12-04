@@ -6,7 +6,7 @@ import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** {@link EventRingWriter} / {@link EventRingReader} ({@code NVEV} v2) and {@link ImageSource} tests. */
+/** {@link EventRingWriter} / {@link EventRingReader} ({@code NVEV} v2) tests. */
 final class EventRingTest {
     private EventRingTest() {}
 
@@ -17,7 +17,6 @@ final class EventRingTest {
         readerRejects(c);
         steadyState(c);
         tableEventRoundTrip(c);
-        imageSources(c);
         androidKeys(c);
     }
 
@@ -287,33 +286,4 @@ final class EventRingTest {
         c.that(AndroidKeys.key(9999, 0x110000).equals("Unidentified"), "invalid code point");
     }
 
-    static ByteBuffer image(int tag, byte[] payload, int declaredLen, int trailing) {
-        final int pad = (4 - (payload.length & 3)) & 3;
-        final ByteBuffer b = ByteBuffer.allocate(8 + payload.length + pad + trailing).order(ByteOrder.LITTLE_ENDIAN);
-        b.putInt(tag).putInt(declaredLen).put(payload).put(new byte[pad + trailing]);
-        b.flip();
-        return b;
-    }
-
-    static void imageSources(Check c) {
-        final byte[] url = "asset://logo.png".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        final ImageSource u = ImageSource.decode(image(0, url, url.length, 0));
-        c.that("asset://logo.png".equals(u.url) && u.encoded == null, "url source");
-        final ImageSource e = ImageSource.decode(image(1, new byte[] {(byte) 0x89, 'P'}, 2, 0));
-        c.that(e.url == null && e.encoded.remaining() == 2 && e.encoded.get(1) == 'P', "encoded source (padded to 4 B)");
-        final ByteBuffer badPad = image(1, new byte[] {(byte) 0x89, 'P'}, 2, 0);
-        badPad.put(badPad.limit() - 1, (byte) 1);
-        c.binError(BinCodecException.Kind.TRAILING_BYTES, () -> ImageSource.decode(badPad), "non-zero pad byte");
-        final ByteBuffer unaligned = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(1).putInt(2).put((byte) 0x89).put((byte) 'P');
-        unaligned.flip();
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(unaligned), "missing pad bytes");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(image(0, url, url.length + 1, 0)), "declared past end");
-        c.binError(BinCodecException.Kind.TRAILING_BYTES, () -> ImageSource.decode(image(0, url, url.length, 3)), "trailing bytes");
-        c.binError(BinCodecException.Kind.INVALID_TAG, () -> ImageSource.decode(image(2, url, url.length, 0)), "unknown tag");
-        c.binError(BinCodecException.Kind.INVALID_UTF8, () -> ImageSource.decode(image(0, new byte[] {(byte) 0xC0, (byte) 0xAF}, 2, 0)), "bad url utf8");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(ByteBuffer.allocate(7)), "short header");
-        c.binError(BinCodecException.Kind.TRUNCATED, () -> ImageSource.decode(image(1, new byte[0], -1, 0)), "u32 length past int");
-        c.that(ImageSource.KIND.equals(Key64.of("nve.res.image_src")), "kind key");
-    }
 }

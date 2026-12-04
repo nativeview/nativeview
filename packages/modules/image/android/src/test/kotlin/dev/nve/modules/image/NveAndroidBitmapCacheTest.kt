@@ -1,23 +1,23 @@
-package dev.nve.android
+package dev.nve.modules.image
 
 import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
-import dev.nve.host.generated.NveTables
 import android.widget.ImageView
-import dev.nve.host.SceneSemantics
-import org.robolectric.RuntimeEnvironment
-import java.lang.ref.WeakReference
+import dev.nve.android.ManualExecutor
+import dev.nve.mediafit.generated.NveMediaFitValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.lang.ref.WeakReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -28,11 +28,11 @@ class NveAndroidBitmapCacheTest {
         assertEquals(128, NveBitmapCache.quantizeBucket(100))
         assertEquals(
             128,
-            NveBitmapCache.computeTargetBucket(4000, 3000, 100, 75, NveTables.Values.ImageFit.CONTAIN),
+            NveBitmapCache.computeTargetBucket(4000, 3000, 100, 75, NveMediaFitValues.ImageFit.CONTAIN),
         )
         assertEquals(
             0,
-            NveBitmapCache.computeTargetBucket(200, 200, 48, 48, NveTables.Values.ImageFit.CONTAIN),
+            NveBitmapCache.computeTargetBucket(200, 200, 48, 48, NveMediaFitValues.ImageFit.CONTAIN),
         )
         assertEquals(1, NveBitmapCache.calculateInSampleSize(256, 256, 48, 48))
         assertEquals(16, NveBitmapCache.calculateInSampleSize(4000, 3000, 128, 96))
@@ -60,9 +60,9 @@ class NveAndroidBitmapCacheTest {
 
         val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
         cache.put("post-clear", bmp)
-        assertNotNull(cache.getSync("post-clear", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+        assertNotNull(cache.getSync("post-clear", 64, 64, NveMediaFitValues.ImageFit.CONTAIN))
         cache.onLowMemory()
-        assertNull(cache.getSync("post-clear", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+        assertNull(cache.getSync("post-clear", 64, 64, NveMediaFitValues.ImageFit.CONTAIN))
     }
 
     private fun writePng(width: Int, height: Int): String {
@@ -76,10 +76,16 @@ class NveAndroidBitmapCacheTest {
     @Test
     fun storeKeyAndOverBudgetPutFollowNaturalResolutionNotThumbnailSize() {
         val thumb = Bitmap.createBitmap(128, 96, Bitmap.Config.ARGB_8888)
-        assertFalse(NveBitmapCache.Decoded(thumb, 4000, 3000).natural)
-        assertEquals("p#b128", NveBitmapCache.storeKey("p", NveBitmapCache.Decoded(thumb, 4000, 3000), 100, 75, NveTables.Values.ImageFit.CONTAIN))
-        assertTrue(NveBitmapCache.Decoded(thumb, 96, 128).natural)
-        assertEquals("p", NveBitmapCache.storeKey("p", NveBitmapCache.Decoded(thumb, 128, 96), 100, 75, NveTables.Values.ImageFit.CONTAIN))
+        assertFalse(NveBitmapDecoder.Decoded(thumb, 4000, 3000).natural)
+        assertEquals(
+            "p#b128",
+            NveBitmapCache.storeKey("p", NveBitmapDecoder.Decoded(thumb, 4000, 3000), 100, 75, NveMediaFitValues.ImageFit.CONTAIN),
+        )
+        assertTrue(NveBitmapDecoder.Decoded(thumb, 96, 128).natural)
+        assertEquals(
+            "p",
+            NveBitmapCache.storeKey("p", NveBitmapDecoder.Decoded(thumb, 128, 96), 100, 75, NveMediaFitValues.ImageFit.CONTAIN),
+        )
         assertFalse(NveBitmapCache(64 * 1024).put("big", Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)))
     }
 
@@ -88,7 +94,7 @@ class NveAndroidBitmapCacheTest {
     fun downscaledDecodeIsNotServedToLargerViews() {
         val url = writePng(1024, 768)
         val cache = NveBitmapCache(32 * 1024 * 1024)
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val small = cache.lookupOrLoad(null, url, null, url, 100, 75, fit, false, null)
         assertNotNull(small)
         assertTrue(maxOf(small!!.width, small.height) < 1024)
@@ -97,15 +103,34 @@ class NveAndroidBitmapCacheTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun failedDecodeRespectsRetryBackoffUntilCleared() {
+        val gated = ManualExecutor()
+        val cache = NveBitmapCache(32 * 1024 * 1024, gated)
+        val missing = "file:///nonexistent_nve_test_image.png"
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
+        cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
+        assertEquals(1, gated.submitted)
+        gated.settle()
+        // Immediate retry within FAILED_DECODE_RETRY_MS must not enqueue another decode job.
+        cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
+        assertEquals(1, gated.submitted)
+        // Clearing resets backoff so a subsequent load retries.
+        cache.clear()
+        cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
+        assertEquals(2, gated.submitted)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aPurgeMidDecodeAnswersTheFencedWaiterWithRequestAgain() {
         val url = writePng(2048, 1536)
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val gated = ManualExecutor()
         val cache = NveBitmapCache(32 * 1024 * 1024, gated)
         val first = mutableListOf<Bitmap?>()
         val second = mutableListOf<Bitmap?>()
         cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { first += it }
-        cache.clear()  // lands while the first decode is gated
+        cache.clear()
         cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { second += it }
         gated.settle()
         assertEquals(listOf<Bitmap?>(null), first)
@@ -117,19 +142,19 @@ class NveAndroidBitmapCacheTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aParkedRequestBehindDeadOnesStillLoads() {
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val gated = ManualExecutor()
         val cache = NveBitmapCache(64 * 1024 * 1024, gated)
         val urls = (0 until 64).map { writePng(400, 300) }
-        urls.forEach { cache.lookupOrLoad(null, it, null, it, 200, 150, fit, true) {} }  // fill the queue
+        urls.forEach { cache.lookupOrLoad(null, it, null, it, 200, 150, fit, true) {} }
         val live = writePng(400, 300)
         var loaded: Bitmap? = null
         fun request() {
             cache.lookupOrLoad(null, live, null, live, 200, 150, fit, true) { b -> if (b != null) loaded = b else request() }
                 ?.let { loaded = it }
         }
-        request()  // parked first...
-        repeat(80) { cache.lookupOrLoad(null, urls[0], null, urls[0], 200, 150, fit, true) {} }  // ...then dead ones above it
+        request()
+        repeat(80) { cache.lookupOrLoad(null, urls[0], null, urls[0], 200, 150, fit, true) {} }
         gated.settle()
         assertNotNull("a live parked request is never stranded behind dead ones", loaded)
     }
@@ -138,7 +163,7 @@ class NveAndroidBitmapCacheTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun requestsBeforeDimensionsAreKnownShareOneDecode() {
         val url = writePng(1600, 900)
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val gated = ManualExecutor()
         val cache = NveBitmapCache(32 * 1024 * 1024, gated)
         val delivered = mutableListOf<Bitmap?>()
@@ -147,7 +172,6 @@ class NveAndroidBitmapCacheTest {
         assertEquals("aspect-blind guesses must not split the first decode", 1, gated.submitted)
         gated.settle()
         assertEquals(2, delivered.size)
-        // Natural size is now known: the 200x400 box resolves to the aspect-aware bucket directly.
         assertNotNull(cache.getSync(url, 200, 400, fit))
     }
 
@@ -155,7 +179,7 @@ class NveAndroidBitmapCacheTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun overBudgetDecodeIsDeliveredButNotCached() {
         val url = writePng(2048, 1536)
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val decodes = ManualExecutor()
         val tiny = NveBitmapCache(64 * 1024, decodes)
         val delivered = mutableListOf<Bitmap?>()
@@ -171,12 +195,12 @@ class NveAndroidBitmapCacheTest {
     fun requestsBeyondTheQueueCapAreDeferredThenRetriedNeverDropped() {
         val decodes = ManualExecutor()
         val cache = NveBitmapCache(64 * 1024 * 1024, decodes)
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         val urls = (0 until 80).map { writePng(600, 400) }
         val bitmaps = arrayOfNulls<Bitmap>(urls.size)
         fun request(i: Int) {
             val immediate = cache.lookupOrLoad(null, urls[i], null, urls[i], 300, 200, fit, true) { b ->
-                if (b != null) bitmaps[i] = b else request(i)  // "request again"
+                if (b != null) bitmaps[i] = b else request(i)
             }
             if (immediate != null) bitmaps[i] = immediate
         }
@@ -191,43 +215,43 @@ class NveAndroidBitmapCacheTest {
         val app = RuntimeEnvironment.getApplication()
         val cache = NveBitmapCache(1024 * 1024)
         val first = cache.registerComponentCallbacks(app)
-        val second = cache.registerComponentCallbacks(app)  // a second surface
+        val second = cache.registerComponentCallbacks(app)
         cache.put("cb", Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
         val before = cache.currentGeneration()
         app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         assertEquals("one OS trim purges once, not once per surface", before + 1, cache.currentGeneration())
-        assertNull(cache.getSync("cb", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+        assertNull(cache.getSync("cb", 64, 64, NveMediaFitValues.ImageFit.CONTAIN))
         first.run()
-        first.run()  // idempotent
+        first.run()
         app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         assertEquals("still registered for the second surface", before + 2, cache.currentGeneration())
         second.run()
         cache.put("cb", Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888))
         app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-        assertNotNull("unregistered callbacks must not trim", cache.getSync("cb", 64, 64, NveTables.Values.ImageFit.CONTAIN))
+        assertNotNull("unregistered callbacks must not trim", cache.getSync("cb", 64, 64, NveMediaFitValues.ImageFit.CONTAIN))
     }
 
     @Test
-    fun pendingImageRequestHoldsViewNodeAndBinderOnlyWeakly() {
+    fun pendingImageRequestHoldsViewSlotAndBinderOnlyWeakly() {
         val context = RuntimeEnvironment.getApplication()
-        var binder: NveResourceViews? = NveResourceViews(context, 1f)
+        var binder: NveResourceViews? = NveResourceViews(context)
         var view: ImageView? = ImageView(context)
-        var node: NveViewNode? = NveViewNode(1, SceneSemantics.Kind.IMAGE, view, null, 0)
-        val request = NveResourceViews.ImageRequest(binder, view, node, "k", null, "file:///missing.png", 10, 10, 0, 7, 1L)
+        var slot: NveResourceViews.ImageSlot? = NveResourceViews.ImageSlot(1, view)
+        val request = NveResourceViews.ImageRequest(binder, view, slot, "k", null, "file:///missing.png", 10, 10, 0, 7, 1L)
         val viewRef = WeakReference(view)
-        val nodeRef = WeakReference(node)
+        val slotRef = WeakReference(slot)
         val binderRef = WeakReference(binder)
         view = null
-        node = null
+        slot = null
         binder = null
         val deadline = System.nanoTime() + 5_000_000_000L
-        while ((viewRef.get() != null || nodeRef.get() != null || binderRef.get() != null) && System.nanoTime() < deadline) {
+        while ((viewRef.get() != null || slotRef.get() != null || binderRef.get() != null) && System.nanoTime() < deadline) {
             System.gc()
             Thread.sleep(10)
         }
         assertNull("the pending request must not pin the ImageView", viewRef.get())
-        assertNull(nodeRef.get())
+        assertNull(slotRef.get())
         assertNull(binderRef.get())
-        request.accept(null)  // a late delivery after collection is a no-op
+        request.accept(null)
     }
 }

@@ -381,16 +381,11 @@ class RenderNveCanvas extends RenderBox {
       if (_controller.isDisposed) {
         return;
       }
-      void onImageLoaded() {
-        if (attached) {
-          markNeedsPaint();
-        }
-      }
       _controller.withTree((tree) => useLayers
           ? _painter.paintWithContext(ctx, tree, off,
-              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded)
+              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily)
           : _painter.paint(ctx.canvas, tree, off,
-              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded));
+              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily));
     });
   }
 

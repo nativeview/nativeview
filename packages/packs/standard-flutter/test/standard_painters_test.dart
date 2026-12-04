@@ -117,9 +117,10 @@ NveSceneTree _allComponentsScene() {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('standard Flutter pack registers and renders all 8 visual component modules end-to-end', () async {
+  test('standard Flutter pack registers and renders all 9 visual component modules end-to-end', () async {
     final tableKeys = standardFlutterTablePainters().map((p) => p.tableKey).toList();
     expect(tableKeys, <Key64>[
+      ImageTable.key,
       CanvasTable.key,
       SvgTable.key,
       ToggleTable.key,

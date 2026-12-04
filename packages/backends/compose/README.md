@@ -17,11 +17,11 @@ build of `packages/core/host-java`) and `libnve_android_shell` (JNI):
   the previous one it rebuilds only removed, content-dirty (incl. inherited typography), and moved
   (geometry only) nodes and reuses every other `NveNode`; a redelivered frame is a no-op; a gap or
   new `scene_epoch` rebuilds all. Kinds come from table presence; rects are parent-relative;
-  images (`ImageSource`, `data:` URLs decoded by `ImageSource.bytes`) and canvas draw lists are
-  copied out of the frame and reused while their id is clean (not in `dirty_resources`); runtime
+  pluggable component leaves (`image`, `svg`, `canvas`, `toggle`, `gauge`, `progress`, `date-text`,
+  `charts` in `packages/modules/*/compose`) capture their own resource-backed state; runtime
   `scroll_offsets` are captured per container.
 - **`NveSurface.kt`** / **`NveText.kt`**: `@Composable fun NveSurface(controller, modifier)` draws the
-  snapshot (`BasicText`, `BasicTextField`, `Image`, `Canvas` + `NveDrawListRenderer`, scroll
+  snapshot (`BasicText`, `BasicTextField`, pluggable component leaves, scroll
   containers for every `nve.scroll.axes` value incl. both / none, boxes) and installs
   `NveComposeTextMeasurer`, so runtime layout measures text with Compose's own `TextMeasurer`.
   Nodes are keyed by `(scene epoch, node id)`, so no scroll / field / focus state leaks into a new

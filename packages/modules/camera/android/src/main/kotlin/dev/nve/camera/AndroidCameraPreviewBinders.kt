@@ -19,12 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import dev.nve.host.SceneReader
 import dev.nve.camera.generated.NveCameraTables
-import dev.nve.host.generated.NveTables
+import dev.nve.mediafit.generated.NveMediaFitValues
 
 /**
  * Decoded presentation row from `nve.camera.preview` (`NveCameraTables.CameraPreview`).
  *
- * Note: `sampling` is preserved from `NveTables.Values.ImageSampling`; Android `PreviewView` /
+ * Note: `sampling` is preserved from `NveMediaFitValues.ImageSampling`; Android `PreviewView` /
  * `CameraXViewfinder` compositing runs through SurfaceFlinger / HWC whose resampling filter is
  * hardware-managed (documented no-op on `PreviewView`).
  */
@@ -33,7 +33,7 @@ data class CameraPreviewSpec(
     val fit: Int = NveCameraTables.Values.CameraResizeMode.COVER,
     val mirror: Int = NveCameraTables.Values.CameraMirrorMode.AUTO,
     val orientationLock: Int = NveCameraTables.Values.CameraOrientationLock.AUTO,
-    val sampling: Int = NveTables.Values.ImageSampling.AUTO,
+    val sampling: Int = NveMediaFitValues.ImageSampling.AUTO,
 ) {
     fun toComposeContentScale(): ContentScale = when (fit) {
         NveCameraTables.Values.CameraResizeMode.CONTAIN -> ContentScale.Fit

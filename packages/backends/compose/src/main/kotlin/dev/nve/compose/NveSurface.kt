@@ -1,14 +1,8 @@
 package dev.nve.compose
 
-import android.content.Context
-import android.graphics.Bitmap
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import dev.nve.android.NveBitmapCache
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,7 +25,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -47,7 +40,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -68,11 +60,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -104,11 +94,6 @@ fun NveSurface(
     hostBridge: NveHostBridge? = null,
 ) {
     val density = LocalDensity.current
-    val appContext = LocalContext.current.let { it.applicationContext ?: it }
-    DisposableEffect(appContext) {
-        val unregister = NveBitmapCache.shared().registerComponentCallbacks(appContext)
-        onDispose { unregister.run() }
-    }
     val measurer = rememberTextMeasurer()
     DisposableEffect(controller, measurer, density) {
         controller.setTextMeasurer(NveComposeTextMeasurer(measurer, density))
@@ -308,7 +293,6 @@ private fun NveNodeContent(
                     }
                 }
                 NveNodeKind.INPUT -> NveTextField(node, base, controller, enabled = visible && !node.semantics.disabled)
-                NveNodeKind.IMAGE -> NveImageContent(node, base)
                 NveNodeKind.SCROLL -> NveScrollContainer(scene, node, base, controller, visible)
                 NveNodeKind.CONTAINER -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
             }
@@ -407,87 +391,6 @@ private suspend fun trackScroll(
             val (w, h) = content()
             controller.scrolled(node.id, dx, dy, x, y, w, h)
         }
-}
-
-@Composable
-private fun NveImageContent(node: NveNode, base: Modifier) {
-    val appContext = LocalContext.current.let { it.applicationContext ?: it }
-    val density = LocalDensity.current.density
-    val image = node.image
-    if (image == null) {
-        Box(base)
-        return
-    }
-    val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
-    val reqH = (node.height * density).roundToInt().coerceAtLeast(0)
-    val fit = node.imageFit
-    val bytes = (image as? NveImage.Encoded)?.bytes
-    val url = (image as? NveImage.Url)?.url
-    val key = bytes?.let { NveBitmapCache.encodedKey(node.imageResource, it) } ?: url.orEmpty()
-    val cache = NveBitmapCache.shared()
-    val resolved = rememberKeyedBitmap(
-        key = key,
-        bucket = NveBitmapCache.requestedBucket(reqW, reqH, fit),
-        sync = { cache.peekOrDecodeTiny(appContext, key, bytes, url, reqW, reqH, fit) },
-        load = { cache.awaitBitmap(appContext, key, bytes, url, reqW, reqH, fit) },
-    )
-    if (resolved == null) {
-        Box(base)
-        return
-    }
-    Image(resolved.asImageBitmap(), contentDescription = null, modifier = base, contentScale = contentScale(node.imageFit))
-}
-
-/**
- * Bitmap for `(key, bucket)`: the synchronous cache hit / tiny decode when available, else the
- * async [load] result. A new `key` (another `src` / resource) never shows the previous image, while
- * a same-key bucket upgrade keeps drawing the last bitmap as a placeholder until the sharper one lands.
- */
-@Composable
-internal fun rememberKeyedBitmap(
-    key: String,
-    bucket: Int,
-    sync: () -> Bitmap?,
-    load: suspend () -> Bitmap?,
-): Bitmap? {
-    val initial = remember(key, bucket) { sync() }
-    val latest by produceState<Pair<String, Bitmap?>?>(initialValue = null, key, bucket) {
-        value = key to (initial ?: load())
-    }
-    return initial ?: latest?.takeIf { it.first == key }?.second
-}
-
-/**
- * Suspends until the shared cache delivers this request's bitmap, re-requesting on its `null`
- * "request again" signal (fenced by a memory trim, or deferred by a full queue). A failed decode
- * never delivers, so the image stays empty until the composable leaves or its key changes.
- */
-internal suspend fun NveBitmapCache.awaitBitmap(
-    context: Context,
-    key: String,
-    bytes: ByteArray?,
-    url: String?,
-    reqW: Int,
-    reqH: Int,
-    fit: Int,
-): Bitmap {
-    while (true) {
-        val delivered = suspendCancellableCoroutine<Bitmap?> { cont ->
-            val immediate = lookupOrLoad(context, key, bytes, url, reqW, reqH, fit, true) { bitmap ->
-                if (cont.isActive) cont.resume(bitmap)
-            }
-            if (immediate != null && cont.isActive) cont.resume(immediate)
-        }
-        if (delivered != null) return delivered
-    }
-}
-
-internal fun contentScale(fit: Int): ContentScale = when (fit) {
-    NveTables.Values.ImageFit.CONTAIN -> ContentScale.Fit
-    NveTables.Values.ImageFit.FILL -> ContentScale.FillBounds
-    NveTables.Values.ImageFit.NONE -> ContentScale.None
-    NveTables.Values.ImageFit.SCALE_DOWN -> ContentScale.Inside
-    else -> ContentScale.Crop
 }
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))

@@ -272,7 +272,19 @@ fn host_policy_reads_reject_unread_symbols() {
     assert_eq!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated).len(), 1, "comments and strings are no read");
 
     let gap = POLICY_READ_GAPS[0];
-    let closed: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r.starts_with(gap.consumer) && r.ends_with(".java") { format!("{t}\nint x = NveImageCachePolicy.{};\n", gap.name) } else { t.clone() })).collect();
+    let closed: Vec<(String, String)> = live
+        .iter()
+        .map(|(r, t)| {
+            (
+                r.clone(),
+                if r.starts_with(gap.consumer) {
+                    format!("{t}\nint x = NVE_{};\n", gap.name)
+                } else {
+                    t.clone()
+                },
+            )
+        })
+        .collect();
     let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &closed);
     assert!(v.iter().any(|v| v.reason.contains("stale POLICY_READ_GAPS")), "a closed gap is stale: {:?}", reasons(&v));
     let v = check_policy_reads(POLICIES, &[], &live);

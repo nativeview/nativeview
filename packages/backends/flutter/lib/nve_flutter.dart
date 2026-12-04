@@ -18,8 +18,6 @@ export 'src/canvas_semantics.dart';
 export 'src/nve_canvas_controller.dart';
 export 'src/nve_canvas_view.dart';
 export 'src/nve_paired_surface.dart';
-export 'src/scene_image_cache.dart';
 export 'src/scene_painter.dart';
-export 'src/scene_resources.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';

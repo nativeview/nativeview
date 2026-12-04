@@ -235,9 +235,7 @@ class NveSurfaceComposeTest {
         s.set(text, 4, NveTables.Text.TEXT, "Row A").set(text, 5, NveTables.Text.TEXT, "Row B").set(text, 9, NveTables.Text.TEXT, "Ghost")
         val scroll = s.table(NveTables.Scroll.KEY, NveTables.Scroll.WORDS)
         s.set(scroll, 3, NveTables.Scroll.AXES, NveTables.Values.ScrollAxes.VERTICAL)
-        val image = s.table(NveTables.Image.KEY, NveTables.Image.WORDS)
-        s.set(image, 6, NveTables.Image.SRC, 1)
-        // Node 7 is a plain container in backend tests (svg/canvas live in their module leaves).
+        // Nodes 6 and 7 are plain containers in backend tests (image/svg/canvas live in module leaves).
         val input = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
         s.set(input, 8, NveTables.TextInput.VALUE, value)
         val interaction = s.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
@@ -251,19 +249,14 @@ class NveSurfaceComposeTest {
     }
 
     @Test
-    fun scrollImagesCanvasesDisabledAndHiddenNodes() {
+    fun scrollDisabledAndHiddenNodes() {
         val host = FakeRuntimeHost(richScene())
-        // 1x1 PNG as a base64 data URL, decoded by `ImageSource.bytes` at capture.
-        val png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-        host.resources[1] = NveResource(dev.nve.host.ImageSource.KIND, imageSourceBytes(0, png.toByteArray()))
         val controller = NveSurfaceController(host)
         controller.start(NveSource.App("/libnve_app.so"))
         compose.setContent { NveSurface(controller, Modifier.size(300.dp, 600.dp)) }
 
         compose.onNodeWithText("Row A").assertIsDisplayed()
         compose.onNodeWithText("Row B").assertExists()
-        val image = controller.scene.at(0x1000006).image
-        assertTrue("data URL decoded to inline bytes: $image", image is NveImage.Encoded)
         compose.onNodeWithTag("field").assertIsNotEnabled()
         assertEquals("hidden nodes leave the semantics tree", 0, compose.onAllNodesWithText("Ghost").fetchSemanticsNodes().size)
         assertEquals("and the tagged tree", 0, compose.onAllNodesWithTag("ghost").fetchSemanticsNodes().size)

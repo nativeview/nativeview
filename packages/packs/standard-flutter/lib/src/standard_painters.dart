@@ -7,8 +7,9 @@ import 'package:nve_blur_flutter/nve_blur_flutter.dart';
 import 'package:nve_canvas_flutter/nve_canvas_flutter.dart';
 import 'package:nve_charts_flutter/nve_charts_flutter.dart';
 import 'package:nve_date_text_flutter/nve_date_text_flutter.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nve_flutter/nve_flutter.dart' hide ImageTable, NveImageFit, NveImageSampling;
 import 'package:nve_gauge_flutter/nve_gauge_flutter.dart';
+import 'package:nve_image_flutter/nve_image_flutter.dart';
 import 'package:nve_progress_flutter/nve_progress_flutter.dart';
 import 'package:nve_svg_flutter/nve_svg_flutter.dart';
 import 'package:nve_toggle_flutter/nve_toggle_flutter.dart';
@@ -16,12 +17,14 @@ import 'package:nve_toggle_flutter/nve_toggle_flutter.dart';
 /// Appends the standard component [NveTablePainter]s onto [target].
 void registerStandardFlutterPainters(
   List<NveTablePainter> target, {
+  NveSceneImageCache? imageCache,
   NveDrawListPainter? drawListPainter,
   NveSvgPicturePainter? svgPicturePainter,
   NveChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
 }) {
   target.addAll(<NveTablePainter>[
+    NveImageTablePainter(imageCache),
     NveCanvasTablePainter(drawListPainter),
     NveSvgTablePainter(svgPicturePainter),
     NveToggleTablePainter(),
@@ -39,6 +42,7 @@ void registerStandardFlutterLayerPainters(List<NveTableLayerPainter> target) {
 
 /// Builds the standard list of Flutter component [NveTablePainter]s, optionally followed by [extra].
 List<NveTablePainter> standardFlutterTablePainters({
+  NveSceneImageCache? imageCache,
   NveDrawListPainter? drawListPainter,
   NveSvgPicturePainter? svgPicturePainter,
   NveChartPainter? chartPainter,
@@ -47,12 +51,9 @@ List<NveTablePainter> standardFlutterTablePainters({
 }) {
   final painters = <NveTablePainter>[];
   registerStandardFlutterPainters(
-    painters,
-    drawListPainter: drawListPainter,
-    svgPicturePainter: svgPicturePainter,
-    chartPainter: chartPainter,
-    nowEpochSeconds: nowEpochSeconds,
-  );
+      painters,
+      imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
+      chartPainter: chartPainter, nowEpochSeconds: nowEpochSeconds);
   painters.addAll(extra);
   return painters;
 }
@@ -87,10 +88,9 @@ NveScenePainter createStandardFlutterScenePainter({
 }) {
   assert(layerPainters == null || extraLayerPainters.isEmpty, 'Pass either layerPainters or extraLayerPainters, not both.');
   return NveScenePainter(
-    imageCache: imageCache,
     tablePainters: standardFlutterTablePainters(
-        drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter, chartPainter: chartPainter,
-        nowEpochSeconds: nowEpochSeconds, extra: extraTablePainters),
+        imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
+        chartPainter: chartPainter, nowEpochSeconds: nowEpochSeconds, extra: extraTablePainters),
     layerPainters: layerPainters ?? standardFlutterLayerPainters(extra: extraLayerPainters),
   );
 }

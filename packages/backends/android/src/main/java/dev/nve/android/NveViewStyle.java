@@ -93,6 +93,8 @@ final class NveViewStyle {
         boolean readOnly;
         /** Non-editable text selectability last applied to a {@link TextView}. */
         boolean textSelectable;
+        /** True when {@link #applyAccessibility} last applied a non-empty {@code Accessibility.LABEL}. */
+        boolean hasA11yLabel;
     }
 
     /** Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`. */
@@ -517,16 +519,6 @@ final class NveViewStyle {
         }
     }
 
-    static ImageView.ScaleType scaleType(int fit) {
-        switch (fit) {
-            case NveTables.Values.ImageFit.CONTAIN: return ImageView.ScaleType.FIT_CENTER;
-            case NveTables.Values.ImageFit.FILL: return ImageView.ScaleType.FIT_XY;
-            case NveTables.Values.ImageFit.NONE: return ImageView.ScaleType.CENTER;
-            case NveTables.Values.ImageFit.SCALE_DOWN: return ImageView.ScaleType.CENTER_INSIDE;
-            default: return ImageView.ScaleType.CENTER_CROP;
-        }
-    }
-
     /** TalkBack node info of one view, refreshed in place each frame. */
     static final class A11y extends View.AccessibilityDelegate {
         int role = -1;
@@ -566,13 +558,27 @@ final class NveViewStyle {
 
     /** Label, hint, role, heading, hidden, checked / selected, disabled, and test id for TalkBack. */
     static void applyAccessibility(View view, ViewState st, Tables t, SceneReader s, int index, boolean interactive) {
+        applyAccessibility(view, st, t, s, index, interactive, false);
+    }
+
+    /**
+     * Label, hint, role, heading, hidden, checked / selected, disabled, and test id for TalkBack.
+     * When {@code preserveDefaultLabel} is {@code true} (native view components), never clears a
+     * view's own content description unless NVE previously applied an {@code Accessibility.LABEL}.
+     */
+    static void applyAccessibility(
+            View view, ViewState st, Tables t, SceneReader s, int index, boolean interactive,
+            boolean preserveDefaultLabel) {
         final int row = s.rowOf(t.accessibility, index);
         final int idRow = s.rowOf(t.debugId, index);
         view.setTag(idRow < 0 ? null : s.text(t.debugId, idRow, NveTables.DebugId.TEST_ID));
         final boolean disabled = SceneSemantics.disabled(s, t, index);
         if (!(view instanceof EditText)) view.setEnabled(!disabled);  // inputs: `applyInput`
         if (row < 0) {
-            view.setContentDescription(null);
+            if (!preserveDefaultLabel || st.hasA11yLabel) {
+                view.setContentDescription(null);
+                st.hasA11yLabel = false;
+            }
             view.setAccessibilityDelegate(null);
             view.setSelected(false);
             view.setImportantForAccessibility(interactive ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -586,7 +592,13 @@ final class NveViewStyle {
         d.role = a.u32Or(row, NveTables.Accessibility.ROLE, -1);
         d.checked = a.u32Or(row, NveTables.Accessibility.CHECKED, -1);
         d.disabled = disabled;
-        view.setContentDescription(label.isEmpty() ? null : label);
+        if (!label.isEmpty()) {
+            view.setContentDescription(label);
+            st.hasA11yLabel = true;
+        } else if (!preserveDefaultLabel || st.hasA11yLabel) {
+            view.setContentDescription(null);
+            st.hasA11yLabel = false;
+        }
         view.setImportantForAccessibility(a.bool(row, NveTables.Accessibility.HIDDEN)
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         view.setSelected(a.u32Or(row, NveTables.Accessibility.SELECTED, -1) == NveTables.Values.AriaTriState.TRUE);

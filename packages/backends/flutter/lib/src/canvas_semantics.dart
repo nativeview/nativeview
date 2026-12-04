@@ -1,5 +1,5 @@
 /// Flutter [SemanticsNode]s for a published runtime scene: one node per element that carries an
-/// `Accessibility` row, visible text, a text input, an image, or a press target, with stable ids
+/// `Accessibility` row, visible text, a text input, or a press target, with stable ids
 /// across frames, ARIA roles mapped onto Flutter flags, and taps routed back as presses.
 library;
 
@@ -43,15 +43,14 @@ final class _Collector {
   _Collector(this.t, this.cache, this.live, this.out, this.onTap)
       : a11y = t.s.findTable(AccessibilityTable.key),
         text = t.s.findTable(TextTable.key),
-        input = t.s.findTable(TextInputTable.key),
-        image = t.s.findTable(ImageTable.key);
+        input = t.s.findTable(TextInputTable.key);
 
   final NveSceneTree t;
   final Map<int, SemanticsNode> cache;
   final Set<int> live;
   final List<SemanticsNode> out;
   final void Function(int nodeId, Offset center) onTap;
-  final TableReader? a11y, text, input, image;
+  final TableReader? a11y, text, input;
 
   SceneReader get s => t.s;
 
@@ -95,7 +94,7 @@ final class _Collector {
     final ir = s.rowOf(input, index);
     final tr = s.rowOf(text, index);
     final pressable = t.eventMask(index) & NveInteractionEventSet.press != 0;
-    final isImage = role == NveAriaRole.image || s.rowOf(image, index) >= 0;
+    final isImage = role == NveAriaRole.image;
     String a11yStr(FieldSpec f) => ar >= 0 ? s.str(a11y!, ar, f) : '';
     var label = a11yStr(AccessibilityTable.label);
     var value = a11yStr(AccessibilityTable.valueText);

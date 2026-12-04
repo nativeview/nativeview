@@ -5,7 +5,6 @@ import android.widget.FrameLayout
 import dev.nve.host.EventRingReader
 import dev.nve.host.EventRingWriter
 import dev.nve.host.FrameHost
-import dev.nve.host.ImageSource
 import dev.nve.host.Key64
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveTables
@@ -42,7 +41,7 @@ internal class FakeFrameHost : FrameHost {
 
     override fun resource(id: Int): ByteBuffer? {
         resourceCalls.add(id)
-        kind = resourceKinds[id] ?: ImageSource.KIND
+        kind = resourceKinds[id] ?: Key64.ZERO
         return resources[id]?.duplicate()
     }
 
@@ -66,7 +65,7 @@ abstract class RendererTestBase {
     internal val renderer = NveSceneRenderer(context, root, 1f)
     internal val host = FakeFrameHost()
 
-    /** Root(1) → column(2) → [title(3), input(4), label(5), scroll(6) → [row(7)], image(8)]. */
+    /** Root(1) → column(2) → [title(3), input(4), label(5), scroll(6) → [row(7)], box(8)]. */
     protected fun scene(frameId: Long, epoch: Int = 0, axes: Int = NveTables.Values.ScrollAxes.VERTICAL): TestScene {
         val s = TestScene(frameId = frameId, epoch = epoch)
             .node(2, 1, 0f, 0f, 300f, 400f)
@@ -82,8 +81,6 @@ abstract class RendererTestBase {
         s.set(input, 4, NveTables.TextInput.VALUE, "draft")
         val scroll = s.table(NveTables.Scroll.KEY, NveTables.Scroll.WORDS)
         s.set(scroll, 6, NveTables.Scroll.AXES, axes)
-        val image = s.table(NveTables.Image.KEY, NveTables.Image.WORDS)
-        s.set(image, 8, NveTables.Image.SRC, 9)
         return s
     }
 

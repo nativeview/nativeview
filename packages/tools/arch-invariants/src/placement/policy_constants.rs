@@ -69,13 +69,6 @@ pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
         retired_by: None,
         why: "openable_link URL length cap in core host-cxx; deep-link policy lives in packages/modules/linking",
     },
-    PolicyConstantException {
-        path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
-        name: "MAX_URL_BYTES",
-        count: 1,
-        retired_by: None,
-        why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
-    },
 ];
 
 fn stem(word: &str) -> String {

@@ -236,7 +236,9 @@ pub(crate) fn build_android_view_apk(
         sdk.join("packages/core/host-java/src/main/java"),
         sdk.join("packages/backends/android/src/main/java"),
         sdk.join("packages/modules/canvas/android/src/main/java"),
+        sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
+        sdk.join("packages/modules/media-fit/android/src/main/java"),
         sdk.join("packages/modules/svg/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];

@@ -1,4 +1,4 @@
-// JNI bridge for `dev.nve.android.NveNativeImageCache` backed by `nve_image_cache_*` (`libnve_runtime`).
+// JNI bridge for `dev.nve.modules.image.NveNativeImageCache` backed by `nve_image_cache_*` (`libnve_runtime`).
 // Stored handles are JNI `jobject` global references (`NewGlobalRef` on deliver, `DeleteGlobalRef`
 // in `evict_cb`, `NewLocalRef` inside `nve_image_cache_lookup_retained` under the Rust mutex).
 #include <jni.h>
@@ -73,7 +73,7 @@ NveImageCache* cache_of(jlong handle) noexcept {
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_dev_nve_android_NveNativeImageCache_nativeCreate(
+JNIEXPORT jlong JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeCreate(
     JNIEnv* env, jclass, jint max_entries, jlong max_bytes) {
   JavaVM* vm = nullptr;
   if (env->GetJavaVM(&vm) != JNI_OK || vm == nullptr) return 0;
@@ -90,7 +90,7 @@ JNIEXPORT jlong JNICALL Java_dev_nve_android_NveNativeImageCache_nativeCreate(
   return reinterpret_cast<jlong>(new JniCacheHandle{cache, ctx});
 }
 
-JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDestroy(
+JNIEXPORT void JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeDestroy(
     JNIEnv*, jclass, jlong handle) {
   if (handle != 0) {
     auto* h = reinterpret_cast<JniCacheHandle*>(handle);
@@ -100,7 +100,7 @@ JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDestroy(
   }
 }
 
-JNIEXPORT jobject JNICALL Java_dev_nve_android_NveNativeImageCache_nativeLookup(
+JNIEXPORT jobject JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeLookup(
     JNIEnv* env, jclass, jlong handle, jstring key, jfloat target_w, jfloat target_h,
     jlong now_ms, jintArray out_meta) {
   NveImageCache* c = cache_of(handle);
@@ -126,7 +126,7 @@ JNIEXPORT jobject JNICALL Java_dev_nve_android_NveNativeImageCache_nativeLookup(
   return status == NVE_IMAGE_LOOKUP_HIT ? rctx.local : nullptr;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDeliver(
+JNIEXPORT jboolean JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeDeliver(
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation,
     jint width, jint height, jlong byte_cost, jobject bitmap, jlong now_ms) {
   NveImageCache* c = cache_of(handle);
@@ -156,7 +156,7 @@ JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDelive
   return JNI_TRUE;
 }
 
-JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeFail(
+JNIEXPORT void JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeFail(
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation, jlong now_ms) {
   NveImageCache* c = cache_of(handle);
   if (c == nullptr || key == nullptr || bucket < 0 || bucket > 65535 || now_ms < 0) return;
@@ -171,7 +171,7 @@ JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeFail(
       static_cast<uint64_t>(now_ms));
 }
 
-JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeCancel(
+JNIEXPORT void JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeCancel(
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation) {
   NveImageCache* c = cache_of(handle);
   if (c == nullptr || key == nullptr || bucket < 0 || bucket > 65535) return;
@@ -185,7 +185,7 @@ JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeCancel(
       static_cast<uint32_t>(generation));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeTrim(
+JNIEXPORT jboolean JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeTrim(
     JNIEnv*, jclass, jlong handle, jint level) {
   NveImageCache* c = cache_of(handle);
   if (c == nullptr || level < 0 || level > 255) return JNI_FALSE;
@@ -194,7 +194,7 @@ JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeTrim(
              : JNI_FALSE;
 }
 
-JNIEXPORT jlongArray JNICALL Java_dev_nve_android_NveNativeImageCache_nativeStats(
+JNIEXPORT jlongArray JNICALL Java_dev_nve_modules_image_NveNativeImageCache_nativeStats(
     JNIEnv* env, jclass, jlong handle) {
   jlongArray arr = env->NewLongArray(2);
   if (arr == nullptr) return nullptr;

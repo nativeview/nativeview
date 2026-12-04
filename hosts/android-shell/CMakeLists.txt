@@ -89,7 +89,7 @@ add_library(nve_android_shell SHARED
   NveAndroidSceneJni.cpp
   NveAndroidEventsJni.cpp
   NveAndroidDirectHostJni.cpp
-  NveAndroidImageCacheJni.cpp
+  "${NVE_REPO_ROOT}/packages/modules/image/android/jni/NveAndroidImageCacheJni.cpp"
   ${_nve_direct_jni_sources}
   # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `packages/packs/standard-android`.
   "${NVE_REPO_ROOT}/packages/modules/linking/android/jni/NveLinkingAndroid.cpp"
@@ -147,12 +147,15 @@ if(NOT ANDROID)
     file(GLOB_RECURSE _nve_jvm_sources CONFIGURE_DEPENDS
       "${NVE_HOST_JAVA_SRC}/*.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
-    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking` and `nve.canvas`).
+    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking`, `nve.canvas`, `nve.image`, `nve.media_fit`).
     list(APPEND _nve_jvm_sources
       "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java"
       "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/DrawList.java"
       "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java"
-      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java")
+      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java"
+      "${NVE_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/dev/nve/mediafit/generated/NveMediaFitValues.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/ImageSource.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
       OUTPUT "${NVE_JVM_CLASSES}/.stamp"

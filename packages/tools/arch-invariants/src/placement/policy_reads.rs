@@ -38,7 +38,6 @@ const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why:
 
 /// Today's gaps. May only shrink.
 pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[
-    gap("packages/backends/android/src/main/java/", "FAILED_DECODE_RETRY_MS", Slice::S7, "NveBitmapCache has no failed-decode backoff; S7 moves the cache behind the Rust image-cache C ABI"),
     gap("packages/modules/linking/cxx/include/", "MAX_PENDING_URLS", Slice::S8, "PendingUrlQueue now delegates to Rust nve_linking_queue_*; C++ header only reads NVE_MAX_URL_BYTES"),
 ];
 

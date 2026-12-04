@@ -11,6 +11,8 @@ import android.view.View;
 import android.widget.RemoteViews;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
+import dev.nve.mediafit.generated.NveMediaFitValues;
+import dev.nve.modules.image.generated.NveImageTables;
 import dev.nve.modules.toggle.generated.NveToggleTables;
 import dev.nve.modules.widgets.generated.NveWidgetsTables;
 import dev.nve.host.generated.NveTables;
@@ -214,7 +216,7 @@ public final class WidgetRemoteViewsLowerer {
             this.visualTable = reader.findTable(NveTables.Visual.KEY);
             this.typoTable = reader.findTable(NveTables.Typography.KEY);
             this.textTable = reader.findTable(NveTables.Text.KEY);
-            this.imageTable = reader.findTable(NveTables.Image.KEY);
+            this.imageTable = reader.findTable(NveImageTables.Image.KEY);
             this.linkTable = reader.findTable(NveTables.Link.KEY);
             this.a11yTable = reader.findTable(NveTables.Accessibility.KEY);
             this.adaptiveTable = reader.findTable(NveTables.AdaptivePaint.KEY);
@@ -378,17 +380,17 @@ public final class WidgetRemoteViewsLowerer {
 
         private LoweredNode lowerImage(int node) {
             final int iRow = reader.rowOf(imageTable, node);
-            final int fit = imageTable.u32(iRow, NveTables.Image.FIT);
+            final int fit = imageTable.u32(iRow, NveImageTables.Image.FIT);
             final RemoteViews rv = new RemoteViews(
-                    pkg, fit == NveTables.Values.ImageFit.COVER ? R.layout.nve_w_image_crop : R.layout.nve_w_image_fit);
+                    pkg, fit == NveMediaFitValues.ImageFit.COVER ? R.layout.nve_w_image_crop : R.layout.nve_w_image_fit);
             final int styleFlags = widgetStyleFlags(node);
             if (isDeviceLocked && (styleFlags & WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE) != 0) {
                 rv.setViewVisibility(R.id.nve_w_image, View.INVISIBLE);
                 return new LoweredNode(rv, R.id.nve_w_image);
             }
-            final String alt = reader.text(imageTable, iRow, NveTables.Image.ALT);
+            final String alt = reader.text(imageTable, iRow, NveImageTables.Image.ALT);
             if (!alt.isEmpty()) rv.setContentDescription(R.id.nve_w_image, alt);
-            WidgetPrimitiveLowering.bindImageResource(rv, imageTable.u32(iRow, NveTables.Image.SRC), resources);
+            WidgetPrimitiveLowering.bindImageResource(rv, imageTable.u32(iRow, NveImageTables.Image.SRC), resources);
             applyVisibilityAndClick(node, rv, R.id.nve_w_image);
             return new LoweredNode(rv, R.id.nve_w_image);
         }

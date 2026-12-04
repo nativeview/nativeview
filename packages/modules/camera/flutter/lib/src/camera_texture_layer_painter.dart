@@ -8,7 +8,8 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nve_camera/nve_camera.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nve_flutter/nve_flutter.dart' hide ImageTable, NveImageFit, NveImageSampling;
+import 'package:nve_media_fit/nve_media_fit.dart' show NveImageSampling;
 
 import 'camera_texture_registry.dart';
 

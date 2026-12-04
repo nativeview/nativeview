@@ -1,7 +1,6 @@
 package dev.nve.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
-import dev.nve.host.ImageSource
 import dev.nve.host.SceneReader
 import dev.nve.host.SceneSemantics
 import dev.nve.host.generated.NveRuntimeAbi
@@ -235,9 +234,6 @@ object NveSceneCapture {
         var textStyle = NveTextStyle()
         var runs: List<NveTextRun> = emptyList()
         var input: NveInput? = null
-        var image: NveImage? = null
-        var imageFit = NveTables.Values.ImageFit.COVER
-        var imageResource = 0
         var component: NveComponentSnapshot? = null
         var scrollAxes = NveTables.Values.ScrollAxes.NONE
         var overscrollBehaviorX = NveTables.Values.OverscrollBehavior.AUTO
@@ -306,16 +302,6 @@ object NveSceneCapture {
                     maxLength = table.u32(r, NveTables.TextInput.MAX_LENGTH),
                 )
             }
-            NveNodeKind.IMAGE -> {
-                val r = s.rowOf(t.image, i)
-                imageResource = t.image!!.u32(r, NveTables.Image.SRC)
-                image = if (prev != null && prev.imageResource == imageResource && reusable(imageResource)) {
-                    prev.image
-                } else {
-                    imageOf(resources.resource(imageResource))
-                }
-                imageFit = t.image.u32(r, NveTables.Image.FIT)
-            }
             NveNodeKind.SCROLL -> {
                 val r = s.rowOf(t.scroll, i)
                 scrollAxes = t.scroll!!.u32(r, NveTables.Scroll.AXES)
@@ -334,24 +320,12 @@ object NveSceneCapture {
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
-            text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
-            imageResource = imageResource, componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
+            text = text, textStyle = textStyle, runs = runs, input = input,
+            componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
         )
-    }
-
-    /** Image bytes copied out of the frame: inline / `data:` bytes, or a URL the host loads. */
-    private fun imageOf(res: NveResource?): NveImage? {
-        if (res == null || res.kind != ImageSource.KIND) return null
-        val src = try {
-            ImageSource.decode(res.bytes)
-        } catch (_: RuntimeException) {
-            return null
-        }
-        src.bytes()?.let { return NveImage.Encoded(it) }
-        return src.url?.let { NveImage.Url(it) }
     }
 
     private fun box(s: SceneReader, t: Tables, i: Int): NveBox {

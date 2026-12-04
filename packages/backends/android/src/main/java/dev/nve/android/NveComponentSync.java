@@ -34,14 +34,20 @@ final class NveComponentSync {
                 if (n != null) r.drop(id);
                 final View v = nv.mount(r.context(), id, subtag, s, tr, surface, r.density());
                 n = r.install(id, new NveViewNode(id, Kind.CONTAINER, v, nv.childContainer(v), 0, compSlot, subtag, comp));
-            } else {
+            }
+            NveViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), true);
+            final boolean pressable = SceneSemantics.pressable(s, r.tables(), i);
+            NveViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable, true);
+            r.bindPress(n, pressable, surface);
+            if (!created) {
                 nv.sync(n.view, id, s, tr, surface, r.density());
             }
             n.boundPass = r.pass();
+            return created;
         } else {
             return false;
         }
-        NveViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative);
+        NveViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), false);
         final boolean pressable = SceneSemantics.pressable(s, r.tables(), i);
         NveViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable);
         r.bindPress(n, pressable, surface);

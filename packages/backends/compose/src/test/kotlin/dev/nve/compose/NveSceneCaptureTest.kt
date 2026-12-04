@@ -4,7 +4,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import dev.nve.host.FieldKind
 import dev.nve.host.FieldSpec
-import dev.nve.host.ImageSource
 import dev.nve.host.Key64
 import dev.nve.host.OptEncoding
 import dev.nve.host.SceneReader
@@ -100,12 +99,10 @@ class NveSceneCaptureTest {
         val input = scene.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
         scene.set(input, 4, NveTables.TextInput.VALUE, "draft").set(input, 4, NveTables.TextInput.PLACEHOLDER, "Type")
             .set(input, 4, NveTables.TextInput.SECURE, 1).set(input, 4, NveTables.TextInput.INPUT_KIND, NveTables.Values.InputKind.EMAIL)
-        val image = scene.table(NveTables.Image.KEY, NveTables.Image.WORDS)
-        scene.set(image, 5, NveTables.Image.SRC, 1).set(image, 5, NveTables.Image.FIT, NveTables.Values.ImageFit.CONTAIN)
         val scroll = scene.table(NveTables.Scroll.KEY, NveTables.Scroll.WORDS)
         scene.set(scroll, 6, NveTables.Scroll.AXES, NveTables.Values.ScrollAxes.HORIZONTAL)
         val custom = scene.table(customTableKey, 1)
-        scene.set(custom, 8, customResField, 2).primary(8, 6)
+        scene.set(custom, 8, customResField, 2).primary(8, 5)
         val interaction = scene.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
         scene.setEvents(interaction, 9, NveTables.Interaction.EVENTS_WORD, press)
             .setEvents(interaction, 3, NveTables.Interaction.EVENTS_WORD, press)
@@ -118,13 +115,12 @@ class NveSceneCaptureTest {
         return scene
     }
 
-    private inner class Resources(var image: ByteBuffer, var draw: ByteBuffer) : NveResourceLookup {
+    private inner class Resources(var draw: ByteBuffer) : NveResourceLookup {
         val calls = ArrayList<Int>()
 
         override fun resource(id: Int): NveResource? {
             calls.add(id)
             return when (id) {
-                1 -> NveResource(ImageSource.KIND, image)
                 2 -> NveResource(customResKind, draw)
                 else -> null
             }
@@ -133,7 +129,7 @@ class NveSceneCaptureTest {
 
     @Test
     fun capturesKindsGeometryStylesAndSemantics() {
-        val res = Resources(imageSourceBytes(0, "asset://logo.png".toByteArray()), ByteBuffer.wrap(byteArrayOf(1, 2, 3)))
+        val res = Resources(ByteBuffer.wrap(byteArrayOf(1, 2, 3)))
         val snap = capture(showcase(), res, components = testRegistry())
         assertEquals(0xFF2A170F.toInt(), snap.rootBox.background)
         assertEquals(listOf(0x1000002), snap.rootChildren)
@@ -152,9 +148,7 @@ class NveSceneCaptureTest {
         val input = snap.at(0x1000004)
         assertEquals(NveInput("draft", "Type", secure = true, multiline = false, readOnly = false, inputKind = NveTables.Values.InputKind.EMAIL), input.input)
         assertEquals(20f, input.textStyle.fontSize, "inherits the column's size")
-        val image = snap.at(0x1000005)
-        assertEquals(NveImage.Url("asset://logo.png"), image.image)
-        assertEquals(NveTables.Values.ImageFit.CONTAIN, image.imageFit)
+        assertEquals(NveNodeKind.CONTAINER, snap.at(0x1000005).kind)
         val scroll = snap.at(0x1000006)
         assertEquals(NveNodeKind.SCROLL, scroll.kind)
         assertEquals(NveTables.Values.ScrollAxes.HORIZONTAL, scroll.scrollAxes)
@@ -177,34 +171,30 @@ class NveSceneCaptureTest {
     @Test
     fun resourcesAreCopiedOutOfTheFrameAndReusedOnlyWhileProvablyUnchanged() {
         val draw = ByteBuffer.allocateDirect(3).put(byteArrayOf(4, 5, 6)).flip() as ByteBuffer
-        val res = Resources(imageSourceBytes(1, byteArrayOf(0x89.toByte(), 'P'.code.toByte())), draw)
+        val res = Resources(draw)
         val reg = testRegistry()
         val state = capture(showcase(TestScene(frameId = 1)), res, components = reg)
-        val encoded = state.at(0x1000005).image as NveImage.Encoded
-        assertArrayEquals(byteArrayOf(0x89.toByte(), 'P'.code.toByte()), encoded.bytes)
         draw.put(0, 9)  // the frame's buffer is reused by the next frame: the state must not alias it
         val firstDraw = (state.at(0x1000008).component as BlobSnapshot).payload
         assertArrayEquals(byteArrayOf(4, 5, 6), firstDraw?.bytes)
 
         res.calls.clear()
         capture(showcase(TestScene(frameId = 2)), res, state, reg)
-        assertSame(encoded, state.at(0x1000005).image, "same image id reuses the decoded copy")
         assertSame(firstDraw, (state.at(0x1000008).component as BlobSnapshot).payload)
         assertTrue(res.calls.isEmpty(), "unchanged resources are not re-read")
 
         // Same id, new bytes (ephemeral rewrite / recycled slot): listed in dirty_resources.
         capture(showcase(TestScene(frameId = 3)).also { it.dirtyResources.add(2) }, res, state, reg)
         assertArrayEquals(byteArrayOf(9, 5, 6), (state.at(0x1000008).component as BlobSnapshot).payload?.bytes, "dirty payload re-read")
-        assertSame(encoded, state.at(0x1000005).image, "clean image still reused")
 
         // A skipped frame may have redefined anything: re-read everything.
         res.calls.clear()
         capture(showcase(TestScene(frameId = 5)), res, state, reg)
-        assertEquals(setOf(1, 2), res.calls.toSet(), "frame gap re-reads every resource")
+        assertEquals(setOf(2), res.calls.toSet(), "frame gap re-reads every resource")
         // A new epoch reuses ids for unrelated resources.
         res.calls.clear()
         capture(showcase(TestScene(frameId = 6, epoch = 1)), res, state, reg)
-        assertEquals(setOf(1, 2), res.calls.toSet(), "epoch change re-reads every resource")
+        assertEquals(setOf(2), res.calls.toSet(), "epoch change re-reads every resource")
     }
 
     /**
@@ -213,31 +203,26 @@ class NveSceneCaptureTest {
      */
     @Test
     fun cleanNodesBoundToARewrittenResourceAreRebuilt() {
-        val res = Resources(imageSourceBytes(1, byteArrayOf(1)), ByteBuffer.wrap(byteArrayOf(4, 5, 6)))
+        val res = Resources(ByteBuffer.wrap(byteArrayOf(4, 5, 6)))
         val reg = testRegistry()
         val state = capture(showcase(TestScene(frameId = 1)), res, components = reg)
         val title = state.at(0x1000003)
-        res.image = imageSourceBytes(1, byteArrayOf(2, 3))
         res.draw = ByteBuffer.wrap(byteArrayOf(7))
         res.calls.clear()
-        capture(showcase(TestScene(frameId = 2)).also { it.dirty = intArrayOf(); it.dirtyResources.add(1) }, res, state, reg)
-        assertArrayEquals(byteArrayOf(2, 3), (state.at(0x1000005).image as NveImage.Encoded).bytes, "image user rebuilt")
-        assertArrayEquals(byteArrayOf(4, 5, 6), (state.at(0x1000008).component as BlobSnapshot).payload?.bytes, "clean component payload kept")
-        assertEquals(listOf(1), res.calls, "only the rewritten resource is re-read")
-        assertSame(title, state.at(0x1000003), "nodes bound to nothing dirty are untouched")
-
-        capture(showcase(TestScene(frameId = 3)).also { it.dirty = intArrayOf(); it.dirtyResources.add(2) }, res, state, reg)
+        capture(showcase(TestScene(frameId = 2)).also { it.dirty = intArrayOf(); it.dirtyResources.add(2) }, res, state, reg)
         assertArrayEquals(byteArrayOf(7), (state.at(0x1000008).component as BlobSnapshot).payload?.bytes, "component resource user rebuilt")
+        assertEquals(listOf(2), res.calls, "only the rewritten resource is re-read")
+        assertSame(title, state.at(0x1000003), "nodes bound to nothing dirty are untouched")
 
         // A user that is also content-dirty is rebuilt once, not twice.
         res.calls.clear()
-        capture(showcase(TestScene(frameId = 4)).also { it.dirty = intArrayOf(5); it.dirtyResources.add(1) }, res, state, reg)
-        assertEquals(listOf(1), res.calls, "dirty + resource-dirty node read once")
+        capture(showcase(TestScene(frameId = 3)).also { it.dirty = intArrayOf(8); it.dirtyResources.add(2) }, res, state, reg)
+        assertEquals(listOf(2), res.calls, "dirty + resource-dirty node read once")
         // A removed user leaves the index: rewriting its resource rebuilds nothing.
         res.calls.clear()
-        capture(showcase(TestScene(frameId = 5)).also { it.dirty = intArrayOf(); it.removed.add(0x1000005) }, res, state, reg)
-        capture(showcase(TestScene(frameId = 6)).also { it.dirty = intArrayOf(); it.dirtyResources.add(1) }, res, state, reg)
-        assertTrue(res.calls.isEmpty(), "no users left for resource 1: ${res.calls}")
+        capture(showcase(TestScene(frameId = 4)).also { it.dirty = intArrayOf(); it.removed.add(0x1000008) }, res, state, reg)
+        capture(showcase(TestScene(frameId = 5)).also { it.dirty = intArrayOf(); it.dirtyResources.add(2) }, res, state, reg)
+        assertTrue(res.calls.isEmpty(), "no users left for resource 2: ${res.calls}")
     }
 
     @Test
@@ -259,20 +244,18 @@ class NveSceneCaptureTest {
     @Test
     fun brokenOrForeignResourcesRenderEmpty() {
         val reg = testRegistry()
-        val res = Resources(imageSourceBytes(7, byteArrayOf(1)), ByteBuffer.allocate(0))
-        assertNull(capture(showcase(), res, components = reg).at(0x1000005).image, "unknown image tag")
+        val foreignKind = Key64.of("nve.res.foreign_blob")
         val foreignCustom = capture(showcase(), { id ->
-            if (id == 2) NveResource(ImageSource.KIND, ByteBuffer.allocate(4)) else null
+            if (id == 2) NveResource(foreignKind, ByteBuffer.allocate(4)) else null
         }, components = reg)
         assertNull((foreignCustom.at(0x1000008).component as BlobSnapshot).payload, "foreign kind rejected for component")
         val noLookup = capture(showcase(), { null }, components = reg)
-        assertNull(noLookup.at(0x1000005).image)
         assertNull((noLookup.at(0x1000008).component as BlobSnapshot).payload)
     }
 
     @Test
     fun removedNodesLeaveTheState() {
-        val res = Resources(imageSourceBytes(0, "x".toByteArray()), ByteBuffer.allocate(0))
+        val res = Resources(ByteBuffer.allocate(0))
         val state = capture(showcase(), res)
         // A frame gap reconciles everything: nodes no longer live are gone.
         capture(TestScene(frameId = 3).node(2, 1, 0f, 0f, 10f, 10f), res, state)
@@ -283,7 +266,7 @@ class NveSceneCaptureTest {
 
     @Test
     fun chainedFramesRebuildOnlyWhatChanged() {
-        val res = Resources(imageSourceBytes(0, "asset://logo.png".toByteArray()), ByteBuffer.allocate(0))
+        val res = Resources(ByteBuffer.allocate(0))
         val state = capture(showcase(TestScene(frameId = 1)), res)
         val before = state.ids.associateWith { state.at(it) }
         val rootChildren = state.rootChildren
@@ -310,7 +293,7 @@ class NveSceneCaptureTest {
 
     @Test
     fun runtimeScrollOffsetsReachTheState() {
-        val res = Resources(imageSourceBytes(0, "x".toByteArray()), ByteBuffer.allocate(0))
+        val res = Resources(ByteBuffer.allocate(0))
         val state = capture(showcase().scroll(6, 30f, 0f), res)
         assertEquals(NveScrollOffset(30f, 0f), state.at(0x1000006).scrollOffset)
         assertEquals(NveScrollOffset.ZERO, state.at(0x1000002).scrollOffset, "unscrolled containers are at 0")
@@ -325,7 +308,7 @@ class NveSceneCaptureTest {
 
     @Test
     fun scrollContentExtentUpdatesOnlyWhenChildOrContainerGeometryChanges() {
-        val res = Resources(imageSourceBytes(0, "x".toByteArray()), ByteBuffer.allocate(0))
+        val res = Resources(ByteBuffer.allocate(0))
         val state = capture(showcase(TestScene(frameId = 1)), res)
         val initialScroll = state.at(0x1000006)
         assertEquals(200f to 150f, initialScroll.scrollContentWidth to initialScroll.scrollContentHeight)
@@ -349,6 +332,6 @@ class NveSceneCaptureTest {
 
     @Test
     fun customResourceKindIsNotAnImage() {
-        assertFalse(customResKind == ImageSource.KIND)
+        assertFalse(customResKind == Key64.ZERO)
     }
 }

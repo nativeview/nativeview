@@ -272,6 +272,9 @@ jobs:
         run: |
           ./packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/run-tests.sh testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/media-fit/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/image/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/image/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/svg/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/svg/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/canvas/android testDebugUnitTest --no-daemon --console=plain
@@ -445,10 +448,10 @@ jobs:
           rm -rf "$FLUTTER_GENERATED"
           NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
-          for cap in blur camera canvas charts date-text gauge progress svg toggle; do
+          for cap in blur camera canvas charts date-text gauge image media-fit progress svg toggle; do
             (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
           done
-          for fcap in blur camera canvas charts date-text gauge progress svg toggle; do
+          for fcap in blur camera canvas charts date-text gauge image progress svg toggle; do
             (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
           done
 

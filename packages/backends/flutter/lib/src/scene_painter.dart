@@ -1,6 +1,6 @@
 /// Paints a published `libnve_runtime` scene onto a Flutter [Canvas] straight from its tables:
 /// `Visual` (fill, border, radius, opacity, visibility, overflow clip, z-order), `Transform`,
-/// inherited `Typography`, `TextContent`, `TextInput`, `Image`, scroll shifts, and module tables
+/// inherited `Typography`, `TextContent`, `TextInput`, scroll shifts, and module tables
 /// dispatched via 128-slot dense [NveTablePainter] / [NveTableLayerPainter] tables.
 library;
 
@@ -11,12 +11,21 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nve_host/nve_host.dart';
 
-import 'scene_image_cache.dart';
-import 'scene_resources.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
 import 'scene_tree.dart';
 import 'table_dispatch.dart';
+
+/// Canonical payload bytes of published resources (`Resource::encode`), valid while the scene
+/// that referenced them is held.
+abstract interface class NveSceneResources {
+  /// Payload of [resourceId] when its kind matches [expectedKind], or `null` when unknown,
+  /// mismatched, or not exposed.
+  Uint8List? payload(int resourceId, {required Key64 expectedKind});
+
+  /// Content versions of this source's resources (owned by the source, one per runtime session).
+  ResourceVersions get versions;
+}
 
 /// Everything a [NveTablePainter] or [NveTableLayerPainter] may use while painting one node.
 final class NvePaintContext {
@@ -36,6 +45,7 @@ abstract class NveTablePainter {
   Key64 get tableKey;
   Listenable? get repaint => null;
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
+  void dispose() {}
 }
 
 /// Paints module-table nodes that emit composited Flutter [Layer]s (such as external GPU
@@ -46,14 +56,12 @@ abstract interface class NveTableLayerPainter {
   void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
 
-/// Retained-free scene painter; keeps only a per-paint text layout cache and the image cache.
+/// Retained-free scene painter; keeps only a per-paint text layout cache.
 final class NveScenePainter {
   NveScenePainter({
-    NveSceneImageCache? imageCache,
     List<NveTablePainter>? tablePainters,
     List<NveTableLayerPainter>? layerPainters,
-  })  : imageCache = imageCache ?? NveSceneImageCache(),
-        _tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
+  })  : _tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
         _layerPainters = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]) {
     _painterDispatch = NveSlotDispatch<NveTablePainter>(_tablePainters, _tablePainterKey);
     _layerDispatch = NveSlotDispatch<NveTableLayerPainter>(_layerPainters, _layerPainterKey);
@@ -68,7 +76,6 @@ final class NveScenePainter {
   /// opacity layers): painting allocates no `Paint` per node or per frame.
   final Paint _fill = Paint();
 
-  final NveSceneImageCache imageCache;
   List<NveTablePainter> _tablePainters;
   List<NveTableLayerPainter> _layerPainters;
   List<NveTablePainter> get tablePainters => _tablePainters;
@@ -109,17 +116,14 @@ final class NveScenePainter {
   bool _painting = false;
   NveSceneResources? _resources;
   String? _defaultFontFamily;
-  VoidCallback? _onImage;
-  TableReader? _typo, _textTable, _input, _image, _transform;
+  TableReader? _typo, _textTable, _input, _transform;
   late NveSlotDispatch<NveTablePainter> _painterDispatch;
   late NveSlotDispatch<NveTableLayerPainter> _layerDispatch;
 
-  int _typoSlot = -1, _textSlot = -1, _inputSlot = -1, _imageSlot = -1, _transformSlot = -1;
+  int _typoSlot = -1, _textSlot = -1, _inputSlot = -1, _transformSlot = -1;
   int _resolvedEpoch = -1;
   int _resolvedLayoutHash = 0;
   bool _slotsResolved = false;
-
-  static String _inlineImageKey(int version) => 'nve-res:$version';
 
   void _ensureSlots(SceneReader s) {
     if (_slotsResolved && _resolvedEpoch == s.sceneEpoch && _resolvedLayoutHash == s.tableLayoutHash) {
@@ -132,7 +136,6 @@ final class NveScenePainter {
     _typoSlot = s.findTable(TypographyTable.key)?.slot ?? -1;
     _textSlot = s.findTable(TextTable.key)?.slot ?? -1;
     _inputSlot = s.findTable(TextInputTable.key)?.slot ?? -1;
-    _imageSlot = s.findTable(ImageTable.key)?.slot ?? -1;
     _transformSlot = s.findTable(TransformTable.key)?.slot ?? -1;
     _painterDispatch.resolve(s);
     _layerDispatch.resolve(s);
@@ -140,18 +143,18 @@ final class NveScenePainter {
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NveSceneTree tree, Offset origin,
-          {NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded}) =>
-      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, onImageLoaded);
+          {NveSceneResources? resources, String? defaultFontFamily}) =>
+      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
   /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NveSceneTree tree, Offset origin,
-      {NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded}) {
+      {NveSceneResources? resources, String? defaultFontFamily}) {
     final s = tree.s;
     _ensureSlots(s);
     final active = _layerDispatch.hasAnyLiveRows(s);
-    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily, onImageLoaded);
+    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily);
   }
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
@@ -163,7 +166,7 @@ final class NveScenePainter {
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NveSceneTree tree, Offset origin,
-      NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded) {
+      NveSceneResources? resources, String? defaultFontFamily) {
     final root = tree.root;
     if (root < 0 || _painting) {
       return;
@@ -173,19 +176,13 @@ final class NveScenePainter {
     try {
       final s = tree.s;
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
-      _resources = resources; _defaultFontFamily = defaultFontFamily; _onImage = onImageLoaded;
+      _resources = resources; _defaultFontFamily = defaultFontFamily;
       _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily);
       tree.walk(_walk);
-      // Inline image keys are the source's content versions (`scene_epoch` + `dirty_resources`):
-      // they change exactly when a resource id's bytes do, and superseded decodes are evicted now
-      // instead of waiting for LRU pressure.
-      resources?.versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources,
-          onRetired: (v) => imageCache.evict(_inlineImageKey(v)));
       _ensureSlots(s);
       _typo = _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
       _textTable = _textSlot >= 0 ? s.tableAtSlot(_textSlot) : null;
       _input = _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
-      _image = _imageSlot >= 0 ? s.tableAtSlot(_imageSlot) : null;
       _transform = _transformSlot >= 0 ? s.tableAtSlot(_transformSlot) : null;
       _painterDispatch.bindFrame(s);
       if (pc != null) {
@@ -212,8 +209,8 @@ final class NveScenePainter {
       }
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
-      _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _image = _transform = null;
-      _resources = null; _defaultFontFamily = null; _onImage = null; _painting = false;
+      _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _transform = null;
+      _resources = null; _defaultFontFamily = null; _painting = false;
     }
   }
 
@@ -346,10 +343,6 @@ final class NveScenePainter {
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NveTextStyle style) {
     final s = _tree.s;
-    final ir = s.rowOf(_image, index);
-    if (ir >= 0) {
-      _paintImage(_image!, ir, index, rect, rrect);
-    }
     final inputRow = s.rowOf(_input, index);
     if (inputRow >= 0) {
       _paintInput(_input!, inputRow, index, rect, style);
@@ -445,61 +438,6 @@ final class NveScenePainter {
         math.max(1.0, rect.height - top - bottom));
   }
 
-  void _paintImage(TableReader t, int row, int nodeIndex, Rect rect, RRect rrect) {
-    final id = t.resource(row, ImageTable.src);
-    final payload = _resources?.payload(id, expectedKind: imageSrcResourceKind);
-    final img = switch (payload == null ? null : decodeImageSource(payload)) {
-      NveImageUrl(:final uri) => imageCache.resolveOrRequest(uri, onDecoded: _onImage),
-      NveImageBytes(:final bytes) when bytes.isEmpty => null,
-      // The key is the id's content version, so rewritten bytes (even of equal length) decode
-      // anew and an old failure never sticks. `decode` runs synchronously inside this call, so
-      // the borrowed bytes are copied before the scene read ends.
-      NveImageBytes(:final bytes) => imageCache.resolveOrRequest(_inlineImageKey(_resources!.versions.versionOf(id)),
-          onDecoded: _onImage, decode: () => NveSceneImageCache.decodeEncodedBytes(Uint8List.fromList(bytes))),
-      null => null,
-    };
-    if (img == null) {
-      return;
-    }
-    final w = img.width.toDouble(), h = img.height.toDouble();
-    final f = _tree.s.facts;
-    final fx = f.imageDestRectAt(nodeIndex, 0);
-    final fy = f.imageDestRectAt(nodeIndex, 1);
-    final fw = f.imageDestRectAt(nodeIndex, 2);
-    final fh = f.imageDestRectAt(nodeIndex, 3);
-    final Rect srcRect;
-    final Rect dstRect;
-    if (fw > 0.0 && fh > 0.0) {
-      srcRect = Rect.fromLTWH(0.0, 0.0, w, h);
-      dstRect = Rect.fromLTWH(rect.left + fx, rect.top + fy, fw, fh);
-    } else {
-      final mode = switch (t.enumValue(row, ImageTable.fit)) {
-        NveImageFit.contain => NveImageResizeMode.contain,
-        NveImageFit.fill => NveImageResizeMode.stretch,
-        NveImageFit.none => NveImageResizeMode.center,
-        NveImageFit.scaleDown => w > rect.width || h > rect.height ? NveImageResizeMode.contain : NveImageResizeMode.center,
-        _ => NveImageResizeMode.cover,
-      };
-      final placement = NveImagePlacement.compute(rect, w, h, mode);
-      if (placement == null) {
-        return;
-      }
-      srcRect = placement.srcRect;
-      dstRect = placement.dstRect;
-    }
-    final paint = Paint()
-      ..filterQuality = FilterQuality.medium
-      ..isAntiAlias = true;
-    if (t.optColor(row, ImageTable.tint) case final tint?) {
-      paint.colorFilter = ColorFilter.mode(nveColor(tint.packed), BlendMode.srcIn);
-    }
-    _canvas
-      ..save()
-      ..clipRRect(rrect)
-      ..drawImageRect(img, srcRect, dstRect, paint)
-      ..restore();
-  }
-
   void _paintParagraph(int pSlot, Rect rect, NveTextStyle style) {
     final s = _tree.s;
     final span = s.paragraphSpan(pSlot);
@@ -571,7 +509,7 @@ final class NveScenePainter {
     )..layout(maxWidth: math.max(0.0, width + 0.5));
   }
 
-  /// Releases cached text layouts and decoded images.
+  /// Releases cached text layouts and disposes registered table painters.
   void dispose() {
     _disposed = true;
     for (final p in _text.values) {
@@ -582,6 +520,8 @@ final class NveScenePainter {
       p.dispose();
     }
     _paragraphs.clear();
-    imageCache.dispose();
+    for (final p in _tablePainters) {
+      p.dispose();
+    }
   }
 }

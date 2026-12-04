@@ -3,6 +3,7 @@ package dev.nve.compose
 import android.graphics.Bitmap
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.ImageView
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
@@ -15,6 +16,7 @@ import dev.nve.android.NveAndroidPaintView
 import dev.nve.android.NveSceneRenderer
 import dev.nve.android.TestResourceHost
 import dev.nve.android.TestScene
+import dev.nve.android.imageSourceBytes
 import dev.nve.host.Xxh64
 import dev.nve.host.generated.NveTables
 import dev.nve.modules.canvas.DrawList
@@ -32,6 +34,12 @@ import dev.nve.modules.datetext.generated.NveDateTextTables
 import dev.nve.modules.gauge.NveGaugeAndroidComponent
 import dev.nve.modules.gauge.compose.NveGaugeComposeComponent
 import dev.nve.modules.gauge.generated.NveGaugeTables
+import dev.nve.modules.image.ImageSource
+import dev.nve.modules.image.NveImageAndroidComponent
+import dev.nve.modules.image.compose.NveImageComposeComponent
+import dev.nve.modules.image.compose.NveImageSnapshot
+import dev.nve.modules.image.compose.NveImageSourceData
+import dev.nve.modules.image.generated.NveImageTables
 import dev.nve.modules.progress.NveProgressAndroidComponent
 import dev.nve.modules.progress.compose.NveProgressComposeComponent
 import dev.nve.modules.progress.generated.NveProgressTables
@@ -140,8 +148,8 @@ class NveStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllSevenComponentsInOneScene() {
         val compose = NveStandardAndroidComponents.composeRegistry()
         val android = NveStandardAndroidComponents.androidRegistry()
-        assertEquals(7, compose.size)
-        assertEquals(7, android.size())
+        assertEquals(8, compose.size)
+        assertEquals(8, android.size())
 
         val svgBytes = SvgFixture.picture
         val drawListBytes = buildDrawListBytes()
@@ -155,6 +163,7 @@ class NveStandardAndroidComponentsTest {
             .node(6, 1, 0f, 110f, 100f, 16f) // progress
             .node(7, 1, 110f, 110f, 140f, 32f) // date-text
             .node(8, 1, 0f, 150f, 200f, 90f) // charts
+            .node(9, 1, 210f, 150f, 40f, 40f) // image
 
         scene.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
             .set(1, NveTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -166,6 +175,7 @@ class NveStandardAndroidComponentsTest {
         val progressTbl = scene.table(NveProgressTables.Progress.KEY, NveProgressTables.Progress.WORDS)
         val dateTextTbl = scene.table(NveDateTextTables.DateText.KEY, NveDateTextTables.DateText.WORDS)
         val chartsTbl = scene.table(NveChartsTables.Chart.KEY, NveChartsTables.Chart.WORDS)
+        val imageTbl = scene.table(NveImageTables.Image.KEY, NveImageTables.Image.WORDS)
 
         svgTbl.set(2, NveSvgTables.Svg.PICTURE, 10)
         canvasTbl.set(3, NveCanvasTables.Canvas.DRAW_LIST, 11)
@@ -182,6 +192,8 @@ class NveStandardAndroidComponentsTest {
             .set(7, NveDateTextTables.DateText.MODE, NveDateTextTables.Values.DateTextMode.DATE)
         chartsTbl.set(8, NveChartsTables.Chart.SPEC, 12)
             .set(8, NveChartsTables.Chart.TITLE, "Bench")
+        imageTbl.set(9, NveImageTables.Image.SRC, 13)
+            .set(9, NveImageTables.Image.ALT, "Pack image")
 
         scene.primary(2, 1)
             .primary(3, 2)
@@ -190,12 +202,15 @@ class NveStandardAndroidComponentsTest {
             .primary(6, 5)
             .primary(7, 6)
             .primary(8, 7)
+            .primary(9, 8)
 
+        val imgWire = imageSourceBytes(0, "asset://pack.png".toByteArray())
         val composeLookup = { id: Int ->
             when (id) {
                 10 -> NveResource(SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
                 11 -> NveResource(DrawList.KIND, ByteBuffer.wrap(drawListBytes))
                 12 -> NveResource(NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
+                13 -> NveResource(ImageSource.KIND, imgWire)
                 else -> null
             }
         }
@@ -234,11 +249,17 @@ class NveStandardAndroidComponentsTest {
             assertTrue("Compose node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
         }
 
-        // 2. Android Views: all 7 resolve into NveAndroidPaintView and paint non-empty Skia pixels.
+        val imgNode = state[scene.id(9)]!!
+        assertTrue(compose.componentAtSlot(imgNode.componentSlot) is NveImageComposeComponent)
+        val imgSnap = imgNode.component as NveImageSnapshot
+        assertEquals(NveImageSourceData.Url("asset://pack.png"), imgSnap.source)
+
+        // 2. Android Views: all 7 paint leaves + native ImageView resolve and render.
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(11, DrawList.KIND, ByteBuffer.wrap(drawListBytes))
         host.put(12, NveChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(chartSpecBytes))
+        host.put(13, ImageSource.KIND, imgWire)
 
         val context = RuntimeEnvironment.getApplication()
         val renderer = NveSceneRenderer(context, FrameLayout(context), 1f, android)
@@ -261,5 +282,7 @@ class NveStandardAndroidComponentsTest {
             val px = countNonZeroAndroid(bmp)
             assertTrue("Android Views node $idx (${klass.simpleName}) painted non-empty pixels ($px)", px > 20)
         }
+        val iv = renderer.viewOf(scene.id(9)) as ImageView
+        assertEquals("Pack image", iv.contentDescription)
     }
 }

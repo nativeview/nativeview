@@ -1,29 +1,29 @@
-package dev.nve.compose
+package dev.nve.modules.image.compose
 
 import android.content.Context
 import android.graphics.Bitmap
-import org.robolectric.RuntimeEnvironment
-import dev.nve.android.ManualExecutor
-import dev.nve.android.NveBitmapCache
-import dev.nve.host.generated.NveTables
-import java.io.File
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.robolectric.annotation.GraphicsMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import dev.nve.android.ManualExecutor
+import dev.nve.mediafit.generated.NveMediaFitValues
+import dev.nve.modules.image.NveBitmapCache
 import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
-/** `NveImageContent` state: a `src` swap never shows the old image; a bucket upgrade keeps a placeholder. */
+/** `NveImageComposeComponent` state: a `src` swap never shows the old image; a bucket upgrade keeps a placeholder. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NveImageStateTest {
@@ -57,7 +57,6 @@ class NveImageStateTest {
         compose.waitForIdle()
         assertSame(a128, shown)
 
-        // Same src, sharper bucket: keep drawing the 128 bitmap until the 512 one lands.
         bucket = 512
         compose.waitForIdle()
         assertSame(a128, shown)
@@ -66,7 +65,6 @@ class NveImageStateTest {
         compose.waitForIdle()
         assertSame(a512, shown)
 
-        // New src: the previous image must disappear immediately, then the new one shows.
         key = "b"
         compose.waitForIdle()
         assertNull(shown)
@@ -75,14 +73,12 @@ class NveImageStateTest {
         compose.waitForIdle()
         assertSame(b512, shown)
 
-        // Synchronous cache hit for another src shows on the very first frame.
         val c512 = bmp()
         syncHits["c" to 512] = c512
         key = "c"
         compose.waitForIdle()
         assertSame(c512, shown)
 
-        // Swapping back to a src whose bitmap was only ever a sync hit still upgrades cleanly.
         bucket = 1024
         compose.waitForIdle()
         assertSame(c512, shown)
@@ -98,7 +94,7 @@ class NveImageStateTest {
         val decodes = ManualExecutor()
         val cache = NveBitmapCache(32 * 1024 * 1024, decodes)
         val context = RuntimeEnvironment.getApplication() as Context
-        val fit = NveTables.Values.ImageFit.CONTAIN
+        val fit = NveMediaFitValues.ImageFit.CONTAIN
         var shown: Bitmap? = null
         compose.setContent {
             shown = rememberKeyedBitmap(
@@ -108,9 +104,9 @@ class NveImageStateTest {
                 load = { cache.awaitBitmap(context, url, null, url, 400, 300, fit) },
             )
         }
-        compose.waitForIdle()  // the load is enqueued; its decode has not run
+        compose.waitForIdle()
         assertEquals(1, decodes.submitted)
-        cache.clear()  // Critical trim before the decode: the fenced load must re-request
+        cache.clear()
         decodes.settle {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()

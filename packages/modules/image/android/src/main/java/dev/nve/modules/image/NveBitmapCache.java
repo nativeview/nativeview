@@ -1,23 +1,15 @@
-package dev.nve.android;
+package dev.nve.modules.image;
 
 import android.content.ComponentCallbacks2;
 import android.content.Context;
-import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.ImageDecoder;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 
 import dev.nve.host.generated.NveImageCachePolicy;
-import dev.nve.host.generated.NveTables;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,22 +25,23 @@ import java.util.function.Consumer;
 
 /**
  * Thread-safe byte-bounded quantized-LRU {@link Bitmap} cache with off-UI thumbnail decoding
- * ({@link ImageDecoder} on API 28+ using {@link ByteBuffer#wrap(byte[])} for API 28-30 compat,
- * two-pass {@link BitmapFactory} with reopened {@link AssetManager} streams below API 28 or on
- * JVM/Robolectric), generation-fenced {@link #onTrimMemory(int)} / {@link #onLowMemory()}, and
- * strict {@code applicationContext}-only background references (zero {@code Activity} leaks).
+ * ({@link NveBitmapDecoder}), generation-fenced {@link #onTrimMemory(int)} / {@link #onLowMemory()},
+ * failed-decode retry backoff ({@link NveImageCachePolicy#FAILED_DECODE_RETRY_MS}), and strict
+ * {@code applicationContext}-only background references (zero {@code Activity} leaks).
  *
  * <p>Shared by both retained-mode Android hosts (the View-based {@code android-shell} and the
- * Compose {@code compose-kit}), which only re-request an image when its node changes. Delivery is
- * therefore decoupled from residency: {@link #lookupOrLoad} hands every current-generation decode
+ * Compose {@code nve-image-compose} leaf), which only re-request an image when its node changes.
+ * Delivery is decoupled from residency: {@link #lookupOrLoad} hands every current-generation decode
  * to its callbacks even when the bitmap is too large to cache, and calls them with {@code null}
  * ("request again") whenever the request was fenced by a {@link #clear() purge} or deferred by a
- * full queue. A decode that fails delivers nothing (a broken image stays empty).
+ * full queue. A decode that fails delivers nothing (a broken image stays empty) and backs off for
+ * {@link NveImageCachePolicy#FAILED_DECODE_RETRY_MS}.
  */
 public final class NveBitmapCache implements AutoCloseable {
-    static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NveImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
-    static final int SYNC_INLINE_DECODE_MAX_BYTES = NveImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
+    static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NveBitmapDecoder.SMALL_ICON_NATURAL_THRESHOLD_PX;
+    static final int SYNC_INLINE_DECODE_MAX_BYTES = NveBitmapDecoder.SYNC_INLINE_DECODE_MAX_BYTES;
     private static final int MAX_PENDING_JOBS = NveImageCachePolicy.MAX_PENDING_DECODE_JOBS;
+    private static final long FAILED_DECODE_RETRY_MS = NveImageCachePolicy.FAILED_DECODE_RETRY_MS;
     /** Bound on callbacks waiting for queue space (stale ones belong to long-unbound views). */
     private static final int MAX_DEFERRED = 1024;
     private static final long START_NANOS = System.nanoTime();
@@ -83,6 +76,8 @@ public final class NveBitmapCache implements AutoCloseable {
      * header could not be read, so it is not re-read on every request.
      */
     private final LruCache<String, int[]> dimensions = new LruCache<>(1024);
+    /** Monotonic timestamps (ms) of failed decodes for pure-JVM backoff enforcement. */
+    private final LruCache<String, Long> failedAtMs = new LruCache<>(1024);
     private final AtomicLong generation = new AtomicLong(1L);
     private final Object inflightLock = new Object();
     /**
@@ -130,14 +125,7 @@ public final class NveBitmapCache implements AutoCloseable {
         });
     }
 
-    static int quantizeBucket(int px) {
-        if (px <= 0) return 0;
-        for (int i = 0; i < NveImageCachePolicy.IMAGE_DECODE_BUCKETS_COUNT; i++) {
-            final int b = NveImageCachePolicy.imageDecodeBuckets(i);
-            if (px <= b) return b;
-        }
-        return 0;
-    }
+    static int quantizeBucket(int px) { return NveBitmapDecoder.quantizeBucket(px); }
 
     /** Cache key of an inline {@code ImageSrc::EncodedBytes} resource. */
     public static String encodedKey(int resource, byte[] bytes) {
@@ -145,37 +133,15 @@ public final class NveBitmapCache implements AutoCloseable {
     }
 
     public static int requestedBucket(int reqW, int reqH, int fit) {
-        if (fit == NveTables.Values.ImageFit.NONE || reqW <= 0 || reqH <= 0) return 0;
-        return quantizeBucket(Math.max(reqW, reqH));
+        return NveBitmapDecoder.requestedBucket(reqW, reqH, fit);
     }
 
     static int computeTargetBucket(int rawW, int rawH, int reqW, int reqH, int fit) {
-        if (rawW <= 0 || rawH <= 0) return 0;
-        final int natMax = Math.max(rawW, rawH);
-        if (natMax <= SMALL_ICON_NATURAL_THRESHOLD_PX || fit == NveTables.Values.ImageFit.NONE) {
-            return 0;
-        }
-        if (reqW <= 0 || reqH <= 0) return 0;
-        final float sx = (float) reqW / (float) rawW;
-        final float sy = (float) reqH / (float) rawH;
-        final float scale = (fit == NveTables.Values.ImageFit.COVER || fit == NveTables.Values.ImageFit.FILL)
-                ? Math.max(sx, sy)
-                : Math.min(sx, sy);
-        if (!Float.isFinite(scale) || scale >= 1f) return 0;
-        final int needed = (int) Math.ceil(Math.max(1f, natMax * scale));
-        if (needed >= natMax) return 0;
-        return quantizeBucket(needed);
+        return NveBitmapDecoder.computeTargetBucket(rawW, rawH, reqW, reqH, fit);
     }
 
-    /** Power-of-two {@link BitmapFactory.Options#inSampleSize} skipping small icons ({@code <= 256px}). */
     static int calculateInSampleSize(int rawW, int rawH, int reqW, int reqH) {
-        if (rawW <= 0 || rawH <= 0 || reqW <= 0 || reqH <= 0) return 1;
-        if (Math.max(rawW, rawH) <= SMALL_ICON_NATURAL_THRESHOLD_PX) return 1;
-        int sample = 1;
-        while ((rawW / (sample * 2)) >= reqW && (rawH / (sample * 2)) >= reqH) {
-            sample *= 2;
-        }
-        return sample;
+        return NveBitmapDecoder.calculateInSampleSize(rawW, rawH, reqW, reqH);
     }
 
     static String bucketKey(String srcKey, int bucketPx) {
@@ -191,49 +157,21 @@ public final class NveBitmapCache implements AutoCloseable {
         }
     }
 
-    /** A decoded bitmap, its raw (natural) size, and whether it is full resolution (orientation-agnostic). */
-    static final class Decoded {
-        final Bitmap bitmap;
-        final int rawW;
-        final int rawH;
-        final boolean natural;
-
-        Decoded(Bitmap bitmap, int rawW, int rawH) {
-            this.bitmap = bitmap;
-            this.rawW = rawW;
-            this.rawH = rawH;
-            this.natural = rawW > 0 && rawH > 0
-                    && Math.max(bitmap.getWidth(), bitmap.getHeight()) >= Math.max(rawW, rawH)
-                    && Math.min(bitmap.getWidth(), bitmap.getHeight()) >= Math.min(rawW, rawH);
-        }
-    }
-
     /**
      * Full-resolution bitmaps live under the natural {@code srcKey} (they satisfy every size);
      * downscaled ones under the aspect-aware bucket the decoder targeted for {@code reqW x reqH}.
      */
-    static String storeKey(String srcKey, Decoded decoded, int reqW, int reqH, int fit) {
+    static String storeKey(String srcKey, NveBitmapDecoder.Decoded decoded, int reqW, int reqH, int fit) {
         return decoded.natural
                 ? srcKey
                 : bucketKey(srcKey, computeTargetBucket(decoded.rawW, decoded.rawH, reqW, reqH, fit));
     }
 
-    /** {@code <= 4 KiB} AND header max edge {@code <= 256 px}: safe to decode synchronously. */
-    static boolean isTinyEncoded(byte[] bytes) {
-        if (bytes == null || bytes.length > SYNC_INLINE_DECODE_MAX_BYTES) return false;
-        final BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
-        return Math.max(bounds.outWidth, bounds.outHeight) <= SMALL_ICON_NATURAL_THRESHOLD_PX;
-    }
+    static boolean isTinyEncoded(byte[] bytes) { return NveBitmapDecoder.isTinyEncoded(bytes); }
 
-    int maxBytes() {
-        return maxBytes;
-    }
+    int maxBytes() { return maxBytes; }
 
-    private static long nowMs() {
-        return Math.max(0L, (System.nanoTime() - START_NANOS) / 1_000_000L);
-    }
+    private static long nowMs() { return Math.max(0L, (System.nanoTime() - START_NANOS) / 1_000_000L); }
 
     int sizeBytes() {
         synchronized (nativeLock) {
@@ -255,17 +193,13 @@ public final class NveBitmapCache implements AutoCloseable {
         return lru.snapshot().size();
     }
 
-    long currentGeneration() {
-        return generation.get();
-    }
+    long currentGeneration() { return generation.get(); }
 
-    /** Natural dimensions if known (a decode or a readable header), else {@code null}. */
     private int[] knownDimensions(String srcKey) {
         final int[] dims = dimensions.get(srcKey);
         return dims != null && dims.length == 2 ? dims : null;
     }
 
-    /** The bucket a request needs: aspect-aware once natural dimensions are known. */
     private int neededBucket(String srcKey, int reqW, int reqH, int fit) {
         final int[] dims = knownDimensions(srcKey);
         return dims != null ? computeTargetBucket(dims[0], dims[1], reqW, reqH, fit) : requestedBucket(reqW, reqH, fit);
@@ -287,17 +221,39 @@ public final class NveBitmapCache implements AutoCloseable {
         }
     }
 
-    private void recordFailure(String key) {
-        if (key == null || key.isEmpty()) return;
+    private boolean isInFailureBackoff(String key) {
+        if (key == null || key.isEmpty()) return false;
         synchronized (nativeLock) {
-            if (nativeHandle == 0L) return;
-            final long now = nowMs();
-            final int[] meta = new int[3];
-            NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
-            if (meta[0] == NveNativeImageCache.STATUS_MISS || meta[0] == NveNativeImageCache.STATUS_IN_FLIGHT) {
-                NveNativeImageCache.nativeFail(nativeHandle, key, meta[1], meta[2], now);
+            if (nativeHandle != 0L) {
+                final int[] meta = new int[3];
+                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, nowMs(), meta);
+                if (meta[0] == NveNativeImageCache.STATUS_MISS) {
+                    NveNativeImageCache.nativeCancel(nativeHandle, key, meta[1], meta[2]);
+                }
+                return meta[0] == NveNativeImageCache.STATUS_FAILED_BACKOFF;
             }
         }
+        final Long failedAt = failedAtMs.get(key);
+        if (failedAt == null) return false;
+        if ((nowMs() - failedAt) < FAILED_DECODE_RETRY_MS) return true;
+        failedAtMs.remove(key);
+        return false;
+    }
+
+    private void recordFailure(String key) {
+        if (key == null || key.isEmpty()) return;
+        final long now = nowMs();
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                final int[] meta = new int[3];
+                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
+                if (meta[0] == NveNativeImageCache.STATUS_MISS || meta[0] == NveNativeImageCache.STATUS_IN_FLIGHT) {
+                    NveNativeImageCache.nativeFail(nativeHandle, key, meta[1], meta[2], now);
+                }
+                return;
+            }
+        }
+        failedAtMs.put(key, now);
     }
 
     public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
@@ -319,6 +275,7 @@ public final class NveBitmapCache implements AutoCloseable {
         if (key == null || key.isEmpty() || bitmap == null || bitmap.getAllocationByteCount() > maxBytes) {
             return false;
         }
+        failedAtMs.remove(key);
         synchronized (nativeLock) {
             if (nativeHandle != 0L) {
                 final long now = nowMs();
@@ -371,6 +328,9 @@ public final class NveBitmapCache implements AutoCloseable {
         final Bitmap hit = getSync(srcKey, reqW, reqH, fit);
         if (hit != null) return hit;
 
+        final String failureKey = bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit));
+        if (isInFailureBackoff(failureKey)) return null;
+
         final Context appContext = context != null && context.getApplicationContext() != null
                 ? context.getApplicationContext()
                 : context;
@@ -384,7 +344,7 @@ public final class NveBitmapCache implements AutoCloseable {
         }
 
         if (!asyncAllowed || onReady == null || isTinyEncoded(inlineBytes)) {
-            final Decoded decoded = decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
+            final NveBitmapDecoder.Decoded decoded = NveBitmapDecoder.decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
             if (decoded == null) {
                 recordFailure(bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit)));
                 return null;
@@ -418,8 +378,8 @@ public final class NveBitmapCache implements AutoCloseable {
         }
 
         executor.execute(() -> {
-            final Decoded decoded = generation.get() == expectedGen
-                    ? decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
+            final NveBitmapDecoder.Decoded decoded = generation.get() == expectedGen
+                    ? NveBitmapDecoder.decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
                     : null;
             final List<Consumer<Bitmap>> callbacks;
             final List<Consumer<Bitmap>> woken = new ArrayList<>();
@@ -429,9 +389,6 @@ public final class NveBitmapCache implements AutoCloseable {
                 callbacks = new ArrayList<>(owner.waiters);
                 owner.waiters.clear();
                 if (pendingJobs > 0) pendingJobs--;
-                // Drain parked requests against free capacity (all of them once the queue is
-                // empty): a woken request that does not re-queue (rebound view, cache hit, joined
-                // decode) never strands the ones parked behind it.
                 final int wake = pendingJobs == 0
                         ? deferred.size()
                         : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
@@ -458,7 +415,7 @@ public final class NveBitmapCache implements AutoCloseable {
     }
 
     /** Records natural dimensions and caches {@code decoded} when it fits (residency is optional). */
-    private void commit(String srcKey, Decoded decoded, int reqW, int reqH, int fit) {
+    private void commit(String srcKey, NveBitmapDecoder.Decoded decoded, int reqW, int reqH, int fit) {
         if (decoded.rawW > 0 && decoded.rawH > 0) dimensions.put(srcKey, new int[] {decoded.rawW, decoded.rawH});
         put(storeKey(srcKey, decoded, reqW, reqH, fit), decoded.bitmap);
     }
@@ -541,6 +498,7 @@ public final class NveBitmapCache implements AutoCloseable {
             }
         }
         lru.evictAll();
+        failedAtMs.evictAll();
     }
 
     /** Destroys the native cache handle and releases all pinned native {@code GlobalRef} bitmaps. */
@@ -555,118 +513,6 @@ public final class NveBitmapCache implements AutoCloseable {
             }
         }
         lru.evictAll();
-    }
-
-    static Decoded decodeScaledSync(Context appContext, byte[] inlineBytes, String url, int reqW, int reqH, int fit) {
-        try {
-            if (inlineBytes != null) {
-                return decodeByteArrayScaled(inlineBytes, reqW, reqH, fit);
-            }
-            if (url == null || url.isEmpty()) return null;
-            if (url.startsWith("asset://") && appContext != null) {
-                return decodeAssetScaled(appContext.getAssets(), url.substring("asset://".length()), reqW, reqH, fit);
-            }
-            if (url.startsWith("file://")) {
-                return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
-            }
-        } catch (Exception ignored) {
-            return null;
-        }
-        return null;
-    }
-
-    private static Decoded decoded(Bitmap bitmap, int rawW, int rawH) {
-        return bitmap == null ? null : new Decoded(bitmap, rawW, rawH);
-    }
-
-    private static Decoded decodeByteArrayScaled(byte[] bytes, int reqW, int reqH, int fit) {
-        if (bytes.length == 0) return null;
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                // `ImageDecoder.createSource(ByteBuffer)` is API 28+ (`byte[]` overload is API 31+).
-                final ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(bytes));
-                return decodeWithImageDecoder(source, reqW, reqH, fit);
-            } catch (Throwable ignored) {
-                // Fall back to two-pass BitmapFactory (e.g. under Robolectric / unsupported format).
-            }
-        }
-        final BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
-        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts), bounds.outWidth, bounds.outHeight);
-    }
-
-    private static Decoded decodeAssetScaled(AssetManager assets, String assetPath, int reqW, int reqH, int fit)
-            throws IOException {
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                final ImageDecoder.Source source = ImageDecoder.createSource(assets, assetPath);
-                return decodeWithImageDecoder(source, reqW, reqH, fit);
-            } catch (Throwable ignored) {
-                // Fall back to two-pass BitmapFactory reopening AssetInputStream cleanly.
-            }
-        }
-        final BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        try (InputStream in1 = assets.open(assetPath)) {
-            BitmapFactory.decodeStream(in1, null, bounds);
-        }
-        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        // Always reopen AssetInputStream between passes (`reset()` is unsupported on compressed assets).
-        try (InputStream in2 = assets.open(assetPath)) {
-            return decoded(BitmapFactory.decodeStream(in2, null, opts), bounds.outWidth, bounds.outHeight);
-        }
-    }
-
-    private static Decoded decodeFileScaled(String path, int reqW, int reqH, int fit) {
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                final ImageDecoder.Source source = ImageDecoder.createSource(new File(path));
-                return decodeWithImageDecoder(source, reqW, reqH, fit);
-            } catch (Throwable ignored) {
-                // Fall back to two-pass BitmapFactory.
-            }
-        }
-        final BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(path, bounds);
-        final BitmapFactory.Options opts = buildSampleOptions(bounds.outWidth, bounds.outHeight, reqW, reqH, fit);
-        return decoded(BitmapFactory.decodeFile(path, opts), bounds.outWidth, bounds.outHeight);
-    }
-
-    private static BitmapFactory.Options buildSampleOptions(int rawW, int rawH, int reqW, int reqH, int fit) {
-        final BitmapFactory.Options opts = new BitmapFactory.Options();
-        final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
-        if (bucket > 0 && rawW > 0 && rawH > 0) {
-            final int maxDim = Math.max(rawW, rawH);
-            final int scaledW = Math.max(1, (int) Math.round((double) rawW * bucket / maxDim));
-            final int scaledH = Math.max(1, (int) Math.round((double) rawH * bucket / maxDim));
-            opts.inSampleSize = calculateInSampleSize(rawW, rawH, scaledW, scaledH);
-        }
-        return opts;
-    }
-
-    private static Decoded decodeWithImageDecoder(ImageDecoder.Source source, int reqW, int reqH, int fit)
-            throws IOException {
-        if (Build.VERSION.SDK_INT < 28) return null;
-        final int[] raw = new int[2];
-        final Bitmap bitmap = ImageDecoder.decodeBitmap(source, (decoder, info, src) -> {
-            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-            final int rawW = info.getSize().getWidth();
-            final int rawH = info.getSize().getHeight();
-            raw[0] = rawW;
-            raw[1] = rawH;
-            final int bucket = computeTargetBucket(rawW, rawH, reqW, reqH, fit);
-            if (bucket > 0 && rawW > 0 && rawH > 0) {
-                final int maxDim = Math.max(rawW, rawH);
-                if (bucket < maxDim) {
-                    final int dstW = Math.max(1, (int) Math.round((double) rawW * bucket / maxDim));
-                    final int dstH = Math.max(1, (int) Math.round((double) rawH * bucket / maxDim));
-                    decoder.setTargetSize(dstW, dstH);
-                }
-            }
-        });
-        return decoded(bitmap, raw[0], raw[1]);
+        failedAtMs.evictAll();
     }
 }

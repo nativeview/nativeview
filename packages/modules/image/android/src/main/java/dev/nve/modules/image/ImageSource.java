@@ -1,4 +1,9 @@
-package dev.nve.host;
+package dev.nve.modules.image;
+
+import dev.nve.host.BinCodecException;
+import dev.nve.host.Key64;
+import dev.nve.host.Utf8;
+import dev.nve.modules.image.generated.NveImageTables;
 
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
@@ -6,18 +11,18 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Decoded {@code nve.res.image_src} resource ({@code nve_tables::ImageSrc} {@code FlatResource}
+ * Decoded {@code nve.res.image_src} resource ({@code nve_image::ImageSrc} {@code FlatResource}
  * 4-byte-aligned word buffer: {@code u32 tag | u32 byte_len | payload zero-padded to 4 B}): a URL /
  * URI, or inline encoded image bytes (PNG / WebP / JPEG). Bytes are a zero-copy slice of the
  * resource buffer, valid while the scene that published it is acquired.
  */
 public final class ImageSource {
-    /** Resource kind of image sources. */
-    public static final Key64 KIND = Key64.of("nve.res.image_src");
+    /** Resource kind of image sources (single-sourced from {@link NveImageTables.Image}). */
+    public static final Key64 KIND = NveImageTables.Image.SRC_RESOURCE_KIND;
 
     private static final int TAG_URL = 0;
     private static final int TAG_ENCODED = 1;
-    private static final int MAX_URL_BYTES = 256 * 1024;
+    private static final int MAX_URI_BYTES = 256 * 1024;
     private static final int MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 
     /** URL / URI, or {@code null} for inline bytes. */
@@ -66,7 +71,7 @@ public final class ImageSource {
         if (tag != TAG_URL) {
             throw new BinCodecException(BinCodecException.Kind.INVALID_TAG, "image source tag " + tag);
         }
-        if (n > MAX_URL_BYTES) {
+        if (n > MAX_URI_BYTES) {
             throw new BinCodecException(BinCodecException.Kind.TOO_LARGE, "image source url bytes " + n);
         }
         if (!Utf8.isValid(payload, payload.position(), payload.remaining())) {

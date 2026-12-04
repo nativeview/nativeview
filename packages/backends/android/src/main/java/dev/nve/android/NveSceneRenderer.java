@@ -10,7 +10,6 @@ import android.view.ViewParent;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
-import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -56,8 +55,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final NveViewStyle.ViewState rootStyle = new NveViewStyle.ViewState();
     private final Map<Integer, NveViewNode> nodes = new HashMap<>();
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
-    /** Image views by the resource id they show: dirty resources rebind in O(users). */
-    private final NveResourceViews resources;
     private final NveTextInputs inputs;
     private final NveAndroidComponentRegistry components;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -89,7 +86,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         this.root = root;
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.overlayLayer = new NveOverlayLayer(context, root);
-        this.resources = new NveResourceViews(context, this.density);
         this.inputs = new NveTextInputs(context, this);
         this.components = components != null ? components : new NveAndroidComponentRegistry();
     }
@@ -110,7 +106,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
-        resources.setDensity(density);
         densityDirty = true;
     }
 
@@ -189,7 +184,9 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
         sizeScrollContents(s);
-        for (int r = 0; r < s.dirtyResourceCount(); r++) resources.rebind(s, tables, surface, s.dirtyResource(r), pass);
+        if (s.dirtyResourceCount() > 0 && components.hasActiveComponents()) {
+            components.notifyDirtyResources(s, surface, density);
+        }
     }
 
     void resyncNode(SceneReader s, FrameHost surface, int idx) {
@@ -279,7 +276,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         nodes.clear();
         byView.clear();
         overlayLayer.clear();
-        resources.clear();
         components.clearComponents();
         scrolled.clear();
         lastFrameId = 0L;
@@ -317,7 +313,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n == null) return;
         byView.remove(n.view);
         scrolled.remove(n);
-        resources.unbind(n);
         NveComponentSync.unmountIfNative(n);
         NveViewStyle.detach(n.view);
     }
@@ -399,9 +394,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 }
                 break;
             }
-            case IMAGE:
-                resources.bindImage(n, s, tables, i, surface, full || created, pass);
-                break;
             default:
                 break;
         }
@@ -424,8 +416,6 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             }
             case INPUT:
                 return new NveViewNode(id, kind, inputs.create(id, surface), null, 0);
-            case IMAGE:
-                return new NveViewNode(id, kind, new ImageView(context), null, 0);
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {

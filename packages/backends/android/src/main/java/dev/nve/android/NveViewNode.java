@@ -20,11 +20,7 @@ final class NveViewNode {
     /** A scroll offset waits for the view's next layout (before it, a scroll view clamps to 0). */
     boolean scrollPending;
     final NveViewStyle.ViewState style = new NveViewStyle.ViewState();
-    /** Resource id an image / canvas shows ({@code 0}: none). */
-    int resourceId;
-    /** Monotonic per-node async image load sequence (fences stale completions without touching {@code view.setTag}). */
-    long imageRequestSeq;
-    /** Renderer pass that last read this node's resource bytes / sized its scroll content. */
+    /** Renderer pass that last synced this node / sized its scroll content. */
     int boundPass;
     int sizedPass;
     /** Runtime value of an input as of the last applied frame. */

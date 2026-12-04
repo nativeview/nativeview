@@ -32,7 +32,10 @@ if (gradle.parent == null) {
     includeBuild("../../modules/gauge/android") { name = "nve-gauge-android" }
     includeBuild("../../modules/gauge/compose") { name = "nve-gauge-compose" }
     includeBuild("../../modules/haptics/android") { name = "nve-haptics-android" }
+    includeBuild("../../modules/image/android") { name = "nve-image-android" }
+    includeBuild("../../modules/image/compose") { name = "nve-image-compose" }
     includeBuild("../../modules/linking/android") { name = "nve-linking-android" }
+    includeBuild("../../modules/media-fit/android") { name = "nve-media-fit-android" }
     includeBuild("../../modules/progress/android") { name = "nve-progress-android" }
     includeBuild("../../modules/progress/compose") { name = "nve-progress-compose" }
     includeBuild("../../modules/secure-store/android") { name = "nve-secure-store-android" }

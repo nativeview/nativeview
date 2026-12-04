@@ -19,6 +19,8 @@ import android.widget.TextView;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.linking.ActivityLinking;
 import dev.nve.modules.canvas.NveCanvasAndroidComponent;
+import dev.nve.modules.image.NveBitmapCache;
+import dev.nve.modules.image.NveImageAndroidComponent;
 import dev.nve.modules.svg.NveSvgAndroidComponent;
 
 /**
@@ -47,6 +49,7 @@ public final class NveMainActivity extends Activity {
         linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
 
         surfaceView = new NveAndroidViewSurface(this, linking.surfaceId());
+        surfaceView.registerComponent(new NveImageAndroidComponent());
         surfaceView.registerComponent(new NveSvgAndroidComponent());
         surfaceView.registerComponent(new NveCanvasAndroidComponent());
         surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));

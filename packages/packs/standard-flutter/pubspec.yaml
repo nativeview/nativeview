@@ -35,6 +35,8 @@ dependencies:
     path: ../../modules/haptics/dart
   nve_host:
     path: ../../core/host-dart
+  nve_image_flutter:
+    path: ../../modules/image/flutter
   nve_linking_dart:
     path: ../../modules/linking/dart
   nve_progress_flutter:

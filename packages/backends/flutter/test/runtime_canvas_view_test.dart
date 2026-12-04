@@ -180,7 +180,6 @@ void main() {
         final id = table.resource(row, InteractionTable.stateRules);
         if (id != 0) {
           sizes.add(c.resources.payload(id, expectedKind: stateRulesKind)?.length ?? -1);
-          expect(c.resources.payload(id, expectedKind: imageSrcResourceKind), isNull);
           expect(c.resources.payload(id, expectedKind: otherKind), isNull);
         }
       }

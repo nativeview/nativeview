@@ -25,6 +25,9 @@ public interface NveAndroidNativeViewComponent extends NveAndroidComponent {
     /** Tears down a removed or detached node's native {@link View}. */
     void unmount(View view, int nodeId);
 
+    /** Notifies a native-view component of an in-place resource mutation during a delta frame. */
+    default void onDirtyResource(int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {}
+
     /** Optional child container if this native view hosts NVE child views (default {@code null}). */
     default ViewGroup childContainer(View view) { return null; }
 }

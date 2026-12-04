@@ -2,57 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-
-/// Image scaling mode for [NveImagePlacement.compute].
-enum NveImageResizeMode { cover, contain, stretch, center }
-
-/// Exact source-crop and destination placement for painting an image into a box.
-class NveImagePlacement {
-  const NveImagePlacement({required this.srcRect, required this.dstRect});
-
-  final Rect srcRect;
-  final Rect dstRect;
-
-  /// Computes source and destination rectangles for `(imgW, imgH)` inside `dstBounds`.
-  static NveImagePlacement? compute(Rect dstBounds, double imgW, double imgH, NveImageResizeMode mode) {
-    if (dstBounds.width <= 0.0 || dstBounds.height <= 0.0 || imgW <= 0.0 || imgH <= 0.0) return null;
-    final dw = dstBounds.width, dh = dstBounds.height;
-    switch (mode) {
-      case NveImageResizeMode.stretch:
-        return NveImagePlacement(srcRect: Rect.fromLTWH(0.0, 0.0, imgW, imgH), dstRect: dstBounds);
-      case NveImageResizeMode.contain:
-        final scale = math.min(dw / imgW, dh / imgH);
-        final outW = math.max(0.0, imgW * scale), outH = math.max(0.0, imgH * scale);
-        return NveImagePlacement(
-          srcRect: Rect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: Rect.fromLTWH(dstBounds.left + (dw - outW) * 0.5, dstBounds.top + (dh - outH) * 0.5, outW, outH),
-        );
-      case NveImageResizeMode.cover:
-        final scale = math.max(dw / imgW, dh / imgH);
-        final srcW = (dw / scale).clamp(0.0, imgW).toDouble(), srcH = (dh / scale).clamp(0.0, imgH).toDouble();
-        return NveImagePlacement(
-          srcRect: Rect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
-          dstRect: dstBounds,
-        );
-      case NveImageResizeMode.center:
-        final unclippedLeft = dstBounds.left + (dw - imgW) * 0.5, unclippedTop = dstBounds.top + (dh - imgH) * 0.5;
-        final clipLeft = math.max(unclippedLeft, dstBounds.left), clipTop = math.max(unclippedTop, dstBounds.top);
-        final visW = math.min(unclippedLeft + imgW, dstBounds.right) - clipLeft;
-        final visH = math.min(unclippedTop + imgH, dstBounds.bottom) - clipTop;
-        if (visW <= 0.0 || visH <= 0.0) return null;
-        return NveImagePlacement(
-          srcRect: Rect.fromLTWH((clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
-              (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(), math.min(visW, imgW), math.min(visH, imgH)),
-          dstRect: Rect.fromLTWH(clipLeft, clipTop, visW, visH),
-        );
-    }
-  }
-}
 
 /// Bounded-LRU async `ui.Image` decoder & cache supporting `data:image/png;base64,...`,
 /// `data:image/rgba;width=W;height=H;base64,...`, and `file://...` URIs.

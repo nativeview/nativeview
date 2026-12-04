@@ -1,4 +1,4 @@
-package dev.nve.android;
+package dev.nve.modules.image;
 
 /**
  * Thin JNI bridge to {@code nve_image_cache_*} in {@code libnve_runtime} (via

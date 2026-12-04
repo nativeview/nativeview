@@ -60,6 +60,23 @@ public final class NveAndroidComponentRegistry {
         }
     }
 
+    /** Notifies active native-view components of in-place resource updates during a delta frame. */
+    void notifyDirtyResources(SceneReader scene, FrameHost host, float density) {
+        final int count = scene.dirtyResourceCount();
+        if (count == 0 || slots.activeCount() == 0) return;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final int slot = slots.activeSlot(k);
+            final NveAndroidComponent comp = slots.atSlot(slot);
+            if (!(comp instanceof NveAndroidNativeViewComponent)) continue;
+            final TableReader table = scene.tableAtSlot(slot);
+            if (table == null) continue;
+            final NveAndroidNativeViewComponent nv = (NveAndroidNativeViewComponent) comp;
+            for (int r = 0; r < count; r++) {
+                nv.onDirtyResource(scene.dirtyResource(r), scene, table, host, density);
+            }
+        }
+    }
+
     /** Clears per-node state in every registered component (epoch reset / renderer teardown). */
     void clearComponents() {
         for (NveAndroidComponent comp : slots.values()) comp.clear();

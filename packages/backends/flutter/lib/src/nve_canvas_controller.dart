@@ -11,7 +11,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
 
-import 'scene_resources.dart';
+import 'scene_painter.dart';
 import 'scene_tree.dart';
 
 /// [NveSceneResources] over the session's `resource_payload`: valid inside [NveCanvasController.withTree].

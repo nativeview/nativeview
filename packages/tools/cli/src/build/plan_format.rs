@@ -266,7 +266,7 @@ fn format_android_plan(
             let ks = android_debug_keystore(&app.target_directory);
             out.push_str(&format!(
                 "[2/3] Android View host Java + DEX (HotSpot JDK)\n\
-                 \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,backends/android,canvas,linking,svg,android-app>\n\
+                 \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,backends/android,canvas,image,linking,media-fit,svg,android-app>\n\
                  \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
                  [3/3] Signed zero-Gradle APK\n\
                  \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\

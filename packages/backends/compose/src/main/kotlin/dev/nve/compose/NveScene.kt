@@ -95,13 +95,6 @@ data class NveSemantics(
     val disabled: Boolean = false,
 )
 
-/** An image source copied out of the frame (resources die at scene release). */
-sealed interface NveImage {
-    data class Url(val url: String) : NveImage
-
-    class Encoded(val bytes: ByteArray) : NveImage
-}
-
 /** One node with its rect relative to its parent (scroll content is unscrolled), in dp. */
 data class NveNode(
     val id: Int,
@@ -118,9 +111,6 @@ data class NveNode(
     val textStyle: NveTextStyle = NveTextStyle(),
     val runs: List<NveTextRun> = emptyList(),
     val input: NveInput? = null,
-    val image: NveImage? = null,
-    val imageFit: Int = NveTables.Values.ImageFit.COVER,
-    val imageResource: Int = 0,
     /** Published table slot of a pluggable Compose component (`-1` for core nodes). */
     val componentSlot: Int = -1,
     /** Compose-immutable snapshot captured for a pluggable component (`null` for core nodes). */
@@ -202,20 +192,18 @@ class NveSceneState {
     /** Node [id]'s slot, read by its composable only. */
     internal fun slot(id: Int): State<NveNode>? = slots[id]
 
-    /** Ids of nodes bound to resource [resourceId] (image source or draw list). */
+    /** Ids of nodes bound to resource [resourceId] (pluggable component resources). */
     internal fun usersOf(resourceId: Int): Set<Int> = users[resourceId] ?: emptySet()
 
     internal fun put(n: NveNode) {
         val slot = slots[n.id]
         val old = slot?.value
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
-        rebind(old?.imageResource ?: 0, n.imageResource, n.id)
         rebind(old?.component?.resourceId ?: 0, n.component?.resourceId ?: 0, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
-        rebind(old.imageResource, 0, id)
         rebind(old.component?.resourceId ?: 0, 0, id)
     }
 

@@ -18,4 +18,5 @@ rootProject.name = "nve-module-camera-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
+    includeBuild("../../media-fit/android") { name = "nve-media-fit-android" }
 }
