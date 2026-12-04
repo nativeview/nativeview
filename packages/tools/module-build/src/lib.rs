@@ -90,10 +90,11 @@ pub fn split_pkg_config_flags(raw: &str) -> Vec<String> {
 pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
     let run = |flag: &str| -> Option<Vec<String>> {
         let out = Command::new("pkg-config").args([flag, pkg]).output().ok()?;
-        out.status
-            .success()
-            .then_some(out.stdout)
-            .and_then(|b| String::from_utf8(b).ok().map(|s| split_pkg_config_flags(&s)))
+        out.status.success().then_some(out.stdout).and_then(|b| {
+            String::from_utf8(b)
+                .ok()
+                .map(|s| split_pkg_config_flags(&s))
+        })
     };
     Some((run("--cflags")?, run("--libs")?))
 }
@@ -131,6 +132,7 @@ pub fn compile_apple_core(cfg: &AppleCoreConfig<'_>) -> bool {
         build.define(k, v);
     }
     build.compile(cfg.lib_name);
+    link_apple_clang_rt(&build);
     for &fw in cfg.frameworks {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
@@ -143,6 +145,58 @@ pub fn compile_apple_core(cfg: &AppleCoreConfig<'_>) -> bool {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     true
+}
+
+/// Maps a Rust Apple target (`CARGO_CFG_TARGET_OS`, `CARGO_CFG_TARGET_ABI`) to the flavor of
+/// clang's `libclang_rt.<flavor>.a`; `None` for non-Apple targets.
+#[must_use]
+pub fn apple_clang_rt_flavor(os: &str, abi: &str) -> Option<&'static str> {
+    match (os, abi) {
+        ("macos", _) | ("ios", "macabi") => Some("osx"),
+        ("ios", "sim") => Some("iossim"),
+        ("ios", _) => Some("ios"),
+        _ => None,
+    }
+}
+
+/// Links clang's compiler-rt archive (`libclang_rt.{osx,ios,iossim}.a`) after compiling an Apple
+/// Objective-C core with `build`.
+///
+/// Clang lowers `@available(...)` to calls into compiler-rt's `__isPlatformVersionAtLeast`.
+/// rustc links with `-nodefaultlibs`, and std's copy (rust-lang/rust#138944) is dropped by LTO
+/// when no Rust code references it, so release binaries fail to link once the deployment target
+/// (`MACOSX_DEPLOYMENT_TARGET` / `IPHONEOS_DEPLOYMENT_TARGET`) is below a checked OS version.
+/// `-bundle` defers the archive to the final link, which pulls only the members it needs.
+///
+/// # Panics
+/// If the compiler cannot report its resource dir or lacks the archive (non-Apple clang).
+pub fn link_apple_clang_rt(build: &cc::Build) {
+    let abi = env::var("CARGO_CFG_TARGET_ABI").unwrap_or_default();
+    let Some(flavor) = apple_clang_rt_flavor(&target_os(), &abi) else {
+        return;
+    };
+    let compiler = build.get_compiler();
+    let cc = compiler.path();
+    let out = Command::new(cc)
+        .arg("--print-resource-dir")
+        .output()
+        .expect("run the C compiler with --print-resource-dir");
+    assert!(
+        out.status.success(),
+        "`{} --print-resource-dir` exited with {}",
+        cc.display(),
+        out.status
+    );
+    let resource_dir = String::from_utf8(out.stdout).expect("clang resource dir is UTF-8");
+    let lib_dir = Path::new(resource_dir.trim()).join("lib/darwin");
+    let archive = lib_dir.join(format!("libclang_rt.{flavor}.a"));
+    assert!(
+        archive.is_file(),
+        "{} is missing: Apple cores need Xcode's clang (compiler-rt for `@available`)",
+        archive.display()
+    );
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    println!("cargo:rustc-link-lib=static:-bundle=clang_rt.{flavor}");
 }
 
 /// Compiles a Windows C core (`.c`) when `CARGO_CFG_TARGET_OS` is `"windows"`.
@@ -164,9 +218,17 @@ pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
         build.define(k, v);
     }
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        build.flag("/std:c11").flag("/W4").flag("/WX").flag("/utf-8");
+        build
+            .flag("/std:c11")
+            .flag("/W4")
+            .flag("/WX")
+            .flag("/utf-8");
     } else {
-        build.flag("-std=c11").flag("-Wall").flag("-Wextra").flag("-Werror");
+        build
+            .flag("-std=c11")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Werror");
     }
     build.compile(cfg.lib_name);
     for &lib in cfg.link_libs {
