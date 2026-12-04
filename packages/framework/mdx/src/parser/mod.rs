@@ -209,7 +209,7 @@ impl<'a> ParseCtx<'a> {
             let stem = crate::ast::slugify(&self.route_prefix);
             self.live_blocks.push(LiveBlock {
                 id: format!("{stem}-live-{live_idx}"),
-                lang: meta.lang.clone().unwrap_or_else(|| "rsx".to_string()),
+                lang: meta.lang.clone().unwrap_or_else(|| "rust".to_string()),
                 title: meta.title.clone(),
                 code: code.clone(),
                 line: line_no,

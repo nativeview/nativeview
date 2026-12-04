@@ -2,7 +2,7 @@
 //! Tier-1 direct-root allowlist, and string interpolation analyzer.
 //!
 //! Single-sourced between `packages/core/view-macros` and `packages/tools/cli/src/view_diff` with
-//! only `nativeview-hash` as a dependency (zero `syn`, zero `dioxus-*`, full `wasm32` support).
+//! only `nativeview-hash` as a dependency (zero `syn`, zero full `wasm32` support).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

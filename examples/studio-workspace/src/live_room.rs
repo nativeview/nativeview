@@ -88,7 +88,7 @@ pub fn studio_live_room_root(props: StudioLiveRoomProps) -> impl View {
     })
 }
 
-/// Constructs a [`ReactiveSurface`] ready for `nativeview-sync-server`'s `UiHostPool` (`ViewUiHostAppFactory`).
+/// Constructs a [`ReactiveSurface`] ready for `nativeview-sync-server`'s `UiHostPool` (`UiHostAppFactory`).
 pub fn make_studio_live_room_surface(room: RoomHandle) -> ReactiveSurface {
     ReactiveSurface::new(SurfaceId::ROOT, move || {
         studio_live_room_root(StudioLiveRoomProps::live_dsd(room))

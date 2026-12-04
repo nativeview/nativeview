@@ -245,14 +245,14 @@ impl Deref for CameraDemoWriters {
     }
 }
 
+/// The device at `idx` wrapped around `list`, or `None` when no device is enumerated.
+fn device_at(list: &[CameraDeviceInfo], idx: usize) -> Option<CameraDeviceInfo> {
+    (!list.is_empty()).then(|| list[idx % list.len()].clone())
+}
+
 impl CameraDemoWriters {
     pub fn active_device(&self) -> Option<CameraDeviceInfo> {
-        let list = self.devices.read();
-        if list.is_empty() {
-            return None;
-        }
-        let idx = self.selected_device_idx.get() % list.len();
-        list.get(idx).cloned()
+        device_at(&self.devices.read(), self.selected_device_idx.get())
     }
 
     pub fn set_status(&self, msg: impl Into<String>) {
@@ -464,12 +464,7 @@ impl CameraDemoSignals {
     }
 
     pub fn active_device(&self) -> Option<CameraDeviceInfo> {
-        let list = self.devices.read();
-        if list.is_empty() {
-            return None;
-        }
-        let idx = self.selected_device_idx.get() % list.len();
-        list.get(idx).cloned()
+        device_at(&self.devices.read(), self.selected_device_idx.get())
     }
 
     pub fn set_status(&self, msg: impl Into<String>) {

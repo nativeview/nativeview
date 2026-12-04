@@ -37,7 +37,7 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-store = { workspace = true }
 nativeview-web-html = { workspace = true, features = ["view"] }
 nativeview-interop = { workspace = true, features = ["reactive"] }
-nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", default-features = false, features = ["view"] }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-desktop-menu = { workspace = true }
@@ -53,7 +53,7 @@ minicbor = { workspace = true }
 serde = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-nativeview-sync-web = { version = "0.1.0", path = "../../packages/framework/sync-web", default-features = false, features = ["view"] }
+nativeview-sync-web = { version = "0.1.0", path = "../../packages/framework/sync-web" }
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]

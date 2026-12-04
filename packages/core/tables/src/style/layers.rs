@@ -1,4 +1,4 @@
-//! Core style-layer bitmasks and pure typed helpers shared across `nativeview-tables`, `nativeview-dioxus`,
+//! Core style-layer bitmasks and pure typed helpers shared across `nativeview-tables`, `nativeview-view`,
 //! and UI accessibility/audit passes (zero runtime CSS string parsing).
 
 use nativeview_abi::Dimension;

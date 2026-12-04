@@ -1,4 +1,4 @@
-//! Interactive Hero Preview Card with live tabs (`RSX Code` | `Live UI` | `Binary IR`).
+//! Interactive Hero Preview Card with live tabs (`view! Code` | `Live UI` | `Binary IR`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_docs::{DocsState, syntax_color, use_docs_state};
@@ -395,7 +395,7 @@ fn render_live_panel(
     )
 }
 
-/// Interactive Hero Preview Card with live tabs (`RSX Code` | `Live UI` | `Binary IR`).
+/// Interactive Hero Preview Card with live tabs (`view! Code` | `Live UI` | `Binary IR`).
 #[component]
 pub(crate) fn HeroInteractiveCard() -> impl View {
     let state = use_docs_state();
@@ -406,7 +406,7 @@ pub(crate) fn HeroInteractiveCard() -> impl View {
 
     let tabs: [(&'static str, &'static str, &'static str); 3] = [
         ("live", "Live UI", "hero-tab-live"),
-        ("code", "RSX Code", "hero-tab-code"),
+        ("code", "view! Code", "hero-tab-code"),
         ("ir", "Binary IR", "hero-tab-ir"),
     ];
 

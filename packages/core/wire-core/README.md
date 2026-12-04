@@ -18,7 +18,7 @@ assert!(!bytes.is_empty());
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi` (zero async runtime, TLS, or socket crates — `wasm32`-ready).
-- **Must NOT depend on**: `tokio`, `quinn`, `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `tokio`, `quinn`, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

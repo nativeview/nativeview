@@ -397,7 +397,7 @@ impl KitchenSinkState {
     }
 }
 
-/// Shared synchronized store bridging `KitchenSinkModule` and the Dioxus `KitchenSinkApp` tree.
+/// Shared synchronized store bridging `KitchenSinkModule` and the `KitchenSinkApp` view tree.
 pub type SharedKitchenSinkStore = Arc<Mutex<KitchenSinkState>>;
 
 pub type SharedHostServices = Arc<nativeview_host_services::FfiHostServices>;
@@ -426,7 +426,6 @@ pub(crate) fn take_or_default_host_services() -> SharedHostServices {
         .with(|slot| slot.borrow_mut().take())
         .unwrap_or_else(|| Arc::new(nativeview_host_services::FfiHostServices::new()))
 }
-
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
     let bytes = s.as_bytes();

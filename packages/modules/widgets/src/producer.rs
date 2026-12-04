@@ -25,7 +25,6 @@ pub enum WidgetFamily {
     LiveActivityDynamicIslandMinimal = 10,
 }
 
-
 /// Borrowed input supplied to [`WidgetBatchSession::render_entry`] for one timeline entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WidgetEntryInput<'a> {
@@ -149,8 +148,8 @@ impl std::error::Error for WidgetError {}
 /// Thread-confined multi-entry rendering session (`!Send` implementations allowed).
 ///
 /// Created inside `nv_widget_batch_begin` and dropped on the same thread in
-/// `nv_widget_batch_end`. Reuse of internal `NodeStore` (and Dioxus `VirtualDom` in
-/// `nativeview-widgets-dioxus`) amortizes setup across all entries in one timeline update.
+/// `nv_widget_batch_end`. Reuse of internal `NodeStore` (and `ReactiveSurface` in
+/// `nativeview-widgets-view`) amortizes setup across all entries in one timeline update.
 pub trait WidgetBatchSession {
     /// Renders `input` into the session's internal `NodeStore` and returns a borrow valid until
     /// the next `render_entry` call or drop.
@@ -316,7 +315,7 @@ pub struct RegisteredWidgetEntry<R, S> {
 }
 
 /// Shared builder for immutable sorted-slice [`WidgetRegistry`]s used by UI-framework
-/// [`WidgetProducer`] implementations (`nativeview-widgets-dioxus`, `nativeview-widgets-view`).
+/// [`WidgetProducer`] implementations (`nativeview-widgets-view`).
 pub struct WidgetRegistryBuilder<R, S> {
     widgets: Vec<RegisteredWidgetEntry<R, S>>,
     pending_config_options: Vec<(String, WidgetConfigOptionsFn)>,

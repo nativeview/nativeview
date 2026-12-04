@@ -1,5 +1,4 @@
-//! Head-to-head A/B Criterion benchmarks for `ReactiveSurface` (`nativeview-view`) mirroring
-//! `packages/core/dioxus/benches/` workloads.
+//! Criterion benchmarks for `ReactiveSurface` (`nativeview-view`) mount, update, and diff workloads.
 
 use std::cell::RefCell;
 use std::hint::black_box;

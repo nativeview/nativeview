@@ -189,7 +189,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     }
 
     /// Drains dirty `(QuerySlotId, data_version)` pairs since the last drain for reactive UI
-    /// bridges (e.g. `DioxusQueryBridge`). Zero heap allocations when reusing `out`.
+    /// bridges (e.g. `nativeview-query-view`). Zero heap allocations when reusing `out`.
     pub fn drain_dirty_slots(&self, out: &mut Vec<(QuerySlotId, u32)>) {
         out.clear();
         self.inner.state.with(|s| {

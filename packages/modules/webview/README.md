@@ -11,7 +11,7 @@ Pure-spec capability crate defining the Option 2B Synchronous-Handle Direct-FFI 
 
 ## Invariants
 
-- Pure specification crate with zero backend, platform, or `dioxus-core` dependencies.
+- Pure specification crate with zero backend, platform dependencies.
 - Enforces safe URL schemes (`https://`, `http://`, `about:blank`) and bounded UTF-8 lengths (`MAX_URL_BYTES = 8192`, `MAX_MESSAGE_BYTES = 262144`).
 
 ## Verification

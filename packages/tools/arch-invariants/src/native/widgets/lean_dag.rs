@@ -15,7 +15,6 @@ use crate::Violation;
 pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
     "skia-safe",
     "taffy",
-    "subsecond",
     "memmap2",
     "libloading",
     "tokio",
@@ -26,24 +25,11 @@ pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
 /// Web-only crates forbidden from native `.appex` / desktop / mobile widget targets.
 pub const APPEX_BANNED_NATIVE_ONLY_DEPS: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
 
-/// Dioxus / VDOM UI crates forbidden from framework-agnostic and `nativeview-view` widget crates.
-pub const APPEX_BANNED_DIOXUS_AND_UI_DEPS: &[&str] = &[
-    "dioxus-core",
-    "dioxus-signals",
-    "dioxus-core-macro",
-    "nativeview-dioxus",
-    "nativeview-ui",
-];
+/// UI component crates forbidden from the lean widget crates.
+pub const APPEX_BANNED_UI_DEPS: &[&str] = &["nativeview-ui"];
 
 /// Workspace crates whose default-feature normal DAG must stay lean for `.appex` extensions.
-const APPEX_LEAN_ROOTS: &[&str] = &[
-    "nativeview-widgets",
-    "nativeview-widgets-dioxus",
-    "nativeview-widgets-view",
-];
-
-/// Lean `.appex` roots that must additionally stay zero-dependency on Dioxus and `nativeview-ui`.
-pub const APPEX_DIOXUS_FREE_ROOTS: &[&str] = &["nativeview-widgets", "nativeview-widgets-view"];
+const APPEX_LEAN_ROOTS: &[&str] = &["nativeview-widgets", "nativeview-widgets-view"];
 
 /// `(target, host)` pairs audited for the default-feature `.appex` DAG (iOS + Android + desktop + wasm).
 const APPEX_TARGET_HOST_PAIRS: &[(&str, &str)] = &[
@@ -78,7 +64,6 @@ const PRIMITIVE_MODULE_CRATES: &[&str] = &[
 /// Widget crates forbidden as dependencies of any non-widget capability module.
 const FORBIDDEN_WIDGET_DEPS: &[&str] = &[
     "nativeview-widgets",
-    "nativeview-widgets-dioxus",
     "nativeview-widgets-view",
     "nativeview-widgets-web",
     "nativeview-widgets-macros",
@@ -92,25 +77,20 @@ pub fn check_banned_appex_normal_dep(crate_name: &str, dep_name: &str) -> Option
              normal dependency on `{dep_name}` (`widgets-appex-lean-dag`)"
         ));
     }
-    if APPEX_DIOXUS_FREE_ROOTS.contains(&crate_name)
-        && APPEX_BANNED_DIOXUS_AND_UI_DEPS.contains(&dep_name)
-    {
+    if APPEX_LEAN_ROOTS.contains(&crate_name) && APPEX_BANNED_UI_DEPS.contains(&dep_name) {
         return Some(format!(
             "Crate `{crate_name}` (default features) must have zero direct or transitive \
-             normal dependency on Dioxus/UI crate `{dep_name}` (`widgets-appex-lean-dag`)"
+             normal dependency on UI crate `{dep_name}` (`widgets-appex-lean-dag`)"
         ));
     }
     None
 }
 
 /// Enforces `widgets-appex-lean-dag`:
-/// 1. `nativeview-widgets`, `nativeview-widgets-view`, and `nativeview-widgets-dioxus` (default
-///    features, normal dependencies) have zero direct or transitive dependency on `skia-safe`,
-///    `taffy`, `subsecond`, `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json` across iOS,
+/// 1. `nativeview-widgets` and `nativeview-widgets-view` (default features, normal
+///    dependencies) have zero direct or transitive dependency on `skia-safe`, `taffy`, `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json` across iOS,
 ///    macOS, Linux, Windows, and wasm, and zero `web-sys` / `wasm-bindgen` / `js-sys` on native.
-/// 2. `nativeview-widgets` and `nativeview-widgets-view` additionally have zero direct or
-///    transitive normal dependency on `dioxus-core`, `dioxus-signals`, `dioxus-core-macro`,
-///    `nativeview-dioxus`, or `nativeview-ui`.
+/// 2. Both additionally have zero direct or transitive normal dependency on `nativeview-ui`.
 /// 3. Non-widget capability modules (`svg`, `gauge`, `progress`, `date-text`, `toggle`, ...) have
 ///    zero dependency on any widget crate.
 pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {

@@ -119,7 +119,7 @@ impl WebBackend {
     }
 
     /// Registers a callback invoked whenever soft [`KeyboardInsets`] change (e.g. to push straight
-    /// into a Dioxus `ReactiveTraitStore::set::<KeyboardInsets>(insets)`).
+    /// into a `ReactiveTraitStore::set::<KeyboardInsets>(insets)`).
     pub fn set_keyboard_insets_callback<F: Fn(KeyboardInsets) + 'static>(&mut self, callback: F) {
         *self.on_keyboard_insets.borrow_mut() = Some(Rc::new(callback));
     }

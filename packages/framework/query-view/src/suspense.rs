@@ -2,7 +2,7 @@
 //! attribution, nested-SSR [`InDeferredSuspense`] guard, and server-side [`SsrBoundaryRegistry`].
 //!
 //! Emits a dedicated `data-nv-suspense` wrapper `Node` (`StreamBoundaryView`) as the sole
-//! `parent_node_id` owning `NvStreamSlot` as its direct child (with debug assertion enforcing no
+//! `parent_node_id` owning `StreamSlot` as its direct child (with debug assertion enforcing no
 //! external sibling regions share `data-nv-suspense`), and preserves
 //! [`BoundaryQuerySet::retain_live_as_errored`] before `ErrorBoundary` scope disposal.
 
@@ -76,13 +76,13 @@ impl Modifier for QuerySuspenseSlotGuard {
                     parent.is_some_and(|p| store
                         .try_row::<StreamBoundary>(p)
                         .is_some_and(|b| b.suspense() == expected)),
-                    "QuerySuspense NvStreamSlot `{expected}` must be a direct child of its dedicated data-nv-suspense wrapper Node"
+                    "QuerySuspense StreamSlot `{expected}` must be a direct child of its dedicated data-nv-suspense wrapper Node"
                 );
                 if let Some(p) = parent {
                     let children = store.children(p);
                     debug_assert!(
                         children.len() == 1 && children[0] == node,
-                        "QuerySuspense data-nv-suspense wrapper `{expected}` must have NvStreamSlot as its sole direct child while suspended (no external sibling regions may share data-nv-suspense)"
+                        "QuerySuspense data-nv-suspense wrapper `{expected}` must have StreamSlot as its sole direct child while suspended (no external sibling regions may share data-nv-suspense)"
                     );
                 }
             });
@@ -101,7 +101,7 @@ type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
 type OnResetFn = Box<dyn Fn(u32)>;
 
 /// Portable query suspense + error boundary uniting Declarative Shadow DOM SSR streaming
-/// (`StreamBoundaryView` + `NvStreamSlot`), per-boundary `NV0Q` v2 handle attribution
+/// (`StreamBoundaryView` + `StreamSlot`), per-boundary `NV0Q` v2 handle attribution
 /// ([`BoundaryQuerySet`]), and client/native interactive suspense + [`ErrorBoundary`] recovery.
 pub struct QuerySuspense {
     id: Option<String>,
@@ -114,7 +114,7 @@ pub struct QuerySuspense {
 
 impl QuerySuspense {
     /// Creates a [`QuerySuspense`] wrapping `children` with `fallback` (rendered inside
-    /// `NvStreamSlot` while suspended).
+    /// `StreamSlot` while suspended).
     pub fn new<V, FV>(
         children: impl Fn() -> V + 'static,
         fallback: impl Fn() -> FV + 'static,

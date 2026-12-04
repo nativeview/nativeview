@@ -67,7 +67,7 @@ pub struct TextInput {
     pub value_gen: u32,
 }
 
-/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nativeview_dioxus::table_attr`.
+/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nativeview_view::table_effect`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TextInputRow {
     pub value: String,

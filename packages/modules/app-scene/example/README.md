@@ -1,6 +1,6 @@
 # `nativeview-example-app-scene-demo`
 
-Colocated, runnable, multi-platform reference app demonstrating `nativeview-app-scene` (`0x001A` / `SLOT_APP_SCENE = 9`), `nativeview-desktop-menu` v2, `DioxusMultiSurfaceApp`, and zero-alloc `SharedAtom<MonitorMetrics>` cross-surface wake across macOS, iOS, Android, Web (MV3 Extension + PWA), Windows, Linux, and Skia.
+Colocated, runnable, multi-platform reference app demonstrating `nativeview-app-scene` (`0x001A` / `SLOT_APP_SCENE = 9`), `nativeview-desktop-menu` v2, `ReactiveMultiSurfaceApp`, and zero-alloc `SharedAtom<MonitorMetrics>` cross-surface wake across macOS, iOS, Android, Web (MV3 Extension + PWA), Windows, Linux, and Skia.
 
 ## Surfaces
 

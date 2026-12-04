@@ -13,7 +13,7 @@ nativeview-example-issues-client = { workspace = true, features = ["web"] }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
 nativeview-query-view = { workspace = true }
-nativeview-ssr = { version = "0.1.0", path = "../../../packages/framework/ssr", default-features = false, features = ["view"] }
+nativeview-ssr = { version = "0.1.0", path = "../../../packages/framework/ssr" }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-rpc = { workspace = true }

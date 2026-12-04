@@ -71,7 +71,7 @@ pub struct Link {
     pub rel: LinkRel,
 }
 
-/// Value-keyed snapshot of a [`Link`] row for declarative UI builders (`nativeview_dioxus::table_attr`).
+/// Value-keyed snapshot of a [`Link`] row for declarative UI builders (`nativeview_view::table_effect`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LinkRow {
     pub href: String,

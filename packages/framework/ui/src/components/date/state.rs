@@ -187,9 +187,7 @@ impl DatePickerState {
         min_date: Option<CalendarDate>,
         max_date: Option<CalendarDate>,
     ) {
-        if self.constraints.min_date != min_date || self.constraints.max_date != max_date {
-            self.constraints.min_date = min_date;
-            self.constraints.max_date = max_date;
+        if self.constraints.set_bounds(min_date, max_date) {
             self.reconcile_focus();
         }
     }

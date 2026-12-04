@@ -44,7 +44,6 @@ fn unit_cfg_test_attr_soundness_rejects_any_not_and_test_utils() {
     assert!(!is_cfg_test_attr(&parse_attrs("#[cfg(not(feature = \"issues-probes\"))] fn f() {}")));
 }
 
-
 #[test]
 fn unit_syn_ast_checks_positive_and_negative() {
     let core_a_src = "pub enum TextAlign { Left, Center, Right }\npub enum Display { Flex, None }\n#[cfg(any(test, feature = \"extra\"))] pub struct ExposedInProd { pub node_id: u32 }\n#[cfg(test)] pub struct OnlyTest { pub node_id: u32 }";
@@ -191,7 +190,7 @@ fn unit_syn_ast_checks_positive_and_negative() {
         "version": 1, "workspace_root": "/repo", "target_directory": "/repo/target",
         "workspace_members": [
             "path+file:///repo/packages/core/engine#0.1.0",
-            "path+file:///repo/packages/core/dioxus#0.1.0"
+            "path+file:///repo/packages/tools/devtool#0.1.0"
         ],
         "packages": [
             {{
@@ -202,10 +201,10 @@ fn unit_syn_ast_checks_positive_and_negative() {
                 ]
             }},
             {{
-                "id": "path+file:///repo/packages/core/dioxus#0.1.0", "name": "nativeview-dioxus", "version": "0.1.0",
-                "manifest_path": "/repo/packages/core/dioxus/Cargo.toml", "targets": {t_dx}, "features": {{}},
+                "id": "path+file:///repo/packages/tools/devtool#0.1.0", "name": "nativeview-devtool", "version": "0.1.0",
+                "manifest_path": "/repo/packages/tools/devtool/Cargo.toml", "targets": {t_dx}, "features": {{}},
                 "dependencies": [
-                    {{"name": "subsecond", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
+                    {{"name": "hotpatch-lib", "req": "^0.7", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
             }},
             {{
@@ -216,8 +215,8 @@ fn unit_syn_ast_checks_positive_and_negative() {
                 ]
             }},
             {{
-                "id": "registry+https://github.com/rust-lang/crates.io-index#subsecond@0.7.0", "name": "subsecond", "version": "0.7.0",
-                "manifest_path": "/cargo/subsecond/Cargo.toml", "targets": {t_sub}, "features": {{}},
+                "id": "registry+https://github.com/rust-lang/crates.io-index#hotpatch-lib@0.7.0", "name": "hotpatch-lib", "version": "0.7.0",
+                "manifest_path": "/cargo/hotpatch-lib/Cargo.toml", "targets": {t_sub}, "features": {{}},
                 "dependencies": [
                     {{"name": "memmap2", "req": "^0.9", "kind": null, "optional": false, "uses_default_features": true, "features": [], "target": null}}
                 ]
@@ -232,9 +231,9 @@ fn unit_syn_ast_checks_positive_and_negative() {
                     "deps": [{{"name": "helper_crate", "pkg": "registry+https://github.com/rust-lang/crates.io-index#helper-crate@0.1.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
                 {{
-                    "id": "path+file:///repo/packages/core/dioxus#0.1.0",
-                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#subsecond@0.7.0"],
-                    "deps": [{{"name": "subsecond", "pkg": "registry+https://github.com/rust-lang/crates.io-index#subsecond@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
+                    "id": "path+file:///repo/packages/tools/devtool#0.1.0",
+                    "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#hotpatch-lib@0.7.0"],
+                    "deps": [{{"name": "hotpatch_lib", "pkg": "registry+https://github.com/rust-lang/crates.io-index#hotpatch-lib@0.7.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
                 {{
                     "id": "registry+https://github.com/rust-lang/crates.io-index#helper-crate@0.1.0",
@@ -242,7 +241,7 @@ fn unit_syn_ast_checks_positive_and_negative() {
                     "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
                 {{
-                    "id": "registry+https://github.com/rust-lang/crates.io-index#subsecond@0.7.0",
+                    "id": "registry+https://github.com/rust-lang/crates.io-index#hotpatch-lib@0.7.0",
                     "dependencies": ["registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.0"],
                     "deps": [{{"name": "memmap2", "pkg": "registry+https://github.com/rust-lang/crates.io-index#memmap2@0.9.0", "dep_kinds": [{{"kind": null, "target": null}}]}}]
                 }},
@@ -251,9 +250,9 @@ fn unit_syn_ast_checks_positive_and_negative() {
         }}
     }}"#,
         t_eng = lib_target("nativeview_engine", "/repo/packages/core/engine"),
-        t_dx = lib_target("nativeview_dioxus", "/repo/packages/core/dioxus"),
+        t_dx = lib_target("nativeview_devtool", "/repo/packages/tools/devtool"),
         t_hlp = lib_target("helper_crate", "/cargo/helper-crate"),
-        t_sub = lib_target("subsecond", "/cargo/subsecond"),
+        t_sub = lib_target("hotpatch_lib", "/cargo/hotpatch-lib"),
         t_mm = lib_target("memmap2", "/cargo/memmap2"),
     );
     let mm_graph = PackageGraph::from_json(&memmap_json).expect("valid memmap2 synthetic graph");
@@ -264,8 +263,8 @@ fn unit_syn_ast_checks_positive_and_negative() {
         "transitive memmap2 in packages/core/engine must fail check_no_memmap2_dep: {mm_v:?}"
     );
     assert!(
-        !mm_v.iter().any(|v| v.snippet.contains("nativeview-dioxus")),
-        "transitive subsecond -> memmap2 in packages/core/dioxus must not false-positive: {mm_v:?}"
+        !mm_v.iter().any(|v| v.snippet.contains("nativeview-devtool")),
+        "transitive memmap2 outside core/headless/web must not false-positive: {mm_v:?}"
     );
     assert!(bench::check_bench_not_stub("fn main() {}").is_some());
     assert!(

@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Single Zero-VDOM Frontend: `nativeview-view` Migration (M4) & Dioxus Removal (M5)
+
+- **M4 — every first-party UI on `nativeview-view`**:
+  - Ported `nativeview-ui` (M4-A), `nativeview-docs` + docs-site (M4-B1), `studio-workspace` + its sync server (M4-B2), `kitchen-sink`, `fullstack-issues`, the `nativeview` umbrella, and `nv new` templates (M4-B3), the camera / app-scene / widgets module examples (M4-C), and the `web-shell` / `skia-shell` hosts + `web-runtime` (M4-D) from `rsx!` to `view!` / typed modifiers on `ReactiveSurface`.
+- **M5 — Dioxus deleted from the repository**:
+  - Removed `nativeview-dioxus`, `nativeview-dioxus-macros`, `nativeview-query-dioxus`, `nativeview-sync-dioxus`, `nativeview-widgets-dioxus`, the `dioxus-runtime-spawn-scope` upstream repro, `scripts/check-upstream-dioxus.sh`, the `dioxus-*` / `generational-box` / `subsecond` dependencies, and the root `[patch.crates-io]` fork.
+  - `nativeview-router`, `nativeview-ssr`, `nativeview-sync-server`, and `nativeview-sync-web` lost their `dioxus` / `view` feature split: the view path is the only path. Dioxus-compat aliases are gone (`use_navigator`, `TabRouterProvider`, `View*` sync-server types, `sync_server::view` / `sync_web::view` re-export modules, `NvStreamSlot`); `SyncLiveHttpService::new`, `open_html_dsd_stream`, `UiHostPool::spawn_session`, and `ThinClientSelector` take `UiHostAppFactory` directly, and the `HostSurface` / `HostRoomSub` / `BrowserRoomHandle` single-implementation traits collapsed into concrete code.
+  - `nv dev`: `rsx_diff` became the shared `hot_diff` infrastructure (lexer, const evaluator, attribute registry, `RowPatch` lowering, `WatchCache`) under `view_diff`; the `rsx!` parser/matcher and `hot_patch_template_key` are gone (`view!` patches address nodes by `AnchorKey`). New `view_diff_bench` (5,000-line file: ~4.7 ms).
+  - Ported the Dioxus-only tests that guarded generic machinery to `view!`: SSR pool backpressure / panic containment / non-blocking drop, sync-server review regressions and three-tier E2E, skia-desktop drag-and-drop, `xtask inspect`.
+  - New mechanical invariant `[INV:zero-dioxus]` (`dag::check_zero_dioxus`): zero `dioxus*` / `generational-box` / `subsecond*` in any tracked `Cargo.toml` or `Cargo.lock` and zero `use dioxus`, `dioxus_*::` paths, or `rsx!` in Rust code; it replaces `[INV:core-zero-dioxus]`.
+
+---
+
 ## Pluggable & Composable Engine Seams (Rank 4 — Unified `MemoryPressureHub`, `AssetSource`, `ResourceDecoder`, & Async Resource Pipeline)
 
 - **Unified `MemoryPressureHub` & `notify_memory_pressure` C ABI (Slice P4a — `a8d914035`, `194b05043`)**:

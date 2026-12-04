@@ -90,7 +90,7 @@ impl DevCoordinator {
     ) -> Arc<Self> {
         let canon_roots = watched_roots
             .into_iter()
-            .map(|p| crate::rsx_diff::cache::canonicalize_preserving_missing(&p))
+            .map(|p| crate::hot_diff::cache::canonicalize_preserving_missing(&p))
             .collect();
         Arc::new(Self {
             inner: Mutex::new(CoordinatorState {
@@ -548,7 +548,7 @@ impl DevCoordinator {
             let mut st = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let mut outside_path = None;
             for p in &paths {
-                let canon = crate::rsx_diff::cache::canonicalize_preserving_missing(p);
+                let canon = crate::hot_diff::cache::canonicalize_preserving_missing(p);
                 if !st.watched_roots.iter().any(|root| canon.starts_with(root)) {
                     outside_path = Some((p.clone(), st.watched_roots.clone()));
                     break;

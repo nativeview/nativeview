@@ -1,5 +1,5 @@
 //! Lifecycle tick scheduling, `visibilitychange` / `pagehide` teardown, unexpected drop recovery,
-//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into `nativeview-sync-dioxus`'s [`RoomHandle`].
+//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into a `nativeview-sync` `RoomHandle`.
 
 use nativeview_sync::SyncClient;
 
@@ -245,10 +245,6 @@ pub struct RoomDriverAdapter {
     pub driver: WebSyncDriver,
     pub room: nativeview_sync::RoomHandle,
 }
-
-/// Alias for [`RoomDriverAdapter`] used by `feature = "view"` callers.
-#[cfg(feature = "view")]
-pub type ViewRoomDriverAdapter = RoomDriverAdapter;
 
 impl RoomDriverAdapter {
     pub fn new(driver: WebSyncDriver, room: nativeview_sync::RoomHandle) -> Self {

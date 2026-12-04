@@ -138,7 +138,7 @@ fn watch_classifier_forces_tier2_rebuild_until_first_build_succeeds() {
     let file = dir.join("sample.rs");
     std::fs::write(&file, "fn view() { let _ = \"hello\"; }\n").expect("write temp rs");
 
-    let mut cache = rsx_diff::RsxWatchCache::new();
+    let mut cache = hot_diff::WatchCache::new();
     let paths = vec![file.clone()];
     // Before the first build succeeds, even a save must force a Tier-2 rebuild (never NoOp/Tier1).
     let (patches, reason) = classify_watch_changes(false, &paths, &mut cache, 2);
@@ -159,31 +159,33 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
     let dir = std::env::temp_dir().join(format!("nv-dev-watch-typed-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("ui.rs");
-    let base = "fn ui() -> Element {\n    rsx! {\n        view { test_id: \"a\", padding: 8.0 }\n        view { test_id: \"b\", opacity: 0.5 }\n    }\n}\n";
+    let base = "fn ui() -> impl View {\n    view! {\n        Column {\n            Node(test_id: \"a\", padding: 8.0)\n            Node(test_id: \"b\", opacity: 0.5)\n        }\n    }\n}\n";
     std::fs::write(&file, base).expect("write temp rs");
-    let mut cache = rsx_diff::RsxWatchCache::new();
+    let mut cache = hot_diff::WatchCache::new();
     cache.seed_dir(&dir);
 
     let edited = base.replace("padding: 8.0", "padding: 12.5").replace("0.5", "0.75");
+    let rel = hot_diff::cache::workspace_relative_path(&file);
+    let anchor = |path: &[u16]| nativeview_view_syntax::compute_anchor_key(&rel, 0, path).0;
     std::fs::write(&file, &edited).expect("rewrite temp rs");
     let (patches, reason) = classify_watch_changes(true, std::slice::from_ref(&file), &mut cache, 5);
     assert_eq!(reason, None);
     let [(path, messages)] = patches.as_slice() else {
         panic!("expected one file's messages: {patches:?}");
     };
-    assert_eq!(path, &file);
+    assert_eq!(path, &hot_diff::cache::canonicalize_preserving_missing(&file));
     let updates: Vec<_> = messages
         .iter()
         .map(|msg| match msg {
             HotPatchMsg::TemplatePatch {
                 row_patch_words,
-                target_test_id,
+                template_key,
                 ..
             } => {
                 let view = nativeview_store::RowPatchView::from_words(row_patch_words)
                     .expect("valid binary RowPatch");
                 (
-                    target_test_id.clone(),
+                    *template_key,
                     view.get_prop(nativeview_tables::tables::Layout::PADDING_TOP),
                     view.get_prop(nativeview_tables::tables::Visual::OPACITY),
                 )
@@ -195,11 +197,11 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
         updates,
         vec![
             (
-                Some("a".to_owned()),
+                anchor(&[0, 0]),
                 Some(nativeview_store::Length::points(12.5)),
                 None
             ),
-            (Some("b".to_owned()), None, Some(0.75)),
+            (anchor(&[0, 1]), None, Some(0.75)),
         ]
     );
 
@@ -540,7 +542,7 @@ fn watch_classifier_dispatches_view_macro_files_with_anchor_key_and_empty_node_p
     let base = "fn ui() -> impl View {\n    view! { Column(padding: 8.0) { \"Hello\" } }\n}\n";
     std::fs::write(&file, base).expect("write ui.rs");
 
-    let mut cache = rsx_diff::RsxWatchCache::new();
+    let mut cache = hot_diff::WatchCache::new();
     cache.seed_dir(&src);
 
     let edited = base.replace("padding: 8.0", "padding: 16.0").replace("\"Hello\"", "\"World\"");

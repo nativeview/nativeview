@@ -330,7 +330,7 @@ fn use_as_type_alias_sdk_alias_and_cross_crate_same_name_mirror() {
     "#;
     let dups = scan_with_crates(&[
         ("snapshot.rs", snapshot_rs, Some("nativeview_backend_headless")),
-        ("apply.rs", apply_rs, Some("nativeview_dioxus")),
+        ("apply.rs", apply_rs, Some("nativeview_view")),
     ]);
     assert_eq!(dups.len(), 1, "cross-crate FlexDirection mirror must be caught: {dups:?}");
     assert_eq!(dups[0].kind, DuplicateKind::Mirrored);
@@ -636,7 +636,7 @@ fn tagged_union_variant_injection_from_allowed_but_unrelated_and_unit_rejected()
     "#;
     let ast = syn::parse_file(src).expect("valid");
     let mut violations = Vec::new();
-    scan_duplicate_enums_and_converters(&[("packages/core/dioxus/src/a.rs".into(), src, &ast)], &mut violations);
+    scan_duplicate_enums_and_converters(&[("packages/core/view/src/a.rs".into(), src, &ast)], &mut violations);
     assert!(!violations.iter().any(|v| v.reason.contains("From<SystemColor> for Adaptive")), "{violations:?}");
     assert!(violations.iter().any(|v| v.reason.contains("From<Unrelated> for Adaptive")), "{violations:?}");
     assert!(violations.iter().any(|v| v.reason.contains("From<SystemColor> for Unrelated")), "{violations:?}");

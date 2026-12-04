@@ -1,6 +1,6 @@
 # `nativeview-widgets`
 
-Pure-spec, Dioxus-free core crate for NV cross-platform widgets (`packages/modules/widgets`):
+Pure-spec core crate for NV cross-platform widgets (`packages/modules/widgets`):
 
 - **App-side Direct-FFI (`src/spec.rs`, `interface_id = 0x001D`)**: `WidgetsHost` for reloading timelines, enumerating active widgets, discovering the OS shared container directory, and managing ActivityKit Live Activities (`state_bytes <= 2,400 B`).
 - **Stateless Provider & Scoped Batch Scene C ABI (`include/nv_widgets_scene.h`, `src/ffi.rs`)**: 10 thread-safe functions publishing standard `NvSceneView` frames readable by `SceneReader` across Rust, C++, Swift, and Java.

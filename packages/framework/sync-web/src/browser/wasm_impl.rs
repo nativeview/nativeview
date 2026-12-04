@@ -1,10 +1,10 @@
-//! Generic `wasm32-unknown-unknown` browser runtime shared by [`super::BrowserSyncClient`]
-//! (`feature = "dioxus"`) and [`super::ViewBrowserSyncClient`] (`feature = "view"`).
+//! `wasm32-unknown-unknown` browser runtime behind [`super::BrowserSyncClient`].
 
 use core::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use super::room_handle::{BrowserRoomHandle, MappedOutboundWake};
+use nativeview_sync::{OutboundWakeKind, RoomHandle, Shared};
+
 use super::BrowserSyncClock;
 use crate::config::{ActiveTransportKind, WebSyncConfig, WebSyncError};
 use crate::deframer::WireStreamDeframer;
@@ -14,18 +14,18 @@ use crate::js_transport::{
     start_presence_loop, LiveBrowserTransport, PageLifecycleGuard, PresenceLoopGuard,
 };
 
-pub(crate) struct BrowserSyncState<R> {
-    inner: RefCell<BrowserSyncInner<R>>,
+pub(crate) struct BrowserSyncState {
+    inner: RefCell<BrowserSyncInner>,
     /// Set whenever `shutdown_inner` is requested (including re-entrantly during an active
     /// `RefCell` borrow) so teardown executes immediately once the outer borrow ends, breaking the
     /// `Rc<BrowserSyncState>` <-> `LiveBrowserTransport` closure cycle.
     pending_shutdown: Cell<bool>,
 }
 
-struct BrowserSyncInner<R> {
+struct BrowserSyncInner {
     driver: WebSyncDriver,
     deframer: WireStreamDeframer,
-    room: R,
+    room: RoomHandle,
     transport: Option<LiveBrowserTransport>,
     loop_guard: Option<PresenceLoopGuard>,
     gen_seq: u64,
@@ -34,9 +34,9 @@ struct BrowserSyncInner<R> {
 
 /// RAII guard declared BEFORE borrowing `state.inner` so its `Drop` runs AFTER `RefMut` releases,
 /// draining any re-entrant `shutdown_inner` request that hit `try_borrow_mut()` contention.
-struct ShutdownDrainGuard<'a, R: BrowserRoomHandle>(&'a Rc<BrowserSyncState<R>>);
+struct ShutdownDrainGuard<'a>(&'a Rc<BrowserSyncState>);
 
-impl<R: BrowserRoomHandle> Drop for ShutdownDrainGuard<'_, R> {
+impl Drop for ShutdownDrainGuard<'_> {
     fn drop(&mut self) {
         if self.0.pending_shutdown.get() {
             shutdown_inner(self.0);
@@ -44,7 +44,7 @@ impl<R: BrowserRoomHandle> Drop for ShutdownDrainGuard<'_, R> {
     }
 }
 
-fn ensure_presence_loop_running<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+fn ensure_presence_loop_running(state: &Rc<BrowserSyncState>) {
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
@@ -60,11 +60,11 @@ fn ensure_presence_loop_running<R: BrowserRoomHandle>(state: &Rc<BrowserSyncStat
     }));
 }
 
-pub(crate) fn connect_browser<R: BrowserRoomHandle>(
+pub(crate) fn connect_browser(
     config: WebSyncConfig,
-    room: R,
-) -> Result<(Rc<BrowserSyncState<R>>, u64, PageLifecycleGuard), WebSyncError> {
-    room.set_browser_clock();
+    room: RoomHandle,
+) -> Result<(Rc<BrowserSyncState>, u64, PageLifecycleGuard), WebSyncError> {
+    room.set_clock(Shared::new(BrowserSyncClock::new()));
     let caps = detect_wasm_capabilities();
     let max_frame = config.max_frame_bytes;
     let driver = WebSyncDriver::new(config, caps);
@@ -85,9 +85,9 @@ pub(crate) fn connect_browser<R: BrowserRoomHandle>(
     start_transport(&state, initial_transport)?;
 
     let state_out = Rc::clone(&state);
-    let outbound_token = room.set_mapped_outbound_cb(Rc::new(move |kind| match kind {
-        MappedOutboundWake::Sync => flush_sync_now(&state_out),
-        MappedOutboundWake::Presence => flush_tick(&state_out),
+    let outbound_token = room.set_outbound_callback(Shared::new(move |kind| match kind {
+        OutboundWakeKind::Presence => flush_tick(&state_out),
+        OutboundWakeKind::SyncDelta | OutboundWakeKind::Lifecycle => flush_sync_now(&state_out),
     }));
 
     let state_ph = Rc::clone(&state);
@@ -102,8 +102,8 @@ pub(crate) fn connect_browser<R: BrowserRoomHandle>(
     Ok((state, outbound_token, lifecycle))
 }
 
-fn close_transport_local<R: BrowserRoomHandle>(
-    st: &mut BrowserSyncInner<R>,
+fn close_transport_local(
+    st: &mut BrowserSyncInner,
     now_ms: u64,
     notify_driver_closed: bool,
 ) {
@@ -114,14 +114,14 @@ fn close_transport_local<R: BrowserRoomHandle>(
     }
     if notify_driver_closed {
         let BrowserSyncInner { driver, room, .. } = st;
-        let _ = room.with_sync_client_mut(|c| {
+        let _ = room.with_client_mut(|c| {
             let _ = driver.on_transport_closed(c, now_ms);
         });
     }
 }
 
-fn start_transport_or_retry<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn start_transport_or_retry(
+    state: &Rc<BrowserSyncState>,
     kind: ActiveTransportKind,
     now_ms: u64,
 ) {
@@ -139,8 +139,8 @@ fn start_transport_or_retry<R: BrowserRoomHandle>(
     }
 }
 
-fn start_transport<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn start_transport(
+    state: &Rc<BrowserSyncState>,
     kind: ActiveTransportKind,
 ) -> Result<(), WebSyncError> {
     let _guard = ShutdownDrainGuard(state);
@@ -206,8 +206,8 @@ fn start_transport<R: BrowserRoomHandle>(
     Ok(())
 }
 
-fn on_open<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn on_open(
+    state: &Rc<BrowserSyncState>,
     gen_id: u64,
     kind: ActiveTransportKind,
     has_dgrams: bool,
@@ -233,8 +233,8 @@ fn on_open<R: BrowserRoomHandle>(
     }
 }
 
-fn on_ws_binary<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn on_ws_binary(
+    state: &Rc<BrowserSyncState>,
     gen_id: u64,
     bytes: &[u8],
 ) {
@@ -255,7 +255,7 @@ fn on_ws_binary<R: BrowserRoomHandle>(
             transport,
             ..
         } = &mut *st;
-        let _ = room.with_sync_client_mut(|c| match driver.on_reliable_bytes(bytes, c, now) {
+        let _ = room.with_client_mut(|c| match driver.on_reliable_bytes(bytes, c, now) {
             Ok(DriverIngestResult::ServerBye | DriverIngestResult::HandshakeRejected { .. }) => {
                 close_no_reenter = true;
             }
@@ -274,8 +274,8 @@ fn on_ws_binary<R: BrowserRoomHandle>(
     }
 }
 
-fn on_wt_chunk<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn on_wt_chunk(
+    state: &Rc<BrowserSyncState>,
     gen_id: u64,
     chunk: &[u8],
 ) {
@@ -297,7 +297,7 @@ fn on_wt_chunk<R: BrowserRoomHandle>(
             transport,
             ..
         } = &mut *st;
-        let _ = room.with_sync_client_mut(|c| {
+        let _ = room.with_client_mut(|c| {
             let res = deframer.push_chunk(chunk, |frame_bytes| {
                 if close_no_reenter {
                     return Ok(());
@@ -327,8 +327,8 @@ fn on_wt_chunk<R: BrowserRoomHandle>(
     }
 }
 
-fn on_wt_datagram<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+fn on_wt_datagram(
+    state: &Rc<BrowserSyncState>,
     gen_id: u64,
     dgram: &[u8],
 ) {
@@ -341,12 +341,12 @@ fn on_wt_datagram<R: BrowserRoomHandle>(
         return;
     }
     let BrowserSyncInner { driver, room, .. } = &mut *st;
-    let _ = room.with_sync_client_mut(|c| {
+    let _ = room.with_client_mut(|c| {
         let _ = driver.on_datagram_bytes(dgram, c, now);
     });
 }
 
-fn on_closed<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, gen_id: u64) {
+fn on_closed(state: &Rc<BrowserSyncState>, gen_id: u64) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
@@ -358,7 +358,7 @@ fn on_closed<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, gen_id: u64)
     close_transport_local(&mut st, now, true);
 }
 
-fn flush_sync_now<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+fn flush_sync_now(state: &Rc<BrowserSyncState>) {
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
@@ -373,13 +373,13 @@ fn flush_sync_now<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
         ..
     } = &mut *st;
     if let Some(tr) = transport.as_ref() {
-        let _ = room.with_sync_client_mut(|c| {
+        let _ = room.with_client_mut(|c| {
             let _ = driver.drain_outbound_sync(c, |out| tr.send_reliable(out));
         });
     }
 }
 
-fn flush_tick<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+fn flush_tick(state: &Rc<BrowserSyncState>) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let next_connect = {
         let _guard = ShutdownDrainGuard(state);
@@ -398,7 +398,7 @@ fn flush_tick<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
                 transport,
                 ..
             } = &mut *st;
-            let _ = room.with_sync_client_mut(|c| {
+            let _ = room.with_client_mut(|c| {
                 let _ = driver.tick(c, now, |act| match act {
                     DriverAction::Connect(k) => reconnect_kind = Some(k),
                     DriverAction::SendReliable(b) => {
@@ -425,7 +425,7 @@ fn flush_tick<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
     }
 }
 
-fn on_visibility<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, hidden: bool) {
+fn on_visibility(state: &Rc<BrowserSyncState>, hidden: bool) {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     if hidden {
         let room_opt = state
@@ -435,7 +435,7 @@ fn on_visibility<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, hidden: 
             .filter(|st| !st.closed)
             .map(|st| st.room.clone());
         if let Some(room) = room_opt {
-            room.clear_cursor();
+            room.clear_local_cursor();
         }
     }
     let next_connect = {
@@ -453,7 +453,7 @@ fn on_visibility<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, hidden: 
             ..
         } = &mut *st;
         let mut reconnect_kind = None;
-        let _ = room.with_sync_client_mut(|c| {
+        let _ = room.with_client_mut(|c| {
             let _ = driver.on_visibility_change(hidden, c, now, |act| match act {
                 DriverAction::Connect(k) => reconnect_kind = Some(k),
                 DriverAction::SendReliable(b) => {
@@ -476,7 +476,7 @@ fn on_visibility<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>, hidden: 
     }
 }
 
-pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+pub(crate) fn shutdown_inner(state: &Rc<BrowserSyncState>) {
     state.pending_shutdown.set(true);
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let Ok(mut st) = state.inner.try_borrow_mut() else {
@@ -494,7 +494,7 @@ pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R
             transport,
             ..
         } = &mut *st;
-        let _ = room.with_sync_client_mut(|c| {
+        let _ = room.with_client_mut(|c| {
             let _ = driver.on_pagehide(c, now, |act| match act {
                 DriverAction::SendReliable(b) => {
                     if let Some(tr) = transport.as_ref() {
@@ -514,7 +514,7 @@ pub(crate) fn shutdown_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R
     close_transport_local(&mut st, now, false);
 }
 
-pub(crate) fn go_offline_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) -> bool {
+pub(crate) fn go_offline_inner(state: &Rc<BrowserSyncState>) -> bool {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
@@ -526,15 +526,15 @@ pub(crate) fn go_offline_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState
     st.loop_guard.take();
     let paused = {
         let BrowserSyncInner { driver, room, .. } = &mut *st;
-        room.with_sync_client_mut(|c| driver.go_offline(c))
+        room.with_client_mut(|c| driver.go_offline(c))
             .unwrap_or(false)
     };
     close_transport_local(&mut st, now, false);
     paused
 }
 
-pub(crate) fn reconnect_inner<R: BrowserRoomHandle>(
-    state: &Rc<BrowserSyncState<R>>,
+pub(crate) fn reconnect_inner(
+    state: &Rc<BrowserSyncState>,
 ) -> Result<(), WebSyncError> {
     let now = BrowserSyncClock::new().monotonic_now_ms();
     let kind = {
@@ -549,7 +549,7 @@ pub(crate) fn reconnect_inner<R: BrowserRoomHandle>(
             ));
         }
         let BrowserSyncInner { driver, room, .. } = &mut *st;
-        room.with_sync_client_mut(|c| driver.reconnect(c, now))
+        room.with_client_mut(|c| driver.reconnect(c, now))
             .ok_or(WebSyncError::InvalidConfig(
                 "RoomHandle must wrap a SyncClient for BrowserSyncClient",
             ))??
@@ -573,7 +573,7 @@ pub(crate) fn reconnect_inner<R: BrowserRoomHandle>(
     Ok(())
 }
 
-pub(crate) fn phase_inner<R>(state: &Rc<BrowserSyncState<R>>) -> DriverPhase {
+pub(crate) fn phase_inner(state: &Rc<BrowserSyncState>) -> DriverPhase {
     state
         .inner
         .try_borrow()
@@ -581,7 +581,7 @@ pub(crate) fn phase_inner<R>(state: &Rc<BrowserSyncState<R>>) -> DriverPhase {
         .unwrap_or(DriverPhase::Closed)
 }
 
-pub(crate) fn is_offline_inner<R>(state: &Rc<BrowserSyncState<R>>) -> bool {
+pub(crate) fn is_offline_inner(state: &Rc<BrowserSyncState>) -> bool {
     state
         .inner
         .try_borrow()
@@ -589,8 +589,8 @@ pub(crate) fn is_offline_inner<R>(state: &Rc<BrowserSyncState<R>>) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) fn active_transport_inner<R>(
-    state: &Rc<BrowserSyncState<R>>,
+pub(crate) fn active_transport_inner(
+    state: &Rc<BrowserSyncState>,
 ) -> Option<ActiveTransportKind> {
     state.inner.try_borrow().ok().and_then(|st| match st.driver.phase() {
         DriverPhase::Connecting { transport }
@@ -600,7 +600,7 @@ pub(crate) fn active_transport_inner<R>(
     })
 }
 
-pub(crate) fn request_digest_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncState<R>>) {
+pub(crate) fn request_digest_inner(state: &Rc<BrowserSyncState>) {
     let _guard = ShutdownDrainGuard(state);
     let Ok(mut st) = state.inner.try_borrow_mut() else {
         return;
@@ -614,7 +614,7 @@ pub(crate) fn request_digest_inner<R: BrowserRoomHandle>(state: &Rc<BrowserSyncS
         transport,
         ..
     } = &mut *st;
-    let _ = room.with_sync_client_mut(|c| {
+    let _ = room.with_client_mut(|c| {
         c.enqueue_digest();
         if let Some(tr) = transport.as_ref() {
             let _ = driver.drain_outbound_sync(c, |out| tr.send_reliable(out));

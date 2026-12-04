@@ -90,7 +90,7 @@ fn growth_is_detected_and_needs_a_justification() {
     assert!(growth_keys("STATIC_TOKENS", &tokens(r#""golden""#), &tokens(r#""golden", "lru""#)).is_empty());
 
     let dup = |rows: &str| format!("pub const BASELINE: &[BaselineEntry] = &[{rows}];");
-    let wake = r#"&[("packages/framework/query-dioxus/src/bridge.rs", "WakeNotifier::notify"), ("packages/framework/sync-dioxus/src/bridge.rs", "WakeNotifier::notify")]"#;
+    let wake = r#"&[("packages/framework/query-view/src/bridge.rs", "WakeNotifier::notify"), ("packages/framework/sync-view/src/bridge.rs", "WakeNotifier::notify")]"#;
     let extra = r#"&[("a/a.rs", "foo"), ("b/b.rs", "foo")]"#;
     let dup_base = dup(&format!("{wake}, {wake}"));
     let dup_added = dup(&format!("{extra}, {wake}, {wake}"));
@@ -99,7 +99,7 @@ fn growth_is_detected_and_needs_a_justification() {
     assert_eq!(growth_keys("BASELINE", &dup_base, &dup_added), ["BASELINE a/a.rs(foo), b/b.rs(foo) (new row)"]);
     assert_eq!(
         growth_keys("BASELINE", &dup_base, &dup_multi),
-        ["BASELINE packages/framework/query-dioxus/src/bridge.rs(WakeNotifier::notify), packages/framework/sync-dioxus/src/bridge.rs(WakeNotifier::notify) (raised 2 → 3)"]
+        ["BASELINE packages/framework/query-view/src/bridge.rs(WakeNotifier::notify), packages/framework/sync-view/src/bridge.rs(WakeNotifier::notify) (raised 2 → 3)"]
     );
     assert!(growth_keys("BASELINE", &dup_base, &dup_shrunk).is_empty(), "lowering multiset cardinality is shrinking");
     let rule_a = |rows: &str| format!("pub const RULE_A_LEGACY_FILES: &[&str] = &[{rows}];");

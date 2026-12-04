@@ -324,7 +324,7 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     h.press("hero-live-inc");
     assert!(h.text_of("hero-live-count").contains("Count: 4"));
 
-    // Switch hero preview tabs: RSX Code & Binary IR
+    // Switch hero preview tabs: view! Code & Binary IR
     h.press("hero-tab-code");
     assert!(h.maybe_find("hero-panel-code").is_some());
     h.press("hero-tab-ir");

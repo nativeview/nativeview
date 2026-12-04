@@ -48,7 +48,7 @@ nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }
 nativeview-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["crdt", "reactive"] }
 nativeview-mdx = { workspace = true }
-nativeview-router = { version = "0.1.0", path = "../../packages/framework/router", default-features = false, features = ["view"] }
+nativeview-router = { version = "0.1.0", path = "../../packages/framework/router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-system-env = { workspace = true }

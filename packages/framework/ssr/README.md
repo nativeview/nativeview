@@ -1,13 +1,13 @@
 # `nativeview-ssr`
 
-Dedicated `tokio::task::LocalSet` streaming SSR orchestrator for `native-view-engine` web applications. Bridges `!Send` Dioxus `VirtualDom` instances (`nativeview-dioxus`), `QuerySuspense` (`nativeview-query-dioxus`), `NV0Q` v2 incremental query dehydration (`nativeview-query`), Declarative Shadow DOM out-of-order slot deltas (`nativeview-backend-web`), and backpressured Hyper `HttpBody` responses (`nativeview-http-hyper`).
+Dedicated `tokio::task::LocalSet` streaming SSR orchestrator for `native-view-engine` web applications. Bridges `!Send` `nativeview-view` `ReactiveSurface` trees, `QuerySuspense` (`nativeview-query-view`), `NV0Q` v2 incremental query dehydration (`nativeview-query`), Declarative Shadow DOM out-of-order slot deltas (`nativeview-backend-web`), and backpressured Hyper `HttpBody` responses (`nativeview-http-hyper`).
 
 ## Role & API
 
 - **`SsrLocalPool`** (`Clone`): Fixed pool of OS worker threads, each owning a single-threaded `current_thread` Tokio runtime and `LocalSet` that interleaves concurrent streaming SSR requests via `spawn_local`, dispatched round-robin with non-panicking bounded backpressure (`SsrError::PoolOverloaded` / `SsrError::PoolClosed`) and non-blocking `Drop`.
-- **`SsrLocalPool::render_streaming`**: Runs Frame 1 pre-headers shell rendering and Declarative Shadow DOM placement hygiene validation before emitting HTTP headers:
+- **`SsrLocalPool::render_reactive_streaming` / `render_reactive_query_streaming`**: Run Frame 1 pre-headers shell rendering and Declarative Shadow DOM placement hygiene validation before emitting HTTP headers:
   - **Adaptive fast path**: When zero `<QuerySuspense>` slots suspend, returns buffered `Response<HttpBody::Full>` Light-DOM HTML (no shadow root), optional `seq=0` `NV0Q` v2 hydration script, `<template data-nv-stream-end></template>`, and optional async module boot script.
-  - **Streaming path**: Returns `Response<HttpBody::Stream>` (`ChannelBody`) immediately with the DSD shell, `seq=0` (`StreamPending` + settled entries) strictly before `<script type="module" async>`, and streams out-of-order atomic `[NV0Q delta + ack + slot delta CSS/HTML]` chunks with keepalive heartbeats, `total_deadline` recovery, and immediate `VirtualDom`/RPC cancellation when the client disconnects.
+  - **Streaming path**: Returns `Response<HttpBody::Stream>` (`ChannelBody`) immediately with the DSD shell, `seq=0` (`StreamPending` + settled entries) strictly before `<script type="module" async>`, and streams out-of-order atomic `[NV0Q delta + ack + slot delta CSS/HTML]` chunks with keepalive heartbeats, `total_deadline` recovery, and immediate `ReactiveSurface`/RPC cancellation when the client disconnects.
 - **`SsrPageOptions::new(title, web_backend)`**: mandatory `fn() -> WebBackend` builder run on the `LocalSet` worker so apps register the same `WebTableSystem` plugins (`<form>` via `HtmlForm`, semantic HTML, canvas, …) for streaming SSR as for the client; a bare `WebBackend::new` would silently drop those tags and their `<form>` placement checks.
 - **`SsrPageOptions`**, **`StreamPlan`**, **`SsrLocalPoolConfig`**, and **`generate_csp_nonce()`**: Per-request CSP nonce generation (16 CSPRNG bytes via `getrandom::fill`, Standard Base64), strict zero-inline-JS default (`enable_event_replay: false`), and safe HTML attribute/script escaping.
 
@@ -35,7 +35,7 @@ let _plan = StreamPlan::default();
 - Zero `serde_json` and zero runtime `axum` coupling (enforced mechanically by `nativeview_arch_invariants::rpc_dag::check_framework_rpc_server_purity`).
 - DSD placement hygiene (`<form>` ancestors, table/select foster-parenting traps, nested slots) fails closed with `SsrError::Streaming(StreamingError::InvalidSlotPlacement(_))` strictly BEFORE headers are sent.
 - Every per-slot chunk emits its `NV0Q` v2 `<script type="application/x-nv-query">` + `<template data-nv-q-ack>` strictly BEFORE the matching `<div slot="nv-slot-...">` inside one atomic `Bytes` frame, with zero duplicate CSS rules or `NV0Q` entries.
-- Client TCP disconnect closes `ChannelBody` -> `tx.closed()` aborts the `spawn_local` task and drops `VirtualDom` and all in-flight RPC futures immediately.
+- Client TCP disconnect closes `ChannelBody` -> `tx.closed()` aborts the `spawn_local` task and drops the `ReactiveSurface` and all in-flight RPC futures immediately.
 
 ## Verification
 

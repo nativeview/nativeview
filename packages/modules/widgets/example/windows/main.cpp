@@ -99,7 +99,7 @@ int run_preview_mode() {
   }
 
   std::cout << "Preview OK: rendered " << updates.size()
-            << " Adaptive Cards 1.5 payloads from live Rust Dioxus widgets.\n";
+            << " Adaptive Cards 1.5 payloads from live Rust widgets.\n";
   return 0;
 }
 

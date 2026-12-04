@@ -1,5 +1,5 @@
 //! Transport-erased [`ErasedQueryClient`], [`DynTransport`], [`OptimisticDropGuard`], and shared
-//! retry-fetch helper used by both `nativeview-query-dioxus` and `nativeview-query-view`.
+//! retry-fetch helper used by `nativeview-query-view`.
 
 use nativeview_rpc::{
     BoxFuture, CborCodec, Procedure, Query, RawCall, RawReply, RpcCodec, Transport, TransportError,

@@ -1,8 +1,7 @@
 //! Shared deterministic fixtures for `nativeview-bench` Criterion benchmarks and WASM bundle
 //! size reporting.
 //!
-//! Keeps `NV02` frames, `NodeStore` fixtures, event batches, reactive `view!` and legacy Dioxus
-//! surfaces, modular FFI modules, and `hosts/web-shell/pkg` size metrics DRY across every
+//! Keeps `NV02` frames, `NodeStore` fixtures, event batches, reactive `view!` surfaces, modular FFI modules, and `hosts/web-shell/pkg` size metrics DRY across every
 //! benchmark group.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -17,7 +16,7 @@ pub use wasm_bundle_size::{
 };
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventId, EventSet, FrameId, InteractionEvent, InterfaceId, Key64,
+    ColorRgba,    EventBatchBuf, EventFlags, EventId, EventSet, FrameId, InteractionEvent, InterfaceId, Key64,
     NodeId, NvGestureDisposition, NvIntrinsicSize, NvSizeConstraints, SurfaceId, TimestampUs,
     ValidatedEvents, ROOT_NODE_ID,
 };
@@ -25,8 +24,6 @@ use nativeview_tables::tables::{
     register_core_tables, AlignItems, FlexDirection, Interaction, JustifyContent, Layout,
     TextContent, Typography, Visual,
 };
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::{NvApp, Viewport};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, Rgba};
@@ -297,62 +294,7 @@ pub fn build_event_batch(count: usize) -> EventBatchBuf {
     batch
 }
 
-/// Interactive Dioxus component used for initial render, incremental diff, and hot-patch benchmarks.
-#[component]
-pub fn BenchCounterApp() -> Element {
-    let mut count = use_signal(|| 0i32);
-
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .padding(20.0)
-                .gap(12.0)
-                .bg(ColorRgba::rgb(15, 23, 42)),
-            view {
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .padding(16.0)
-                    .gap(8.0)
-                    .bg(ColorRgba::rgb(30, 41, 59))
-                    .radius(12.0),
-                text {
-                    nv_style: TypedStyle::new()
-                        .color(ColorRgba::rgb(56, 189, 248))
-                        .font_size(14.0),
-                    "BENCHMARK SURFACE"
-                }
-                text {
-                    nv_style: TypedStyle::new()
-                        .color(ColorRgba::WHITE)
-                        .font_size(24.0),
-                    "Count: {count}"
-                }
-            }
-            pressable {
-                nv_style: TypedStyle::new()
-                    .width_px(160.0)
-                    .height_px(48.0)
-                    .bg(ColorRgba::rgb(37, 99, 235))
-                    .radius(10.0),
-                onpress: move |_| count += 1,
-                text {
-                    nv_style: TypedStyle::new()
-                        .color(ColorRgba::WHITE)
-                        .font_size(16.0),
-                    "Increment"
-                }
-            }
-        }
-    }
-}
-
-pub fn create_bench_dioxus_surface() -> DioxusSurface {
-    DioxusSurface::new(SurfaceId::ROOT, BenchCounterApp)
-}
-
-/// Interactive `nativeview-view` component mirroring [`BenchCounterApp`] for initial render,
+/// Interactive `nativeview-view` counter component for initial render,
 /// incremental reactive update, and Tier-1 hot-patch benchmarks on [`nativeview_view::ReactiveSurface`].
 #[nativeview_view::component]
 pub fn BenchReactiveCounterApp() -> impl nativeview_view::View {

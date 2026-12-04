@@ -25,8 +25,6 @@ pub use self::encode::{
     current_epoch_ms, PresenceSubscription, RoomUiEvent, SyncPresenceTickScratch,
 };
 pub use self::ui_sub::UiRoomSubscription;
-#[cfg(feature = "view")]
-pub use self::ui_sub::ViewUiRoomSubscription;
 use self::encode::{
     encode_peer_left_bytes, encode_presence_snapshot_bytes, encode_ui_delta_bytes,
     notify_ui_presence, notify_ui_sync, snapshot_presence_into_table, UiSubscriber,
@@ -288,7 +286,7 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
         Ok(count)
     }
 
-    /// Merges server-side `UiHostSession` records (produced by `InProcessRoom` Dioxus hooks) into
+    /// Merges server-side `UiHostSession` records (produced by `RoomProvider` sync hooks) into
     /// `room_id`'s authoritative `SyncDoc`, broadcasts 1 ref-counted `Bytes` `SyncDelta` to CRDT
     /// peers, wakes all sibling `UiHostSession`s (`sub_id != exclude_sub_id`), and drains outbound.
     pub fn commit_host_records(

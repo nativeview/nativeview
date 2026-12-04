@@ -40,8 +40,8 @@ tungstenite = { workspace = true }
 crossbeam-channel = { workspace = true }
 
 [dev-dependencies]
-nativeview-dioxus = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 

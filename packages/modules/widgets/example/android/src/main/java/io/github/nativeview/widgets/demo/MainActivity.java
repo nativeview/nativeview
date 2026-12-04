@@ -25,7 +25,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Pure-framework (zero-AndroidX) host Activity rendering live inflated {@link RemoteViews}
- * previews for all 3 Rust Dioxus widgets and offering Home Screen pinning.
+ * previews for all 3 Rust `view!` widgets and offering Home Screen pinning.
  */
 public final class MainActivity extends Activity {
     private LinearLayout previewsContainer;
@@ -90,7 +90,7 @@ public final class MainActivity extends Activity {
         if (addWidgetPreview(lowerer, "Deep Focus (Small)", DemoWidgetProviders.KIND_FOCUS, WidgetTypes.WidgetFamily.SYSTEM_SMALL, 180, 170)) ok++;
         if (addWidgetPreview(lowerer, "System Status (Medium)", DemoWidgetProviders.KIND_STATUS, WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, 320, 170)) ok++;
         renderCount++;
-        statusText.setText("Rendered " + ok + "/3 live Rust Dioxus RemoteViews scenes (rev " + renderCount + ")");
+        statusText.setText("Rendered " + ok + "/3 live Rust RemoteViews scenes (rev " + renderCount + ")");
     }
 
     private boolean addWidgetPreview(

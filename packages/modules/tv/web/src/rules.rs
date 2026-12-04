@@ -204,7 +204,7 @@ impl BackDialogDismissFacts<'_> {
 pub enum SelectActivation {
     /// The browser activates the focused native control (`Enter` on a focused link, button,
     /// summary, or submit/button input): return `Disposition::Consumed` so
-    /// the browser fires its single native `click` without also dispatching a duplicate Dioxus
+    /// the browser fires its single native `click` without also dispatching a duplicate
     /// `KeyDown("Enter")`.
     Native,
     /// Pass `Enter` all the way through (`Disposition::PassThrough`) so an expanded

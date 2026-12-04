@@ -19,7 +19,7 @@ assert!(!state.is_empty() && cursor == CursorKind::Pointer);
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-codec`, `nativeview-store`.
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

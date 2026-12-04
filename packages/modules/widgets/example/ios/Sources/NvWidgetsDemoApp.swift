@@ -123,6 +123,6 @@ private struct DemoWidgetsGalleryView: View {
             }
         }
         scenes = next
-        statusMessage = "Rendered \(rendered)/\(specs.count) Rust Dioxus widget scenes (rev \(revision))"
+        statusMessage = "Rendered \(rendered)/\(specs.count) Rust widget scenes (rev \(revision))"
     }
 }

@@ -1,11 +1,11 @@
 # `nativeview-bench`
 
-Deterministic fixture library and Criterion benchmark harness (`packages/tools/bench`, **Tools layer**) measuring ABI, backend, Dioxus, interop, render-sink handoff, and WASM bundle size metrics.
+Deterministic fixture library and Criterion benchmark harness (`packages/tools/bench`, **Tools layer**) measuring ABI, backend, reactive `view!`, interop, render-sink handoff, and WASM bundle size metrics.
 
 ## Key Public API
 
 - `DEFAULT_VIEWPORT`, `build_row_tree_cmd`, `build_node_tree_cmd`, `build_card_scene_cmd`, `build_event_batch`
-- `BenchCounterApp`, `create_bench_dioxus_surface`, `BenchFfiApp`
+- `BenchReactiveCounterApp`, `BenchFfiApp`
 - `wasm_bundle_size`
 
 ```rust
@@ -18,7 +18,7 @@ assert!(!cmd_bytes.is_empty());
 
 ## Dependency Invariants
 
-- **Depends on**: `nativeview-abi`, `nativeview-dioxus`, `nativeview-engine` (plus dev/bench backends and `criterion`).
+- **Depends on**: `nativeview-abi`, `nativeview-view`, `nativeview-engine` (plus dev/bench backends and `criterion`).
 - **Must NOT be depended on by**: any library crate under `packages/{core,backends,framework,modules}/`.
 
 ## Verification

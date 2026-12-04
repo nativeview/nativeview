@@ -407,7 +407,7 @@ impl UiHarness {
         );
     }
 
-    /// The production dispatch step every host runs: `DioxusSurface::dispatch_events`, then the
+    /// The production dispatch step every host runs: `ReactiveSurface::dispatch_events`, then the
     /// surface's close request routed through `LaidOutScene::dispatch_routing_close_request`
     /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
     pub fn dispatch_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {

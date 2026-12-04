@@ -103,7 +103,7 @@ class CounterApp {
     (void)emitted_.push_custom(1u, kCount, 0u, kCountEventName, bin_.bytes());
   }
 
-  /// The demo has no `rsx!` templates to patch.
+  /// The demo has no `view!` templates to patch.
   static uint32_t apply_hot_patch(NvAppHandle, NvBufferSlice) { return 0u; }
 
   static NvBufferSlice snapshot_state(NvAppHandle h) {

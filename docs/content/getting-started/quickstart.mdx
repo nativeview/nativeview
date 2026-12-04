@@ -79,7 +79,7 @@ Cargo emits `lib<crate>.dylib` on macOS, `lib<crate>.so` on Linux/Android, and `
 
 ## Start the 2-Tier Hot-Reload Loop
 
-Run `cargo nv dev` to watch your crate's `src/` directory, apply `< 50 ms` Tier-1 RSX/style patches over WebSocket, and automatically hot-swap the compiled `cdylib` (Tier 2) on Rust logic changes:
+Run `cargo nv dev` to watch your crate's `src/` directory, apply `< 50 ms` Tier-1 `view!` text/style patches over WebSocket, and automatically hot-swap the compiled `cdylib` (Tier 2) on Rust logic changes:
 
 ```bash title="Launch dev daemon with Skia preview and live NvWireFrame pairing"
 cargo nv dev --package nativeview-studio-workspace --skia --pair
@@ -87,9 +87,9 @@ cargo nv dev --package nativeview-studio-workspace --skia --pair
 
 When `--pair` is enabled, `nv dev` simultaneously streams binary `NvWireFrame` frame deltas on QUIC/UDP port `8091` and WebSocket/TCP port `8092`. Any thin client (Skia, macOS, Windows, Qt 6, GTK4, iOS, Android, or Web `?pair=ws://...`) can connect without compiling or loading a local `.dylib`. See [Live Device Pairing](/interop/live-pairing) for full flags.
 
-## Build Your First `NvApp`
+## Build Your First App
 
-Every NV application implements the safe `nativeview_engine::NvApp` trait (zero `unsafe`) and exports the modular `nv_get_interface` C ABI via `nativeview_engine::export_nv_app!`.
+`cargo nv new app my-nv-app` scaffolds exactly this crate. Every NV application is a `view!` tree hosted by `ReactiveSurfaceApp`, which implements the safe `nativeview_engine::NvApp` trait (zero `unsafe`) and exports the modular `nv_get_interface` C ABI via `export_nv_app!`.
 
 :::steps
 ::step{title="Configure Cargo.toml as a dual rlib + cdylib crate"}
@@ -107,61 +107,22 @@ default = ["cdylib-export"]
 cdylib-export = []
 
 [dependencies]
-nativeview-abi = { workspace = true }
-nativeview-dioxus = { workspace = true }
-nativeview-engine = { workspace = true }
+nativeview = { workspace = true, features = ["core", "ui"] }
 ```
-::step{title="Author the Dioxus rsx! component and implement NvApp"}
-```rust title="examples/my-app/src/lib.rs" highlight="7-32,44-57"
-use nativeview_abi::{decode_events, FrameId, NvEventBatchRef, SurfaceId};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_engine::NvApp;
+::step{title="Author the view! component"}
+```rust title="examples/my-app/src/lib.rs"
+use nativeview::prelude::*;
 
 #[component]
-pub fn CounterApp() -> Element {
-    let mut count = use_signal(|| 0i32);
-
-    rsx! {
-        view {
-            style: "width: 100%; height: 100%; padding: 24px; gap: 16px; background-color: #0f172a;",
-            text {
-                style: "color: #ffffff; font-size: 28px;",
-                "Count: {count}"
-            }
-            pressable {
-                style: "width: 160px; height: 48px; justify-content: center; align-items: center; background-color: #2563eb; border-radius: 12px;",
-                onpress: move |_| count += 1,
-                text {
-                    style: "color: #ffffff; font-size: 16px;",
-                    "Increment +"
-                }
+pub fn App() -> impl View {
+    let count = Signal::new(0i32);
+    view! {
+        Node(style: TypedStyle::new().width_pct(100.0).height_pct(100.0).padding(24.0).gap(16.0)) {
+            Text("Count: {count}", style: TypedStyle::new().font_size(28.0))
+            Button(on_press: move |()| count.update(|n| *n += 1)) {
+                Text("Increment +")
             }
         }
-    }
-}
-
-pub struct CounterModule {
-    surface: DioxusSurface,
-    last_frame: Vec<u8>,
-}
-
-impl NvApp for CounterModule {
-    fn create(surface_id: SurfaceId) -> Self {
-        Self {
-            surface: DioxusSurface::new(surface_id, CounterApp),
-            last_frame: Vec::new(),
-        }
-    }
-
-    fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        let (_, _, bytes) = self.surface.render_frame(frame_id);
-        self.last_frame = bytes;
-        &self.last_frame
-    }
-
-    fn dispatch_events(&mut self, events: NvEventBatchRef<'_>) -> bool {
-        self.surface.dispatch_events_batch(events)
     }
 }
 ```
@@ -171,7 +132,16 @@ Wrap `export_nv_app!` inside a private `mod cdylib_export` behind the `cdylib-ex
 ```rust title="examples/my-app/src/lib.rs"
 #[cfg(feature = "cdylib-export")]
 mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::CounterModule);
+    struct AppSpec;
+
+    impl nativeview::app::ReactiveAppSpec for AppSpec {
+        fn create_surface(surface_id: nativeview::abi::SurfaceId) -> super::ReactiveSurface {
+            super::ReactiveSurface::new(surface_id, super::App::new)
+        }
+    }
+
+    type NativeApp = nativeview::app::ReactiveSurfaceApp<AppSpec>;
+    nativeview::engine::export_nv_app!(NativeApp);
 }
 ```
 ::step{title="Build and launch"}

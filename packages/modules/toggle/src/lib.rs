@@ -1,6 +1,6 @@
 //! Standalone semantic toggle switch capability (`packages/modules/toggle`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`Toggle`]
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`Toggle`]
 //! (`#[derive(NvTable)]`, `nv.toggle`) and [`ToggleRow`]. Carrying `label: Str` directly on the
 //! table lets widget lowerers read all toggle data in O(1) and skip fallback visual children.
 

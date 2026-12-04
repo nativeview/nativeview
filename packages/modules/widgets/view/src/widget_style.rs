@@ -2,7 +2,7 @@
 //!
 //! Attaches `nv.widget.style` directly onto any `nativeview-view` [`nativeview_view::Node`] or
 //! [`nativeview_view::LeafNode`] via `.with(widget_style().accentable().container_relative_shape())`
-//! with zero wrapper views and zero `TableAttr` overhead.
+//! with zero wrapper views.
 
 use nativeview_store::{NodeId, Transaction};
 use nativeview_view::{table_effect, IntoProp, Modifier, MountCx};

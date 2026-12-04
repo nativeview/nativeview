@@ -53,13 +53,13 @@ pub(crate) fn append_stored_entries_to_zip(
     let min_eocd = buf.len().saturating_sub(22 + 65_535);
     let eocd_pos = (min_eocd..=buf.len() - 22)
         .rev()
-        .find(|&pos| u32::from_le_bytes(buf[pos..pos + 4].try_into().unwrap()) == ZIP_EOCD_SIG)
+        .find(|&pos| u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) == ZIP_EOCD_SIG)
         .ok_or_else(|| format!("ZIP EOCD record not found in '{}'", zip_path.display()))?;
 
     let mut total_entries =
-        u32::from(u16::from_le_bytes(buf[eocd_pos + 10..eocd_pos + 12].try_into().unwrap()));
-    let cd_size = u32::from_le_bytes(buf[eocd_pos + 12..eocd_pos + 16].try_into().unwrap()) as usize;
-    let cd_offset = u32::from_le_bytes(buf[eocd_pos + 16..eocd_pos + 20].try_into().unwrap()) as usize;
+        u32::from(u16::from_le_bytes([buf[eocd_pos + 10], buf[eocd_pos + 11]]));
+    let cd_size = u32::from_le_bytes([buf[eocd_pos + 12], buf[eocd_pos + 13], buf[eocd_pos + 14], buf[eocd_pos + 15]]) as usize;
+    let cd_offset = u32::from_le_bytes([buf[eocd_pos + 16], buf[eocd_pos + 17], buf[eocd_pos + 18], buf[eocd_pos + 19]]) as usize;
     if cd_offset + cd_size > eocd_pos {
         return Err(format!("corrupt ZIP central directory in '{}'", zip_path.display()));
     }

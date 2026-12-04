@@ -20,7 +20,7 @@ assert_eq!(heights.len(), tree.len());
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-app`, `nativeview-engine`, `nativeview-i18n`, `nativeview-interop`, `nativeview-reactive`, `nativeview-style`, `nativeview-view`, `nativeview-web-html`, `base64`, `wasm32`-gated `web-sys`, and optional `nativeview-tv` behind the opt-in `spatial-focus` feature (`criterion` is a native-only dev-dependency).
-- **Must NOT depend on**: `dioxus-*`, `nativeview-dioxus`, `skia-safe`, `serde_json`, or `hosts/*`.
+- **Must NOT depend on**: `skia-safe`, `serde_json`, or `hosts/*`.
 
 ## Verification
 

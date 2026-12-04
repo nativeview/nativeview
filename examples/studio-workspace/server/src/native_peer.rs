@@ -5,7 +5,7 @@ use std::io::{self, BufRead as _, Write as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nativeview_sync::{PeerId, RoomId, RoomStatus};
-use nativeview_sync_server::ViewWireSyncTransport as WireSyncTransport;
+use nativeview_sync_server::WireSyncTransport;
 use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{NvWireClientConfig, NvWireTransportKind, NvWireUri, ReconnectConfig};
 

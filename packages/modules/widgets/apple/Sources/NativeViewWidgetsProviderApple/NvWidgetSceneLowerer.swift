@@ -221,7 +221,7 @@ public struct NvWidgetSceneLowerer: Sendable {
 
         style.action = action
 
-        // 2. Core `nv.text` leaf (flattening Dioxus `<text>` elements whose literal lives in child `#text` nodes).
+        // 2. Core `nv.text` leaf (flattening text elements whose literal lives in child `#text` nodes).
         if let textTable = tables.text,
            let row = reader.tableRow(textTable, forNode: node),
            let span = textTable.str(row, NvTables.Text.text),

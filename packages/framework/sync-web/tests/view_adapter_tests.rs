@@ -1,15 +1,14 @@
-#![cfg(feature = "view")]
-//! Integration tests verifying `nativeview-sync-web`'s additive `view` feature (`ViewRoomDriverAdapter`,
-//! `BrowserSyncClock` implementing `nativeview_sync_view::SyncClock`, and `ViewBrowserSyncClient`).
+//! Integration tests verifying `nativeview-sync-web` against `nativeview-sync-view` (`RoomDriverAdapter`,
+//! `BrowserSyncClock` implementing `nativeview_sync_view::SyncClock`, and `BrowserSyncClient`).
 
 use nativeview_sync::{
     OutboundChannel, PeerId, PresenceTickScratch, Room, RoomConfig, RoomId, RoomStatus, SessionId,
     SyncKey,
 };
 use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared, SyncClock};
-use nativeview_sync_web::view::{BrowserSyncClient, BrowserSyncClock, RoomDriverAdapter};
 use nativeview_sync_web::{
-    BrowserCapabilities, DriverAction, DriverIngestResult, WebSyncConfig, WebSyncDriver,
+    BrowserCapabilities, BrowserSyncClient, BrowserSyncClock, DriverAction, DriverIngestResult,
+    RoomDriverAdapter, WebSyncConfig, WebSyncDriver,
 };
 use nativeview_wire_core::{
     NvWireFrame, NvWireFrameRef, NvWireHelloAck, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,

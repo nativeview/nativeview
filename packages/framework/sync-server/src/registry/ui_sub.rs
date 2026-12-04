@@ -1,5 +1,5 @@
 //! Unified UI-session room subscription ([`UiRoomSubscription`]) backed by
-//! [`nativeview_sync::RoomHandle`], shared across Dioxus and `nativeview-view` host sessions.
+//! [`nativeview_sync::RoomHandle`] for `nativeview-view` host sessions.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,10 +27,6 @@ pub struct UiRoomSubscription<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
     needs_presence_resync: Arc<AtomicBool>,
     registry: RoomRegistry<P>,
 }
-
-/// Alias for [`UiRoomSubscription`] used by `feature = "view"` callers.
-#[cfg(feature = "view")]
-pub type ViewUiRoomSubscription<P = AllowAllPolicy> = UiRoomSubscription<P>;
 
 impl<P: RoomPolicy + Send + 'static> UiRoomSubscription<P> {
     /// Commits host records mutated inside this UI session back into the authoritative `Room::doc`,
@@ -114,18 +110,5 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             needs_presence_resync: raw.needs_presence_resync,
             registry: self.clone(),
         })
-    }
-
-    /// Opens an in-process [`ViewUiRoomSubscription`] seeded with `room_id`'s current authoritative
-    /// `SyncDoc` and `PresenceTable` for `nativeview-sync-view` / `ReactiveSurface` host sessions.
-    #[cfg(feature = "view")]
-    #[inline]
-    pub fn open_view_ui_subscription(
-        &self,
-        room_id: RoomId,
-        presence_sub: PresenceSubscription,
-        now_ms: u64,
-    ) -> Result<ViewUiRoomSubscription<P>, SyncServerError> {
-        self.open_ui_subscription(room_id, presence_sub, now_ms)
     }
 }

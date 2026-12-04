@@ -18,7 +18,7 @@ cargo nv doctor
 
 ## `cargo nv inspect`
 
-Runs a Dioxus `rsx!` surface headlessly on `nativeview-backend-headless`, simulates native press events, and dumps the resolved ShadowTree and Flexbox layout rectangles in `< 300 ms` with zero GUI windows.
+Runs a `view!` surface headlessly on `nativeview-backend-headless`, simulates native press events, and dumps the resolved ShadowTree and Flexbox layout rectangles in `< 300 ms` with zero GUI windows.
 
 ```bash title="Headless ShadowTree & layout dump"
 cargo nv inspect
@@ -40,7 +40,7 @@ cargo nv bench --rows 1000 --frames 50 --trace /tmp/nativeview-bench.trace.json
 
 ## `cargo nv dev`
 
-Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`) for any workspace app or standalone `[workspace]` example (such as `packages/modules/camera/example` or `packages/modules/app-scene/example`), sharing `AppSelector`, `AppContext`, `NvSdkRoot`, and `nativeview.toml` with `nv build`/`nv run`. Supports `--skia` desktop preview (auto-packaging a signed macOS `.app` bundle when `nativeview.toml` declares TCC usage descriptions, entitlements, or non-standard `presence`), dual-mode `--web` rebuilds (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA serving on `http://localhost:<web_port>/`), and live `NvWireFrame` device pairing.
+Starts the 2-tier hot-reload daemon (`NV_HOT_PATCH` Tier-1 `view!` text/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`) for any workspace app or standalone `[workspace]` example (such as `packages/modules/camera/example` or `packages/modules/app-scene/example`), sharing `AppSelector`, `AppContext`, `NvSdkRoot`, and `nativeview.toml` with `nv build`/`nv run`. Supports `--skia` desktop preview (auto-packaging a signed macOS `.app` bundle when `nativeview.toml` declares TCC usage descriptions, entitlements, or non-standard `presence`), dual-mode `--web` rebuilds (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA serving on `http://localhost:<web_port>/`), and live `NvWireFrame` device pairing.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |

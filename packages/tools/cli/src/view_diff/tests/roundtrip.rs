@@ -1,4 +1,4 @@
-//! Multi-block / nested `view!` ordinal tests, `RsxWatchCache` dual-dispatch tests, and end-to-end
+//! Multi-block / nested `view!` ordinal tests, `WatchCache` dual-dispatch tests, and end-to-end
 //! `HotPatchIndex` + `NodeStore` roundtrip tests.
 
 use nativeview_engine::HotPatchMsg;
@@ -7,9 +7,9 @@ use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatchView}
 use nativeview_tables::tables::{Layout, TextContent, Typography, Visual, register_core_tables};
 use nativeview_view_syntax::compute_anchor_key;
 
-use crate::rsx_diff::RsxWatchCache;
+use crate::hot_diff::WatchCache;
 
-use super::super::{classify_for_watch, diff_view_source, has_view_macro};
+use super::super::{diff_view_source, has_view_macro};
 use super::expect_tier1;
 
 #[test]
@@ -204,7 +204,7 @@ fn app(items: &[&str]) -> impl View {
 }
 
 #[test]
-fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
+fn watch_cache_batches_view_and_plain_rust_files_atomically() {
     let dir = std::env::temp_dir().join(format!("nv-view-diff-watch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let src_dir = dir.join("src");
@@ -216,29 +216,29 @@ fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
     .expect("write Cargo.toml");
 
     let view_file = src_dir.join("view_ui.rs");
-    let rsx_file = src_dir.join("rsx_ui.rs");
+    let logic_file = src_dir.join("logic.rs");
 
     let view_base = "fn ui() -> impl View {\n    view! { Column(gap: 8.0) { \"Alpha\" } }\n}\n";
-    let rsx_base =
-        "fn legacy() -> Element {\n    rsx! { view { test_id: \"old\", padding: 4.0 } }\n}\n";
+    let logic_base = "fn helper() -> u32 {\n    4\n}\n";
     assert!(has_view_macro(view_base));
-    assert!(!has_view_macro(rsx_base));
+    assert!(!has_view_macro(logic_base));
 
     std::fs::write(&view_file, view_base).expect("write view_ui.rs");
-    std::fs::write(&rsx_file, rsx_base).expect("write rsx_ui.rs");
+    std::fs::write(&logic_file, logic_base).expect("write logic.rs");
 
-    let mut cache = RsxWatchCache::new();
+    let mut cache = WatchCache::new();
     cache.seed_dir(&src_dir);
 
     let view_v1 = view_base.replace("\"Alpha\"", "\"Beta\"");
-    let rsx_v1 = rsx_base.replace("padding: 4.0", "padding: 12.0");
+    // Comment-only edits outside `view!` are NoOp and never force a rebuild.
+    let logic_v1 = logic_base.replace("    4\n", "    4 // answer\n");
     std::fs::write(&view_file, &view_v1).expect("edit view_ui.rs");
-    std::fs::write(&rsx_file, &rsx_v1).expect("edit rsx_ui.rs");
+    std::fs::write(&logic_file, &logic_v1).expect("edit logic.rs");
 
     let batch = cache
-        .classify_batch_with(&[view_file.clone(), rsx_file.clone()], 2, classify_for_watch)
-        .expect("mixed view! + rsx! Tier-1 batch");
-    assert_eq!(batch.len(), 2);
+        .classify_batch(&[view_file.clone(), logic_file.clone()], 2)
+        .expect("view! Tier-1 + comment-only NoOp batch");
+    assert_eq!(batch.len(), 1);
 
     let expected_key = compute_anchor_key("src/view_ui.rs", 0, &[0, 0]).0;
     let HotPatchMsg::TemplatePatch {
@@ -258,14 +258,14 @@ fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
     );
 
     let noop = cache
-        .classify_batch_with(std::slice::from_ref(&view_file), 3, classify_for_watch)
+        .classify_batch(std::slice::from_ref(&view_file), 3)
         .expect("unchanged save is NoOp");
     assert!(noop.is_empty());
 
     let view_v2 = view_v1.replace("\"Beta\"", "\"Gamma\"");
     std::fs::write(&view_file, &view_v2).expect("edit view_ui.rs v2");
     let batch2 = cache
-        .classify_batch_with(std::slice::from_ref(&view_file), 4, classify_for_watch)
+        .classify_batch(std::slice::from_ref(&view_file), 4)
         .expect("second view! edit");
     let HotPatchMsg::TemplatePatch {
         text_replacements, ..
@@ -280,16 +280,16 @@ fn watch_cache_dual_dispatch_handles_view_and_rsx_files_atomically() {
 
     // Failed sibling Tier-2 edit leaves baselines untouched (atomic rollback).
     let view_v3 = view_v2.replace("gap: 8.0", "gap: 16.0");
-    let rsx_broken = "fn legacy() -> Element { let x = 1; rsx! { view { padding: 12.0 } } }\n";
+    let logic_changed = "fn helper() -> u32 {\n    12\n}\n";
     std::fs::write(&view_file, &view_v3).expect("edit view_ui.rs v3");
-    std::fs::write(&rsx_file, rsx_broken).expect("break rsx_ui.rs");
+    std::fs::write(&logic_file, logic_changed).expect("change logic.rs");
     assert!(
         cache
-            .classify_batch_with(&[view_file.clone(), rsx_file.clone()], 5, classify_for_watch)
+            .classify_batch(&[view_file.clone(), logic_file.clone()], 5)
             .is_err()
     );
     let recovered = cache
-        .classify_batch_with(std::slice::from_ref(&view_file), 6, classify_for_watch)
+        .classify_batch(std::slice::from_ref(&view_file), 6)
         .expect("view_file baseline preserved after failed sibling");
     assert_eq!(recovered.len(), 1);
 

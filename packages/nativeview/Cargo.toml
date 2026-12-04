@@ -229,15 +229,15 @@ nativeview-i18n = { workspace = true, optional = true }
 nativeview-mdx = { workspace = true, optional = true }
 nativeview-query = { workspace = true, optional = true }
 nativeview-query-view = { workspace = true, optional = true }
-nativeview-router = { version = "0.1.0", path = "../framework/router", default-features = false, features = ["view"], optional = true }
+nativeview-router = { version = "0.1.0", path = "../framework/router", optional = true }
 nativeview-rpc = { workspace = true, optional = true }
 nativeview-rpc-wire = { workspace = true, optional = true }
 nativeview-server = { workspace = true, optional = true }
-nativeview-ssr = { version = "0.1.0", path = "../framework/ssr", default-features = false, features = ["view"], optional = true }
+nativeview-ssr = { version = "0.1.0", path = "../framework/ssr", optional = true }
 nativeview-sync = { workspace = true, optional = true }
 nativeview-sync-view = { workspace = true, optional = true }
-nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server", default-features = false, features = ["view"], optional = true }
-nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", default-features = false, features = ["view"], optional = true }
+nativeview-sync-server = { version = "0.1.0", path = "../framework/sync-server", optional = true }
+nativeview-sync-web = { version = "0.1.0", path = "../framework/sync-web", optional = true }
 nativeview-timer = { workspace = true, optional = true }
 nativeview-ui = { workspace = true, optional = true }
 

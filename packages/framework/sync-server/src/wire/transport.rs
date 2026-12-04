@@ -1,23 +1,17 @@
-//! Native `ReconnectingWireClient` transport adapters ([`WireSyncTransport`] under `feature = "dioxus"`
-//! and [`ViewWireSyncTransport`] under `feature = "view"`) binding a `RoomHandle` to a live
+//! Native `ReconnectingWireClient` transport adapter ([`WireSyncTransport`]) binding a `RoomHandle`
+//! to a live
 //! QUIC / WebTransport / WSS [`crate::SyncWireServer`].
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_interop::crdt::MAX_WIRE_BYTES;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_sync::{PresenceOp, SyncError, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire::{
     NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,
     WireInboundItem, WireWakeCallback,
 };
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireKind, NvWireUri};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::SyncServerError;
 
 /// Counters returned by one transport `pump` call.
@@ -31,7 +25,6 @@ pub struct TransportPumpStats {
     pub reconnected: bool,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 trait TransportRoomHandle {
     fn connect(&self);
     fn on_reconnect(&self);
@@ -46,7 +39,6 @@ trait TransportRoomHandle {
     fn clear_outbound_callback(&self, token: u64);
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl TransportRoomHandle for nativeview_sync::RoomHandle {
     fn connect(&self) {
         let _ = self.with_client_mut(|c| c.connect());
@@ -90,7 +82,6 @@ impl TransportRoomHandle for nativeview_sync::RoomHandle {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 struct WireSyncTransportInner<R: TransportRoomHandle> {
     client: Option<ReconnectingWireClient>,
     room: R,
@@ -102,7 +93,6 @@ struct WireSyncTransportInner<R: TransportRoomHandle> {
     sync_buf: Vec<u8>,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
     fn connect_sync(
         room: R,
@@ -283,7 +273,6 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<R: TransportRoomHandle> Drop for WireSyncTransportInner<R> {
     fn drop(&mut self) {
         self.room.clear_outbound_callback(self.outbound_cb_token);
@@ -293,7 +282,6 @@ impl<R: TransportRoomHandle> Drop for WireSyncTransportInner<R> {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 macro_rules! impl_wire_transport_wrapper {
     ($(#[$meta:meta])* $name:ident, $room:ty) => {
         $(#[$meta])*
@@ -411,14 +399,9 @@ macro_rules! impl_wire_transport_wrapper {
     };
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl_wire_transport_wrapper!(
     /// Native CRDT multiplayer transport adapter connecting a [`nativeview_sync::RoomHandle`]
     /// over [`ReconnectingWireClient`].
     WireSyncTransport,
     nativeview_sync::RoomHandle
 );
-
-/// Alias for [`WireSyncTransport`] used by `feature = "view"` callers.
-#[cfg(feature = "view")]
-pub type ViewWireSyncTransport = WireSyncTransport;

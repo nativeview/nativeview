@@ -14,7 +14,7 @@ use nativeview_abi::{
     NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
 use nativeview_engine::{
-    hot_patch_template_key, BackendApplyStats, BackendError, FrameProfiler, FrameTiming,
+    BackendApplyStats, BackendError, FrameProfiler, FrameTiming,
     HotPatchMsg, LayoutRect, NvApp, StoreBackend, StoreWireReplica, SurfaceRunner, Viewport,
     HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
@@ -30,7 +30,7 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
         (
             HotPatchMsg::TemplatePatch {
                 generation: 42,
-                template_key: hot_patch_template_key("card.rs", 0),
+                template_key: nativeview_abi::xxh64(b"card.rs#0", 0),
                 node_path: vec![0, 1],
                 target_test_id: None,
                 row_patch_words: vec![0],
@@ -270,7 +270,7 @@ fn export_nv_app_routes_hot_patches_handles_nulls_and_defaults() {
         // Valid TemplatePatch NV_HOT_PATCH v2 frame routes cleanly -> returns 1.
         let valid_patch = HotPatchMsg::TemplatePatch {
             generation: 1,
-            template_key: hot_patch_template_key("root.rs", 0),
+            template_key: nativeview_abi::xxh64(b"root.rs#0", 0),
             node_path: vec![0],
             target_test_id: None,
             row_patch_words: vec![0],

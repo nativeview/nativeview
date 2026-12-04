@@ -17,15 +17,9 @@ use nativeview_wire_core::NvWireKind;
 use tokio::sync::{mpsc, watch};
 
 use super::dispatch::WireDispatchCtx;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use super::thin_client::attach_thin_client_session;
 use super::thin_client::{retry_thin_client_keyframes, ThinSessionsState};
-#[cfg(any(feature = "dioxus", feature = "view"))]
-use crate::host_session::HostAppFactoryKind;
-#[cfg(feature = "dioxus")]
 use crate::host_session::UiHostAppFactory;
-#[cfg(feature = "view")]
-use crate::host_session::ViewUiHostAppFactory;
 use crate::host_session::{UiHostControl, UiHostPool, DEFAULT_UI_HOST_CHANNEL_CAP};
 use crate::registry::{current_epoch_ms, RoomRegistry, SyncPresenceTickScratch};
 use crate::SyncServerError;
@@ -44,16 +38,9 @@ pub struct PeerConnectInfo {
 }
 
 /// Optional callback deciding whether a newly connected wire peer should receive a live server-side
-/// Dioxus `NvWireProjection` thin-client UI session (returning `Some((room_id, app_factory))`).
-#[cfg(feature = "dioxus")]
+/// `nativeview-view` `NvWireProjection` thin-client UI session.
 pub type ThinClientSelector =
     Arc<dyn Fn(&PeerConnectInfo) -> Option<(RoomId, UiHostAppFactory)> + Send + Sync>;
-
-/// Optional callback deciding whether a newly connected wire peer should receive a live server-side
-/// zero-Dioxus `nativeview-view` `NvWireProjection` thin-client UI session.
-#[cfg(feature = "view")]
-pub type ViewThinClientSelector =
-    Arc<dyn Fn(&PeerConnectInfo) -> Option<(RoomId, ViewUiHostAppFactory)> + Send + Sync>;
 
 /// Configuration for [`SyncWireServer`].
 #[derive(Clone)]
@@ -61,10 +48,7 @@ pub struct SyncWireServerConfig {
     pub presence_tick_interval: Duration,
     pub presence_scratch_peers: usize,
     pub ui_session_output_cap: usize,
-    #[cfg(feature = "dioxus")]
     pub thin_client_selector: Option<ThinClientSelector>,
-    #[cfg(feature = "view")]
-    pub view_thin_client_selector: Option<ViewThinClientSelector>,
 }
 
 impl Default for SyncWireServerConfig {
@@ -73,10 +57,7 @@ impl Default for SyncWireServerConfig {
             presence_tick_interval: Duration::from_millis(DEFAULT_PRESENCE_TICK_MS),
             presence_scratch_peers: 256,
             ui_session_output_cap: DEFAULT_UI_HOST_CHANNEL_CAP,
-            #[cfg(feature = "dioxus")]
             thin_client_selector: None,
-            #[cfg(feature = "view")]
-            view_thin_client_selector: None,
         }
     }
 }
@@ -87,12 +68,9 @@ impl core::fmt::Debug for SyncWireServerConfig {
         s.field("presence_tick_interval", &self.presence_tick_interval)
             .field("presence_scratch_peers", &self.presence_scratch_peers)
             .field("ui_session_output_cap", &self.ui_session_output_cap);
-        #[cfg(feature = "dioxus")]
-        s.field("has_thin_client_selector", &self.thin_client_selector.is_some());
-        #[cfg(feature = "view")]
         s.field(
             "has_view_thin_client_selector",
-            &self.view_thin_client_selector.is_some(),
+            &self.thin_client_selector.is_some(),
         );
         s.finish()
     }
@@ -104,48 +82,17 @@ impl SyncWireServerConfig {
         self
     }
 
-    #[cfg(feature = "dioxus")]
     pub fn with_thin_client_selector(mut self, selector: ThinClientSelector) -> Self {
         self.thin_client_selector = Some(selector);
         self
     }
 
-    #[cfg(feature = "view")]
-    pub fn with_view_thin_client_selector(mut self, selector: ViewThinClientSelector) -> Self {
-        self.view_thin_client_selector = Some(selector);
-        self
+    fn select_thin_client(&self, info: &PeerConnectInfo) -> Option<(RoomId, UiHostAppFactory)> {
+        self.thin_client_selector.as_ref().and_then(|sel| sel(info))
     }
 
-    #[cfg(any(feature = "dioxus", feature = "view"))]
-    fn select_thin_client(&self, info: &PeerConnectInfo) -> Option<(RoomId, HostAppFactoryKind)> {
-        #[cfg(feature = "view")]
-        if let Some(sel) = &self.view_thin_client_selector
-            && let Some((room_id, factory)) = sel(info)
-        {
-            return Some((room_id, HostAppFactoryKind::View(factory)));
-        }
-        #[cfg(feature = "dioxus")]
-        if let Some(sel) = &self.thin_client_selector
-            && let Some((room_id, factory)) = sel(info)
-        {
-            return Some((room_id, HostAppFactoryKind::Dioxus(factory)));
-        }
-        let _ = info;
-        None
-    }
-
-    #[cfg(any(feature = "dioxus", feature = "view"))]
     fn has_any_thin_selector(&self) -> bool {
-        let mut any = false;
-        #[cfg(feature = "dioxus")]
-        {
-            any |= self.thin_client_selector.is_some();
-        }
-        #[cfg(feature = "view")]
-        {
-            any |= self.view_thin_client_selector.is_some();
-        }
-        any
+        self.thin_client_selector.is_some()
     }
 }
 
@@ -266,7 +213,6 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                             .unwrap_or_else(|e| e.into_inner())
                             .connected
                             .insert(session_id);
-                        #[cfg(any(feature = "dioxus", feature = "view"))]
                         if config.has_any_thin_selector()
                             && let Some(pool) = &ui_pool
                         {
@@ -296,8 +242,6 @@ async fn run_sync_wire_loop<P: RoomPolicy + Send + 'static>(
                                 });
                             }
                         }
-                        #[cfg(not(any(feature = "dioxus", feature = "view")))]
-                        let _ = (transport, bearer_token, client_capabilities, upgrade_context, &ui_pool);
                     }
                     NvWireServerEvent::Frame { session_id, frame, .. } => {
                         let now_ms = current_epoch_ms();

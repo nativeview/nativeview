@@ -402,8 +402,6 @@ fn probe_workspace(plan: &ModulePlan) -> PathBuf {
         }
     };
     absolutize(workspace["dependencies"].as_table_mut().expect("deps"));
-    // The `[patch]`ed crates (Dioxus) are outside the probe crates' graph.
-    manifest.remove("patch");
     let deps = manifest["workspace"]["dependencies"].as_table_mut().expect("deps");
     for f in module_files(plan).filter(|f| f.rel.ends_with("/Cargo.toml")) {
         let package: toml::Table = f.content.parse().expect("toml");

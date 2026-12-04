@@ -342,7 +342,7 @@ impl SurfaceMountCtx {
     }
 }
 
-/// Route-keyed multi-surface reactive application trait mirroring `DioxusMultiSurfaceApp`.
+/// Route-keyed multi-surface reactive application trait.
 pub trait ReactiveMultiSurfaceApp: Sized + 'static {
     /// Builds the root [`AnyView`] for the surface described by `ctx`.
     fn mount_surface(ctx: SurfaceMountCtx) -> AnyView;

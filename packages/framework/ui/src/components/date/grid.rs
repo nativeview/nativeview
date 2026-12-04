@@ -49,6 +49,16 @@ pub struct DateConstraints {
 }
 
 impl DateConstraints {
+    /// Replaces `min_date` / `max_date` (keeping `disabled_predicate`); returns `true` when the
+    /// bounds changed so the caller reconciles focus and selection.
+    #[inline]
+    pub fn set_bounds(&mut self, min_date: Option<CalendarDate>, max_date: Option<CalendarDate>) -> bool {
+        let changed = self.min_date != min_date || self.max_date != max_date;
+        self.min_date = min_date;
+        self.max_date = max_date;
+        changed
+    }
+
     #[inline]
     pub fn is_out_of_bounds(&self, date: CalendarDate) -> bool {
         self.min_date.is_some_and(|min| date < min) || self.max_date.is_some_and(|max| date > max)

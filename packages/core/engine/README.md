@@ -20,7 +20,7 @@ assert!(vp.scale_factor > 0.0);
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-tables`, `serde`, and non-`wasm32` `libloading`.
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, runtime `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, runtime `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

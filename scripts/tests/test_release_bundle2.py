@@ -179,7 +179,7 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
 
         # P1-4: Stage 1 uses --strict and --full.
         self.assertIn('scripts/check-release-versions.py --version "$VERSION" --strict', self.wf_text)
-        self.assertIn("scripts/check-upstream-dioxus.sh --full", self.wf_text)
+        self.assertNotIn("check-upstream-dioxus", self.wf_text)
 
         # P1-5: Maven probes all 6 critical coordinates and uses 35 min timeout + SKIP_MAVEN_UPLOAD guard.
         for coord in (
@@ -333,12 +333,10 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertIn("scripts/check-release-versions.py", stage1_text)
         self.assertIn("cargo xtask codegen abi --check", stage1_text)
         self.assertIn("cargo fetch --locked", stage1_text)
-        self.assertIn("scripts/check-upstream-dioxus.sh", stage1_text)
         self.assertIn("cargo package --locked -p", stage1_text)
         self.assertNotIn("--no-verify", stage1_text)
         for crate in (
             "nativeview-abi-macros",
-            "nativeview-dioxus-macros",
             "nativeview-hash",
             "nativeview-i18n",
             "nativeview-module-build",

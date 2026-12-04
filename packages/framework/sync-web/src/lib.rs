@@ -14,10 +14,7 @@ pub mod driver;
 mod js_transport;
 
 pub use browser::{detect_browser_capabilities, BrowserSyncClock};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 pub use browser::BrowserSyncClient;
-#[cfg(feature = "view")]
-pub use browser::ViewBrowserSyncClient;
 pub use config::{
     ActiveTransportKind, BrowserCapabilities, ReconnectBackoff, WebSyncConfig, WebSyncError,
     DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_HEARTBEAT_INTERVAL_MS, DEFAULT_HEARTBEAT_TIMEOUT_MS,
@@ -28,14 +25,3 @@ pub use driver::{
     DriverAction, DriverIngestResult, DriverPhase, RoomDriverAdapter, WebSyncDriver,
     PRESENCE_WIRE_BUF_LEN,
 };
-#[cfg(feature = "view")]
-pub use driver::ViewRoomDriverAdapter;
-
-/// Ergonomic `nativeview-sync-view` adapter namespace (`feature = "view"`).
-#[cfg(feature = "view")]
-pub mod view {
-    pub use crate::browser::{
-        detect_browser_capabilities, BrowserSyncClock, ViewBrowserSyncClient as BrowserSyncClient,
-    };
-    pub use crate::driver::ViewRoomDriverAdapter as RoomDriverAdapter;
-}

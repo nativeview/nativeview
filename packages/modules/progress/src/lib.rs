@@ -1,6 +1,6 @@
 //! Standalone progress indicator capability (`packages/modules/progress`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`Progress`]
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`Progress`]
 //! (`#[derive(NvTable)]`, `nv.progress`), [`ProgressRow`], and deterministic `fraction_at`
 //! evaluation for determinate, indeterminate, and timer-interval progress.
 
@@ -109,7 +109,7 @@ impl ProgressRef<'_> {
 }
 
 /// Authored values of one [`Progress`] row, compared by value (with bitwise `f32` equality so
-/// `NaN` values still short-circuit `TableAttr` diffing) for zero-churn table writes.
+/// `NaN` values still short-circuit reactive prop diffing) for zero-churn table writes.
 #[derive(Debug, Clone, Copy)]
 pub struct ProgressRow {
     pub value: f32,
@@ -275,7 +275,7 @@ mod tests {
             ..ProgressRow::default()
         };
         let nan_b = nan_a;
-        assert_eq!(nan_a, nan_b, "identical NaN ProgressRows must compare equal for TableAttr caching");
+        assert_eq!(nan_a, nan_b, "identical NaN ProgressRows must compare equal for reactive prop caching");
         let finite = ProgressRow { value: 0.25, ..ProgressRow::default() };
         assert_ne!(nan_a, finite);
     }

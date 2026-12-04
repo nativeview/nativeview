@@ -367,36 +367,6 @@
       "ops_per_sec": 15371.692,
       "tolerance_pct": 15.0
     },
-    "rust::dioxus/incremental_state_update_diff": {
-      "name": "dioxus/incremental_state_update_diff",
-      "group": "dioxus",
-      "unit": "ns",
-      "direction": "lower_is_better",
-      "value": 930.795,
-      "median": 930.795,
-      "ops_per_sec": 1074350.421,
-      "tolerance_pct": 15.0
-    },
-    "rust::dioxus/initial_frame_render": {
-      "name": "dioxus/initial_frame_render",
-      "group": "dioxus",
-      "unit": "ns",
-      "direction": "lower_is_better",
-      "value": 6834.888,
-      "median": 6834.888,
-      "ops_per_sec": 146308.176,
-      "tolerance_pct": 15.0
-    },
-    "rust::dioxus/tier1_hot_patch_apply": {
-      "name": "dioxus/tier1_hot_patch_apply",
-      "group": "dioxus",
-      "unit": "ns",
-      "direction": "lower_is_better",
-      "value": 1330.104,
-      "median": 1330.104,
-      "ops_per_sec": 751820.91,
-      "tolerance_pct": 15.0
-    },
     "rust::interop/channel_bus/publish_subscribers/1": {
       "name": "interop/channel_bus/publish_subscribers/1",
       "group": "interop/channel_bus",

@@ -4,8 +4,8 @@
 use nativeview_view_syntax::{is_macro_rules_at, ByteSpan, Lex, ParsedViewCall, Tok};
 
 /// Zero-allocation byte scan checking whether `view` (as a standalone identifier, not preceded by
-/// `.`) followed by `!` and `{`, `(`, or `[` appears anywhere in `src`. Rejects `rsx! { view { } }`
-/// and `obj.view! { }` immediately without lexing.
+/// `.`) followed by `!` and `{`, `(`, or `[` appears anywhere in `src`. Rejects `obj.view! { }`
+/// immediately without lexing.
 pub(super) fn may_contain_view_macro(src: &str) -> bool {
     let bytes = src.as_bytes();
     let len = bytes.len();
@@ -49,29 +49,6 @@ pub(super) fn lex_has_view_macro(lex: &Lex<'_>) -> bool {
         if lex.is_ident(pos, "view")
             && lex.is_punct(pos + 1, b'!')
             && matches!(lex.punct_byte(pos + 2), Some(b'{' | b'(' | b'['))
-            && lex.close(pos + 2) < end
-            && !(pos > 0 && lex.is_punct(pos - 1, b'.'))
-        {
-            return true;
-        }
-        pos += 1;
-    }
-    false
-}
-
-/// Returns `true` iff `lex` contains at least one `rsx! { ... }` macro invocation outside
-/// `macro_rules!` definitions, comments, string literals, and `.rsx!` positions.
-pub(super) fn lex_has_rsx_macro(lex: &Lex<'_>) -> bool {
-    let end = lex.len();
-    let mut pos = 0usize;
-    while pos + 2 < end {
-        if let Some(after) = is_macro_rules_at(lex, pos, end) {
-            pos = after;
-            continue;
-        }
-        if lex.is_ident(pos, "rsx")
-            && lex.is_punct(pos + 1, b'!')
-            && lex.is_punct(pos + 2, b'{')
             && lex.close(pos + 2) < end
             && !(pos > 0 && lex.is_punct(pos - 1, b'.'))
         {

@@ -57,7 +57,7 @@ def _create_full_synthetic_repo(root: Path, version: str) -> None:
 resolver = "2"
 members = [
     "packages/core/hash",
-    "packages/core/dioxus",
+    "packages/core/view",
     "packages/tools/test-support",
 ]
 
@@ -69,7 +69,7 @@ edition = "2024"
 nativeview = {{ version = "{version}", path = "packages/nativeview" }}
 nativeview-test-support = {{ path = "packages/tools/test-support" }}
 nativeview-hash = {{ version = "{version}", path = "packages/core/hash" }}
-nativeview-dioxus = {{ version = "{version}", path = "packages/core/dioxus", default-features = false }}
+nativeview-view = {{ version = "{version}", path = "packages/core/view", default-features = false }}
 serde = "1.0.229"
 """,
         encoding="utf-8",
@@ -81,9 +81,9 @@ serde = "1.0.229"
             '[package]\nname = "nativeview-hash"\nversion.workspace = true\n',
         ),
         (
-            "packages/core/dioxus/Cargo.toml",
+            "packages/core/view/Cargo.toml",
             f"""[package]
-name = "nativeview-dioxus"
+name = "nativeview-view"
 version.workspace = true
 
 [dependencies]
@@ -311,7 +311,7 @@ class BumpVersionTest(unittest.TestCase):
                 self.assertIn(f'nativeview-hash = {{ version = "{target_ver}", path = "packages/core/hash" }}', root_cargo)
                 self.assertIn('serde = "1.0.229"', root_cargo)
 
-                member_cargo = (root / "packages/core/dioxus/Cargo.toml").read_text(encoding="utf-8")
+                member_cargo = (root / "packages/core/view/Cargo.toml").read_text(encoding="utf-8")
                 self.assertIn(
                     f'nativeview-hash = {{ version = "{target_ver}", path = "../hash", default-features = false }}',
                     member_cargo,

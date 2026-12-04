@@ -495,7 +495,7 @@ async function run() {
     // Screenshot 1: Landing Desktop Dark (1440x900)
     await cdp.capturePng(path.join(shotsDir, "landing-desktop-dark.png"));
 
-    // Interactive Hero Preview Card checks (Live UI increment -> RSX Code -> Binary IR -> Live UI)
+    // Interactive Hero Preview Card checks (Live UI increment -> view! Code -> Binary IR -> Live UI)
     await cdp.eval(`document.querySelector('[data-testid="hero-live-inc"]').click()`);
     await cdp.waitFor(
       `document.querySelector('[data-testid="hero-live-count"]')?.textContent?.includes("Count: 4")`,
@@ -503,7 +503,7 @@ async function run() {
       "hero live counter increment"
     );
     await cdp.eval(`document.querySelector('[data-testid="hero-tab-code"]').click()`);
-    await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-code"]')`, 4000, "hero RSX Code tab");
+    await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-code"]')`, 4000, "hero view! Code tab");
     await cdp.eval(`document.querySelector('[data-testid="hero-tab-ir"]').click()`);
     await cdp.waitFor(
       `document.querySelector('[data-testid="hero-panel-ir"]')?.textContent?.includes("Count: 4")`,
@@ -512,7 +512,7 @@ async function run() {
     );
     await cdp.eval(`document.querySelector('[data-testid="hero-tab-live"]').click()`);
     await cdp.waitFor(`!!document.querySelector('[data-testid="hero-panel-live"]')`, 4000, "hero Live UI restore");
-    console.log("    ✓ Hero Preview Card tabs (Live UI -> RSX Code -> Binary IR) verified");
+    console.log("    ✓ Hero Preview Card tabs (Live UI -> view! Code -> Binary IR) verified");
 
     // Theme toggle Dark -> Light -> Screenshot 2 -> Dark
     await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-light"]').click()`);

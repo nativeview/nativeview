@@ -1,4 +1,4 @@
-dioxus-rsx = "Dioxus RSX & Signals"
+view-signals = "view! & Signals"
 ui-components = { title = "UI Components (nativeview-ui)", badge = "15" }
 routing = "Routing (nativeview-router)"
 native-sdk = "Host Capabilities (packages/modules)"

@@ -10,7 +10,7 @@ order: 1
 
 1. **Host ABI data (`cargo nv codegen abi`)** — Renders the colocated `#[derive(NvAbi)]` descriptors and the core `TableDesc`s through Askama templates into 15 gitignored files across C, Swift, Java, Dart, and TypeScript, next to the static `packages/core/host-*` runtimes.
 2. **Nitro-style 6-target Hybrid FFI (`cargo nv codegen hybrid`)** — Parses declarative Rust `#[nv_hybrid_*]` specs and emits direct binary FFI bindings for `rust`, `cpp`, `swift`, `kotlin`, `dart`, and `ts`.
-3. **React Native Import (`cargo nv codegen import-rn`)** — Parses RN Fabric `*NativeComponent.{ts,js}` and TurboModule `Native*.{ts,js}` specs (TypeScript or Flow) into zero-JS Rust `nativeview-dioxus` bindings, plus a std-only C++20 TurboModule host interface for TurboModules.
+3. **React Native Import (`cargo nv codegen import-rn`)** — Parses RN Fabric `*NativeComponent.{ts,js}` and TurboModule `Native*.{ts,js}` specs (TypeScript or Flow) into zero-JS Rust `nativeview-abi` props/event bindings, plus a std-only C++20 TurboModule host interface for TurboModules.
 4. **6-Target Component Export (`cargo nv codegen export`)** — Exports `#[nv_hybrid_view]` traits from a Rust `#[nativeview_hybrid_spec]` file into drop-in wrappers for React Native Fabric, Nitro UI, Web (Custom Element + React `.tsx`), SwiftUI, Jetpack Compose, and Flutter.
 
 ## Single-Source Core & Scene ABI (`--check` Lock)
@@ -47,7 +47,7 @@ cargo nv codegen import-rn path/to/MapViewNativeComponent.ts --out generated/imp
 
 The parser handles both TypeScript and Flow syntax, resolves re-export wrapper files automatically, and emits:
 
-- A typed Rust `nativeview-dioxus` component writing `nativeview_abi::RawPropValue` directly into `CommandBuffer`s.
+- A typed Rust props struct with a binary `NvBinValue` encoder and a typed event decoder.
 - For TurboModules, a std-only C++20 pure-virtual host interface (`<module>_turbomodule_host.generated.hpp`) that a native host implements. Components get Rust bindings only: there is no Fabric adapter.
 
 ## 6-Target Export (`export`)

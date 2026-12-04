@@ -353,7 +353,7 @@ void test_read_node_seals_floats() {
   CHECK(shape(0.0f, 0.0f, 0.0f, 0.0f, false, 40.0f, 30.0f, 99.0f).radius == 15.0f);  // clamped to the box
 }
 
-/// A text node with inline text children (Dioxus `text { "Count: " {b} }`) compiles into one
+/// A text node with inline text children (a `Text` with interpolated children) compiles into one
 /// multi-run paragraph on the root (`NodeKind::Text`), while its inline children carry
 /// `NV_NODE_ROW_FLAG_INLINE` and own zero layout boxes.
 void test_text_wrappers_are_containers() {

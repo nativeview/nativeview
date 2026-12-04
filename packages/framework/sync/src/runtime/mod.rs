@@ -267,7 +267,7 @@ pub struct SyncRoomRuntime {
 /// Ergonomic alias for [`SyncRoomRuntime`].
 pub type SyncRuntime = SyncRoomRuntime;
 
-/// Cloneable, `PartialEq` room handle shared across `nativeview-sync-dioxus`,
+/// Cloneable, `PartialEq` room handle shared across
 /// `nativeview-sync-view`, `nativeview-sync-web`, and `nativeview-sync-server`.
 #[derive(Clone)]
 pub struct RoomHandle(pub(crate) Shared<SyncRoomRuntime>);

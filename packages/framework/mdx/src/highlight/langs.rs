@@ -28,7 +28,6 @@ impl Language {
         const TABLE: &[(&str, Language)] = &[
             ("rs", Language::Rust),
             ("rust", Language::Rust),
-            ("rsx", Language::Rust),
             ("c", Language::Cpp),
             ("h", Language::Cpp),
             ("cpp", Language::Cpp),

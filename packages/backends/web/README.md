@@ -21,7 +21,7 @@ assert_eq!(backend.viewport().width, 1024.0);
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `nativeview-store`, `base64`, and `wasm32`-gated `wasm-bindgen`/`web-sys`.
-- **Must NOT depend on**: `dioxus*`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

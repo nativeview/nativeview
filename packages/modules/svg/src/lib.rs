@@ -57,7 +57,7 @@ pub struct Svg {
 }
 
 /// The authored values of one [`Svg`] row, compared by value: pass it to a value-keyed writer
-/// (`table_attr::<Svg, _>(SvgRow { .. }, SvgRow::write)`) so unchanged pictures are never
+/// (`table_effect(SvgRow { .. }, |tx, n, row| SvgRow::write(tx, n, row))`) so unchanged pictures are never
 /// re-encoded or re-interned across renders.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SvgRow {

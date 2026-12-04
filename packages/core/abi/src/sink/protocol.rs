@@ -318,7 +318,7 @@ pub fn decode_async_opt_payload<T, E>(
 }
 
 /// Process-wide monotonic generator for `LocalAsyncTable` request IDs so multiple
-/// `LocalAsyncTable` instances within the same app or `.dylib` (e.g., `DioxusSurface` +
+/// `LocalAsyncTable` instances within the same app or `.dylib` (e.g., `ReactiveSurface` +
 /// app-level host services, or rebuilt surfaces) never emit colliding `local_req_id` values.
 static NEXT_LOCAL_REQ_ID: AtomicU64 = AtomicU64::new(1);
 

@@ -178,7 +178,7 @@ fn resolved_non_dev_chains<'g>(
 /// 3. Runtime `axum` coupling in `packages/framework/http-*`, `packages/framework/rpc-*`, and the
 ///    `packages/framework/ssr` orchestrator (dev-only allowed).
 /// 4. Runtime/UI/platform crates (`wstd`, `tokio`, `hyper`, `hyper-util`, `axum`, `tower`,
-///    `tower-service`, `mio`, `dioxus-core`, `dioxus`, `web-sys`, `wasm-bindgen`) in sans-I/O
+///    `tower-service`, `mio`, `web-sys`, `wasm-bindgen`) in sans-I/O
 ///    crates (`rpc`, `server`, `query`, `examples/fullstack-issues/api`) and in
 ///    `packages/framework/http-wasip2` (edge WASI P2 adapter must stay zero-tokio/hyper/wstd).
 pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation> {
@@ -218,10 +218,10 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
         let is_http_wasip2 = dir == "packages/framework/http-wasip2";
         let is_rpc_ext = dir.starts_with("packages/framework/rpc-");
         let is_sync_ext = dir.starts_with("packages/framework/sync-");
-        let is_sync_dioxus = dir == "packages/framework/sync-dioxus";
+        let is_sync_view = dir == "packages/framework/sync-view";
         let is_sync_web = dir == "packages/framework/sync-web";
         let is_ssr_orchestrator = dir == "packages/framework/ssr";
-        let is_query_ui = dir == "packages/framework/query-dioxus";
+        let is_query_ui = dir == "packages/framework/query-view";
         let is_sans_io = matches!(
             dir.as_str(),
             "packages/framework/rpc"
@@ -290,8 +290,6 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     | "async-std"
                     | "tungstenite"
                     | "tokio-tungstenite"
-                    | "dioxus-core"
-                    | "dioxus"
                     | "web-sys"
                     | "wasm-bindgen"
             );
@@ -316,7 +314,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                         pkg.name()
                     ),
                 ));
-            } else if is_sync_dioxus
+            } else if is_sync_view
                 && matches!(
                     dep_name,
                     "wstd"
@@ -342,7 +340,7 @@ pub fn check_framework_rpc_server_purity(graph: &PackageGraph) -> Vec<Violation>
                     1,
                     chain.join(" -> "),
                     format!(
-                        "Portable Dioxus sync bridge `{}` must not depend on `{dep_name}`",
+                        "Portable sync bridge `{}` must not depend on `{dep_name}`",
                         pkg.name()
                     ),
                 ));
@@ -413,19 +411,19 @@ pub fn workspace_has_sync_crate(graph: &PackageGraph) -> bool {
         .any(|pkg| workspace_rel_dir(&pkg).as_deref() == Some("packages/framework/sync"))
 }
 
-/// Returns `true` iff `packages/framework/sync-dioxus` and `packages/framework/sync-web` are both
+/// Returns `true` iff `packages/framework/sync-view` and `packages/framework/sync-web` are both
 /// registered workspace members in `graph`.
-pub fn workspace_has_sync_dioxus_and_web_crates(graph: &PackageGraph) -> bool {
-    let mut has_dioxus = false;
+pub fn workspace_has_sync_view_and_web_crates(graph: &PackageGraph) -> bool {
+    let mut has_view = false;
     let mut has_web = false;
     for pkg in graph.workspace().iter() {
         match workspace_rel_dir(&pkg).as_deref() {
-            Some("packages/framework/sync-dioxus") => has_dioxus = true,
+            Some("packages/framework/sync-view") => has_view = true,
             Some("packages/framework/sync-web") => has_web = true,
             _ => {}
         }
     }
-    has_dioxus && has_web
+    has_view && has_web
 }
 
 /// Returns `true` iff `packages/framework/sync-server` is a registered workspace member in `graph`.
@@ -441,7 +439,7 @@ pub fn workspace_has_sync_server_crate(graph: &PackageGraph) -> bool {
 /// no feature flag to disable `fnv 1.0.7`; tracked in `docs/UPSTREAM.md`).
 ///
 /// Strictly forbids `fnv` in ALL `packages/core/*`, `packages/backends/*`, `packages/modules/*`,
-/// `hosts/*`, and all sans-I/O or client crates (`nativeview-sync`, `nativeview-sync-dioxus`, `nativeview-sync-web`,
+/// `hosts/*`, and all sans-I/O or client crates (`nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`,
 /// `nativeview-rpc`, `nativeview-server`, `nativeview-query`, `nativeview-http-wasip2`, etc.).
 fn allows_upstream_h2_fnv_edge(dir: &str) -> bool {
     matches!(

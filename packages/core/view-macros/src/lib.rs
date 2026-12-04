@@ -2,7 +2,7 @@
 //! `#[derive(ReactiveStore)]` for `nativeview-view` and `nativeview-reactive`.
 //!
 //! Single-sources `view!` parsing and deterministic `XXH64` `AnchorKey` computation directly from
-//! `nativeview-view-syntax` with zero `dioxus-*` dependencies.
+//! `nativeview-view-syntax` with zero frontend-framework dependencies.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

@@ -82,7 +82,7 @@ fn multi_boundary_shared_fetch_without_suspend_waiter_and_sole_wrapper_contract(
         "{html_pending}"
     );
 
-    // Verify dedicated `data-nv-suspense` wrapper node has NvStreamSlot as its SOLE direct child!
+    // Verify dedicated `data-nv-suspense` wrapper node has StreamSlot as its SOLE direct child!
     for slot_id in ["slot-a", "slot-b"] {
         let wrapper = surface
             .store()
@@ -99,7 +99,7 @@ fn multi_boundary_shared_fetch_without_suspend_waiter_and_sole_wrapper_contract(
         let slot_row = surface
             .store()
             .try_row::<StreamBoundary>(children[0])
-            .expect("NvStreamSlot row");
+            .expect("StreamSlot row");
         assert_eq!(slot_row.stream_slot(), slot_id);
         assert_eq!(slot_row.slot_role(), Some(StreamSlotRole::Output));
     }

@@ -5,7 +5,7 @@ Unified live multiplayer and Server-Driven UI (SDUI) server built over one autho
 ## Key Capabilities
 
 - **`RoomRegistry` & `SyncWireServer`**: Manages rooms by `RoomId`, drives a single 20–30 Hz zero-allocation steady-state presence tick loop, enforces `CsrfPolicy` + `AuthResolver` on WebSocket upgrades (`SyncWsUpgradePolicy`), and broadcasts reliable `PeerLeft` immediately on abrupt disconnect.
-- **`UiHostPool` & `UiHostSession`**: Runs `!Send` Dioxus `DioxusSurface` trees mounted inside `<RoomProvider>` on dedicated `LocalSet` workers, projecting commits through either:
+- **`UiHostPool` & `UiHostSession`**: Runs `!Send` `ReactiveSurface` trees mounted inside `<RoomProvider>` on dedicated `LocalSet` workers, projecting commits through either:
   - **`NvWireProjection`**: Direct `NV02` `SceneKeyframe` / `CommandDelta` streaming (`WireEncoder`) + `EventBatch` upstream dispatch + `KeyframeRequest` resync (zero `mirror_store`).
   - **`HtmlDsdProjection`**: Zero-JS HTTP/2+ Declarative Shadow DOM `<slot>` streaming walking ONLY dirty `StreamBoundary { slot_role: Some(Output) }` slots (never overwriting `Input` slots, never waking on 30 Hz cursor ticks, bounded by `max_live_updates` compaction cap paired with `nativeview-server` `FormRoute` `204` -> `303`).
 - **`WireSyncTransport`**: Native `ReconnectingWireClient` adapter for `SyncClient` / `RoomHandle`.

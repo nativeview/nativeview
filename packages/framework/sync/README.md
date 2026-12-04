@@ -35,7 +35,7 @@ assert_eq!(
 
 ## Invariants
 
-- Strictly sans-I/O: zero `tokio`, `hyper`, `axum`, `dioxus`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies; compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
+- Strictly sans-I/O: zero `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies; compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
 - Compile-time layout locks enforce `SyncSlotMeta == 64 B (align 64)`, `PresenceSlotMeta == 48 B`, `PresenceFrameHeader == 16 B`, and `PresenceEntryHeader == 24 B`.
 
 ## Verification

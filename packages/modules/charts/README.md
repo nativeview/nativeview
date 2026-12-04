@@ -1,6 +1,6 @@
 # `nativeview-charts`
 
-Pure-spec standalone data-visualization capability module (`packages/modules/charts`) with zero backend, Dioxus, `nativeview-ui`, or `serde_json` dependencies.
+Pure-spec standalone data-visualization capability module (`packages/modules/charts`) with zero backend, `nativeview-ui`, or `serde_json` dependencies.
 
 Defines:
 - `Chart` (`#[derive(NvTable)]`, `nv.chart`, sparse, published)

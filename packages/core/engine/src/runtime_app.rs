@@ -1,6 +1,6 @@
 //! Framework-agnostic host-runtime application and per-frame tick hook contracts.
 //!
-//! Defined in `nativeview-engine` so frontend adapters (such as `nativeview-dioxus::DioxusRuntimeApp`) implement
+//! Defined in `nativeview-engine` so frontend adapters (such as `nativeview-app::ReactiveRuntimeApp`) implement
 //! [`RuntimeApp`] without depending on the native host runtime (`nativeview-runtime`, layout engines, or
 //! network wire transports). Re-exported identically from `nativeview-runtime`.
 
@@ -20,7 +20,7 @@ use crate::wake::WakeBridge;
 pub enum AppFrame<'a> {
     /// No new tree changes were produced this frame.
     Clean,
-    /// In-process zero-serialization `ChangeSet` against [`RuntimeApp::direct_store`] (e.g. `DioxusRuntimeApp`).
+    /// In-process zero-serialization `ChangeSet` against [`RuntimeApp::direct_store`] (e.g. `ReactiveRuntimeApp`).
     Direct { changes: &'a ChangeSet },
     /// Cross-boundary binary `NV02` delta/keyframe slice (e.g. `NvApp`, `cdylib`, or remote wire).
     Wire(&'a [u8]),
@@ -66,7 +66,7 @@ pub trait RuntimeApp {
         None
     }
 
-    /// Polls any pending async work (e.g. Dioxus tasks or background streams) and arms the
+    /// Polls any pending async work (e.g. reactive tasks or background streams) and arms the
     /// installed [`WakeBridge`] waker on newly spawned pending futures. Returns `true` when new
     /// work became ready and a render should follow.
     fn poll_async_work(&mut self) -> bool {

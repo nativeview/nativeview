@@ -239,11 +239,10 @@ mod tests {
             .expect("scaffolded nativeview.toml must parse cleanly");
         assert_eq!(manifest.app.id.as_deref(), Some("com.example.demo-app"));
         let lib_rs = fs::read_to_string(tmp.join("src/lib.rs")).unwrap();
-        assert!(lib_rs.contains("view!"));
         assert!(lib_rs.contains("ReactiveAppSpec"));
         assert!(lib_rs.contains("ReactiveSurfaceApp"));
         assert!(lib_rs.contains("mount_reactive_app"));
-        assert!(!lib_rs.contains("rsx!") && !lib_rs.contains("Dioxus"));
+        assert!(lib_rs.contains("view!"));
         assert!(tmp.join("web/index.html").is_file());
         let _ = fs::remove_dir_all(&tmp);
     }

@@ -1,5 +1,5 @@
 //! Single-sourced Cargo workspace & crate-root discovery and canonical path normalization
-//! shared between `nativeview-view-macros` and `nativeview-cli` (`rsx_diff` / `view_diff`) so
+//! shared between `nativeview-view-macros` and `nativeview-cli` (`hot_diff` / `view_diff`) so
 //! `AnchorKey` hashes never drift across crates, standalone examples, or OSes.
 
 mod toml_min;

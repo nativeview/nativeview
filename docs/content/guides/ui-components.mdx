@@ -1,13 +1,13 @@
 ---
 title: "UI Components (nativeview-ui)"
-description: "15 accessible, themeable, zero-external-CSS Dioxus UI components, OKLCH Theme tokens, zero-string-parse TypedStyle, FocusTrap/RovingFocus, and 100k-row Fenwick VirtualList."
+description: "15 accessible, themeable, zero-external-CSS `view!` UI components, OKLCH Theme tokens, zero-string-parse TypedStyle, FocusTrap/RovingFocus, and 100k-row Fenwick VirtualList."
 badge: "15"
 order: 2
 ---
 
 # UI Components (`nativeview-ui`)
 
-`packages/framework/ui` is a first-party, accessible, zero-external-CSS component library built directly on `nativeview-dioxus` primitives and `nativeview-interop` theme contexts. Every component compiles identically to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM with zero external stylesheet dependencies.
+`packages/framework/ui` is a first-party, accessible, zero-external-CSS component library built directly on `nativeview-view` primitives and `nativeview-interop` theme contexts. Every component compiles identically to native views (AppKit, UIKit, Win32, GTK4, Qt 6, Android), GPU Skia, and Web DOM with zero external stylesheet dependencies.
 
 ## Component Catalog (15 Primitives & Controls)
 
@@ -27,41 +27,42 @@ Explore live `nativeview-ui` buttons, badges, inputs, switches, tabs, cards, and
 
 ## Design Tokens: `Theme` & `ThemeProvider`
 
-`ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the Dioxus tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
+`ThemeProvider` injects a reactive, `Copy` `nativeview_ui::Theme` into the view tree (`use_theme()` / `use_theme_signal()`). Every color is generated at compile time in OKLCH from one neutral scale plus a brand accent, for four polarities (Light, Dark, High-Contrast Light, High-Contrast Dark). `ThemeConfig` follows the OS appearance by default (`ThemeMode::System`):
 
 - **Color roles** — `surface` (canvas → base → raised → overlay, sunken, subtle), `state` layers, `text` (primary, secondary, tertiary, link, on_accent), `border` (subtle, default, strong, focus), `status` tones (`accent`, `success`, `warning`, `danger`, `info`; each `solid` / `on_solid` / `subtle` / `border` / `text`), and `syntax`. Every pairing is contrast-tested (WCAG 2.1 + APCA).
 - **`Spacing` & `Radius`** — Numeric steps scaled by `UiDensity` (`Compact`, `Comfortable`, `Spacious`).
 - **`Typography`, `Elevation`, `Motion`, `Layer`, `Breakpoint`** — Type styles, shadows, durations/springs, z-scale, and size-class breakpoints.
 - **`Accent::from_srgb`** — Runtime accent overrides re-derive a contrast-safe tone in ~2 µs.
 
-```rust title="Using ThemeProvider, Card, Button, and use_toast" highlight="6-9,13-22"
-use nativeview_dioxus::prelude::*;
+```rust title="Using ThemeProvider, Card, Button, and use_toast"
+use nativeview::prelude::*;
 use nativeview_ui::prelude::*;
 
 #[component]
-pub fn SettingsCard() -> Element {
-    let mut enabled = use_signal(|| true);
+pub fn SettingsCard() -> impl View {
+    let enabled = Signal::new(true);
     let toasts = use_toast();
 
-    rsx! {
-        ThemeProvider { theme: Theme::DARK,
-            Card { variant: CardVariant::Elevated,
-                Col { gap: 12.0,
-                    Row { justify: "space-between",
-                        text { "Hardware GPU Swapchain" }
-                        Switch {
-                            checked: enabled(),
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            Card(variant: CardVariant::Elevated) {
+                Col(gap: 12.0) {
+                    Row(justify: FlexJustify::SpaceBetween) {
+                        Text("Hardware GPU Swapchain")
+                        Switch(
+                            checked: enabled,
                             label: "Enable GPU swapchain",
                             on_change: move |next| {
                                 enabled.set(next);
                                 toasts.push(ToastOptions::info("Updated GPU setting"));
-                            }
-                        }
+                            },
+                        )
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Primary,
-                        on_press: move |_| toasts.push(ToastOptions::success("Saved")),
-                        "Save Preferences"
+                        on_press: move |()| toasts.push(ToastOptions::success("Saved")),
+                    ) {
+                        Text("Save Preferences")
                     }
                 }
             }

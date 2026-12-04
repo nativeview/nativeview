@@ -291,7 +291,7 @@ suite_rust_rpc_hyper_matrix() {
   cargo check --locked -p nativeview-backend-web --no-default-features --features hydrate --all-targets
   RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps --document-private-items \
     -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-http-hyper -p nativeview-http-wasip2 \
-    -p nativeview-query -p nativeview-http-web -p nativeview-query-dioxus \
+    -p nativeview-query -p nativeview-http-web -p nativeview-query-view \
     -p nativeview-example-issues-api -p nativeview-example-issues-client -p nativeview-example-issues-server \
     -p nativeview-example-issues-wasip2
 }
@@ -312,7 +312,7 @@ suite_rust_wasm() {
   cd "$REPO_ROOT"
   check_web_shell_wasm_matrix
   cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
-  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-dioxus -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
+  cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
 }
 
 suite_rust_wasip2() {

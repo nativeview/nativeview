@@ -1,6 +1,5 @@
 use std::fmt;
 
-use nativeview_abi::Xxh64Hasher;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
 /// 16-byte wire magic identifying a binary `HotPatchMsg` frame (`NV_HOT_PATCH\0\0\0`).
@@ -13,37 +12,6 @@ pub const HOT_PATCH_VERSION: u8 = 2;
 
 /// Maximum item count accepted per vector inside a binary `NV_HOT_PATCH` frame to prevent OOM on corrupt input.
 const MAX_WIRE_ITEMS: usize = 65_536;
-
-/// Computes the deterministic 64-bit `xxh64` template identity key for `(rel_file, ordinal)`.
-///
-/// Normalizes Windows `\` separators to `/` and strips leading `./` segments with zero heap
-/// allocation so compile-time `nativeview_dioxus::rsx!` anchors and `nv dev` (`rsx_diff`) always agree.
-/// Never returns `0` (`0` is reserved for unkeyed patches).
-#[inline]
-pub fn hot_patch_template_key(rel_file: &str, ordinal: u32) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    let mut bytes = rel_file.as_bytes();
-    while bytes.len() >= 2 && bytes[0] == b'.' && (bytes[1] == b'/' || bytes[1] == b'\\') {
-        bytes = &bytes[2..];
-    }
-    let mut start = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'\\' {
-            if start < i {
-                h.update(&bytes[start..i]);
-            }
-            h.update(b"/");
-            start = i + 1;
-        }
-    }
-    if start < bytes.len() {
-        h.update(&bytes[start..]);
-    }
-    h.update(b"#");
-    h.update(&ordinal.to_le_bytes());
-    let digest = h.digest();
-    if digest == 0 { 1 } else { digest }
-}
 
 /// Error returned when decoding a binary `NV_HOT_PATCH` `HotPatchMsg` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,11 +75,11 @@ pub enum HotPatchMsg {
     /// `NodeStore` nodes identified by `(template_key, node_path)` or `target_test_id`.
     TemplatePatch {
         generation: u64,
-        /// Collision-free `xxh64` template identity ([`hot_patch_template_key`]); `0` if unkeyed.
+        /// Collision-free `xxh64` template identity (`view!` `AnchorKey`); `0` if unkeyed.
         template_key: u64,
         /// Structural child-index path inside the template tree (from template root).
         node_path: Vec<u16>,
-        /// Optional `test_id` / `data-testid` / `testID` fallback targeting a specific RSX element.
+        /// Optional `test_id` / `data-testid` / `testID` fallback targeting a specific element.
         target_test_id: Option<String>,
         /// Flat `u32` words encoded by `nativeview_store::RowPatch::write_words` (validated via
         /// `RowPatchView::from_words` and applied directly via `Transaction::apply_row_patch`).
@@ -318,20 +286,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn template_key_normalizes_separators_and_leading_dot_slash() {
-        let a = hot_patch_template_key("examples/studio-workspace/src/ui.rs", 3);
-        let b = hot_patch_template_key("./examples/studio-workspace/src/ui.rs", 3);
-        let c = hot_patch_template_key(".\\examples\\studio-workspace\\src\\ui.rs", 3);
-        let d = hot_patch_template_key("examples/studio-workspace/src/ui.rs", 4);
-        assert_ne!(a, 0);
-        assert_eq!(a, b);
-        assert_eq!(a, c);
-        assert_ne!(a, d);
-    }
-
-    #[test]
     fn hot_patch_v2_roundtrips_all_variants_and_rejects_corrupt_inputs() {
-        let key = hot_patch_template_key("examples/studio-workspace/src/ui.rs", 2);
+        let key = 0x5EED_0000_0000_0002_u64;
         let cases = vec![
             HotPatchMsg::TemplatePatch {
                 generation: 42,

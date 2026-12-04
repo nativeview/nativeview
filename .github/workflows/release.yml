@@ -33,7 +33,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Stage 1: Preflight Gate (semver, version parity, codegen, upstream dioxus,
+  # Stage 1: Preflight Gate (semver, version parity, codegen,
   #          Layer-0 cargo package without --no-verify, npm & pub dry-runs)
   # ---------------------------------------------------------------------------
   verify-and-codegen:
@@ -179,19 +179,12 @@ jobs:
           cargo fetch --locked
           cargo test --locked -p nativeview-arch-invariants
 
-      - name: Verify upstream dioxus-core compatibility
-        shell: bash
-        run: |
-          set -euo pipefail
-          scripts/check-upstream-dioxus.sh --full
-
       - name: Verify Layer-0 crates with full cargo package (no --no-verify)
         shell: bash
         run: |
           set -euo pipefail
           for crate in \
             nativeview-abi-macros \
-            nativeview-dioxus-macros \
             nativeview-hash \
             nativeview-i18n \
             nativeview-module-build \

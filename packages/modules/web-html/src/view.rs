@@ -1,8 +1,8 @@
 //! Direct `nativeview-view` builders and modifiers for [`WebHtml`] (`nv.web_html`) and
 //! [`StreamBoundary`] (`nv.stream_boundary`) (`feature = "view"`).
 //!
-//! Writes directly into `NodeStore` via `&mut Transaction` (zero `TableAttr`, zero VDOM), matching
-//! the `dioxus` helpers' exact `NodeStore` table layout and SSR streaming contracts.
+//! Writes directly into `NodeStore` via `&mut Transaction` (zero VDOM), honoring the
+//! `NodeStore` table layout and SSR streaming contracts.
 
 use std::borrow::Cow;
 
@@ -53,7 +53,7 @@ fn apply_opt_text_prop(
 }
 
 // ===========================================================================
-// Direct Modifiers (zero TableAttr)
+// Direct Modifiers
 // ===========================================================================
 
 /// Direct [`Modifier`] attaching [`WebHtml`] (`tag`, `html`) onto a [`LeafNode`].
@@ -183,8 +183,7 @@ impl Modifier for SuspenseBoundaryModifier {
     }
 }
 
-/// Creates a direct [`SuspenseBoundaryModifier`] writing `StreamBoundary { suspense: slot_id }`
-/// (replaces Dioxus `suspense_boundary_attr` with zero `TableAttr`).
+/// Creates a direct [`SuspenseBoundaryModifier`] writing `StreamBoundary { suspense: slot_id }`.
 #[inline]
 pub fn suspense_boundary_modifier<M>(slot_id: impl IntoTextProp<M>) -> SuspenseBoundaryModifier {
     SuspenseBoundaryModifier::new(slot_id)
@@ -261,16 +260,12 @@ impl View for RawHtml {
 /// Declarative Shadow DOM streaming slot container ([`Node`] + [`StreamBoundary`]).
 ///
 /// Emits `StreamBoundary { stream_slot, slot_role }` (`data-nv-stream-slot` + `data-nv-slot-role`)
-/// around Stage-1 fallback children or `StreamSlotRole::Input` form controls, matching Dioxus
-/// `NvStreamSlot`.
+/// around Stage-1 fallback children or `StreamSlotRole::Input` form controls.
 pub struct StreamSlot {
     slot_id: TextProp,
     role: Prop<StreamSlotRole>,
     node: Node,
 }
-
-/// Ergonomic alias matching the Dioxus `NvStreamSlot` name inside `nativeview_web_html::view`.
-pub use self::StreamSlot as NvStreamSlot;
 
 impl StreamSlot {
     /// Creates a [`StreamSlot`] container defaulting to [`StreamSlotRole::Output`].

@@ -43,7 +43,7 @@ pub fn issues_web_backend() -> WebBackend {
 /// leaving the browser waiting for headers indefinitely.
 pub const CRITICAL_PREFETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Document-level CSS outside the Dioxus tree: zero body margin, full-height `#app` flex column
+/// Document-level CSS outside the view tree: zero body margin, full-height `#app` flex column
 /// (so the root `scrollview` fills the viewport in both DSD and hydrated modes), and the app's
 /// theme background behind it.
 fn document_head_extra(nonce: &str) -> String {

@@ -6,7 +6,7 @@ order: 3
 
 # Routing (`nativeview-router`)
 
-`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nativeview-dioxus` with **zero proc-macro compile tax**, a compact binary **`NavPacket`** host bridge on `NvChannelBus`, and a portable **Web History API** adapter (`nativeview-router::web`).
+`packages/framework/router` provides type-safe stack, tab, modal, and deep-link navigation for `nativeview-view` with **zero proc-macro compile tax**, a compact binary **`NavPacket`** host bridge on `NvChannelBus`, and a portable **Web History API** adapter (`nativeview-router::web`).
 
 ## Defining Routes With `define_routes!`
 
@@ -41,27 +41,27 @@ assert_eq!(route.to_uri(), "/issues/42");
 - **`GuardChain<R>` & `NavigationGuard`** — Intercepts every transition before mutation with `GuardDecision::Allow`, `GuardDecision::Redirect(target)` (loop-protected by `DEFAULT_MAX_REDIRECT_HOPS`), or `GuardDecision::Deny(reason)`.
 - **`DeepLinkConfig`** — Matches custom URL schemes (`myapp://issue/42`) and universal/app links (`https://app.example.com/issues/42`), normalizes base paths, and tracks `DeepLinkOrigin` (`ColdLaunch`, `WarmOpen`, `Notification`, `Internal`).
 
-### Dioxus UI Bindings
+### View Bindings
 
-Wrap your root tree in `RouterProvider` (or `TabRouterProvider`), render the active view with `Outlet`, and trigger transitions with `Link` or hooks (`use_navigator()`, `use_route()`, `use_active_modal()`, `use_tab_navigator()`):
+Wrap your root tree in `RouterProvider` (or `Tabs` for per-tab stacks), render the active route with `Outlet`, and trigger transitions with `Link` or hooks (`use_router()`, `use_route()`, `use_params()`, `use_active_modal()`, `use_tab_navigator()`):
 
-```rust title="Mounting RouterProvider, Link, and Outlet in Dioxus" highlight="6-13"
-rsx! {
-    RouterProvider::<AppRoute> { initial: AppRoute::Home,
-        view { style: "flex-direction: row; gap: 12px;",
-            Link::<AppRoute> { to: AppRoute::Home, "Home" }
-            Link::<AppRoute> { to: AppRoute::IssueDetail { id: 42 }, "Issue #42" }
-        }
-        Outlet::<AppRoute> {
-            render: move |route| match route {
-                AppRoute::Home => rsx! { text { "Workspace Home" } },
-                AppRoute::IssueDetail { id } => rsx! { text { "Issue #{id}" } },
-                AppRoute::DocPage { slug } => rsx! { text { "Doc: {slug}" } },
-                AppRoute::ProfileSettings => rsx! { text { "Settings" } },
-            }
-        }
-    }
-}
+```rust title="Mounting RouterProvider, Link, and Outlet"
+RouterProvider::new(AppRoute::Home, |route: &AppRoute| match route {
+    AppRoute::Home => Text("Workspace Home").into_any_view(),
+    AppRoute::IssueDetail { id } => Text(format!("Issue #{id}")).into_any_view(),
+    AppRoute::DocPage { slug } => Text(format!("Doc: {slug}")).into_any_view(),
+    AppRoute::ProfileSettings => Text("Settings").into_any_view(),
+})
+.child(
+    Node::new()
+        .child(
+            Node::new()
+                .style(TypedStyle::row().gap(12.0))
+                .child(Link::new(AppRoute::Home, Text("Home")))
+                .child(Link::new(AppRoute::IssueDetail { id: 42 }, Text("Issue #42"))),
+        )
+        .child(Outlet),
+)
 ```
 
 ## Interactive Router Sandbox

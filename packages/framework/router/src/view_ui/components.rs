@@ -1,5 +1,4 @@
-//! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`]
-//! (alias [`TabRouterProvider`]).
+//! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`].
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
@@ -326,9 +325,6 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     render_modal: Option<RouteRenderer<R>>,
     child: Option<AnyView>,
 }
-
-/// Alias for [`Tabs`] matching `dioxus_ui::TabRouterProvider`.
-pub type TabRouterProvider<T, R> = Tabs<T, R>;
 
 impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     /// Creates a multi-tab router provider from `tabs` and `initial_tab`.

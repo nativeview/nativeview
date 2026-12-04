@@ -184,7 +184,7 @@ pub fn build_playgrounds() -> Arc<PlaygroundRegistry> {
         PlaygroundMeta::new(
             "counter",
             "Interactive Counter",
-            "let mut count = use_signal(|| 0);\nrsx! { button { onclick: move |_| count += 1, \"{count}\" } }",
+            "let count = Signal::new(0);\nview! { Button(on_press: move |_| count.set(count.get() + 1)) { Text(\"{count}\") } }",
         )
         .with_default_height(140),
         LiveCounterDemo::new,

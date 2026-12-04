@@ -1,4 +1,3 @@
-#![cfg(feature = "dioxus")]
 //! Exhaustive deterministic tests for `nativeview-sync-web`:
 //! 1. Full `NvWireHello` -> `HelloAck` -> `JoinRoom` -> `JoinAck` -> `SyncDelta` + `PresenceFrame`
 //!    round-trip against authoritative `nativeview_sync::Room` (WebTransport datagrams + WebSocket fallback).
@@ -8,13 +7,13 @@
 //! 5. `visibilitychange` (cursor clear on hide; `SyncDigest` / fast reconnect on show) and
 //!    `pagehide` (synchronous `PresenceOp::PeerLeft` + `LeaveRoom` + `Bye` + `Closed`).
 //! 6. `WireStreamDeframer` arbitrary chunk split reassembly + oversized frame pre-alloc rejection.
-//! 7. `RoomDriverAdapter` end-to-end integration with `nativeview_sync_dioxus::RoomHandle`.
+//! 7. `RoomDriverAdapter` end-to-end integration with `nativeview_sync_view::RoomHandle`.
 
 use nativeview_sync::{
     OutboundChannel, PeerId, PresenceFrameView, PresenceOp, PresenceTickScratch, Room, RoomConfig,
     RoomId, RoomStatus, SessionId, StateKey, SyncBody, SyncClient, SyncFrame, SyncKey,
 };
-use nativeview_sync_dioxus::{ManualSyncClock, RoomHandle, Shared};
+use nativeview_sync_view::{ManualSyncClock, RoomHandle, Shared};
 use nativeview_sync_web::{
     ActiveTransportKind, BrowserCapabilities, DriverAction, DriverIngestResult, DriverPhase,
     ReconnectBackoff, RoomDriverAdapter, WebSyncConfig, WebSyncDriver, WebSyncError,
@@ -443,7 +442,7 @@ fn stream_deframer_handles_arbitrary_chunks_and_enforces_frame_cap() {
 }
 
 #[test]
-fn room_driver_adapter_bridges_web_driver_into_dioxus_room_handle() {
+fn room_driver_adapter_bridges_web_driver_into_room_handle() {
     let room_id = RoomId::of("test.web.adapter");
     let key: SyncKey<String> = SyncKey::of("doc.banner");
     let clock = Shared::new(ManualSyncClock::new(2_000));

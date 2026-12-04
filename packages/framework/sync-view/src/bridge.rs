@@ -1,4 +1,4 @@
-//! Zero-Dioxus [`SyncBridge`], detached [`Trigger`] slot recycling (zero tombstone pool),
+//! [`SyncBridge`], detached [`Trigger`] slot recycling (zero tombstone pool),
 //! pre-poll `SurfaceWaker` drain hook wiring, and [`RoomProvider`] / [`ReactiveRoomProvider`].
 
 use core::cell::RefCell;
@@ -30,7 +30,7 @@ struct BridgeSlots {
 /// split `status_trigger` / `presence_meta_trigger` / `presence_cursor_trigger` handles owned by
 /// [`RoomProvider`]'s scope.
 ///
-/// Unlike Dioxus's `free_signals` tombstone pool workaround, per-slot [`Trigger`]s recycle
+/// Instead of a tombstone signal pool, per-slot [`Trigger`]s recycle
 /// directly back into `ReactiveRuntime`'s `free_triggers` queue via [`Trigger::dispose`] the
 /// moment their UI subscriber refcount reaches zero.
 #[derive(Clone)]

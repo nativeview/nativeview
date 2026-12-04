@@ -1,4 +1,4 @@
-//! Per-slot in-flight fetch task tracking shared by `nativeview-query-dioxus` and
+//! Per-slot in-flight fetch task tracking used by
 //! `nativeview-query-view`.
 
 use crate::{QueryHandle, QuerySlotId};

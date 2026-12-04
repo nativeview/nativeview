@@ -15,7 +15,7 @@ nativeview-abi = { workspace = true }
 nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-mdx = { workspace = true }
 nativeview-reactive = { workspace = true }
-nativeview-router = { version = "0.1.0", path = "../router", default-features = false, features = ["view"] }
+nativeview-router = { version = "0.1.0", path = "../router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
 nativeview-store = { workspace = true }

@@ -1,6 +1,6 @@
 //! Framework-agnostic streaming suspense slot allocation, per-boundary [`BoundaryQuerySet`]
 //! handle attribution, nested-SSR [`InDeferredSuspense`] guard, and generic
-//! [`SsrBoundaryRegistry<C>`] shared by `nativeview-query-dioxus` and `nativeview-query-view`.
+//! [`SsrBoundaryRegistry<C>`] used by `nativeview-query-view`.
 
 use core::cell::RefCell;
 use std::rc::Rc;
@@ -203,7 +203,7 @@ impl BoundaryHookRecord {
 pub struct BoundaryKey(u32);
 
 /// Context set to `true` inside an enclosing SSR query suspense boundary so nested boundaries
-/// never emit unprojectable nested `NvStreamSlot` markers inside Declarative Shadow DOM.
+/// never emit unprojectable nested `StreamSlot` markers inside Declarative Shadow DOM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct InDeferredSuspense(pub bool);
 

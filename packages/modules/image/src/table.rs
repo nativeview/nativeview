@@ -129,7 +129,7 @@ pub struct Image {
 
 const _: () = assert!(Image::DESC.words() == 7);
 
-/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nativeview_dioxus::table_attr`).
+/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nativeview_view::table_effect`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImageRow {
     pub src: Option<ImageSrc>,

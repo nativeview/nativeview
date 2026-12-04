@@ -26,7 +26,7 @@ assert_eq!(layout.name(), "taffy");
 
 - **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `nativeview-store`, `taffy`.
 - **Used by**: `nativeview-backend-headless`, `nativeview-backend-skia`, `nativeview-runtime`, `packages/modules/layout-yoga`.
-- **Must NOT depend on**: backends, `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: backends, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

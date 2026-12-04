@@ -7,9 +7,9 @@ use syn::LitStr;
 
 use crate::{line_at, Violation};
 
-use super::rsx_walk::{
-    find_body_brace, is_brace_group, is_ident, is_punct, is_rsx_macro_delimiter, is_rust_keyword,
-    scan_if_chain, scan_macro_for_nested_rsx, scan_rsx_children,
+use super::tokens::{
+    find_body_brace, is_brace_group, is_ident, is_macro_delimiter, is_punct, is_rust_keyword,
+    scan_if_chain, scan_macro_for_nested_views,
 };
 
 pub(super) fn scan_view_children(
@@ -43,30 +43,24 @@ fn scan_one_view_child(
         return pos + 2;
     }
     if pos + 2 < len
+        && is_ident(&tokens[pos], "view")
         && is_punct(&tokens[pos + 1], '!')
         && let TokenTree::Group(ref g) = tokens[pos + 2]
-        && is_rsx_macro_delimiter(g.delimiter())
+        && is_macro_delimiter(g.delimiter())
     {
-        if is_ident(&tokens[pos], "view") {
-            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-            scan_view_children(rel, raw, &inner, out);
-            return pos + 3;
-        }
-        if is_ident(&tokens[pos], "rsx") {
-            let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-            scan_rsx_children(rel, raw, &inner, out);
-            return pos + 3;
-        }
+        let inner: Vec<TokenTree> = g.stream().into_iter().collect();
+        scan_view_children(rel, raw, &inner, out);
+        return pos + 3;
     }
     if is_ident(&tokens[pos], "if") {
         return scan_if_chain(rel, raw, tokens, pos + 1, scan_view_children, out);
     }
     if is_ident(&tokens[pos], "for") {
         let Some(body_idx) = find_body_brace(tokens, pos + 1, true) else {
-            scan_macro_for_nested_rsx(rel, raw, &tokens[pos + 1..], out);
+            scan_macro_for_nested_views(rel, raw, &tokens[pos + 1..], out);
             return len;
         };
-        scan_macro_for_nested_rsx(rel, raw, &tokens[pos + 1..body_idx], out);
+        scan_macro_for_nested_views(rel, raw, &tokens[pos + 1..body_idx], out);
         if let TokenTree::Group(ref g) = tokens[body_idx] {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
             scan_view_children(rel, raw, &inner, out);
@@ -75,10 +69,10 @@ fn scan_one_view_child(
     }
     if is_ident(&tokens[pos], "match") {
         let Some(arms_idx) = find_body_brace(tokens, pos + 1, false) else {
-            scan_macro_for_nested_rsx(rel, raw, &tokens[pos + 1..], out);
+            scan_macro_for_nested_views(rel, raw, &tokens[pos + 1..], out);
             return len;
         };
-        scan_macro_for_nested_rsx(rel, raw, &tokens[pos + 1..arms_idx], out);
+        scan_macro_for_nested_views(rel, raw, &tokens[pos + 1..arms_idx], out);
         if let TokenTree::Group(ref g) = tokens[arms_idx] {
             let inner: Vec<TokenTree> = g.stream().into_iter().collect();
             scan_view_match_arms(rel, raw, &inner, out);
@@ -87,7 +81,7 @@ fn scan_one_view_child(
     }
     if let TokenTree::Group(ref g) = tokens[pos] {
         let inner: Vec<TokenTree> = g.stream().into_iter().collect();
-        scan_macro_for_nested_rsx(rel, raw, &inner, out);
+        scan_macro_for_nested_views(rel, raw, &inner, out);
         return pos + 1;
     }
 
@@ -146,10 +140,10 @@ fn scan_view_match_arms(
             pos += 1;
         }
         if pos + 1 >= tokens.len() {
-            scan_macro_for_nested_rsx(rel, raw, &tokens[pat_start..], out);
+            scan_macro_for_nested_views(rel, raw, &tokens[pat_start..], out);
             break;
         }
-        scan_macro_for_nested_rsx(rel, raw, &tokens[pat_start..pos], out);
+        scan_macro_for_nested_views(rel, raw, &tokens[pat_start..pos], out);
         pos += 2; // skip `=>`
         if pos >= tokens.len() {
             break;
@@ -247,9 +241,9 @@ fn scan_view_element_args(
                 }
                 _ => {}
             }
-            scan_macro_for_nested_rsx(rel, raw, val, out);
+            scan_macro_for_nested_views(rel, raw, val, out);
         } else {
-            scan_macro_for_nested_rsx(rel, raw, arg, out);
+            scan_macro_for_nested_views(rel, raw, arg, out);
         }
         pos = end + usize::from(end < tokens.len() && is_punct(&tokens[end], ','));
     }

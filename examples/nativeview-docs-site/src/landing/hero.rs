@@ -1,4 +1,4 @@
-//! Split 2-column Hero section with Live Interactive NV Preview Card (`RSX Code` | `Live UI` | `Binary IR`).
+//! Split 2-column Hero section with Live Interactive NV Preview Card (`view! Code` | `Live UI` | `Binary IR`).
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};

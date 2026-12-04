@@ -1,6 +1,5 @@
 //! Dedicated `!Send` `LocalSet` worker pool ([`UiHostPool`]) and unified reactive UI session loop
-//! driving ONE surface (`DioxusSurface` under `feature = "dioxus"` or `ReactiveSurface` under
-//! `feature = "view"`) inside `RoomProvider` for BOTH [`crate::NvWireProjection`] and
+//! driving ONE `ReactiveSurface` inside `RoomProvider` for BOTH [`crate::NvWireProjection`] and
 //! [`crate::HtmlDsdProjection`].
 
 mod runner;
@@ -14,47 +13,23 @@ use std::sync::Arc;
 use bytes::Bytes;
 use nativeview_sync::{OutboundPacket, RoomPolicy, SessionId};
 use tokio::sync::mpsc::error::TrySendError;
-use tokio::sync::{mpsc, oneshot, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
-use crate::projection::{ProjectionOutput, UiProjection};
 use crate::SyncServerError;
+use crate::projection::{ProjectionOutput, UiProjection};
 
-#[cfg(feature = "view")]
-pub use runner::reconcile_reactive_surface_quiescent;
-#[cfg(feature = "dioxus")]
 pub use runner::reconcile_surface_quiescent;
-#[cfg(any(feature = "dioxus", feature = "view"))]
+use runner::run_ui_host_session_core;
 pub(crate) use runner::wait_session_shutdown;
-#[cfg(any(feature = "dioxus", feature = "view"))]
-use runner::{run_ui_host_session_core, HostSurface};
 
 /// Default bounded output queue depth per server-side `UiHostSession`.
 pub const DEFAULT_UI_HOST_CHANNEL_CAP: usize = 64;
 
-/// Factory constructing a [`nativeview_dioxus::DioxusSurface`] wired to the session's in-process
-/// [`nativeview_sync_dioxus::RoomHandle`] (typically mounting the application tree inside
-/// `<RoomProvider room={room}>`).
-#[cfg(feature = "dioxus")]
-pub type UiHostAppFactory =
-    Arc<dyn Fn(nativeview_sync_dioxus::RoomHandle) -> nativeview_dioxus::DioxusSurface + Send + Sync>;
-
 /// Factory constructing a [`nativeview_view::ReactiveSurface`] wired to the session's in-process
 /// [`nativeview_sync_view::RoomHandle`] (typically mounting the application tree inside
 /// `RoomProvider::new(room, || ...)`).
-#[cfg(feature = "view")]
-pub type ViewUiHostAppFactory =
+pub type UiHostAppFactory =
     Arc<dyn Fn(nativeview_sync_view::RoomHandle) -> nativeview_view::ReactiveSurface + Send + Sync>;
-
-/// Internal dispatch enum allowing `SyncLiveHttpService` and `SyncWireServer` to host both Dioxus
-/// and `nativeview-view` surfaces through the exact same streaming / wire plumbing.
-#[cfg(any(feature = "dioxus", feature = "view"))]
-#[derive(Clone)]
-pub(crate) enum HostAppFactoryKind {
-    #[cfg(feature = "dioxus")]
-    Dioxus(UiHostAppFactory),
-    #[cfg(feature = "view")]
-    View(ViewUiHostAppFactory),
-}
 
 /// Control message sent into a live `UiHostSession` running on [`UiHostPool`].
 #[derive(Debug, Clone)]
@@ -216,7 +191,6 @@ impl UiHostPool {
             .sum()
     }
 
-    #[cfg(any(feature = "dioxus", feature = "view"))]
     fn dispatch(&self, mut job: UiHostJob) -> Result<&Worker, SyncServerError> {
         let workers = &self.inner.workers;
         let len = workers.len();
@@ -251,18 +225,21 @@ impl UiHostPool {
         }
     }
 
-    #[cfg(any(feature = "dioxus", feature = "view"))]
-    async fn spawn_host_session_core<S, P, Pr, MakePr, OnOut>(
+    /// Spawns one live server-side `ReactiveSurface` `UiHostSession` on a dedicated `LocalSet`
+    /// worker, runs initial quiescent reconciliation + `projection.emit_initial(...)`, and returns
+    /// `(initial_output, UiHostSessionHandle)`.
+    ///
+    /// Both [`crate::NvWireProjection`] and [`crate::HtmlDsdProjection`] share this single loop.
+    pub async fn spawn_session<P, Pr, MakePr, OnOut>(
         &self,
         sub: crate::registry::UiRoomSubscription<P>,
-        factory: Arc<dyn Fn(nativeview_sync::RoomHandle) -> S + Send + Sync>,
+        factory: UiHostAppFactory,
         make_projection: MakePr,
         output_cap: usize,
         keepalive: Option<(Duration, Bytes)>,
         on_host_outbound: OnOut,
     ) -> Result<(Option<ProjectionOutput>, UiHostSessionHandle), SyncServerError>
     where
-        S: HostSurface + 'static,
         P: RoomPolicy + Send + 'static,
         Pr: UiProjection + 'static,
         MakePr: FnOnce() -> Pr + Send + 'static,
@@ -299,7 +276,9 @@ impl UiHostPool {
             if worker.jobs.is_closed() {
                 SyncServerError::PoolClosed
             } else {
-                SyncServerError::Render("UI host session task exited before initial emit".to_owned())
+                SyncServerError::Render(
+                    "UI host session task exited before initial emit".to_owned(),
+                )
             }
         })??;
 
@@ -311,67 +290,5 @@ impl UiHostPool {
                 shutdown_tx,
             },
         ))
-    }
-
-    /// Spawns one live server-side Dioxus `UiHostSession` on a dedicated `LocalSet` worker, runs
-    /// initial quiescent reconciliation + `projection.emit_initial(...)`, and returns
-    /// `(initial_output, UiHostSessionHandle)`.
-    #[cfg(feature = "dioxus")]
-    pub async fn spawn_session<Pr, P, MakePr, OnOut>(
-        &self,
-        sub: crate::registry::UiRoomSubscription<P>,
-        factory: UiHostAppFactory,
-        make_projection: MakePr,
-        output_cap: usize,
-        keepalive: Option<(Duration, Bytes)>,
-        on_host_outbound: OnOut,
-    ) -> Result<(Option<ProjectionOutput>, UiHostSessionHandle), SyncServerError>
-    where
-        Pr: UiProjection + 'static,
-        P: RoomPolicy + Send + 'static,
-        MakePr: FnOnce() -> Pr + Send + 'static,
-        OnOut: FnMut(&mut Vec<(SessionId, OutboundPacket)>) + Send + 'static,
-    {
-        self.spawn_host_session_core(
-            sub,
-            factory,
-            make_projection,
-            output_cap,
-            keepalive,
-            on_host_outbound,
-        )
-        .await
-    }
-
-    /// Spawns one live server-side `nativeview-view` (`ReactiveSurface`) `UiHostSession` on a
-    /// dedicated `LocalSet` worker, runs initial quiescent reconciliation +
-    /// `projection.emit_initial(...)`, and returns `(initial_output, UiHostSessionHandle)`.
-    ///
-    /// Both [`crate::NvWireProjection`] and [`crate::HtmlDsdProjection`] share this single loop.
-    #[cfg(feature = "view")]
-    pub async fn spawn_view_session<Pr, P, MakePr, OnOut>(
-        &self,
-        sub: crate::registry::ViewUiRoomSubscription<P>,
-        factory: ViewUiHostAppFactory,
-        make_projection: MakePr,
-        output_cap: usize,
-        keepalive: Option<(Duration, Bytes)>,
-        on_host_outbound: OnOut,
-    ) -> Result<(Option<ProjectionOutput>, UiHostSessionHandle), SyncServerError>
-    where
-        Pr: UiProjection + 'static,
-        P: RoomPolicy + Send + 'static,
-        MakePr: FnOnce() -> Pr + Send + 'static,
-        OnOut: FnMut(&mut Vec<(SessionId, OutboundPacket)>) + Send + 'static,
-    {
-        self.spawn_host_session_core(
-            sub,
-            factory,
-            make_projection,
-            output_cap,
-            keepalive,
-            on_host_outbound,
-        )
-        .await
     }
 }

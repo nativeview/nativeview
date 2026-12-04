@@ -5,7 +5,7 @@ Framework-agnostic host runtime for `native-view-engine`.
 ## Responsibilities
 
 - Owns the per-surface lifecycle (`SurfaceRuntime` / `RuntimeBuilder`) over `NodeStore` and
-  `nativeview_layout::LaidOutScene<DynLayoutEngine>`, with zero dependency on `dioxus-core` or any
+  `nativeview_layout::LaidOutScene<DynLayoutEngine>`, with zero dependency on any UI framework or any
   optional capability module.
 - Publishes zero-copy `NvSceneView` snapshots (`rows: *const NvNodeRow`,
   `rects: *const NvLayoutRect` (absolute, pre-scroll), `text_slab`, `children_slab`,
@@ -22,7 +22,7 @@ Framework-agnostic host runtime for `native-view-engine`.
   `snapshot_state` / `restore_state`, `apply_hot_patch` (`NV_IFACE_DEV`); an app without the
   capability yields `RuntimeError::Unsupported` / `NV_RUNTIME_UNSUPPORTED`.
 - Exposes generic `WakeBridge`, `RuntimeApp`, and `FrameTickHook` extension points so hosts can
-  attach in-process Rust apps (such as `nativeview_dioxus::DioxusRuntimeApp`), cross-boundary `NvApp` /
+  attach in-process Rust apps (such as `nativeview_app::ReactiveRuntimeApp`), cross-boundary `NvApp` /
   `nv_get_interface` modules, custom layout engines (`TaffyStoreLayout`, `YogaLayoutEngine`),
   and frame-tick hooks without coupling core to any UI framework or animation engine.
 - Embeds `nativeview-wire` (`features = ["client"]`) behind default `feature = "wire"` (opt-outable via

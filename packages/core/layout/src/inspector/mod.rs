@@ -1,6 +1,6 @@
 //! Backend-agnostic Visual Layout & Recomposition Inspector data model.
 //!
-//! Zero backend or framework (`dioxus-core`) dependencies. All hot records are fixed-size `Copy`
+//! Zero backend or UI-framework dependencies. All hot records are fixed-size `Copy`
 //! POD types stored in flat, capacity-retaining buffers so:
 //! - When disabled, backends hold only `Option<Box<InspectorState>>` (8 B) and layout engines hold
 //!   an empty `Vec<ResolvedBoxEdges>` (`capacity() == 0`, 0 B).

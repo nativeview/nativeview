@@ -1,4 +1,4 @@
-//! Rust target emitters (`import_rn` Dioxus bindings and Hybrid FFI vtables/types).
+//! Rust target emitters (`import_rn` props/event bindings and Hybrid FFI vtables/types).
 
 pub mod import_rn;
 

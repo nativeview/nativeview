@@ -1,6 +1,6 @@
 //! Standalone live date/timer text capability (`packages/modules/date-text`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines
 //! [`DateTextMode`] (`#[derive(WordEnum)]`), [`DateText`] (`#[derive(NvTable)]`, `nv.date_text`),
 //! [`DateTextRow`], and deterministic pure-Rust formatting (`format_at`, `write_iso8601_utc`)
 //! shared by SSR, Skia, and static hosts.

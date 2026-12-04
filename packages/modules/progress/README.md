@@ -14,7 +14,7 @@ the `Progress` (`nv.progress`) sparse `NvTable`.
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Pure specification crate with zero backend, `nativeview-ui`, or platform dependencies.
 - Leaf backend adapters live in `web/` (`nativeview-progress-web`) and `skia/` (`nativeview-progress-skia`).
 
 ## Verification

@@ -13,7 +13,7 @@ and `GaugeStyle` (`Circular`, `CircularCapacity`, `Linear`, `LinearCapacity`) wo
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Pure specification crate with zero backend, `nativeview-ui`, or platform dependencies.
 - Leaf backend adapters live in `web/` (`nativeview-gauge-web`) and `skia/` (`nativeview-gauge-skia`).
 
 ## Verification

@@ -9,7 +9,7 @@ Data-oriented word-table `NodeStore`, transactional `Transaction`/`ChangeSet` co
 
 ## Invariants
 
-- Framework-agnostic (zero `dioxus-core` or platform backend dependencies).
+- Framework-agnostic (zero UI-framework or platform backend dependencies).
 - Zero steady-state heap allocations proven by `tests/zero_alloc.rs` (`CountingAlloc`).
 - `#[derive(NvTable)]` `Str` getters return `&'a str` directly via sealed `RowRef<'a>` (O(1) unchecked over the live store's validated UTF-8 arena); detached `StrArena::str(span)` validates UTF-8 safely on arbitrary spans.
 

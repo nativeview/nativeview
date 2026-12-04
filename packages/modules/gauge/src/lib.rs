@@ -1,6 +1,6 @@
 //! Standalone bounded gauge capability (`packages/modules/gauge`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`GaugeStyle`]
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`GaugeStyle`]
 //! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NvTable)]`, `nv.gauge`), [`GaugeRow`], and the
 //! branch-safe fraction normalizer shared across all platform leaves.
 
@@ -113,7 +113,7 @@ impl GaugeRef<'_> {
 }
 
 /// Authored values of one [`Gauge`] row, compared by value (with bitwise `f32` equality so `NaN`
-/// values still short-circuit `TableAttr` diffing) for zero-churn table writes.
+/// values still short-circuit reactive prop diffing) for zero-churn table writes.
 #[derive(Debug, Clone)]
 pub struct GaugeRow {
     pub value: f32,
@@ -274,7 +274,7 @@ mod tests {
             ..GaugeRow::default()
         };
         let nan_b = nan_a.clone();
-        assert_eq!(nan_a, nan_b, "identical NaN GaugeRows must compare equal for TableAttr caching");
+        assert_eq!(nan_a, nan_b, "identical NaN GaugeRows must compare equal for reactive prop caching");
         let finite = GaugeRow { value: 0.5, ..GaugeRow::default() };
         assert_ne!(nan_a, finite);
     }

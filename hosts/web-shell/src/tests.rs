@@ -137,7 +137,7 @@ fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     );
     let mut words = Vec::new();
     assert!(nativeview_store::FlatResource::write_words(&rp, &mut words));
-    let tpl_key = nativeview_engine::hot_patch_template_key("examples/kitchen-sink/src/shell.rs", 1);
+    let tpl_key = nativeview_abi::xxh64(b"examples/kitchen-sink/src/shell.rs#1", 0);
     let tpl = HotPatchMsg::TemplatePatch {
         generation: 3,
         template_key: tpl_key,

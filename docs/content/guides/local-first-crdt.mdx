@@ -72,4 +72,4 @@ let mut blocks = RgaList::<String>::new();
 let _ins_delta = blocks.insert_after(None, "Intro paragraph".into(), clock.next_op_id(1_700_000_000_030));
 ```
 
-In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nativeview-sync`, `nativeview-sync-dioxus`, `nativeview-sync-web`, and `examples/studio-workspace/server` (`nativeview-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.
+In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`, and `examples/studio-workspace/server` (`nativeview-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.

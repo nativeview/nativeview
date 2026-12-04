@@ -18,7 +18,7 @@ use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, Serv
 use nativeview_sync::RoomId;
 use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
-    UiHostPool, ViewUiHostAppFactory,
+    UiHostPool, UiHostAppFactory,
 };
 use nativeview_wire::{
     NvDevCertificate, WsUpgradeDecision, WsUpgradePolicy, ensure_crypto_provider, ws_http,
@@ -211,7 +211,7 @@ pub(crate) fn build_composite_service(
     sync_wire: Arc<SyncWireServer>,
     registry: RoomRegistry,
     ui_pool: UiHostPool,
-    app_factory: ViewUiHostAppFactory,
+    app_factory: UiHostAppFactory,
     room_id: RoomId,
     room_name: Arc<String>,
     web_dir: Option<Arc<PathBuf>>,
@@ -270,7 +270,7 @@ pub(crate) fn build_composite_service(
         .try_with_compaction_redirect("/rooms/live")
         .map_err(|e| format!("invalid compaction redirect: {e}"))?;
 
-    let live = SyncLiveHttpService::new_view(
+    let live = SyncLiveHttpService::new(
         http_server,
         registry,
         ui_pool,

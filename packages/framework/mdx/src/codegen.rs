@@ -1,4 +1,4 @@
-//! Deterministic Rust / Dioxus source code generator for compiled documentation sites.
+//! Deterministic Rust / `view!` source code generator for compiled documentation sites.
 
 use std::fmt::Write as _;
 
@@ -29,7 +29,7 @@ impl Default for SiteCodegenOptions {
 /// Emit a deterministic, zero-runtime-parse Rust module for a [`CompiledSite`].
 ///
 /// Designed to be written out by `build.rs` or `cargo nv docs build` and `include!`d
-/// directly into an `nativeview-docs` / Dioxus application.
+/// directly into an `nativeview-docs` / `nativeview-view` application.
 pub fn generate_rust_module(
     site: &CompiledSite,
     opts: &SiteCodegenOptions,

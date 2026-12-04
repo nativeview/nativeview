@@ -12,7 +12,7 @@ use nativeview_reactive::{
     batch, create_effect, on_cleanup, try_use_context, untrack, use_shared_signal, FlatStr,
     SharedSignal, SharedSignalHandle, StoredValue,
 };
-use nativeview_router::view_ui::try_use_navigator;
+use nativeview_router::view_ui::try_use_router;
 use nativeview_system_env::SystemEnvBridge;
 use nativeview_ui::{Appearance, Theme, ThemeMode};
 use nativeview_view::ReactiveStore;
@@ -538,7 +538,7 @@ pub fn use_follow_os_appearance(state: DocsState) {
 pub fn navigate_to(state: DocsState, route: DocsRoute) {
     let nav_route = route.clone();
     state.update(|s| s.navigate(route));
-    if let Some(nav) = try_use_navigator::<DocsRoute>()
+    if let Some(nav) = try_use_router::<DocsRoute>()
         && nav.current_route() != nav_route
     {
         let _ = nav.push(nav_route);
@@ -554,7 +554,7 @@ pub fn navigate_to_target(
     let nav_route = route.clone();
     state.update(|s| s.navigate_with_anchor(route, anchor));
     if let Some(target) = nav_route
-        && let Some(nav) = try_use_navigator::<DocsRoute>()
+        && let Some(nav) = try_use_router::<DocsRoute>()
         && nav.current_route() != target
     {
         let _ = nav.push(target);

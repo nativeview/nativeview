@@ -70,7 +70,7 @@ pub(crate) fn web_shell_extra_features_for_package(
     }
 }
 
-/// Returns `true` when Tier-1 RSX edits should be promoted directly to Tier-2 so a pure standalone
+/// Returns `true` when Tier-1 `view!` edits should be promoted directly to Tier-2 so a pure standalone
 /// Web PWA dev session (no `--skia` / `--pair` native preview) rebuilds `<out_dir>/pwa/`
 /// atomically and reports accurate `web_bundle_hash` / build errors to `nv dev wait`.
 pub(crate) fn should_force_tier2_for_web(

@@ -667,7 +667,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
             .contains("ctest --test-dir cxx/build")
     );
 
-    // 2. Verify LiveDemo island attributes & interactive Dioxus counter state
+    // 2. Verify LiveDemo island attributes & interactive counter state
     let demo_frame = h.find("docs-demo-counter");
     assert_eq!(
         h.raw_str(demo_frame, "data-nv-island").as_deref(),
@@ -687,7 +687,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
     // 3. Switch LiveDemo to Code tab and back to Preview
     h.press("docs-demo-tab-code-counter");
     assert!(h.maybe_find("docs-demo-code-counter").is_some());
-    assert!(h.text_of("docs-demo-code-counter").contains("use_signal"));
+    assert!(h.text_of("docs-demo-code-counter").contains("Signal::new"));
 
     h.press("docs-demo-tab-preview-counter");
     assert!(h.maybe_find("docs-demo-preview-counter").is_some());

@@ -1,5 +1,7 @@
 # Modular Hosts & Zero-Overhead Component Modules
 
+> **Historical design record:** the Dioxus frontend (`nativeview-dioxus`, `DioxusSurface`, `rsx!`, `nativeview-*-dioxus`) referenced below was removed in M5 ([INV:zero-dioxus]); its current equivalents are `nativeview-view` (`ReactiveSurface`, `view!`), `nativeview-reactive` (`SharedAtom`), `nativeview-app` (`ReactiveMultiSurfaceApp`), and the `nativeview-*-view` crates.
+
 **Design doc & slice plan (Rev 3 — verified through 4 live-code research audits + 2 independent adversarial review passes).**
 File: `docs/design/modular-hosts-and-components.md`.
 Builds directly on [docs/design/backend-slimming.md](./backend-slimming.md) (after open slices S7b & S8; S9 is already landed in `backend_allowlist.rs:93`).

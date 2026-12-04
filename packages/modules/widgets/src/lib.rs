@@ -1,4 +1,4 @@
-//! Pure-spec, Dioxus-free core crate for NV cross-platform widgets (`packages/modules/widgets`).
+//! Pure-spec core crate for NV cross-platform widgets (`packages/modules/widgets`).
 //!
 //! Exposes:
 //! - [`spec`]: App-side Direct-FFI `WidgetsHost` (`interface_id = 0x001D`) + Live Activity

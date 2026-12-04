@@ -297,7 +297,7 @@ struct SyncControllerInner {
     /// `WorkspaceState`, `WorkspaceSnapshot`, `StateFile`, `Frame0File`, `NodeStore`, or logs.
     auth_token: Option<String>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    web_client: Option<nativeview_sync_web::ViewBrowserSyncClient>,
+    web_client: Option<nativeview_sync_web::BrowserSyncClient>,
 }
 
 impl Drop for SyncControllerInner {
@@ -329,7 +329,7 @@ fn scrub_opt_string(slot: &mut Option<String>) {
 }
 
 /// `Copy` context controller bridging Studio UI actions (`Go Offline` / `Reconnect` / `Sync Digest`)
-/// to either a live `nativeview-sync-web` [`nativeview_sync_web::ViewBrowserSyncClient`] or the local fallback room.
+/// to either a live `nativeview-sync-web` [`nativeview_sync_web::BrowserSyncClient`] or the local fallback room.
 #[derive(Clone, Copy)]
 pub struct StudioSyncController {
     inner: StoredValue<SyncControllerInner>,
@@ -397,7 +397,7 @@ impl StudioSyncController {
             } else {
                 "Live WSS"
             };
-            return match nativeview_sync_web::ViewBrowserSyncClient::connect(web_cfg, room.clone()) {
+            return match nativeview_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
                 Ok(web_client) => Self {
                     inner: StoredValue::new_in_scope(
                         ScopeId::ROOT,

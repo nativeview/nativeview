@@ -16,18 +16,12 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod stream_boundary;
-#[cfg(feature = "dioxus")]
-pub mod stream_slot;
 #[cfg(feature = "view")]
 pub mod view;
 
 pub use stream_boundary::{
     StreamBoundary, StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole, NV_STREAM_SLOT_ATTR,
     NV_STREAM_SLOT_ROLE_ATTR, NV_SUSPENSE_ATTR,
-};
-#[cfg(feature = "dioxus")]
-pub use stream_slot::{
-    suspense_boundary_attr, NvStreamSlot, NvStreamSlotProps, SuspenseSlot, SuspenseSlotProps,
 };
 #[cfg(feature = "view")]
 pub use view::{

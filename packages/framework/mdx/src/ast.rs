@@ -125,7 +125,7 @@ pub struct CodeBlock {
     pub line: usize,
 }
 
-/// Extracted live RSX/Rust code snippet (` ```rsx live `).
+/// Extracted live Rust code snippet (` ```rust live `).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveBlock {
     pub id: String,

@@ -1,4 +1,4 @@
-//! Binary Rust `nativeview-dioxus` + `nativeview-abi` binary emitter for `import_rn`.
+//! Binary Rust `nativeview-abi` props/event emitter for `import_rn`.
 
 mod types;
 
@@ -22,7 +22,7 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
     );
     writeln!(
         out,
-        "// Zero-JS, binary FFI typed Rust `nativeview-dioxus` bindings + `nativeview-abi` binary prop builders."
+        "// Zero-JS, binary FFI typed Rust `nativeview-abi` binary prop builders and event decoders."
     );
     writeln!(out);
     writeln!(out, "#![allow(dead_code, clippy::all)]");
@@ -32,7 +32,6 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
         out,
         "    use nativeview_abi::{{encode_bin_value_to_vec, BinValueView, ColorRgba, DecodeError, NvMapEntry, NvValue, NvValueRef, ValidatedEvent}};"
     );
-    writeln!(out, "    use nativeview_dioxus::elements::AttributeDescription;");
     writeln!(out);
     writeln!(
         out,
@@ -43,8 +42,6 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
         "    pub const COMPONENT_NAME: &str = \"{}\";",
         escape_c_like_string(&spec.component_name)
     );
-    writeln!(out, "    pub const TAG_NAME: &'static str = COMPONENT_NAME;");
-    writeln!(out, "    pub const NAME_SPACE: Option<&'static str> = None;");
     if let Some(paper) = &spec.options.paper_component_name {
         writeln!(
             out,
@@ -133,65 +130,7 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
         writeln!(out);
     }
 
-    // 3. Emit `dioxus_elements` attribute constants
-    writeln!(out, "    /// Attribute descriptors for Dioxus `rsx!{{}}` templates.");
-    writeln!(out, "    pub mod attrs {{");
-    writeln!(out, "        use super::AttributeDescription;");
-    if spec.extends_view_props {
-        writeln!(
-            out,
-            "        pub const nv_style: AttributeDescription = (\"nv_style\", None, false);"
-        );
-        writeln!(
-            out,
-            "        pub const test_id: AttributeDescription = (\"testID\", None, false);"
-        );
-    }
-    for prop in &spec.props {
-        let ident = rust_ident(&prop.name);
-        writeln!(
-            out,
-            "        #[allow(non_upper_case_globals)]\n        pub const {ident}: AttributeDescription = (\"{}\", None, false);",
-            escape_c_like_string(&prop.name)
-        );
-    }
-    writeln!(out, "    }}");
-    writeln!(out);
-
-    // 4. Emit typed Dioxus event listener helpers
-    if !spec.events.is_empty() {
-        writeln!(out, "    /// Typed Dioxus event attribute constructors.");
-        writeln!(out, "    pub mod events {{");
-        writeln!(out, "        use super::*;");
-        writeln!(
-            out,
-            "        use nativeview_dioxus::prelude::dioxus_core::{{Attribute, AttributeValue, Event}};"
-        );
-        for ev in &spec.events {
-            let fn_name = rust_ident(&ev.name);
-            let variant = to_pascal_case(&strip_on_prefix(&ev.name));
-            let event_ty = if ev.payload.is_empty() {
-                "Event<()>".to_owned()
-            } else {
-                format!("Event<{pascal}{variant}Event>")
-            };
-            writeln!(out);
-            writeln!(
-                out,
-                "        pub fn {fn_name}(handler: impl FnMut({event_ty}) + 'static) -> Attribute {{"
-            );
-            writeln!(
-                out,
-                "            Attribute::new(\"{}\", AttributeValue::listener(handler), None, false)",
-                escape_c_like_string(&ev.name)
-            );
-            writeln!(out, "        }}");
-        }
-        writeln!(out, "    }}");
-        writeln!(out);
-    }
-
-    // 5. Emit typed Props struct + builder methods + binary NvBinValue encoder
+    // 3. Emit typed Props struct + builder methods + binary NvBinValue encoder
     writeln!(out, "    #[derive(Debug, Clone, PartialEq, Default)]");
     writeln!(out, "    pub struct {pascal}Props {{");
     for prop in &spec.props {
@@ -305,7 +244,7 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
     writeln!(out, "        }}");
     writeln!(out, "    }}");
 
-    // 6. Native Commands (encoded as compact binary `NvBinValue` payloads for `Transaction::command`)
+    // 4. Native Commands (encoded as compact binary `NvBinValue` payloads for `Transaction::command`)
     if !spec.commands.is_empty() {
         writeln!(out);
         writeln!(out, "    /// Imperative native commands (`codegenNativeCommands`).");

@@ -496,38 +496,39 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
     );
 }
 
-/// Enforces [INV:cross-surface-reactive-wake]: `SharedAtom` and `DioxusMultiSurfaceApp` in
-/// `packages/core/dioxus` dispatch cross-surface wakes via `WakeBridge` /
-/// `METHOD_WINDOW_REQUEST_FRAME` with `CountingAlloc` zero-alloc test coverage, dogfooded in
-/// `packages/modules/app-scene/example`.
+/// Enforces [INV:cross-surface-reactive-wake]: `nativeview-reactive` `SharedAtom` /
+/// `SharedAtomBridge` and `nativeview-app` `ReactiveMultiSurfaceApp` dispatch cross-surface wakes
+/// via `WakeBridge` / `METHOD_WINDOW_REQUEST_FRAME` with `CountingAlloc` zero-alloc test coverage,
+/// dogfooded in `packages/modules/app-scene/example`.
 #[test]
 fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
     let idx = repo_index();
     let mut check = GuardCheck::new(idx, "cross-surface-reactive-wake");
 
     check.require_tokens(
-        "packages/core/dioxus/src/shared_atom.rs",
-        &[
-            "pub struct SharedAtom<",
-            "WakeBridge",
-            "METHOD_WINDOW_REQUEST_FRAME",
-        ],
-        "nativeview-dioxus SharedAtom must wake sibling surfaces via WakeBridge / METHOD_WINDOW_REQUEST_FRAME",
+        "packages/core/reactive/src/shared/mod.rs",
+        &["pub struct SharedAtom<"],
+        "nativeview-reactive must expose SharedAtom",
     );
     check.require_tokens(
-        "packages/core/dioxus/src/multi_surface.rs",
-        &["pub trait DioxusMultiSurfaceApp"],
-        "nativeview-dioxus must expose DioxusMultiSurfaceApp",
+        "packages/core/reactive/src/shared/bridge.rs",
+        &["pub struct SharedAtomBridge", "WakeBridge"],
+        "SharedAtomBridge must wake sibling surfaces via WakeBridge",
     );
     check.require_tokens(
-        "packages/core/dioxus/tests/shared_atom_zero_alloc.rs",
-        &[
-            "install_counting_allocator!()",
-            "count_allocs(",
-            "SharedAtom",
-            "WakeBridge",
-        ],
-        "nativeview-dioxus must enforce zero-alloc SharedAtom wake fan-out via CountingAlloc",
+        "packages/core/app/src/runtime_app/trait_impl.rs",
+        &["METHOD_WINDOW_REQUEST_FRAME"],
+        "ReactiveRuntimeApp must request host frames via METHOD_WINDOW_REQUEST_FRAME",
+    );
+    check.require_tokens(
+        "packages/core/app/src/multi_surface.rs",
+        &["pub trait ReactiveMultiSurfaceApp"],
+        "nativeview-app must expose ReactiveMultiSurfaceApp",
+    );
+    check.require_tokens(
+        "packages/core/reactive/tests/zero_alloc.rs",
+        &["install_counting_allocator!()", "SharedAtomBridge"],
+        "nativeview-reactive must enforce zero-alloc SharedAtomBridge wake fan-out via CountingAlloc",
     );
     check.require_tokens(
         "packages/modules/app-scene/example/src/lib.rs",

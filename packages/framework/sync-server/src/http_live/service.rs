@@ -2,51 +2,30 @@
 //! its configuration ([`SyncLiveHttpConfig`]).
 
 use core::time::Duration;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use core::convert::Infallible;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use core::future::Future;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use core::pin::Pin;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use std::sync::Arc;
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use bytes::Bytes;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use http::header::{AUTHORIZATION, SET_COOKIE};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use http::{HeaderValue, Method, Request, Response};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use hyper::body::Body;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_backend_web::WebBackend;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_http_hyper::{body_read_error_response, collect_body_limited_timeout, HttpBody};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_server::{extract_cookie_value, protocol_error_response, AuthResolver, Server};
 use nativeview_sync::RoomId;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_sync::{AllowAllPolicy, RoomPolicy};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use super::{
-    live_form_outcome_to_response, open_html_dsd_stream_with_kind, LiveSessionRegistry,
+    live_form_outcome_to_response, open_html_dsd_stream_inner, LiveSessionRegistry,
 };
 use super::{DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY, DEFAULT_MAX_LIVE_SESSIONS};
 use crate::host_session::DEFAULT_UI_HOST_CHANNEL_CAP;
-#[cfg(any(feature = "dioxus", feature = "view"))]
-use crate::host_session::{HostAppFactoryKind, UiHostPool};
-#[cfg(feature = "dioxus")]
-use crate::host_session::UiHostAppFactory;
-#[cfg(feature = "view")]
-use crate::host_session::ViewUiHostAppFactory;
+use crate::host_session::{UiHostAppFactory, UiHostPool};
 use crate::projection::HtmlDsdConfig;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::registry::RoomRegistry;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::SyncServerError;
 
 /// Configuration for [`SyncLiveHttpService`].
@@ -110,7 +89,6 @@ impl SyncLiveHttpConfig {
 ///    exact stream's opaque token is currently live, otherwise `303 See Other`.
 /// 3. All other paths -> zero-body-read preflight + [`nativeview_server::Server::execute_prepared`]
 ///    with accurate `413` / `408` / `400` + CORS headers on body read errors.
-#[cfg(any(feature = "dioxus", feature = "view"))]
 pub struct SyncLiveHttpService<S, U, A, P = AllowAllPolicy, C = CborCodec>
 where
     P: RoomPolicy + Send + 'static,
@@ -118,13 +96,12 @@ where
     server: Server<S, U, A, C>,
     registry: RoomRegistry<P>,
     ui_pool: UiHostPool,
-    app_factory: HostAppFactoryKind,
+    app_factory: UiHostAppFactory,
     web_backend_factory: Arc<dyn Fn() -> WebBackend + Send + Sync>,
     live_sessions: LiveSessionRegistry,
     config: SyncLiveHttpConfig,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<S, U, A, P, C> Clone for SyncLiveHttpService<S, U, A, P, C>
 where
     P: RoomPolicy + Send + 'static,
@@ -142,7 +119,6 @@ where
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<S, U, A, P, C> SyncLiveHttpService<S, U, A, P, C>
 where
     S: Clone + Send + Sync + 'static,
@@ -151,11 +127,12 @@ where
     P: RoomPolicy + Send + 'static,
     C: CodecFormat,
 {
-    fn from_factory_kind(
+    /// Constructs a [`SyncLiveHttpService`] hosting [`UiHostAppFactory`] surfaces.
+    pub fn new(
         server: Server<S, U, A, C>,
         registry: RoomRegistry<P>,
         ui_pool: UiHostPool,
-        app_factory: HostAppFactoryKind,
+        app_factory: UiHostAppFactory,
         web_backend_factory: Arc<dyn Fn() -> WebBackend + Send + Sync>,
         config: SyncLiveHttpConfig,
     ) -> Self {
@@ -169,47 +146,6 @@ where
             live_sessions,
             config,
         }
-    }
-
-    /// Constructs a [`SyncLiveHttpService`] backed by a Dioxus [`UiHostAppFactory`].
-    #[cfg(feature = "dioxus")]
-    pub fn new(
-        server: Server<S, U, A, C>,
-        registry: RoomRegistry<P>,
-        ui_pool: UiHostPool,
-        app_factory: UiHostAppFactory,
-        web_backend_factory: Arc<dyn Fn() -> WebBackend + Send + Sync>,
-        config: SyncLiveHttpConfig,
-    ) -> Self {
-        Self::from_factory_kind(
-            server,
-            registry,
-            ui_pool,
-            HostAppFactoryKind::Dioxus(app_factory),
-            web_backend_factory,
-            config,
-        )
-    }
-
-    /// Constructs a [`SyncLiveHttpService`] backed by a zero-Dioxus `nativeview-view`
-    /// [`ViewUiHostAppFactory`].
-    #[cfg(feature = "view")]
-    pub fn new_view(
-        server: Server<S, U, A, C>,
-        registry: RoomRegistry<P>,
-        ui_pool: UiHostPool,
-        app_factory: ViewUiHostAppFactory,
-        web_backend_factory: Arc<dyn Fn() -> WebBackend + Send + Sync>,
-        config: SyncLiveHttpConfig,
-    ) -> Self {
-        Self::from_factory_kind(
-            server,
-            registry,
-            ui_pool,
-            HostAppFactoryKind::View(app_factory),
-            web_backend_factory,
-            config,
-        )
     }
 
     #[inline]
@@ -270,7 +206,7 @@ where
                 return self.server.preflight_error_response(err).map(HttpBody::full);
             }
             let web_factory = Arc::clone(&self.web_backend_factory);
-            match open_html_dsd_stream_with_kind(
+            match open_html_dsd_stream_inner(
                 req.version(),
                 true,
                 self.config.room_id,
@@ -350,7 +286,6 @@ where
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 fn extract_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     if key.is_empty() {
         return None;
@@ -370,7 +305,6 @@ fn extract_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
     found
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<S, U, A, P, C, B> hyper::service::Service<Request<B>> for SyncLiveHttpService<S, U, A, P, C>
 where
     S: Clone + Send + Sync + 'static,

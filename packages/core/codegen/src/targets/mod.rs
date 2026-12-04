@@ -84,7 +84,7 @@ pub fn generate_hybrid_all(
 // React Native Fabric Import / Export Dispatchers
 // ============================================================================
 
-/// Generates zero-JS, binary FFI Rust `nativeview-dioxus` bindings and a thin C++20 Fabric adapter
+/// Generates zero-JS, binary FFI Rust `nativeview-abi` props/event bindings and a thin C++20 Fabric adapter
 /// from a parsed RN spec.
 pub fn generate_import_rn(spec: &ParsedRnSpec) -> Result<ImportRnOutput, CodegenError> {
     match spec {

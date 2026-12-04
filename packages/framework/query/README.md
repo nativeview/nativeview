@@ -48,7 +48,7 @@ client.unsubscribe(handle);
 
 ## Invariants
 
-- Strictly sans-I/O: zero `dioxus`, `web-sys`, `wasm-bindgen`, `tokio`, `http`, or `serde_json` dependencies. Compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
+- Strictly sans-I/O: zero `web-sys`, `wasm-bindgen`, `tokio`, `http`, or `serde_json` dependencies. Compiles cleanly on native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
 - Interior lock is NEVER held across `.await` or user callbacks.
 
 ## Verification

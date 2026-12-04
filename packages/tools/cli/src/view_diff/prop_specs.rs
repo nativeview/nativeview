@@ -1,11 +1,11 @@
 //! Direct-root `view!` prop specification lookup and conservative overlap-bitmask classification
 //! for direct props, shorthands, `layout_ext` bidirectional overrides, and `style:` chains.
 
-use crate::rsx_diff::attrs::{
+use crate::hot_diff::attrs::{
     AttrSpec, is_test_id_attr, lookup_standalone_attr, lookup_typed_style_arg, prop_bits,
 };
-use crate::rsx_diff::lexer::{Lex as RsxLex, tokenize as rsx_tokenize};
-use crate::rsx_diff::typed_style_chain::scan_typed_style_chain_with_aliases;
+use crate::hot_diff::lexer::{Lex as PropLex, tokenize as prop_tokenize};
+use crate::hot_diff::typed_style_chain::scan_typed_style_chain_with_aliases;
 
 /// Overlap effect of a direct named argument (other than `style` / `nv_style`) on a direct-root
 /// `view!` element.
@@ -145,10 +145,10 @@ pub(super) fn is_ext_gap_direct_prop(name: &str) -> bool {
 /// Non-chain expressions (variables, helper calls, unknown extension methods) and `.merge*` chains
 /// return `prop_bits::ALL` (fail-closed) so overlapping direct prop edits fall back to Tier-2.
 pub(super) fn style_expr_written_bits(raw: &str) -> u64 {
-    let Ok(tokens) = rsx_tokenize(raw) else {
+    let Ok(tokens) = prop_tokenize(raw) else {
         return prop_bits::ALL;
     };
-    let lex = RsxLex::new(raw, &tokens);
+    let lex = PropLex::new(raw, &tokens);
     let mut steps = Vec::new();
     if !scan_typed_style_chain_with_aliases(lex, 0, lex.len(), &mut steps, true) {
         return prop_bits::ALL;
@@ -157,7 +157,7 @@ pub(super) fn style_expr_written_bits(raw: &str) -> u64 {
 }
 
 /// Resolves a direct named prop on a direct-root `view!` element to its canonical [`AttrSpec`],
-/// reusing `rsx_diff::attrs::lookup_typed_style_arg` and adding idiomatic `view!` prop aliases.
+/// reusing `hot_diff::attrs::lookup_typed_style_arg` and adding idiomatic `view!` prop aliases.
 pub(super) fn lookup_view_direct_spec(name: &str) -> Option<&'static AttrSpec> {
     if let Some(spec) = lookup_typed_style_arg(name, 0) {
         // `border`, `padding_xy`, and `margin_xy` are 2-arg `TypedStyle` methods; as single named

@@ -50,7 +50,4 @@ unused = "warn"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = [
-    # Workspace [patch.crates-io] for Dioxus 0.7.10 WASM-size fixes (see docs/UPSTREAM.md).
-    "https://github.com/nativeview/dioxus",
-]
+allow-git = []

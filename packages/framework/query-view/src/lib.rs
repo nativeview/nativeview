@@ -1,4 +1,4 @@
-//! Zero-Dioxus reactive query/action hooks, detached `Trigger` slot bridge, portable
+//! Reactive query/action hooks, detached `Trigger` slot bridge, portable
 //! [`QuerySuspense`] streaming boundary with RAII `SuspendGuard`, and progressive [`ActionForm`]
 //! built on [`nativeview_query`], [`nativeview_reactive`], [`nativeview_view`], and
 //! [`nativeview_web_html`].

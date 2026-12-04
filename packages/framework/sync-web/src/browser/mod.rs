@@ -1,25 +1,15 @@
-//! [`BrowserSyncClock`], [`BrowserSyncClient`] (`feature = "dioxus"`), and
-//! [`ViewBrowserSyncClient`] (`feature = "view"`) bridging browser `WebSocket` / `WebTransport`,
+//! [`BrowserSyncClock`] and [`BrowserSyncClient`] bridging browser `WebSocket` / `WebTransport`,
 //! `pagehide` / `visibilitychange`, and rAF/`setInterval` presence ticks directly into a
 //! `RoomHandle`.
 
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    any(feature = "dioxus", feature = "view")
-))]
-mod room_handle;
-#[cfg(all(
-    target_arch = "wasm32",
-    target_os = "unknown",
-    any(feature = "dioxus", feature = "view")
-))]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod wasm_impl;
+
+use nativeview_sync::RoomHandle;
 
 use crate::config::{BrowserCapabilities, WebSyncConfig, WebSyncError};
 
-/// Wall-clock millisecond source for `nativeview-sync` / `nativeview-sync-dioxus` /
-/// `nativeview-sync-view`: backed by `Date.now()` on `wasm32` and `SystemTime::UNIX_EPOCH` on native.
+/// Wall-clock millisecond source for `nativeview-sync` / `nativeview-sync-view`: backed by `Date.now()` on `wasm32` and `SystemTime::UNIX_EPOCH` on native.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BrowserSyncClock;
 
@@ -85,146 +75,130 @@ pub fn detect_browser_capabilities() -> BrowserCapabilities {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
-macro_rules! define_browser_sync_client {
-    ($(#[$meta:meta])* $name:ident, $room_ty:path) => {
-        $(#[$meta])*
-        pub struct $name {
-            room: $room_ty,
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            inner: std::rc::Rc<wasm_impl::BrowserSyncState<$room_ty>>,
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            outbound_token: u64,
-            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-            _lifecycle: crate::js_transport::PageLifecycleGuard,
-        }
-
-        impl $name {
-            /// Connects `room` (whose clock is automatically bound to [`BrowserSyncClock`]) to the
-            /// configured WebTransport / WebSocket endpoint.
-            pub fn connect(config: WebSyncConfig, room: $room_ty) -> Result<Self, WebSyncError> {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    let (inner, outbound_token, _lifecycle) =
-                        wasm_impl::connect_browser(config, room.clone())?;
-                    Ok(Self {
-                        room,
-                        inner,
-                        outbound_token,
-                        _lifecycle,
-                    })
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    let _ = (config, room);
-                    Err(WebSyncError::Transport(
-                        "BrowserSyncClient::connect requires a wasm32-unknown-unknown browser target; use WebSyncDriver or RoomDriverAdapter on native".to_owned(),
-                    ))
-                }
-            }
-
-            #[inline]
-            pub fn room(&self) -> &$room_ty {
-                &self.room
-            }
-
-            /// Gracefully closes the browser session, flushing `LeaveRoom` + `PresenceOp::PeerLeft` + `Bye`.
-            pub fn close(&self) {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::shutdown_inner(&self.inner);
-                }
-            }
-
-            /// Manually pauses the live transport while keeping the local CRDT room writable.
-            pub fn go_offline(&self) -> bool {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::go_offline_inner(&self.inner)
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    false
-                }
-            }
-
-            /// Resumes networking after [`Self::go_offline`] or an unexpected disconnect.
-            pub fn reconnect(&self) -> Result<(), WebSyncError> {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::reconnect_inner(&self.inner)
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    Err(WebSyncError::Transport(
-                        "BrowserSyncClient::reconnect requires wasm32-unknown-unknown".to_owned(),
-                    ))
-                }
-            }
-
-            /// Returns `true` while the browser transport is manually offline or closed.
-            pub fn is_offline(&self) -> bool {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::is_offline_inner(&self.inner)
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    true
-                }
-            }
-
-            /// Returns the current sans-I/O [`crate::DriverPhase`] of the underlying driver.
-            pub fn phase(&self) -> crate::DriverPhase {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::phase_inner(&self.inner)
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    crate::DriverPhase::Closed
-                }
-            }
-
-            /// Returns the currently active browser transport kind when connected or connecting.
-            pub fn active_transport(&self) -> Option<crate::config::ActiveTransportKind> {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::active_transport_inner(&self.inner)
-                }
-                #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-                {
-                    None
-                }
-            }
-
-            /// Triggers an immediate `SyncDigest` anti-entropy catch-up round if connected.
-            pub fn request_digest(&self) {
-                #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                {
-                    wasm_impl::request_digest_inner(&self.inner);
-                }
-            }
-        }
-
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        impl Drop for $name {
-            fn drop(&mut self) {
-                self.room.clear_outbound_callback(self.outbound_token);
-                wasm_impl::shutdown_inner(&self.inner);
-            }
-        }
-    };
+/// Live browser sync transport binding a [`WebSyncConfig`] and [`RoomHandle`] to `WebTransport` or
+/// binary `ArrayBuffer` `WebSocket` fallback.
+pub struct BrowserSyncClient {
+    room: RoomHandle,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    inner: std::rc::Rc<wasm_impl::BrowserSyncState>,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    outbound_token: u64,
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    _lifecycle: crate::js_transport::PageLifecycleGuard,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
-define_browser_sync_client!(
-    /// Live browser sync transport binding a [`WebSyncConfig`] and [`nativeview_sync::RoomHandle`]
-    /// to `WebTransport` or binary `ArrayBuffer` `WebSocket` fallback.
-    BrowserSyncClient,
-    nativeview_sync::RoomHandle
-);
+impl BrowserSyncClient {
+    /// Connects `room` (whose clock is automatically bound to [`BrowserSyncClock`]) to the
+    /// configured WebTransport / WebSocket endpoint.
+    pub fn connect(config: WebSyncConfig, room: RoomHandle) -> Result<Self, WebSyncError> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let (inner, outbound_token, _lifecycle) =
+                wasm_impl::connect_browser(config, room.clone())?;
+            Ok(Self {
+                room,
+                inner,
+                outbound_token,
+                _lifecycle,
+            })
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let _ = (config, room);
+            Err(WebSyncError::Transport(
+                "BrowserSyncClient::connect requires a wasm32-unknown-unknown browser target; use WebSyncDriver or RoomDriverAdapter on native".to_owned(),
+            ))
+        }
+    }
 
-/// Alias for [`BrowserSyncClient`] used by `feature = "view"` callers.
-#[cfg(feature = "view")]
-pub type ViewBrowserSyncClient = BrowserSyncClient;
+    #[inline]
+    pub fn room(&self) -> &RoomHandle {
+        &self.room
+    }
+
+    /// Gracefully closes the browser session, flushing `LeaveRoom` + `PresenceOp::PeerLeft` + `Bye`.
+    pub fn close(&self) {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::shutdown_inner(&self.inner);
+        }
+    }
+
+    /// Manually pauses the live transport while keeping the local CRDT room writable.
+    pub fn go_offline(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::go_offline_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            false
+        }
+    }
+
+    /// Resumes networking after [`Self::go_offline`] or an unexpected disconnect.
+    pub fn reconnect(&self) -> Result<(), WebSyncError> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::reconnect_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            Err(WebSyncError::Transport(
+                "BrowserSyncClient::reconnect requires wasm32-unknown-unknown".to_owned(),
+            ))
+        }
+    }
+
+    /// Returns `true` while the browser transport is manually offline or closed.
+    pub fn is_offline(&self) -> bool {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::is_offline_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            true
+        }
+    }
+
+    /// Returns the current sans-I/O [`crate::DriverPhase`] of the underlying driver.
+    pub fn phase(&self) -> crate::DriverPhase {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::phase_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            crate::DriverPhase::Closed
+        }
+    }
+
+    /// Returns the currently active browser transport kind when connected or connecting.
+    pub fn active_transport(&self) -> Option<crate::config::ActiveTransportKind> {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::active_transport_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            None
+        }
+    }
+
+    /// Triggers an immediate `SyncDigest` anti-entropy catch-up round if connected.
+    pub fn request_digest(&self) {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::request_digest_inner(&self.inner);
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl Drop for BrowserSyncClient {
+    fn drop(&mut self) {
+        self.room.clear_outbound_callback(self.outbound_token);
+        wasm_impl::shutdown_inner(&self.inner);
+    }
+}

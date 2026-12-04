@@ -1,6 +1,6 @@
 //! Standalone data-visualization capability (`packages/modules/charts`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, `nativeview-ui`, or `serde_json` dependencies:
+//! Pure-spec root crate with zero backend, `nativeview-ui`, or `serde_json` dependencies:
 //! defines [`Chart`] (`#[derive(NvTable)]`, `nv.chart`), [`ChartSpec`] (`FlatResource` with
 //! [`CHART_SPEC_CODEC_DESC`]), [`ChartPalette`] (`FlatResource`), nice-tick linear/`log10` axes,
 //! Bruls–Huizing–van Wijk squarified treemaps, shared plot geometry, and standalone + Web SVG
@@ -161,7 +161,7 @@ impl ChartEventBufExt for EventBatchBuf {
     }
 }
 
-/// Authored values of one [`Chart`] row, compared by value for zero-churn `table_attr` diffing.
+/// Authored values of one [`Chart`] row, compared by value for zero-churn reactive `table_effect` writes.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChartRow {
     pub spec: ChartSpec,

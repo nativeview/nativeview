@@ -1,15 +1,15 @@
 //! Direct-root `view!` element argument diffing: static `Text("...")` strings, `style:` /
 //! `nv_style:` `TypedStyle` / `Style` builder chains, and direct named style/layout/typography
-//! props, reusing `rsx_diff`'s attribute registry, const evaluator, and chain scanner.
+//! props, reusing `hot_diff`'s attribute registry, const evaluator, and chain scanner.
 
 use nativeview_view_syntax::{
     ElementNode, ExprSpan, StringAnalysis, ViewArg, analyze_string_literal, unescape_rust_string,
 };
 
-use crate::rsx_diff::attrs::{AttrSpec, is_test_id_attr, prop_bits};
-use crate::rsx_diff::eval::{TypedAttrValue, evaluate, same_shape};
-use crate::rsx_diff::lexer::{Lex as RsxLex, tokenize as rsx_tokenize};
-use crate::rsx_diff::typed_style_chain::{ChainArgSpan, scan_typed_style_chain_with_aliases};
+use crate::hot_diff::attrs::{AttrSpec, is_test_id_attr, prop_bits};
+use crate::hot_diff::eval::{TypedAttrValue, evaluate, same_shape};
+use crate::hot_diff::lexer::{Lex as PropLex, tokenize as prop_tokenize};
+use crate::hot_diff::typed_style_chain::{ChainArgSpan, scan_typed_style_chain_with_aliases};
 
 use super::diff::DiffCtx;
 use super::patch::{ViewAnchorTarget, ViewAttrChange, ViewTextChange};
@@ -310,12 +310,12 @@ fn diff_style_chain_arg(
     target: ViewAnchorTarget,
 ) -> Result<(), String> {
     let line = ctx.new_line(new_expr.span.start);
-    let old_tokens = rsx_tokenize(&old_expr.raw)
+    let old_tokens = prop_tokenize(&old_expr.raw)
         .map_err(|e| format!("baseline style expression lex error: {} (line {line})", e.as_str()))?;
-    let new_tokens = rsx_tokenize(&new_expr.raw)
+    let new_tokens = prop_tokenize(&new_expr.raw)
         .map_err(|e| format!("style expression lex error: {} (line {line})", e.as_str()))?;
-    let old_lex = RsxLex::new(&old_expr.raw, &old_tokens);
-    let new_lex = RsxLex::new(&new_expr.raw, &new_tokens);
+    let old_lex = PropLex::new(&old_expr.raw, &old_tokens);
+    let new_lex = PropLex::new(&new_expr.raw, &new_tokens);
 
     let mut old_steps: Vec<(Option<ChainArgSpan>, u64)> = Vec::new();
     let mut new_steps: Vec<(Option<ChainArgSpan>, u64)> = Vec::new();
@@ -408,12 +408,12 @@ fn diff_direct_prop_arg(
     target: ViewAnchorTarget,
 ) -> Result<(), String> {
     let line = ctx.new_line(new_expr.span.start);
-    let old_tokens = rsx_tokenize(&old_expr.raw)
+    let old_tokens = prop_tokenize(&old_expr.raw)
         .map_err(|e| format!("baseline `{prop_name}` lex error: {} (line {line})", e.as_str()))?;
-    let new_tokens = rsx_tokenize(&new_expr.raw)
+    let new_tokens = prop_tokenize(&new_expr.raw)
         .map_err(|e| format!("`{prop_name}` lex error: {} (line {line})", e.as_str()))?;
-    let old_lex = RsxLex::new(&old_expr.raw, &old_tokens);
-    let new_lex = RsxLex::new(&new_expr.raw, &new_tokens);
+    let old_lex = PropLex::new(&old_expr.raw, &old_tokens);
+    let new_lex = PropLex::new(&new_expr.raw, &new_tokens);
 
     // Evaluate `old_lex` once; if a dimension prop (`width`, `height`, `top`, etc.) is given bare
     // float literals (`width: 120.0` -> `width: 240.0`), promote to the float-accepting pixel spec.
@@ -447,9 +447,9 @@ fn record_typed_attr_change_with_old(
     ctx: &mut DiffCtx<'_>,
     spec: &'static AttrSpec,
     old: TypedAttrValue,
-    old_lex: RsxLex<'_>,
+    old_lex: PropLex<'_>,
     old_range: (usize, usize),
-    new_lex: RsxLex<'_>,
+    new_lex: PropLex<'_>,
     new_range: (usize, usize),
     target: ViewAnchorTarget,
     line: u32,
@@ -485,9 +485,9 @@ fn record_typed_attr_change_with_old(
 /// Checks constructor-shape preservation while also allowing same-type color constant swaps such as
 /// `Rgba::WHITE` -> `Rgba::BLACK` (and `ColorRgba::WHITE` -> `ColorRgba::TRANSPARENT`).
 fn same_value_shape(
-    old_lex: RsxLex<'_>,
+    old_lex: PropLex<'_>,
     old_range: (usize, usize),
-    new_lex: RsxLex<'_>,
+    new_lex: PropLex<'_>,
     new_range: (usize, usize),
     old_val: &TypedAttrValue,
 ) -> bool {
