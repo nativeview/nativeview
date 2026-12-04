@@ -2,25 +2,15 @@
 //! metadata/cursor typed snapshot caches (so 30 Hz cursor moves never invalidate peer-metadata
 //! caches or allocate on the pointer hot path).
 
-use core::any::{Any, TypeId};
+use core::any::TypeId;
 
-use nativeview_sync::{
+use nativeview_codec::canonical_f32_bits;
+
+use crate::handles::SharedAny;
+use crate::{
     decode_presence_meta, MaybeSend, MaybeSync, PeerId, PresenceTable, Shared, SyncError,
     SyncValue, MAX_PRESENCE_PAYLOAD_BYTES,
 };
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type SharedAny = std::sync::Arc<dyn Any + Send + Sync>;
-
-#[cfg(target_arch = "wasm32")]
-pub(crate) type SharedAny = std::rc::Rc<dyn Any>;
-
-#[inline]
-pub(crate) fn downcast_shared<T: MaybeSend + MaybeSync + 'static>(
-    any: &SharedAny,
-) -> Option<Shared<T>> {
-    Shared::clone(any).downcast::<T>().ok()
-}
 
 /// Lightweight POD remote cursor entry returned by `presence.cursors()` (zero CBOR decoding).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,8 +83,8 @@ impl LocalPresenceState {
     /// Updates local cursor coordinates in place with 0 heap allocations. Returns `true` if changed.
     #[inline]
     pub(crate) fn set_cursor(&mut self, x: f32, y: f32) -> bool {
-        let xb = canonical_f32_bits_local(x);
-        let yb = canonical_f32_bits_local(y);
+        let xb = canonical_f32_bits(x);
+        let yb = canonical_f32_bits(y);
         if self.has_cursor && self.cursor_x_bits == xb && self.cursor_y_bits == yb {
             return false;
         }
@@ -148,17 +138,6 @@ impl LocalPresenceState {
     }
 }
 
-#[inline]
-fn canonical_f32_bits_local(v: f32) -> u32 {
-    if v.is_nan() {
-        0x7fc0_0000
-    } else if v == 0.0 {
-        0
-    } else {
-        v.to_bits()
-    }
-}
-
 /// Cached typed presence slices invalidated independently by `meta_version` vs `cursor_version`.
 #[derive(Default)]
 pub(crate) struct PresenceSnapshotCaches {
@@ -200,7 +179,7 @@ impl PresenceSnapshotCaches {
         if let Some((v, tid, any)) = self.peers_meta.as_ref()
             && *v == meta_ver
             && *tid == ty
-            && let Some(hit) = downcast_shared::<Shared<[PeerMeta<P>]>>(any)
+            && let Some(hit) = any.downcast::<Shared<[PeerMeta<P>]>>()
         {
             return Shared::clone(&*hit);
         }
@@ -225,8 +204,7 @@ impl PresenceSnapshotCaches {
         }
         list.sort_unstable_by_key(|p| (!p.is_self, p.peer_id));
         let built: Shared<[PeerMeta<P>]> = Shared::from(list);
-        let boxed = Shared::new(Shared::clone(&built));
-        let wrapped: SharedAny = boxed;
+        let wrapped = SharedAny::from_shared(Shared::new(Shared::clone(&built)));
         self.peers_meta = Some((meta_ver, ty, wrapped));
         built
     }
@@ -246,7 +224,7 @@ impl PresenceSnapshotCaches {
         if let Some((v, tid, any)) = self.others.as_ref()
             && *v == cursor_ver
             && *tid == ty
-            && let Some(hit) = downcast_shared::<Shared<[PeerPresence<P>]>>(any)
+            && let Some(hit) = any.downcast::<Shared<[PeerPresence<P>]>>()
         {
             return Shared::clone(&*hit);
         }
@@ -268,8 +246,7 @@ impl PresenceSnapshotCaches {
             });
         }
         let built: Shared<[PeerPresence<P>]> = Shared::from(list);
-        let boxed = Shared::new(Shared::clone(&built));
-        let wrapped: SharedAny = boxed;
+        let wrapped = SharedAny::from_shared(Shared::new(Shared::clone(&built)));
         self.others = Some((cursor_ver, ty, wrapped));
         built
     }
@@ -291,7 +268,7 @@ impl PresenceSnapshotCaches {
         if let Some((v, tid, any)) = self.all.as_ref()
             && *v == key
             && *tid == ty
-            && let Some(hit) = downcast_shared::<Shared<[PeerPresence<P>]>>(any)
+            && let Some(hit) = any.downcast::<Shared<[PeerPresence<P>]>>()
         {
             return Shared::clone(&*hit);
         }
@@ -312,8 +289,7 @@ impl PresenceSnapshotCaches {
             });
         }
         let built: Shared<[PeerPresence<P>]> = Shared::from(list);
-        let boxed = Shared::new(Shared::clone(&built));
-        let wrapped: SharedAny = boxed;
+        let wrapped = SharedAny::from_shared(Shared::new(Shared::clone(&built)));
         self.all = Some((key, ty, wrapped));
         built
     }

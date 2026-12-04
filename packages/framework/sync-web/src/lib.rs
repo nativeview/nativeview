@@ -14,7 +14,7 @@ pub mod driver;
 mod js_transport;
 
 pub use browser::{detect_browser_capabilities, BrowserSyncClock};
-#[cfg(feature = "dioxus")]
+#[cfg(any(feature = "dioxus", feature = "view"))]
 pub use browser::BrowserSyncClient;
 #[cfg(feature = "view")]
 pub use browser::ViewBrowserSyncClient;
@@ -25,10 +25,9 @@ pub use config::{
 };
 pub use deframer::WireStreamDeframer;
 pub use driver::{
-    DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver, PRESENCE_WIRE_BUF_LEN,
+    DriverAction, DriverIngestResult, DriverPhase, RoomDriverAdapter, WebSyncDriver,
+    PRESENCE_WIRE_BUF_LEN,
 };
-#[cfg(feature = "dioxus")]
-pub use driver::RoomDriverAdapter;
 #[cfg(feature = "view")]
 pub use driver::ViewRoomDriverAdapter;
 

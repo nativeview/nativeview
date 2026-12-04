@@ -14,78 +14,15 @@ use dioxus_core_macro::{component, Props};
 use nativeview_dioxus::rsx;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nativeview_query::{
-    Clock, OptimisticHandle, OptimisticTx, QueryClient, QueryClientConfig, QueryHandle,
-    QuerySlotId, Shared,
+    OptimisticDropGuard, OptimisticTx, QueryHandle, QuerySlotId, Shared, SlotTaskTable,
+    SuspenseIdAllocator,
 };
-use nativeview_rpc::{
-    Action, BoxFuture, CborCodec, Procedure, RawCall, RawReply, RpcCodec, Transport, TransportError,
-};
+#[cfg(not(target_arch = "wasm32"))]
+pub use nativeview_query::{erased_query_client, erased_ssr_query_client};
+pub use nativeview_query::{erased_query_client_with_clock, DynTransport, ErasedQueryClient};
+use nativeview_rpc::{Action, CborCodec, Procedure, Query, RpcCodec};
 
 use crate::sleep::{default_sleep_callback, SleepHandle};
-use crate::suspense::SuspenseIdAllocator;
-
-/// Object-safe type-erased [`Transport`] wrapper so shared cross-platform Dioxus UI components
-/// never thread `<T: Transport>` generics across Web (`FetchTransport`), Native (`HyperTransport`),
-/// and SSR (`DirectTransport`).
-#[derive(Clone)]
-pub struct DynTransport(Shared<dyn Transport>);
-
-impl DynTransport {
-    #[inline]
-    pub fn new<T: Transport>(transport: T) -> Self {
-        Self(Shared::new(transport))
-    }
-}
-
-impl Transport for DynTransport {
-    #[inline]
-    fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
-        self.0.call_raw(req)
-    }
-}
-
-/// Concrete transport-erased [`QueryClient`] used inside [`QueryClientProvider`] and UI hooks.
-pub type ErasedQueryClient = QueryClient<DynTransport, CborCodec>;
-
-/// Pre-spawn RAII guard rolling back an optimistic layer if its provider-scoped task is dropped
-/// before first poll (e.g. provider unmount).
-pub(crate) struct OptimisticDropGuard {
-    pub(crate) client: ErasedQueryClient,
-    pub(crate) handle: Option<OptimisticHandle>,
-}
-
-impl Drop for OptimisticDropGuard {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take()
-            && handle.touched_count() > 0
-        {
-            self.client.rollback_optimistic(&handle);
-        }
-    }
-}
-
-/// Creates an interactive [`ErasedQueryClient`] backed by any native [`Transport`] and
-/// [`nativeview_query::SystemClock`].
-#[cfg(not(target_arch = "wasm32"))]
-pub fn erased_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
-    QueryClient::new(DynTransport::new(transport))
-}
-
-/// Creates a per-request SSR [`ErasedQueryClient`] in [`nativeview_query::QueryMode::Ssr`].
-#[cfg(not(target_arch = "wasm32"))]
-pub fn erased_ssr_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
-    QueryClient::ssr(DynTransport::new(transport))
-}
-
-/// Creates an [`ErasedQueryClient`] with an explicit [`Clock`] and [`QueryClientConfig`]
-/// (required on `wasm32`, e.g. with `nativeview_http_web::BrowserClock`).
-pub fn erased_query_client_with_clock<T: Transport>(
-    transport: T,
-    clock: Shared<dyn Clock>,
-    config: QueryClientConfig,
-) -> ErasedQueryClient {
-    QueryClient::with_clock(DynTransport::new(transport), CborCodec::default(), clock, config)
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod wake_notifier {
@@ -160,20 +97,11 @@ mod wake_notifier {
 
 use wake_notifier::WakeNotifier;
 
-struct SlotTaskEntry {
-    seq: u64,
-    slot_gen: u32,
-    inv_ver: u64,
-    task: Task,
-    waiters: Vec<Waker>,
-}
-
 struct BridgeSlots {
     alive: bool,
-    next_task_seq: u64,
     suspense_ids: SuspenseIdAllocator,
     signals: Vec<Option<(Signal<u32>, u32)>>,
-    slot_tasks: Vec<Option<SlotTaskEntry>>,
+    slot_tasks: SlotTaskTable<Task, Vec<Waker>>,
     dirty_buf: Vec<(QuerySlotId, u32)>,
     to_update_buf: Vec<(Signal<u32>, u32)>,
 }
@@ -186,11 +114,12 @@ struct SlotTaskGuard {
 
 impl Drop for SlotTaskGuard {
     fn drop(&mut self) {
-        let waiters = if let Ok(mut slots) = self.slots.try_borrow_mut()
-            && let Some(entry) = slots.slot_tasks.get_mut(self.slot.index())
-            && entry.as_ref().is_some_and(|e| e.seq == self.seq)
-        {
-            entry.take().map(|e| e.waiters).unwrap_or_default()
+        let waiters = if let Ok(mut slots) = self.slots.try_borrow_mut() {
+            slots
+                .slot_tasks
+                .take_if_seq(self.slot, self.seq)
+                .map(|e| e.extra)
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
@@ -224,14 +153,17 @@ impl DioxusQueryBridge {
             sleep,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
-                next_task_seq: 1,
                 suspense_ids: SuspenseIdAllocator::default(),
                 signals: Vec::new(),
-                slot_tasks: Vec::new(),
+                slot_tasks: SlotTaskTable::new(),
                 dirty_buf: Vec::with_capacity(16),
                 to_update_buf: Vec::with_capacity(16),
             })),
         }
+    }
+
+    pub(crate) fn current() -> Self {
+        consume_bridge()
     }
 
     fn mark_unmounted(&self) {
@@ -250,8 +182,16 @@ impl DioxusQueryBridge {
     }
 
     #[inline]
-    pub(crate) fn sleep_ms(&self, ms: u32) -> BoxFuture<'static, ()> {
-        self.sleep.sleep_ms(ms)
+    pub(crate) fn spawn_query_fetch<P>(&self, handle: QueryHandle, inv_ver: u64)
+    where
+        P: Procedure<Effect = Query>,
+        CborCodec: RpcCodec<P::Output> + RpcCodec<P::Error>,
+    {
+        self.spawn_slot_fetch(
+            handle,
+            inv_ver,
+            self.client.retry_fetch::<P>(handle, &self.sleep),
+        )
     }
 
     /// Applies `optimistic` synchronously on the caller's click frame, arms a pre-spawn rollback
@@ -303,9 +243,7 @@ impl DioxusQueryBridge {
         self.slots
             .borrow()
             .slot_tasks
-            .get(handle.slot.index())
-            .and_then(Option::as_ref)
-            .is_some_and(|entry| entry.slot_gen == handle.generation && entry.inv_ver == inv_ver)
+            .has_active_for(handle, inv_ver)
     }
 
     /// Suspends until the provider-owned fetch task for `(handle, inv_ver)` completes, is
@@ -314,18 +252,14 @@ impl DioxusQueryBridge {
     pub(crate) async fn wait_for_slot_task(&self, handle: QueryHandle, inv_ver: u64) {
         poll_fn(|cx| {
             let mut slots = self.slots.borrow_mut();
-            let Some(entry) = slots
-                .slot_tasks
-                .get_mut(handle.slot.index())
-                .and_then(Option::as_mut)
-            else {
+            let Some(entry) = slots.slot_tasks.get_mut(handle.slot) else {
                 return Poll::Ready(());
             };
             if entry.slot_gen != handle.generation || entry.inv_ver != inv_ver {
                 return Poll::Ready(());
             }
-            if !entry.waiters.iter().any(|w| w.will_wake(cx.waker())) {
-                entry.waiters.push(cx.waker().clone());
+            if !entry.extra.iter().any(|w| w.will_wake(cx.waker())) {
+                entry.extra.push(cx.waker().clone());
             }
             Poll::Pending
         })
@@ -346,9 +280,7 @@ impl DioxusQueryBridge {
             if !slots.alive {
                 return;
             }
-            let seq = slots.next_task_seq;
-            slots.next_task_seq = slots.next_task_seq.wrapping_add(1).max(1);
-            seq
+            slots.slot_tasks.next_seq()
         };
         let guard = SlotTaskGuard {
             slots: Rc::clone(&self.slots),
@@ -361,23 +293,14 @@ impl DioxusQueryBridge {
         }) else {
             return;
         };
-        let prev = {
-            let mut slots = self.slots.borrow_mut();
-            let idx = handle.slot.index();
-            if idx >= slots.slot_tasks.len() {
-                slots.slot_tasks.resize_with(idx + 1, || None);
-            }
-            slots.slot_tasks[idx].replace(SlotTaskEntry {
-                seq,
-                slot_gen: handle.generation,
-                inv_ver,
-                task,
-                waiters: Vec::new(),
-            })
-        };
+        let prev = self
+            .slots
+            .borrow_mut()
+            .slot_tasks
+            .replace(handle, inv_ver, seq, task, Vec::new());
         if let Some(prev) = prev {
             prev.task.cancel();
-            for w in prev.waiters {
+            for w in prev.extra {
                 w.wake();
             }
         }
@@ -410,11 +333,11 @@ impl DioxusQueryBridge {
             if *count == 0 {
                 let sig = *sig;
                 slots.signals[idx] = None;
-                let entry = slots.slot_tasks.get_mut(idx).and_then(Option::take);
+                let entry = slots.slot_tasks.take(slot);
                 drop(slots);
                 if let Some(entry) = entry {
                     entry.task.cancel();
-                    for w in entry.waiters {
+                    for w in entry.extra {
                         w.wake();
                     }
                 }

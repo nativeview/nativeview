@@ -57,16 +57,25 @@ pub type Shared<T> = std::sync::Arc<T>;
 pub type Shared<T> = std::rc::Rc<T>;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type SharedAny = std::sync::Arc<dyn Any + Send + Sync>;
+type SharedAnyInner = std::sync::Arc<dyn Any + Send + Sync>;
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) type SharedAny = std::rc::Rc<dyn Any>;
+type SharedAnyInner = std::rc::Rc<dyn Any>;
 
-#[inline]
-pub(crate) fn downcast_shared<T: MaybeSend + MaybeSync + 'static>(
-    any: &SharedAny,
-) -> Option<Shared<T>> {
-    Shared::clone(any).downcast::<T>().ok()
+/// Type-erased shared value handle used for typed LWW/presence snapshot caches.
+#[derive(Clone)]
+pub struct SharedAny(SharedAnyInner);
+
+impl SharedAny {
+    #[inline]
+    pub(crate) fn from_shared<T: MaybeSend + MaybeSync + 'static>(val: Shared<T>) -> Self {
+        Self(val)
+    }
+
+    #[inline]
+    pub(crate) fn downcast<T: MaybeSend + MaybeSync + 'static>(&self) -> Option<Shared<T>> {
+        Shared::clone(&self.0).downcast::<T>().ok()
+    }
 }
 
 /// Compile-time or runtime 64-bit room identifier derived via canonical `XXH64`.

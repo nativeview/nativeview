@@ -64,16 +64,7 @@ impl BrowserSyncClock {
     }
 }
 
-#[cfg(feature = "dioxus")]
-impl nativeview_sync_dioxus::SyncClock for BrowserSyncClock {
-    #[inline]
-    fn now_ms(&self) -> u64 {
-        self.wall_now_ms()
-    }
-}
-
-#[cfg(feature = "view")]
-impl nativeview_sync_view::SyncClock for BrowserSyncClock {
+impl nativeview_sync::SyncClock for BrowserSyncClock {
     #[inline]
     fn now_ms(&self) -> u64 {
         self.wall_now_ms()
@@ -226,18 +217,14 @@ macro_rules! define_browser_sync_client {
     };
 }
 
-#[cfg(feature = "dioxus")]
+#[cfg(any(feature = "dioxus", feature = "view"))]
 define_browser_sync_client!(
-    /// Live browser sync transport binding a [`WebSyncConfig`] and `nativeview-sync-dioxus` `RoomHandle`
+    /// Live browser sync transport binding a [`WebSyncConfig`] and [`nativeview_sync::RoomHandle`]
     /// to `WebTransport` or binary `ArrayBuffer` `WebSocket` fallback.
     BrowserSyncClient,
-    nativeview_sync_dioxus::RoomHandle
+    nativeview_sync::RoomHandle
 );
 
+/// Alias for [`BrowserSyncClient`] used by `feature = "view"` callers.
 #[cfg(feature = "view")]
-define_browser_sync_client!(
-    /// Live browser sync transport binding a [`WebSyncConfig`] and `nativeview-sync-view` `RoomHandle`
-    /// to `WebTransport` or binary `ArrayBuffer` `WebSocket` fallback.
-    ViewBrowserSyncClient,
-    nativeview_sync_view::RoomHandle
-);
+pub type ViewBrowserSyncClient = BrowserSyncClient;

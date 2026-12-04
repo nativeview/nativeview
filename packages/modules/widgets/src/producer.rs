@@ -1,6 +1,7 @@
 //! Framework-agnostic widget producer and scoped thread-confined batch session traits (`ADR-002`).
 
 use std::fmt;
+use std::sync::Arc;
 
 use nativeview_abi::NvRuntimeStatus;
 use nativeview_codec::NvCodec;
@@ -292,4 +293,191 @@ fn decode_canonical<T: nativeview_codec::NvDecode>(
         return Err(nativeview_codec::CodecError::TrailingBytes(reader.remaining()));
     }
     Ok(value)
+}
+
+/// Shared type-erased timeline callback stored inside [`WidgetRegistry`].
+pub type WidgetTimelineFn =
+    Arc<dyn Fn(WidgetFamily, &[u8]) -> Result<WidgetTimelineMeta, WidgetError> + Send + Sync>;
+
+/// Shared type-erased configuration picker option callback stored inside [`WidgetRegistry`].
+pub type WidgetConfigOptionsFn =
+    Arc<dyn Fn(&str) -> Result<Vec<WidgetConfigOption>, WidgetError> + Send + Sync>;
+
+/// Shared type-erased per-surface initializer hook stored inside [`WidgetRegistry`].
+pub type WidgetSurfaceInitFn<S> = Arc<dyn Fn(&mut S) + Send + Sync>;
+
+/// One registered widget entry stored inside [`WidgetRegistry`].
+pub struct RegisteredWidgetEntry<R, S> {
+    pub kind: String,
+    pub root: R,
+    pub timeline: WidgetTimelineFn,
+    pub config_options: Option<WidgetConfigOptionsFn>,
+    pub surface_init: Option<WidgetSurfaceInitFn<S>>,
+}
+
+/// Shared builder for immutable sorted-slice [`WidgetRegistry`]s used by UI-framework
+/// [`WidgetProducer`] implementations (`nativeview-widgets-dioxus`, `nativeview-widgets-view`).
+pub struct WidgetRegistryBuilder<R, S> {
+    widgets: Vec<RegisteredWidgetEntry<R, S>>,
+    pending_config_options: Vec<(String, WidgetConfigOptionsFn)>,
+    pending_surface_inits: Vec<(String, WidgetSurfaceInitFn<S>)>,
+    default_surface_init: Option<WidgetSurfaceInitFn<S>>,
+}
+
+impl<R, S> Default for WidgetRegistryBuilder<R, S> {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<R, S> WidgetRegistryBuilder<R, S> {
+    /// Creates an empty registry builder.
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            widgets: Vec::new(),
+            pending_config_options: Vec::new(),
+            pending_surface_inits: Vec::new(),
+            default_surface_init: None,
+        }
+    }
+
+    /// Installs a default surface initializer run before entry 0 on every kind without an override.
+    pub fn with_surface_init(
+        mut self,
+        init: impl Fn(&mut S) + Send + Sync + 'static,
+    ) -> Self {
+        self.default_surface_init = Some(Arc::new(init));
+        self
+    }
+
+    /// Registers a widget `kind` with root factory `root` and `timeline` provider.
+    pub fn register(
+        mut self,
+        kind: impl Into<String>,
+        root: R,
+        timeline: impl Fn(WidgetFamily, &[u8]) -> Result<WidgetTimelineMeta, WidgetError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        let kind = kind.into();
+        self.widgets.retain(|w| w.kind != kind);
+        self.widgets.push(RegisteredWidgetEntry {
+            kind,
+            root,
+            timeline: Arc::new(timeline),
+            config_options: None,
+            surface_init: None,
+        });
+        self
+    }
+
+    /// Attaches a configuration picker option provider to the registered widget `kind`.
+    pub fn with_config_options(
+        mut self,
+        kind: &str,
+        options: impl Fn(&str) -> Result<Vec<WidgetConfigOption>, WidgetError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.pending_config_options
+            .push((kind.to_owned(), Arc::new(options)));
+        self
+    }
+
+    /// Attaches a per-kind surface initializer hook run before entry 0 for `kind`.
+    pub fn with_widget_surface_init(
+        mut self,
+        kind: &str,
+        init: impl Fn(&mut S) + Send + Sync + 'static,
+    ) -> Self {
+        self.pending_surface_inits
+            .push((kind.to_owned(), Arc::new(init)));
+        self
+    }
+
+    /// Finalizes the sorted, immutable [`WidgetRegistry`].
+    ///
+    /// # Panics
+    /// Panics if any `with_config_options` or `with_widget_surface_init` call named an unregistered
+    /// widget `kind`.
+    pub fn build(mut self) -> WidgetRegistry<R, S> {
+        for (kind, options) in self.pending_config_options {
+            let entry = self
+                .widgets
+                .iter_mut()
+                .find(|w| w.kind == kind)
+                .expect("with_config_options called for an unregistered widget kind");
+            entry.config_options = Some(options);
+        }
+        for (kind, init) in self.pending_surface_inits {
+            let entry = self
+                .widgets
+                .iter_mut()
+                .find(|w| w.kind == kind)
+                .expect("with_widget_surface_init called for an unregistered widget kind");
+            entry.surface_init = Some(init);
+        }
+        self.widgets.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
+        WidgetRegistry {
+            widgets: self.widgets.into_boxed_slice(),
+            default_surface_init: self.default_surface_init,
+        }
+    }
+}
+
+/// Immutable sorted-slice widget registry shared across UI-framework [`WidgetProducer`] crates.
+pub struct WidgetRegistry<R, S> {
+    widgets: Box<[RegisteredWidgetEntry<R, S>]>,
+    default_surface_init: Option<WidgetSurfaceInitFn<S>>,
+}
+
+impl<R, S> WidgetRegistry<R, S> {
+    /// Looks up a registered widget entry by `kind` via binary search.
+    pub fn lookup(&self, kind: &str) -> Result<&RegisteredWidgetEntry<R, S>, WidgetError> {
+        let idx = self
+            .widgets
+            .binary_search_by(|w| w.kind.as_str().cmp(kind))
+            .map_err(|_| WidgetError::UnknownKind(kind.to_owned()))?;
+        Ok(&self.widgets[idx])
+    }
+
+    /// Resolves `kind`'s timeline metadata via its registered timeline callback.
+    pub fn get_timeline(
+        &self,
+        kind: &str,
+        family: WidgetFamily,
+        config: &[u8],
+    ) -> Result<WidgetTimelineMeta, WidgetError> {
+        let entry = self.lookup(kind)?;
+        (entry.timeline)(family, config)
+    }
+
+    /// Resolves `kind`'s configuration picker options via its optional callback.
+    pub fn list_config_options(
+        &self,
+        kind: &str,
+        query: &str,
+    ) -> Result<Vec<WidgetConfigOption>, WidgetError> {
+        let entry = self.lookup(kind)?;
+        match &entry.config_options {
+            Some(f) => f(query),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Returns the effective surface initializer hook for `entry` (per-kind override or default).
+    #[inline]
+    pub fn surface_init_for<'a>(
+        &'a self,
+        entry: &'a RegisteredWidgetEntry<R, S>,
+    ) -> Option<&'a (dyn Fn(&mut S) + Send + Sync)> {
+        entry
+            .surface_init
+            .as_deref()
+            .or(self.default_surface_init.as_deref())
+    }
 }

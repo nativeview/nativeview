@@ -22,6 +22,7 @@ pub mod runtime;
 pub mod scope;
 pub mod shared;
 pub mod signal;
+pub mod slot_triggers;
 pub mod state_slab;
 pub mod store;
 
@@ -58,6 +59,7 @@ pub use shared::{
 pub use signal::{
     Callback, CopyProp, LocalSignal, ReadSignal, Signal, StoredValue, Trigger, WriteSignal,
 };
+pub use slot_triggers::{notify_triggers, SlotTriggerTable};
 pub use state_slab::{
     callsite_slot_key, combine_type_tag, merge_three_way, slot_key, FlatRes, SlabConflictPolicy,
     FlatSlice, FlatSliceIter, FlatState, FlatStateOwned, FlatStr, FlatVec, HydrationReport,

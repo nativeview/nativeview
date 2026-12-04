@@ -6,7 +6,6 @@
 //! slabs with zero `NoCurrentRuntime` panics.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
 
 use dioxus_core::{Element, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
@@ -17,7 +16,7 @@ use nativeview_tables::tables::register_core_tables;
 pub use nativeview_widgets::WidgetEntryState;
 use nativeview_widgets::{
     register_widget_tables, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetError,
-    WidgetFamily, WidgetProducer, WidgetTimelineMeta,
+    WidgetFamily, WidgetProducer, WidgetRegistry, WidgetRegistryBuilder, WidgetTimelineMeta,
 };
 
 static NEXT_WIDGET_SURFACE_ID: AtomicU32 = AtomicU32::new(1);
@@ -126,27 +125,10 @@ impl WidgetBatchSession for DioxusWidgetBatchSession {
     }
 }
 
-type TimelineFn =
-    Arc<dyn Fn(WidgetFamily, &[u8]) -> Result<WidgetTimelineMeta, WidgetError> + Send + Sync>;
-type ConfigOptionsFn =
-    Arc<dyn Fn(&str) -> Result<Vec<WidgetConfigOption>, WidgetError> + Send + Sync>;
-type SurfaceInitFn = Arc<dyn Fn(&mut DioxusSurface) + Send + Sync>;
-
-struct RegisteredWidget {
-    kind: String,
-    root: fn() -> Element,
-    timeline: TimelineFn,
-    config_options: Option<ConfigOptionsFn>,
-    surface_init: Option<SurfaceInitFn>,
-}
-
 /// Builder for registering one or more Dioxus widget kinds on a [`DioxusWidgetProducer`].
 #[derive(Default)]
 pub struct DioxusWidgetProducerBuilder {
-    widgets: Vec<RegisteredWidget>,
-    pending_config_options: Vec<(String, ConfigOptionsFn)>,
-    pending_surface_inits: Vec<(String, SurfaceInitFn)>,
-    default_surface_init: Option<SurfaceInitFn>,
+    inner: WidgetRegistryBuilder<fn() -> Element, DioxusSurface>,
 }
 
 impl DioxusWidgetProducerBuilder {
@@ -162,7 +144,7 @@ impl DioxusWidgetProducerBuilder {
         mut self,
         init: impl Fn(&mut DioxusSurface) + Send + Sync + 'static,
     ) -> Self {
-        self.default_surface_init = Some(Arc::new(init));
+        self.inner = self.inner.with_surface_init(init);
         self
     }
 
@@ -176,15 +158,7 @@ impl DioxusWidgetProducerBuilder {
             + Sync
             + 'static,
     ) -> Self {
-        let kind = kind.into();
-        self.widgets.retain(|w| w.kind != kind);
-        self.widgets.push(RegisteredWidget {
-            kind,
-            root,
-            timeline: Arc::new(timeline),
-            config_options: None,
-            surface_init: None,
-        });
+        self.inner = self.inner.register(kind, root, timeline);
         self
     }
 
@@ -200,8 +174,7 @@ impl DioxusWidgetProducerBuilder {
             + Sync
             + 'static,
     ) -> Self {
-        self.pending_config_options
-            .push((kind.to_owned(), Arc::new(options)));
+        self.inner = self.inner.with_config_options(kind, options);
         self
     }
 
@@ -214,8 +187,7 @@ impl DioxusWidgetProducerBuilder {
         kind: &str,
         init: impl Fn(&mut DioxusSurface) + Send + Sync + 'static,
     ) -> Self {
-        self.pending_surface_inits
-            .push((kind.to_owned(), Arc::new(init)));
+        self.inner = self.inner.with_widget_surface_init(kind, init);
         self
     }
 
@@ -224,27 +196,9 @@ impl DioxusWidgetProducerBuilder {
     /// # Panics
     /// Panics if any `with_config_options` or `with_widget_surface_init` call named an unregistered
     /// widget `kind`.
-    pub fn build(mut self) -> DioxusWidgetProducer {
-        for (kind, options) in self.pending_config_options {
-            let entry = self
-                .widgets
-                .iter_mut()
-                .find(|w| w.kind == kind)
-                .expect("with_config_options called for an unregistered widget kind");
-            entry.config_options = Some(options);
-        }
-        for (kind, init) in self.pending_surface_inits {
-            let entry = self
-                .widgets
-                .iter_mut()
-                .find(|w| w.kind == kind)
-                .expect("with_widget_surface_init called for an unregistered widget kind");
-            entry.surface_init = Some(init);
-        }
-        self.widgets.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
+    pub fn build(self) -> DioxusWidgetProducer {
         DioxusWidgetProducer {
-            widgets: self.widgets.into_boxed_slice(),
-            default_surface_init: self.default_surface_init,
+            registry: self.inner.build(),
         }
     }
 }
@@ -252,8 +206,7 @@ impl DioxusWidgetProducerBuilder {
 /// Thread-safe (`Send + Sync`) Dioxus [`WidgetProducer`] spawning scoped
 /// [`DioxusWidgetBatchSession`]s on the caller's thread.
 pub struct DioxusWidgetProducer {
-    widgets: Box<[RegisteredWidget]>,
-    default_surface_init: Option<SurfaceInitFn>,
+    registry: WidgetRegistry<fn() -> Element, DioxusSurface>,
 }
 
 impl DioxusWidgetProducer {
@@ -274,14 +227,6 @@ impl DioxusWidgetProducer {
     ) -> Self {
         Self::builder().widget(kind, root, timeline).build()
     }
-
-    fn lookup(&self, kind: &str) -> Result<&RegisteredWidget, WidgetError> {
-        let idx = self
-            .widgets
-            .binary_search_by(|w| w.kind.as_str().cmp(kind))
-            .map_err(|_| WidgetError::UnknownKind(kind.to_owned()))?;
-        Ok(&self.widgets[idx])
-    }
 }
 
 impl WidgetProducer for DioxusWidgetProducer {
@@ -291,8 +236,7 @@ impl WidgetProducer for DioxusWidgetProducer {
         family: WidgetFamily,
         config: &[u8],
     ) -> Result<WidgetTimelineMeta, WidgetError> {
-        let entry = self.lookup(kind)?;
-        (entry.timeline)(family, config)
+        self.registry.get_timeline(kind, family, config)
     }
 
     fn begin_batch(
@@ -301,11 +245,8 @@ impl WidgetProducer for DioxusWidgetProducer {
         family: WidgetFamily,
         config: &[u8],
     ) -> Result<Box<dyn WidgetBatchSession>, WidgetError> {
-        let entry = self.lookup(kind)?;
-        let init = entry
-            .surface_init
-            .as_deref()
-            .or(self.default_surface_init.as_deref());
+        let entry = self.registry.lookup(kind)?;
+        let init = self.registry.surface_init_for(entry);
         Ok(Box::new(DioxusWidgetBatchSession::new(
             entry.root, kind, family, config, init,
         )))
@@ -316,10 +257,6 @@ impl WidgetProducer for DioxusWidgetProducer {
         kind: &str,
         query: &str,
     ) -> Result<Vec<WidgetConfigOption>, WidgetError> {
-        let entry = self.lookup(kind)?;
-        match &entry.config_options {
-            Some(f) => f(query),
-            None => Ok(Vec::new()),
-        }
+        self.registry.list_config_options(kind, query)
     }
 }

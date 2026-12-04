@@ -14,23 +14,52 @@ use nativeview_sync::{
 use crate::bridge::{consume_bridge, DioxusSyncBridge};
 use crate::runtime::SyncListItem;
 
-fn acquire_and_retain(
-    bridge: &DioxusSyncBridge,
-    key: StateKey,
-    kind: SyncSlotKind,
-) -> (SyncSlotId, Signal<u32>) {
-    let (slot, initial_ver) = bridge
-        .room()
-        .ensure_slot(key, kind)
-        .expect("sync slot registration must match slot kind and stay within max_slots");
-    bridge.room().retain_slot(slot);
-    let sig = bridge.acquire_slot_signal(slot, initial_ver);
-    (slot, sig)
+#[derive(Clone)]
+struct SlotBinding {
+    bridge: DioxusSyncBridge,
+    state_key: StateKey,
+    slot: SyncSlotId,
+    slot_signal: Signal<u32>,
 }
 
-fn release_slot(bridge: &DioxusSyncBridge, slot: SyncSlotId) {
-    bridge.room().release_slot(slot);
-    bridge.release_slot_signal(slot);
+impl SlotBinding {
+    fn acquire(bridge: &DioxusSyncBridge, state_key: StateKey, kind: SyncSlotKind) -> Self {
+        let (slot, initial_ver) = bridge
+            .room()
+            .ensure_slot(state_key, kind)
+            .expect("sync slot registration must match slot kind and stay within max_slots");
+        bridge.room().retain_slot(slot);
+        let slot_signal = bridge.acquire_slot_signal(slot, initial_ver);
+        Self {
+            bridge: bridge.clone(),
+            state_key,
+            slot,
+            slot_signal,
+        }
+    }
+
+    fn release(&self) {
+        self.bridge.room().release_slot(self.slot);
+        self.bridge.release_slot_signal(self.slot);
+    }
+
+    fn switch_key(&mut self, bridge: &DioxusSyncBridge, new_key: StateKey, kind: SyncSlotKind) {
+        let next = Self::acquire(bridge, new_key, kind);
+        self.release();
+        *self = next;
+    }
+
+    #[inline]
+    fn is_pending_ack(&self) -> bool {
+        let _ = *self.slot_signal.read();
+        self.bridge.room().is_key_pending_ack(self.state_key)
+    }
+
+    #[inline]
+    fn last_rejected(&self) -> Option<SyncRejectReason> {
+        let _ = *self.slot_signal.read();
+        self.bridge.room().last_rejected_for_key(self.state_key)
+    }
 }
 
 // ============================================================================
@@ -38,10 +67,8 @@ fn release_slot(bridge: &DioxusSyncBridge, slot: SyncSlotId) {
 // ============================================================================
 
 struct SyncedStateInner<T> {
-    bridge: DioxusSyncBridge,
+    binding: SlotBinding,
     key: SyncKey<T>,
-    slot: SyncSlotId,
-    slot_signal: Signal<u32>,
     default_value: Shared<T>,
 }
 
@@ -64,35 +91,18 @@ impl<T> UseSyncedState<T>
 where
     T: SyncValue + MaybeSend + MaybeSync + 'static,
 {
-    fn read_unsubscribed(&self) -> Shared<T> {
-        let (bridge, slot, default_val) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.slot, Shared::clone(&st.default_value))
-        };
-        bridge
-            .room()
-            .read_lww_typed_slot::<T>(slot)
-            .ok()
-            .flatten()
-            .unwrap_or(default_val)
-    }
-
     /// Reads the current value as a cached [`Shared<T>`] (**0 allocs** on warm hit) and subscribes
     /// the calling component to this slot's dense `Signal<u32>`.
     pub fn get(&self) -> Shared<T> {
-        let (bridge, slot, sig, default_val) = {
+        let (binding, default_val) = {
             let st = self.state.read();
-            (
-                st.bridge.clone(),
-                st.slot,
-                st.slot_signal,
-                Shared::clone(&st.default_value),
-            )
+            (st.binding.clone(), Shared::clone(&st.default_value))
         };
-        let _ = *sig.read();
-        bridge
+        let _ = *binding.slot_signal.read();
+        binding
+            .bridge
             .room()
-            .read_lww_typed_slot::<T>(slot)
+            .read_lww_typed_slot::<T>(binding.slot)
             .ok()
             .flatten()
             .unwrap_or(default_val)
@@ -114,7 +124,7 @@ where
     pub fn try_set(&self, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().set_lww(key, &value)
     }
@@ -124,29 +134,26 @@ where
     where
         T: Clone,
     {
-        let mut next = (*self.read_unsubscribed()).clone();
-        f(&mut next);
-        self.set(next);
+        let (binding, key, fallback) = {
+            let st = self.state.read();
+            (st.binding.clone(), st.key, Shared::clone(&st.default_value))
+        };
+        let _ = binding
+            .bridge
+            .room()
+            .update_lww_with_fallback(binding.slot, key, &fallback, f);
     }
 
     /// Returns `true` while an optimistic local write on this key awaits server `SyncAck`.
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().is_key_pending_ack(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.is_pending_ack()
     }
 
     /// Returns the most recent server [`SyncRejectReason`] for this key, if any.
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().last_rejected_for_key(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.last_rejected()
     }
 }
 
@@ -163,35 +170,26 @@ where
     let mut default_opt = Some(default);
 
     let mut state: CopyValue<SyncedStateInner<T>> = use_hook(|| {
-        let (slot, slot_signal) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
+        let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::Lww);
         let fallback = default_opt
             .take()
             .expect("use_hook runs once on mount with default closure present")();
         CopyValue::new(SyncedStateInner {
-            bridge: bridge.clone(),
+            binding,
             key,
-            slot,
-            slot_signal,
             default_value: Shared::new(fallback),
         })
     });
 
     use_drop(move || {
-        let (bridge, slot) = {
-            let st = state.read();
-            (st.bridge.clone(), st.slot)
-        };
-        release_slot(&bridge, slot);
+        let binding = state.read().binding.clone();
+        binding.release();
     });
 
     if state.read().key != key {
-        let old_slot = state.read().slot;
-        let (new_slot, new_sig) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
-        release_slot(&bridge, old_slot);
         let mut st = state.write();
+        st.binding.switch_key(&bridge, key.state_key(), SyncSlotKind::Lww);
         st.key = key;
-        st.slot = new_slot;
-        st.slot_signal = new_sig;
         if let Some(f) = default_opt.take() {
             st.default_value = Shared::new(f());
         }
@@ -208,10 +206,8 @@ where
 // ============================================================================
 
 struct SyncedListInner<T> {
-    bridge: DioxusSyncBridge,
+    binding: SlotBinding,
     key: SyncListKey<T>,
-    slot: SyncSlotId,
-    slot_signal: Signal<u32>,
 }
 
 /// `Copy` reactive handle returned by [`use_synced_list`].
@@ -236,22 +232,16 @@ where
     /// Returns all visible list items as a cached `Shared<[SyncListItem<T>]>` and subscribes the
     /// calling component to this list slot's `Signal<u32>`.
     pub fn items(&self) -> Shared<[SyncListItem<T>]> {
-        let (bridge, slot, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.slot, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().read_rga_items_slot::<T>(slot)
+        let binding = self.state.read().binding.clone();
+        let _ = *binding.slot_signal.read();
+        binding.bridge.room().read_rga_items_slot::<T>(binding.slot)
     }
 
     /// Returns the number of visible items (zero decode, zero allocs) and subscribes the caller.
     pub fn len(&self) -> usize {
-        let (bridge, slot, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.slot, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().read_rga_len_slot(slot)
+        let binding = self.state.read().binding.clone();
+        let _ = *binding.slot_signal.read();
+        binding.bridge.room().read_rga_len_slot(binding.slot)
     }
 
     #[inline]
@@ -267,7 +257,7 @@ where
     pub fn try_push(&self, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().rga_push(key, &value)
     }
@@ -280,7 +270,7 @@ where
     pub fn try_insert_at(&self, index: usize, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().rga_insert_at(key, index, &value)
     }
@@ -293,7 +283,7 @@ where
     pub fn try_insert_after(&self, after: Option<OpId>, value: T) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().rga_insert_after(key, after, &value)
     }
@@ -306,27 +296,19 @@ where
     pub fn try_remove(&self, id: OpId) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().rga_remove(key, id)
     }
 
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().is_key_pending_ack(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.is_pending_ack()
     }
 
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().last_rejected_for_key(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.last_rejected()
     }
 }
 
@@ -337,33 +319,20 @@ where
 {
     let bridge = consume_bridge();
     let mut state: CopyValue<SyncedListInner<T>> = use_hook(|| {
-        let (slot, slot_signal) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::RgaList);
-        CopyValue::new(SyncedListInner {
-            bridge: bridge.clone(),
-            key,
-            slot,
-            slot_signal,
-        })
+        let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::RgaList);
+        CopyValue::new(SyncedListInner { binding, key })
     });
 
     use_drop(move || {
-        let (bridge, slot) = {
-            let st = state.read();
-            (st.bridge.clone(), st.slot)
-        };
-        release_slot(&bridge, slot);
+        let binding = state.read().binding.clone();
+        binding.release();
     });
 
     if state.read().key != key {
-        let old_slot = state.read().slot;
-        let (new_slot, new_sig) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::RgaList);
-        release_slot(&bridge, old_slot);
         let mut st = state.write();
+        st.binding
+            .switch_key(&bridge, key.state_key(), SyncSlotKind::RgaList);
         st.key = key;
-        st.slot = new_slot;
-        st.slot_signal = new_sig;
     }
 
     UseSyncedList {
@@ -377,10 +346,8 @@ where
 // ============================================================================
 
 struct SyncedCounterInner {
-    bridge: DioxusSyncBridge,
+    binding: SlotBinding,
     key: SyncCounterKey,
-    slot: SyncSlotId,
-    slot_signal: Signal<u32>,
 }
 
 /// `Copy` reactive handle returned by [`use_synced_counter`].
@@ -392,12 +359,9 @@ pub struct UseSyncedCounter {
 impl UseSyncedCounter {
     /// Reads the current signed `PnCounter` value (0 allocs) and subscribes the caller.
     pub fn value(&self) -> i64 {
-        let (bridge, slot, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.slot, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().read_pn_counter_slot(slot)
+        let binding = self.state.read().binding.clone();
+        let _ = *binding.slot_signal.read();
+        binding.bridge.room().read_pn_counter_slot(binding.slot)
     }
 
     /// Increments the synced `PnCounter` by `delta`.
@@ -408,7 +372,7 @@ impl UseSyncedCounter {
     pub fn try_increment(&self, delta: u64) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().pn_increment(key.state_key(), delta)
     }
@@ -421,27 +385,19 @@ impl UseSyncedCounter {
     pub fn try_decrement(&self, delta: u64) -> Result<OpId, SyncError> {
         let (bridge, key) = {
             let st = self.state.read();
-            (st.bridge.clone(), st.key)
+            (st.binding.bridge.clone(), st.key)
         };
         bridge.room().pn_decrement(key.state_key(), delta)
     }
 
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().is_key_pending_ack(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.is_pending_ack()
     }
 
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, sig) = {
-            let st = self.state.read();
-            (st.bridge.clone(), st.key, st.slot_signal)
-        };
-        let _ = *sig.read();
-        bridge.room().last_rejected_for_key(key.state_key())
+        let binding = self.state.read().binding.clone();
+        binding.last_rejected()
     }
 }
 
@@ -449,33 +405,20 @@ impl UseSyncedCounter {
 pub fn use_synced_counter(key: SyncCounterKey) -> UseSyncedCounter {
     let bridge = consume_bridge();
     let mut state: CopyValue<SyncedCounterInner> = use_hook(|| {
-        let (slot, slot_signal) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::PnCounter);
-        CopyValue::new(SyncedCounterInner {
-            bridge: bridge.clone(),
-            key,
-            slot,
-            slot_signal,
-        })
+        let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::PnCounter);
+        CopyValue::new(SyncedCounterInner { binding, key })
     });
 
     use_drop(move || {
-        let (bridge, slot) = {
-            let st = state.read();
-            (st.bridge.clone(), st.slot)
-        };
-        release_slot(&bridge, slot);
+        let binding = state.read().binding.clone();
+        binding.release();
     });
 
     if state.read().key != key {
-        let old_slot = state.read().slot;
-        let (new_slot, new_sig) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::PnCounter);
-        release_slot(&bridge, old_slot);
         let mut st = state.write();
+        st.binding
+            .switch_key(&bridge, key.state_key(), SyncSlotKind::PnCounter);
         st.key = key;
-        st.slot = new_slot;
-        st.slot_signal = new_sig;
     }
 
     UseSyncedCounter { state }

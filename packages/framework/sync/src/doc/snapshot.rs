@@ -16,7 +16,7 @@ use super::{
     SLOT_FLAG_IN_DIRTY_QUEUE,
 };
 use crate::error::SyncError;
-use crate::handles::{downcast_shared, MaybeSend, MaybeSync, Shared, SharedAny, StateKey, SyncSlotId};
+use crate::handles::{MaybeSend, MaybeSync, Shared, SharedAny, StateKey, SyncSlotId};
 use crate::value::SyncValue;
 
 /// Cloned snapshot of a single [`SyncDoc`] slot (metadata + cold payload) used by
@@ -88,15 +88,13 @@ impl SyncDoc {
             });
         };
         if let Some(any) = cached.as_ref()
-            && let Some(hit) = downcast_shared::<T>(any)
+            && let Some(hit) = any.downcast::<T>()
         {
             return Ok(Some(hit));
         }
         let decoded = T::from_crdt_value(register.value())?;
         let shared = Shared::new(decoded);
-        let cloned = Shared::clone(&shared);
-        let any: SharedAny = cloned;
-        *cached = Some(any);
+        *cached = Some(SharedAny::from_shared(Shared::clone(&shared)));
         Ok(Some(shared))
     }
 

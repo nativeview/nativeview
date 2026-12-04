@@ -37,3 +37,33 @@ impl Future for Sleep {
 pub fn sleep_ms(ms: u32) -> Sleep {
     Sleep(imp::Sleep::new(ms))
 }
+
+/// Boxed sleep future (`Send` on native, single-threaded on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Boxed sleep future (`Send` on native, single-threaded on `wasm32`).
+#[cfg(target_arch = "wasm32")]
+pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()>>>;
+
+/// Reference-counted boxed sleep callback (`Arc` on native, `Rc` on `wasm32`).
+#[cfg(not(target_arch = "wasm32"))]
+pub type DefaultSleepCallback = std::sync::Arc<dyn Fn(u32) -> BoxedSleepFuture + Send + Sync>;
+
+/// Reference-counted boxed sleep callback (`Arc` on native, `Rc` on `wasm32`).
+#[cfg(target_arch = "wasm32")]
+pub type DefaultSleepCallback = std::rc::Rc<dyn Fn(u32) -> BoxedSleepFuture>;
+
+/// Returns the default platform boxed sleep callback (`Arc` on native, `Rc` on `wasm32`) backed by
+/// cancel-on-drop [`sleep_ms`].
+#[cfg(not(target_arch = "wasm32"))]
+pub fn default_sleep_callback() -> DefaultSleepCallback {
+    std::sync::Arc::new(|ms: u32| Box::pin(sleep_ms(ms)))
+}
+
+/// Returns the default platform boxed sleep callback (`Rc` on `wasm32`) backed by cancel-on-drop
+/// [`sleep_ms`].
+#[cfg(target_arch = "wasm32")]
+pub fn default_sleep_callback() -> DefaultSleepCallback {
+    std::rc::Rc::new(|ms: u32| Box::pin(sleep_ms(ms)))
+}

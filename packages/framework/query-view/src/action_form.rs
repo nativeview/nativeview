@@ -10,8 +10,8 @@ use std::rc::Rc;
 use nativeview_query::Shared;
 use nativeview_reactive::{on_cleanup, Callback, LocalSignal, StoredValue};
 use nativeview_rpc::{
-    Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
-    RpcError, DEFAULT_MAX_FORM_FIELDS,
+    Action, CborCodec, DomainStatus, FormDecode, FormPairs, Procedure, RpcCodec, RpcError,
+    DEFAULT_MAX_FORM_FIELDS,
 };
 use nativeview_style::TypedStyle;
 use nativeview_view::{
@@ -20,13 +20,6 @@ use nativeview_view::{
 use nativeview_web_html::{FormMethod, HtmlForm, HtmlFormEvent};
 
 use crate::action_hooks::{use_action, UseAction};
-
-fn field_errors_to_pairs(errs: &FieldErrors) -> Vec<(String, String)> {
-    errs.errors
-        .iter()
-        .map(|e| (e.field.clone(), e.message.clone()))
-        .collect()
-}
 
 #[derive(Default)]
 struct ActionFormState {
@@ -168,7 +161,7 @@ where
         }
         match P::Args::from_form(&pairs) {
             Err(field_errs) => {
-                let list = field_errors_to_pairs(&field_errs);
+                let list = field_errs.to_pairs();
                 let _ = self.state.try_write(|st| {
                     st.field_errors = list;
                     st.form_error = None;
@@ -217,7 +210,7 @@ where
                                     if error.field_errors().is_some() =>
                                 {
                                     if let Some(fe) = error.field_errors() {
-                                        st.field_errors = field_errors_to_pairs(fe);
+                                        st.field_errors = fe.to_pairs();
                                         st.form_error = None;
                                     }
                                 }

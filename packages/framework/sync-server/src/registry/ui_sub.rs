@@ -1,23 +1,22 @@
-//! `nativeview-sync-view` room subscription (`ViewUiRoomSubscription`) for `RoomRegistry`
-//! (`feature = "view"`).
+//! Unified UI-session room subscription ([`UiRoomSubscription`]) backed by
+//! [`nativeview_sync::RoomHandle`], shared across Dioxus and `nativeview-view` host sessions.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_interop::crdt::{CrdtRecord, PeerId};
 use nativeview_sync::{
-    AllowAllPolicy, OutboundPacket, PresenceFrameView, RoomId, RoomPolicy, SessionId,
+    AllowAllPolicy, OutboundPacket, PresenceFrameView, RoomHandle, RoomId, RoomPolicy, SessionId,
 };
-use nativeview_sync_view::RoomHandle;
 use tokio::sync::mpsc;
 
 use super::{PresenceSubscription, RoomRegistry, RoomUiEvent};
 use crate::SyncServerError;
 
-/// Live `nativeview-sync-view` UI-session subscription into a room, pairing a pre-seeded
-/// in-process `nativeview_sync_view::RoomHandle` with its bounded [`RoomUiEvent`] receiver and
-/// automatic unsubscribe on drop.
-pub struct ViewUiRoomSubscription<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
+/// Live UI-session subscription into a room, pairing a pre-seeded in-process [`RoomHandle`]
+/// with its bounded [`RoomUiEvent`] receiver, overflow catch-up flags, and automatic unsubscribe
+/// on drop.
+pub struct UiRoomSubscription<P: RoomPolicy + Send + 'static = AllowAllPolicy> {
     pub sub_id: u64,
     pub room_id: RoomId,
     pub host_peer: PeerId,
@@ -29,7 +28,11 @@ pub struct ViewUiRoomSubscription<P: RoomPolicy + Send + 'static = AllowAllPolic
     registry: RoomRegistry<P>,
 }
 
-impl<P: RoomPolicy + Send + 'static> ViewUiRoomSubscription<P> {
+/// Alias for [`UiRoomSubscription`] used by `feature = "view"` callers.
+#[cfg(feature = "view")]
+pub type ViewUiRoomSubscription<P = AllowAllPolicy> = UiRoomSubscription<P>;
+
+impl<P: RoomPolicy + Send + 'static> UiRoomSubscription<P> {
     /// Commits host records mutated inside this UI session back into the authoritative `Room::doc`,
     /// broadcasting to all CRDT peers and waking sibling UI sessions (excluding this session).
     pub fn commit_host_records(
@@ -49,7 +52,8 @@ impl<P: RoomPolicy + Send + 'static> ViewUiRoomSubscription<P> {
     }
 
     /// Catches up `room_handle` from authoritative `Room::doc` / `PresenceTable` whenever the
-    /// bounded `RoomUiEvent` queue shed frames under burst backpressure.
+    /// bounded `RoomUiEvent` queue shed frames under burst backpressure. Returns `true` if any
+    /// catch-up snapshot was applied.
     pub fn resync_if_needed(&self, now_ms: u64) -> Result<bool, SyncServerError> {
         let need_sync = self.needs_sync_resync.swap(false, Ordering::AcqRel);
         let need_presence = self.needs_presence_resync.swap(false, Ordering::AcqRel)
@@ -83,23 +87,23 @@ impl<P: RoomPolicy + Send + 'static> ViewUiRoomSubscription<P> {
     }
 }
 
-impl<P: RoomPolicy + Send + 'static> Drop for ViewUiRoomSubscription<P> {
+impl<P: RoomPolicy + Send + 'static> Drop for UiRoomSubscription<P> {
     fn drop(&mut self) {
         self.registry.unsubscribe_ui(self.room_id, self.sub_id);
     }
 }
 
 impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
-    /// Opens an in-process [`ViewUiRoomSubscription`] seeded with `room_id`'s current authoritative
-    /// `SyncDoc` and `PresenceTable` for `nativeview-sync-view` / `ReactiveSurface` host sessions.
-    pub fn open_view_ui_subscription(
+    /// Opens an in-process [`UiRoomSubscription`] seeded with `room_id`'s current authoritative
+    /// `SyncDoc` and `PresenceTable`, filtering presence updates by `presence_sub`.
+    pub fn open_ui_subscription(
         &self,
         room_id: RoomId,
         presence_sub: PresenceSubscription,
         now_ms: u64,
-    ) -> Result<ViewUiRoomSubscription<P>, SyncServerError> {
+    ) -> Result<UiRoomSubscription<P>, SyncServerError> {
         let raw = self.open_ui_subscription_raw(room_id, presence_sub, now_ms)?;
-        Ok(ViewUiRoomSubscription {
+        Ok(UiRoomSubscription {
             sub_id: raw.sub_id,
             room_id,
             host_peer: raw.host_peer,
@@ -110,5 +114,18 @@ impl<P: RoomPolicy + Send + 'static> RoomRegistry<P> {
             needs_presence_resync: raw.needs_presence_resync,
             registry: self.clone(),
         })
+    }
+
+    /// Opens an in-process [`ViewUiRoomSubscription`] seeded with `room_id`'s current authoritative
+    /// `SyncDoc` and `PresenceTable` for `nativeview-sync-view` / `ReactiveSurface` host sessions.
+    #[cfg(feature = "view")]
+    #[inline]
+    pub fn open_view_ui_subscription(
+        &self,
+        room_id: RoomId,
+        presence_sub: PresenceSubscription,
+        now_ms: u64,
+    ) -> Result<ViewUiRoomSubscription<P>, SyncServerError> {
+        self.open_ui_subscription(room_id, presence_sub, now_ms)
     }
 }

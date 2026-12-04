@@ -2,7 +2,9 @@
 
 use core::any::TypeId;
 
-use nativeview_sync::{
+use crate::handles::SharedAny;
+use crate::presence::state::{PeerCursor, PeerMeta, PeerPresence};
+use crate::{
     decode_presence_meta, encode_presence_meta_into, CrdtRecord, MaybeSend, MaybeSync, OpId,
     PeerId, PresenceFrameView, PresenceOp, PresenceTable, RoomId, Shared, StateKey, SyncClient,
     SyncDoc, SyncError, SyncFrame, SyncKey, SyncListKey, SyncRejectReason, SyncSlotId, SyncValue,
@@ -10,11 +12,10 @@ use nativeview_sync::{
 };
 
 use super::{OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomBackend};
-use crate::presence_state::{downcast_shared, PeerCursor, PeerMeta, PeerPresence, SharedAny};
 
 impl RoomHandle {
     /// Ingests raw `PresenceFrame` bytes (0 heap allocations in steady state) and wakes ONLY the
-    /// affected split presence trigger (`presence_cursor_trigger` alone for pure cursor moves).
+    /// affected split presence channel (`presence_cursor` alone for pure cursor moves).
     pub fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
         let (res, wake) = self.0.state.with(|st| {
             let res = match &mut st.backend {
@@ -102,6 +103,26 @@ impl RoomHandle {
         })
     }
 
+    /// Clones the current LWW value for `slot` (falling back to `default`), mutates it outside the
+    /// runtime lock via `f`, and writes it optimistically to `key`.
+    pub fn update_lww_with_fallback<T>(
+        &self,
+        slot: SyncSlotId,
+        key: SyncKey<T>,
+        default: &T,
+        f: impl FnOnce(&mut T),
+    ) -> Result<OpId, SyncError>
+    where
+        T: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
+    {
+        let mut next = match self.read_lww_typed_slot::<T>(slot) {
+            Ok(Some(v)) => (*v).clone(),
+            _ => default.clone(),
+        };
+        f(&mut next);
+        self.set_lww(key, &next)
+    }
+
     /// Writes a typed LWW register value optimistically (or directly in `InProcess` mode).
     pub fn set_lww<T: SyncValue>(&self, key: SyncKey<T>, value: &T) -> Result<OpId, SyncError> {
         let (res, wake, outbound) = self.0.state.with(|st| {
@@ -146,7 +167,7 @@ impl RoomHandle {
             if let Some(Some((cached_ver, cached_ty, any))) = st.list_caches.get(idx)
                 && *cached_ver == ver
                 && *cached_ty == ty
-                && let Some(hit) = downcast_shared::<Shared<[SyncListItem<T>]>>(any)
+                && let Some(hit) = any.downcast::<Shared<[SyncListItem<T>]>>()
             {
                 return Shared::clone(&*hit);
             }
@@ -169,8 +190,7 @@ impl RoomHandle {
                 st.list_caches.resize_with(idx + 1, || None);
             }
             let boxed = Shared::new(Shared::clone(&built));
-            let any: SharedAny = boxed;
-            st.list_caches[idx] = Some((ver, ty, any));
+            st.list_caches[idx] = Some((ver, ty, SharedAny::from_shared(boxed)));
             built
         })
     }
@@ -328,7 +348,8 @@ impl RoomHandle {
         })
     }
 
-    pub(crate) fn register_local_presence<P: SyncValue>(&self, initial: &P) -> Result<(), SyncError> {
+    /// Registers a local presence holder with initial metadata `initial`.
+    pub fn register_local_presence<P: SyncValue>(&self, initial: &P) -> Result<(), SyncError> {
         let mut stack_buf = [0u8; MAX_PRESENCE_PAYLOAD_BYTES];
         let len = encode_presence_meta_into(initial, &mut stack_buf)?;
         let (res, wake, outbound) = self.0.state.with(|st| {
@@ -361,7 +382,8 @@ impl RoomHandle {
         res
     }
 
-    pub(crate) fn unregister_local_presence(&self) {
+    /// Unregisters one local presence holder, clearing local presence when the last holder drops.
+    pub fn unregister_local_presence(&self) {
         let (wake, outbound) = self.0.state.with(|st| {
             st.local_presence.holders = st.local_presence.holders.saturating_sub(1);
             let mut left = false;
@@ -466,7 +488,8 @@ impl RoomHandle {
         res
     }
 
-    pub(crate) fn decode_local_meta_or_default<P: SyncValue + Default>(&self) -> P {
+    /// Decodes the local peer's stored presence metadata, falling back to `P::default()`.
+    pub fn decode_local_meta_or_default<P: SyncValue + Default>(&self) -> P {
         self.0.state.with(|st| {
             decode_presence_meta::<P>(st.local_presence.meta_slice()).unwrap_or_default()
         })

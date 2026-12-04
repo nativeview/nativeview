@@ -18,19 +18,15 @@ use nativeview_wire_core::{
 };
 use tokio::sync::mpsc;
 
-#[cfg(feature = "dioxus")]
-mod dioxus;
 mod encode;
-#[cfg(feature = "view")]
-mod view;
+mod ui_sub;
 
-#[cfg(feature = "dioxus")]
-pub use self::dioxus::UiRoomSubscription;
 pub use self::encode::{
     current_epoch_ms, PresenceSubscription, RoomUiEvent, SyncPresenceTickScratch,
 };
+pub use self::ui_sub::UiRoomSubscription;
 #[cfg(feature = "view")]
-pub use self::view::ViewUiRoomSubscription;
+pub use self::ui_sub::ViewUiRoomSubscription;
 use self::encode::{
     encode_peer_left_bytes, encode_presence_snapshot_bytes, encode_ui_delta_bytes,
     notify_ui_presence, notify_ui_sync, snapshot_presence_into_table, UiSubscriber,

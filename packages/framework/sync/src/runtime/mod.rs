@@ -6,13 +6,13 @@ mod ops;
 
 use core::any::TypeId;
 
-use nativeview_sync::{
-    CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey, SyncBody,
-    SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind,
-};
-
 use crate::clock::{default_sync_clock, SyncClock};
-use crate::presence_state::{LocalPresenceState, PresenceSnapshotCaches, SharedAny};
+use crate::handles::SharedAny;
+use crate::presence::state::{LocalPresenceState, PresenceSnapshotCaches};
+use crate::{
+    CrdtRecord, OpId, PeerId, PresenceTable, RoomId, RoomStatus, Shared, StateKey, SyncBody,
+    SyncClient, SyncDoc, SyncError, SyncFrame, SyncSlotId, SyncSlotKind, SYNC_FLAG_FULL_SNAPSHOT,
+};
 
 /// Visible item in a synced RGA list (`use_synced_list`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,8 +67,7 @@ impl<T> SyncLock<T> {
 
     #[inline]
     pub(crate) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut g)
+        f(&mut self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 }
 
@@ -84,8 +83,7 @@ impl<T> SyncLock<T> {
 
     #[inline]
     pub(crate) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let mut g = self.0.borrow_mut();
-        f(&mut g)
+        f(&mut self.0.borrow_mut())
     }
 }
 
@@ -269,9 +267,8 @@ pub struct SyncRoomRuntime {
 /// Ergonomic alias for [`SyncRoomRuntime`].
 pub type SyncRuntime = SyncRoomRuntime;
 
-/// Cloneable, `PartialEq` room handle provided to [`crate::RoomProvider`] and consumed by all
-/// `nativeview-sync-view` hooks and transport adapters (`nativeview-sync-web[view]`,
-/// `nativeview-sync-server[view]`).
+/// Cloneable, `PartialEq` room handle shared across `nativeview-sync-dioxus`,
+/// `nativeview-sync-view`, `nativeview-sync-web`, and `nativeview-sync-server`.
 #[derive(Clone)]
 pub struct RoomHandle(pub(crate) Shared<SyncRoomRuntime>);
 
@@ -313,8 +310,7 @@ impl RoomHandle {
     }
 
     /// Wraps an in-process server/SSR [`SyncDoc`] + [`PresenceTable`] directly (default status
-    /// [`RoomStatus::Connected`]) so identical `nativeview-view` components mount inside server
-    /// host sessions.
+    /// [`RoomStatus::Connected`]) so identical UI components mount inside server host sessions.
     pub fn from_doc(room_id: RoomId, doc: SyncDoc, presence: PresenceTable) -> Self {
         Self::from_doc_with_clock(room_id, doc, presence, default_sync_clock())
     }
@@ -365,7 +361,7 @@ impl RoomHandle {
         self.0.state.with(|st| st.clock = clock);
     }
 
-    /// Registers [`crate::RoomProvider`]'s zero-polling UI wake callback, returning a token.
+    /// Registers a zero-polling UI wake callback, returning a cancellation token.
     pub fn set_ui_wake_callback(&self, cb: UiWakeCb) -> u64 {
         self.0.state.with(|st| {
             let tok = st.next_cb_token;
@@ -403,7 +399,7 @@ impl RoomHandle {
         });
     }
 
-    /// Wakes the mounted [`crate::RoomProvider`] drain hook if one is attached.
+    /// Wakes the mounted UI drain hook if one is attached.
     #[inline]
     pub fn notify_ui(&self) {
         if let Some(cb) = self.0.state.with(|st| st.ui_cb()) {
@@ -433,7 +429,7 @@ impl RoomHandle {
     }
 
     /// Runs a mutable closure over the underlying [`SyncClient`] (`None` for in-process docs),
-    /// waking [`crate::RoomProvider`] ONLY when doc slots, status, peer ID, or presence changed.
+    /// waking UI ONLY when doc slots, status, peer ID, or presence changed.
     pub fn with_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
         let (out, wake) = self.0.state.with(|st| match &mut st.backend {
             SyncRoomBackend::Client(c) => {
@@ -455,8 +451,8 @@ impl RoomHandle {
         self.0.state.with(|st| f(st.backend.doc()))
     }
 
-    /// Runs a mutable closure over the underlying [`SyncDoc`] and wakes [`crate::RoomProvider`]
-    /// iff any slot, status, peer ID, or presence became dirty.
+    /// Runs a mutable closure over the underlying [`SyncDoc`] and wakes UI iff any slot, status,
+    /// peer ID, or presence became dirty.
     pub fn with_doc_mut<R>(&self, f: impl FnOnce(&mut SyncDoc) -> R) -> R {
         let (out, wake) = self.0.state.with(|st| {
             let out = f(st.backend.doc_mut());
@@ -470,8 +466,8 @@ impl RoomHandle {
         out
     }
 
-    /// Runs a mutable closure over the underlying [`PresenceTable`] and wakes
-    /// [`crate::RoomProvider`] if presence metadata or cursors changed.
+    /// Runs a mutable closure over the underlying [`PresenceTable`] and wakes UI if presence
+    /// metadata or cursors changed.
     pub fn with_presence_mut<R>(&self, f: impl FnOnce(&mut PresenceTable) -> R) -> R {
         let (out, wake) = self.0.state.with(|st| {
             let out = f(st.backend.presence_mut());
@@ -515,8 +511,7 @@ impl RoomHandle {
                                     .apply_delta_with_frontier(
                                         &delta,
                                         now_ms,
-                                        (frame.flags & nativeview_sync::SYNC_FLAG_FULL_SNAPSHOT)
-                                            != 0,
+                                        (frame.flags & SYNC_FLAG_FULL_SNAPSHOT) != 0,
                                     )
                                     .map(|_| ())
                             }
@@ -552,15 +547,17 @@ impl RoomHandle {
         })
     }
 
+    /// Retains a UI subscriber reference on `slot`.
     #[inline]
-    pub(crate) fn retain_slot(&self, slot: SyncSlotId) {
+    pub fn retain_slot(&self, slot: SyncSlotId) {
         self.0.state.with(|st| {
             let _ = st.backend.doc_mut().retain_slot(slot);
         });
     }
 
+    /// Releases a UI subscriber reference on `slot`.
     #[inline]
-    pub(crate) fn release_slot(&self, slot: SyncSlotId) {
+    pub fn release_slot(&self, slot: SyncSlotId) {
         self.0.state.with(|st| {
             let _ = st.backend.doc_mut().release_slot(slot);
         });
@@ -599,14 +596,14 @@ impl RoomHandle {
 
     /// Enables reactive UI wakeups when local cursor coordinates change (lazily enabled by `.all()`).
     #[inline]
-    pub(crate) fn mark_local_cursor_watched(&self) {
+    pub fn mark_local_cursor_watched(&self) {
         self.0.state.with(|st| {
             st.local_cursor_watched = true;
         });
     }
 
     /// Returns the current signal versions without draining dirty slots.
-    pub(crate) fn current_ui_versions(&self) -> DirtyUiSnapshot {
+    pub fn current_ui_versions(&self) -> DirtyUiSnapshot {
         self.0.state.with(|st| DirtyUiSnapshot {
             status_version: st.status_version,
             presence_meta_version: st.presence_meta_version,

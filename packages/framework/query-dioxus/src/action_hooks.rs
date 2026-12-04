@@ -5,10 +5,10 @@ use core::marker::PhantomData;
 
 use dioxus_core::use_hook;
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nativeview_query::{OptimisticTx, Shared};
+use nativeview_query::{OptimisticDropGuard, OptimisticTx, Shared};
 use nativeview_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
 
-use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient, OptimisticDropGuard};
+use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient};
 
 struct ActionUiState<O, E> {
     pending_count: u32,
@@ -190,8 +190,9 @@ where
         P::Output: Clone,
     {
         let this = *self;
+        let bridge = self.bridge.read().clone();
         let (client, pending_guard) = self.begin_pending_guard();
-        self.spawn_in_provider(async move {
+        let _ = bridge.spawn_in_provider(async move {
             let _ = this
                 .call_with_pending_guard(client, args, pending_guard)
                 .await;

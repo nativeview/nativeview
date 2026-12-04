@@ -12,7 +12,9 @@ use dioxus_core::{
     CapturedError, RenderError, SuspendedFuture, Task,
 };
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nativeview_query::{QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared};
+use nativeview_query::{
+    BoundaryHookRecord, QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared,
+};
 use nativeview_rpc::{encode_args, CborCodec, Procedure, Query, RpcCodec, RpcError};
 
 use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient};
@@ -23,7 +25,7 @@ pub type QueryOutcome<T, E> = Result<Shared<T>, Shared<RpcError<E>>>;
 
 /// Returns the ambient [`ErasedQueryClient`] from the nearest [`crate::QueryClientProvider`].
 pub fn use_query_client() -> ErasedQueryClient {
-    consume_bridge().client().clone()
+    DioxusQueryBridge::current().client().clone()
 }
 
 struct SuspendWaiter {
@@ -54,28 +56,19 @@ struct QueryHookState<T> {
     suspend_waiter: Option<SuspendWaiter>,
     /// The boundary reference this hook holds (at most one per hook), released on key switch
     /// and unmount.
-    boundary_record: Option<(BoundaryQuerySet, QueryHandle)>,
+    boundary_record: BoundaryHookRecord,
 }
 
 impl<T> QueryHookState<T> {
     /// Moves this hook's single boundary reference to `handle` in `set`.
+    #[inline]
     fn record_in_boundary(&mut self, set: BoundaryQuerySet, handle: QueryHandle) {
-        if self
-            .boundary_record
-            .as_ref()
-            .is_some_and(|(s, h)| *h == handle && s.ptr_eq(&set))
-        {
-            return;
-        }
-        self.release_boundary_record();
-        set.record(handle);
-        self.boundary_record = Some((set, handle));
+        self.boundary_record.record(set, handle);
     }
 
+    #[inline]
     fn release_boundary_record(&mut self) {
-        if let Some((set, handle)) = self.boundary_record.take() {
-            set.forget(handle);
-        }
+        self.boundary_record.release();
     }
 }
 
@@ -177,7 +170,7 @@ where
             return;
         }
         let inv_ver = bridge.client().read::<P>(handle).invalidation_version;
-        spawn_query_fetch::<P>(bridge, handle, inv_ver);
+        bridge.spawn_query_fetch::<P>(handle, inv_ver);
     }
 
     /// Suspends the calling component inside the nearest [`crate::QuerySuspense`] (or Dioxus
@@ -189,15 +182,11 @@ where
     {
         match self.suspend_result()? {
             Ok(data) => {
-                if let Some((set, handle)) = self.state.read().boundary_record.as_ref() {
-                    set.clear_errored_handle(*handle);
-                }
+                self.state.read().boundary_record.clear_errored();
                 Ok(data)
             }
             Err(err) => {
-                if let Some((set, handle)) = self.state.read().boundary_record.as_ref() {
-                    set.retain_errored(*handle);
-                }
+                self.state.read().boundary_record.retain_errored();
                 Err(RenderError::Error(CapturedError::from_display(err)))
             }
         }
@@ -263,7 +252,7 @@ where
             && !snap.is_stream_pending
             && !bridge.has_active_slot_task_for(handle, inv_ver)
         {
-            spawn_query_fetch::<P>(bridge.clone(), handle, inv_ver);
+            bridge.spawn_query_fetch::<P>(handle, inv_ver);
         }
 
         // Reuse an already-alive per-hook waiter task keyed by `(handle, inv_ver)` so re-renders
@@ -317,27 +306,13 @@ where
     }
 }
 
-fn spawn_query_fetch<P>(bridge: DioxusQueryBridge, handle: QueryHandle, inv_ver: u64)
-where
-    P: Procedure<Effect = Query>,
-    CborCodec: RpcCodec<P::Output> + RpcCodec<P::Error>,
-{
-    let client = bridge.client().clone();
-    let bridge_for_task = bridge.clone();
-    bridge.spawn_slot_fetch(handle, inv_ver, async move {
-        let _ = client
-            .fetch_handle_with_retry::<P, _, _>(handle, |ms| bridge_for_task.sleep_ms(ms))
-            .await;
-    });
-}
-
 /// Subscribes the calling component to query `(P, args)` using the client's default options.
 pub fn use_query<P>(args: P::Args) -> UseQuery<P>
 where
     P: Procedure<Effect = Query>,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    let opts = consume_bridge().client().config().default_options;
+    let opts = DioxusQueryBridge::current().client().config().default_options;
     use_query_with::<P>(args, opts)
 }
 
@@ -369,7 +344,7 @@ where
             external_wait_seq: None,
             previous_data: None,
             suspend_waiter: None,
-            boundary_record: None,
+            boundary_record: BoundaryHookRecord::new(),
         })
     });
 
@@ -477,7 +452,7 @@ where
                 st.external_wait_seq = None;
             }
             if !active_for_ver {
-                spawn_query_fetch::<P>(bridge, handle, snap.invalidation_version);
+                bridge.spawn_query_fetch::<P>(handle, snap.invalidation_version);
             }
         } else if !fetched_for_key {
             let mut st = state.write();

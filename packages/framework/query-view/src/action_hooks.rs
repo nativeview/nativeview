@@ -4,11 +4,11 @@
 use core::future::Future;
 use core::marker::PhantomData;
 
-use nativeview_query::{OptimisticTx, Shared};
+use nativeview_query::{OptimisticDropGuard, OptimisticTx, Shared};
 use nativeview_reactive::{LocalSignal, StoredValue};
 use nativeview_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
 
-use crate::bridge::{consume_bridge, ErasedQueryClient, OptimisticDropGuard, QueryBridge};
+use crate::bridge::{consume_bridge, ErasedQueryClient, QueryBridge};
 
 struct ActionUiState<O, E> {
     pending_count: u32,

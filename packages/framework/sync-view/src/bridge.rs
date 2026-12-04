@@ -6,20 +6,14 @@ use core::marker::PhantomData;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    batch, create_child_scope, current_scope_id, current_surface_waker, in_scope,
+    create_child_scope, current_scope_id, current_surface_waker, in_scope, notify_triggers,
     on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, try_use_context, ScopeId,
-    StoredValue, Trigger,
+    SlotTriggerTable, StoredValue, Trigger,
 };
 use nativeview_sync::{RoomStatus, Shared, SyncSlotId};
 use nativeview_view::{ChildTarget, IntoProp, KeyedRemount, MountCx, Prop, View};
 
 use crate::runtime::RoomHandle;
-
-struct SlotTriggerEntry {
-    trigger: Trigger,
-    last_ver: u32,
-    refcount: u32,
-}
 
 struct BridgeSlots {
     alive: bool,
@@ -27,7 +21,7 @@ struct BridgeSlots {
     last_presence_meta_ver: u32,
     last_presence_cursor_ver: u32,
     last_presence_local_cursor_ver: u32,
-    triggers: Vec<Option<SlotTriggerEntry>>,
+    triggers: SlotTriggerTable,
     dirty_buf: Vec<(SyncSlotId, u32)>,
     to_notify_buf: Vec<Trigger>,
 }
@@ -74,7 +68,7 @@ impl SyncBridge {
                 last_presence_meta_ver: vers.presence_meta_version,
                 last_presence_cursor_ver: vers.presence_cursor_version,
                 last_presence_local_cursor_ver: vers.presence_local_cursor_version,
-                triggers: Vec::with_capacity(32),
+                triggers: SlotTriggerTable::with_capacity(32),
                 dirty_buf: Vec::with_capacity(32),
                 to_notify_buf: Vec::with_capacity(32),
             })),
@@ -92,15 +86,10 @@ impl SyncBridge {
     }
 
     pub(crate) fn mark_unmounted(&self) {
-        let to_dispose: Vec<Trigger> = {
+        let to_dispose = {
             let mut slots = self.slots.borrow_mut();
             slots.alive = false;
-            slots
-                .triggers
-                .drain(..)
-                .flatten()
-                .map(|entry| entry.trigger)
-                .collect()
+            slots.triggers.drain_all()
         };
         for trig in to_dispose {
             trig.dispose();
@@ -142,40 +131,13 @@ impl SyncBridge {
         if !slots.alive {
             return self.status_trigger;
         }
-        let idx = slot.index();
-        if idx >= slots.triggers.len() {
-            slots.triggers.resize_with(idx + 1, || None);
-        }
-        if let Some(entry) = slots.triggers[idx].as_mut() {
-            entry.refcount = entry.refcount.saturating_add(1);
-            return entry.trigger;
-        }
-        let trigger = Trigger::new_detached();
-        slots.triggers[idx] = Some(SlotTriggerEntry {
-            trigger,
-            last_ver: initial_ver,
-            refcount: 1,
-        });
-        trigger
+        slots.triggers.acquire(slot.index(), initial_ver)
     }
 
     /// Decrements the UI subscriber refcount for `slot` and disposes the detached [`Trigger`]
     /// immediately on `0` so `ReactiveRuntime` recycles the slot with zero leaks.
     pub fn release_slot_trigger(&self, slot: SyncSlotId) {
-        let dropped = {
-            let mut slots = self.slots.borrow_mut();
-            let idx = slot.index();
-            if let Some(entry) = slots.triggers.get_mut(idx).and_then(Option::as_mut) {
-                entry.refcount = entry.refcount.saturating_sub(1);
-                if entry.refcount == 0 {
-                    slots.triggers[idx].take().map(|e| e.trigger)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
+        let dropped = self.slots.borrow_mut().triggers.release(slot.index());
         if let Some(trigger) = dropped {
             trigger.dispose();
         }
@@ -220,26 +182,13 @@ impl SyncBridge {
                 to_notify_buf.push(self.presence_local_cursor_trigger);
             }
             for &(slot, ver) in dirty_buf.iter() {
-                if let Some(entry) = triggers.get_mut(slot.index()).and_then(Option::as_mut)
-                    && entry.last_ver != ver
-                {
-                    entry.last_ver = ver;
-                    to_notify_buf.push(entry.trigger);
-                }
+                triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
             core::mem::take(to_notify_buf)
         };
 
         let updated = to_notify.len();
-        if updated == 1 {
-            to_notify[0].notify();
-        } else if updated > 1 {
-            batch(|| {
-                for &trig in &to_notify {
-                    trig.notify();
-                }
-            });
-        }
+        notify_triggers(&to_notify);
         to_notify.clear();
         let mut slots = self.slots.borrow_mut();
         if slots.to_notify_buf.capacity() < to_notify.capacity() {
@@ -250,12 +199,7 @@ impl SyncBridge {
 
     /// Returns the number of live per-slot triggers currently held by mounted UI hooks.
     pub fn live_trigger_count(&self) -> usize {
-        self.slots
-            .borrow()
-            .triggers
-            .iter()
-            .filter(|entry| entry.is_some())
-            .count()
+        self.slots.borrow().triggers.live_count()
     }
 }
 
@@ -267,7 +211,10 @@ pub(crate) fn consume_bridge() -> SyncBridge {
 /// Returns the ambient [`RoomHandle`] from the nearest [`RoomProvider`].
 #[inline]
 pub fn use_room() -> RoomHandle {
-    consume_bridge().room().clone()
+    try_use_context::<SyncBridge>()
+        .expect("nativeview-sync-view hooks must be called inside a RoomProvider")
+        .room()
+        .clone()
 }
 
 /// Ergonomic alias for [`use_room`].

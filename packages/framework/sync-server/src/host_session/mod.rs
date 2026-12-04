@@ -26,7 +26,7 @@ pub use runner::reconcile_surface_quiescent;
 #[cfg(any(feature = "dioxus", feature = "view"))]
 pub(crate) use runner::wait_session_shutdown;
 #[cfg(any(feature = "dioxus", feature = "view"))]
-use runner::{run_ui_host_session_core, HostRoomSub, HostSurface};
+use runner::{run_ui_host_session_core, HostSurface};
 
 /// Default bounded output queue depth per server-side `UiHostSession`.
 pub const DEFAULT_UI_HOST_CHANNEL_CAP: usize = 64;
@@ -252,10 +252,10 @@ impl UiHostPool {
     }
 
     #[cfg(any(feature = "dioxus", feature = "view"))]
-    async fn spawn_host_session_core<S, Sub, Pr, MakeS, MakePr, OnOut>(
+    async fn spawn_host_session_core<S, P, Pr, MakePr, OnOut>(
         &self,
-        sub: Sub,
-        make_surface: MakeS,
+        sub: crate::registry::UiRoomSubscription<P>,
+        factory: Arc<dyn Fn(nativeview_sync::RoomHandle) -> S + Send + Sync>,
         make_projection: MakePr,
         output_cap: usize,
         keepalive: Option<(Duration, Bytes)>,
@@ -263,9 +263,8 @@ impl UiHostPool {
     ) -> Result<(Option<ProjectionOutput>, UiHostSessionHandle), SyncServerError>
     where
         S: HostSurface + 'static,
-        Sub: HostRoomSub + Send + 'static,
+        P: RoomPolicy + Send + 'static,
         Pr: UiProjection + 'static,
-        MakeS: FnOnce(&Sub) -> S + Send + 'static,
         MakePr: FnOnce() -> Pr + Send + 'static,
         OnOut: FnMut(&mut Vec<(SessionId, OutboundPacket)>) + Send + 'static,
     {
@@ -278,7 +277,7 @@ impl UiHostPool {
 
         let job: UiHostJob = Box::new(move |permit| {
             Box::pin(async move {
-                let surface = make_surface(&sub);
+                let surface = factory(sub.room_handle.clone());
                 run_ui_host_session_core(
                     sub,
                     surface,
@@ -335,7 +334,7 @@ impl UiHostPool {
     {
         self.spawn_host_session_core(
             sub,
-            move |sub| factory(sub.room_handle.clone()),
+            factory,
             make_projection,
             output_cap,
             keepalive,
@@ -367,7 +366,7 @@ impl UiHostPool {
     {
         self.spawn_host_session_core(
             sub,
-            move |sub| factory(sub.room_handle.clone()),
+            factory,
             make_projection,
             output_cap,
             keepalive,

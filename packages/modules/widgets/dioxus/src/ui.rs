@@ -46,12 +46,18 @@ pub struct WidgetStyleBuilder {
 /// component or raw RSX element without wrapper views.
 #[inline]
 pub const fn widget_style() -> WidgetStyleBuilder {
-    WidgetStyleBuilder {
-        row: WidgetStyleRow::new(),
-    }
+    WidgetStyleBuilder::new()
 }
 
 impl WidgetStyleBuilder {
+    /// Creates an empty builder with default [`WidgetStyleRow`].
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            row: WidgetStyleRow::new(),
+        }
+    }
+
     /// Creates a builder seeded from an existing [`WidgetStyleRow`].
     #[inline]
     pub const fn from_row(row: WidgetStyleRow) -> Self {

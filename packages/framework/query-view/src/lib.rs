@@ -8,8 +8,12 @@ pub mod action_form;
 pub mod action_hooks;
 pub mod bridge;
 pub mod hooks;
-pub mod sleep;
 pub mod suspense;
+
+pub mod sleep {
+    pub use nativeview_query::sleep::{SleepCallback, SleepHandle};
+    pub use nativeview_timer::default_sleep_callback;
+}
 
 pub use action_form::{use_action_form, ActionForm, UseActionForm};
 pub use action_hooks::{use_action, UseAction};

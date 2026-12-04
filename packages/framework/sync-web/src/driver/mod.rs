@@ -5,7 +5,6 @@
 
 mod lifecycle;
 
-#[cfg(feature = "dioxus")]
 pub use lifecycle::RoomDriverAdapter;
 #[cfg(feature = "view")]
 pub use lifecycle::ViewRoomDriverAdapter;

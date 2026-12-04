@@ -43,11 +43,11 @@ pub use http_live::{
 pub use projection::{
     HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, ProjectionOutput, UiProjection,
 };
-#[cfg(feature = "dioxus")]
-pub use registry::UiRoomSubscription;
+pub use registry::{
+    PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch, UiRoomSubscription,
+};
 #[cfg(feature = "view")]
 pub use registry::ViewUiRoomSubscription;
-pub use registry::{PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch};
 #[cfg(feature = "dioxus")]
 pub use wire_server::ThinClientSelector;
 #[cfg(feature = "view")]

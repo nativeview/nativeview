@@ -631,3 +631,112 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         "SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME must perform 0 heap allocations"
     );
 }
+
+#[test]
+fn tick_ex_deadline_active_and_slot_waker_zero_alloc() {
+    use nv_runtime::{FrameTickHook, TickDemand, TickPriority};
+
+    struct FutureDeadlineHook;
+    impl FrameTickHook for FutureDeadlineHook {
+        fn demand(&self) -> TickDemand {
+            TickDemand::AfterMs(60_000)
+        }
+        fn tick(
+            &mut self,
+            _tx: &mut nativeview_store::Transaction<'_>,
+            _dt_s: f32,
+            _now_ms: u64,
+        ) -> TickDemand {
+            TickDemand::AfterMs(60_000)
+        }
+    }
+    let mut deadline_rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+        .tick_hook_with_priority(TickPriority::TIMER, Box::new(FutureDeadlineHook))
+        .build();
+    let _ = deadline_rt.tick_ex(1.0 / 60.0, 1_000).expect("warm deadline");
+    let (_, deadline_allocs) = count_allocs(|| {
+        for i in 0u64..16 {
+            let out = deadline_rt.tick_ex(1.0 / 60.0, 1_000 + i * 16).expect("deadline tick");
+            assert!(!out.changed);
+            assert!(matches!(out.demand, TickDemand::AfterMs(_)));
+        }
+    });
+    assert_eq!(deadline_allocs, 0, "future-deadline tick_ex must allocate 0 bytes");
+
+    struct ActiveOpacityHook {
+        target: NodeId,
+        step: u32,
+    }
+    impl FrameTickHook for ActiveOpacityHook {
+        fn demand(&self) -> TickDemand {
+            TickDemand::NextFrame
+        }
+        fn tick(
+            &mut self,
+            tx: &mut nativeview_store::Transaction<'_>,
+            _dt_s: f32,
+            _now_ms: u64,
+        ) -> TickDemand {
+            self.step = self.step.wrapping_add(1);
+            let op = if self.step.is_multiple_of(2) { 0.4 } else { 0.9 };
+            tx.edit::<Visual>(self.target).opacity(op);
+            TickDemand::NextFrame
+        }
+    }
+    let (_, _, active_init) = build_sample_nv02_frame();
+    let mut active_rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+        .build();
+    active_rt.submit_nv02(&active_init).expect("active init");
+    let active_target = {
+        let g = active_rt.acquire_scene().expect("scene");
+        assert!(g.view().node_capacity > 2);
+        NodeId::from_raw(2).expect("node 2")
+    };
+    let _ = active_rt
+        .add_tick_hook_with_priority(
+            TickPriority::MOTION,
+            Box::new(ActiveOpacityHook { target: active_target, step: 0 }),
+        )
+        .expect("add active hook");
+    let _ = active_rt.tick_ex(1.0 / 60.0, 1_000).expect("warm active");
+    let _ = active_rt.tick_ex(1.0 / 60.0, 1_016).expect("warm active 2");
+    let mut active_now = 2_000u64;
+    let (_, active_allocs) = count_allocs(|| {
+        for _ in 0..16 {
+            active_now += 16;
+            let out = active_rt.tick_ex(1.0 / 60.0, active_now).expect("active tick_ex");
+            assert!(out.changed && out.demand == TickDemand::NextFrame);
+        }
+    });
+    assert_eq!(active_allocs, 0, "active tick_ex must allocate 0 bytes");
+
+    struct WakeOnceHook;
+    impl FrameTickHook for WakeOnceHook {
+        fn demand(&self) -> TickDemand {
+            TickDemand::Idle
+        }
+        fn tick(
+            &mut self,
+            _tx: &mut nativeview_store::Transaction<'_>,
+            _dt_s: f32,
+            _now_ms: u64,
+        ) -> TickDemand {
+            TickDemand::Idle
+        }
+    }
+    let mut wake_rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+        .build();
+    let (_id, slot_waker) = wake_rt.add_tick_hook(Box::new(WakeOnceHook)).expect("add wake hook");
+    let _ = wake_rt.tick_ex(1.0 / 60.0, 100).expect("warm wake");
+    let (_, waker_allocs) = count_allocs(|| {
+        for i in 0u64..16 {
+            slot_waker.wake();
+            let out = wake_rt.tick_ex(1.0 / 60.0, 200 + i * 16).expect("woken tick_ex");
+            assert_eq!(out.demand, TickDemand::Idle);
+        }
+    });
+    assert_eq!(waker_allocs, 0, "SlotWaker::wake -> tick_ex must allocate 0 bytes");
+}

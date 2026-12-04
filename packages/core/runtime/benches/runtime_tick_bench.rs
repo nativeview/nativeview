@@ -14,8 +14,6 @@ use nativeview_tables::tables::{
 };
 use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
 use nv_runtime::{FrameTickHook, RuntimeBuilder, SurfaceRuntime, TickDemand, TickPriority};
-
-nativeview_test_support::install_counting_allocator!();
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
@@ -332,21 +330,13 @@ fn bench_runtime(c: &mut Criterion) {
         .tick_hook_with_priority(TickPriority::TIMER, Box::new(FutureDeadlineHook))
         .build();
     let _ = deadline_rt.tick_ex(1.0 / 60.0, 1_000).expect("warm deadline");
-    let (_, deadline_allocs) = nativeview_test_support::count_allocs(|| {
-        for i in 0u64..16 {
-            let out = deadline_rt.tick_ex(1.0 / 60.0, 1_000 + i * 16).expect("deadline tick");
-            assert!(!out.changed);
-            assert!(matches!(out.demand, TickDemand::AfterMs(_)));
-        }
-    });
-    assert_eq!(deadline_allocs, 0, "future-deadline tick_ex must allocate 0 bytes");
     group.bench_function("tick_ex_after_ms_future_deadline_skip", |b| {
         b.iter(|| {
             black_box(deadline_rt.tick_ex(black_box(1.0 / 60.0), black_box(2_000)).expect("deadline"));
         });
     });
 
-    // 2. Active motion-style & timer paint-dirty hooks via `tick_ex` (`CountingAlloc == 0`).
+    // 2. Active motion-style & timer paint-dirty hooks via `tick_ex`.
     struct ActiveOpacityBenchHook {
         target: NodeId,
         step: u32,
@@ -386,14 +376,6 @@ fn bench_runtime(c: &mut Criterion) {
     let _ = active_rt.tick_ex(1.0 / 60.0, 1_000).expect("warm active");
     let _ = active_rt.tick_ex(1.0 / 60.0, 1_016).expect("warm active 2");
     let mut active_now = 2_000u64;
-    let (_, active_allocs) = nativeview_test_support::count_allocs(|| {
-        for _ in 0..16 {
-            active_now += 16;
-            let out = active_rt.tick_ex(1.0 / 60.0, active_now).expect("active tick_ex");
-            assert!(out.changed && out.demand == TickDemand::NextFrame);
-        }
-    });
-    assert_eq!(active_allocs, 0, "active tick_ex must allocate 0 bytes");
     group.bench_function("tick_ex_active_motion_hook", |b| {
         b.iter(|| {
             active_now = active_now.wrapping_add(16);
@@ -401,7 +383,7 @@ fn bench_runtime(c: &mut Criterion) {
         });
     });
 
-    // 3. `SlotWaker::wake` -> `tick_ex` round-trip (`CountingAlloc == 0`).
+    // 3. `SlotWaker::wake` -> `tick_ex` round-trip.
     struct WakeOnceHook;
     impl FrameTickHook for WakeOnceHook {
         fn demand(&self) -> TickDemand {
@@ -421,14 +403,6 @@ fn bench_runtime(c: &mut Criterion) {
         .build();
     let (_id, slot_waker) = wake_rt.add_tick_hook(Box::new(WakeOnceHook)).expect("add wake hook");
     let _ = wake_rt.tick_ex(1.0 / 60.0, 100).expect("warm wake");
-    let (_, waker_allocs) = nativeview_test_support::count_allocs(|| {
-        for i in 0u64..16 {
-            slot_waker.wake();
-            let out = wake_rt.tick_ex(1.0 / 60.0, 200 + i * 16).expect("woken tick_ex");
-            assert_eq!(out.demand, TickDemand::Idle);
-        }
-    });
-    assert_eq!(waker_allocs, 0, "SlotWaker::wake -> tick_ex must allocate 0 bytes");
     let mut wake_now = 1_000u64;
     group.bench_function("slot_waker_wake_to_tick_ex_roundtrip", |b| {
         b.iter(|| {

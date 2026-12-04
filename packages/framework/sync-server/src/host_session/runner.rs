@@ -113,7 +113,7 @@ pub(crate) trait HostRoomSub {
     fn rx_mut(&mut self) -> &mut mpsc::Receiver<RoomUiEvent>;
 }
 
-#[cfg(feature = "dioxus")]
+#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<P: RoomPolicy + Send + 'static> HostRoomSub for crate::registry::UiRoomSubscription<P> {
     fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) {
         let _ = self.room_handle.ingest_sync_frame(frame, now_ms);
@@ -138,40 +138,6 @@ impl<P: RoomPolicy + Send + 'static> HostRoomSub for crate::registry::UiRoomSubs
 
     fn resync_if_needed(&self, now_ms: u64) -> Result<bool, SyncServerError> {
         crate::registry::UiRoomSubscription::resync_if_needed(self, now_ms)
-    }
-
-    fn rx_mut(&mut self) -> &mut mpsc::Receiver<RoomUiEvent> {
-        &mut self.rx
-    }
-}
-
-#[cfg(feature = "view")]
-impl<P: RoomPolicy + Send + 'static> HostRoomSub for crate::registry::ViewUiRoomSubscription<P> {
-    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) {
-        let _ = self.room_handle.ingest_sync_frame(frame, now_ms);
-    }
-
-    fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) {
-        let _ = self.room_handle.ingest_presence_bytes(bytes, now_ms);
-    }
-
-    fn take_host_records(&self, out: &mut Vec<CrdtRecord>) -> usize {
-        self.room_handle.take_host_records(out)
-    }
-
-    fn commit_host_records(
-        &self,
-        records: Vec<CrdtRecord>,
-        now_ms: u64,
-        outbound: &mut Vec<(SessionId, OutboundPacket)>,
-    ) -> Result<usize, SyncServerError> {
-        crate::registry::ViewUiRoomSubscription::commit_host_records(
-            self, records, now_ms, outbound,
-        )
-    }
-
-    fn resync_if_needed(&self, now_ms: u64) -> Result<bool, SyncServerError> {
-        crate::registry::ViewUiRoomSubscription::resync_if_needed(self, now_ms)
     }
 
     fn rx_mut(&mut self) -> &mut mpsc::Receiver<RoomUiEvent> {

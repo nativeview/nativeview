@@ -46,12 +46,16 @@ pub fn next_progress_tick_ms(
     Some(delay)
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct EpochMs(i64);
+
 /// Production [`FrameTickHook`] for timer-interval [`Progress`] (`nv.progress`) rows.
 #[derive(Debug, Clone)]
 pub struct ProgressTickHook {
     clock: WallClock,
     last_demand: TickDemand,
-    last_tick_wall_ms: Option<i64>,
+    last_tick_wall_ms: Option<EpochMs>,
     self_dirty_frame: u64,
 }
 
@@ -118,7 +122,7 @@ impl FrameTickHook for ProgressTickHook {
 
     fn tick(&mut self, tx: &mut Transaction<'_>, _dt_s: f32, now_ms: u64) -> TickDemand {
         let wall_ms = self.clock.now_epoch_ms(now_ms);
-        let prev_ms = self.last_tick_wall_ms;
+        let prev_ms = self.last_tick_wall_ms.map(|e| e.0);
         let advanced = prev_ms.is_some_and(|p| wall_ms > p);
 
         let mut earliest_ms: Option<u32> = None;
@@ -154,7 +158,7 @@ impl FrameTickHook for ProgressTickHook {
             }
         }
 
-        self.last_tick_wall_ms = Some(wall_ms);
+        self.last_tick_wall_ms = Some(EpochMs(wall_ms));
         if dirtied_any {
             self.self_dirty_frame = tx.store().frame() + 1;
         }

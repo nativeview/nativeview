@@ -7,108 +7,27 @@ use core::marker::PhantomData;
 use std::rc::Rc;
 
 use nativeview_query::{
-    Clock, OptimisticHandle, OptimisticTx, QueryClient, QueryClientConfig, QueryHandle,
-    QuerySlotId, Shared,
+    OptimisticDropGuard, OptimisticTx, QueryHandle, QuerySlotId, Shared, SlotTaskTable,
+    SuspenseIdAllocator,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use nativeview_query::{erased_query_client, erased_ssr_query_client};
+pub use nativeview_query::{erased_query_client_with_clock, DynTransport, ErasedQueryClient};
 use nativeview_reactive::{
-    batch, create_child_scope, current_scope_id, current_surface_waker, in_scope,
+    create_child_scope, current_scope_id, current_surface_waker, in_scope, notify_triggers,
     on_cleanup_in_scope, provide_context_in_scope, register_drain_hook, spawn_in_scope,
-    try_use_context, ScopeId, Task, Trigger,
+    try_use_context, ScopeId, SlotTriggerTable, Task, Trigger,
 };
-use nativeview_rpc::{
-    Action, BoxFuture, CborCodec, Procedure, RawCall, RawReply, RpcCodec, Transport, TransportError,
-};
+use nativeview_rpc::{Action, CborCodec, Procedure, Query, RpcCodec};
 use nativeview_view::{ChildTarget, MountCx, View};
 
 use crate::sleep::{default_sleep_callback, SleepHandle};
-use crate::suspense::SuspenseIdAllocator;
-
-/// Object-safe type-erased [`Transport`] wrapper so shared cross-platform UI components never
-/// thread `<T: Transport>` generics across Web, Native, and SSR.
-#[derive(Clone)]
-pub struct DynTransport(Shared<dyn Transport>);
-
-impl DynTransport {
-    #[inline]
-    pub fn new<T: Transport>(transport: T) -> Self {
-        Self(Shared::new(transport))
-    }
-}
-
-impl Transport for DynTransport {
-    #[inline]
-    fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
-        self.0.call_raw(req)
-    }
-}
-
-/// Concrete transport-erased [`QueryClient`] used inside [`QueryClientProvider`] and UI hooks.
-pub type ErasedQueryClient = QueryClient<DynTransport, CborCodec>;
-
-/// Pre-spawn RAII guard rolling back an optimistic layer if its provider-scoped task is dropped
-/// before first poll (e.g. provider unmount).
-pub(crate) struct OptimisticDropGuard {
-    pub(crate) client: ErasedQueryClient,
-    pub(crate) handle: Option<OptimisticHandle>,
-}
-
-impl Drop for OptimisticDropGuard {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take()
-            && handle.touched_count() > 0
-        {
-            self.client.rollback_optimistic(&handle);
-        }
-    }
-}
-
-/// Creates an interactive [`ErasedQueryClient`] backed by any native [`Transport`] and
-/// [`nativeview_query::SystemClock`].
-#[cfg(not(target_arch = "wasm32"))]
-pub fn erased_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
-    QueryClient::new(DynTransport::new(transport))
-}
-
-/// Creates a per-request SSR [`ErasedQueryClient`] in [`nativeview_query::QueryMode::Ssr`].
-#[cfg(not(target_arch = "wasm32"))]
-pub fn erased_ssr_query_client<T: Transport>(transport: T) -> ErasedQueryClient {
-    QueryClient::ssr(DynTransport::new(transport))
-}
-
-/// Creates an [`ErasedQueryClient`] with an explicit [`Clock`] and [`QueryClientConfig`]
-/// (required on `wasm32`, e.g. with `nativeview_http_web::BrowserClock`).
-pub fn erased_query_client_with_clock<T: Transport>(
-    transport: T,
-    clock: Shared<dyn Clock>,
-    config: QueryClientConfig,
-) -> ErasedQueryClient {
-    QueryClient::with_clock(
-        DynTransport::new(transport),
-        CborCodec::default(),
-        clock,
-        config,
-    )
-}
-
-struct SlotTriggerEntry {
-    trigger: Trigger,
-    last_ver: u32,
-    refcount: u32,
-}
-
-struct SlotTaskEntry {
-    seq: u64,
-    slot_gen: u32,
-    inv_ver: u64,
-    task: Task,
-}
 
 struct BridgeSlots {
     alive: bool,
-    next_task_seq: u64,
     suspense_ids: SuspenseIdAllocator,
-    triggers: Vec<Option<SlotTriggerEntry>>,
-    slot_tasks: Vec<Option<SlotTaskEntry>>,
+    triggers: SlotTriggerTable,
+    slot_tasks: SlotTaskTable<Task>,
     dirty_buf: Vec<(QuerySlotId, u32)>,
     to_notify_buf: Vec<Trigger>,
 }
@@ -122,15 +41,9 @@ struct SlotTaskGuard {
 impl Drop for SlotTaskGuard {
     fn drop(&mut self) {
         let notify_trigger = if let Ok(mut slots) = self.slots.try_borrow_mut()
-            && let Some(entry) = slots.slot_tasks.get_mut(self.slot.index())
-            && entry.as_ref().is_some_and(|e| e.seq == self.seq)
+            && slots.slot_tasks.take_if_seq(self.slot, self.seq).is_some()
         {
-            let _ = entry.take();
-            slots
-                .triggers
-                .get(self.slot.index())
-                .and_then(Option::as_ref)
-                .map(|e| e.trigger)
+            slots.triggers.trigger_at(self.slot.index())
         } else {
             None
         };
@@ -171,36 +84,27 @@ impl QueryBridge {
             sleep,
             slots: Rc::new(RefCell::new(BridgeSlots {
                 alive: true,
-                next_task_seq: 1,
                 suspense_ids: SuspenseIdAllocator::default(),
-                triggers: Vec::with_capacity(16),
-                slot_tasks: Vec::with_capacity(16),
+                triggers: SlotTriggerTable::with_capacity(16),
+                slot_tasks: SlotTaskTable::with_capacity(16),
                 dirty_buf: Vec::with_capacity(16),
                 to_notify_buf: Vec::with_capacity(16),
             })),
         }
     }
 
+    pub(crate) fn current() -> Self {
+        consume_bridge()
+    }
+
     fn mark_unmounted(&self) {
-        let (to_dispose, tasks_to_cancel): (Vec<Trigger>, Vec<Task>) = {
+        let (to_dispose, tasks_to_cancel) = {
             let mut slots = self.slots.borrow_mut();
             slots.alive = false;
-            let trigs = slots
-                .triggers
-                .drain(..)
-                .flatten()
-                .map(|e| e.trigger)
-                .collect();
-            let tasks = slots
-                .slot_tasks
-                .drain(..)
-                .flatten()
-                .map(|e| e.task)
-                .collect();
-            (trigs, tasks)
+            (slots.triggers.drain_all(), slots.slot_tasks.drain_all())
         };
-        for task in tasks_to_cancel {
-            task.cancel();
+        for entry in tasks_to_cancel {
+            entry.task.cancel();
         }
         for trig in to_dispose {
             trig.dispose();
@@ -225,8 +129,16 @@ impl QueryBridge {
     }
 
     #[inline]
-    pub(crate) fn sleep_ms(&self, ms: u32) -> BoxFuture<'static, ()> {
-        self.sleep.sleep_ms(ms)
+    pub(crate) fn spawn_query_fetch<P>(&self, handle: QueryHandle, inv_ver: u64)
+    where
+        P: Procedure<Effect = Query> + 'static,
+        CborCodec: RpcCodec<P::Output> + RpcCodec<P::Error>,
+    {
+        self.spawn_slot_fetch(
+            handle,
+            inv_ver,
+            self.client.retry_fetch::<P>(handle, &self.sleep),
+        )
     }
 
     /// Applies `optimistic` synchronously, arms a pre-spawn rollback guard, and spawns
@@ -275,9 +187,7 @@ impl QueryBridge {
         self.slots
             .borrow()
             .slot_tasks
-            .get(handle.slot.index())
-            .and_then(Option::as_ref)
-            .is_some_and(|entry| entry.slot_gen == handle.generation && entry.inv_ver == inv_ver)
+            .has_active_for(handle, inv_ver)
     }
 
     /// Spawns (or replaces) the provider-owned fetch task for `(handle, inv_ver)`, cancelling any
@@ -293,9 +203,7 @@ impl QueryBridge {
             if !slots.alive {
                 return;
             }
-            let seq = slots.next_task_seq;
-            slots.next_task_seq = slots.next_task_seq.wrapping_add(1).max(1);
-            seq
+            slots.slot_tasks.next_seq()
         };
         let guard = SlotTaskGuard {
             slots: Rc::clone(&self.slots),
@@ -308,19 +216,11 @@ impl QueryBridge {
         }) else {
             return;
         };
-        let prev = {
-            let mut slots = self.slots.borrow_mut();
-            let idx = handle.slot.index();
-            if idx >= slots.slot_tasks.len() {
-                slots.slot_tasks.resize_with(idx + 1, || None);
-            }
-            slots.slot_tasks[idx].replace(SlotTaskEntry {
-                seq,
-                slot_gen: handle.generation,
-                inv_ver,
-                task,
-            })
-        };
+        let prev = self
+            .slots
+            .borrow_mut()
+            .slot_tasks
+            .replace(handle, inv_ver, seq, task, ());
         if let Some(prev) = prev {
             prev.task.cancel();
         }
@@ -335,21 +235,7 @@ impl QueryBridge {
         if !slots.alive {
             return self.dead_trigger;
         }
-        let idx = slot.index();
-        if idx >= slots.triggers.len() {
-            slots.triggers.resize_with(idx + 1, || None);
-        }
-        if let Some(entry) = slots.triggers[idx].as_mut() {
-            entry.refcount = entry.refcount.saturating_add(1);
-            return entry.trigger;
-        }
-        let trigger = Trigger::new_detached();
-        slots.triggers[idx] = Some(SlotTriggerEntry {
-            trigger,
-            last_ver: initial_ver,
-            refcount: 1,
-        });
-        trigger
+        slots.triggers.acquire(slot.index(), initial_ver)
     }
 
     /// Decrements the UI subscriber refcount for `slot`, cancelling any slot-owned fetch task and
@@ -357,20 +243,9 @@ impl QueryBridge {
     pub fn release_slot_trigger(&self, slot: QuerySlotId) {
         let (dropped_trig, dropped_task) = {
             let mut slots = self.slots.borrow_mut();
-            let idx = slot.index();
-            if let Some(entry) = slots.triggers.get_mut(idx).and_then(Option::as_mut) {
-                entry.refcount = entry.refcount.saturating_sub(1);
-                if entry.refcount == 0 {
-                    let trig = slots.triggers[idx].take().map(|e| e.trigger);
-                    let task = slots
-                        .slot_tasks
-                        .get_mut(idx)
-                        .and_then(Option::take)
-                        .map(|e| e.task);
-                    (trig, task)
-                } else {
-                    (None, None)
-                }
+            if let Some(trig) = slots.triggers.release(slot.index()) {
+                let task = slots.slot_tasks.take(slot).map(|e| e.task);
+                (Some(trig), task)
             } else {
                 (None, None)
             }
@@ -400,25 +275,12 @@ impl QueryBridge {
             to_notify_buf.clear();
             self.client.drain_dirty_slots(dirty_buf);
             for &(slot, ver) in dirty_buf.iter() {
-                if let Some(entry) = triggers.get_mut(slot.index()).and_then(Option::as_mut)
-                    && entry.last_ver != ver
-                {
-                    entry.last_ver = ver;
-                    to_notify_buf.push(entry.trigger);
-                }
+                triggers.push_if_changed(slot.index(), ver, to_notify_buf);
             }
             core::mem::take(to_notify_buf)
         };
         let updated = to_notify.len();
-        if updated == 1 {
-            to_notify[0].notify();
-        } else if updated > 1 {
-            batch(|| {
-                for &trig in &to_notify {
-                    trig.notify();
-                }
-            });
-        }
+        notify_triggers(&to_notify);
         to_notify.clear();
         let mut slots = self.slots.borrow_mut();
         if slots.to_notify_buf.capacity() < to_notify.capacity() {
@@ -429,12 +291,7 @@ impl QueryBridge {
 
     /// Returns the number of live slot triggers currently held by mounted UI hooks.
     pub fn live_trigger_count(&self) -> usize {
-        self.slots
-            .borrow()
-            .triggers
-            .iter()
-            .filter(|entry| entry.is_some())
-            .count()
+        self.slots.borrow().triggers.live_count()
     }
 }
 

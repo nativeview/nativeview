@@ -45,9 +45,10 @@ pub use ffi::{
 };
 pub use frame::OwnedWidgetFrame;
 pub use producer::{
-    BudgetKind, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetEntryState,
-    WidgetError, WidgetFamily, WidgetProducer, WidgetReloadPolicy, WidgetTimelineEntry,
-    WidgetTimelineMeta,
+    BudgetKind, RegisteredWidgetEntry, WidgetBatchSession, WidgetConfigOption,
+    WidgetConfigOptionsFn, WidgetEntryInput, WidgetEntryState, WidgetError, WidgetFamily,
+    WidgetProducer, WidgetRegistry, WidgetRegistryBuilder, WidgetReloadPolicy,
+    WidgetSurfaceInitFn, WidgetTimelineEntry, WidgetTimelineFn, WidgetTimelineMeta,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use worker::{WidgetLocalWorker, WidgetWorkerConfig, WidgetWorkerStats};

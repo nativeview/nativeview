@@ -96,11 +96,17 @@ fn tick_demand_merge_normalize_and_abi_roundtrip() {
     assert_eq!(TickDemand::NextFrame.to_abi(), (NV_TICK_DEMAND_NEXT_FRAME, 0));
     assert_eq!(TickDemand::AfterMs(0).to_abi(), (NV_TICK_DEMAND_NEXT_FRAME, 0));
     assert_eq!(TickDemand::AfterMs(750).to_abi(), (NV_TICK_DEMAND_AFTER_MS, 750));
-    assert_eq!(TickDemand::from_abi(NV_TICK_DEMAND_IDLE, 99), Some(TickDemand::Idle));
-    assert_eq!(TickDemand::from_abi(NV_TICK_DEMAND_NEXT_FRAME, 0), Some(TickDemand::NextFrame));
-    assert_eq!(TickDemand::from_abi(NV_TICK_DEMAND_AFTER_MS, 0), Some(TickDemand::NextFrame));
-    assert_eq!(TickDemand::from_abi(NV_TICK_DEMAND_AFTER_MS, 750), Some(TickDemand::AfterMs(750)));
-    assert_eq!(TickDemand::from_abi(99, 0), None);
+    let outcome = |demand, next_tick_ms| nativeview_abi::NvTickOutcome {
+        changed: 0,
+        demand,
+        next_tick_ms,
+        flags: 0,
+    };
+    assert_eq!(TickDemand::from_outcome(outcome(NV_TICK_DEMAND_IDLE, 99)), Some(TickDemand::Idle));
+    assert_eq!(TickDemand::from_outcome(outcome(NV_TICK_DEMAND_NEXT_FRAME, 0)), Some(TickDemand::NextFrame));
+    assert_eq!(TickDemand::from_outcome(outcome(NV_TICK_DEMAND_AFTER_MS, 0)), Some(TickDemand::NextFrame));
+    assert_eq!(TickDemand::from_outcome(outcome(NV_TICK_DEMAND_AFTER_MS, 750)), Some(TickDemand::AfterMs(750)));
+    assert_eq!(TickDemand::from_outcome(outcome(99, 0)), None);
 }
 
 #[test]

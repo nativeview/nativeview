@@ -333,7 +333,10 @@ pub(crate) fn consume_bridge() -> DioxusSyncBridge {
 
 /// Returns the ambient [`RoomHandle`] from the nearest [`RoomProvider`].
 pub fn use_room() -> RoomHandle {
-    consume_bridge().room().clone()
+    try_consume_context::<DioxusSyncBridge>()
+        .expect("nativeview-sync-dioxus hooks must be called inside a <RoomProvider>")
+        .room()
+        .clone()
 }
 
 /// Subscribes the calling component to the ambient room's [`RoomStatus`] via a dedicated

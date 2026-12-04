@@ -12,19 +12,11 @@ use dioxus_signals::{Signal, WritableExt};
 use nativeview_dioxus::{use_signal, TypedStyle};
 use nativeview_query::Shared;
 use nativeview_rpc::{
-    Action, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, Procedure, RpcCodec,
-    RpcError,
+    Action, CborCodec, DomainStatus, FormDecode, FormPairs, Procedure, RpcCodec, RpcError,
 };
 use nativeview_ui::{Form, FormController, FormSubmitMethod, FormSubmitPayload};
 
 use crate::action_hooks::use_action;
-
-fn field_errors_to_pairs(errs: &FieldErrors) -> Vec<(String, String)> {
-    errs.errors
-        .iter()
-        .map(|e| (e.field.clone(), e.message.clone()))
-        .collect()
-}
 
 /// Progressive typed form bound to RPC [`Action`] procedure `P`:
 /// - On 0-JS browsers: renders semantic `<form method="post" action="...">` hitting `nativeview-server`'s
@@ -94,7 +86,7 @@ where
                 let pairs = FormPairs::from_pairs(payload.values.into_iter().collect());
                 match P::Args::from_form(&pairs) {
                     Err(field_errs) => {
-                        let list = field_errors_to_pairs(&field_errs);
+                        let list = field_errs.to_pairs();
                         active_ctrl.write().apply_server_errors(&list);
                     }
                     Ok(typed_args) => {
@@ -126,7 +118,7 @@ where
                                                 if error.field_errors().is_some() =>
                                             {
                                                 if let Some(fe) = error.field_errors() {
-                                                    let list = field_errors_to_pairs(fe);
+                                                    let list = fe.to_pairs();
                                                     ctrl.apply_server_errors(&list);
                                                 }
                                             }

@@ -3,7 +3,7 @@
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_sync::{MaybeSend, MaybeSync, Shared};
+use crate::{MaybeSend, MaybeSync, Shared};
 
 /// Wall-clock millisecond source used for HLC timestamps and presence expiration checks.
 pub trait SyncClock: MaybeSend + MaybeSync {
@@ -62,8 +62,9 @@ impl SyncClock for SystemSyncClock {
     }
 }
 
+/// Returns the default platform [`SyncClock`].
 #[inline]
-pub(crate) fn default_sync_clock() -> Shared<dyn SyncClock> {
+pub fn default_sync_clock() -> Shared<dyn SyncClock> {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
         Shared::new(SystemSyncClock)

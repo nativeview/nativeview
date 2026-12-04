@@ -6,12 +6,10 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod bridge;
-pub mod clock;
 pub mod hooks;
 pub mod live_slot;
 pub mod presence_hooks;
-pub mod presence_state;
-pub mod runtime;
+pub use nativeview_sync::{clock, presence_state, runtime};
 
 pub use bridge::{
     use_room, use_room_status, DioxusSyncBridge, RoomProvider, RoomProviderProps,
