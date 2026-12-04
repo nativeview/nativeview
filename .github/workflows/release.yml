@@ -270,6 +270,7 @@ jobs:
           BIN_NAME: ${{ matrix.bin_name }}
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $binPath = "target/$env:TARGET/release/$env:BIN_NAME"
           New-Item -ItemType Directory -Force -Path "dist/release", "dist/cli-bin/$env:TARGET", "dist/stage/nv-v$env:VERSION-$env:TARGET" | Out-Null
           Copy-Item $binPath "dist/cli-bin/$env:TARGET/$env:BIN_NAME"
@@ -485,6 +486,7 @@ jobs:
           SKIA_FEATURE: ${{ matrix.skia_feature }}
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo rustc --locked --release -p nativeview-runtime --target $env:TARGET --crate-type staticlib
           cargo build --locked --release -p nativeview-runtime --target $env:TARGET
           cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET --features $env:SKIA_FEATURE
