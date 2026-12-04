@@ -158,6 +158,7 @@ pub type CustomEvent = dioxus_core::Event<CustomEventData>;
 
 /// Prelude imported by Dioxus NV apps (`use nativeview_dioxus::prelude::*;`).
 pub mod prelude {
+    pub use crate as nativeview_dioxus;
     pub use crate::dioxus_elements;
     pub use crate::elements::{
         events::*, ComponentView, DragEvent, DragEventData, FocusEvent, FocusEventData, KeyEvent,

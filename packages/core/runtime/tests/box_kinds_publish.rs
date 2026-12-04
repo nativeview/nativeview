@@ -179,7 +179,7 @@ fn a_kind_flip_without_a_rect_change_or_commit_is_dirty() {
     let (flip, plain) = s.commit(|tx| {
         let flip = tx.create();
         tx.edit::<Layout>(flip).display(Display::None);
-        tx.edit::<Responsive>(flip).rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+        tx.edit::<Responsive>(flip).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::max_width(899),
             patch: RowPatch::new().display(Display::Contents),
         }])));
@@ -223,7 +223,7 @@ fn a_state_rule_display_change_flips_the_kind() {
         tx.set_resource(
             guarded,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::DISABLED,
                 RowPatch::new().display(Display::None),
             )])),

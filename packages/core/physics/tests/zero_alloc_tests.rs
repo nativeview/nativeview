@@ -1,0 +1,139 @@
+//! Strict `CountingAlloc` zero-allocation guards (`[INV:bench-and-alloc-guards]`) proving all
+//! `nativeview-physics` solvers perform zero heap allocations.
+
+use std::hint::black_box;
+use std::sync::Mutex;
+
+use nativeview_physics::{
+    CubicBezier, DecaySpec, DecayState, EasingCurve, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+    SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig,
+};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+
+nativeview_test_support::install_counting_allocator!();
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+const fn assert_copy<T: Copy>() {}
+
+const _: () = {
+    assert_copy::<CubicBezier>();
+    assert_copy::<DecaySpec>();
+    assert_copy::<DecayState>();
+    assert_copy::<EasingCurve>();
+    assert_copy::<RubberBandSpec>();
+    assert_copy::<SmoothWheelSpec>();
+    assert_copy::<SpringSpec>();
+    assert_copy::<SpringState>();
+    assert_copy::<StepPosition>();
+    assert_copy::<VelocityTracker>();
+    assert_copy::<VelocityTrackerConfig>();
+};
+
+#[test]
+fn counting_alloc_positive_probe_and_thread_isolation() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (buf, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
+    drop(buf);
+    assert!(allocs >= 1, "CountingAlloc positive probe failed (got {allocs})");
+    assert_counts_only_this_thread();
+}
+
+#[test]
+fn all_physics_solvers_are_strictly_zero_alloc() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    let (checksum, allocs) = count_allocs(|| {
+        let mut acc = 0.0_f32;
+
+        // 1. Springs across all three damping regimes + retargeting.
+        for spec in [
+            SpringSpec::bouncy(),
+            SpringSpec::from_omega(18.0),
+            SpringSpec::from_damping_ratio(1.8, 0.35),
+            SpringSpec::from_duration_bounce(0.35, 0.25),
+            SpringSpec::snappy(),
+            SpringSpec::gentle(),
+            SpringSpec::stiff(),
+        ] {
+            let mut st = SpringState::new(0.0, 100.0);
+            for i in 0..120 {
+                if i == 20 {
+                    st.retarget(25.0);
+                }
+                if st.step(black_box(&spec), black_box(1.0 / 120.0)) {
+                    break;
+                }
+            }
+            acc += st.value + spec.settle_duration_s();
+        }
+
+        // 2. Exponential decay stepping, boundary hit-time, and projection inversion.
+        for decay in [DecaySpec::apple(), DecaySpec::android(), DecaySpec::desktop()] {
+            let dist = decay.projected_distance(black_box(1800.0));
+            let v0 = decay.initial_velocity_for_distance(black_box(dist));
+            let hit = decay.time_to_reach(0.0, v0, dist * 0.5).unwrap_or(0.0);
+            let mut st = DecayState::new(0.0, v0);
+            for _ in 0..120 {
+                if st.step(black_box(&decay), black_box(1.0 / 120.0)) {
+                    break;
+                }
+            }
+            acc += st.value + hit + decay.stop_time_s(v0);
+        }
+
+        // 3. Rubber-band forward + inverse.
+        let rb = RubberBandSpec::APPLE;
+        for raw in [-300.0_f32, -45.0, 45.0, 300.0] {
+            let vis = rb.forward(black_box(raw), black_box(400.0));
+            acc += rb.inverse(black_box(vis), black_box(400.0));
+        }
+
+        // 4. Smooth wheel stepping.
+        let wheel = SmoothWheelSpec::apple();
+        let mut wpos = 0.0_f32;
+        for _ in 0..120 {
+            let (next, settled) = wheel.step(wpos, black_box(200.0), black_box(1.0 / 120.0));
+            wpos = next;
+            if settled {
+                break;
+            }
+        }
+        acc += wpos;
+
+        // 5. Velocity tracker (both record_dt and record_at).
+        let mut scroll_vt = VelocityTracker::new(VelocityTrackerConfig::SCROLL);
+        let mut drag_vt = VelocityTracker::new(VelocityTrackerConfig::DRAG);
+        drag_vt.start(1000);
+        for i in 1..=64u64 {
+            scroll_vt.record_dt(black_box(10.0), 8);
+            drag_vt.record_at(black_box(-12.0), 1000 + i * 8);
+        }
+        acc += scroll_vt.velocity() + drag_vt.velocity_at(1520);
+
+        // 6. CubicBezier & EasingCurve (including Step & Spring).
+        for curve in [
+            EasingCurve::Linear,
+            EasingCurve::Ease,
+            EasingCurve::EaseIn,
+            EasingCurve::EaseOut,
+            EasingCurve::EaseInOut,
+            EasingCurve::from_bezier(CubicBezier::new(0.34, 1.56, 0.64, 1.0)),
+            EasingCurve::steps(6, StepPosition::JumpEnd),
+            EasingCurve::steps(6, StepPosition::JumpStart),
+            EasingCurve::steps(6, StepPosition::JumpNone),
+            EasingCurve::steps(6, StepPosition::JumpBoth),
+            EasingCurve::Spring(SpringSpec::bouncy()),
+        ] {
+            for i in 0..=10 {
+                acc += curve.evaluate(black_box(i as f32 * 0.1));
+            }
+        }
+        acc += CubicBezier::EASE_IN_OUT.evaluate(black_box(0.5));
+
+        acc
+    });
+
+    assert_eq!(allocs, 0, "nativeview-physics solvers must perform 0 heap allocs, saw {allocs}");
+    assert!(checksum.is_finite());
+}

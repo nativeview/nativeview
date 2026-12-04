@@ -286,7 +286,7 @@ impl WidgetActionRow {
         tx.set_resource(
             node,
             WidgetAction::PAYLOAD,
-            Some(WidgetActionPayload::new(payload.to_vec())),
+            Some(&WidgetActionPayload::new(payload.to_vec())),
         );
         true
     }

@@ -1,8 +1,6 @@
-mod loader_common;
-
 use std::ffi::c_void;
 
-use loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, TempDirGuard, SHARED_ABI_DEFS};
 use nativeview_abi::{FrameId, NvHostCallbacks, SurfaceId};
 use nativeview_engine::loader::HotAppInstance;
 

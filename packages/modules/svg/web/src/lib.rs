@@ -128,7 +128,7 @@ mod tests {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Svg>(n).picture(Some(pic.clone())).tint(tint);
+        tx.edit::<Svg>(n).picture(Some(pic)).tint(tint);
         tx.commit_into(&mut ChangeSet::default());
         store
     }
@@ -195,7 +195,7 @@ mod tests {
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Typography>(n).color(Rgba::rgb(255, 0, 0));
         tx.edit::<Svg>(n)
-            .picture(Some(pic))
+            .picture(Some(&pic))
             .tint(Some(Rgba::rgb(15, 23, 42)));
         tx.commit_into(&mut ChangeSet::default());
         let co_ssr = web.render_ssr(&typo_svg);

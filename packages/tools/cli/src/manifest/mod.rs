@@ -2,12 +2,14 @@
 //! deterministic platform manifest emitters (macOS/iOS `Info.plist`, Apple entitlements,
 //! Android `AndroidManifest.xml`, and Web MV3 `manifest.json`).
 
+mod docs;
 mod emit;
 mod validate;
 mod export;
 #[cfg(test)]
 mod tests;
 
+pub use docs::DocsSection;
 pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
 
 use std::collections::BTreeMap;
@@ -174,10 +176,11 @@ impl Default for AppleSection {
 }
 
 impl AppleSection {
-    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"15.1"`
-    /// (matching RN 0.76+ `min_ios_version_supported`) unless `[apple].min_ios` was explicitly set.
+    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"16.0"`
+    /// (matching `NativeViewReactNative.podspec` and `Package.swift` `.iOS(.v16)`) unless
+    /// `[apple].min_ios` was explicitly set.
     pub fn resolved_rn_min_ios(&self) -> &str {
-        if self.min_ios_explicit { &self.min_ios } else { "15.1" }
+        if self.min_ios_explicit { &self.min_ios } else { "16.0" }
     }
 
     /// Minimum iOS deployment target for NitroUI `nitro-ui-pkg` exports: defaults to `"16.0"`
@@ -253,6 +256,7 @@ pub struct NvManifest {
     pub android: AndroidSection,
     pub web: WebSection,
     pub export: Option<ExportSection>,
+    pub docs: Option<DocsSection>,
 }
 
 /// Errors returned when parsing, validating, or emitting `nativeview.toml` manifests.
@@ -288,6 +292,8 @@ struct RawNvManifest {
     web: RawWebSection,
     #[serde(default)]
     export: Option<export::RawExportSection>,
+    #[serde(default)]
+    docs: Option<docs::RawDocsSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -478,6 +484,7 @@ impl NvManifest {
         };
 
         let export_section = export::parse_export_section(raw.export)?;
+        let docs_section = docs::parse_docs_section(raw.docs)?;
 
         Ok(Self {
             app: AppSection {
@@ -495,6 +502,7 @@ impl NvManifest {
             android,
             web: WebSection { root: web_root, index: web_index, extension },
             export: export_section,
+            docs: docs_section,
         })
     }
 

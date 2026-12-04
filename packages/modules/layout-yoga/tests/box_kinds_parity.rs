@@ -86,7 +86,7 @@ fn yoga_publishes_the_same_box_kinds_as_taffy() {
         tx.set_resource(
             guarded,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::DISABLED,
                 RowPatch::new().display(Display::None),
             )])),

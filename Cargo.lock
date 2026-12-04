@@ -2732,6 +2732,75 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview"
+version = "0.1.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-accessibility",
+ "nativeview-adaptive-paint",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-backend-web",
+ "nativeview-backend-web-runtime",
+ "nativeview-charts",
+ "nativeview-clipboard",
+ "nativeview-codec",
+ "nativeview-codegen",
+ "nativeview-date-text",
+ "nativeview-dioxus",
+ "nativeview-docs",
+ "nativeview-engine",
+ "nativeview-gauge",
+ "nativeview-hash",
+ "nativeview-host-services",
+ "nativeview-http-hyper",
+ "nativeview-http-wasip2",
+ "nativeview-http-web",
+ "nativeview-hybrid-macros",
+ "nativeview-hybrid-spec",
+ "nativeview-i18n",
+ "nativeview-image",
+ "nativeview-interop",
+ "nativeview-island",
+ "nativeview-layout",
+ "nativeview-linking",
+ "nativeview-mdx",
+ "nativeview-media-fit",
+ "nativeview-module-build",
+ "nativeview-motion",
+ "nativeview-physics",
+ "nativeview-progress",
+ "nativeview-query",
+ "nativeview-query-dioxus",
+ "nativeview-resources",
+ "nativeview-router",
+ "nativeview-rpc",
+ "nativeview-rpc-wire",
+ "nativeview-runtime",
+ "nativeview-scroll-physics",
+ "nativeview-server",
+ "nativeview-shortcuts",
+ "nativeview-ssr",
+ "nativeview-store",
+ "nativeview-sync",
+ "nativeview-sync-dioxus",
+ "nativeview-sync-server",
+ "nativeview-sync-web",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-text-input",
+ "nativeview-timer",
+ "nativeview-toggle",
+ "nativeview-tv",
+ "nativeview-ui",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "nativeview-wire",
+ "nativeview-wire-core",
+]
+
+[[package]]
 name = "nativeview-abi"
 version = "0.1.0"
 dependencies = [
@@ -2846,7 +2915,6 @@ dependencies = [
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-backend-web",
- "nativeview-cli",
  "nativeview-codegen",
  "nativeview-dioxus",
  "nativeview-engine",
@@ -2861,6 +2929,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-ui",
+ "nativeview-xtask",
  "proc-macro2",
  "quote",
  "regex",
@@ -2982,9 +3051,12 @@ dependencies = [
 name = "nativeview-bench"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "criterion",
  "dioxus-core",
  "dioxus-signals",
+ "http",
+ "minicbor",
  "nativeview-abi",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
@@ -2994,11 +3066,14 @@ dependencies = [
  "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-hash",
+ "nativeview-http-wasip2",
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-layout-yoga",
  "nativeview-motion",
+ "nativeview-rpc",
  "nativeview-runtime",
+ "nativeview-server",
  "nativeview-shortcuts",
  "nativeview-store",
  "nativeview-svg",
@@ -3008,6 +3083,7 @@ dependencies = [
  "nativeview-text-input",
  "serde",
  "serde_json",
+ "taffy",
 ]
 
 [[package]]
@@ -3179,49 +3255,19 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "clap",
- "criterion",
  "crossbeam-channel",
- "dioxus-core",
  "nativeview-abi",
- "nativeview-adaptive-paint",
- "nativeview-app-scene",
  "nativeview-backend-headless",
- "nativeview-backend-skia",
- "nativeview-backend-web",
- "nativeview-bench-schema",
- "nativeview-blur",
- "nativeview-camera",
- "nativeview-canvas",
- "nativeview-charts",
  "nativeview-clipboard",
  "nativeview-codegen",
- "nativeview-date-text",
- "nativeview-desktop-menu",
- "nativeview-dioxus",
  "nativeview-engine",
- "nativeview-filesystem",
- "nativeview-gauge",
- "nativeview-haptics",
- "nativeview-image",
- "nativeview-layout",
  "nativeview-linking",
  "nativeview-mdx",
- "nativeview-media-fit",
- "nativeview-progress",
- "nativeview-progress-schema",
  "nativeview-runtime",
- "nativeview-scaffold",
- "nativeview-secure-store",
  "nativeview-store",
- "nativeview-svg",
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
- "nativeview-text-input",
- "nativeview-toggle",
- "nativeview-video",
- "nativeview-webview",
- "nativeview-widgets",
  "nativeview-wire",
  "notify",
  "serde",
@@ -3769,7 +3815,6 @@ name = "nativeview-http-wasip2"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "criterion",
  "http",
  "minicbor",
  "nativeview-rpc",
@@ -3913,6 +3958,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-engine",
+ "nativeview-reactive",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4038,6 +4084,7 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-engine",
+ "nativeview-physics",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4067,6 +4114,14 @@ dependencies = [
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-physics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-test-support",
 ]
 
 [[package]]
@@ -4147,6 +4202,18 @@ dependencies = [
  "nativeview-ui",
  "nativeview-web-html",
  "nativeview-web-html-web",
+]
+
+[[package]]
+name = "nativeview-reactive"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-test-support",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4239,6 +4306,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-scroll-physics"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-backend-skia-desktop",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-physics",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "winit",
+]
+
+[[package]]
 name = "nativeview-secure-store"
 version = "0.1.0"
 dependencies = [
@@ -4321,6 +4405,7 @@ dependencies = [
  "nativeview-motion-skia",
  "nativeview-progress-skia",
  "nativeview-runtime",
+ "nativeview-scroll-physics",
  "nativeview-secure-store",
  "nativeview-store",
  "nativeview-svg-skia",
@@ -4781,6 +4866,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-linking",
  "nativeview-motion",
+ "nativeview-physics",
  "nativeview-progress",
  "nativeview-rpc",
  "nativeview-shortcuts",
@@ -5081,6 +5167,7 @@ dependencies = [
  "nativeview-wire-core",
  "quinn",
  "rcgen",
+ "rind-rustls",
  "rustls",
  "subtle",
  "tokio",
@@ -5098,6 +5185,58 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-test-support",
+]
+
+[[package]]
+name = "nativeview-xtask"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dioxus-core",
+ "nativeview-abi",
+ "nativeview-adaptive-paint",
+ "nativeview-app-scene",
+ "nativeview-backend-headless",
+ "nativeview-backend-skia",
+ "nativeview-backend-web",
+ "nativeview-bench-schema",
+ "nativeview-blur",
+ "nativeview-camera",
+ "nativeview-canvas",
+ "nativeview-charts",
+ "nativeview-cli",
+ "nativeview-clipboard",
+ "nativeview-codegen",
+ "nativeview-date-text",
+ "nativeview-desktop-menu",
+ "nativeview-dioxus",
+ "nativeview-engine",
+ "nativeview-filesystem",
+ "nativeview-gauge",
+ "nativeview-haptics",
+ "nativeview-image",
+ "nativeview-layout",
+ "nativeview-linking",
+ "nativeview-media-fit",
+ "nativeview-progress",
+ "nativeview-progress-schema",
+ "nativeview-runtime",
+ "nativeview-scaffold",
+ "nativeview-secure-store",
+ "nativeview-store",
+ "nativeview-svg",
+ "nativeview-system-env",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-text-input",
+ "nativeview-toggle",
+ "nativeview-video",
+ "nativeview-webview",
+ "nativeview-widgets",
+ "nativeview-wire",
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]

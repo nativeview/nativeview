@@ -150,7 +150,7 @@ fn swapping_or_replacing_the_engine_drops_and_re_resolves_open_overlays() {
 fn media_display_rule_on_an_ancestor_follows_the_viewport() {
     let mut f = Fixture::new(1000.0, |tx, wrap| {
         tx.edit::<Responsive>(wrap)
-            .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
                 query: MediaQuery::min_width(800),
                 patch: display_patch(Display::None),
             }])));
@@ -173,7 +173,7 @@ fn hide_wrap_on(state: InteractionState) -> impl FnOnce(&mut Transaction<'_>, No
         tx.set_resource(
             wrap,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 state,
                 display_patch(Display::None),
             )])),

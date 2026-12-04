@@ -1,5 +1,6 @@
 //! Per-surface scroll offsets, content bounds, per-axis `Scroll::axes` clamping, Layer-1 scroll
-//! anchoring integration, and exact sequence-driven controlled scroll reconciliation.
+//! anchoring integration, exact sequence-driven controlled scroll reconciliation, and the
+//! pluggable [`ScrollPhysicsEngine`] seam.
 
 use std::collections::HashMap;
 
@@ -10,17 +11,15 @@ use crate::StoreLayoutEngine;
 
 mod anchor;
 mod chain;
+pub(crate) mod engine;
 pub(crate) mod extent;
 mod into_view;
-pub(crate) mod physics;
-pub(crate) mod physics_pool;
 
 use extent::compute_scroll_content_size;
 
 use super::LaidOutScene;
 use anchor::CapturedScrollAnchor;
-use physics::{AxisPhase, ScrollPhysicsProfile};
-use physics_pool::ScrollPhysicsPool;
+use engine::ScrollPhysicsEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SeqSlot {
@@ -60,8 +59,8 @@ pub struct ScrollChainOutcome {
     pub active_physics: bool,
 }
 
-/// Per-surface scroll offset map plus generation-safe dense `requested_scroll_seq` deduplication,
-/// sparse active physics pool, and reusable Layer-1 scroll anchor buffer (0-alloc steady state).
+/// Per-surface scroll offset map plus generation-safe dense `requested_scroll_seq` deduplication
+/// and reusable Layer-1 scroll anchor / scratch buffers (0-alloc steady state).
 #[derive(Debug, Default, Clone)]
 pub struct ScrollOffsets {
     offsets: HashMap<NodeId, (f32, f32)>,
@@ -70,10 +69,11 @@ pub struct ScrollOffsets {
     pub(crate) changed_scratch: Vec<NodeId>,
     /// `changed_scratch` of a commit's first scroll pass, unioned back after its second pass.
     pub(crate) commit_changed: Vec<NodeId>,
-    pub(crate) physics: ScrollPhysicsPool,
     pub(crate) captured_anchors: Vec<CapturedScrollAnchor>,
     pub(crate) chain_changed_scratch: Vec<NodeId>,
     pub(crate) chain_clamped_scratch: Vec<NodeId>,
+    pub(crate) step_visual_scratch: Vec<NodeId>,
+    pub(crate) step_clamped_scratch: Vec<NodeId>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -105,26 +105,6 @@ impl ScrollOffsets {
     #[inline]
     pub(crate) fn offsets_is_empty(&self) -> bool {
         self.offsets.is_empty()
-    }
-
-    #[inline]
-    pub fn overscroll(&self, id: NodeId) -> (f32, f32) {
-        self.physics.overscroll(id)
-    }
-
-    #[inline]
-    pub fn has_active_physics(&self) -> bool {
-        self.physics.is_active()
-    }
-
-    #[inline]
-    pub fn physics(&self) -> &ScrollPhysicsPool {
-        &self.physics
-    }
-
-    #[inline]
-    pub fn physics_mut(&mut self) -> &mut ScrollPhysicsPool {
-        &mut self.physics
     }
 
     #[inline]
@@ -169,7 +149,6 @@ impl ScrollOffsets {
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
-        self.physics.cancel_node(id);
         if let Some(slot) = self.last_requested_seq.get_mut(id.index())
             && slot.node == id
         {
@@ -183,10 +162,11 @@ impl ScrollOffsets {
         self.last_requested_seq.fill(EMPTY_SEQ_SLOT);
         self.reconcile_scratch.clear();
         self.changed_scratch.clear();
-        self.physics.clear();
         self.captured_anchors.clear();
         self.chain_changed_scratch.clear();
         self.chain_clamped_scratch.clear();
+        self.step_visual_scratch.clear();
+        self.step_clamped_scratch.clear();
     }
 
     /// Clamped visual child shift for `id`, subtracting any virtualized `Scroll::virtual_top_spacer`.
@@ -249,12 +229,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     #[inline]
     pub fn last_physics_visual_changed(&self) -> &[NodeId] {
-        &self.scroll.physics.step_visual_scratch
+        &self.scroll.step_visual_scratch
     }
 
     #[inline]
     pub fn last_physics_clamped_changed(&self) -> &[NodeId] {
-        &self.scroll.physics.step_clamped_scratch
+        &self.scroll.step_clamped_scratch
     }
 
     #[inline]
@@ -269,7 +249,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     #[inline]
     pub fn scroll_overscroll(&self, id: NodeId) -> (f32, f32) {
-        self.scroll.overscroll(id)
+        self.scroll_physics.overscroll(id)
     }
 
     /// Clamped visual scroll shift (without synthetic overscroll).
@@ -283,7 +263,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn compositor_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         let (vx, vy) = self.scroll.visual_shift(store, id);
-        let (ox, oy) = self.scroll.overscroll(id);
+        let (ox, oy) = self.scroll_physics.overscroll(id);
         (vx + ox, vy + oy)
     }
 
@@ -291,65 +271,58 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub(crate) fn compositor_scroll_offset(&self, id: NodeId) -> (f32, f32) {
         let (sx, sy) = self.scroll.get(id);
-        let (ox, oy) = self.scroll.overscroll(id);
+        let (ox, oy) = self.scroll_physics.overscroll(id);
         (sx + ox, sy + oy)
     }
 
+    /// Replaces this surface's active [`ScrollPhysicsEngine`].
     #[inline]
-    pub fn scroll_physics(&self) -> &ScrollPhysicsPool {
-        &self.scroll.physics
+    pub fn set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>) {
+        self.scroll_physics = engine;
     }
 
     #[inline]
-    pub fn scroll_physics_mut(&mut self) -> &mut ScrollPhysicsPool {
-        &mut self.scroll.physics
+    pub fn scroll_physics(&self) -> &dyn ScrollPhysicsEngine {
+        self.scroll_physics.as_ref()
     }
 
     #[inline]
-    pub fn set_scroll_physics_profile(&mut self, profile: ScrollPhysicsProfile) {
-        self.scroll.physics.set_profile(profile);
+    pub fn scroll_physics_mut(&mut self) -> &mut dyn ScrollPhysicsEngine {
+        self.scroll_physics.as_mut()
     }
 
+    /// Logical pixels per discrete mouse-wheel line detent reported by the installed engine.
+    #[inline]
+    pub fn scroll_px_per_line(&self) -> f32 {
+        self.scroll_physics.px_per_line()
+    }
+
+    /// Updates the reduced-motion preference on the installed [`ScrollPhysicsEngine`].
+    /// Returns `true` if any active smooth-wheel animations snapped immediately to their target.
     pub fn set_scroll_reduced_motion(&mut self, reduced: bool) -> bool {
-        let mut snapped = false;
-        self.scroll.physics.step_visual_scratch.clear();
-        self.scroll.physics.step_clamped_scratch.clear();
-        if reduced {
-            for idx in 0..self.scroll.physics.entries.len() {
-                let e = &mut self.scroll.physics.entries[idx];
-                let id = e.node;
-                let mut changed = false;
-                if e.x.phase == AxisPhase::SmoothWheel {
-                    e.x.pos = e.x.target.clamp(0.0, e.x.max);
-                    e.x.phase = AxisPhase::Idle;
-                    changed = true;
-                }
-                if e.y.phase == AxisPhase::SmoothWheel {
-                    e.y.pos = e.y.target.clamp(0.0, e.y.max);
-                    e.y.phase = AxisPhase::Idle;
-                    changed = true;
-                }
-                if changed {
-                    let (nx, ny) = (e.x.pos, e.y.pos);
-                    self.scroll.set_raw(id, nx, ny);
-                    self.scroll.physics.step_visual_scratch.push(id);
-                    self.scroll.physics.step_clamped_scratch.push(id);
-                    snapped = true;
-                }
-            }
-        }
-        self.scroll.physics.set_reduced_motion(reduced);
+        self.scroll.step_visual_scratch.clear();
+        self.scroll.step_clamped_scratch.clear();
+        let mut out_visual = std::mem::take(&mut self.scroll.step_visual_scratch);
+        let mut out_clamped = std::mem::take(&mut self.scroll.step_clamped_scratch);
+        let snapped = self.scroll_physics.set_reduced_motion(
+            reduced,
+            &mut self.scroll,
+            &mut out_visual,
+            &mut out_clamped,
+        );
+        self.scroll.step_visual_scratch = out_visual;
+        self.scroll.step_clamped_scratch = out_clamped;
         snapped
     }
 
     #[inline]
     pub fn set_scroll_synthetic_momentum(&mut self, enabled: bool) {
-        self.scroll.physics.set_synthetic_momentum(enabled);
+        self.scroll_physics.set_synthetic_momentum(enabled);
     }
 
     #[inline]
     pub fn has_active_scroll_physics(&self) -> bool {
-        self.scroll.physics.is_active()
+        self.scroll_physics.has_active()
     }
 
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
@@ -390,8 +363,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// non-zero rubber-band overscroll so callers can clear visual overscroll state immediately.
     #[inline]
     pub fn cancel_scroll_physics(&mut self, node_id: NodeId) -> bool {
-        let (ox, oy) = self.scroll.physics.overscroll(node_id);
-        self.scroll.physics.cancel_node(node_id);
+        let (ox, oy) = self.scroll_physics.overscroll(node_id);
+        self.scroll_physics.cancel_node(node_id);
         ox.abs() > 1e-4 || oy.abs() > 1e-4
     }
 
@@ -478,6 +451,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if let Some(tc) = changes.table(Scroll::slot()) {
             for &id in &tc.detached {
                 self.scroll.remove(id);
+                self.scroll_physics.cancel_node(id);
             }
         }
         if !laid_out && changes.removed.is_empty() && changes.table(Scroll::slot()).is_none() {
@@ -489,13 +463,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Prunes removed/detached scroll nodes, honors exact `Scroll::requested_scroll_seq`
     /// transitions (`seq != 0 && seq != prev_seq`), applies Layer-1 scroll anchor compensation,
-    /// preserves active `ScrollPhysicsPool` entries across mid-fling commits, and re-clamps
-    /// offsets per `Scroll::axes` in `O(scroll_containers)` time with zero steady-state allocations.
+    /// reconciles active physics entries across mid-fling commits, and re-clamps offsets per
+    /// `Scroll::axes` in `O(scroll_containers)` time with zero steady-state allocations.
     pub fn reconcile_scroll_offsets(&mut self, store: &NodeStore) -> &[NodeId] {
         self.scroll.changed_scratch.clear();
         if !self.scroll.offsets.is_empty() {
             let last_seq = &mut self.scroll.last_requested_seq;
-            let physics = &mut self.scroll.physics;
+            let physics = self.scroll_physics.as_mut();
             self.scroll.offsets.retain(|&id, _| {
                 let keep = store.is_live(id) && store.has::<Scroll>(id);
                 if !keep {
@@ -509,6 +483,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 keep
             });
         }
+        self.scroll_physics.prune_missing(store);
 
         let Some(nativeview_store::TableStorage {
             owners, row_count, ..
@@ -540,7 +515,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if entry.x != 0.0 || entry.y != 0.0 || self.scroll.contains(entry.id) {
                 self.scroll.set_raw(entry.id, entry.x, entry.y);
             }
-            self.scroll.physics.reconcile_node(
+            self.scroll_physics.reconcile_node(
                 entry.id,
                 (entry.x, entry.y),
                 (entry.max_x, entry.max_y),
@@ -613,7 +588,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         let nx = sx.clamp(0.0, max_x);
         let ny = sy.clamp(0.0, max_y);
-        let (ox, oy) = self.scroll.physics.overscroll(id);
+        let (ox, oy) = self.scroll_physics.overscroll(id);
         let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;
         let changed = (nx - prev_x).abs() > 1e-4
             || (ny - prev_y).abs() > 1e-4

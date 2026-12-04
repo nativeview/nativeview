@@ -4,6 +4,6 @@ pub(crate) mod input;
 pub(crate) mod tick;
 
 #[cfg(test)]
-mod keydown_tests;
+mod input_tests;
 #[cfg(test)]
-mod physics_e2e_tests;
+mod keydown_tests;

@@ -362,7 +362,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
             .value_min(Some(0.0))
             .value_max(Some(100.0))
             .hint("Drag or use arrows")
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 controls: "vol-desc".into(),
                 labelled_by: "vol-label".into(),
                 described_by: "vol-desc".into(),
@@ -942,7 +942,7 @@ fn aria_relations_exclude_detached_and_ancestor_hidden_debug_ids() {
         let tgt = tx.create();
         tx.edit::<Accessibility>(tgt)
             .role(Some(AriaRole::Button))
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "detached-id shared-label hidden-a11y-id".into(),
                 described_by: "hidden-a11y-id".into(),
                 controls: "hidden-disp-id".into(),

@@ -112,7 +112,7 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
         tx.edit::<Visual>(card)
             .background(Rgba::WHITE)
             .border_radius(8.0)
-            .box_shadows(Some(BoxShadows::new(vec![
+            .box_shadows(Some(&BoxShadows::new(vec![
                 BoxShadow::new(0.0, 0.0, 8.0, Rgba::new(15, 23, 180, 230))
                     .spread(8.0)
                     .inset(),
@@ -164,7 +164,7 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
         tx.edit::<Visual>(card)
             .background(Rgba::WHITE)
             .border_radius(6.0)
-            .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+            .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
                 8.0,
                 10.0,
                 8.0,
@@ -204,7 +204,7 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
         tx.edit::<Visual>(card)
             .background(Rgba::WHITE)
             .border_radius(8.0)
-            .box_shadows(Some(BoxShadows::new(vec![
+            .box_shadows(Some(&BoxShadows::new(vec![
                 BoxShadow::new(0.0, 6.0, 10.0, Rgba::new(220, 38, 38, 210)),
                 BoxShadow::new(0.0, 6.0, 10.0, Rgba::new(15, 23, 180, 220)).inset(),
             ])));
@@ -300,7 +300,7 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
             .background(Rgba::WHITE)
             .border_radius(12.0)
             .opacity(0.55)
-            .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+            .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
                 0.0,
                 6.0,
                 10.0,
@@ -371,7 +371,7 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
         tx.edit::<Visual>(leaf)
             .background(Rgba::WHITE)
             .border_radius(10.0)
-            .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+            .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
                 0.0,
                 0.0,
                 10.0,
@@ -450,7 +450,7 @@ fn build_transformed_box(
         tx.edit::<Visual>(card)
             .background(Rgba::WHITE)
             .border_radius(radius)
-            .box_shadows(Some(BoxShadows::new(shadows)));
+            .box_shadows(Some(&BoxShadows::new(shadows)));
         tx.edit::<Transform>(card).scale_x(sx).scale_y(sy).rotate_deg(rot_deg);
         tx.set_children(NodeId::ROOT, &[card]);
         tx.commit_into(&mut changes);

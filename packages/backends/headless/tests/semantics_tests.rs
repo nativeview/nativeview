@@ -36,7 +36,7 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
             .label("Hover To Hide");
         tx.edit::<DebugId>(hover_hide_btn).test_id("hover-hide");
         tx.edit::<Interaction>(hover_hide_btn)
-            .state_rules(Some(StateRules::new(vec![StateStyleRule::new(
+            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 RowPatch::new().display(Display::None),
             )])));
@@ -50,7 +50,7 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
         let mut hide_when_disabled = RowPatch::new();
         hide_when_disabled.set(Visual::VISIBILITY, Visibility::Hidden);
         tx.edit::<Interaction>(disabled_vis_parent)
-            .state_rules(Some(StateRules::new(vec![StateStyleRule::new(
+            .state_rules(Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::DISABLED,
                 hide_when_disabled,
             )])));
@@ -73,7 +73,7 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
             .options(OverlayFlags::EMPTY);
         tx.edit::<Accessibility>(modal)
             .role(Some(AriaRole::Dialog))
-            .relations(Some(AriaRelations {
+            .relations(Some(&AriaRelations {
                 labelled_by: "dlg-heading".to_string(),
                 ..Default::default()
             }));

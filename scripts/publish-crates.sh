@@ -5,7 +5,7 @@
 # using Kahn's topological sort over all workspace crates where `publish != false`.
 #
 # Usage:
-#   scripts/publish-crates.sh --version <X.Y.Z> [--dry-run] [--max-wait-seconds <N>]
+#   scripts/publish-crates.sh --version <X.Y.Z> [--dry-run] [--max-wait-seconds <N>] [--pace-seconds <N>]
 #   scripts/publish-crates.sh --topo-sort-stdin   # reads cargo metadata JSON on stdin, emits JSON layers
 #   scripts/publish-crates.sh --sparse-url <crate>
 
@@ -14,10 +14,12 @@ set -euo pipefail
 VERSION=""
 DRY_RUN="false"
 MAX_WAIT_SECONDS=300
+PACE_SECONDS="${NV_CRATES_PACE_SECONDS:-0}"
 MANIFEST_PATH="Cargo.toml"
 MODE="publish"
 SPARSE_CRATE=""
 MAX_PUBLISH_ATTEMPTS=6
+LAST_CRATE_PUBLISHED="false"
 OIDC_REFRESH_INTERVAL_SECONDS="${NV_OIDC_REFRESH_SECONDS:-1200}"
 CRATES_OIDC_TOKEN_URL="${NV_CRATES_OIDC_TOKEN_URL:-https://crates.io/api/v1/trusted_publishing/tokens}"
 OIDC_MINTED_AT="${NV_OIDC_MINTED_AT:-$(date +%s)}"
@@ -30,6 +32,7 @@ Options:
   --version <X.Y.Z>         Release version to verify and publish (required in publish mode)
   --dry-run                 Print publish layers and validate packages without uploading
   --max-wait-seconds <N>    Max seconds to wait for sparse index visibility per layer (default: 300)
+  --pace-seconds <N>        Proactive sleep seconds after each published crate when more remain (default: 0; env: NV_CRATES_PACE_SECONDS)
   --manifest-path <path>    Path to root Cargo.toml (default: Cargo.toml)
   --topo-sort-stdin         Internal/test helper: read cargo metadata JSON on stdin and print layers JSON
   --sparse-url <crate>      Internal/test helper: print crates.io sparse index URL for <crate>
@@ -50,6 +53,10 @@ while [ $# -gt 0 ]; do
       ;;
     --max-wait-seconds)
       MAX_WAIT_SECONDS="${2:-}"
+      shift 2
+      ;;
+    --pace-seconds)
+      PACE_SECONDS="${2:-}"
       shift 2
       ;;
     --manifest-path)
@@ -268,6 +275,11 @@ if ! [[ "$MAX_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+if ! [[ "$PACE_SECONDS" =~ ^[0-9]+$ ]]; then
+  echo "error: --pace-seconds / NV_CRATES_PACE_SECONDS must be a non-negative integer" >&2
+  exit 2
+fi
+
 sparse_index_has_version() {
   local crate="$1"
   local ver="$2"
@@ -330,6 +342,7 @@ publish_one_crate() {
   local attempt=1
   local backoff=60
   local tmp_log
+  LAST_CRATE_PUBLISHED="false"
   tmp_log="$(mktemp)"
 
   while [ "$attempt" -le "$MAX_PUBLISH_ATTEMPTS" ]; do
@@ -337,6 +350,7 @@ publish_one_crate() {
     if cargo publish --locked --manifest-path "$MANIFEST_PATH" -p "$crate" >"$tmp_log" 2>&1; then
       cat "$tmp_log"
       rm -f "$tmp_log"
+      LAST_CRATE_PUBLISHED="true"
       return 0
     fi
 
@@ -344,6 +358,7 @@ publish_one_crate() {
     if grep -qiE 'already exists on crates\.io|already uploaded' "$tmp_log"; then
       echo "  [skip] ${crate}@${ver} already exists on crates.io (race-safe skip)."
       rm -f "$tmp_log"
+      LAST_CRATE_PUBLISHED="false"
       return 0
     fi
 
@@ -400,6 +415,13 @@ LAYER_COUNT="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))'
 TOTAL_CRATES="$(python3 -c 'import json,sys; print(sum(len(l) for l in json.loads(sys.argv[1])))' "$LAYERS_JSON")"
 echo "Resolved ${TOTAL_CRATES} publishable workspace crate(s) across ${LAYER_COUNT} topological layer(s) for version ${VERSION}."
 
+DRY_RUN_NO_VERIFY_FLAGS=(--no-verify)
+if cargo package --help 2>&1 | grep -q -- '--exclude-lockfile'; then
+  DRY_RUN_NO_VERIFY_FLAGS+=(--exclude-lockfile)
+fi
+
+CRATES_PROCESSED=0
+
 for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
   LAYER_CRATES=()
   while IFS= read -r crate_line; do
@@ -410,12 +432,13 @@ for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
   PUBLISHED_IN_LAYER=()
 
   for crate in "${LAYER_CRATES[@]}"; do
+    CRATES_PROCESSED=$(( CRATES_PROCESSED + 1 ))
     if [ "$DRY_RUN" = "true" ]; then
       echo "  [dry-run] layer=${idx} crate=${crate} version=${VERSION}"
       if [ "$idx" -eq 0 ]; then
         cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate"
       else
-        cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate" --no-verify
+        cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate" "${DRY_RUN_NO_VERIFY_FLAGS[@]}"
       fi
       continue
     fi
@@ -426,7 +449,14 @@ for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
     fi
 
     publish_one_crate "$crate" "$VERSION"
-    PUBLISHED_IN_LAYER+=("$crate")
+    if [ "$LAST_CRATE_PUBLISHED" = "true" ]; then
+      PUBLISHED_IN_LAYER+=("$crate")
+      if [ "$PACE_SECONDS" -gt 0 ] && [ "$CRATES_PROCESSED" -lt "$TOTAL_CRATES" ]; then
+        echo "  [pace] Sleeping ${PACE_SECONDS}s before next crate (${CRATES_PROCESSED}/${TOTAL_CRATES})..."
+        sleep "$PACE_SECONDS"
+        maybe_refresh_oidc_token
+      fi
+    fi
   done
 
   if [ "$DRY_RUN" != "true" ] && [ "${#PUBLISHED_IN_LAYER[@]}" -gt 0 ] && [ $(( idx + 1 )) -lt "$LAYER_COUNT" ]; then

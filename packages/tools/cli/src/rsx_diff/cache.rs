@@ -224,7 +224,6 @@ impl RsxWatchCache {
     }
 
     /// Reads all `.rs` files under `roots` into an in-memory snapshot BEFORE starting `cargo build`.
-    #[cfg(test)]
     pub fn snapshot_roots(roots: &[PathBuf]) -> RsxSnapshot {
         Self::snapshot_roots_with_assets(roots, &[], &[])
     }
@@ -290,7 +289,6 @@ impl RsxWatchCache {
     }
 
     /// Recursively loads all `.rs` files under `dir` as Tier-1 diff baselines (lexed lazily).
-    #[cfg(test)]
     pub fn seed_dir(&mut self, dir: &Path) {
         visit_rs_files(dir, &[], &mut |path| {
             if let Ok(src) = std::fs::read_to_string(&path) {
@@ -324,6 +322,11 @@ impl RsxWatchCache {
         self.files.len()
     }
 
+    /// Returns `true` when no `.rs` files are cached.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
     fn disk_differs_from_attempted(&self, key: &Path, disk_bytes: Option<&[u8]>) -> bool {
         let disk_hash = disk_bytes.map(|b| xxh64(b, 0));
         if let Some(attempted) = self.last_attempted_hashes.get(key) {
@@ -342,7 +345,6 @@ impl RsxWatchCache {
 
     /// Scans `roots` (or `filter` paths/directories when non-empty) on disk and returns every
     /// watched file whose content changed (or was deleted) since the last attempted cycle.
-    #[cfg(test)]
     pub fn disk_changed_paths(&self, roots: &[PathBuf], filter: &[PathBuf]) -> Vec<PathBuf> {
         self.disk_changed_paths_with_assets(roots, &[], &[], filter)
     }

@@ -3,6 +3,12 @@ name = "nativeview-dioxus-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Compile-time RSX macros and typed attribute helpers for `nativeview-dioxus`."
+keywords = ["nativeview", "proc-macro", "gui", "ffi"]
+categories = ["development-tools::procedural-macro-helpers", "gui"]
 
 [lib]
 proc-macro = true

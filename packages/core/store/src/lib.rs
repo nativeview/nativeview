@@ -63,7 +63,7 @@ pub use row::patch::{
     WordOpsIter, MAX_PATCH_TABLES, WORD_OP_RESOURCE, WORD_OP_SCALAR,
 };
 pub use span_pool::{class_cap, ChildSpan, Span, SpanPool, StrArena, StrSpan};
-pub use node::row::{NodeRow, INLINE, LIVE};
+pub use node::row::{NodeRow, CONNECTED, INLINE, LIVE};
 pub use store::NodeStore;
 pub use store::types::{RealizationOrder, StoreStats, TableStorage};
 pub use table::{

@@ -1,15 +1,86 @@
-use nativeview_abi::{EventBatchBuf, InteractionEvent, TimestampUs, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, EventSet, InteractionEvent, TimestampUs, ValidatedEvents};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_tables::tables::{core_realization_order, register_core_tables, TextContent};
+use nativeview_tables::tables::{
+    core_realization_order, register_core_tables, Interaction, Layout, TextContent,
+};
 use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
 use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_wire::{
     format_cert_hash_hex, parse_wire_uri, NvWireClient, NvWireClientConfig, NvWireTransportKind,
 };
 
 use super::*;
-use crate::doctor::InspectDemo;
+
+struct CounterMockApp {
+    count: i32,
+    store: NodeStore,
+    changes: ChangeSet,
+    encoder: WireEncoder,
+    initialized: bool,
+}
+
+impl CounterMockApp {
+    fn new() -> Self {
+        register_core_tables();
+        Self {
+            count: 0,
+            store: NodeStore::new(),
+            changes: ChangeSet::default(),
+            encoder: WireEncoder::default(),
+            initialized: false,
+        }
+    }
+}
+
+impl PairedApp for CounterMockApp {
+    fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
+        let label_id = NodeId::new(2, 0);
+        let btn_id = NodeId::new(3, 0);
+        {
+            let mut tx = self.store.tx();
+            if !self.initialized {
+                let _ = tx.create_at(NodeId::ROOT);
+                tx.edit::<Layout>(NodeId::ROOT)
+                    .width(Length::percent(100.0))
+                    .height(Length::percent(100.0))
+                    .padding_top(Length::points(20.0));
+                let _ = tx.create_at(label_id);
+                tx.edit::<Layout>(label_id)
+                    .width(Length::points(200.0))
+                    .height(Length::points(32.0));
+                let _ = tx.create_at(btn_id);
+                tx.edit::<Layout>(btn_id)
+                    .width(Length::points(140.0))
+                    .height(Length::points(44.0));
+                tx.edit::<Interaction>(btn_id)
+                    .listeners(EventSet::one(InteractionEvent::Press));
+                tx.set_children(NodeId::ROOT, &[label_id, btn_id]);
+                self.initialized = true;
+            }
+            tx.set_str(label_id, TextContent::TEXT, &format!("Counter: {}", self.count));
+            tx.commit_into(&mut self.changes);
+        }
+        let mut buf = Vec::new();
+        if frame_id == FrameId(1) {
+            self.encoder.encode_full(&self.store, &mut buf);
+        } else {
+            self.encoder.encode(&self.store, &self.changes, &mut buf);
+        }
+        Cow::Owned(buf)
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
+        let mut dirty = false;
+        for ev in events.iter() {
+            if ev.interaction() == Some(InteractionEvent::Press) {
+                self.count += 1;
+                dirty = true;
+            }
+        }
+        DispatchResult::new(dirty, false)
+    }
+}
 
 #[test]
 fn pair_token_generation_and_uri_formatting() {
@@ -76,7 +147,7 @@ fn pair_session_dispatches_remote_events_over_quic_webtransport_and_wss() {
     let (ctrl_tx, ctrl_rx) = unbounded();
     let (ready_tx, ready_rx) = bounded(1);
     let server_thread = std::thread::spawn(move || {
-        let surface = DioxusSurface::new(SurfaceId::ROOT, InspectDemo);
+        let surface = CounterMockApp::new();
         let mut session = PairSession::start(
             surface,
             "127.0.0.1",
@@ -304,7 +375,7 @@ fn pair_session_answers_keyframe_request_after_deltas_with_fresh_full_snapshot_f
     let (ctrl_tx, ctrl_rx) = unbounded();
     let (ready_tx, ready_rx) = bounded(1);
     let server_thread = std::thread::spawn(move || {
-        let surface = DioxusSurface::new(SurfaceId::ROOT, InspectDemo);
+        let surface = CounterMockApp::new();
         let mut session = PairSession::start(
             surface,
             "127.0.0.1",

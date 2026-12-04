@@ -112,9 +112,10 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
 /// Performs one-time `wasm-bindgen` + `wasm32-unknown-unknown` toolchain validation for `app`.
 pub(crate) fn prepare_web_app_toolchain(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
 ) -> Result<WebShellToolchain, String> {
-    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
+    let probe_root = sdk_root.map(NvSdkRoot::path).unwrap_or(&app.workspace_root);
+    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, probe_root)?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
     Ok(WebShellToolchain { wasm_bindgen })
 }
@@ -262,7 +263,7 @@ pub(crate) fn publish_staged_web_app(
 /// `<out_dir>/pwa/` (plus `<out_dir>/extension/` when `[web.extension]` is present).
 pub(crate) fn build_web_app(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     out_dir: &Path,
     release: bool,

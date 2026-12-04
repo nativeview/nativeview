@@ -67,6 +67,7 @@ EXPECTED_WAVE1_SWIFT_PRODUCTS: tuple[str, ...] = (
     "NativeViewImageApple",
     "NativeViewImageSwiftUI",
     "NativeViewLinkingApple",
+    "NativeViewLinkingTables",
     "NativeViewMediaFit",
     "NativeViewProgressApple",
     "NativeViewSecureStoreApple",
@@ -125,6 +126,7 @@ def _create_mock_swift_repo(root: Path) -> None:
         "packages/modules/widgets/apple/Sources/NativeViewWidgetsHostApple",
         "packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple",
         "packages/modules/adaptive-paint/apple/Sources/NativeViewAdaptivePaintApple",
+        "packages/modules/linking/apple/Sources/NativeViewLinkingTables",
         "packages/modules/media-fit/apple/Sources/NativeViewMediaFit",
         "packages/modules/image/apple/Sources/NativeViewAppleImageCore/include",
         "packages/modules/image/apple/Sources/NativeViewImageApple",
@@ -242,6 +244,7 @@ class HomebrewFormulaUpdaterTest(unittest.TestCase):
 
         self.assertIn("class Nativeview < Formula", content1)
         self.assertIn('version "0.1.0"', content1)
+        self.assertIn('license any_of: ["MIT", "Apache-2.0"]', content1)
         for triple, ch in (
             ("aarch64-apple-darwin", "a"),
             ("x86_64-apple-darwin", "b"),
@@ -304,7 +307,7 @@ class SwiftMirrorStageTest(unittest.TestCase):
         self.assertIn("platforms: [.iOS(.v16), .macOS(.v13)]", pkg)
 
         found_products = re.findall(r'\.library\(name:\s*"([^"]+)"', pkg)
-        self.assertEqual(len(found_products), 32)
+        self.assertEqual(len(found_products), 33)
         self.assertEqual(tuple(found_products), EXPECTED_WAVE1_SWIFT_PRODUCTS)
         # P0-7: CameraHybridAbi must stage and export nv_camera_policy.generated.h
         cam_policy = out / "Sources/CameraHybridAbi/include/nv/camera/nv_camera_policy.generated.h"
@@ -350,6 +353,16 @@ class SwiftMirrorStageTest(unittest.TestCase):
             self.assertEqual(tuple(p["name"] for p in dumped["products"]), EXPECTED_WAVE1_SWIFT_PRODUCTS)
             binaries = [t for t in dumped["targets"] if t.get("type") == "binary"]
             self.assertEqual([(b["name"], b["checksum"]) for b in binaries], [("NvRuntime", checksum)])
+            targets_by_name = {t["name"]: t for t in dumped["targets"]}
+            provider_deps = {
+                dep["byName"][0]
+                for dep in targets_by_name["NativeViewWidgetsProviderApple"]["dependencies"]
+                if "byName" in dep
+            }
+            self.assertIn("NativeViewLinkingTables", provider_deps)
+            self.assertNotIn("NativeViewLinkingApple", provider_deps)
+            self.assertNotIn("NativeViewHostAbi", provider_deps)
+            self.assertNotIn("NvRuntime", provider_deps)
 
     def test_stage_with_xcframework_zip_auto_checksum_and_url(self) -> None:
         zip_file = self.tmp / "NvRuntime.xcframework.zip"
@@ -501,7 +514,7 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
             self.assertEqual(manifest["schema_version"], 1)
             self.assertEqual(manifest["version"], "0.1.0")
             self.assertTrue(manifest["prebuilt_codegen"])
-            self.assertEqual(manifest["cmake_config"], "cxx/cmake/nativeviewConfig.cmake")
+            self.assertEqual(manifest["cmake_config"], "CMakeLists.txt")
             self.assertEqual(manifest["generated_sha256_file"], "generated-files.sha256")
             self.assertEqual(manifest["generated_files_manifest"], "generated-files.sha256")
 

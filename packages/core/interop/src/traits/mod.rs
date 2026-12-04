@@ -10,12 +10,20 @@
 
 mod builtin;
 mod environment;
+#[cfg(feature = "reactive")]
+pub mod reactive;
 mod resolver;
 mod store;
 mod types;
 
 pub use builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
 pub use environment::{TraitEnvironment, TraitOverrides};
+#[cfg(feature = "reactive")]
+pub use reactive::{
+    decode_keyboard_insets_payload, decode_safe_area_insets_payload, dispatch_window_inset_events,
+    provide_root_trait_store, use_environment, use_trait, use_trait_store, use_trait_with_source,
+    ReactiveTraitStore, TraitScopeContext, WindowTraitDispatch,
+};
 pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};
 pub use types::{

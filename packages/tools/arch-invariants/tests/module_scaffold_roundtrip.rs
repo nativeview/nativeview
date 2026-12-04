@@ -16,7 +16,7 @@ use std::time::Instant;
 use nativeview_arch_invariants::guards::{run_repo_guards, GuardInputs, REPO_GUARDS};
 use nativeview_arch_invariants::rust_modules::RustFileKind;
 use nativeview_arch_invariants::{repo_index, repo_root, RepoIndex};
-use nativeview_cli::policy_registry::POLICIES;
+use nativeview_xtask::policy_registry::POLICIES;
 use nativeview_arch_invariants::scene_facts_guard;
 use nativeview_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
 
@@ -446,7 +446,7 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
         if plan.request.direct_spec || plan.request.component {
             for check in [false, true] {
                 let mut cmd = Command::new(env!("CARGO"));
-                cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nativeview-cli", "--", "codegen", "abi", "--out"]).arg(&ws);
+                cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nativeview-xtask", "--", "codegen", "abi", "--out"]).arg(&ws);
                 if check {
                     cmd.arg("--check");
                 }

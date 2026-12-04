@@ -60,7 +60,7 @@ fn taffy_store_layout_flex_grid_rtl_oof_hidden_text_and_incremental() {
         .height(Length::points(80.0))
         .column_gap(Length::points(10.0));
     tx.edit::<GridLayout>(grid)
-        .template_columns(Some(GridTracks::new(vec![
+        .template_columns(Some(&GridTracks::new(vec![
             GridTrack::Px(120.0),
             GridTrack::Fr(1.0),
             GridTrack::Repeat(

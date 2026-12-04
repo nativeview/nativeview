@@ -253,7 +253,7 @@ mod tests {
             let p = tx.create();
             tx.set_children(NodeId::ROOT, &[p]);
             tx.edit::<Shortcuts>(p)
-                .bindings(Some(ShortcutBindings::new(rules)));
+                .bindings(Some(&ShortcutBindings::new(rules)));
             tx.commit_into(&mut changes);
             p
         };
@@ -316,7 +316,7 @@ mod tests {
             reg.collect_active_packed(&mut packed);
             let mut tx = store.tx();
             let owner = tx.create();
-            tx.set_resource(owner, Shortcuts::BINDINGS, Some(ShortcutBindings::new(packed)));
+            tx.set_resource(owner, Shortcuts::BINDINGS, Some(&ShortcutBindings::new(packed)));
             tx.set_children(NodeId::ROOT, &[owner]);
             tx.commit_into(&mut changes);
             owner
@@ -336,7 +336,7 @@ mod tests {
             let mut packed = Vec::new();
             reg.collect_active_packed(&mut packed);
             let mut tx = store.tx();
-            tx.set_resource(owner, Shortcuts::BINDINGS, Some(ShortcutBindings::new(packed)));
+            tx.set_resource(owner, Shortcuts::BINDINGS, Some(&ShortcutBindings::new(packed)));
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("commit update");
@@ -395,9 +395,9 @@ mod tests {
             let p2 = tx.create();
             tx.set_children(NodeId::ROOT, &[p1, p2]);
             tx.edit::<Shortcuts>(p1)
-                .bindings(Some(ShortcutBindings::new(vec![cmd_k_rule])));
+                .bindings(Some(&ShortcutBindings::new(vec![cmd_k_rule])));
             tx.edit::<Shortcuts>(p2)
-                .bindings(Some(ShortcutBindings::new(vec![cmd_j_rule])));
+                .bindings(Some(&ShortcutBindings::new(vec![cmd_j_rule])));
             tx.commit_into(&mut changes);
             (p1, p2)
         };
@@ -428,7 +428,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Shortcuts>(p1)
-                .bindings(Some(ShortcutBindings::new(vec![cmd_l_rule])));
+                .bindings(Some(&ShortcutBindings::new(vec![cmd_l_rule])));
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("update p1");
@@ -461,7 +461,7 @@ mod tests {
         {
             let mut tx = store.tx();
             tx.edit::<Shortcuts>(p1)
-                .bindings(Some(ShortcutBindings::new(vec![cmd_k_rule])));
+                .bindings(Some(&ShortcutBindings::new(vec![cmd_k_rule])));
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("re-attach p1");

@@ -7,7 +7,6 @@ mod lexer_tests;
 mod lowering_tests;
 mod parser_tests;
 mod real_world_tests;
-mod surface_tests;
 mod typed_span_tests;
 
 use nativeview_engine::HotPatchMsg;

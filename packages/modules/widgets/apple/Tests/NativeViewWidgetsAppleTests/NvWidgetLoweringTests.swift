@@ -5,6 +5,7 @@ import NativeViewDateTextApple
 import NativeViewGaugeApple
 import NativeViewHost
 import NativeViewImageApple
+import NativeViewLinkingTables
 import NativeViewProgressApple
 import NativeViewSvgApple
 import NativeViewToggleApple
@@ -18,8 +19,8 @@ final class NvWidgetLoweringTests: XCTestCase {
         let b = TestWidgetSceneBuilder()
         let linkNode = b.addChild(to: b.rootNode)
         let hrefSpan = b.internText("nv://todos/42")
-        b.setRow(node: linkNode, key: NvTables.Link.key, words: NvTables.Link.words, defaults: NvTables.Link.defaults) { row in
-            TestWidgetSceneBuilder.setStr(&row, NvTables.Link.href, span: hrefSpan)
+        b.setRow(node: linkNode, key: NvLinkingTables.Link.key, words: NvLinkingTables.Link.words, defaults: NvLinkingTables.Link.defaults) { row in
+            TestWidgetSceneBuilder.setStr(&row, NvLinkingTables.Link.href, span: hrefSpan)
         }
         let textSpan = b.internText("Open Todo")
         b.setRow(node: linkNode, key: NvTables.Text.key, words: NvTables.Text.words, defaults: NvTables.Text.defaults) { row in
@@ -201,8 +202,8 @@ final class NvWidgetLoweringTests: XCTestCase {
             TestWidgetSceneBuilder.setField(&r, NvTables.Layout.paddingRight, raw: TestWidgetSceneBuilder.encodePoints(12))
         }
         let rootHref = b.internText("nv://card")
-        b.setRow(node: b.rootNode, key: NvTables.Link.key, words: NvTables.Link.words, defaults: NvTables.Link.defaults) { r in
-            TestWidgetSceneBuilder.setStr(&r, NvTables.Link.href, span: rootHref)
+        b.setRow(node: b.rootNode, key: NvLinkingTables.Link.key, words: NvLinkingTables.Link.words, defaults: NvLinkingTables.Link.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NvLinkingTables.Link.href, span: rootHref)
         }
 
         // Redundant single-child transparent wrapper -> MUST be elided!

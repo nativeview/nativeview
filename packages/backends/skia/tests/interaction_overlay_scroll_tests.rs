@@ -109,7 +109,7 @@ fn skia_focus_modality_drives_focus_visible_paint_and_top_layer_escapes_clip_wit
         tx.set_resource(
             focus_btn,
             Interaction::STATE_RULES,
-            Some(StateRules(
+            Some(&StateRules(
                 vec![StateStyleRule::new(
                     InteractionState::FOCUS_VISIBLE,
                     fv_patch,
@@ -230,7 +230,7 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
         tx.set_resource(
             focus_btn,
             Interaction::STATE_RULES,
-            Some(StateRules(
+            Some(&StateRules(
                 vec![StateStyleRule::new(
                     InteractionState::FOCUS_VISIBLE,
                     fv_patch.clone(),
@@ -259,7 +259,7 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
         tx.set_resource(
             ov_btn,
             Interaction::STATE_RULES,
-            Some(StateRules(
+            Some(&StateRules(
                 vec![StateStyleRule::new(
                     InteractionState::FOCUS_VISIBLE,
                     fv_patch,

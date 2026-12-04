@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Pure-spec, Dioxus-free NV cross-platform widgets core: WidgetsHost Direct-FFI (0x001D), stateless NvWidgetBatch scene ABI, WidgetStyle/WidgetAction tables, zero-Taffy WidgetScenePublisher, sorted-slice WidgetActionRouter, and crash-safe HLC outbox"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

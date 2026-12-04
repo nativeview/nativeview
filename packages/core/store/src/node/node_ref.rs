@@ -56,6 +56,11 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline(always)]
+    pub fn is_connected(self) -> bool {
+        self.raw_row().is_connected()
+    }
+
+    #[inline(always)]
     pub fn parent(self) -> Option<NodeId> {
         let p = self.raw_row().parent;
         (!p.is_null()).then_some(p)

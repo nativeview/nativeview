@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web DOM & SSR WebTableSystem leaf adapter for nv.text_input (<input>/<textarea>, attributes, IME composition guard, InputSyncTracker, and 3-way hydration)."
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

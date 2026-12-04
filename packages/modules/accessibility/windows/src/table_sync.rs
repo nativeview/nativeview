@@ -305,7 +305,7 @@ pub(crate) fn sync_aria_relations(
     }
     if let Some(validated) = ValidatedWords::<AriaRelations>::try_new(word_scratch.as_slice()) {
         let owned = AriaRelations::view(validated).to_owned();
-        tx.set_resource(id, Accessibility::RELATIONS, Some(owned));
+        tx.set_resource(id, Accessibility::RELATIONS, Some(&owned));
     } else {
         tx.set_resource(id, Accessibility::RELATIONS, None);
     }

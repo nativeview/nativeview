@@ -9,3 +9,4 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 
 [alias]
 nv = "run --package nativeview-cli --"
+xtask = "run --package nativeview-xtask --"

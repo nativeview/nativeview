@@ -170,7 +170,7 @@ fn hover_state_rules_and_transforms_never_give_a_contents_node_a_box() {
         .bg(ColorRgba::rgb(30, 64, 175))
         .opacity(0.0)
         .text_color(hover_text);
-    tx.edit::<Interaction>(wrapper).state_rules(Some(StateRules(
+    tx.edit::<Interaction>(wrapper).state_rules(Some(&StateRules(
         vec![StateStyleRule::new(InteractionState::HOVER, hover)].into(),
     )));
     tx.commit_into(&mut f.changes);

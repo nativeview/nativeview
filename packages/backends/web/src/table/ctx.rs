@@ -104,7 +104,7 @@ impl WebStoreRenderer {
             let bit = slot.bit();
             if (*mask & bit) == 0 {
                 *mask |= bit;
-                if store.is_live(node)
+                if store.is_connected(node)
                     && let (Some(sys), Some(el)) = (self.registry.get(slot), live.get(&node))
                 {
                     on_sync(sys.as_ref(), node, el);
@@ -124,7 +124,7 @@ impl WebStoreRenderer {
         live: &HashMap<NodeId, web_sys::Element>,
     ) {
         self.drain_connected_sync(store, live, |sys, node, el| {
-            sys.sync_connected(store, node, el);
+            if el.is_connected() { sys.sync_connected(store, node, el); }
         });
     }
 }

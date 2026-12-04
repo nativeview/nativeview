@@ -140,7 +140,7 @@ pub fn MotionSection(handle: AppHandle) -> Element {
         theme.border.default,
     );
     let canvas_table = table_attr_fn(move |tx, node| {
-        tx.edit::<Canvas>(node).draw_list_ephemeral(canvas_dl.clone());
+        tx.edit::<Canvas>(node).draw_list_ephemeral(&canvas_dl);
     });
 
     let custom_fallback = ErrorFallback::from(move |report: UiErrorReport, reset: ErrorBoundaryReset| {

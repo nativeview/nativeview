@@ -358,11 +358,25 @@ fn ensure_ios_sim_host_shell(
     }
 
     println!("==> Ensuring generated ABI headers...");
-    crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
+    crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
-    println!("==> Prebuilding nativeview-runtime staticlib ({IOS_SIM_RUST_TARGET})...");
-    let rt_spec = ios_sim_runtime_spec(sdk_root.path(), target_dir, release, Some(sdkroot), min_ios);
-    let runtime_lib = build_artifact(&rt_spec)?;
+    let runtime_lib = if sdk_root.is_packaged_sdk() {
+        let xcf = crate::cargo_env::sdk::resolve_prebuilt_xcframework(sdk_root)?
+            .ok_or_else(|| "packaged SDK missing NvRuntime.xcframework".to_owned())?;
+        let sim_lib = xcf.join("ios-arm64_x86_64-simulator/libnv_runtime.a");
+        if sim_lib.is_file() {
+            sim_lib
+        } else {
+            return Err(format!(
+                "prebuilt NvRuntime.xcframework at '{}' missing ios-arm64_x86_64-simulator/libnv_runtime.a",
+                xcf.display()
+            ));
+        }
+    } else {
+        println!("==> Prebuilding nativeview-runtime staticlib ({IOS_SIM_RUST_TARGET})...");
+        let rt_spec = ios_sim_runtime_spec(sdk_root.path(), target_dir, release, Some(sdkroot), min_ios);
+        build_artifact(&rt_spec)?
+    };
 
     let build_dir = ios_sim_host_cache_dir(target_dir, release, min_ios, modules);
     let use_ninja = has_ninja_on_path();

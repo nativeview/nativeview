@@ -284,9 +284,42 @@ fn build_shared_android_native_libs(
     }
 
     println!("==> Generating NV host ABI bindings...");
-    crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
+    crate::codegen::ensure_sdk_abi_headers(sdk_root)?;
 
     let env = ndk_cargo_env(&toolchain.ndk);
+
+    println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
+    let app_so = build_artifact(&android_app_cdylib_spec(app, release, env.clone()))?;
+
+    if sdk_root.is_packaged_sdk() {
+        let prebuilt_dir = crate::cargo_env::sdk::resolve_prebuilt_android_runtime(sdk_root)?
+            .ok_or_else(|| {
+                format!(
+                    "packaged SDK at '{}' does not provide a prebuilt Android runtime (`runtime[\"android-all\"]`); reinstall with `nv sdk install --force`",
+                    sdk_root.path().display()
+                )
+            })?;
+        let shell_so = prebuilt_dir.join("jniLibs/arm64-v8a/libnv_android_shell.so");
+        if !shell_so.is_file() {
+            return Err(format!(
+                "packaged SDK Android runtime at '{}' is missing `jniLibs/arm64-v8a/libnv_android_shell.so` (reinstall with `nv sdk install --force`)",
+                prebuilt_dir.display()
+            ));
+        }
+        let image_so = prebuilt_dir.join("jniLibs/arm64-v8a/libnativeview_image.so");
+        if !image_so.is_file() {
+            return Err(format!(
+                "packaged SDK Android runtime at '{}' is missing `jniLibs/arm64-v8a/libnativeview_image.so` (reinstall with `nv sdk install --force`)",
+                prebuilt_dir.display()
+            ));
+        }
+        return Ok(AndroidNativeLibs {
+            shell_so,
+            image_so,
+            app_so,
+            libcxx_shared: toolchain.ndk.libcxx_shared.clone(),
+        });
+    }
 
     println!("==> Prebuilding nativeview-runtime staticlib ({ANDROID_RUST_TARGET})...");
     let runtime_lib = build_artifact(&android_runtime_spec(
@@ -303,13 +336,10 @@ fn build_shared_android_native_libs(
             &app.target_directory,
             ANDROID_RUST_TARGET,
             release,
-            env.clone(),
+            env,
         ),
         &android_image_cabi_rustc_args(),
     )?;
-
-    println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
-    let app_so = build_artifact(&android_app_cdylib_spec(app, release, env))?;
 
     let source_dir = sdk_root.path().join("hosts/android-shell");
     if !source_dir.join("CMakeLists.txt").is_file() {

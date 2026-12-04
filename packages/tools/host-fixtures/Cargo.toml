@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Host-suite fixtures: real NV02 scene frames (standard tables, resources, canvas draw lists) and an echo app module, both driven through libnv_runtime"
+publish = false
 
 [lib]
 name = "nativeview_host_fixture_app"

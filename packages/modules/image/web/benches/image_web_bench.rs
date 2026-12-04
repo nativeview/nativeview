@@ -36,7 +36,7 @@ mod native {
             let n = tx.create();
             let alt = format!("Gallery image #{i} & preview");
             tx.edit::<Image>(n)
-                .src(Some(ImageSrc::Url(format!("https://cdn.nv.dev/img_{i}.png"))))
+                .src(Some(&ImageSrc::Url(format!("https://cdn.nv.dev/img_{i}.png"))))
                 .alt(&alt)
                 .fit(fits[i % fits.len()])
                 .sampling(samplings[i % samplings.len()]);

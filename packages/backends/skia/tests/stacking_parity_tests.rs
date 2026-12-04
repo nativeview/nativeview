@@ -551,7 +551,7 @@ fn css21_flex_grid_z_index_vs_block_static_z_index() {
         tx.set_resource(
             container,
             GridLayout::TEMPLATE_COLUMNS,
-            Some(GridTracks::new(vec![GridTrack::px(80.0)])),
+            Some(&GridTracks::new(vec![GridTrack::px(80.0)])),
         );
         tx.commit_into(&mut changes);
     }
@@ -881,7 +881,7 @@ fn live_frame_hook_sc_flip_and_animated_anchor_overlay_p2_3_and_p1_2_p2_1() {
         tx.set_resource(
             focus_btn,
             Interaction::STATE_RULES,
-            Some(StateRules(vec![StateStyleRule::new(InteractionState::FOCUS_VISIBLE, fv)].into())),
+            Some(&StateRules(vec![StateStyleRule::new(InteractionState::FOCUS_VISIBLE, fv)].into())),
         );
 
         tx.set_children(
@@ -1241,7 +1241,7 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.set_resource(
             vis_parent,
             Interaction::STATE_RULES,
-            Some(StateRules(vec![StateStyleRule::new(InteractionState::HOVER, hide_patch)].into())),
+            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, hide_patch)].into())),
         );
         let vis_child = tx.create();
         tx.edit::<Layout>(vis_child)
@@ -1268,7 +1268,7 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.set_resource(
             ov_box,
             Interaction::STATE_RULES,
-            Some(StateRules(vec![StateStyleRule::new(InteractionState::HOVER, clip_patch)].into())),
+            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, clip_patch)].into())),
         );
         let ov_child = tx.create();
         tx.edit::<Layout>(ov_child)
@@ -1299,7 +1299,7 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.set_resource(
             pos_first,
             Interaction::STATE_RULES,
-            Some(StateRules(vec![StateStyleRule::new(InteractionState::HOVER, rel_patch)].into())),
+            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, rel_patch)].into())),
         );
         let pos_second = tx.create();
         tx.edit::<Layout>(pos_second)
@@ -1326,7 +1326,7 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         tx.set_resource(
             disp_box,
             Interaction::STATE_RULES,
-            Some(StateRules(vec![StateStyleRule::new(InteractionState::HOVER, flex_patch)].into())),
+            Some(&StateRules(vec![StateStyleRule::new(InteractionState::HOVER, flex_patch)].into())),
         );
         let disp_first = tx.create();
         tx.edit::<Layout>(disp_first)

@@ -5,6 +5,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
+use super::sdk::{default_sdk_cache_dir, SdkManifest, CLI_VERSION, SDK_MANIFEST_FILENAME};
 use super::{
     absolutize_path_from, find_package, load_full_cargo_metadata_in, select_cdylib_package,
     CargoMetadata, CargoPackageInfo,
@@ -14,25 +15,44 @@ const DEFAULT_ROOT_WORKSPACE_APP: &str = "nativeview-studio-workspace";
 
 /// Selector identifying which NV app crate to build, run, or watch.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct AppSelector {
+pub struct AppSelector {
     pub app_path: Option<PathBuf>,
     pub package: Option<String>,
 }
 
-/// Resolved NV SDK checkout root (containing `hosts/` and `packages/core/abi`).
+/// Resolved NV SDK root (either a packaged read-only SDK containing `sdk-manifest.json` or a
+/// local monorepo checkout containing `hosts/` and `packages/core/abi`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NvSdkRoot(pub PathBuf);
+pub struct NvSdkRoot(pub PathBuf);
 
 impl NvSdkRoot {
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
+    }
+
+    /// Returns `true` when this root is a packaged read-only SDK tarball (`sdk-manifest.json`).
+    pub fn is_packaged_sdk(&self) -> bool {
+        self.0.join(SDK_MANIFEST_FILENAME).is_file()
+    }
+
+    /// Loads `sdk-manifest.json` when present (packaged SDK), returning `Ok(None)` for checkouts.
+    pub fn manifest(&self) -> Result<Option<SdkManifest>, String> {
+        SdkManifest::load_from_dir(&self.0)
+    }
+
+    /// Returns `true` when `sdk-manifest.json` exists and declares `prebuilt_codegen: true`.
+    pub fn has_prebuilt_codegen(&self) -> bool {
+        self.manifest()
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.prebuilt_codegen)
     }
 }
 
 /// Resolved NV app crate metadata including transitive `[package.metadata.nativeview] host_module` names
 /// and transitive non-dev path-dependency package directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AppContext {
+pub struct AppContext {
     pub manifest_path: PathBuf,
     pub manifest_dir: PathBuf,
     pub workspace_root: PathBuf,
@@ -48,8 +68,8 @@ pub(crate) struct AppContext {
 }
 
 impl AppContext {
-    pub(crate) fn manifest_app_info(&self) -> nativeview_cli::manifest::ManifestAppInfo {
-        nativeview_cli::manifest::ManifestAppInfo {
+    pub fn manifest_app_info(&self) -> crate::manifest::ManifestAppInfo {
+        crate::manifest::ManifestAppInfo {
             package_name: self.package_name.clone(),
             package_version: self.package_version.clone(),
             lib_name: self.lib_name.clone(),
@@ -60,9 +80,12 @@ impl AppContext {
     /// shares `sdk_root` for in-SDK apps (including standalone `[workspace]` examples) so
     /// `nv dev wait` / `nv dev status` find the session from either the repo root or example dir,
     /// while external user projects stay scoped to their own `workspace_root`.
-    pub(crate) fn dev_session_root(&self, sdk_root: &NvSdkRoot) -> PathBuf {
-        if path_starts_with_or_canonical(&self.manifest_dir, sdk_root.path()) {
-            sdk_root.path().to_path_buf()
+    pub fn dev_session_root(&self, sdk_root: Option<&NvSdkRoot>) -> PathBuf {
+        if let Some(sdk) = sdk_root
+            && !sdk.is_packaged_sdk()
+            && path_starts_with_or_canonical(&self.manifest_dir, sdk.path())
+        {
+            sdk.path().to_path_buf()
         } else {
             self.workspace_root.clone()
         }
@@ -71,7 +94,7 @@ impl AppContext {
 
 /// Walks non-dev `path_deps` transitively from `root_manifest_dir` across `meta.packages` and
 /// returns canonicalized dependency package directories (excluding `root_manifest_dir` itself).
-pub(crate) fn collect_transitive_path_deps(
+pub fn collect_transitive_path_deps(
     meta: &CargoMetadata,
     root_manifest_dir: &Path,
 ) -> Vec<PathBuf> {
@@ -112,9 +135,11 @@ pub(crate) fn collect_transitive_path_deps(
     deps
 }
 
-/// Returns `true` when `dir` looks like a valid NV SDK checkout root.
-pub(crate) fn is_nv_sdk_root(dir: &Path) -> bool {
-    dir.join("hosts").is_dir() && dir.join("packages").join("core").join("abi").is_dir()
+/// Returns `true` when `dir` looks like a valid NV SDK root (either a packaged SDK containing
+/// `sdk-manifest.json` or a local monorepo checkout containing `hosts/` and `packages/core/abi`).
+pub fn is_nv_sdk_root(dir: &Path) -> bool {
+    dir.join(SDK_MANIFEST_FILENAME).is_file()
+        || (dir.join("hosts").is_dir() && dir.join("packages").join("core").join("abi").is_dir())
 }
 
 fn find_sdk_ancestor(start: &Path) -> Option<PathBuf> {
@@ -123,7 +148,7 @@ fn find_sdk_ancestor(start: &Path) -> Option<PathBuf> {
 
 /// Walks the resolved Cargo dependency graph from `root_pkg_id` and collects all unique sorted
 /// `[package.metadata.nativeview] host_module` tokens across reachable packages.
-pub(crate) fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
+pub fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> Vec<String> {
     let by_id: HashMap<&str, &CargoPackageInfo> =
         meta.packages.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut visited = HashSet::new();
@@ -151,13 +176,15 @@ pub(crate) fn collect_host_modules(meta: &CargoMetadata, root_pkg_id: &str) -> V
     modules.into_iter().collect()
 }
 
-/// Resolves `NvSdkRoot` via the 5-step precedence:
-/// 1. Explicit `--sdk-root` or `$NV_SDK_ROOT`
-/// 2. Ancestor of resolved `nativeview-abi` dependency's `manifest_path`
-/// 3. Ancestor walk from `app_manifest_dir`
-/// 4. Compile-time `CARGO_MANIFEST_DIR/../../..` if valid on disk
-/// 5. Actionable error
-pub(crate) fn resolve_sdk_root(
+/// Resolves `NvSdkRoot` via precedence:
+/// 1. Explicit `--sdk-root`
+/// 2. `$NV_SDK_ROOT`
+/// 3. Ancestor of resolved `nativeview-abi` dependency's `manifest_path`
+/// 4. Ancestor walk from `app_manifest_dir` (monorepo checkout)
+/// 5. Version-pinned read-only SDK cache (`$XDG_CACHE_HOME/nativeview/sdk/vX.Y.Z/`)
+/// 6. Compile-time `CARGO_MANIFEST_DIR/../../..` if valid on disk
+/// 7. Actionable error pointing to `nv sdk install`
+pub fn resolve_sdk_root(
     sdk_override: Option<&Path>,
     env_sdk_root: Option<&str>,
     meta: &CargoMetadata,
@@ -170,7 +197,7 @@ pub(crate) fn resolve_sdk_root(
             Ok(NvSdkRoot(abs))
         } else {
             Err(format!(
-                "--sdk-root '{}' is not a valid NV SDK root (expected hosts/ and packages/core/abi)",
+                "--sdk-root '{}' is not a valid NV SDK root (expected sdk-manifest.json or hosts/ + packages/core/abi)",
                 abs.display()
             ))
         };
@@ -181,7 +208,7 @@ pub(crate) fn resolve_sdk_root(
             Ok(NvSdkRoot(abs))
         } else {
             Err(format!(
-                "NV_SDK_ROOT '{}' is not a valid NV SDK root (expected hosts/ and packages/core/abi)",
+                "NV_SDK_ROOT '{}' is not a valid NV SDK root (expected sdk-manifest.json or hosts/ + packages/core/abi)",
                 abs.display()
             ))
         };
@@ -194,6 +221,10 @@ pub(crate) fn resolve_sdk_root(
     if let Some(root) = find_sdk_ancestor(app_manifest_dir) {
         return Ok(NvSdkRoot(root));
     }
+    let cached = default_sdk_cache_dir(CLI_VERSION);
+    if is_nv_sdk_root(&cached) {
+        return Ok(NvSdkRoot(cached));
+    }
     let compile_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..");
     if let Ok(canon) = std::fs::canonicalize(&compile_root)
         && is_nv_sdk_root(&canon)
@@ -201,7 +232,7 @@ pub(crate) fn resolve_sdk_root(
         return Ok(NvSdkRoot(canon));
     }
     Err(
-        "could not locate NV SDK root (hosts/ + packages/core/abi); pass --sdk-root <DIR> or set NV_SDK_ROOT"
+        "could not locate NV SDK root; run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT"
             .to_owned(),
     )
 }
@@ -224,10 +255,10 @@ fn path_starts_with_or_canonical(child: &Path, parent: &Path) -> bool {
 
 /// Resolves the effective Cargo `target_directory` for an app:
 /// - Honors explicit non-blank `CARGO_TARGET_DIR` (already resolved into `meta_target_dir` by Cargo).
+/// - NEVER writes `target/` inside a packaged read-only SDK (`sdk-manifest.json`).
 /// - Shares `<sdk_root>/target` ONLY for in-SDK standalone workspaces (`manifest_dir` inside
-///   `sdk_root`) whose `meta_target_dir` is still the default `<workspace_root>/target`
-///   (preserving external apps and custom `.cargo/config.toml` `build.target-dir`).
-pub(crate) fn resolve_app_target_directory(
+///   a monorepo checkout `sdk_root`) whose `meta_target_dir` is still the default `<workspace_root>/target`.
+pub fn resolve_app_target_directory(
     meta_target_dir: &Path,
     meta_workspace_root: &Path,
     manifest_dir: &Path,
@@ -237,7 +268,9 @@ pub(crate) fn resolve_app_target_directory(
     let has_env = env_cargo_target_dir.is_some_and(|v| {
         v.to_str().map(|s| !s.trim().is_empty()).unwrap_or(!v.is_empty())
     });
+    let is_packaged = sdk_root.join(SDK_MANIFEST_FILENAME).is_file();
     if !has_env
+        && !is_packaged
         && path_starts_with_or_canonical(manifest_dir, sdk_root)
         && paths_equal_or_canonical(meta_target_dir, &meta_workspace_root.join("target"))
     {
@@ -261,14 +294,14 @@ fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<Pa
     Err(format!("app path does not exist: '{}'", app_path.display()))
 }
 
-/// Resolves both [`AppContext`] and [`NvSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,
-/// and optional `--filter-platform` triple.
-pub(crate) fn resolve_app_and_sdk(
+/// Resolves [`AppContext`] and an optional [`NvSdkRoot`] (never failing when no SDK is installed,
+/// so standalone `[features] web` apps work with zero `NV_SDK_ROOT`).
+pub fn resolve_app_and_optional_sdk(
     selector: &AppSelector,
     sdk_override: Option<&Path>,
     cwd: &Path,
     filter_platform: Option<&str>,
-) -> Result<(AppContext, NvSdkRoot), String> {
+) -> Result<(AppContext, Option<NvSdkRoot>), String> {
     let explicit_manifest = match selector.app_path.as_deref() {
         Some(p) => Some(resolve_manifest_path_from_app_path(p, cwd)?),
         None => None,
@@ -291,16 +324,25 @@ pub(crate) fn resolve_app_and_sdk(
         .ok_or_else(|| format!("package '{}' has no `cdylib` library target", pkg.name))?;
 
     let env_sdk = env::var("NV_SDK_ROOT").ok();
-    let sdk_root = resolve_sdk_root(sdk_override, env_sdk.as_deref(), &meta, &manifest_dir, cwd)?;
+    let sdk_root = if sdk_override.is_some()
+        || env_sdk.as_deref().is_some_and(|s| !s.trim().is_empty())
+    {
+        Some(resolve_sdk_root(sdk_override, env_sdk.as_deref(), &meta, &manifest_dir, cwd)?)
+    } else {
+        resolve_sdk_root(None, None, &meta, &manifest_dir, cwd).ok()
+    };
 
     let env_target = env::var_os("CARGO_TARGET_DIR");
-    let target_directory = resolve_app_target_directory(
-        &meta.target_directory,
-        &meta.workspace_root,
-        &manifest_dir,
-        sdk_root.path(),
-        env_target.as_deref(),
-    );
+    let target_directory = match sdk_root.as_ref() {
+        Some(sdk) => resolve_app_target_directory(
+            &meta.target_directory,
+            &meta.workspace_root,
+            &manifest_dir,
+            sdk.path(),
+            env_target.as_deref(),
+        ),
+        None => meta.target_directory.clone(),
+    };
     let host_modules = collect_host_modules(&meta, &pkg.id);
     let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
     let has_lockfile = meta.workspace_root.join("Cargo.lock").is_file();
@@ -319,6 +361,22 @@ pub(crate) fn resolve_app_and_sdk(
         host_modules,
         path_deps,
     };
+    Ok((ctx, sdk_root))
+}
+
+/// Resolves both [`AppContext`] and [`NvSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,
+/// and optional `--filter-platform` triple.
+pub fn resolve_app_and_sdk(
+    selector: &AppSelector,
+    sdk_override: Option<&Path>,
+    cwd: &Path,
+    filter_platform: Option<&str>,
+) -> Result<(AppContext, NvSdkRoot), String> {
+    let (ctx, sdk_opt) = resolve_app_and_optional_sdk(selector, sdk_override, cwd, filter_platform)?;
+    let sdk_root = sdk_opt.ok_or_else(|| {
+        "could not locate NV SDK root; run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT"
+            .to_owned()
+    })?;
     Ok((ctx, sdk_root))
 }
 

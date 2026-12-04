@@ -105,7 +105,7 @@ fn grid_and_rtl_layout_via_nodestore() {
         .height(Length::points(60.0))
         .column_gap(Length::points(20.0));
     tx.edit::<GridLayout>(grid)
-        .template_columns(Some(GridTracks::new(vec![
+        .template_columns(Some(&GridTracks::new(vec![
             GridTrack::Fr(1.0),
             GridTrack::Fr(1.0),
         ])));

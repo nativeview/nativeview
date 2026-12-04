@@ -44,7 +44,7 @@ Every `nv dev` session writes `<target_dir>/nv-dev/<xxh64(repo_root)>-<package>/
 3. **Workspace Dependency Profiles:** `Cargo.toml` compiles heavy dependencies (e.g. `taffy`, `serde`) with `opt-level = 2` while keeping workspace crates at `opt-level = 0` so runtime tests and benchmarks stay fast without slowing down incremental workspace compiles.
 4. **One `CARGO_TARGET_DIR` and one `BUILD_ROOT` per worktree, never shared:** parallel worktrees that share a cargo target dir overwrite each other's artifacts (`nativeview_abi` / `nativeview_codegen` built from the other checkout), and a reused `BUILD_ROOT` keeps CMake build dirs whose cache points at another checkout (`CMAKE_HOME_DIRECTORY`), so a suite built and tested the other worktree's headers and ran its `cargo build`. Use a dir of the worktree's own, e.g. `export CARGO_TARGET_DIR="$PWD/target" BUILD_ROOT="$(mktemp -d)"` (or leave both unset: `<worktree>/target` and a fresh temp `BUILD_ROOT` are the defaults). Guards: every CMake suite configures through `cmake_configure` (`scripts/cmake-configure.sh`), which discards a build dir another source tree configured; `nv codegen abi` fails when its build embeds other templates than the checkout's `packages/core/codegen/templates` (`nativeview_codegen::verify_embedded_templates`); `scripts/check-all.sh` and `host-runtimes.sh` read dylibs from `$CARGO_TARGET_DIR`.
 5. **kache escape hatch:** under heavy load kache can hang and sweep `incremental.kache-auto` dirs under running builds (kunobi-ninja/kache#2073, #1635), and it can replay a crate compiled in another worktree. When a build hangs, fails on missing incremental files or behaves as if built from other sources, rebuild without it: `RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo …` (per-target-dir, cold but reliable). Never work around a failure by sharing another worktree's target dir. Details in the kache entries of [UPSTREAM.md](UPSTREAM.md).
-6. **Stage-by-Stage Telemetry:** Every committed frame records `FrameTiming` (`reconcile_us`, `encode_us`, `apply_us`, `layout_us`, `diff_us`, `mount_us`) and exports Chrome/Perfetto JSON traces (`cargo nv bench --trace bench.trace.json`).
+6. **Stage-by-Stage Telemetry:** Every committed frame records `FrameTiming` (`reconcile_us`, `encode_us`, `apply_us`, `layout_us`, `diff_us`, `mount_us`) and exports Chrome/Perfetto JSON traces (`cargo xtask bench --trace bench.trace.json`).
 7. **Fast local source guards:** Run `cargo run --locked -p nativeview-arch-invariants --bin land-guards` to check placement growth (`NV_PLACEMENT_BASE..NV_PLACEMENT_HEAD`) plus backend/host production LOC ratchets without linking the full `placement` test dev-dependencies. The `placement-growth.yml` workflow checks every push to `main` in CI. For an uncommitted local run, pass justifications as `NV_PLACEMENT_GROWTH="<TABLE> <key>: <reason>;…"`.
 
 ## Canonical Build, Test & Benchmark Commands
@@ -53,13 +53,13 @@ Every `nv dev` session writes `<target_dir>/nv-dev/<xxh64(repo_root)>-<package>/
 # Rust workspace tests, Clippy gate, ABI drift check, and benchmarks
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cargo run --locked -p nativeview-cli -- codegen abi --check
+cargo run --locked -p nativeview-xtask -- codegen abi --check
 
 # New capability module: render, then the roundtrip guard (structural ~3 s; ignored full ~1.5 min warm)
-cargo run -p nativeview-cli -- new module ambient-light --summary "Ambient light readings" --leaves web,skia,apple,android,cxx,dart --spec direct
+cargo run -p nativeview-xtask -- new module ambient-light --summary "Ambient light readings" --leaves web,skia,apple,android,cxx,dart --spec direct
 cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --include-ignored
 cargo bench --workspace
-cargo nv bench
+cargo xtask bench
 
 # Build nativeview-example-kitchen-sink cdylib (Tier-2 hot-swap & native host embedding)
 cargo build -p nativeview-example-kitchen-sink

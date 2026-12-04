@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Pure-WASM browser leaf for nativeview-desktop-menu honestly advertising all-false OS menu/tray capabilities and re-exporting zero-alloc accelerator matching for Web fallback menus"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

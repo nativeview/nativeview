@@ -441,14 +441,14 @@ fn warm_retained_scene_replay_covers_text_gradient_shadows_and_plugin_zero_alloc
             .border_radius(8.0)
             .border_width(2.0)
             .border_color(Rgba::rgb(148, 163, 184))
-            .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+            .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
                 90.0,
                 vec![
                     GradientStop::new(0.0, ColorRgba::rgb(37, 99, 235)),
                     GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                 ],
             ))))
-            .box_shadows(Some(BoxShadows::new(vec![
+            .box_shadows(Some(&BoxShadows::new(vec![
                 BoxShadow::new(0.0, 4.0, 8.0, Rgba::new(0, 0, 0, 180)),
                 BoxShadow::new(0.0, 3.0, 6.0, Rgba::new(15, 23, 42, 180)).inset(),
             ])));

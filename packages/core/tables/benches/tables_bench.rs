@@ -153,7 +153,7 @@ mod native {
                 } else if i % 10 == 1 {
                     tx.edit::<Accessibility>(n)
                         .role(Some(AriaRole::Button))
-                        .relations(Some(AriaRelations {
+                        .relations(Some(&AriaRelations {
                             labelled_by: format!("lbl-{}", i - 1),
                             ..Default::default()
                         }));

@@ -1,7 +1,7 @@
 //! Parent/child tree operations of [`Transaction`].
 
 use crate::id::{NodeId, NodeIndex};
-use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, NodeStore};
+use crate::store::{ANCESTOR_MARK, CHILD_SEEN, CHILDREN_DIRTY, CONNECTED, LIVE, NodeStore};
 use crate::tx::{touch, TxCore};
 use nativeview_abi::table::effect;
 
@@ -34,28 +34,39 @@ impl TxCore<'_> {
     const DETACHED_EFFECTS: u8 = effect::LAYOUT | effect::PAINT;
 
     /// `set`: clears the parent pointer of every child of `parent` and flags it `CHILD_SEEN`;
-    /// `!set`: drops those flags again, touching every flagged child that stayed detached (zero
-    /// allocations).
+    /// `!set`: drops those flags again, touching every flagged child that stayed detached and
+    /// clearing `CONNECTED` down its subtree when transitioning out of a connected parent (zero
+    /// steady-state allocations).
     fn flag_children(&mut self, parent: NodeId, set: bool) {
-        let NodeStore {
-            nodes, children, touched, ..
-        } = &mut *self.store;
-        let owner = nodes[parent.node_index()].children;
-        for &c in children.get(owner) {
+        let owner = self.store.nodes[parent.node_index()].children;
+        let (off, len) = (owner.off as usize, owner.len as usize);
+        for k in 0..len {
+            let c = self.store.children.data()[off + k];
             let idx = c.node_index();
-            let Some(r) = nodes.get_mut(idx) else {
-                continue;
-            };
             if set {
+                let Some(r) = self.store.nodes.get_mut(idx) else {
+                    continue;
+                };
                 if r.parent == parent {
                     r.parent = NodeId::NULL;
                     r.flags |= CHILD_SEEN;
                 }
             } else {
-                if r.flags & CHILD_SEEN != 0 && r.parent.is_null() {
-                    touch(r, touched, idx, Self::DETACHED_EFFECTS);
+                let mut should_disconnect = false;
+                {
+                    let NodeStore { nodes, touched, .. } = &mut *self.store;
+                    let Some(r) = nodes.get_mut(idx) else {
+                        continue;
+                    };
+                    if r.flags & CHILD_SEEN != 0 && r.parent.is_null() {
+                        touch(r, touched, idx, Self::DETACHED_EFFECTS);
+                        should_disconnect = (r.flags & CONNECTED) != 0;
+                    }
+                    r.flags &= !CHILD_SEEN;
                 }
-                r.flags &= !CHILD_SEEN;
+                if should_disconnect {
+                    self.store.propagate_connected(idx, false);
+                }
             }
         }
     }
@@ -142,6 +153,7 @@ impl TxCore<'_> {
             return false;
         }
         let parent_idx = parent.node_index();
+        let parent_connected = (self.store.nodes[parent_idx].flags & CONNECTED) != 0;
         // Clear previous parent pointers, flagging the old children (`CHILD_SEEN` scratch) so a
         // child that stays is told apart from one that arrives — without a temporary Vec.
         self.flag_children(parent, true);
@@ -149,11 +161,14 @@ impl TxCore<'_> {
             let idx = c.node_index();
             if self.store.nodes[idx].flags & CHILD_SEEN == 0 {
                 if self.store.parent(c).is_some() {
-                    self.detach_child(c);
+                    self.detach_child_inner(c, false);
                 }
                 self.mark_reparented(idx);
             }
             self.store.nodes[idx].parent = parent;
+            if ((self.store.nodes[idx].flags & CONNECTED) != 0) != parent_connected {
+                self.store.propagate_connected(idx, parent_connected);
+            }
         }
         self.flag_children(parent, false);
         let s = &mut *self.store;
@@ -180,17 +195,22 @@ impl TxCore<'_> {
         {
             return;
         }
-        let moved_in = self.store.parent(child) != Some(parent);
-        self.detach_child(child);
         let parent_idx = parent.node_index();
+        let child_idx = child.node_index();
+        let parent_connected = (self.store.nodes[parent_idx].flags & CONNECTED) != 0;
+        let moved_in = self.store.parent(child) != Some(parent);
+        self.detach_child_inner(child, false);
         let s = &mut *self.store;
         let old_span = s.nodes[parent_idx].children;
         let new_span = s.children.insert_at(old_span, index, child);
         s.nodes[parent_idx].children = new_span;
-        s.nodes[child.node_index()].parent = parent;
+        s.nodes[child_idx].parent = parent;
+        if ((s.nodes[child_idx].flags & CONNECTED) != 0) != parent_connected {
+            s.propagate_connected(child_idx, parent_connected);
+        }
         self.mark_children(parent_idx);
         if moved_in {
-            self.mark_reparented(child.node_index());
+            self.mark_reparented(child_idx);
         }
     }
 
@@ -203,6 +223,10 @@ impl TxCore<'_> {
 
     /// Detaches `child` from its parent (the child stays alive).
     pub fn detach_child(&mut self, child: NodeId) {
+        self.detach_child_inner(child, true);
+    }
+
+    pub(crate) fn detach_child_inner(&mut self, child: NodeId, propagate_disconnect: bool) {
         let Some(parent) = self.store.parent(child) else {
             return;
         };
@@ -216,6 +240,67 @@ impl TxCore<'_> {
         let child_idx = child.node_index();
         s.nodes[child_idx].parent = NodeId::NULL;
         touch(&mut s.nodes[child_idx], &mut s.touched, child_idx, Self::DETACHED_EFFECTS);
+        if propagate_disconnect && (s.nodes[child_idx].flags & CONNECTED) != 0 {
+            s.propagate_connected(child_idx, false);
+        }
         self.mark_children(parent_idx);
+    }
+}
+
+impl NodeStore {
+    /// Propagates `CONNECTED` across `root_idx`'s live subtree when its connectivity flips,
+    /// bounded by [`crate::MAX_TREE_DEPTH`] and early-exiting on already-matching nodes.
+    pub(crate) fn propagate_connected(&mut self, root_idx: NodeIndex, connected: bool) {
+        let root_node_idx = NodeId::ROOT.node_index();
+        let Some(row) = self.nodes.get_mut(root_idx) else {
+            return;
+        };
+        if (row.flags & LIVE) == 0 || (!connected && root_idx == root_node_idx) {
+            return;
+        }
+        if ((row.flags & CONNECTED) != 0) == connected {
+            return;
+        }
+        if connected {
+            row.flags |= CONNECTED;
+        } else {
+            row.flags &= !CONNECTED;
+        }
+        if row.children.len == 0 {
+            return;
+        }
+        self.connected_stack.clear();
+        self.connected_stack.push((root_idx, 0));
+        while let Some((parent_idx, depth)) = self.connected_stack.pop() {
+            if depth as usize >= crate::MAX_TREE_DEPTH {
+                continue;
+            }
+            let span = self.nodes[parent_idx].children;
+            let (off, len) = (span.off as usize, span.len as usize);
+            let next_depth = depth + 1;
+            for k in 0..len {
+                let cid = self.children.data()[off + k];
+                let cidx = cid.node_index();
+                if !connected && cidx == root_node_idx {
+                    continue;
+                }
+                let Some(crow) = self.nodes.get_mut(cidx) else {
+                    continue;
+                };
+                if (crow.flags & LIVE) == 0 || crow.generation != cid.generation() {
+                    continue;
+                }
+                if ((crow.flags & CONNECTED) != 0) != connected {
+                    if connected {
+                        crow.flags |= CONNECTED;
+                    } else {
+                        crow.flags &= !CONNECTED;
+                    }
+                    if crow.children.len > 0 {
+                        self.connected_stack.push((cidx, next_depth));
+                    }
+                }
+            }
+        }
     }
 }

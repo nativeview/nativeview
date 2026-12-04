@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Browser wasm32 Direct-FFI provider (WebWebView) and SSR-bootstrap WebTableSystem (WebViewWebSystem) for nativeview-webview"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

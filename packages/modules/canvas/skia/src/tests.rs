@@ -267,7 +267,7 @@ fn hostile_wire_draw_list_from_ops_balances_66_clips_and_unmatched_restores() {
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
     tx.edit::<Canvas>(n)
-        .draw_list_ephemeral(DrawList::from_ops(ops))
+        .draw_list_ephemeral(&DrawList::from_ops(ops))
         .generation(1);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
@@ -381,7 +381,7 @@ fn skia_backend_direct_lifecycle_cleans_up_on_detach_remove_recycle_and_reset() 
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
     tx.edit::<Canvas>(n)
-        .draw_list_ephemeral(rec.finish())
+        .draw_list_ephemeral(&rec.finish())
         .generation(1);
     tx.commit_into(&mut changes);
     let mut surface = CpuSkiaSurface::new(16, 16).expect("cpu surface");

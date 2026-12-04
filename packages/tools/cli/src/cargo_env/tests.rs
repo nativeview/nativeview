@@ -445,3 +445,48 @@ fn build_artifact_spec_formats_cargo_args_for_cdylib_staticlib_and_wasm() {
         ]
     );
 }
+
+#[test]
+fn packaged_sdk_manifest_is_recognized_and_kept_strictly_read_only() {
+    let tmp = std::env::temp_dir().join(format!(
+        "nv-sdk-manifest-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let sdk_dir = tmp.join("sdk-v0.1.0");
+    let app_dir = sdk_dir.join("nested-consumer");
+    std::fs::create_dir_all(&app_dir).unwrap();
+    std::fs::write(
+        sdk_dir.join(sdk::SDK_MANIFEST_FILENAME),
+        r#"{
+            "schema_version": 1,
+            "version": "0.1.0",
+            "abi_version": 14,
+            "git_sha": "deadbeef",
+            "prebuilt_codegen": true,
+            "artifacts": {}
+        }"#,
+    )
+    .unwrap();
+
+    assert!(is_nv_sdk_root(&sdk_dir));
+    let sdk_root = NvSdkRoot(sdk_dir.clone());
+    assert!(sdk_root.is_packaged_sdk());
+    let manifest = sdk_root.manifest().unwrap().expect("manifest present");
+    assert_eq!(manifest.version, "0.1.0");
+    assert!(manifest.prebuilt_codegen);
+
+    // Even if an app happens to sit under a packaged SDK, `resolve_app_target_directory` must
+    // NEVER redirect Cargo's target dir to `<sdk_root>/target` (read-only SDK invariant).
+    let target = app_context::resolve_app_target_directory(
+        &app_dir.join("target"),
+        &app_dir,
+        &app_dir,
+        &sdk_dir,
+        None,
+    );
+    assert_eq!(target, app_dir.join("target"));
+    assert_ne!(target, sdk_dir.join("target"));
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

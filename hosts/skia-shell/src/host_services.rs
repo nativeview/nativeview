@@ -38,6 +38,7 @@ use nativeview_layout::DynLayoutEngine;
 use nativeview_linking::{box_linking_backend_host_ops, LinkingBackend, NativeLinking};
 use nativeview_motion_skia::MotionDriver;
 use nativeview_progress_skia::ProgressSkiaSystem;
+use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nativeview_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
 use nativeview_store::NvTable;
@@ -71,6 +72,8 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
     backend.register_table_system(SvgSkiaSystem);
     backend.register_table_system(TextInputSkiaSystem::new());
     backend.register_frame_hook(MotionDriver::new());
+    let _ = ScrollPhysics::slot();
+    backend.set_scroll_physics(Box::new(PlatformScrollPhysics::platform_default()));
 }
 
 pub(crate) const fn winit_theme_to_color_scheme(theme: WinitTheme) -> ColorScheme {

@@ -113,8 +113,6 @@ fn push_cfg_attr(out: &mut Vec<TokenTree>, negated: bool, span: Span) {
 }
 
 fn push_macro_call(out: &mut Vec<TokenTree>, body: TokenStream, span: Span) {
-    out.push(TokenTree::Punct(spanned_punct(':', Spacing::Joint, span)));
-    out.push(TokenTree::Punct(spanned_punct(':', Spacing::Alone, span)));
     out.push(TokenTree::Ident(Ident::new("nativeview_dioxus", span)));
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Joint, span)));
     out.push(TokenTree::Punct(spanned_punct(':', Spacing::Alone, span)));

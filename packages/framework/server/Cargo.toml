@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O RPC server core, sorted-slice procedure registry, composable CSRF policy, and Cookie/Bearer auth resolver (native and wasm32-wasip2 clean)."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
+categories = ["web-programming", "gui"]
 
 [dependencies]
 nativeview-rpc = { workspace = true }

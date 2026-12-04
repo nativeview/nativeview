@@ -385,7 +385,7 @@ manifest = {
     "prebuilt_codegen": True,
     "generated_files_manifest": "generated-files.sha256",
     "generated_sha256_file": "generated-files.sha256",
-    "cmake_config": "cxx/cmake/nativeviewConfig.cmake",
+    "cmake_config": "CMakeLists.txt",
     "artifacts": {
         "xcframework": artifact("NvRuntime.xcframework.zip"),
         "runtime": {

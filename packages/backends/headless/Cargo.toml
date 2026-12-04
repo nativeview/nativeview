@@ -3,6 +3,12 @@ name = "nativeview-backend-headless"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Deterministic headless rendering and semantic/layout inspection backend for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -583,7 +583,7 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
     };
     let err = build_web_app(
         &app,
-        &NvSdkRoot(PathBuf::from("/opt/nv")),
+        Some(&NvSdkRoot(PathBuf::from("/opt/nv"))),
         &NvManifest::default(),
         Path::new("/tmp/out"),
         false,

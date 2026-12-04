@@ -217,4 +217,46 @@ mod tests {
         let _ = scene.set_focus_in_store(&store, Some(btn_c), FocusModality::Pointer);
         assert_eq!(scene.take_focus_transition(), None);
     }
+
+    #[test]
+    fn detaching_live_subtree_clears_focus_capture_hover_and_active() {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (branch, btn) = {
+            let mut tx = store.tx();
+            let branch = tx.create();
+            let btn = tx.create();
+            tx.edit::<Interaction>(btn).focusable(true).tab_index(Some(0));
+            tx.set_children(branch, &[btn]);
+            tx.set_children(NodeId::ROOT, &[branch]);
+            tx.commit_into(&mut changes);
+            (branch, btn)
+        };
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 });
+        let _ = scene.commit_frame(&store, &changes);
+        let _ = scene.set_focus_in_store(&store, Some(btn), FocusModality::Keyboard);
+        let _ = scene.pointer_move_in_store(&store, Some(btn));
+        let _ = scene.pointer_down_in_store(&store, Some(btn));
+        scene.interaction_tracker_mut().set_capture(1, btn);
+        assert_eq!(scene.interaction.focused(), Some(btn));
+        assert_eq!(scene.interaction.hovered(), Some(btn));
+        assert_eq!(scene.interaction.active(), Some(btn));
+        assert_eq!(scene.interaction.captured_node(), Some(btn));
+
+        // Detach `branch` (keeping `branch` and `btn` alive, e.g. Suspense fallback swap).
+        {
+            let mut tx = store.tx();
+            tx.detach_child(branch);
+            tx.commit_into(&mut changes);
+        }
+        assert!(store.is_live(btn) && !store.is_connected(btn));
+        let _ = scene.commit_frame(&store, &changes);
+        assert_eq!(scene.interaction.focused(), None);
+        assert_eq!(scene.interaction.captured_node(), None);
+        assert!(!scene.interaction.hovered_chain().contains(&btn));
+        assert!(!scene.interaction.active_chain().contains(&btn));
+    }
 }

@@ -2,6 +2,7 @@ import Foundation
 import NativeViewAdaptivePaintApple
 import NativeViewHost
 import NativeViewImageApple
+import NativeViewLinkingTables
 import NativeViewMediaFit
 #if canImport(CoreGraphics)
 import CoreGraphics
@@ -27,7 +28,7 @@ extension NvWidgetSceneLowerer {
             self.visual = reader.table(key: NvTables.Visual.key)
             self.typography = reader.table(key: NvTables.Typography.key)
             self.text = reader.table(key: NvTables.Text.key)
-            self.link = reader.table(key: NvTables.Link.key)
+            self.link = reader.table(key: NvLinkingTables.Link.key)
             self.image = reader.table(key: NvImageTables.Image.key)
             self.interaction = reader.table(key: NvTables.Interaction.key)
             self.accessibility = reader.table(key: NvTables.Accessibility.key)
@@ -464,7 +465,7 @@ extension NvWidgetSceneLowerer {
         linkTable: TableReader?
     ) -> URL? {
         guard let linkTable, let row = reader.tableRow(linkTable, forNode: node),
-              let span = linkTable.str(row, NvTables.Link.href),
+              let span = linkTable.str(row, NvLinkingTables.Link.href),
               let href = reader.text(span), !href.isEmpty
         else { return nil }
         return URL(string: href)

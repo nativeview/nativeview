@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV embedded WebView module: Synchronous-Handle Direct-FFI control-plane spec (0x001B), SSR-bootstrap WebView table, single-source URL policy, and MemoryWebView"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

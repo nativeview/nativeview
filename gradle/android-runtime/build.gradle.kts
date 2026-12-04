@@ -44,3 +44,25 @@ android {
         }
     }
 }
+
+val requiredAbis = listOf("arm64-v8a", "x86_64", "armeabi-v7a", "x86")
+gradle.taskGraph.whenReady {
+    val publishingCentral = allTasks.any { it.name.lowercase().contains("mavencentral") }
+    if (publishingCentral) {
+        if (runtimeJniLibsDir == null || !runtimeJniLibsDir.isDirectory) {
+            throw GradleException(
+                "nativeview-android-runtime requires NV_ANDROID_RUNTIME_DIR (or -PnvAndroidRuntimeDir=...) " +
+                    "pointing to unpacked jniLibs/<abi>/libnv_android_shell.so when publishing to Maven Central.",
+            )
+        }
+        val missingAbis = requiredAbis.filter { abi ->
+            !File(runtimeJniLibsDir, "$abi/libnv_android_shell.so").isFile
+        }
+        if (missingAbis.isNotEmpty()) {
+            throw GradleException(
+                "nativeview-android-runtime is missing libnv_android_shell.so for ABI(s) $missingAbis " +
+                    "under '${runtimeJniLibsDir.absolutePath}'. Refusing to publish a native-less AAR to Maven Central.",
+            )
+        }
+    }
+}

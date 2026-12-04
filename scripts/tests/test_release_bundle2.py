@@ -202,6 +202,16 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         # P2-5: Redundant npm-stage artifact upload removed.
         self.assertNotIn("name: npm-stage", self.wf_text)
 
+        # Stage 1 fetches workspace crates before offline guppy metadata in arch-invariants,
+        # verifies nativeview-physics in Layer-0, forwards NV_CRATES_PACE_SECONDS,
+        # and supports optional NPM_BOOTSTRAP_TOKEN fallback in publish-npm.
+        self.assertIn("cargo fetch --locked", self.wf_text)
+        self.assertIn("nativeview-physics", self.wf_text)
+        self.assertIn("crates_pace_seconds:", self.wf_text)
+        self.assertIn("NV_CRATES_PACE_SECONDS: ${{ inputs.crates_pace_seconds || '0' }}", self.wf_text)
+        self.assertIn("NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}", self.wf_text)
+        self.assertIn('export NODE_AUTH_TOKEN="$NPM_BOOTSTRAP_TOKEN"', self.wf_text)
+
     def test_triggers_use_valid_fnmatch_glob_and_workflow_dispatch(self) -> None:
         if self.wf is None:
             self.skipTest("PyYAML not installed")
@@ -216,6 +226,8 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertTrue(dispatch_inputs["version"].get("required"))
         self.assertIn("dry_run", dispatch_inputs)
         self.assertIs(dispatch_inputs["dry_run"].get("default"), True)
+        self.assertIn("crates_pace_seconds", dispatch_inputs)
+        self.assertEqual(str(dispatch_inputs["crates_pace_seconds"].get("default")), "0")
 
     def test_root_permissions_deny_all_and_oidc_strictly_isolated(self) -> None:
         if self.wf is None:
@@ -319,6 +331,7 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         )
         self.assertIn("scripts/check-release-versions.py", stage1_text)
         self.assertIn("cargo xtask codegen abi --check", stage1_text)
+        self.assertIn("cargo fetch --locked", stage1_text)
         self.assertIn("scripts/check-upstream-dioxus.sh", stage1_text)
         self.assertIn("cargo package --locked -p", stage1_text)
         self.assertNotIn("--no-verify", stage1_text)
@@ -328,11 +341,13 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
             "nativeview-hash",
             "nativeview-i18n",
             "nativeview-module-build",
+            "nativeview-physics",
             "nativeview-timer",
         ):
             self.assertIn(crate, stage1_text)
         self.assertIn("scripts/publish-npm.sh", stage1_text)
         self.assertIn("scripts/publish-pub.sh", stage1_text)
+        self.assertIn("NV_CRATES_PACE_SECONDS", self.wf_text)
 
 
 class CheckReleaseVersionsTest(unittest.TestCase):
@@ -359,10 +374,9 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(json.dumps({"name": "@nativeview/test", "version": version}), encoding="utf-8")
 
-        (root / "gradle.properties").write_text(f"version={version}\n", encoding="utf-8")
-        pub_gradle = root / "gradle/publish-settings.gradle.kts"
-        pub_gradle.parent.mkdir(parents=True, exist_ok=True)
-        pub_gradle.write_text(f'val releaseVersion = "{version}"\n', encoding="utf-8")
+        gradle_props = root / "gradle/gradle.properties"
+        gradle_props.parent.mkdir(parents=True, exist_ok=True)
+        gradle_props.write_text(f"nativeviewVersion={version}\n", encoding="utf-8")
 
         pub_paths = (
             "packages/core/host-dart/pubspec.yaml",
@@ -392,12 +406,17 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             "packages/modules/svg/flutter/pubspec.yaml",
             "packages/modules/text-input/flutter/pubspec.yaml",
             "packages/modules/toggle/flutter/pubspec.yaml",
+            "packages/tools/test-support/flutter/pubspec.yaml",
             "packages/packs/standard-flutter/pubspec.yaml",
         )
         for rel in pub_paths:
             p = root / rel
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(f"name: nativeview_test\nversion: {version}\n", encoding="utf-8")
+
+        cam_pod = root / "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec"
+        cam_pod.parent.mkdir(parents=True, exist_ok=True)
+        cam_pod.write_text(f"Pod::Spec.new do |s|\n  s.version = '{version}'\nend\n", encoding="utf-8")
 
     def test_passes_on_matching_synthetic_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,9 +439,12 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             (root / "hosts/web-kit/package.json").write_text(
                 json.dumps({"name": "@nativeview/web", "version": "0.0.9"}), encoding="utf-8"
             )
-            (root / "gradle.properties").write_text("version=0.2.0\n", encoding="utf-8")
+            (root / "gradle/gradle.properties").write_text("nativeviewVersion=0.2.0\n", encoding="utf-8")
             (root / "packages/core/host-dart/pubspec.yaml").write_text(
                 "name: nativeview_host\nversion: 0.1.1\n", encoding="utf-8"
+            )
+            (root / "packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec").write_text(
+                "Pod::Spec.new do |s|\n  s.version = '0.9.9'\nend\n", encoding="utf-8"
             )
             res = subprocess.run(
                 ["python3", str(CHECK_VERSIONS), "--version", "0.1.0", "--repo-root", str(root)],
@@ -433,8 +455,9 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             self.assertEqual(res.returncode, 1)
             self.assertIn("MISMATCH", res.stderr)
             self.assertIn("hosts/web-kit/package.json", res.stderr)
-            self.assertIn("gradle.properties", res.stderr)
+            self.assertIn("gradle/gradle.properties", res.stderr)
             self.assertIn("packages/core/host-dart/pubspec.yaml", res.stderr)
+            self.assertIn("packages/modules/camera/flutter/darwin/nativeview_camera_flutter.podspec", res.stderr)
 
     def test_rejects_invalid_semver(self) -> None:
         for bad in ("v0.1.0", "0.1", "01.2.3", "not-a-version"):
@@ -660,6 +683,269 @@ class PublishCratesTopoSortTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_pace_seconds_cli_parsing_and_behavior(self) -> None:
+        # 1. Invalid CLI / env values must exit 2.
+        for bad_args, extra_env in (
+            (["--version", "0.1.0", "--pace-seconds", "-5"], {}),
+            (["--version", "0.1.0", "--pace-seconds", "abc"], {}),
+            (["--version", "0.1.0"], {"NV_CRATES_PACE_SECONDS": "not-an-int"}),
+        ):
+            res = subprocess.run(
+                ["bash", str(PUBLISH_CRATES), *bad_args],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, **extra_env},
+            )
+            self.assertEqual(res.returncode, 2, f"expected exit 2 for {bad_args} / {extra_env}")
+            self.assertIn("pace-seconds", res.stderr)
+
+        # 2. Verify runtime pacing behavior with mock cargo, curl, sleep, and local OIDC server.
+        oidc_calls: list[tuple[str, str]] = []
+
+        class OidcHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                oidc_calls.append(("GET", self.path))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"value": "mock-jwt"}).encode("utf-8"))
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                oidc_calls.append(("POST", self.path))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"token": "refreshed-token"}).encode("utf-8"))
+
+            def log_message(self, _format: str, *_args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OidcHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                mock_bin = tmp_path / "bin"
+                mock_bin.mkdir()
+                events_log = tmp_path / "events.log"
+                state_dir = tmp_path / "published"
+                state_dir.mkdir()
+                metadata_file = tmp_path / "meta.json"
+                metadata_file.write_text(
+                    json.dumps(
+                        {
+                            "workspace_members": ["id-a", "id-b", "id-r", "id-c"],
+                            "packages": [
+                                {
+                                    "id": "id-a",
+                                    "name": "nativeview-a",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-b",
+                                    "name": "nativeview-b",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-r",
+                                    "name": "nativeview-r",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-c",
+                                    "name": "nativeview-c",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [{"name": "nativeview-a", "kind": None}],
+                                },
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                # Mock cargo: metadata, publish (race-skips nativeview-r), and package.
+                cargo_mock = mock_bin / "cargo"
+                cargo_mock.write_text(
+                    f"""#!/usr/bin/env bash
+set -euo pipefail
+sub="${{1:-}}"
+if [ "$sub" = "metadata" ]; then
+  cat "{metadata_file}"
+  exit 0
+fi
+if [ "$sub" = "package" ]; then
+  if [ "${{2:-}}" = "--help" ]; then
+    echo "--no-verify"
+    exit 0
+  fi
+  echo "package $*" >> "{events_log}"
+  exit 0
+fi
+if [ "$sub" = "publish" ]; then
+  crate=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "-p" ]; then crate="$2"; shift 2; continue; fi
+    shift
+  done
+  if [ "$crate" = "nativeview-r" ]; then
+    echo "error: crate version `0.1.0` already exists on crates.io index" >&2
+    exit 101
+  fi
+  echo "publish $crate" >> "{events_log}"
+  touch "{state_dir}/$crate"
+  exit 0
+fi
+exit 0
+""",
+                    encoding="utf-8",
+                )
+                cargo_mock.chmod(0o755)
+
+                # Mock curl: intercept index.crates.io, forward OIDC calls to real curl.
+                real_curl = "/usr/bin/curl"
+                curl_mock = mock_bin / "curl"
+                curl_mock.write_text(
+                    f"""#!/usr/bin/env bash
+set -euo pipefail
+url=""
+for arg in "$@"; do
+  case "$arg" in
+    http://*|https://*) url="$arg" ;;
+  esac
+done
+if [[ "$url" == https://index.crates.io/* ]]; then
+  crate="${{url##*/}}"
+  if [ -f "{state_dir}/$crate" ]; then
+    printf '{{"name":"%s","vers":"0.1.0"}}\\n' "$crate"
+  fi
+  exit 0
+fi
+exec "{real_curl}" "$@"
+""",
+                    encoding="utf-8",
+                )
+                curl_mock.chmod(0o755)
+
+                # Mock sleep: record duration and return immediately.
+                sleep_mock = mock_bin / "sleep"
+                sleep_mock.write_text(
+                    f"""#!/usr/bin/env bash
+echo "sleep $*" >> "{events_log}"
+exit 0
+""",
+                    encoding="utf-8",
+                )
+                sleep_mock.chmod(0o755)
+
+                # Pre-mark nativeview-b as already in crates.io sparse index.
+                (state_dir / "nativeview-b").write_text("", encoding="utf-8")
+
+                run_env = {
+                    **os.environ,
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": f"http://127.0.0.1:{port}/oidc",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "mock-actions-token",
+                    "NV_CRATES_OIDC_TOKEN_URL": f"http://127.0.0.1:{port}/tokens",
+                    "NV_OIDC_REFRESH_SECONDS": "0",
+                    "NV_OIDC_MINTED_AT": str(int(time.time()) - 10),
+                    "CARGO_REGISTRY_TOKEN": "initial-token",
+                    "CRATES_IO_BOOTSTRAP_TOKEN": "",
+                }
+
+                # Live mode with --pace-seconds 17:
+                # - nativeview-a published -> sleeps 17 and refreshes OIDC token
+                # - nativeview-b skipped (sparse index) -> no sleep
+                # - nativeview-r race-skipped (already exists) -> no sleep
+                # - nativeview-c published (last crate in queue) -> no sleep
+                res = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--pace-seconds", "17"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=run_env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                events = events_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(
+                    events,
+                    [
+                        "publish nativeview-a",
+                        "sleep 17",
+                        "publish nativeview-c",
+                    ],
+                )
+                # OIDC refresh happened after sleeping (at least 3 refreshes: Layer 0, post-sleep, Layer 1).
+                self.assertGreaterEqual(len([c for c in oidc_calls if c[0] == "POST"]), 3)
+
+                # Env var NV_CRATES_PACE_SECONDS=23 works when CLI flag is omitted.
+                events_log.unlink()
+                (state_dir / "nativeview-a").unlink(missing_ok=True)
+                (state_dir / "nativeview-c").unlink(missing_ok=True)
+                res_env = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**run_env, "NV_CRATES_PACE_SECONDS": "23"},
+                )
+                self.assertEqual(res_env.returncode, 0, res_env.stderr + res_env.stdout)
+                self.assertEqual(
+                    events_log.read_text(encoding="utf-8").splitlines(),
+                    [
+                        "publish nativeview-a",
+                        "sleep 23",
+                        "publish nativeview-c",
+                    ],
+                )
+
+                # CLI --pace-seconds 0 overrides NV_CRATES_PACE_SECONDS=23 -> zero sleeps.
+                events_log.unlink()
+                (state_dir / "nativeview-a").unlink(missing_ok=True)
+                (state_dir / "nativeview-c").unlink(missing_ok=True)
+                res_override = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--pace-seconds", "0"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**run_env, "NV_CRATES_PACE_SECONDS": "23"},
+                )
+                self.assertEqual(res_override.returncode, 0, res_override.stderr + res_override.stdout)
+                self.assertEqual(
+                    events_log.read_text(encoding="utf-8").splitlines(),
+                    [
+                        "publish nativeview-a",
+                        "publish nativeview-c",
+                    ],
+                )
+
+                # --dry-run skips all pacing sleeps even when --pace-seconds > 0.
+                events_log.unlink()
+                res_dry = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--dry-run", "--pace-seconds", "17"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=run_env,
+                )
+                self.assertEqual(res_dry.returncode, 0, res_dry.stderr + res_dry.stdout)
+                dry_events = events_log.read_text(encoding="utf-8").splitlines()
+                self.assertFalse(any(e.startswith("sleep ") for e in dry_events), dry_events)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 class PublishersAndSmokeHelpersTest(unittest.TestCase):
     def test_npm_tarball_hygiene_rejects_relative_escapes_and_accepts_clean(self) -> None:
@@ -791,17 +1077,35 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertIn("../../", bad_else.stderr)
 
     def test_npm_stamps_xcframework_sha_in_temp_staging_copy_only(self) -> None:
-        # P0-2 & P0-6: verify Package.swift / podspec checksum stamping without mutating source tree,
-        # and verify tsc fallback uses `npx --yes -p typescript tsc`.
+        # P0-1, P0-2 & P2-4: verify Package.swift / podspec checksum stamping + ios/nv-host staging
+        # without mutating source tree, and verify tsc fallback uses `npx --yes -p typescript@5.8 tsc`.
         npm_script_text = PUBLISH_NPM.read_text(encoding="utf-8")
-        self.assertIn("npx --yes -p typescript tsc", npm_script_text)
+        self.assertIn("npx --yes -p typescript@5.8 tsc", npm_script_text)
 
         sha = "a1b2c3d4" * 8
         with tempfile.TemporaryDirectory() as tmp:
+            mock_repo = Path(tmp) / "repo"
+            for rel, body in (
+                ("packages/backends/apple/NvUiKitSurfaceView.h", "#pragma once\n"),
+                ("packages/backends/apple/NvAppleComponentViewBase.h", "#pragma once\n"),
+                ("packages/backends/apple/Sources/NativeViewAppleCore/nv_apple_text_core.m", "// ok\n"),
+                ("hosts/ios-shell/RCTNvComponentView.h", "#pragma once\n"),
+                ("hosts/ios-shell/RCTNvComponentView.mm", "// ok\n"),
+                ("packages/core/host-cxx/include/nv/host/api.h", "#pragma once\n"),
+                ("packages/core/host-cxx/include/nv/generated/nv_abi.generated.h", "#pragma once\n"),
+                ("packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h", "#pragma once\n"),
+                ("packages/core/host-swift/Sources/NativeViewHost/SceneReader.swift", "public enum SceneReader {}\n"),
+                ("packages/modules/canvas/cxx/include/nv/canvas/excluded.h", "// L1 excluded\n"),
+            ):
+                f = mock_repo / rel
+                f.parent.mkdir(parents=True, exist_ok=True)
+                f.write_text(body, encoding="utf-8")
+
             nitro_src = Path(tmp) / "nitro-src"
             nitro_src.mkdir()
             orig_pkg_swift = (
                 '// swift-tools-version: 6.0\n'
+                '// Comment mentioning .binaryTarget(name: "NvRuntime", url:checksum:) must NOT match.\n'
                 'var targets: [Target] = [\n'
                 '  .binaryTarget(name: "NvRuntime", path: "ios/NvRuntime.xcframework"),\n'
                 ']\n'
@@ -813,6 +1117,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", sha,
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{nitro_dst}",
                 ],
@@ -822,13 +1127,17 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             # Working tree must remain untouched.
             self.assertEqual((nitro_src / "Package.swift").read_text(encoding="utf-8"), orig_pkg_swift)
             staged_swift = (nitro_dst / "Package.swift").read_text(encoding="utf-8")
+            self.assertNotIn('path: "ios/NvRuntime.xcframework"', staged_swift)
             self.assertIn(
                 'url: "https://github.com/nativeview/nativeview/releases/download/v0.1.0/NvRuntime.xcframework.zip"',
                 staged_swift,
             )
             self.assertIn(f'checksum: "{sha}"', staged_swift)
+            self.assertTrue((nitro_dst / "ios/nv-host/public-headers/RCTNvComponentView.h").is_file())
+            self.assertTrue((nitro_dst / "ios/nv-host/host-swift/SceneReader.swift").is_file())
+            self.assertFalse((nitro_dst / "ios/nv-host/include/nv/canvas/excluded.h").exists())
 
-            # @nativeview/rn podspec checksum stamping.
+            # @nativeview/rn podspec checksum stamping + ios/nv-host staging.
             rn_src = Path(tmp) / "rn-src"
             rn_src.mkdir()
             orig_podspec = 'NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"\n'
@@ -838,6 +1147,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", sha,
                     "--stage-package", f"@nativeview/rn:{rn_src}:{rn_dst}",
                 ],
@@ -852,6 +1162,9 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 (rn_dst / "NativeViewReactNative.podspec").read_text(encoding="utf-8"),
                 f'NV_XCFRAMEWORK_SHA256 = "{sha}"\n',
             )
+            self.assertTrue((rn_dst / "ios/nv-host/ios-shell/RCTNvComponentView.h").is_file())
+            self.assertTrue((rn_dst / "ios/nv-host/include/nv/generated/nv_abi.generated.h").is_file())
+            self.assertFalse((rn_dst / "ios/nv-host/include/nv/canvas/excluded.h").exists())
 
             # Malformed NV_XCFRAMEWORK_SHA256 (e.g. with trailing filename) must fail even in --dry-run.
             bad_sha = subprocess.run(
@@ -859,6 +1172,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
                     "--dry-run",
+                    "--repo-root", str(mock_repo),
                     "--xcframework-sha256", f"{sha}  NvRuntime.xcframework.zip",
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'bad-dst'}",
                 ],
@@ -872,6 +1186,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
                 [
                     "bash", str(PUBLISH_NPM),
                     "--version", "0.1.0",
+                    "--repo-root", str(mock_repo),
                     "--stage-package", f"@nativeview/nitro-ui:{nitro_src}:{Path(tmp) / 'missing-dst'}",
                 ],
                 capture_output=True, text=True, check=False,
@@ -880,7 +1195,7 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertNotEqual(missing_live.returncode, 0)
             self.assertIn("NV_XCFRAMEWORK_SHA256", missing_live.stderr)
 
-    def test_pub_tool_selection_and_28_wave1_packages(self) -> None:
+    def test_pub_tool_selection_and_29_wave1_packages(self) -> None:
         # P0-5: flutter pub publish for sdk: flutter packages vs dart pub publish for pure-Dart packages.
         with tempfile.TemporaryDirectory() as tmp:
             dart_pkg = Path(tmp) / "pure_dart"
@@ -907,9 +1222,10 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertEqual(r_flutter.stdout.strip(), "flutter")
 
         pub_text = PUBLISH_PUB.read_text(encoding="utf-8")
-        self.assertIn("28 packages across 4 layers", pub_text)
+        self.assertIn("29 packages across 5 layers", pub_text)
         for pkg in (
             "nativeview_media_fit_dart",
+            "nativeview_flutter_test_support",
             "nativeview_charts_dart",
             "nativeview_date_text_dart",
             "nativeview_gauge_dart",

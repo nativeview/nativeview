@@ -1,0 +1,459 @@
+//! Deterministic two-wave ping-pong `Effect` scheduler, `batch`, and `untrack`.
+//!
+//! Wave placement rules:
+//! 1. **Newly created effects** enqueue into `current_wave` (ordered by immutable
+//!    `(scope_depth, creation_order)` — strictly after parent effects, never burning
+//!    `MAX_FLUSH_PASSES` on deep trees).
+//! 2. **Re-dirtied existing effects** (from `Signal::set` during a flush) enqueue into
+//!    `next_wave`, guaranteeing termination in `<= MAX_FLUSH_PASSES = 16` purely synchronous waves.
+
+use std::any::Any;
+use std::cmp::Reverse;
+use std::rc::Rc;
+
+use crate::boundary::{catch_boundary_panic, report_error_in_scope};
+use crate::ids::{next_gen, DepId, EffectId, ObserverId, ScopeId};
+use crate::memo::pull_memo;
+use crate::runtime::{
+    with_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, ScopeGuard, UntrackGuard,
+};
+
+/// Maximum synchronous ping-pong waves per `flush()` before reporting a reactive cycle.
+pub const MAX_FLUSH_PASSES: usize = 16;
+
+/// Deterministic priority key for `current_wave` min-heap: parent scopes (`scope_depth`) always
+/// execute before deeper child scopes, breaking ties by monotonic `creation_order`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) struct WaveKey {
+    pub(crate) scope_depth: u32,
+    pub(crate) creation_order: u64,
+    pub(crate) effect_id: EffectId,
+}
+
+pub(crate) struct EffectSlot {
+    pub(crate) generation: u32,
+    pub(crate) live: bool,
+    pub(crate) owner_scope: ScopeId,
+    pub(crate) scope_depth: u32,
+    pub(crate) creation_order: u64,
+    pub(crate) dirty: bool,
+    pub(crate) queued: bool,
+    pub(crate) has_run: bool,
+    pub(crate) deps: Vec<(DepId, u64)>,
+    pub(crate) run_fn: Option<Rc<dyn Fn()>>,
+}
+
+/// Summary returned by [`flush`] / [`crate::ReactiveRuntime::flush`].
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct FlushResult {
+    /// Number of synchronous waves executed (`<= MAX_FLUSH_PASSES`).
+    pub passes: usize,
+    /// Total number of effect executions that actually ran (excluding early-cutoff skips).
+    pub effects_run: usize,
+    /// `true` if effects kept re-dirtying past `MAX_FLUSH_PASSES` (reactive cycle detected).
+    pub cycle_detected: bool,
+}
+
+impl RuntimeCore {
+    pub(crate) fn dispose_effect_slot(&mut self, id: EffectId) -> Option<Rc<dyn Any>> {
+        let (old_deps, run_rc) = {
+            let e = self.effects.get_mut(id.index as usize)?;
+            if !e.live || e.generation != id.generation {
+                return None;
+            }
+            e.live = false;
+            e.dirty = false;
+            e.queued = false;
+            e.generation = next_gen(e.generation);
+            let deps = core::mem::take(&mut e.deps);
+            let run = e.run_fn.take();
+            self.free_effects.push_back(id.index);
+            (deps, run)
+        };
+        let obs = ObserverId::Effect(id);
+        for (dep, _) in old_deps {
+            self.unsubscribe_dep(dep, obs);
+        }
+        run_rc.map(|rc| Rc::new(rc) as Rc<dyn Any>)
+    }
+}
+
+/// RAII guard resetting `is_flushing = false` on return or unwind.
+struct FlushFlagGuard {
+    rt: Rc<RuntimeInner>,
+}
+
+impl Drop for FlushFlagGuard {
+    fn drop(&mut self) {
+        self.rt.core.borrow_mut().is_flushing = false;
+    }
+}
+
+/// RAII guard ensuring an effect's `ObserverFrame` is always popped on unwind.
+struct EffectObserverGuard {
+    rt: Rc<RuntimeInner>,
+    committed: bool,
+}
+
+impl EffectObserverGuard {
+    fn enter(rt: Rc<RuntimeInner>, _eid: EffectId) -> Self {
+        {
+            let mut core = rt.core.borrow_mut();
+            let scratch = core.take_dep_scratch();
+            core.observer_stack.push(ObserverFrame { deps: scratch });
+        }
+        Self {
+            rt,
+            committed: false,
+        }
+    }
+
+    fn commit(mut self, eid: EffectId) {
+        self.committed = true;
+        let mut core = self.rt.core.borrow_mut();
+        let new_deps = core
+            .observer_stack
+            .pop()
+            .map(|f| f.deps)
+            .unwrap_or_default();
+        let idx = eid.index as usize;
+        let alive = core
+            .effects
+            .get(idx)
+            .is_some_and(|e| e.live && e.generation == eid.generation);
+        if !alive {
+            core.return_dep_scratch(new_deps);
+            return;
+        }
+        let mut old_deps = core::mem::take(&mut core.effects[idx].deps);
+        core.commit_observer_deps(ObserverId::Effect(eid), &mut old_deps, new_deps);
+        let self_mutated = old_deps
+            .iter()
+            .any(|&(dep, observed_ver)| core.dep_version(dep) != observed_ver);
+        let e = &mut core.effects[idx];
+        e.deps = old_deps;
+        e.has_run = true;
+        if self_mutated {
+            core.mark_effect_dirty(eid, false);
+        }
+    }
+}
+
+impl Drop for EffectObserverGuard {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let mut core = self.rt.core.borrow_mut();
+        if let Some(frame) = core.observer_stack.pop() {
+            core.return_dep_scratch(frame.deps);
+        }
+    }
+}
+
+/// Creates a reactive effect owned by the current scope.
+///
+/// Newly created effects enqueue into `current_wave` (never burning `MAX_FLUSH_PASSES`), and
+/// flush immediately in [`crate::FlushMode::Auto`] outside `batch()`.
+pub fn create_effect(f: impl Fn() + 'static) -> EffectId {
+    with_runtime(|rt| create_effect_in_scope(rt.current_scope.get(), f))
+}
+
+/// Creates a reactive effect owned by an explicit `scope`.
+pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectId {
+    with_runtime(|rt| {
+        let id = {
+            let mut core = rt.core.borrow_mut();
+            assert!(
+                core.scopes.is_alive(scope),
+                "cannot create Effect on disposed scope"
+            );
+            let depth = core.scopes.depth(scope);
+            let order = core.next_creation_order;
+            core.next_creation_order = order.wrapping_add(1);
+            let run_fn: Rc<dyn Fn()> = Rc::new(f);
+            let id = if let Some(idx) = core.free_effects.pop_front() {
+                let e = &mut core.effects[idx as usize];
+                let generation = e.generation;
+                e.live = true;
+                e.owner_scope = scope;
+                e.scope_depth = depth;
+                e.creation_order = order;
+                e.dirty = false;
+                e.queued = false;
+                e.has_run = false;
+                e.deps.clear();
+                e.run_fn = Some(run_fn);
+                EffectId::new(idx, generation)
+            } else {
+                let idx = u32::try_from(core.effects.len()).expect("Effect limit exceeded");
+                core.effects.push(EffectSlot {
+                    generation: 1,
+                    live: true,
+                    owner_scope: scope,
+                    scope_depth: depth,
+                    creation_order: order,
+                    dirty: false,
+                    queued: false,
+                    has_run: false,
+                    deps: Vec::new(),
+                    run_fn: Some(run_fn),
+                });
+                EffectId::new(idx, 1)
+            };
+            core.scopes.nodes[scope.index as usize].owned_effects.push(id);
+            core.mark_effect_dirty(id, true);
+            id
+        };
+        rt.maybe_auto_flush();
+        id
+    })
+}
+
+/// Checks whether an already-executed effect still needs to re-run after pulling any `Memo` deps.
+fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectId) -> bool {
+    let dep_count = {
+        let core = rt.core.borrow();
+        let Some(e) = core
+            .effects
+            .get(eid.index as usize)
+            .filter(|e| e.live && e.generation == eid.generation)
+        else {
+            return false;
+        };
+        if !e.has_run {
+            return true;
+        }
+        e.deps.len()
+    };
+
+    for i in 0..dep_count {
+        let (dep, observed_ver) = {
+            let core = rt.core.borrow();
+            let Some(e) = core
+                .effects
+                .get(eid.index as usize)
+                .filter(|e| e.live && e.generation == eid.generation)
+            else {
+                return false;
+            };
+            if i >= e.deps.len() {
+                return true;
+            }
+            e.deps[i]
+        };
+        if let DepId::Memo(mid) = dep {
+            // If pulling a memo fails (e.g. faulted/disposed), skip running or let effect see it.
+            if pull_memo(rt, mid).is_err() {
+                return true;
+            }
+        }
+        let cur_ver = rt.core.borrow().dep_version(dep);
+        if cur_ver != observed_ver {
+            return true;
+        }
+    }
+    false
+}
+
+/// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
+/// and Frame-0 hot-reload finalization.
+pub(crate) fn flush_inner(rt: &Rc<RuntimeInner>) -> FlushResult {
+    {
+        let mut core = rt.core.borrow_mut();
+        if core.is_flushing {
+            return FlushResult::default();
+        }
+        core.is_flushing = true;
+    }
+    let _flush_guard = FlushFlagGuard { rt: Rc::clone(rt) };
+
+    let mut result = FlushResult::default();
+
+    while result.passes < MAX_FLUSH_PASSES {
+        let wave_empty = rt.core.borrow().current_wave.is_empty();
+        if wave_empty {
+            // Promote any pending `next_wave` entries before exiting.
+            let mut core = rt.core.borrow_mut();
+            if core.next_wave.is_empty() {
+                break;
+            }
+            while let Some(k) = core.next_wave.pop() {
+                core.current_wave.push(Reverse(k));
+            }
+        }
+
+        result.passes += 1;
+
+        loop {
+            let next_id = {
+                let mut core = rt.core.borrow_mut();
+                core.current_wave.pop().map(|Reverse(k)| k.effect_id)
+            };
+            let Some(eid) = next_id else {
+                break;
+            };
+
+            // Validate `(generation, dirty, !scope_is_disposing_or_faulted)`.
+            let maybe_run = {
+                let mut core_guard = rt.core.borrow_mut();
+                let core = &mut *core_guard;
+                let Some(e) = core.effects.get_mut(eid.index as usize) else {
+                    continue;
+                };
+                if !e.live || e.generation != eid.generation {
+                    continue;
+                }
+                e.queued = false;
+                if !e.dirty {
+                    continue;
+                }
+                let owner = e.owner_scope;
+                if core.scopes.is_disposing_or_dead(owner) || core.scopes.is_faulted(owner) {
+                    e.dirty = false;
+                    continue;
+                }
+                Some((owner, e.has_run))
+            };
+            let Some((owner_scope, has_run)) = maybe_run else {
+                continue;
+            };
+
+            // Glitch-free early cutoff: pull Memo deps before running.
+            if has_run && !effect_deps_changed(rt, eid) {
+                let mut core = rt.core.borrow_mut();
+                if let Some(e) = core.effects.get_mut(eid.index as usize)
+                    && e.live
+                    && e.generation == eid.generation
+                {
+                    e.dirty = false;
+                }
+                continue;
+            }
+
+            // Re-verify alive & clone `run_fn` before releasing borrow.
+            let run_fn = {
+                let mut core_guard = rt.core.borrow_mut();
+                let core = &mut *core_guard;
+                let Some(e) = core.effects.get_mut(eid.index as usize) else {
+                    continue;
+                };
+                if !e.live
+                    || e.generation != eid.generation
+                    || core.scopes.is_disposing_or_dead(owner_scope)
+                    || core.scopes.is_faulted(owner_scope)
+                {
+                    continue;
+                }
+                e.dirty = false;
+                e.run_fn.as_ref().map(Rc::clone)
+            };
+            let Some(run_fn) = run_fn else {
+                continue;
+            };
+
+            let _scope_guard = ScopeGuard::enter_on(Rc::clone(rt), owner_scope);
+            let obs_guard = EffectObserverGuard::enter(Rc::clone(rt), eid);
+
+            let outcome = catch_boundary_panic(move || (run_fn)());
+            result.effects_run += 1;
+
+            match outcome {
+                Ok(()) => {
+                    if rt.core.borrow().scopes.is_faulted(owner_scope) {
+                        drop(obs_guard);
+                    } else {
+                        obs_guard.commit(eid);
+                    }
+                }
+                Err(captured) => {
+                    drop(obs_guard);
+                    report_error_in_scope(rt, owner_scope, captured);
+                }
+            }
+        }
+
+        // End-of-wave hook (used by `core/view` to flush `dirty_parents`).
+        let eow = rt.core.borrow().end_of_wave_hook.as_ref().map(Rc::clone);
+        if let Some(hook) = eow {
+            hook.borrow_mut()();
+        }
+
+        // Move `next_wave` -> `current_wave` (0 allocs!).
+        let has_next = {
+            let mut core = rt.core.borrow_mut();
+            let any = !core.next_wave.is_empty();
+            while let Some(k) = core.next_wave.pop() {
+                core.current_wave.push(Reverse(k));
+            }
+            any
+        };
+        if !has_next {
+            break;
+        }
+    }
+
+    // Detect cycle if work still remains after `MAX_FLUSH_PASSES`.
+    {
+        let mut core = rt.core.borrow_mut();
+        if !core.current_wave.is_empty() || !core.next_wave.is_empty() {
+            result.cycle_detected = true;
+            while let Some(Reverse(k)) = core.current_wave.pop() {
+                if let Some(e) = core.effects.get_mut(k.effect_id.index as usize)
+                    && e.generation == k.effect_id.generation
+                {
+                    e.queued = false;
+                    e.dirty = false;
+                }
+            }
+            while let Some(k) = core.next_wave.pop() {
+                if let Some(e) = core.effects.get_mut(k.effect_id.index as usize)
+                    && e.generation == k.effect_id.generation
+                {
+                    e.queued = false;
+                    e.dirty = false;
+                }
+            }
+        }
+    }
+
+    // Run `on_post_mount` hooks FIFO outside runtime borrows.
+    loop {
+        let hooks = {
+            let mut core = rt.core.borrow_mut();
+            if core.post_mount_hooks.is_empty() {
+                break;
+            }
+            core::mem::take(&mut core.post_mount_hooks)
+        };
+        for hook in hooks {
+            let _ = catch_boundary_panic(hook);
+        }
+    }
+
+    // Strictly clear staged Frame-0 hot-reload state after Frame-0 flush completes!
+    rt.core.borrow_mut().state_slab.finish_frame_zero();
+
+    result
+}
+
+/// Runs `f` with dependency tracking suspended.
+#[inline]
+pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = UntrackGuard::enter();
+    f()
+}
+
+/// Batches reactive writes, deferring `FlushMode::Auto` flush until the outermost `batch` exits
+/// normally (skipping auto-flush if unwinding).
+#[inline]
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = BatchGuard::enter();
+    f()
+}
+
+/// Flushes pending effects on the active [`crate::ReactiveRuntime`].
+#[inline]
+pub fn flush() -> FlushResult {
+    with_runtime(flush_inner)
+}

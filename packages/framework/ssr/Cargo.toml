@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Dedicated LocalSet streaming SSR orchestrator uniting DioxusSurface, QuerySuspense, Declarative Shadow DOM slot deltas, NV0Q v2 streaming hydration, and Hyper HttpBody."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
+categories = ["web-programming", "gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

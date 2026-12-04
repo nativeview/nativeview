@@ -1,0 +1,332 @@
+//! Closed-form exponential decay physics ([`DecaySpec`], [`DecayState`]) for inertial momentum,
+//! exact boundary hit-time intersection, projected stopping distance, and snap-target launch
+//! velocity inversion.
+
+use crate::positive_or;
+
+/// Default Apple-style per-millisecond deceleration factor (`0.998`).
+pub const DEFAULT_DECELERATION_PER_MS: f32 = 0.998;
+/// Default velocity magnitude (units/sec) below which decay stops cleanly.
+pub const DEFAULT_STOP_VELOCITY_EPS: f32 = 10.0;
+/// Default symmetric maximum velocity clamp (units/sec).
+pub const DEFAULT_MAX_VELOCITY: f32 = 6000.0;
+
+const MIN_DECELERATION: f64 = 0.5;
+const MAX_DECELERATION: f64 = 0.999_99;
+
+/// Exponential deceleration parameters (`v(t) = v0 * d^(1000 * t)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecaySpec {
+    /// Per-millisecond velocity retention factor in `(0.0, 1.0)` (e.g. `0.998` Apple, `0.997`
+    /// Android, `0.996` Windows/Linux).
+    pub deceleration_per_ms: f32,
+    /// Velocity threshold (units/sec) below which decay snaps to rest.
+    pub stop_velocity_eps: f32,
+    /// Symmetric velocity cap (units/sec).
+    pub max_velocity: f32,
+}
+
+impl Default for DecaySpec {
+    #[inline]
+    fn default() -> Self {
+        Self::apple()
+    }
+}
+
+impl DecaySpec {
+    /// Creates a sanitized [`DecaySpec`].
+    #[inline]
+    pub fn new(deceleration_per_ms: f32, stop_velocity_eps: f32, max_velocity: f32) -> Self {
+        Self {
+            deceleration_per_ms: sanitize_deceleration(deceleration_per_ms) as f32,
+            stop_velocity_eps: positive_or(stop_velocity_eps, DEFAULT_STOP_VELOCITY_EPS),
+            max_velocity: positive_or(max_velocity, DEFAULT_MAX_VELOCITY),
+        }
+    }
+
+    /// Apple UIScrollView / NSScrollView deceleration preset (`0.998 / ms`).
+    #[inline]
+    pub const fn apple() -> Self {
+        Self {
+            deceleration_per_ms: 0.998,
+            stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
+            max_velocity: DEFAULT_MAX_VELOCITY,
+        }
+    }
+
+    /// Android OverScroller-tuned deceleration preset (`0.997 / ms`).
+    #[inline]
+    pub const fn android() -> Self {
+        Self {
+            deceleration_per_ms: 0.997,
+            stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
+            max_velocity: DEFAULT_MAX_VELOCITY,
+        }
+    }
+
+    /// Desktop Windows/Linux deceleration preset (`0.996 / ms`).
+    #[inline]
+    pub const fn desktop() -> Self {
+        Self {
+            deceleration_per_ms: 0.996,
+            stop_velocity_eps: DEFAULT_STOP_VELOCITY_EPS,
+            max_velocity: DEFAULT_MAX_VELOCITY,
+        }
+    }
+
+    /// Continuous-time decay rate `k = 1000 * ln(deceleration_per_ms) < 0` in `1/s`.
+    #[inline]
+    pub fn decay_rate(&self) -> f64 {
+        1000.0 * sanitize_deceleration(self.deceleration_per_ms).ln()
+    }
+
+    #[inline]
+    fn stop_eps_f64(&self) -> f64 {
+        f64::from(positive_or(
+            self.stop_velocity_eps,
+            DEFAULT_STOP_VELOCITY_EPS,
+        ))
+    }
+
+    #[inline]
+    fn max_vel_f64(&self) -> f64 {
+        f64::from(positive_or(self.max_velocity, DEFAULT_MAX_VELOCITY))
+    }
+
+    /// Evaluates exact `(position, velocity)` at `elapsed_s` seconds from `(start_pos, start_vel)`
+    /// without mutating state.
+    ///
+    /// Clamps `start_vel` to `[-self.max_velocity, self.max_velocity]` consistently with
+    /// [`Self::projected_distance`], [`Self::stop_time_s`], [`Self::time_to_reach`], and
+    /// [`DecayState::step`], so `evaluate(0.0, v, stop_time_s(v)).0 == projected_distance(v)`.
+    #[inline]
+    pub fn evaluate(&self, start_pos: f32, start_vel: f32, elapsed_s: f32) -> (f32, f32) {
+        if !start_pos.is_finite() {
+            return (0.0, 0.0);
+        }
+        if !start_vel.is_finite() || start_vel == 0.0 {
+            return (start_pos, 0.0);
+        }
+        let max_v = self.max_vel_f64();
+        let v0 = f64::from(start_vel).clamp(-max_v, max_v);
+        if !elapsed_s.is_finite() || elapsed_s <= 0.0 {
+            return (start_pos, v0 as f32);
+        }
+        let k = self.decay_rate();
+        let t = f64::from(elapsed_s);
+        let x0 = f64::from(start_pos);
+        let cur_v = (v0 * (k * t).exp()) as f32;
+        let cur_x = (x0 + (v0 / k) * (k * t).exp_m1()) as f32;
+        if !cur_x.is_finite() || !cur_v.is_finite() {
+            (start_pos, 0.0)
+        } else {
+            (cur_x, cur_v)
+        }
+    }
+
+    /// Exact closed-form elapsed time `t >= 0` when a trajectory starting at
+    /// `(start_pos, start_vel)` (with `start_vel` clamped to `[-self.max_velocity,
+    /// self.max_velocity]`) reaches `target_pos`, or `None` if unreachable.
+    #[inline]
+    pub fn time_to_reach(&self, start_pos: f32, start_vel: f32, target_pos: f32) -> Option<f32> {
+        if !start_pos.is_finite() || !start_vel.is_finite() || !target_pos.is_finite() {
+            return None;
+        }
+        let max_v = self.max_vel_f64();
+        let v0 = f64::from(start_vel).clamp(-max_v, max_v);
+        if v0.abs() <= 1e-6 {
+            return None;
+        }
+        let k = self.decay_rate();
+        let q = 1.0 + k * (f64::from(target_pos) - f64::from(start_pos)) / v0;
+        if q > 0.0 {
+            let t = (q.ln() / k) as f32;
+            if t.is_finite() && t >= 0.0 {
+                return Some(if t == 0.0 { 0.0 } else { t });
+            }
+        }
+        None
+    }
+
+    /// Total signed distance traveled from `velocity` (clamped to `[-self.max_velocity,
+    /// self.max_velocity]`) until `|v| == stop_velocity_eps`.
+    #[inline]
+    pub fn projected_distance(&self, velocity: f32) -> f32 {
+        if !velocity.is_finite() {
+            return 0.0;
+        }
+        let eps = self.stop_eps_f64();
+        let max_v = self.max_vel_f64();
+        let v = f64::from(velocity).clamp(-max_v, max_v);
+        if v.abs() <= eps {
+            return 0.0;
+        }
+        let k = self.decay_rate();
+        let dist = (-(v - v.signum() * eps) / k) as f32;
+        if dist.is_finite() {
+            dist
+        } else {
+            v.signum() as f32 * f32::MAX
+        }
+    }
+
+    /// Exact inverse of [`Self::projected_distance`]: initial launch velocity required to travel
+    /// `distance` before decelerating to `stop_velocity_eps` (clamped to `[-max_velocity,
+    /// max_velocity]`).
+    #[inline]
+    pub fn initial_velocity_for_distance(&self, distance: f32) -> f32 {
+        if !distance.is_finite() || distance == 0.0 {
+            return 0.0;
+        }
+        let k = self.decay_rate();
+        let eps = self.stop_eps_f64();
+        let max_v = self.max_vel_f64();
+        let d = f64::from(distance);
+        let v0 = -k * d + d.signum() * eps;
+        v0.clamp(-max_v, max_v) as f32
+    }
+
+    /// Time in seconds until `velocity` decays to `stop_velocity_eps` (`0.0` if already below).
+    #[inline]
+    pub fn stop_time_s(&self, velocity: f32) -> f32 {
+        if !velocity.is_finite() {
+            return 0.0;
+        }
+        let eps = self.stop_eps_f64();
+        let max_v = self.max_vel_f64();
+        let v_abs = f64::from(velocity).abs().min(max_v);
+        if v_abs <= eps {
+            return 0.0;
+        }
+        let k = self.decay_rate();
+        let t = ((eps / v_abs).ln() / k).max(0.0) as f32;
+        if t.is_finite() { t } else { 0.0 }
+    }
+}
+
+/// Live scalar exponential-decay state (`value`, `velocity`).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DecayState {
+    pub value: f32,
+    pub velocity: f32,
+}
+
+impl DecayState {
+    /// Creates a new [`DecayState`] at `value` with initial `velocity`.
+    #[inline]
+    pub const fn new(value: f32, velocity: f32) -> Self {
+        Self { value, velocity }
+    }
+
+    /// Creates an already-settled [`DecayState`] at `value` (`velocity = 0.0`).
+    #[inline]
+    pub const fn settled(value: f32) -> Self {
+        Self {
+            value,
+            velocity: 0.0,
+        }
+    }
+
+    /// Returns `true` when velocity is below `spec.stop_velocity_eps` or state is non-finite.
+    #[inline]
+    pub fn is_settled(&self, spec: &DecaySpec) -> bool {
+        if !self.value.is_finite() || !self.velocity.is_finite() {
+            return true;
+        }
+        let eps = positive_or(spec.stop_velocity_eps, DEFAULT_STOP_VELOCITY_EPS);
+        self.velocity.abs() < eps
+    }
+
+    /// Advances the decay state analytically by `dt_s` seconds, clamping initial velocity to
+    /// `[-spec.max_velocity, spec.max_velocity]`. Returns `true` once settled.
+    pub fn step(&mut self, spec: &DecaySpec, dt_s: f32) -> bool {
+        if !self.value.is_finite() {
+            self.value = 0.0;
+            self.velocity = 0.0;
+            return true;
+        }
+        if !self.velocity.is_finite() || self.is_settled(spec) {
+            self.velocity = 0.0;
+            return true;
+        }
+        if !dt_s.is_finite() || dt_s <= 0.0 {
+            return false;
+        }
+        let (next_x, next_v) = spec.evaluate(self.value, self.velocity, dt_s);
+        self.value = next_x;
+        self.velocity = next_v;
+        if self.is_settled(spec) {
+            self.velocity = 0.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[inline]
+fn sanitize_deceleration(d: f32) -> f64 {
+    if d.is_finite() && d > 0.0 && d < 1.0 {
+        f64::from(d).clamp(MIN_DECELERATION, MAX_DECELERATION)
+    } else {
+        f64::from(DEFAULT_DECELERATION_PER_MS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_distance_and_initial_velocity_are_exact_inverses() {
+        for spec in [DecaySpec::apple(), DecaySpec::android(), DecaySpec::desktop()] {
+            for v in [-2400.0_f32, -350.0, 200.0, 1500.0, 4800.0] {
+                let d = spec.projected_distance(v);
+                assert_eq!(d.signum(), v.signum());
+                let v_back = spec.initial_velocity_for_distance(d);
+                assert!(
+                    (v_back - v).abs() < 1e-2,
+                    "inverse mismatch: v={v} d={d} v_back={v_back}"
+                );
+                let t_stop = spec.stop_time_s(v);
+                let (x_end, v_end) = spec.evaluate(0.0, v, t_stop);
+                assert!((x_end - d).abs() < 1e-2, "x_end={x_end} d={d}");
+                assert!((v_end.abs() - spec.stop_velocity_eps).abs() < 1e-2);
+            }
+        }
+    }
+
+    #[test]
+    fn decay_state_step_is_step_size_invariant_and_matches_projection() {
+        let spec = DecaySpec::apple();
+        let mut fine = DecayState::new(50.0, 1200.0);
+        for _ in 0..10 {
+            fine.step(&spec, 0.016);
+        }
+        let mut coarse = DecayState::new(50.0, 1200.0);
+        coarse.step(&spec, 0.16);
+        assert!((fine.value - coarse.value).abs() < 1e-2);
+        assert!((fine.velocity - coarse.velocity).abs() < 1e-1);
+
+        let target_dist = spec.projected_distance(1200.0);
+        let mut st = DecayState::new(0.0, 1200.0);
+        for _ in 0..1000 {
+            if st.step(&spec, 1.0 / 120.0) {
+                break;
+            }
+        }
+        assert!(st.is_settled(&spec));
+        assert!((st.value - target_dist).abs() < 0.5);
+    }
+
+    #[test]
+    fn time_to_reach_finds_exact_boundary_crossing() {
+        let spec = DecaySpec::apple();
+        let t = spec
+            .time_to_reach(0.0, 1000.0, 200.0)
+            .expect("200px is within projected range of 1000 px/s");
+        let (x, _) = spec.evaluate(0.0, 1000.0, t);
+        assert!((x - 200.0).abs() < 1e-3);
+        assert!(spec.time_to_reach(0.0, 1000.0, 5000.0).is_none());
+    }
+}

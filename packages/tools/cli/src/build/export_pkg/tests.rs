@@ -98,7 +98,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("rn-pkg dry-run");
-    assert!(rn_plan.contains("rn-pkg (React Native Fabric, peer @nativeview/react-native"));
+    assert!(rn_plan.contains("rn-pkg (React Native Fabric, peer @nativeview/rn"));
     assert!(rn_plan.contains("src/<Name>NativeComponent.ts"));
     assert!(rn_plan.contains("NvEmbedCard.podspec (depends on NativeViewReactNative)"));
     assert!(!rn_plan.contains("NvExportAnchor"), "rn-pkg must not emit dead NvExportAnchor");
@@ -215,10 +215,10 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(web_idx.contains("export { EmbedCard } from './EmbedCard.generated';"));
     assert!(!web_idx.contains(".tsx"));
 
-    // 2. Thin `rn-pkg` manifests (peer `@nativeview/react-native`, pod `NativeViewReactNative`, `:nativeview_react-native`)
+    // 2. Thin `rn-pkg` manifests (peer `@nativeview/rn`, pod `NativeViewReactNative`, `:nativeview_react-native`)
     let rn_pkg_json: Value =
         serde_json::from_str(&emit_rn_pkg_package_json(&ctx).unwrap()).expect("rn package.json");
-    assert_eq!(rn_pkg_json["peerDependencies"]["@nativeview/react-native"], ">=0.1.0");
+    assert_eq!(rn_pkg_json["peerDependencies"]["@nativeview/rn"], ">=0.1.0");
     assert_eq!(rn_pkg_json["peerDependencies"]["react"], ">=19.0.0");
     assert_eq!(rn_pkg_json["peerDependencies"]["react-native"], ">=0.87.0");
     assert_eq!(rn_pkg_json["codegenConfig"]["name"], "EmbedCardSpec");
@@ -232,7 +232,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
 
     let podspec = emit_rn_podspec(&ctx, &manifest).unwrap();
     assert!(podspec.contains("s.name         = \"NvEmbedCard\""));
-    assert!(podspec.contains("s.platforms    = { :ios => \"15.1\" }"));
+    assert!(podspec.contains("s.platforms    = { :ios => \"16.0\" }"));
     assert!(podspec.contains("s.dependency \"NativeViewReactNative\""));
     assert!(podspec.contains("s.source_files = \"ios/*.{h,mm}\""));
     assert!(podspec.contains("s.vendored_frameworks = \"ios/NvEmbedCardCore.xcframework\""));
@@ -428,7 +428,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         &root,
     )
     .expect("rn kit dry-run");
-    assert!(rn_kit_plan.contains("Host Kit Runtime Plan (rn, @nativeview/react-native)"));
+    assert!(rn_kit_plan.contains("Host Kit Runtime Plan (rn, @nativeview/rn)"));
     assert!(rn_kit_plan.contains("android/nv-host/java"));
     assert!(rn_kit_plan.contains("NvRuntime.xcframework"));
     assert!(rn_kit_plan.contains("-Wl,-install_name,@rpath/NvRuntime.framework/NvRuntime"));

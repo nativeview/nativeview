@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Skia SkiaTableSystem + SkiaEditHandler leaf adapter for nv.text_input (direct-paint caret/selection/placeholder/password/IME and interactive UAX #29 editing)."
+publish = false
 
 [features]
 default = []

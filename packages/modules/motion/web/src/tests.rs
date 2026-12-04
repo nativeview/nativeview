@@ -25,6 +25,10 @@ fn easing_css_is_canonical_and_sanitized() {
         "cubic-bezier(0.34,1.56,0.64,1)"
     );
     assert_eq!(
+        easing(EasingCurve::steps(4, nativeview_motion::StepPosition::JumpEnd)),
+        "steps(4,jump-end)"
+    );
+    assert_eq!(
         easing(EasingCurve::CubicBezier(f32::NAN, f32::INFINITY, 7.0, -2.0)),
         "cubic-bezier(0,0,1,-2)"
     );
@@ -122,7 +126,7 @@ fn registered_system_emits_transition_class_rule_through_ssr() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Motion>(n).transitions(Some(Transitions::new([TransitionSpec::spring(
+        tx.edit::<Motion>(n).transitions(Some(&Transitions::new([TransitionSpec::spring(
             TransitionProperty::Opacity,
             SpringSpec::snappy(),
         )])));

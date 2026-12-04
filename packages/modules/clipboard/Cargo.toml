@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV clipboard capability module (NV_MOD_CLIPBOARD_SERVICE_ID = 0x0010)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["command-line-utilities", "development-tools", "gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewClipboardAppleCore/**", "windows/nv_clipboard_win_core.c", "windows/nv_clipboard_win_core.h"]
 
 [features]
 default = ["spec"]
@@ -35,7 +41,7 @@ name = "clipboard_bench"
 harness = false
 
 [dev-dependencies]
-nativeview-clipboard = { workspace = true, features = ["native"] }
+nativeview-clipboard = { path = ".", features = ["native"] }
 nativeview-test-support = { workspace = true }
 
 [lints]

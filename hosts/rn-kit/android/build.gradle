@@ -3,6 +3,11 @@ apply plugin: "com.android.library"
 
 def nvKitAndroidDir = projectDir.canonicalFile
 def stagedJavaDir = new File(nvKitAndroidDir, "nv-host/java")
+def nvKitPackageJson = new groovy.json.JsonSlurper().parse(new File(nvKitAndroidDir.parentFile, "package.json"))
+def nvVersion = nvKitPackageJson.version?.toString()
+if (!nvVersion) {
+  throw new GradleException("Failed to read version from ${new File(nvKitAndroidDir.parentFile, 'package.json')}")
+}
 def safeExtGet = { prop, fallback -> rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }
 
 android {
@@ -46,9 +51,9 @@ if (findProperty("nativeviewLocalDev")?.toString()?.toBoolean()) {
   }
 } else {
   dependencies {
-    api("io.github.nativeview:nativeview-host-java:0.1.0")
-    api("io.github.nativeview:nativeview-backend-android:0.1.0")
-    api("io.github.nativeview:nativeview-android-runtime:0.1.0")
+    api("io.github.nativeview:nativeview-host-java:${nvVersion}")
+    api("io.github.nativeview:nativeview-backend-android:${nvVersion}")
+    api("io.github.nativeview:nativeview-android-runtime:${nvVersion}")
   }
 }
 

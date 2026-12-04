@@ -1,0 +1,275 @@
+//! Comprehensive numerical stability, sanitization, continuity, and edge-case tests for
+//! `nativeview-physics`.
+
+use nativeview_physics::{
+    CubicBezier, DecaySpec, DecayState, EasingCurve, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+    SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig,
+};
+
+#[test]
+fn spring_from_raw_sanitization_matches_new_and_extreme_constructors_stay_finite() {
+    let raw = SpringSpec::from_raw(0.0, -1.0, 0.0);
+    let new = SpringSpec::new(0.0, -1.0, 0.0);
+    assert_eq!(raw.angular_frequency(), new.angular_frequency());
+    assert_eq!(raw.damping_ratio(), new.damping_ratio());
+    assert_eq!(raw.settle_duration_s(), new.settle_duration_s());
+    assert_eq!(
+        SpringState::new(0.0, 100.0).evaluate(&raw, 0.016),
+        SpringState::new(0.0, 100.0).evaluate(&new, 0.016)
+    );
+
+    // Extreme high omega must never overflow stiffness to Inf and keeps zeta = 1.
+    let hi = SpringSpec::from_omega(1e20);
+    assert!(hi.stiffness.is_finite() && hi.damping.is_finite());
+    assert!((hi.damping_ratio() - 1.0).abs() < 1e-5);
+    assert!(hi.settle_duration_s().is_finite());
+    let mut hi_state = SpringState::new(0.0, 100.0);
+    assert!(hi_state.step(&hi, 0.016));
+    assert_eq!(hi_state.value, 100.0);
+
+    // Extreme low omega must never underflow below MIN_STIFFNESS and break critical damping.
+    let lo = SpringSpec::from_omega(1e-3);
+    assert!(lo.stiffness.is_finite() && lo.damping.is_finite());
+    assert!(
+        (lo.damping_ratio() - 1.0).abs() < 1e-5,
+        "from_omega(1e-3) broke critical damping: zeta={}",
+        lo.damping_ratio()
+    );
+
+    // Huge response_s / duration_s keep stiffness >= MIN_STIFFNESS and finite parameters.
+    let slow_ratio = SpringSpec::from_damping_ratio(1.0, 1e9);
+    assert!(slow_ratio.stiffness.is_finite() && (slow_ratio.damping_ratio() - 1.0).abs() < 1e-5);
+    let slow_bounce = SpringSpec::from_duration_bounce(1e9, 0.0);
+    assert!(slow_bounce.stiffness.is_finite() && (slow_bounce.damping_ratio() - 1.0).abs() < 1e-5);
+    let huge_zeta = SpringSpec::from_damping_ratio(1e38, 0.01);
+    assert!(huge_zeta.damping.is_finite() && huge_zeta.settle_duration_s().is_finite());
+}
+
+#[test]
+fn spring_settle_duration_is_continuous_across_critical_damping() {
+    let response = 0.35_f32;
+    let at_one = SpringSpec::from_damping_ratio(1.0, response).settle_duration_s();
+
+    for eps in [1e-3_f32, 1e-6_f32] {
+        let below = SpringSpec::from_damping_ratio(1.0 - eps, response).settle_duration_s();
+        let above = SpringSpec::from_damping_ratio(1.0 + eps, response).settle_duration_s();
+        let rel_below = ((below - at_one) / at_one).abs();
+        let rel_above = ((above - at_one) / at_one).abs();
+        let limit = if eps <= 1e-5 { 1e-4 } else { 5e-3 };
+        assert!(
+            rel_below < limit && rel_above < limit,
+            "discontinuity at zeta = 1 ± {eps}: below={below}, at_one={at_one}, above={above}"
+        );
+    }
+}
+
+#[test]
+fn negative_nan_inf_dt_are_safe_noops_across_solvers() {
+    let spring = SpringSpec::snappy();
+    let s = SpringState::with_velocity(12.0, 34.0, 100.0);
+    for bad_dt in [-1.0_f32, -0.0, 0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(s.evaluate(&spring, bad_dt), (12.0, 34.0));
+    }
+
+    let decay = DecaySpec::apple();
+    for bad_dt in [-1.0_f32, -0.0, 0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut ds = DecayState::new(15.0, 500.0);
+        assert!(!ds.step(&decay, bad_dt));
+        assert_eq!(ds.value, 15.0);
+        assert_eq!(ds.velocity, 500.0);
+    }
+
+    let wheel = SmoothWheelSpec::apple();
+    for bad_dt in [-1.0_f32, -0.0, 0.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(wheel.step(10.0, 100.0, bad_dt), (10.0, false));
+        // Already within eps snaps to target even on non-positive/non-finite dt.
+        assert_eq!(wheel.step(99.9, 100.0, bad_dt), (100.0, true));
+    }
+}
+
+#[test]
+fn decay_spec_sanitizes_deceleration_clamps_max_velocity_and_avoids_overflow_and_neg_zero() {
+    // Invalid deceleration_per_ms (<= 0, >= 1, NaN, Inf) falls back to DEFAULT_DECELERATION_PER_MS.
+    let default_rate = DecaySpec::apple().decay_rate();
+    for bad_d in [-0.5_f32, 0.0, 1.0, 1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let spec = DecaySpec::new(bad_d, 10.0, 6000.0);
+        assert_eq!(spec.decay_rate(), default_rate, "bad_d={bad_d}");
+    }
+
+    // Large finite inputs never leak f32::INFINITY from evaluate, projected_distance, or time_to_reach.
+    let huge = DecaySpec::new(0.99999, 1.0, f32::MAX);
+    let (x, v) = huge.evaluate(f32::MAX, f32::MAX, 1.0);
+    assert!(x.is_finite() && v.is_finite(), "evaluate leaked non-finite: ({x}, {v})");
+    let proj = huge.projected_distance(f32::MAX);
+    assert!(proj.is_finite() && proj > 0.0, "projected_distance leaked non-finite: {proj}");
+    let proj_neg = huge.projected_distance(-f32::MAX);
+    assert!(proj_neg.is_finite() && proj_neg < 0.0);
+
+    // time_to_reach at target == start_pos must return +0.0, never -0.0.
+    let apple = DecaySpec::apple();
+    let t0 = apple
+        .time_to_reach(50.0, 1000.0, 50.0)
+        .expect("already at target");
+    assert_eq!(t0, 0.0);
+    assert!(t0.is_sign_positive(), "time_to_reach returned -0.0");
+
+    // max_velocity clamping agrees across evaluate, stop_time_s, projected_distance, time_to_reach,
+    // and DecayState::step when input velocity exceeds max_velocity.
+    let over_v = 25_000.0_f32;
+    let d_proj = apple.projected_distance(over_v);
+    let t_stop = apple.stop_time_s(over_v);
+    let (x_end, v_end) = apple.evaluate(0.0, over_v, t_stop);
+    assert!(
+        (x_end - d_proj).abs() < 1e-2,
+        "evaluate({t_stop})={x_end} != projected_distance={d_proj}"
+    );
+    assert!((v_end - apple.stop_velocity_eps).abs() < 1e-2);
+    // Target beyond clamped max_velocity reach must be unreachable in time_to_reach.
+    assert!(apple.time_to_reach(0.0, over_v, d_proj + 500.0).is_none());
+    let mid_t = apple
+        .time_to_reach(0.0, over_v, d_proj * 0.5)
+        .expect("half projected distance is reachable");
+    let (mid_x, _) = apple.evaluate(0.0, over_v, mid_t);
+    assert!((mid_x - d_proj * 0.5).abs() < 1e-2);
+    // DecayState::step matches evaluate with clamped velocity.
+    let mut st = DecayState::new(0.0, over_v);
+    st.step(&apple, 0.25);
+    let (eval_x, eval_v) = apple.evaluate(0.0, over_v, 0.25);
+    assert!((st.value - eval_x).abs() < 1e-3);
+    assert!((st.velocity - eval_v).abs() < 1e-2);
+}
+
+#[test]
+fn rubber_band_handles_large_finite_inputs_and_asymptote_clamping() {
+    let rb = RubberBandSpec::APPLE;
+    assert_eq!(rb.forward(1e37, 400.0), 400.0);
+    assert_eq!(rb.forward(-1e37, 400.0), -400.0);
+    assert_eq!(rb.forward(f32::MAX, 400.0), 400.0);
+
+    // Inverse must never overflow `v * d` for large finite viewports, and clamps visual >= 0.95 * D.
+    let inv_large_vp = rb.inverse(1e19, 1e20);
+    assert!(inv_large_vp.is_finite() && inv_large_vp > 0.0);
+    let inv_at_clamp = rb.inverse(380.0, 400.0); // 0.95 * 400
+    let inv_above_clamp = rb.inverse(400.0, 400.0);
+    let inv_far_above = rb.inverse(1e30, 400.0);
+    assert!(inv_at_clamp.is_finite());
+    assert_eq!(inv_above_clamp, inv_at_clamp);
+    assert_eq!(inv_far_above, inv_at_clamp);
+    assert!(rb.inverse(f32::MAX, f32::MAX).is_finite());
+}
+
+#[test]
+fn smooth_wheel_converges_at_large_targets_without_ulp_stall() {
+    for spec in [
+        SmoothWheelSpec::apple(),
+        SmoothWheelSpec::default_smooth(),
+        SmoothWheelSpec::windows(),
+    ] {
+        for target in [1e6_f32, 1e7_f32, -1e7_f32] {
+            for dt in [1.0 / 60.0_f32, 1.0 / 120.0_f32] {
+                let mut pos = target - 100.0 * target.signum();
+                let mut settled = false;
+                for _ in 0..2_000 {
+                    let (next, done) = spec.step(pos, target, dt);
+                    pos = next;
+                    if done {
+                        settled = true;
+                        break;
+                    }
+                }
+                assert!(settled, "stalled for target={target} dt={dt} at pos={pos}");
+                assert_eq!(pos, target);
+            }
+        }
+    }
+}
+
+#[test]
+fn velocity_tracker_ignores_backward_timestamps_and_recovers_from_non_finite_seed() {
+    let mut t = VelocityTracker::new(VelocityTrackerConfig::DRAG);
+    t.start(1000);
+    t.record_at(16.0, 1016);
+    let v_before = t.velocity();
+    assert!((v_before - 1000.0).abs() < 1e-2);
+    assert_eq!(t.last_timestamp_ms(), Some(1016));
+
+    // Backward timestamp must neither rewind last_ms nor corrupt velocity.
+    t.record_at(500.0, 900);
+    assert_eq!(t.velocity(), v_before);
+    assert_eq!(t.last_timestamp_ms(), Some(1016));
+
+    // with_velocity(NaN / Inf) must never poison velocity() or subsequent record_dt().
+    for bad_v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut seeded = VelocityTracker::with_velocity(VelocityTrackerConfig::SCROLL, bad_v);
+        assert!(seeded.velocity().is_finite());
+        assert_eq!(seeded.velocity(), 0.0);
+        seeded.record_dt(16.0, 16);
+        assert!(seeded.velocity().is_finite());
+        assert!((seeded.velocity() - 1000.0).abs() < 1e-2);
+    }
+}
+
+#[test]
+fn step_easing_matches_css_level_1_at_boundaries_and_edge_counts() {
+    // CSS Easing Functions Level 1 §2.3.1 at t = 0.0 and t = 1.0:
+    assert_eq!(EasingCurve::steps(4, StepPosition::JumpStart).evaluate(0.0), 0.25);
+    assert!((EasingCurve::steps(4, StepPosition::JumpBoth).evaluate(0.0) - 0.20).abs() < 1e-6);
+    assert_eq!(EasingCurve::steps(4, StepPosition::JumpEnd).evaluate(0.0), 0.0);
+    assert_eq!(EasingCurve::steps(4, StepPosition::JumpNone).evaluate(0.0), 0.0);
+
+    // Negative / NaN -> 0.0; >= 1.0 -> 1.0 for every position.
+    for pos in StepPosition::ALL {
+        let curve = EasingCurve::steps(4, pos);
+        assert_eq!(curve.evaluate(-0.01), 0.0);
+        assert_eq!(curve.evaluate(f32::NAN), 0.0);
+        assert_eq!(curve.evaluate(1.0), 1.0);
+        assert_eq!(curve.evaluate(1.5), 1.0);
+        // -0.0 must never produce -0.0 output.
+        let at_neg_zero = curve.evaluate(-0.0);
+        assert!(at_neg_zero >= 0.0 && at_neg_zero.is_sign_positive());
+    }
+
+    // count = 0 and JumpNone(1) sanitize cleanly without NaN/Inf.
+    for pos in StepPosition::ALL {
+        let z = EasingCurve::steps(0, pos);
+        for t in [0.0_f32, 0.25, 0.5, 0.99, 1.0] {
+            let y = z.evaluate(t);
+            assert!(y.is_finite() && (0.0..=1.0).contains(&y), "pos={pos:?} t={t} y={y}");
+        }
+    }
+    let jn1 = EasingCurve::steps(1, StepPosition::JumpNone);
+    assert_eq!(jn1.evaluate(0.0), 0.0);
+    assert_eq!(jn1.evaluate(0.25), 0.0);
+    assert_eq!(jn1.evaluate(0.75), 1.0);
+    assert_eq!(jn1.evaluate(1.0), 1.0);
+}
+
+#[test]
+fn cubic_bezier_is_accurate_on_flat_dx_curves_and_extreme_y() {
+    // CubicBezier(0, 1, 0, 1): x(u) = u^3, y(u) = 1 - (1 - u)^3.
+    let c1 = CubicBezier::new(0.0, 1.0, 0.0, 1.0);
+    let t1 = 5e-8_f32;
+    let u1 = f64::from(t1).cbrt();
+    let expected_y1 = (1.0 - (1.0 - u1).powi(3)) as f32;
+    let actual_y1 = c1.evaluate(t1);
+    assert!(
+        (actual_y1 - expected_y1).abs() < 1e-6,
+        "flat-dx at origin: actual={actual_y1} expected={expected_y1}"
+    );
+
+    // CubicBezier(1, 0, 0, 1): x(u) = 0.5 + 4(u - 0.5)^3, y(u) = 3u^2 - 2u^3.
+    let c2 = CubicBezier::new(1.0, 0.0, 0.0, 1.0);
+    let t2 = 0.5_f32 + 1e-7_f32;
+    let du2 = ((f64::from(t2) - 0.5) / 4.0).cbrt();
+    let u2 = 0.5 + du2;
+    let expected_y2 = (3.0 * u2 * u2 - 2.0 * u2 * u2 * u2) as f32;
+    let actual_y2 = c2.evaluate(t2);
+    assert!(
+        (actual_y2 - expected_y2).abs() < 1e-6,
+        "flat-dx inflection: actual={actual_y2} expected={expected_y2}"
+    );
+
+    // Extreme finite y control points never return Inf/NaN.
+    let huge_y = CubicBezier::new(0.25, f32::MAX, 0.75, f32::MAX).evaluate(0.5);
+    assert!(huge_y.is_finite());
+}

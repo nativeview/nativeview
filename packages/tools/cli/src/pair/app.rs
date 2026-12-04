@@ -4,7 +4,6 @@ use std::borrow::Cow;
 use std::path::Path;
 
 use nativeview_abi::{DispatchResult, FrameId, NvMapEntry, SurfaceId, SurfaceToken, ValidatedEvents};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::loader::HotAppInstance;
 use nv_runtime::{
     next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding, WakeBridge,
@@ -107,15 +106,5 @@ impl PairedApp for PairedHotApp {
             |app, svc, ev_id, flags, payload| app.dispatch_direct_event(svc, ev_id, flags, payload),
         );
         dirty
-    }
-}
-
-impl PairedApp for DioxusSurface {
-    fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
-        Cow::Borrowed(self.render_nv02_slice(frame_id))
-    }
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
-        let dirty = DioxusSurface::dispatch_events(self, events);
-        DispatchResult::new(dirty, self.take_close_request())
     }
 }

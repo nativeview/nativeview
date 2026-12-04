@@ -1,0 +1,137 @@
+# Pluggable & Composable Engine Architecture
+
+This document defines the unified, zero-overhead pluggability architecture for `native-view-engine`, establishes guardrails against over-abstraction, ranks the highest-leverage seams across core, backends, modules, and framework crates, and specifies **Rank 1 (Shared Physics Primitives + Pluggable/Composable Scroll Physics)**.
+
+---
+
+## 1. The 5-Tier Zero-Overhead Pluggability Model
+
+Every pluggable subsystem in `native-view-engine` maps onto one of five patterns that preserve `[INV:zero-overhead-component-dispatch]`, zero per-node heap fields, and `CountingAlloc == 0` on hot paths:
+
+| Tier | Mechanism | Steady-State Cost | Use When | Live Examples |
+| --- | --- | --- | --- | --- |
+| **T1. Pure Math & Primitives** | Small `Copy` spec structs + closed-form/ODE solvers (`packages/core/physics`, zero deps, zero heap) | `0` alloc, inline | Multiple modules/engines share identical math (`SpringSpec`, `DecaySpec`, `RubberBandSpec`, `SmoothWheelSpec`, `VelocityTracker`, `EasingCurve`) | `nativeview-physics` (deduplicating `motion`, `scroll-physics`, `ui` tokens & `bottom_sheet`) |
+| **T2. Per-Node Sparse `NvTable` + `SlotRegistry`** | Optional sparse word table + `[Option<Arc<dyn T>>; 128]` + `u128` mask | `0 B` on plain nodes; 1 bit-test when empty | Per-node/per-container opt-in overrides or leaf capabilities | `SkiaTableSystem`, `WebTableSystem`, `LeafMeasureHook`, `DragPayloadContributor`, `nv.scroll_physics` |
+| **T3. Surface-Level Engine Traits** | Core trait + zero-cost default + `Box<dyn E>` (`Dyn*`) escape hatch | `0` cost on default; 1 indirect call when swapped | Interchangeable whole-surface engines with internal state (no viral `<L, P, F>` generics) | `StoreLayoutEngine` + `DynLayoutEngine` (Taffy ↔ Yoga), `TextMeasurer`, `ScrollPhysicsEngine`, `FocusTraversalPolicy` |
+| **T4. Composable Decorators & Bitmask Pipelines** | Parent-chaining value/trait decorators + `u64`/`EventSet`-gated runtime chains | Idle: 1 load + branch; active: `O(active)` | Layered behavior composition (`Snap(Bouncing(Default))`), unified animation/vsync ticking, input interception, gesture arena | `FrameTickRegistry`, `InputInterceptor`, `DefaultAction`, `ScrollBehavior` decorators |
+| **T5. Host Services, Codecs & Cross-Host Registries** | `ServiceSlots`, `nv_policy!`, `SceneFacts`, Direct-FFI, unified `ComponentRegistry` | `O(1)` slot lookup / 0-copy slab | Decoders, asset/font loaders, memory-pressure eviction hub, cross-language host registries | `ServiceSlots`, `ImageDecodeHook`, `host-cxx::ComponentRegistry`, `MemoryPressureHub` |
+
+---
+
+## 2. Guardrails: What Must Stay Hardcoded in Core
+
+Per `[INV:extension-point-has-consumers]` (every extension point requires `>= 2` real consumers) and cross-host conformance invariants, do **not** abstract these:
+
+1. **CSS 2.1 Appendix E `StackingPlan` CSR build** (`packages/core/layout/src/scene/stacking/`): deterministic paint/hit-test parity depends on one 0-alloc CSR layout.
+2. **Top-layer close-request & light-dismiss semantics** (`[INV:close-request-single-path]`, `[INV:top-layer-policy-conformance]`): HTML CloseWatcher and `hide popovers until` parity across 6 host languages; custom handlers plug in *after* #0 via `InputInterceptor`/`DefaultAction`.
+3. **`LaidOutScene::commit_frame_with` fixed-point phase ordering** (`sync -> layout -> scroll -> after_layout -> overlays -> focus -> re-scroll/re-overlays`): middleware reordering would reintroduce 1-frame overlay/scroll/focus lag.
+4. **Core `StyleCascade` base tier order (`base -> @media -> @container -> state`)** (`[INV:single-style-cascade]`): must match Web CSS `@layer` precedence.
+5. **CSS Scroll Anchoring Level 1 (`scroll/anchor.rs`) & `InteractionTracker` pseudo-state bitmasks (`tracker.rs`)**: 120 Hz zero-alloc hot paths with one canonical spec algorithm.
+6. **Flat `NvSceneView` / `SceneFacts` C ABI publication** (`[INV:single-scene-abi]`, `[INV:scene-facts-registered]`): preserves zero-copy pointer validation and O(1) generated `SceneReader`s across 5 host languages.
+
+---
+
+## 3. Ranked Pluggability Roadmap (Ranks 1–7)
+
+| Rank | Seam | Tier(s) | Live Evidence & Unlock |
+| --- | --- | --- | --- |
+| **1** | **Shared Physics Primitives (`packages/core/physics`) + Pluggable Scroll Physics (`ScrollPhysicsEngine` + `packages/modules/scroll-physics`)** | T1, T2, T3, T4 | Eliminates 3× spring/velocity duplication (`motion`, `core/layout`, `ui`), removes Skia-only scroll physics from `nativeview-layout` / `nativeview-runtime` (`InstantScrollPhysics` default), activates `Scroll::paging`, and enables interchangeable physics engines, composable decorators, and per-container overrides. |
+| **2** | **Runtime `InputChain` (`InputInterceptor` / `DefaultAction`) + Unified `FocusTraversalPolicy`** | T3, T4 | `SurfaceRuntime` hardcodes only `CloseRequestAction` (blocking `shortcuts`/`tv` on the 8 native hosts); Tab order is duplicated 6× across hosts (`skia-desktop` skips `visibility: hidden` + modal inertness). Unifies Tab, TV spatial D-pad (`modules/tv`), roving groups (`framework/ui`), and virtualized-list focus recovery. |
+| **3** | **Unified `FrameTickRegistry` + `FrameWaker` + `VsyncPacer`** | T3, T4 | Unifies 4 disparate tickers (`FrameTickRegistry` with unwired `waker()` in `SurfaceRuntime`, `SkiaFrameHooks`, GTK/Qt/Win hardcoded 1000 ms timers, SwiftUI `isTimeVarying`); extracts `VsyncPacer` from macOS-only `CVDisplayLink` for DXGI/DWM and Wayland `wl_surface.frame`. |
+| **4** | **Unified `MemoryPressureHub` + `ResourceDecoder` / `AssetSource` (`packages/core/resources`)** | T5 | Replaces manual `trim_memory` fan-out across 6+ crates/hosts with `MemoryTrimParticipant`; generalizes `SlabLru` async worker/decoder/fetcher beyond `modules/image` for AVIF/JXL/Lottie/font/HTTP/bundle loaders. |
+| **5** | **Gesture Recognizer Arena & Multi-Pointer Tracking** | T4 | Expands `InteractionTracker` capture to inline `[Option<(u32, NodeId)>; 4]` (0 alloc) and layers composable tap/double-tap/long-press/pan/pinch/rotate/swipe recognizers feeding `GestureArbitrator` (eliminating `Vec<SurfaceId>` cancel allocs). |
+| **6** | **Complete Under-Wired `SlotRegistry` Seams & Multi-Extension `TypedStyle`** | T2 | Wire `LeafMeasureHook` into `RuntimeBuilder` + `YogaLayoutEngine` for replaced elements, host `DragPayloadContributor` on `LaidOutScene`/`SurfaceRuntime`, replace ad-hoc `has_plugin_fg` closure with `LeafHitTestHook`, and upgrade `TypedStyle::extension` from single-slot `Option` to inline `One \| Many`. |
+| **7** | **Text Shaper / Custom `FontSource` + Abstract 2D Renderer Seam (`nativeview-compositor`)** | T3, T5 | `CompositorScene` + `ReplaySink` (`backends/skia/src/retained/replay/mod.rs`) already have **zero `skia_safe` imports**. Promoting them into a Skia-free compositor + `Canvas2D`/`FramePresenter` unlocks Vello/WGPU/tiny-skia/Impeller; adding `FontSource` + baseline/caret metrics on `TextMeasurer` unlocks `@font-face` and swappable shapers. |
+
+---
+
+## 4. Rank 1 Specification: `packages/core/physics` & Pluggable Scroll Physics
+
+### Slice P1a — `packages/core/physics` (`nativeview-physics`) & Solver Deduplication
+
+Create a zero-dependency, zero-allocation core crate `packages/core/physics` (`nativeview-physics`, `Copy` value types, `f64` internal precision for closed-form ODEs, `f32` API surfaces):
+
+- **`SpringSpec` & `SpringState`**: stiffness, damping, mass, settle position/velocity epsilons; closed-form analytical stepping for under-damped (`zeta < 1`), critically-damped (`zeta == 1`), and over-damped (`zeta > 1`), plus convenience constructors (`from_omega(omega)` for critically damped, `from_damping_ratio(ratio, response)`, `snappy()`, `gentle()`, `bouncy()`).
+- **`DecaySpec` & `DecayState`**: exponential decay (`deceleration_per_ms`, `stop_velocity_eps`, `max_velocity`) with closed-form `step(dt_s)`, `projected_distance(velocity)`, and `initial_velocity_for_distance(distance)` (used by snap-target projection!).
+- **`RubberBandSpec`**: Apple-style asymptote resistance (`c`, `min_viewport`) with exact `forward(raw, viewport)` and `inverse(visual, viewport)`.
+- **`SmoothWheelSpec`**: exponential easing (`tau_s`, `stop_eps`) with closed-form `step(pos, target, dt_s)`.
+- **`VelocityTracker` & `VelocityTrackerConfig`**: zero-alloc `Copy` EMA velocity estimator (`alpha`, `pause_reset_ms`, `max_velocity`, `record(delta, now_ms)`, `velocity()`, `reset()`).
+- **`CubicBezier` & `EasingCurve`**: standard CSS/UI cubic-bezier solver (`evaluate(t)`, presets `linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`).
+
+**Deduplication in P1a:**
+- `packages/modules/motion/src/{spring.rs, easing.rs}` delegates to / re-exports `nativeview_physics` primitives (zero duplicated ODE formulas).
+- `packages/framework/ui/src/theme/tokens.rs` reuses `nativeview_physics::{CubicBezier, SpringSpec}` (or clean conversions with zero duplicated structs).
+- `packages/framework/ui/src/components/overlays/bottom_sheet.rs` replaces ad-hoc `SheetDragState` velocity math with `nativeview_physics::VelocityTracker`.
+
+### Slice P1b — Core `ScrollPhysicsEngine` Seam + `packages/modules/scroll-physics`
+
+#### Core Contract (`packages/core/layout/src/scene/scroll/`)
+Keep only container state, extents, chaining, anchoring, `scroll_into_view`, `normalize_shift_wheel`, `ScrollInputKind`, `ScrollTouchPhase`, `ScrollTimestampMs`, and a zero-alloc trait:
+
+```rust
+pub trait ScrollPhysicsEngine: Send {
+    fn on_scroll_delta(
+        &mut self,
+        ctx: &ScrollContainerCtx<'_>,
+        dx: f32,
+        dy: f32,
+        kind: ScrollInputKind,
+        out: &mut ScrollDeltaResult,
+    );
+    fn on_gesture_end(
+        &mut self,
+        store: &NodeStore,
+        scroll: &mut ScrollOffsets,
+        now_ms: ScrollTimestampMs,
+        cancelled: bool,
+        out_visual: &mut Vec<NodeId>,
+    );
+    fn step(
+        &mut self,
+        store: &NodeStore,
+        scroll: &mut ScrollOffsets,
+        dt_s: f32,
+        out_visual: &mut Vec<NodeId>,
+        out_clamped: &mut Vec<NodeId>,
+    ) -> bool;
+    fn overscroll(&self, node: NodeId) -> (f32, f32);
+    fn has_active(&self) -> bool;
+    fn cancel_node(&mut self, node: NodeId);
+    fn prune_missing(&mut self, store: &NodeStore);
+    fn set_reduced_motion(&mut self, reduced: bool);
+    fn set_synthetic_momentum(&mut self, enabled: bool);
+}
+```
+
+- **Default in `LaidOutScene`**: `InstantScrollPhysics` (zero-size ZST, `0 B` memory, `0` physics overhead for `nativeview-runtime`, `HeadlessBackend`, and all OS-native hosts).
+- **Installation**: `LaidOutScene::set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>)` and `SkiaBackend::set_scroll_physics(...)` (no viral second generic on `LaidOutScene<L>` or `SkiaBackend<L>`).
+- **Chaining stays unified in `core/layout`**: `apply_scroll_chain` resolves ancestor `Scroll::axes` + `OverscrollBehavior::{Auto, Contain, None}` and delegates per-axis consumption/overscroll/ballistics cleanly to the active `ScrollPhysicsEngine` with zero steady-state allocations.
+
+#### Standalone Module (`packages/modules/scroll-physics` / `nativeview-scroll-physics`)
+1. **Whole-Engine Swappability**: Any custom engine (closed-form analytical, RK4/semi-implicit Euler, Flutter `Simulation`, external physics library) implements `ScrollPhysicsEngine` directly.
+2. **Zero-Alloc `PooledScrollPhysics<B: ScrollBehavior>`**: Fixed-cap (`MAX_ACTIVE_SCROLL_ENTRIES = 16`), `Copy` active pool (`0 B` on idle containers, `CountingAlloc == 0`) with gesture latching, so composable behaviors don't reimplement pooling or latch expiry.
+3. **Composable `ScrollBehavior` Decorators**:
+   - **Boundary**: `ClampBoundary`, `RubberBandBoundary(RubberBandSpec)`
+   - **Fling**: `ExponentialDecayFling(DecaySpec)`, `NoFling`
+   - **Return & Snap**: `SpringReturn(SpringSpec)`, `PageSnap` (snaps to multiples of viewport width/height, honoring `Scroll::paging`), `FixedExtentSnap { item_extent, leading_offset }`, `DetentSnap` (for sheet/carousel stops)
+   - **Wheel**: `SmoothWheel(SmoothWheelSpec)`, `InstantWheel`
+   - **Combinator & Presets**: `ComposedScrollBehavior<Boundary, Fling, Snap, Wheel>` + `ScrollPhysicsPreset::{apple(), android(), windows(), linux(), platform_default()}` (installed by default in `SkiaBackend` / `skia-desktop`).
+4. **Per-Container Sparse Table Overrides (`nv.scroll_physics`)**:
+   - `#[derive(NvTable)]` sparse table `ScrollPhysics` (`name = "nv.scroll_physics"`, `0 B` on containers without overrides), attachable via `nv_table:` on any `scrollview` (`VirtualList`, horizontal paging carousel, sheet):
+     - `boundary: ScrollBoundaryMode` (`Inherit | Clamp | Bounce`)
+     - `snap_mode: ScrollSnapMode` (`Inherit | None | Page | FixedExtent`)
+     - `snap_extent: f32` (for `FixedExtent`, `0.0` = viewport)
+     - `deceleration_per_ms: f32` (`0.0` = inherit)
+     - `spring_omega: f32` (`0.0` = inherit)
+     - `wheel_smooth_tau: f32` (`< 0.0` = inherit, `0.0` = instant)
+   - `PooledScrollPhysics` reads optional `store.try_row::<ScrollPhysics>(node)` (and `Scroll::paging` fallback) on the active container in `O(1)` with `0` allocations — allowing e.g. a horizontal `PageSnap` carousel inside a `Bounce` vertical feed!
+
+### Verification Requirements for Rank 1
+- `CountingAlloc == 0` tests on warm scroll delta, active physics step, per-container override lookup, and idle settle.
+- Criterion benchmarks in `packages/core/physics` and `packages/modules/scroll-physics`.
+- End-to-end tests proving:
+  1. Platform presets (`apple`, `android`, `windows`, `linux`) preserve existing parity & macOS native-momentum rules.
+  2. Composable behavior stacking (`RubberBand + ExponentialDecay + PageSnap`) and nested per-container overrides (`PageSnap` carousel inside `RubberBand` vertical list).
+  3. Full engine interchangeability via a completely independent custom `ScrollPhysicsEngine` implementation (e.g. RK4 / spring-damper integrator) plugged into `LaidOutScene` / `SkiaBackend`.
+  4. `nativeview-runtime` and `HeadlessBackend` run cleanly with zero-cost `InstantScrollPhysics` default.
+  5. `cargo run --locked -p nativeview-cli -- codegen abi --check`, `progress check`, `[INV:publish-closure-clean]`, and `arch-invariants` green.

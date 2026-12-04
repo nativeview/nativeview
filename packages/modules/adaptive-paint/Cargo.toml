@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV adaptive paint capability module: nv.adaptive_paint sparse table, SystemColor / SemanticTone OS roles, AdaptiveColor / AdaptivePaintSpec, and optional TypedStyle integration."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [features]
 default = []

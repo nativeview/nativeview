@@ -58,7 +58,7 @@ export CC_aarch64_linux_android="$NDK_CLANG_AA64"
 export AR_aarch64_linux_android="$NDK_AR"
 
 echo "==> [1/4] Generating NV ABI / Java / C++ headers..."
-(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-cli -- codegen abi >/dev/null)
+(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
 
 echo "==> [2/4] Cross-compiling nativeview-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
 cargo build \

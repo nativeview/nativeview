@@ -274,7 +274,10 @@ pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(Pa
     let ws_root = workspace_root?;
     let session_root = ws_root
         .ancestors()
-        .find(|d| crate::cargo_env::app_context::is_nv_sdk_root(d))
+        .find(|d| {
+            crate::cargo_env::app_context::is_nv_sdk_root(d)
+                && !d.join(crate::cargo_env::sdk::SDK_MANIFEST_FILENAME).is_file()
+        })
         .map(Path::to_path_buf)
         .unwrap_or(ws_root);
     let target_dir = crate::cargo_env::resolve_target_dir_with_env(

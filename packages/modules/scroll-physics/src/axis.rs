@@ -1,0 +1,482 @@
+//! Per-axis closed-form scroll physics state ([`ActiveScrollAxis`], [`AxisPhase`]) delegating
+//! all analytical integration to `nativeview-physics` (`DecaySpec`, `RubberBandSpec`,
+//! `SmoothWheelSpec`, `SpringSpec`/`SpringState`, and `VelocityTracker`).
+
+use nativeview_layout::ScrollTimestampMs;
+use nativeview_physics::{
+    DEFAULT_SMOOTH_WHEEL_EPS, DecaySpec, DecayState, RubberBandSpec, SmoothWheelSpec, SpringSpec,
+    SpringState, VelocityTracker, VelocityTrackerConfig,
+};
+use nativeview_tables::tables::OverscrollBehavior;
+
+use crate::behavior::SnapQuery;
+
+pub(crate) const MAX_VELOCITY_PX_S: f32 = VelocityTrackerConfig::SCROLL.max_velocity;
+pub(crate) const MIN_FLING_VELOCITY_PX_S: f32 = 40.0;
+pub(crate) const VELOCITY_PAUSE_RESET_MS: u64 = VelocityTrackerConfig::SCROLL.pause_reset_ms;
+pub(crate) const SPRING_POS_EPS_PX: f32 = 0.25;
+pub(crate) const SPRING_VEL_EPS_PX_S: f32 = 5.0;
+const IMPACT_VEL_DAMPING: f32 = 0.35;
+
+/// Lifecycle phase of one scroll container axis inside [`crate::PooledScrollPhysics`].
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AxisPhase {
+    #[default]
+    Idle = 0,
+    Dragging = 1,
+    SmoothWheel = 2,
+    Momentum = 3,
+    RubberBand = 4,
+    Snap = 5,
+}
+
+impl AxisPhase {
+    #[inline]
+    pub const fn is_animating(self) -> bool {
+        matches!(
+            self,
+            Self::SmoothWheel | Self::Momentum | Self::RubberBand | Self::Snap
+        )
+    }
+}
+
+/// Per-axis closed-form scroll physics state (`Copy`, zero heap fields).
+#[derive(Debug, Clone, Copy)]
+pub struct ActiveScrollAxis {
+    pub phase: AxisPhase,
+    pub pos: f32,
+    pub vel: f32,
+    pub overscroll: f32,
+    pub target: f32,
+    pub start_pos: f32,
+    pub start_vel: f32,
+    pub elapsed_s: f32,
+    pub max: f32,
+    pub viewport: f32,
+    pub last_input_ms: ScrollTimestampMs,
+    pub bounce_enabled: bool,
+    pub overscroll_behavior: OverscrollBehavior,
+    pub rubber_band: RubberBandSpec,
+}
+
+impl Default for ActiveScrollAxis {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            phase: AxisPhase::Idle,
+            pos: 0.0,
+            vel: 0.0,
+            overscroll: 0.0,
+            target: 0.0,
+            start_pos: 0.0,
+            start_vel: 0.0,
+            elapsed_s: 0.0,
+            max: 0.0,
+            viewport: 1.0,
+            last_input_ms: ScrollTimestampMs::new(0),
+            bounce_enabled: false,
+            overscroll_behavior: OverscrollBehavior::Auto,
+            rubber_band: RubberBandSpec::APPLE,
+        }
+    }
+}
+
+impl ActiveScrollAxis {
+    #[inline]
+    pub(crate) fn is_idle(&self) -> bool {
+        self.phase == AxisPhase::Idle && self.overscroll.abs() <= 1e-4
+    }
+
+    #[inline]
+    pub(crate) fn sync_bounds(
+        &mut self,
+        pos: f32,
+        max: f32,
+        viewport: f32,
+        bounce: Option<RubberBandSpec>,
+        behavior: OverscrollBehavior,
+    ) {
+        self.max = max.max(0.0);
+        self.viewport = viewport.max(1.0);
+        self.bounce_enabled = bounce.is_some();
+        if let Some(rb) = bounce {
+            self.rubber_band = rb;
+        }
+        self.overscroll_behavior = behavior;
+        if self.phase == AxisPhase::Idle {
+            self.pos = pos.clamp(0.0, self.max);
+            self.target = self.pos;
+        }
+    }
+
+    /// Updates exponentially-weighted release velocity estimator during `Dragging`.
+    #[inline]
+    pub(crate) fn record_drag_velocity(&mut self, delta: f32, dt_ms: u64) {
+        let mut tracker = VelocityTracker::with_velocity(VelocityTrackerConfig::SCROLL, self.vel);
+        tracker.record_dt(delta, dt_ms);
+        self.vel = tracker.velocity();
+    }
+
+    /// Unwinds active overscroll before consuming clamped motion; returns `(changed, leftover)`.
+    /// Resets closed-form spring state so active `RubberBand` never teleports back on the next tick.
+    pub(crate) fn unwind_overscroll(
+        &mut self,
+        rem: f32,
+        is_phased_drag: bool,
+        dt_ms: u64,
+    ) -> (bool, f32) {
+        if self.overscroll.abs() <= 1e-4 || rem.abs() <= 1e-5 {
+            return (false, rem);
+        }
+        let prev = self.overscroll;
+        let rb = self.rubber_band;
+        let raw = rb.inverse(prev, self.viewport);
+        let raw_next = raw + rem;
+        if (prev < 0.0 && raw_next >= 0.0) || (prev > 0.0 && raw_next <= 0.0) {
+            self.overscroll = 0.0;
+            self.start_pos = 0.0;
+            self.start_vel = 0.0;
+            self.elapsed_s = 0.0;
+            if is_phased_drag {
+                self.phase = AxisPhase::Dragging;
+                self.record_drag_velocity(-prev, dt_ms);
+            } else {
+                self.phase = AxisPhase::Idle;
+                self.vel = 0.0;
+            }
+            (true, raw_next)
+        } else {
+            let next_vis = rb.forward(raw_next, self.viewport);
+            let vis_delta = next_vis - prev;
+            let changed = vis_delta.abs() > 1e-4;
+            self.overscroll = next_vis;
+            self.start_pos = next_vis;
+            self.start_vel = 0.0;
+            self.elapsed_s = 0.0;
+            if is_phased_drag {
+                self.phase = AxisPhase::Dragging;
+                self.record_drag_velocity(vis_delta, dt_ms);
+            } else if self.phase == AxisPhase::RubberBand {
+                self.vel = 0.0;
+            }
+            (changed, 0.0)
+        }
+    }
+
+    /// Feeds unconsumed residual `rem` into local rubber-band stretch when permitted, updating
+    /// drag velocity from the damped visual displacement so pre-boundary velocity never launches
+    /// the viewport outward on release.
+    pub(crate) fn apply_rubber_band_drag(&mut self, rem: f32, dt_ms: u64) -> bool {
+        if !self.bounce_enabled || rem.abs() <= 1e-5 {
+            return false;
+        }
+        let prev = self.overscroll;
+        let rb = self.rubber_band;
+        let raw = rb.inverse(prev, self.viewport);
+        let next_vis = rb.forward(raw + rem, self.viewport);
+        let vis_delta = next_vis - prev;
+        let changed = vis_delta.abs() > 1e-4;
+        self.overscroll = next_vis;
+        self.start_pos = next_vis;
+        self.start_vel = 0.0;
+        self.elapsed_s = 0.0;
+        self.phase = AxisPhase::Dragging;
+        self.record_drag_velocity(vis_delta, dt_ms);
+        changed
+    }
+
+    /// Accumulates a discrete wheel step into smooth easing (`SmoothWheel`).
+    pub(crate) fn accumulate_smooth_wheel(&mut self, cur_pos: f32, delta: f32) -> bool {
+        let base_target = if self.phase == AxisPhase::SmoothWheel {
+            self.target
+        } else {
+            self.pos = cur_pos.clamp(0.0, self.max);
+            self.pos
+        };
+        let next_target = (base_target + delta).clamp(0.0, self.max);
+        let changed = (next_target - self.pos).abs() > DEFAULT_SMOOTH_WHEEL_EPS
+            || (next_target - base_target).abs() > 1e-4;
+        self.target = next_target;
+        self.overscroll = 0.0;
+        self.vel = 0.0;
+        if (self.target - self.pos).abs() > DEFAULT_SMOOTH_WHEEL_EPS {
+            self.phase = AxisPhase::SmoothWheel;
+        } else {
+            self.pos = self.target;
+            self.phase = AxisPhase::Idle;
+        }
+        changed
+    }
+
+    /// Transitions a `Dragging` axis on gesture end/cancel into `RubberBand`, `Snap`, `Momentum`,
+    /// or `Idle`. Returns `true` if `self.pos` snapped immediately (e.g. reduced motion).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_drag(
+        &mut self,
+        cancelled: bool,
+        allow_synthetic_momentum: bool,
+        reduced_motion: bool,
+        decay: Option<DecaySpec>,
+        min_fling_vel: f32,
+        spring: SpringSpec,
+        snap_target_fn: impl FnOnce(SnapQuery) -> Option<f32>,
+        paused_ms: u64,
+    ) -> bool {
+        if self.phase != AxisPhase::Dragging && self.overscroll.abs() <= 1e-4 {
+            return false;
+        }
+        if paused_ms > VELOCITY_PAUSE_RESET_MS {
+            self.vel = 0.0;
+        }
+        let omega = spring.angular_frequency();
+        if self.overscroll.abs() > 1e-4 {
+            // Manual drag release must never launch further outward past the lifted stretch,
+            // nor allow inward velocity to overshoot across zero.
+            let mut v0 = if cancelled { 0.0 } else { self.vel };
+            if self.overscroll * v0 > 0.0 {
+                v0 = 0.0;
+            } else if self.overscroll * v0 < 0.0 {
+                let cap = omega * self.overscroll.abs();
+                v0 = v0.clamp(-cap, cap);
+            }
+            self.start_pos = self.overscroll;
+            self.start_vel = v0;
+            self.elapsed_s = 0.0;
+            self.phase = AxisPhase::RubberBand;
+            return false;
+        }
+
+        let vel_for_proj = if !cancelled && allow_synthetic_momentum {
+            self.vel
+        } else {
+            0.0
+        };
+        let projected_position = match decay {
+            Some(d) if vel_for_proj.abs() >= min_fling_vel => {
+                self.pos + d.projected_distance(vel_for_proj)
+            }
+            _ => self.pos,
+        };
+
+        if let Some(raw_target) = snap_target_fn(SnapQuery {
+            position: self.pos,
+            velocity: vel_for_proj,
+            projected_position,
+            viewport: self.viewport,
+            max_offset: self.max,
+        })
+        .filter(|t| t.is_finite())
+        {
+            let target = raw_target.clamp(0.0, self.max);
+            let dist = target - self.pos;
+            if dist.abs() <= SPRING_POS_EPS_PX {
+                let moved = dist.abs() > 1e-4;
+                self.pos = target;
+                self.target = target;
+                self.vel = 0.0;
+                self.phase = AxisPhase::Idle;
+                return moved;
+            }
+            if reduced_motion {
+                self.pos = target;
+                self.target = target;
+                self.vel = 0.0;
+                self.phase = AxisPhase::Idle;
+                return true;
+            }
+            let mut v0 = if cancelled { 0.0 } else { self.vel };
+            if v0 * dist <= 0.0 {
+                v0 = 0.0;
+            } else {
+                let cap = omega * dist.abs();
+                v0 = v0.clamp(-cap, cap);
+            }
+            self.start_pos = self.pos.clamp(0.0, self.max);
+            self.target = target;
+            self.start_vel = v0;
+            self.vel = v0;
+            self.elapsed_s = 0.0;
+            self.phase = AxisPhase::Snap;
+            return false;
+        }
+
+        if !cancelled
+            && allow_synthetic_momentum
+            && let Some(d) = decay
+            && self.vel.abs() >= min_fling_vel
+            && self.max > 0.0
+        {
+            let max_v = if d.max_velocity.is_finite() && d.max_velocity > 0.0 {
+                d.max_velocity
+            } else {
+                MAX_VELOCITY_PX_S
+            };
+            self.start_pos = self.pos.clamp(0.0, self.max);
+            self.start_vel = self.vel.clamp(-max_v, max_v);
+            self.elapsed_s = 0.0;
+            self.phase = AxisPhase::Momentum;
+        } else {
+            self.vel = 0.0;
+            self.phase = AxisPhase::Idle;
+        }
+        false
+    }
+
+    /// Starts free-flight momentum explicitly (used for boundary chaining).
+    pub(crate) fn start_momentum(&mut self, pos: f32, vel: f32, min_fling_vel: f32, max_vel: f32) {
+        if !vel.is_finite() || vel.abs() < min_fling_vel || self.max <= 0.0 {
+            self.vel = 0.0;
+            self.phase = AxisPhase::Idle;
+            return;
+        }
+        let cap = if max_vel.is_finite() && max_vel > 0.0 {
+            max_vel
+        } else {
+            MAX_VELOCITY_PX_S
+        };
+        self.pos = pos.clamp(0.0, self.max);
+        self.start_pos = self.pos;
+        self.start_vel = vel.clamp(-cap, cap);
+        self.vel = self.start_vel;
+        self.elapsed_s = 0.0;
+        self.overscroll = 0.0;
+        self.phase = AxisPhase::Momentum;
+    }
+
+    fn step_rubber_band(&mut self, dt_s: f32, spring: SpringSpec) -> bool {
+        let prev = self.overscroll;
+        self.elapsed_s += dt_s;
+        let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, 0.0);
+        let settled = state.step(&spring, self.elapsed_s);
+        let crossed_zero = (self.start_pos != 0.0 && state.value * self.start_pos < 0.0)
+            || (self.start_pos == 0.0
+                && self.start_vel != 0.0
+                && state.value * self.start_vel < 0.0);
+        if settled || crossed_zero {
+            self.overscroll = 0.0;
+            self.vel = 0.0;
+            self.phase = AxisPhase::Idle;
+        } else {
+            self.overscroll = state.value;
+            self.vel = state.velocity;
+        }
+        (self.overscroll - prev).abs() > 1e-4 || self.phase == AxisPhase::Idle
+    }
+
+    fn step_snap(&mut self, dt_s: f32, spring: SpringSpec) -> (bool, bool) {
+        let prev = self.pos;
+        self.elapsed_s += dt_s;
+        let mut state = SpringState::with_velocity(self.start_pos, self.start_vel, self.target);
+        let settled = state.step(&spring, self.elapsed_s);
+        if settled {
+            self.pos = self.target.clamp(0.0, self.max);
+            self.vel = 0.0;
+            self.phase = AxisPhase::Idle;
+        } else {
+            self.pos = state.value.clamp(0.0, self.max);
+            self.vel = state.velocity;
+        }
+        let clamped_changed = (self.pos - prev).abs() > 1e-4;
+        (clamped_changed || self.phase == AxisPhase::Idle, clamped_changed)
+    }
+
+    /// Advances this axis by `dt_s`. Returns `(visual_changed, clamped_changed, chain_residual)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn step(
+        &mut self,
+        dt_s: f32,
+        decay_opt: Option<DecaySpec>,
+        min_fling_vel: f32,
+        spring: SpringSpec,
+        wheel_opt: Option<SmoothWheelSpec>,
+        can_chain_ancestor: bool,
+    ) -> (bool, bool, Option<(f32, f32)>) {
+        if dt_s <= 0.0 || !dt_s.is_finite() {
+            return (false, false, None);
+        }
+        match self.phase {
+            AxisPhase::Idle | AxisPhase::Dragging => (false, false, None),
+            AxisPhase::SmoothWheel => {
+                let prev = self.pos;
+                let (next, settled) = match wheel_opt {
+                    Some(spec) => spec.step(self.pos, self.target, dt_s),
+                    None => (self.target, true),
+                };
+                self.pos = next.clamp(0.0, self.max);
+                if settled {
+                    self.vel = 0.0;
+                    self.phase = AxisPhase::Idle;
+                }
+                let changed = (self.pos - prev).abs() > 1e-4;
+                (changed || self.phase == AxisPhase::Idle, changed, None)
+            }
+            AxisPhase::Momentum => {
+                let Some(decay) = decay_opt else {
+                    self.vel = 0.0;
+                    self.phase = AxisPhase::Idle;
+                    return (true, false, None);
+                };
+                let prev_pos = self.pos;
+                let prev_ov = self.overscroll;
+                self.elapsed_s += dt_s;
+                let (cur_x, cur_v) =
+                    decay.evaluate(self.start_pos, self.start_vel, self.elapsed_s);
+
+                if cur_x < 0.0 || cur_x > self.max {
+                    let bound = if cur_x < 0.0 { 0.0 } else { self.max };
+                    let t_hit = decay
+                        .time_to_reach(self.start_pos, self.start_vel, bound)
+                        .map_or(self.elapsed_s, |th| th.clamp(0.0, self.elapsed_s));
+                    let (_, v_hit) = decay.evaluate(self.start_pos, self.start_vel, t_hit);
+                    let t_rem = (self.elapsed_s - t_hit).max(0.0);
+                    self.pos = bound;
+
+                    if self.overscroll_behavior == OverscrollBehavior::Auto
+                        && can_chain_ancestor
+                        && v_hit.abs() >= min_fling_vel
+                    {
+                        self.vel = 0.0;
+                        self.overscroll = 0.0;
+                        self.phase = AxisPhase::Idle;
+                        let clamped_changed = (self.pos - prev_pos).abs() > 1e-4;
+                        return (true, clamped_changed, Some((v_hit, t_rem)));
+                    }
+
+                    let impact_v = IMPACT_VEL_DAMPING * v_hit;
+                    if self.bounce_enabled && impact_v.abs() >= SPRING_VEL_EPS_PX_S {
+                        self.start_pos = 0.0;
+                        self.start_vel = impact_v;
+                        self.elapsed_s = 0.0;
+                        self.phase = AxisPhase::RubberBand;
+                        let _ = self.step_rubber_band(t_rem, spring);
+                    } else {
+                        self.vel = 0.0;
+                        self.overscroll = 0.0;
+                        self.phase = AxisPhase::Idle;
+                    }
+                } else {
+                    self.pos = cur_x.clamp(0.0, self.max);
+                    self.vel = cur_v;
+                    if DecayState::new(self.pos, self.vel).is_settled(&decay) {
+                        self.vel = 0.0;
+                        self.phase = AxisPhase::Idle;
+                    }
+                }
+                let clamped_changed = (self.pos - prev_pos).abs() > 1e-4;
+                let visual_changed = clamped_changed
+                    || (self.overscroll - prev_ov).abs() > 1e-4
+                    || self.phase == AxisPhase::Idle;
+                (visual_changed, clamped_changed, None)
+            }
+            AxisPhase::RubberBand => {
+                let changed = self.step_rubber_band(dt_s, spring);
+                (changed, false, None)
+            }
+            AxisPhase::Snap => {
+                let (vis, clamped) = self.step_snap(dt_s, spring);
+                (vis, clamped, None)
+            }
+        }
+    }
+}

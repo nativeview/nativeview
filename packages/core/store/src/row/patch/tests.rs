@@ -190,7 +190,7 @@ fn nested_resource_refcounting_temp_scope_wire_topo_sort_and_reclaim() {
             p.set(PatchBox::BG, Rgba::rgb(1, 2, 3))
                 .set_res_id(PatchBox::CHILD_BLOB, cid);
             let mut sub_tx = scope.tx();
-            sub_tx.edit::<PatchBox>(n).patch_res(Some(p));
+            sub_tx.edit::<PatchBox>(n).patch_res(Some(&p));
             let pid = sub_tx.store().row::<PatchBox>(n).patch_res();
             (cid, pid)
         });
@@ -231,7 +231,7 @@ fn nested_resource_refcounting_temp_scope_wire_topo_sort_and_reclaim() {
             let cid = scope.intern(&ChildBlob(vec![99, 100]));
             let mut p = RowPatch::new();
             p.set_res_id(PatchBox::CHILD_BLOB, cid);
-            scope.tx().edit::<PatchBox>(n).patch_res_ephemeral(p);
+            scope.tx().edit::<PatchBox>(n).patch_res_ephemeral(&p);
             cid
         });
         let c = commit_tx(tx);
@@ -623,7 +623,7 @@ fn resource_id_lifecycle_rejects_zombie_cross_kind_and_aba_reuse() {
         let n1 = tx.create();
         let n2 = tx.create();
         tx.set_children(NodeId::ROOT, &[n1, n2]);
-        tx.edit::<PatchBox>(n1).child_blob(Some(ChildBlob(vec![77])));
+        tx.edit::<PatchBox>(n1).child_blob(Some(&ChildBlob(vec![77])));
         let zombie_id = tx.store().row::<PatchBox>(n1).child_blob();
         let other_id = tx.store_mut().resources.intern(&OtherBlob(999));
         // Release zombie_id in the SAME frame (refs: 1 -> 0, evicted from dedup, still pending_free).
@@ -676,7 +676,7 @@ fn resource_id_lifecycle_rejects_zombie_cross_kind_and_aba_reuse() {
     //    with generation + 1; stale `zombie_id` MUST NOT alias the newly interned ChildBlob!
     let recycled_id = {
         let mut tx = store.tx();
-        tx.edit::<PatchBox>(n1).child_blob(Some(ChildBlob(vec![88])));
+        tx.edit::<PatchBox>(n1).child_blob(Some(&ChildBlob(vec![88])));
         let rid = tx.store().row::<PatchBox>(n1).child_blob();
         commit_tx(tx);
         rid
@@ -770,11 +770,11 @@ fn apply_row_patch_inherited_rejected_resource_preserves_parent_and_explicit_mas
 
         tx.edit::<InheritedWithRes>(parent)
             .color(Rgba::rgb(10, 20, 30))
-            .blob(Some(ChildBlob(vec![111, 222])));
+            .blob(Some(&ChildBlob(vec![111, 222])));
         let parent_blob_id = tx.store().row::<InheritedWithRes>(parent).blob();
 
         tx.edit::<InheritedWithRes>(child_own_res)
-            .blob(Some(ChildBlob(vec![333])));
+            .blob(Some(&ChildBlob(vec![333])));
         let own_blob_id = tx.store().row::<InheritedWithRes>(child_own_res).blob();
 
         // Create a live resource of the wrong kind, and a dead/stale ChildBlob id.
@@ -907,7 +907,7 @@ fn apply_row_patch_inherited_64bit_hi_word_skip_and_orphan_word0_preserve_inheri
         tx.edit::<InheritedWide64>(parent)
             .color(Rgba::rgb(40, 50, 60))
             .stamp(0x1122_3344_5566_7788)
-            .blob(Some(ChildBlob(vec![7, 8, 9])));
+            .blob(Some(&ChildBlob(vec![7, 8, 9])));
         let parent_blob = tx.store().row::<InheritedWide64>(parent).blob();
         commit_tx(tx);
         (

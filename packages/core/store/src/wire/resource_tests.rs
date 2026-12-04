@@ -56,7 +56,7 @@ fn fresh_replica_first_patch_rejects_wrong_kind_resource_on_static_table() {
     let mut tx = src.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    tx.edit::<BlobHolder>(n).blob(Some(WireBlob(7)));
+    tx.edit::<BlobHolder>(n).blob(Some(&WireBlob(7)));
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
     let mut frame = Vec::new();

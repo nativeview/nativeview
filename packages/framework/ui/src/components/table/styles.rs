@@ -217,7 +217,7 @@ fn write_numeric_data_attr(tx: &mut Transaction<'_>, node: NodeId, _: &()) {
         DataAttrList::from_pairs(vec![("nv-numeric".to_owned(), "true".to_owned())])
     });
     tx.edit::<HtmlDataAttrs>(node)
-        .entries(Some(NUMERIC_ATTRS.clone()));
+        .entries(Some(&NUMERIC_ATTRS));
 }
 
 /// Zero-per-render-allocation `data-nv-numeric="true"` table attribute for numeric cells.

@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Dioxus 0.7 reactive query/action hooks, dense recycled slot-signal bridge, and progressive <ActionForm<P>> for nativeview-query."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [dependencies]
 nativeview-rpc = { workspace = true }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Validate .pubignore hygiene and idempotently publish the 28 Wave 1 nativeview_*
-# Dart/Flutter packages to pub.dev in strict 4-layer topological order via OIDC.
+# Validate .pubignore hygiene and idempotently publish the 29 Wave 1 nativeview_*
+# Dart/Flutter packages to pub.dev in strict 5-layer topological order via OIDC.
 # Uses `flutter pub publish` for Flutter SDK packages (`sdk: flutter`) and `dart pub publish`
 # for pure-Dart packages.
 #
@@ -304,7 +304,7 @@ publish_layer() {
     published+=("$pkg_name")
   done
 
-  if [ "$DRY_RUN" != "true" ] && [ "${#published[@]}" -gt 0 ] && [ "$layer_num" -lt 3 ]; then
+  if [ "$DRY_RUN" != "true" ] && [ "${#published[@]}" -gt 0 ] && [ "$layer_num" -lt 4 ]; then
     echo "Waiting for Layer ${layer_num} packages to appear on pub.dev API..."
     for pkg_name in "${published[@]}"; do
       wait_for_pub_visibility "$pkg_name" "$VERSION"
@@ -312,12 +312,75 @@ publish_layer() {
   fi
 }
 
+CAMERA_VENDOR_DIR="${REPO_ROOT}/packages/modules/camera/flutter/darwin/nv_camera_vendor"
+cleanup_staged_vendor() {
+  rm -rf "$CAMERA_VENDOR_DIR"
+}
+trap cleanup_staged_vendor EXIT
+
+stage_camera_flutter_darwin() {
+  echo "Staging self-contained Darwin camera sources & ABI headers into ${CAMERA_VENDOR_DIR}..."
+  rm -rf "$CAMERA_VENDOR_DIR"
+  python3 - "$REPO_ROOT" "$CAMERA_VENDOR_DIR" <<'PY'
+import shutil
+import sys
+from pathlib import Path
+
+repo_root = Path(sys.argv[1])
+vendor_dir = Path(sys.argv[2])
+
+core_src = repo_root / "packages/modules/camera/apple/Sources/NativeViewCameraAppleCore"
+core_dst = vendor_dir / "core"
+if not core_src.is_dir():
+    sys.stderr.write(f"error: missing NativeViewCameraAppleCore sources at {core_src}\n")
+    sys.exit(1)
+
+for item in sorted(core_src.rglob("*")):
+    if item.is_dir():
+        continue
+    if item.suffix not in (".h", ".m"):
+        continue
+    rel = item.relative_to(core_src)
+    out = core_dst / rel
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(item, out)
+
+required_headers = [
+    ("packages/modules/camera/cxx/include", "nv/camera/CameraHybridAbi.generated.h"),
+    ("packages/modules/camera/cxx/include", "nv/camera/CameraHybridWire.generated.h"),
+    ("packages/modules/camera/cxx/include", "nv/camera/nv_camera_policy.generated.h"),
+    ("packages/core/host-cxx/include", "nv/generated/nv_abi.generated.h"),
+    ("packages/core/host-cxx/include", "nv/generated/nv_wire_c11.generated.h"),
+    ("packages/core/host-cxx/include", "nv/host/api.h"),
+]
+inc_dst = vendor_dir / "include"
+missing = []
+for src_base, rel_hdr in required_headers:
+    src_file = repo_root / src_base / rel_hdr
+    if not src_file.is_file():
+        missing.append(str(src_file))
+        continue
+    out_file = inc_dst / rel_hdr
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_file, out_file)
+
+if missing:
+    sys.stderr.write(
+        "error: missing required materialized camera/ABI header(s) for nativeview_camera_flutter "
+        "(run `cargo xtask codegen abi` first):\n  " + "\n  ".join(missing) + "\n"
+    )
+    sys.exit(1)
+PY
+}
+
 if [ "$SKIP_CODEGEN" != "true" ]; then
   echo "Materializing generated Dart bindings via cargo xtask codegen abi..."
   (cd "$REPO_ROOT" && cargo xtask codegen abi)
 fi
 
-echo "Starting Wave 1 pub.dev pipeline (28 packages across 4 layers, version=${VERSION}, dry_run=${DRY_RUN})"
+stage_camera_flutter_darwin
+
+echo "Starting Wave 1 pub.dev pipeline (29 packages across 5 layers, version=${VERSION}, dry_run=${DRY_RUN})"
 
 # Layer 0 (2 pure-Dart packages with zero internal dependencies)
 publish_layer 0 \
@@ -343,8 +406,12 @@ publish_layer 1 \
   "nativeview_text_input_dart:packages/modules/text-input/dart" \
   "nativeview_toggle_dart:packages/modules/toggle/dart"
 
-# Layer 2 (9 Flutter module leaves)
+# Layer 2 (1 shared Flutter test-support package depended on by Flutter module dev_dependencies)
 publish_layer 2 \
+  "nativeview_flutter_test_support:packages/tools/test-support/flutter"
+
+# Layer 3 (9 Flutter module leaves)
+publish_layer 3 \
   "nativeview_camera_flutter:packages/modules/camera/flutter" \
   "nativeview_charts_flutter:packages/modules/charts/flutter" \
   "nativeview_date_text_flutter:packages/modules/date-text/flutter" \
@@ -355,8 +422,8 @@ publish_layer 2 \
   "nativeview_text_input_flutter:packages/modules/text-input/flutter" \
   "nativeview_toggle_flutter:packages/modules/toggle/flutter"
 
-# Layer 3 (1 Flutter umbrella pack)
-publish_layer 3 \
+# Layer 4 (1 Flutter umbrella pack)
+publish_layer 4 \
   "nativeview_standard_flutter:packages/packs/standard-flutter"
 
 echo "pub.dev publish pipeline complete for version ${VERSION} (dry_run=${DRY_RUN})."

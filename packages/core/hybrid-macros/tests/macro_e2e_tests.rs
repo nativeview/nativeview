@@ -521,11 +521,11 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
     for (ns, fixture) in [
         (
             "direct_services",
-            include_str!("../../codegen/tests/fixtures/direct_services.rs"),
+            include_str!("fixtures/direct_services.rs"),
         ),
         (
             "batch_services",
-            include_str!("../../codegen/tests/fixtures/batch_services.rs"),
+            include_str!("fixtures/batch_services.rs"),
         ),
     ] {
         let parsed_file =

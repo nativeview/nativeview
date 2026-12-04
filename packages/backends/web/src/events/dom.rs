@@ -282,11 +282,11 @@ impl RootEventDelegator {
         store: &nativeview_store::NodeStore,
         st: &WebEventState,
     ) -> Option<(i32, NodeId)> {
-        self.entered_chain.borrow_mut().retain(|&id| store.is_live(id));
+        self.entered_chain.borrow_mut().retain(|&id| store.is_connected(id));
         self.drag_state.prune_removed(store);
         let mut cap = self.active_capture.borrow_mut();
         let should_clear = cap.as_ref().is_some_and(|c| {
-            !store.is_live(c.node_id)
+            !store.is_connected(c.node_id)
                 || !st.has_capture_primary(c.node_id)
                 || crate::events::is_ancestor_disabled(store, c.node_id)
         });

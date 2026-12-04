@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Shared NodeStore layout layer: StoreLayoutEngine / TextMeasurer traits and the default direct Taffy engine"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["rendering", "gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
@@ -16,23 +21,7 @@ taffy = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "taffy_hoisted_bench"
-harness = false
-
-[[bench]]
-name = "scroll_physics_bench"
-harness = false
-
-[[bench]]
-name = "overlay_portal_bench"
-harness = false
-
-[[bench]]
-name = "container_query_bench"
-harness = false
-
-[[bench]]
-name = "layout_incremental_bench"
+name = "scroll_anchor_bench"
 harness = false
 
 [dev-dependencies]

@@ -3,6 +3,12 @@ name = "nativeview-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Framework-agnostic scene engine traits, hot-reload cdylib loader, and Frame-0 snapshot codecs."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
 default = ["dynamic-loader"]

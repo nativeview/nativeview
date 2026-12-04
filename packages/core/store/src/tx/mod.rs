@@ -212,7 +212,7 @@ impl TxCore<'_> {
         let s = &mut *self.store;
         let mut reused = None;
         while let Some(i) = s.free.pop_front() {
-            if (s.nodes[i].flags & DEAD_MASK) == DEAD_IN_FREE {
+            if (s.nodes[i].flags & (LIVE | DEAD_MASK)) == DEAD_IN_FREE {
                 reused = Some(i);
                 break;
             }
@@ -248,7 +248,7 @@ impl TxCore<'_> {
         if !self.store.is_live(id) {
             return;
         }
-        self.detach_child(id);
+        self.detach_child_inner(id, false);
         let removed_start = self.store.removed.len();
         self.store.scratch_stack.clear();
         self.store.scratch_stack.push(id);
@@ -411,11 +411,11 @@ impl TxCore<'_> {
         &mut self,
         id: NodeId,
         prop: ResProp<T, R>,
-        value: Option<R>,
+        value: Option<&R>,
     ) {
         assert!(self.store.is_live(id), "NodeStore: write to dead node {id:?}");
         let mut w = writer_at_typed::<T>(self.store, id.node_index());
-        w.put_resource(prop.word as usize, value.as_ref());
+        w.put_resource(prop.word as usize, value);
         if prop.explicit_bit != u8::MAX {
             w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
         }

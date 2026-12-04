@@ -230,8 +230,8 @@ fn resources_dedup_refcount_and_ephemeral_in_place() {
     let mut tx = s.tx();
     let a = tx.create();
     let b = tx.create();
-    tx.edit::<Visual>(a).shadows(Some(Shadows(vec![1.0, 2.0])));
-    tx.edit::<Visual>(b).shadows(Some(Shadows(vec![1.0, 2.0])));
+    tx.edit::<Visual>(a).shadows(Some(&Shadows(vec![1.0, 2.0])));
+    tx.edit::<Visual>(b).shadows(Some(&Shadows(vec![1.0, 2.0])));
     let c = commit_tx(tx);
     let (ra, rb) = (s.row::<Visual>(a).shadows(), s.row::<Visual>(b).shadows());
     assert_eq!(ra, rb, "deduplicated");
@@ -249,11 +249,11 @@ fn resources_dedup_refcount_and_ephemeral_in_place() {
     assert_eq!(s.stats().resources_live, 0);
 
     let mut tx = s.tx();
-    tx.edit::<Visual>(a).shadows_ephemeral(Shadows(vec![1.0]));
+    tx.edit::<Visual>(a).shadows_ephemeral(&Shadows(vec![1.0]));
     commit_tx(tx);
     let id = s.row::<Visual>(a).shadows();
     let mut tx = s.tx();
-    tx.edit::<Visual>(a).shadows_ephemeral(Shadows(vec![2.0]));
+    tx.edit::<Visual>(a).shadows_ephemeral(&Shadows(vec![2.0]));
     let c = commit_tx(tx);
     assert_eq!(s.row::<Visual>(a).shadows(), id, "rewritten in place");
     assert_eq!(c.resources_defined, vec![id]);
@@ -270,7 +270,7 @@ fn payload_bytes_borrows_canonical_bytes_and_tracks_in_place_rewrites() {
 
     let mut tx = s.tx();
     let a = tx.create();
-    tx.edit::<Visual>(a).shadows(Some(Shadows(vec![1.0, 2.0])));
+    tx.edit::<Visual>(a).shadows(Some(&Shadows(vec![1.0, 2.0])));
     commit_tx(tx);
     let interned = s.row::<Visual>(a).shadows();
     let first = s.resources().payload_bytes(interned).unwrap();
@@ -278,12 +278,12 @@ fn payload_bytes_borrows_canonical_bytes_and_tracks_in_place_rewrites() {
     assert_eq!(first.as_ptr(), s.resources().payload_bytes(interned).unwrap().as_ptr(), "zero-copy cache");
 
     let mut tx = s.tx();
-    tx.edit::<Visual>(a).shadows_ephemeral(Shadows(vec![3.0]));
+    tx.edit::<Visual>(a).shadows_ephemeral(&Shadows(vec![3.0]));
     commit_tx(tx);
     let eph = s.row::<Visual>(a).shadows();
     assert_eq!(s.resources().payload_bytes(eph).unwrap(), bytes(&[3.0]).as_slice(), "lazy ephemeral");
     let mut tx = s.tx();
-    tx.edit::<Visual>(a).shadows_ephemeral(Shadows(vec![4.0, 5.0]));
+    tx.edit::<Visual>(a).shadows_ephemeral(&Shadows(vec![4.0, 5.0]));
     commit_tx(tx);
     assert_eq!(s.row::<Visual>(a).shadows(), eph, "rewritten in place");
     assert_eq!(s.resources().payload_bytes(eph).unwrap(), bytes(&[4.0, 5.0]).as_slice(), "cache reset");
@@ -1713,7 +1713,7 @@ fn session_budget_allows_churned_keyframes_and_blocks_multiframe_stride_1024_amp
         let mut tx = src.tx();
         for i in 1..=2_000u32 {
             let s = Shadows(vec![i as f32]);
-            tx.edit::<Visual>(last_node).shadows(Some(s));
+            tx.edit::<Visual>(last_node).shadows(Some(&s));
             last_shadow = Shadows(vec![i as f32]);
         }
         tx.commit_into(&mut changes);

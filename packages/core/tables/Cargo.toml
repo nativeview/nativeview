@@ -3,6 +3,12 @@ name = "nativeview-tables"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Core data-oriented `NvTable` definitions (layout, visual, typography, interaction, overlays, semantics)."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
 serde = ["dep:serde"]

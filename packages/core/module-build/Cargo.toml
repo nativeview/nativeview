@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Shared build.rs helpers (cc compilation and pkg-config probing) for NV native OS capability modules."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["development-tools::build-utils", "development-tools::ffi"]
 
 [dependencies]
 cc = { workspace = true }

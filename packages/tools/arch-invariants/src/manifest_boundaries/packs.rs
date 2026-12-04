@@ -404,6 +404,33 @@ pub fn validate_flutter_pack(
         }
         if indent == 2 && trimmed.ends_with(':') {
             current_pkg = Some(trimmed.trim_end_matches(':').to_string());
+        } else if indent == 2
+            && let Some((raw_pkg, raw_ver)) = trimmed.split_once(':')
+            && !raw_ver.trim().is_empty()
+        {
+            current_pkg = None;
+            let pkg = raw_pkg.trim();
+            if pkg != "nativeview_flutter"
+                && pkg != "nativeview_host"
+                && let Some(cap_and_leaf) = pkg.strip_prefix("nativeview_")
+                && let Some((cap_snake, leaf)) = cap_and_leaf
+                    .strip_suffix("_flutter")
+                    .map(|c| (c, "flutter"))
+                    .or_else(|| cap_and_leaf.strip_suffix("_dart").map(|c| (c, "dart")))
+                && !cap_snake.is_empty()
+            {
+                let rest = format!("{}/{leaf}", cap_snake.replace('_', "-"));
+                let target = format!("packages/modules/{rest}/pubspec.yaml");
+                if !tracked.contains(target.as_str()) {
+                    push_sync(
+                        out,
+                        FLUTTER_PUBSPEC,
+                        pkg,
+                        format!("Declared Flutter module dependency `{pkg}` missing `{target}`"),
+                    );
+                }
+                deps.insert(pkg.to_string(), rest);
+            }
         } else if indent >= 4
             && let Some(path) = trimmed.strip_prefix("path:")
             && let Some(ref pkg) = current_pkg

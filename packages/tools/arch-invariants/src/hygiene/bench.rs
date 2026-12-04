@@ -154,6 +154,13 @@ pub struct BenchAllocReport {
     pub alloc_guards: Vec<Violation>,
 }
 
+/// Publishable crates whose `CountingAlloc`-backed benchmarks live in `packages/tools/bench/benches/`
+/// so the publishable crate stays free of `nativeview-test-support` in its `[[bench]]` targets.
+const CENTRALIZED_CRATE_BENCHES: &[(&str, &str)] = &[
+    ("packages/framework/http-wasip2", "packages/tools/bench/benches/http_wasip2_bench.rs"),
+    ("packages/tools/cli", "packages/tools/bench/benches/rsx_diff_bench.rs"),
+];
+
 pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocReport {
     let mut report = BenchAllocReport {
         active_nodestore: Vec::new(),
@@ -166,7 +173,11 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
         let Some(dir) = pkg.source().workspace_path().map(|p| p.as_str().replace('\\', "/")) else {
             continue;
         };
-        if pkg.is_proc_macro() || dir == "packages/tools/bench" || dir == "packages/tools/arch-invariants" {
+        if pkg.is_proc_macro()
+            || dir == "packages/tools/bench"
+            || dir == "packages/tools/arch-invariants"
+            || dir == "packages/nativeview"
+        {
             continue;
         }
         let is_core_or_backend =
@@ -188,7 +199,14 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
             idx.read_text(rel)
                 .is_some_and(|src| check_bench_not_stub(&src).is_none())
         });
-        if !(has_bench_target || has_bench_file) {
+        let has_centralized_bench = CENTRALIZED_CRATE_BENCHES
+            .iter()
+            .filter(|&&(crate_dir, _)| crate_dir == dir)
+            .any(|&(_, bench_rel)| {
+                idx.read_text(bench_rel)
+                    .is_some_and(|src| check_bench_not_stub(&src).is_none())
+            });
+        if !(has_bench_target || has_bench_file || has_centralized_bench) {
             let v = Violation::new(
                 &manifest,
                 1,

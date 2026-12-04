@@ -38,7 +38,7 @@ fn child_encodes_frames() {
     tx.set_children(NodeId::ROOT, &[btn]);
     tx.edit::<Layout>(btn).width(Length::points(100.0)).height(Length::points(40.0));
     tx.edit::<Visual>(btn).background(Rgba::rgb(0, 0, 0));
-    tx.edit::<Motion>(btn).transitions(Some(Transitions::new([TransitionSpec::new(
+    tx.edit::<Motion>(btn).transitions(Some(&Transitions::new([TransitionSpec::new(
         TransitionProperty::BackgroundColor,
         200,
     )

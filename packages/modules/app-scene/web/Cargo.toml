@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "WASM browser leaf for nativeview-app-scene supporting Extension popups (800x600 intrinsic sizing + action badge), Document PiP, Web/PWA DOM popovers + window.open, and zero-panic SSR fallback"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

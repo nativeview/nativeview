@@ -3,6 +3,7 @@ name = "nativeview-studio-workspace"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [lib]
 name = "nativeview_studio_workspace"

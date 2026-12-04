@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_realistic_spec_stays_far_below_the_cap() -> Result<(), String> {
-        let fixture = include_str!("../../../codegen/tests/fixtures/realistic_hybrid.rs");
+        let fixture = include_str!("../../tests/fixtures/realistic_hybrid.rs");
         let b = bound(fixture)?;
         eprintln!("realistic fixture path bound: {b}");
         assert!(b < MAX_PATH_TOKENS / 16, "{b}");

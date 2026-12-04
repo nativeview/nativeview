@@ -89,7 +89,7 @@ pub(crate) fn MetricsView() -> Element {
             view {
                 test_id: "metrics-sparkline-canvas",
                 nv_table: nativeview_dioxus::table_attr_fn(move |tx, node| {
-                    tx.edit::<nativeview_canvas::Canvas>(node).draw_list_ephemeral(sparkline.clone());
+                    tx.edit::<nativeview_canvas::Canvas>(node).draw_list_ephemeral(&sparkline);
                 }),
                 accessibility_label: "Live telemetry frame timing sparkline",
                 accessibility_role: "image",

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Web DOM & SSR WebTableSystem leaf adapter for nv.image (<img>, src/alt sanitization, object-fit, and image-rendering)."
+publish = false
 
 [dependencies]
 nativeview-backend-web = { workspace = true }

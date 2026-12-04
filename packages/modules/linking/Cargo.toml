@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV deep linking & external URL capability module (NV_MOD_LINKING_SERVICE_ID = 0x0013)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewLinkingAppleCore/**", "windows/nv_linking_win_core.c", "windows/nv_linking_win_core.h", "linux/nv_linking_linux_core.c", "linux/nv_linking_linux_core.h", "cxx/include/nv/linking/url_validate_c.h"]
 
 [features]
 default = ["spec"]
@@ -31,7 +37,7 @@ name = "linking_bench"
 harness = false
 
 [dev-dependencies]
-nativeview-linking = { workspace = true, features = ["native"] }
+nativeview-linking = { path = ".", features = ["native"] }
 nativeview-test-support = { workspace = true }
 
 [lints]
@@ -40,6 +46,7 @@ workspace = true
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` and `nv.link` table mirrors.
 [package.metadata.nativeview]
 swift_target = "NativeViewLinkingApple"
+swift_tables_target = "NativeViewLinkingTables"
 java_package = "io.github.nativeview.linking"
 tables = ["Link"]
 

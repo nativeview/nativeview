@@ -13,112 +13,34 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         Commands::Doctor
     ));
     assert!(matches!(
-        Cli::try_parse_from(["nv", "inspect"]).unwrap().command,
-        Commands::Inspect
-    ));
-
-    match Cli::try_parse_from(["nv", "bench"]).unwrap().command {
-        Commands::Bench {
-            action,
-            rows,
-            frames,
-            trace,
-        } => {
-            assert!(action.is_none());
-            assert_eq!(rows, 1000);
-            assert_eq!(frames, 50);
-            assert!(trace.is_none());
-        }
-        _ => panic!("expected Bench"),
-    }
-
-    match Cli::try_parse_from([
-        "nv",
-        "bench",
-        "--rows",
-        "250",
-        "--frames",
-        "12",
-        "--trace",
-        "out.trace.json",
-    ])
-    .unwrap()
-    .command
-    {
-        Commands::Bench {
-            action,
-            rows,
-            frames,
-            trace,
-        } => {
-            assert!(action.is_none());
-            assert_eq!(rows, 250);
-            assert_eq!(frames, 12);
-            assert_eq!(trace, Some(PathBuf::from("out.trace.json")));
-        }
-        _ => panic!("expected Bench"),
-    }
-
-    assert!(matches!(
-        Cli::try_parse_from(["nv", "bench", "check"]).unwrap().command,
-        Commands::Bench {
-            action: Some(crate::bench::BenchAction::Check { .. }),
-            ..
+        Cli::try_parse_from(["nv", "sdk", "path"]).unwrap().command,
+        Commands::Sdk {
+            action: crate::sdk::SdkAction::Path { .. }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
-            "nv",
-            "bench",
-            "capture",
-            "--kind",
-            "deterministic",
-            "--out",
-            "snap.json",
-        ])
-        .unwrap()
-        .command,
-        Commands::Bench {
-            action: Some(crate::bench::BenchAction::Capture { .. }),
-            ..
+        Cli::try_parse_from(["nv", "sdk", "verify"]).unwrap().command,
+        Commands::Sdk {
+            action: crate::sdk::SdkAction::Verify { .. }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
-            "nv",
-            "bench",
-            "compare",
-            "--baseline",
-            "benchmarks/baseline.json",
-            "--current",
-            "current.json",
-            "--threshold",
-            "15.0",
-            "--markdown",
-        ])
-        .unwrap()
-        .command,
-        Commands::Bench {
-            action: Some(crate::bench::BenchAction::Compare { .. }),
-            ..
+        Cli::try_parse_from(["nv", "sdk", "install", "--version", "0.1.0"])
+            .unwrap()
+            .command,
+        Commands::Sdk {
+            action: crate::sdk::SdkAction::Install { .. }
         }
     ));
     assert!(matches!(
-        Cli::try_parse_from([
-            "nv",
-            "bench",
-            "record",
-            "--kind",
-            "deterministic",
-            "--label",
-            "Slice 4A",
-        ])
-        .unwrap()
-        .command,
-        Commands::Bench {
-            action: Some(crate::bench::BenchAction::Record { .. }),
-            ..
+        Cli::try_parse_from(["nv", "new", "app", "hello-nv"]).unwrap().command,
+        Commands::New {
+            action: crate::new::NewAction::App { .. }
         }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "init"]).unwrap().command,
+        Commands::Init { .. }
     ));
 
     match Cli::try_parse_from([

@@ -22,8 +22,8 @@ use super::plan_format::{
 };
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
-    absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
-    AppSelector, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
+    absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_optional_sdk,
+    resolve_app_and_sdk, AppContext, AppSelector, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
 };
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
@@ -315,9 +315,18 @@ fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     Ok(())
 }
 
+fn require_sdk<'a>(sdk_root: Option<&'a NvSdkRoot>, target: BuildTarget) -> Result<&'a NvSdkRoot, String> {
+    sdk_root.ok_or_else(|| {
+        format!(
+            "NV SDK root is required for --target {} (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)",
+            target.as_str()
+        )
+    })
+}
+
 fn execute_build(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     pair_only: bool,
@@ -325,7 +334,8 @@ fn execute_build(
     match plan.target {
         BuildTarget::IosSim => {
             ensure_matching_host_os(BuildTarget::IosSim)?;
-            let bundle = build_ios_sim_app(app, sdk_root, manifest, &plan.out_dir, plan.release, pair_only)?;
+            let sdk = require_sdk(sdk_root, plan.target)?;
+            let bundle = build_ios_sim_app(app, sdk, manifest, &plan.out_dir, plan.release, pair_only)?;
             Ok(BuiltAppArtifact::IosSimApp {
                 app_bundle: bundle.app_bundle,
                 executable: bundle.executable_path,
@@ -334,11 +344,12 @@ fn execute_build(
             })
         }
         BuildTarget::Android => {
+            let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = match plan.shell {
                 Some(HostShell::Compose) => AndroidShell::Compose,
                 _ => AndroidShell::View,
             };
-            let built = build_android_apk(app, sdk_root, manifest, shell, &plan.out_dir, plan.release)?;
+            let built = build_android_apk(app, sdk, manifest, shell, &plan.out_dir, plan.release)?;
             Ok(BuiltAppArtifact::AndroidApk {
                 apk_path: built.apk_path,
                 app_id: built.app_id,
@@ -357,11 +368,12 @@ fn execute_build(
         }
         BuildTarget::Macos => {
             ensure_matching_host_os(BuildTarget::Macos)?;
+            let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing macOS host shell".to_owned())?;
             println!("==> Building app cdylib '{}'...", app.package_name);
             let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
             let host = ensure_host_shell(
-                sdk_root,
+                sdk,
                 &app.target_directory,
                 shell,
                 plan.release,
@@ -386,11 +398,12 @@ fn execute_build(
         }
         BuildTarget::Linux | BuildTarget::Windows => {
             ensure_matching_host_os(plan.target)?;
+            let sdk = require_sdk(sdk_root, plan.target)?;
             let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
             println!("==> Building app cdylib '{}'...", app.package_name);
             let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
             let host = ensure_host_shell(
-                sdk_root,
+                sdk,
                 &app.target_directory,
                 shell,
                 plan.release,
@@ -431,17 +444,27 @@ fn prepare_build_plan(
     out_opt: Option<&Path>,
     release: bool,
     cwd: &Path,
-) -> Result<(AppContext, NvSdkRoot, NvManifest, ResolvedBuildPlan), String> {
+) -> Result<(AppContext, Option<NvSdkRoot>, NvManifest, ResolvedBuildPlan), String> {
     let target_pre = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let (app, sdk_root) = resolve_app_and_sdk(
-        selector,
-        sdk_root_opt,
-        cwd,
-        filter_platform_for_target(target_pre),
-    )?;
+    let (app, sdk_root) = if target_pre == BuildTarget::Web {
+        resolve_app_and_optional_sdk(
+            selector,
+            sdk_root_opt,
+            cwd,
+            filter_platform_for_target(target_pre),
+        )?
+    } else {
+        let (app, sdk) = resolve_app_and_sdk(
+            selector,
+            sdk_root_opt,
+            cwd,
+            filter_platform_for_target(target_pre),
+        )?;
+        (app, Some(sdk))
+    };
     let manifest = NvManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
     let out_dir =
@@ -491,11 +514,12 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         if plan.target == BuildTarget::WebPkg && opts.platforms.is_some() {
             return Err("--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg".to_owned());
         }
+        let sdk = require_sdk(sdk_root.as_ref(), plan.target)?;
         if opts.dry_run {
-            return format_export_plan(&app, &sdk_root, &manifest, &plan, opts.platforms.as_deref());
+            return format_export_plan(&app, sdk, &manifest, &plan, opts.platforms.as_deref());
         }
         let built =
-            build_export_package(&app, &sdk_root, &manifest, &plan, opts.platforms.as_deref())?;
+            build_export_package(&app, sdk, &manifest, &plan, opts.platforms.as_deref())?;
         return Ok(built.format_summary());
     }
     if opts.platforms.is_some() {
@@ -506,10 +530,10 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     }
 
     if opts.dry_run {
-        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None));
+        return Ok(format_app_plan(&app, sdk_root.as_ref(), &manifest, &plan, None));
     }
 
-    let built = execute_build(&app, &sdk_root, &manifest, &plan, false)?;
+    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, false)?;
     Ok(format_built_app_summary(&built))
 }
 
@@ -582,7 +606,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     if opts.dry_run {
         return Ok(format_app_plan(
             &app,
-            &sdk_root,
+            sdk_root.as_ref(),
             &manifest,
             &plan,
             Some(PlanRunOptions {
@@ -597,7 +621,7 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         ));
     }
 
-    let built = execute_build(&app, &sdk_root, &manifest, &plan, pair_only)?;
+    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, pair_only)?;
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, .. } => {
             launch_macos_app(

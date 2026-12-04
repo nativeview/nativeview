@@ -267,7 +267,7 @@ pub(crate) fn SiteFooter() -> Element {
                                                     nativeview_dioxus::table_attr_fn(move |tx, node| {
                                                         if is_hard {
                                                             tx.edit::<nativeview_web_html::HtmlDataAttrs>(node).entries(Some(
-                                                                nativeview_web_html::DataAttrList::from_pairs(vec![(
+                                                                &nativeview_web_html::DataAttrList::from_pairs(vec![(
                                                                     "data-nv-hard-nav".to_owned(),
                                                                     "true".to_owned(),
                                                                 )]),

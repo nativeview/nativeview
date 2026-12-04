@@ -4,7 +4,25 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
+## P0 — `v0.1.0` External Registry Bootstrap & Tag Cut ([docs/design/release-pipeline.md](./design/release-pipeline.md) §12)
+
+- [ ] **One-time external registry bootstrap & `v0.1.0-rc.1` → `v0.1.0` launch**: all code, manifests, packaging scripts, and `.github/workflows/release.yml` are landed on `main`; remaining manual org/registry setup steps before cutting `v0.1.0-rc.1`:
+  - Create public repos `github.com/nativeview/homebrew-tap` and `github.com/nativeview/nativeview-swift`, configure GitHub App `nativeview-release-bot` (`RELEASE_BOT_APP_ID`, `RELEASE_BOT_PRIVATE_KEY`), and create the tag-protected `release` GitHub Environment.
+  - Request temporary crates.io new-crate publish burst increase from `help@crates.io` for the 65 Wave 1 `nativeview-*` crates (at least 7 days before tagging).
+  - Bootstrap `@nativeview` org on npmjs.com, `io.github.nativeview` namespace + 4096-bit RSA GPG key on Sonatype Central Portal (`MAVEN_CENTRAL_*`, `GPG_SIGNING_KEY`, `GPG_PASSPHRASE`), and verified `nativeview.dev` publisher on pub.dev.
+  - Cut `v0.1.0-rc.1` to verify Stages 1–5 and idempotent re-runs across all 7 channels, transition crates.io / npm / pub.dev to tokenless OIDC Trusted Publishing and revoke bootstrap tokens, then push signed annotated tag `v0.1.0`.
+
+---
+
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
+
+- [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the remaining 5-tier zero-overhead pluggability roadmap (Rank 1 landed: `nativeview-physics` + core `ScrollPhysicsEngine` + `packages/modules/scroll-physics`):
+  - **Rank 2**: `InputInterceptor` / `DefaultAction` chains on `SurfaceRuntime` + unified zero-alloc `FocusTraversalPolicy` (unifying Tab, TV spatial D-pad, and roving focus; replacing 6 duplicated Tab loops).
+  - **Rank 3**: Unified `FrameTickRegistry` + `FrameWaker` wiring in `SurfaceRuntime` + cross-platform `VsyncPacer` trait.
+  - **Rank 4**: `MemoryPressureHub` (`MemoryTrimParticipant`) + generic `ResourceDecoder` / `AssetSource` in `packages/core/resources`.
+  - **Rank 5**: Multi-pointer capture (`[Option<(u32, NodeId)>; 4]`) + composable `GestureArena` / `GestureRecognizer` above `InteractionTracker`.
+  - **Rank 6**: Wire `LeafMeasureHook`, `DragPayloadContributor`, `LeafHitTestHook`, and multi-extension `TypedStyle::extension`.
+  - **Rank 7**: `FontSource` / `TextMeasurer` baseline+caret extension + Skia-free `nativeview-compositor` (`CompositorScene` + `ReplaySink`).
 
 - [ ] **Examples + Runnable Example Apps for Every Module Across Every Platform**
   - Every capability module under `packages/modules/*` MUST ship colocated runnable examples and platform-native example apps (`packages/modules/<cap>/example/`) covering every platform it supports (Web/WASM, Desktop Skia/macOS/Windows/Linux, iOS Simulator `.app`/`.appex`, Android Emulator APK, Windows 11, Flutter/RN where applicable) so anyone can test each module end-to-end on real OS runtimes.

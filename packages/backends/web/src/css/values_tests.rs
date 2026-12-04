@@ -107,7 +107,7 @@ fn ssr_emits_inset_and_multiple_shadows_and_rejects_non_finite_geometry() {
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    tx.edit::<Visual>(n).box_shadows(Some(BoxShadows::new(vec![drop, inner])));
+    tx.edit::<Visual>(n).box_shadows(Some(&BoxShadows::new(vec![drop, inner])));
     tx.commit_into(&mut changes);
     let mut web = crate::WebBackend::new();
     web.commit(&store, &changes).expect("commit");

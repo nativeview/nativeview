@@ -80,18 +80,18 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
         tx.edit::<LayoutTable>(n);
         tx.edit::<Typography>(n).color(Rgba::rgb(226, 232, 240));
         tx.edit::<Visual>(n)
-            .box_shadows(Some(BoxShadows::new(vec![BoxShadow::new(
+            .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
                 0.0,
                 4.0,
                 12.0,
                 Rgba::new(0, 0, 0, 64),
             )])))
-            .background_fill(Some(BackgroundFillRes(BackgroundFill::linear(
+            .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
                 90.0,
                 stops.to_vec(),
             ))));
         tx.edit::<GridLayout>(n)
-            .template_columns(Some(GridTracks::new(vec![
+            .template_columns(Some(&GridTracks::new(vec![
                 GridTrack::Px(120.0),
                 GridTrack::Fr(1.0),
             ])));
@@ -217,7 +217,7 @@ fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
                 let lbl_ref = format!("lbl-{}", i - 1);
                 tx.edit::<Accessibility>(n)
                     .role(Some(AriaRole::Button))
-                    .relations(Some(AriaRelations {
+                    .relations(Some(&AriaRelations {
                         labelled_by: lbl_ref,
                         ..Default::default()
                     }));

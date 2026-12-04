@@ -52,9 +52,9 @@ pub use session_hot_reload::HotReloadAction;
 pub use wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 #[cfg(target_arch = "wasm32")]
 pub use wasm_api::{
-    active_shell_count_raw, active_surface_ids_raw, remove_active_shell, set_hud_status,
-    start_surface_app_with_mode, AttachGuardsHook, BootReadyHook, MountHook, MountMode,
-    MountedSurface, PreBootSessionHook, SurfaceRuntimeHooks,
+    active_shell_count_raw, active_surface_ids_raw, mount_app, mount_app_with,
+    remove_active_shell, set_hud_status, start_surface_app_with_mode, AttachGuardsHook,
+    BootReadyHook, MountHook, MountMode, MountedSurface, PreBootSessionHook, SurfaceRuntimeHooks,
 };
 #[cfg(target_arch = "wasm32")]
 pub use wasm_controller::WebSurfaceController;

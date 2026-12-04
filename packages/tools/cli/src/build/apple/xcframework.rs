@@ -100,9 +100,10 @@ pub(crate) fn format_xcframework_plan(
     out
 }
 
-pub(crate) fn build_request_from_options_with_env(
+pub(crate) fn build_request_from_options_with_roots(
     opts: &XcframeworkOptions,
-    repo_root: &Path,
+    app_workspace_root: &Path,
+    sdk_root: &Path,
     cwd: &Path,
     env_target_dir: Option<&OsStr>,
 ) -> Result<Tier3BuildRequest, Tier3Error> {
@@ -112,16 +113,20 @@ pub(crate) fn build_request_from_options_with_env(
         .clone()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| opts.package.replace('-', "_"));
-    let target_dir =
-        cargo_env::resolve_target_dir_with_env(repo_root, cwd, opts.target_dir.clone(), env_target_dir);
-    let headers_dir = resolve_headers_dir(repo_root, opts.headers.clone());
+    let target_dir = cargo_env::resolve_target_dir_with_env(
+        app_workspace_root,
+        cwd,
+        opts.target_dir.clone(),
+        env_target_dir,
+    );
+    let headers_dir = resolve_headers_dir(sdk_root, opts.headers.clone());
     let xcframework_out = opts.xcframework.as_ref().map(|p| {
         if p.as_os_str().is_empty() || p == Path::new("auto") {
             target_dir.join("xcframework").join(format!("{lib_name}.xcframework"))
         } else if p.is_absolute() {
             p.clone()
         } else {
-            repo_root.join(p)
+            app_workspace_root.join(p)
         }
     });
 
@@ -137,24 +142,40 @@ pub(crate) fn build_request_from_options_with_env(
     })
 }
 
+pub(crate) fn build_request_from_options_with_env(
+    opts: &XcframeworkOptions,
+    repo_root: &Path,
+    cwd: &Path,
+    env_target_dir: Option<&OsStr>,
+) -> Result<Tier3BuildRequest, Tier3Error> {
+    build_request_from_options_with_roots(opts, repo_root, repo_root, cwd, env_target_dir)
+}
+
 pub(crate) fn run_xcframework_with_probe(
     opts: XcframeworkOptions,
     repo_root: &Path,
     probe: &dyn EnvironmentProbe,
 ) -> Result<String, String> {
     let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
-    run_xcframework_with_probe_and_cwd(opts, repo_root, &cwd, probe)
+    run_xcframework_with_roots(opts, repo_root, repo_root, &cwd, probe)
 }
 
-pub(crate) fn run_xcframework_with_probe_and_cwd(
+pub(crate) fn run_xcframework_with_roots(
     opts: XcframeworkOptions,
-    repo_root: &Path,
+    app_workspace_root: &Path,
+    sdk_root: &Path,
     cwd: &Path,
     probe: &dyn EnvironmentProbe,
 ) -> Result<String, String> {
     let env_target_dir = env::var_os("CARGO_TARGET_DIR");
-    let req = build_request_from_options_with_env(&opts, repo_root, cwd, env_target_dir.as_deref())
-        .map_err(|e| e.to_string())?;
+    let req = build_request_from_options_with_roots(
+        &opts,
+        app_workspace_root,
+        sdk_root,
+        cwd,
+        env_target_dir.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
     let issues = check_prerequisites(
         &req.targets,
         &req.toolchain,
@@ -179,7 +200,7 @@ pub(crate) fn run_xcframework_with_probe_and_cwd(
             step.target.spec().rust_triple
         );
         let status = Command::new(&step.program)
-            .current_dir(repo_root)
+            .current_dir(app_workspace_root)
             .args(&step.args)
             .envs(&step.env)
             .status()
@@ -205,7 +226,7 @@ pub(crate) fn run_xcframework_with_probe_and_cwd(
         }
         println!("==> Bundling XCFramework '{}'...", xcf.output_path.display());
         let status = Command::new(&xcf.program)
-            .current_dir(repo_root)
+            .current_dir(app_workspace_root)
             .args(&xcf.args)
             .status()
             .map_err(|e| format!("failed to spawn {}: {e}", xcf.program))?;
@@ -220,8 +241,19 @@ pub(crate) fn run_xcframework_with_probe_and_cwd(
 }
 
 pub(crate) fn cmd_xcframework(opts: XcframeworkOptions) {
-    let repo_root = cargo_env::find_workspace_root();
-    match run_xcframework_with_probe(opts, &repo_root, &SystemProbe) {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let env_sdk = env::var("NV_SDK_ROOT").ok();
+    let meta = cargo_env::load_cargo_metadata(None).ok();
+    let app_workspace_root = meta
+        .as_ref()
+        .map(|m| m.workspace_root.clone())
+        .unwrap_or_else(cargo_env::find_workspace_root);
+    let sdk_root = meta
+        .as_ref()
+        .and_then(|m| cargo_env::resolve_sdk_root(None, env_sdk.as_deref(), m, &cwd, &cwd).ok())
+        .map(|sdk| sdk.0)
+        .unwrap_or_else(|| app_workspace_root.clone());
+    match run_xcframework_with_roots(opts, &app_workspace_root, &sdk_root, &cwd, &SystemProbe) {
         Ok(report) => print!("{report}"),
         Err(err) => {
             eprintln!("error: {err}");

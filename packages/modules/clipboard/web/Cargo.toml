@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Browser Web Clipboard provider (NV_MOD_CLIPBOARD_SERVICE_ID) with shadow buffer, copy/paste listeners, and async navigator.clipboard.readText() completion"
+publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

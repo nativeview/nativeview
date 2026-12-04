@@ -475,7 +475,7 @@ fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
         tx.edit::<Interaction>(btn_b)
             .focusable(true)
             .tab_index(Some(0))
-            .state_rules(Some(focus_rules));
+            .state_rules(Some(&focus_rules));
 
         let btn_c = tx.create();
         tx.edit::<Layout>(btn_c)

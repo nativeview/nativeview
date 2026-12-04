@@ -149,7 +149,7 @@ pub fn check_prerequisites(
                 issues.push(PrerequisiteIssue {
                     kind: MissingPrerequisite::AbiHeader,
                     summary: format!("generated C ABI header not found at '{}'", header_path.display()),
-                    remediation: "Run: cargo run --locked -p nativeview-cli -- codegen abi".into(),
+                    remediation: "Run: cargo run --locked -p nativeview-xtask -- codegen abi (or `nv sdk install` for prebuilt SDK headers)".into(),
                 });
             }
         }

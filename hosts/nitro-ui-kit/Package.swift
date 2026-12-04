@@ -1,13 +1,18 @@
 // swift-tools-version: 6.0
 // Shared `@nativeview/nitro-ui` bare SwiftPM host kit (zero React Native Fabric).
 // Populated with staged `ios/nv-host/` + `ios/NvRuntime.xcframework` by `nv build --kit nitro-ui`.
-// At npm pack time, `scripts/publish-npm.sh` stamps `.binaryTarget(name: "NvRuntime", url:checksum:)`.
+// At npm pack time, `scripts/publish-npm.sh` rewrites the NvRuntime binary target below to a release URL and checksum.
 
 import Foundation
 import PackageDescription
 
+let packageDirURL = URL(fileURLWithPath: Context.packageDirectory)
 let hasNitrogenApple = FileManager.default.fileExists(
-  atPath: URL(fileURLWithPath: Context.packageDirectory).appendingPathComponent("nitrogen/generated/apple").path)
+  atPath: packageDirURL.appendingPathComponent("nitrogen/generated/apple").path)
+let scopedNitroCorePath = packageDirURL.appendingPathComponent("../../nitro-core").standardizedFileURL.path
+let nitroCorePackagePath = FileManager.default.fileExists(atPath: scopedNitroCorePath)
+  ? "../../nitro-core"
+  : "../nitro-core"
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)), .define("NDEBUG", .when(configuration: .release)),
 ]
@@ -57,7 +62,7 @@ let package = Package(
     .library(name: "NativeViewHost", targets: hasNitrogenApple ? ["NativeViewHostCxx", "NativeViewHostAutolinking", "NativeViewHost"] : ["NativeViewHost"]),
     .library(name: "NativeViewAppleHost", targets: ["NativeViewAppleHost"]),
   ],
-  dependencies: hasNitrogenApple ? [.package(path: "../nitro-core")] : [],
+  dependencies: hasNitrogenApple ? [.package(path: nitroCorePackagePath)] : [],
   targets: targets,
   cxxLanguageStandard: .cxx20
 )

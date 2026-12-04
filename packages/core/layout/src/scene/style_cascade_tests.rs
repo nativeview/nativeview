@@ -34,7 +34,7 @@ fn set<V: nativeview_store::ScalarField>(
 
 fn media(tx: &mut Transaction<'_>, id: NodeId, query: MediaQuery, patch: RowPatch) {
     tx.edit::<Responsive>(id)
-        .rules(Some(ResponsiveRules::new(vec![ResponsiveRule { query, patch }])));
+        .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule { query, patch }])));
 }
 
 /// A `w x h` box that never shrinks (scroll content keeps its size).
@@ -90,7 +90,7 @@ fn stacking_style_box_equals_effective_box_for_every_cascade_input() {
         tx.set_resource(
             hover,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 set(Layout::DISPLAY, Display::None),
             )])),
@@ -98,7 +98,7 @@ fn stacking_style_box_equals_effective_box_for_every_cascade_input() {
         let c = sized(tx, 300.0, 100.0);
         tx.edit::<Layout>(c).container_type(ContainerType::InlineSize);
         let queried = sized(tx, 10.0, 10.0);
-        tx.edit::<Responsive>(queried).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(queried).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::max_width(479), set(Layout::POSITION, Position::Relative)),
             ContainerRule::new(ContainerQuery::max_width(479), set(Layout::DISPLAY, Display::Grid)),
         ])));
@@ -147,7 +147,7 @@ fn hit_test_plan_key_changes_only_with_responsive_resolution() {
             .width(Length::percent(50.0))
             .container_type(ContainerType::InlineSize);
         let queried = sized(tx, 10.0, 10.0);
-        tx.edit::<Responsive>(queried).container_rules(Some(ContainerRules::new(vec![
+        tx.edit::<Responsive>(queried).container_rules(Some(&ContainerRules::new(vec![
             ContainerRule::new(ContainerQuery::min_width(400), set(Layout::POSITION, Position::Relative)),
         ])));
         tx.set_children(c, &[queried]);

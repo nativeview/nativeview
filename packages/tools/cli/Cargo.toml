@@ -3,6 +3,12 @@ name = "nativeview-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Developer CLI (`nv`) for Native View Engine: dev hot-reload, builds, pairing, SDK management, app scaffolding, and docs."
+keywords = ["cli", "gui", "cross-platform", "nativeview", "hot-reload"]
+categories = ["command-line-utilities", "development-tools", "gui"]
 
 [lib]
 name = "nativeview_cli"
@@ -27,55 +33,16 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
-nativeview-dioxus = { workspace = true }
-dioxus-core = { workspace = true }
 nativeview-codegen = { workspace = true }
-# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)
-nativeview-adaptive-paint = { workspace = true }
-nativeview-app-scene = { workspace = true }
-nativeview-blur = { workspace = true }
-nativeview-camera = { workspace = true }
-nativeview-canvas = { workspace = true }
-nativeview-charts = { workspace = true }
-nativeview-clipboard = { workspace = true }
-nativeview-date-text = { workspace = true }
-nativeview-desktop-menu = { workspace = true }
-nativeview-filesystem = { workspace = true }
-nativeview-gauge = { workspace = true }
-nativeview-haptics = { workspace = true }
-nativeview-image = { workspace = true }
-nativeview-linking = { workspace = true }
-nativeview-media-fit = { workspace = true }
-nativeview-progress = { workspace = true }
-nativeview-secure-store = { workspace = true }
-nativeview-svg = { workspace = true }
-nativeview-system-env = { workspace = true }
-nativeview-text-input = { workspace = true }
-nativeview-toggle = { workspace = true }
-nativeview-video = { workspace = true }
-nativeview-webview = { workspace = true }
-nativeview-widgets = { workspace = true }
-# end capability modules
 nativeview-wire = { workspace = true, features = ["client", "server"] }
-nativeview-backend-headless = { workspace = true }
-nativeview-layout = { workspace = true }
-nativeview-backend-skia = { workspace = true }
-nativeview-backend-web = { workspace = true }
 nativeview-mdx = { workspace = true }
-nativeview-bench-schema = { workspace = true }
-nativeview-progress-schema = { workspace = true }
-nativeview-scaffold = { workspace = true }
-
-[build-dependencies]
-toml = { workspace = true }
+nativeview-clipboard = { workspace = true }
+nativeview-linking = { workspace = true }
+nativeview-system-env = { workspace = true }
 
 [dev-dependencies]
+nativeview-backend-headless = { workspace = true }
 nativeview-test-support = { workspace = true }
-criterion = { workspace = true }
-
-[[bench]]
-name = "rsx_diff_bench"
-harness = false
 
 [lints]
 workspace = true

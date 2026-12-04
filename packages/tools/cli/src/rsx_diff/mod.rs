@@ -14,7 +14,7 @@
 //!   (`key`/`test_id`), structural or syntax change, and for theme tokens or non-scalar columns.
 
 pub(crate) mod attrs;
-pub(crate) mod cache;
+pub mod cache;
 pub(crate) mod eval;
 mod lexer;
 mod matcher;
@@ -31,8 +31,8 @@ mod tests;
 
 use nativeview_engine::HotPatchMsg;
 
-pub use cache::RsxWatchCache;
-use patch::TypedRsxPatch;
+pub use cache::{Baseline, RsxWatchCache};
+pub use patch::TypedRsxPatch;
 
 /// Classification of a watched `.rs` file save for 2-tier hot reload.
 #[derive(Debug, Clone, PartialEq)]

@@ -3,6 +3,7 @@ name = "nativeview-skia-shell"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 [[bin]]
 name = "nativeview-skia-shell"
@@ -29,6 +30,7 @@ nativeview-gauge-skia = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-motion-skia = { workspace = true }
 nativeview-progress-skia = { workspace = true }
+nativeview-scroll-physics = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
 nativeview-engine = { workspace = true }

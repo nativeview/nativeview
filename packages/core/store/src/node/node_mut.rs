@@ -169,10 +169,10 @@ impl<'a> NodeMut<'a> {
     pub fn set_resource<T: NvTable, R: FlatResource>(
         &mut self,
         prop: ResProp<T, R>,
-        value: Option<R>,
+        value: Option<&R>,
     ) -> &mut Self {
         let mut w = writer_at_typed::<T>(self.store, self.index);
-        w.put_resource(prop.word as usize, value.as_ref());
+        w.put_resource(prop.word as usize, value);
         if prop.explicit_bit != u8::MAX {
             w.set_explicit_bit(prop.explicit_bit as u32, prop.field_effects);
         }

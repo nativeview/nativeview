@@ -17,7 +17,7 @@ fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
         println!("cargo:rerun-if-changed={}", hdr.display());
         if !Path::new(hdr).is_file() {
             return Err(format!(
-                "missing generated C11 header `{}`; run `cargo run --locked -p nativeview-cli -- codegen abi` first",
+                "missing generated C11 header `{}`; run `cargo run --locked -p nativeview-xtask -- codegen abi` first",
                 hdr.display()
             )
             .into());

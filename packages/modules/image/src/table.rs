@@ -159,7 +159,7 @@ impl ImageRow {
     /// Writes all fields of `self` onto `node`'s [`Image`] row inside `tx`.
     pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
         tx.edit::<Image>(node)
-            .src(row.src.clone())
+            .src(row.src.as_ref())
             .alt(&row.alt)
             .fit(row.fit)
             .sampling(row.sampling)
@@ -198,7 +198,7 @@ mod tests {
             tx.set_children(NodeId::ROOT, &[n]);
             let src = ImageSrc::Url("https://example.com/a.png".into());
             tx.edit::<Image>(n)
-                .src(Some(src))
+                .src(Some(&src))
                 .alt("logo")
                 .fit(ImageFit::Contain)
                 .intrinsic_width(Some(320))

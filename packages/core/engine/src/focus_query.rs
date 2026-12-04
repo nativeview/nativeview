@@ -79,7 +79,8 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
     oracle: &O,
     id: NodeId,
 ) -> bool {
-    is_focusable_self(store, id)
+    store.is_connected(id)
+        && is_focusable_self(store, id)
         && !oracle.is_subtree_display_none(store, id)
         && !is_subtree_closed_overlay(store, id)
         && !is_subtree_disabled(store, id)
@@ -240,5 +241,37 @@ mod tests {
         tx.commit_into(&mut changes);
         assert!(!is_text_entry_node(&store, text_host));
         assert!(!is_composite_aria_group(&store, roving));
+    }
+
+    #[test]
+    fn detached_live_node_is_not_focusable_until_connected() {
+        use nativeview_tables::semantics::StaticSemanticOracle;
+
+        let mut store = NodeStore::new();
+        let mut changes = nativeview_store::ChangeSet::default();
+        let btn = {
+            let mut tx = store.tx();
+            let b = tx.create();
+            tx.edit::<Interaction>(b).focusable(true).tab_index(Some(0));
+            tx.commit_into(&mut changes);
+            b
+        };
+        assert!(store.is_live(btn) && !store.is_connected(btn));
+        assert!(!is_focusable_node(&store, &StaticSemanticOracle, btn));
+
+        {
+            let mut tx = store.tx();
+            tx.set_children(NodeId::ROOT, &[btn]);
+            tx.commit_into(&mut changes);
+        }
+        assert!(is_focusable_node(&store, &StaticSemanticOracle, btn));
+
+        {
+            let mut tx = store.tx();
+            tx.detach_child(btn);
+            tx.commit_into(&mut changes);
+        }
+        assert!(store.is_live(btn) && !store.is_connected(btn));
+        assert!(!is_focusable_node(&store, &StaticSemanticOracle, btn));
     }
 }

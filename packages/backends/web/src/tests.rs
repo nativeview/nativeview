@@ -39,14 +39,14 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     }
     tx.edit::<Interaction>(card1)
         .cursor(CursorKind::Pointer)
-        .state_rules(Some(StateRules(
+        .state_rules(Some(&StateRules(
             vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 RowPatch::new().bg(ColorRgba::rgb(30, 64, 175)),
             )]
             .into(),
         )));
-    tx.edit::<Responsive>(card1).rules(Some(ResponsiveRules(
+    tx.edit::<Responsive>(card1).rules(Some(&ResponsiveRules(
         vec![ResponsiveRule::new(
             MediaQuery::expanded(),
             RowPatch::new().gap(24.0),
@@ -1316,10 +1316,10 @@ fn patch_css_emits_single_side_padding_margin_logical_combo_overflow_axes_and_ne
             ]));
             let hover_patch = RowPatch::new().background_fill_id(grad_id);
             let media_patch = RowPatch::new().with_res_id(GridLayout::TEMPLATE_COLUMNS, tracks_id);
-            scope.tx().edit::<Interaction>(n).state_rules(Some(StateRules::new(vec![
+            scope.tx().edit::<Interaction>(n).state_rules(Some(&StateRules::new(vec![
                 StateStyleRule::new(InteractionState::HOVER, hover_patch),
             ])));
-            scope.tx().edit::<Responsive>(n).rules(Some(ResponsiveRules::new(vec![
+            scope.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![
                 ResponsiveRule {
                     query: MediaQuery::min_width(900),
                     patch: media_patch,

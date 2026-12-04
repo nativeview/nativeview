@@ -51,7 +51,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
                 .role(Some(AriaRole::Button))
                 .label(&format!("Action {i}"));
             if i == 0 {
-                tx.edit::<Accessibility>(n).relations(Some(AriaRelations {
+                tx.edit::<Accessibility>(n).relations(Some(&AriaRelations {
                     controls: "main-scroll".into(),
                     ..AriaRelations::default()
                 }));

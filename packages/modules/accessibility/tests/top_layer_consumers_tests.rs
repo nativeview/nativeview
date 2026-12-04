@@ -100,7 +100,7 @@ fn fixture(aria_hidden_wrap: bool) -> Fixture {
         tx.set_resource(
             wrap,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 hide,
             )])),

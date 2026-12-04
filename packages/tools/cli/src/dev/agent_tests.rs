@@ -16,7 +16,7 @@ use nativeview_engine::HotPatchMsg;
 use nativeview_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
-use crate::cargo_env::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
+use super::diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
 use crate::cargo_env::{app_context::collect_transitive_path_deps, parse_cargo_metadata};
 use super::control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
 use super::session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};

@@ -1,0 +1,35 @@
+[package]
+name = "nativeview-scroll-physics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pluggable, zero-allocation scroll physics engine, composable ScrollBehavior decorators, platform presets, and per-container nv.scroll_physics overrides."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "scroll", "physics", "ui", "cross-platform"]
+categories = ["gui", "rendering", "simulation"]
+
+[dependencies]
+nativeview-layout = { workspace = true }
+nativeview-physics = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-backend-skia = { workspace = true }
+nativeview-backend-skia-desktop = { workspace = true }
+winit = { workspace = true }
+
+[dev-dependencies]
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-test-support = { workspace = true }
+
+[[bench]]
+name = "scroll_physics_bench"
+harness = false
+
+[lints]
+workspace = true

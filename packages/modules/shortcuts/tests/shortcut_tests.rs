@@ -237,7 +237,7 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nv02_wire() {
         let mut tx = src.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Shortcuts>(n).bindings(Some(bindings));
+        tx.edit::<Shortcuts>(n).bindings(Some(&bindings));
         tx.commit_into(&mut changes);
         n
     };

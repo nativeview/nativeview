@@ -69,7 +69,7 @@ fn bench_shortcuts(c: &mut Criterion) {
         let mut tx = store.tx();
         let host = tx.create();
         let res = ShortcutBindings::new(packed);
-        tx.edit::<Shortcuts>(host).bindings(Some(res));
+        tx.edit::<Shortcuts>(host).bindings(Some(&res));
         tx.set_children(NodeId::ROOT, &[host]);
         tx.commit_into(&mut changes);
     }

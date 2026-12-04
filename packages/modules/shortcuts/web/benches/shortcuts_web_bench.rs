@@ -33,7 +33,7 @@ mod native {
         let mut tx = store.tx();
         let host = tx.create();
         tx.edit::<Shortcuts>(host)
-            .bindings(Some(ShortcutBindings::new(packed)));
+            .bindings(Some(&ShortcutBindings::new(packed)));
         tx.set_children(NodeId::ROOT, &[host]);
         tx.commit_into(&mut changes);
 

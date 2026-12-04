@@ -44,7 +44,7 @@ fn render(scale: f32) -> RgbaImage {
                 .margin_left(Length::points(left))
                 .margin_top(Length::points(4.0));
             tx.edit::<Svg>(node)
-                .picture(Some(SvgPicture::from_paths(24.0, 24.0, &[FRAME])))
+                .picture(Some(&SvgPicture::from_paths(24.0, 24.0, &[FRAME])))
                 .tint(Some(tint));
         }
         tx.commit_into(&mut changes);

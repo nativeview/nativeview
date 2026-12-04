@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Framework-agnostic host runtime for NV: zero-copy NvSceneView publication, LaidOutScene orchestration, WakeBridge, FrameTickHook, and single-entry C ABI"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [lib]
 name = "nv_runtime"
@@ -39,10 +44,6 @@ harness = false
 
 [[bench]]
 name = "box_kinds_bench"
-harness = false
-
-[[bench]]
-name = "input_dispatch_bench"
 harness = false
 
 [dev-dependencies]

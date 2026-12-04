@@ -417,7 +417,7 @@ mod tests {
                 .element(Some(SemanticElement::Dialog))
                 .open(true);
             tx.edit::<HtmlDataAttrs>(dialog_n)
-                .entries(Some(DataAttrList::from_pairs(vec![(
+                .entries(Some(&DataAttrList::from_pairs(vec![(
                     "data-state".into(),
                     "open".into(),
                 )])));

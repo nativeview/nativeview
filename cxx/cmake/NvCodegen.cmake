@@ -15,7 +15,7 @@
 
 include_guard(GLOBAL)
 
-option(NV_SKIP_CODEGEN "Skip automatic nativeview-cli ABI codegen during CMake configure" OFF)
+option(NV_SKIP_CODEGEN "Skip automatic nativeview-xtask ABI codegen during CMake configure" OFF)
 
 function(_nv_detect_prebuilt_codegen_sdk repo_root out_is_prebuilt out_sdk_root)
   set(_candidates "${repo_root}")
@@ -51,7 +51,7 @@ function(nv_ensure_abi_codegen)
 
   _nv_detect_prebuilt_codegen_sdk("${_nv_repo_root}" _nv_prebuilt_sdk _nv_detected_sdk_root)
   if(_nv_prebuilt_sdk)
-    set(NV_SKIP_CODEGEN ON CACHE BOOL "Skip automatic nativeview-cli ABI codegen during CMake configure" FORCE)
+    set(NV_SKIP_CODEGEN ON CACHE BOOL "Skip automatic nativeview-xtask ABI codegen during CMake configure" FORCE)
     set(_nv_prebuilt_core_headers
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_abi.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h"
@@ -194,9 +194,9 @@ function(nv_ensure_abi_codegen)
       "${_nv_repo_root}/packages/core/hybrid-spec/src/*.rs"
       "${_nv_repo_root}/packages/core/codegen/src/*.rs"
       "${_nv_repo_root}/packages/core/codegen/templates/*"
-      "${_nv_repo_root}/packages/tools/cli/build.rs"
-      "${_nv_repo_root}/packages/tools/cli/src/codegen/*.rs"
-      "${_nv_repo_root}/packages/tools/cli/src/policy_registry.rs"
+      "${_nv_repo_root}/packages/tools/xtask/build.rs"
+      "${_nv_repo_root}/packages/tools/xtask/src/codegen/*.rs"
+      "${_nv_repo_root}/packages/tools/xtask/src/policy_registry.rs"
     )
     foreach(_src IN LISTS _nv_abi_sources)
       if("${_src}" IS_NEWER_THAN "${_nv_stamp}")
@@ -218,21 +218,21 @@ function(nv_ensure_abi_codegen)
     if(NOT _nv_cargo_bin)
       message(FATAL_ERROR
         "NV generated host ABI headers need regeneration (${_nv_reason}), "
-        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-cli -- codegen abi' "
+        "but 'cargo' was not found. Run 'cargo run --locked -p nativeview-xtask -- codegen abi' "
         "from ${_nv_repo_root} or pass -DNV_SKIP_CODEGEN=ON."
       )
     endif()
 
-    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-cli -- codegen abi' (${_nv_reason})")
+    message(STATUS "NV codegen: running 'cargo run --locked -p nativeview-xtask -- codegen abi' (${_nv_reason})")
     execute_process(
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-cli -- codegen abi
+      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi
       WORKING_DIRECTORY "${_nv_repo_root}"
       RESULT_VARIABLE _nv_codegen_rc
     )
     if(NOT _nv_codegen_rc EQUAL 0)
       message(FATAL_ERROR
         "Automatic NV ABI codegen failed with exit code ${_nv_codegen_rc}. "
-        "Run 'cargo run --locked -p nativeview-cli -- codegen abi' manually to inspect."
+        "Run 'cargo run --locked -p nativeview-xtask -- codegen abi' manually to inspect."
       )
     endif()
     file(TOUCH "${_nv_stamp}")
@@ -240,7 +240,7 @@ function(nv_ensure_abi_codegen)
 
   if(_nv_cargo_bin AND NOT TARGET nv_codegen_abi)
     add_custom_target(nv_codegen_abi
-      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-cli -- codegen abi
+      COMMAND "${_nv_cargo_bin}" run --locked -p nativeview-xtask -- codegen abi
       COMMAND "${CMAKE_COMMAND}" -E touch "${_nv_stamp}"
       WORKING_DIRECTORY "${_nv_repo_root}"
       COMMENT "Regenerating NV host ABI / table / XXH64 vector files"

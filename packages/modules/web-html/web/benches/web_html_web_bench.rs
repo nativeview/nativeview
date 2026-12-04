@@ -38,7 +38,7 @@ mod native {
             tx.edit::<HtmlInvoker>(n)
                 .popover_target("menu-popover")
                 .command("toggle-popover");
-            tx.edit::<HtmlDataAttrs>(n).entries(Some(data_attrs.clone()));
+            tx.edit::<HtmlDataAttrs>(n).entries(Some(&data_attrs));
             if i % 4 == 0 {
                 tx.edit::<WebHtml>(n).tag("section").html("<span>ok</span>");
             }

@@ -9,13 +9,39 @@ pub(crate) mod build;
 pub(crate) mod check;
 pub(crate) mod dev;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
+
+use crate::manifest::NvManifest;
+
+const DEFAULT_DOCS_CONTENT: &str = "docs/content";
+
+fn apply_manifest_docs_defaults(
+    content: PathBuf,
+    site_package: Option<String>,
+) -> (PathBuf, Option<String>) {
+    let Ok(manifest) = NvManifest::load_for_dir(Path::new(".")) else {
+        return (content, site_package);
+    };
+    let Some(docs) = manifest.docs else {
+        return (content, site_package);
+    };
+    let resolved_content = if content == Path::new(DEFAULT_DOCS_CONTENT)
+        && let Some(configured) = docs.content
+    {
+        PathBuf::from(configured)
+    } else {
+        content
+    };
+    let resolved_pkg = site_package.or(docs.site_package);
+    (resolved_content, resolved_pkg)
+}
 
 #[derive(Subcommand, Debug, Clone)]
 pub(crate) enum DocsAction {
     /// Validate frontmatter, internal links, heading anchors, _meta.toml manifests, and LiveDemo IDs.
+    #[command(alias = "validate")]
     Check {
         /// Path to the documentation content directory.
         #[arg(long, default_value = "docs/content")]
@@ -59,6 +85,7 @@ pub(crate) enum DocsAction {
         site_package: Option<String>,
     },
     /// Build once, serve over HTTP, watch docs/content/, and incrementally rebuild on change.
+    #[command(alias = "serve")]
     Dev {
         /// Path to the documentation content directory.
         #[arg(long, default_value = "docs/content")]
@@ -81,7 +108,10 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             content,
             site_package,
             generic,
-        } => check::run_check(&content, site_package.as_deref(), generic),
+        } => {
+            let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
+            check::run_check(&content, site_package.as_deref(), generic)
+        }
         DocsAction::Build {
             content,
             out,
@@ -91,22 +121,28 @@ pub(crate) fn cmd_docs(action: DocsAction) {
             web_shell_dist,
             with_examples,
             site_package,
-        } => build::run_build(&build::BuildOptions {
-            content,
-            out,
-            base_path,
-            site_url,
-            skip_wasm,
-            web_shell_dist,
-            with_examples,
-            site_package,
-        }),
+        } => {
+            let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
+            build::run_build(&build::BuildOptions {
+                content,
+                out,
+                base_path,
+                site_url,
+                skip_wasm,
+                web_shell_dist,
+                with_examples,
+                site_package,
+            })
+        }
         DocsAction::Dev {
             content,
             port,
             skip_wasm,
             site_package,
-        } => dev::run_dev(&content, port, skip_wasm, site_package),
+        } => {
+            let (content, site_package) = apply_manifest_docs_defaults(content, site_package);
+            dev::run_dev(&content, port, skip_wasm, site_package)
+        }
     };
 
     if let Err(err) = result {

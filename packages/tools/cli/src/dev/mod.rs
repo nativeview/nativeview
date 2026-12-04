@@ -11,6 +11,7 @@ use crossbeam_channel::{bounded, unbounded, Sender};
 use nativeview_cli::manifest::NvManifest;
 
 pub(crate) mod control;
+mod diag;
 pub(crate) mod session;
 pub(crate) mod settle;
 mod skia;
@@ -20,7 +21,8 @@ mod watch_loop;
 mod web;
 pub(crate) mod ws;
 
-use crate::cargo_env::{self, diag as cargo_diag, AppSelector};
+use crate::cargo_env::{self, AppSelector};
+use diag as cargo_diag;
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
 use crate::rsx_diff;
 use crate::web_shell::WebShellToolchain;
@@ -77,7 +79,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         app_path: opts.app_path.clone(),
         package: opts.package.clone(),
     };
-    let (app, sdk_root) = cargo_env::resolve_app_and_sdk(
+    let (app, sdk_root) = cargo_env::resolve_app_and_optional_sdk(
         &selector,
         opts.sdk_root.as_deref(),
         &cwd,
@@ -87,13 +89,19 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+    if opts.skia && sdk_root.is_none() {
+        eprintln!(
+            "error: `nv dev --skia` requires an NV SDK root (run `nv sdk install`, pass --sdk-root <DIR>, or set NV_SDK_ROOT)"
+        );
+        std::process::exit(1);
+    }
     let manifest = NvManifest::load_for_dir(&app.manifest_dir).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
     let web_topology = web::resolve_dev_web_topology(
         &app,
-        &sdk_root,
+        sdk_root.as_ref(),
         &manifest,
         opts.web,
         opts.no_web,
@@ -116,7 +124,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             excluded_dirs.push(canon);
         }
     }
-    let session_root = app.dev_session_root(&sdk_root);
+    let session_root = app.dev_session_root(sdk_root.as_ref());
 
     let ws_port_req = if opts.auto_ports { 0 } else { opts.port };
     let web_port_req = if opts.auto_ports { 0 } else { opts.web_port };
@@ -260,7 +268,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 match web::rebuild_dev_web(
                     &web_topology_for_build,
                     &app_for_build,
-                    &sdk_for_build,
+                    sdk_for_build.as_ref(),
                     &manifest_for_build,
                     &web_toolchain_slot,
                     &web_lock,
@@ -414,7 +422,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         move || match web::rebuild_dev_web(
             &web_topology_for_sync,
             &app_for_sync,
-            &sdk_for_sync,
+            sdk_for_sync.as_ref(),
             &manifest_for_sync,
             &web_toolchain_slot,
             &web_lock,
@@ -455,9 +463,10 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             std::process::exit(1);
         }
         let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let sdk_for_skia = sdk_root.as_ref().expect("validated sdk_root for --skia");
         let preview_res = run_skia_shell_subprocess(
             &app,
-            &sdk_root,
+            sdk_for_skia,
             &manifest,
             &live_dylib,
             &client_ws_url,

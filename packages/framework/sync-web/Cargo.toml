@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nativeview-sync + nativeview-wire-core to nativeview-sync-dioxus RoomHandle."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
+categories = ["web-programming", "gui"]
 
 [dependencies]
 nativeview-sync = { workspace = true }

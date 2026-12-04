@@ -47,3 +47,181 @@ fn children_dropped_by_set_children_or_detach_child_are_touched() {
     assert!(effects_of(&changes, d).is_some(), "detach_child touches the child");
     assert_eq!(store.children(NodeId::ROOT), &[a, c]);
 }
+
+#[test]
+fn connected_tracks_root_reachability_across_attach_detach_move_and_remove() {
+    let mut store = NodeStore::new();
+    assert!(store.is_live(NodeId::ROOT));
+    assert!(store.is_connected(NodeId::ROOT));
+    assert!(!store.is_connected(NodeId::NULL));
+
+    // Newly created non-root nodes start live but disconnected, even when linked to each other.
+    let (branch, mid, leaf, sibling) = {
+        let mut tx = store.tx();
+        let branch = tx.create();
+        let mid = tx.create();
+        let leaf = tx.create();
+        let sibling = tx.create();
+        tx.set_children(branch, &[mid]);
+        tx.set_children(mid, &[leaf]);
+        assert!(tx.store().is_live(branch) && !tx.store().is_connected(branch));
+        assert!(tx.store().is_live(mid) && !tx.store().is_connected(mid));
+        assert!(tx.store().is_live(leaf) && !tx.store().is_connected(leaf));
+        tx.commit_into(&mut ChangeSet::default());
+        (branch, mid, leaf, sibling)
+    };
+    for n in [branch, mid, leaf, sibling] {
+        assert!(store.is_live(n));
+        assert!(!store.is_connected(n));
+    }
+
+    // Attaching `branch` under ROOT connects the entire subtree recursively.
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[branch, sibling]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    for n in [NodeId::ROOT, branch, mid, leaf, sibling] {
+        assert!(store.is_connected(n), "{n:?} should be connected");
+    }
+
+    // Detaching `branch` keeps the whole subtree live but clears `is_connected` recursively.
+    {
+        let mut tx = store.tx();
+        tx.detach_child(branch);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    assert!(store.is_connected(NodeId::ROOT));
+    assert!(store.is_connected(sibling));
+    for n in [branch, mid, leaf] {
+        assert!(store.is_live(n), "{n:?} stays live after detach");
+        assert!(!store.is_connected(n), "{n:?} must be disconnected after detach");
+    }
+
+    // Re-attaching via `insert_child` restores `is_connected` recursively.
+    {
+        let mut tx = store.tx();
+        tx.insert_child(sibling, 0, branch);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    for n in [branch, mid, leaf, sibling] {
+        assert!(store.is_connected(n), "{n:?} must reconnect on insert_child");
+    }
+
+    // Promoting `mid` directly onto `sibling` while dropping `branch` keeps `mid` and `leaf`
+    // connected while disconnecting `branch`.
+    {
+        let mut tx = store.tx();
+        tx.set_children(sibling, &[mid]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    assert!(store.is_live(branch) && !store.is_connected(branch));
+    assert!(store.is_connected(mid) && store.is_connected(leaf));
+
+    // Moving a connected subtree into a disconnected parent disconnects the entire subtree.
+    {
+        let mut tx = store.tx();
+        tx.insert_child(branch, 0, mid);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    for n in [branch, mid, leaf] {
+        assert!(store.is_live(n) && !store.is_connected(n));
+    }
+
+    // Re-attach then remove: removed nodes are neither live nor connected, and slot reuse starts disconnected.
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[sibling, branch]);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    assert!(store.is_connected(branch) && store.is_connected(mid) && store.is_connected(leaf));
+    {
+        let mut tx = store.tx();
+        tx.remove(branch);
+        tx.commit_into(&mut ChangeSet::default());
+    }
+    for n in [branch, mid, leaf] {
+        assert!(!store.is_live(n));
+        assert!(!store.is_connected(n));
+    }
+    let recycled = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.commit_into(&mut ChangeSet::default());
+        n
+    };
+    assert!(store.is_live(recycled));
+    assert!(!store.is_connected(recycled));
+}
+
+#[test]
+fn wire_round_trip_preserves_connected_flags() {
+    use nativeview_store::wire::{WireDecoder, WireEncoder};
+
+    let mut src = NodeStore::new();
+    let mut rep = NodeStore::replica();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut changes = ChangeSet::default();
+    let mut rep_changes = ChangeSet::default();
+    let mut buf = Vec::new();
+
+    // Frame 1: mix of connected subtree and detached live subtree.
+    let (conn_parent, conn_child, det_parent, det_child) = {
+        let mut tx = src.tx();
+        let cp = tx.create();
+        let cc = tx.create();
+        let dp = tx.create();
+        let dc = tx.create();
+        tx.set_children(cp, &[cc]);
+        tx.set_children(dp, &[dc]);
+        tx.set_children(NodeId::ROOT, &[cp]);
+        tx.commit_into(&mut changes);
+        (cp, cc, dp, dc)
+    };
+    enc.encode(&src, &changes, &mut buf);
+    {
+        let mut tx = rep.tx();
+        dec.apply(&mut tx, &buf).expect("frame 1");
+        tx.commit_into(&mut rep_changes);
+    }
+    for n in [NodeId::ROOT, conn_parent, conn_child, det_parent, det_child] {
+        assert_eq!(rep.is_connected(n), src.is_connected(n), "frame 1 mismatch for {n:?}");
+    }
+    assert!(rep.is_connected(NodeId::ROOT));
+    assert!(rep.is_connected(conn_parent) && rep.is_connected(conn_child));
+    assert!(!rep.is_connected(det_parent) && !rep.is_connected(det_child));
+
+    // Frame 2: swap which subtree is connected under ROOT.
+    {
+        let mut tx = src.tx();
+        tx.set_children(NodeId::ROOT, &[det_parent]);
+        tx.commit_into(&mut changes);
+    }
+    buf.clear();
+    enc.encode(&src, &changes, &mut buf);
+    {
+        let mut tx = rep.tx();
+        dec.apply(&mut tx, &buf).expect("frame 2");
+        tx.commit_into(&mut rep_changes);
+    }
+    for n in [NodeId::ROOT, conn_parent, conn_child, det_parent, det_child] {
+        assert_eq!(rep.is_connected(n), src.is_connected(n), "frame 2 mismatch for {n:?}");
+    }
+    assert!(!rep.is_connected(conn_parent) && !rep.is_connected(conn_child));
+    assert!(rep.is_connected(det_parent) && rep.is_connected(det_child));
+
+    // Keyframe encode_full into a brand-new replica preserves exact connectivity.
+    let mut full_rep = NodeStore::replica();
+    let mut full_dec = WireDecoder::default();
+    buf.clear();
+    enc.encode_full(&src, &mut buf);
+    {
+        let mut tx = full_rep.tx();
+        full_dec.apply(&mut tx, &buf).expect("keyframe");
+        tx.commit_into(&mut rep_changes);
+    }
+    for n in [NodeId::ROOT, conn_parent, conn_child, det_parent, det_child] {
+        assert_eq!(full_rep.is_connected(n), src.is_connected(n), "keyframe mismatch for {n:?}");
+    }
+}

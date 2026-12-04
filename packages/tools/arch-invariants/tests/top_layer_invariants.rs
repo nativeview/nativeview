@@ -95,7 +95,7 @@ fn predicate_scene_and_focus_agree_on_the_topmost_modal() {
         tx.set_resource(
             wrap,
             Interaction::STATE_RULES,
-            Some(StateRules::new(vec![StateStyleRule::new(
+            Some(&StateRules::new(vec![StateStyleRule::new(
                 InteractionState::HOVER,
                 hide,
             )])),

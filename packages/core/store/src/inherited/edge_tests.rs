@@ -205,7 +205,7 @@ fn sibling_wide_opts_no_inherit_clear_wide_opt_u64_and_node_mut_str_res() {
         tx.node_mut(p)
             .unwrap()
             .set_str(EdgeInherited::FONT_FAMILY, "Fira Code")
-            .set_resource(EdgeInherited::BLOB, Some(EdgeBlob(42)));
+            .set_resource(EdgeInherited::BLOB, Some(&EdgeBlob(42)));
 
         // Attached child overrides opt_b to None (despite default Some(WHITE)), overrides tag64/opt_a,
         // and sets its own local_u16 (which must NOT leak to grandchild).

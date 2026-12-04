@@ -66,7 +66,7 @@ impl SvgRow {
     /// Writes `row` into the [`Svg`] table of `node`.
     pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
         tx.edit::<Svg>(node)
-            .picture(Some(row.picture.clone()))
+            .picture(Some(&row.picture))
             .tint(row.tint)
             .mirror_directional(row.mirror_directional);
     }
@@ -141,7 +141,7 @@ mod tests {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
         tx.edit::<Svg>(n)
-            .picture(Some(pic.clone()))
+            .picture(Some(&pic))
             .tint(Some(Rgba::rgb(10, 20, 30)))
             .mirror_directional(true);
         let mut changes = ChangeSet::default();
@@ -258,7 +258,7 @@ mod tests {
         let mut tx = prod.tx();
         let node = tx.create();
         tx.set_children(NodeId::ROOT, &[node]);
-        tx.edit::<Svg>(node).picture(Some(rich.clone()));
+        tx.edit::<Svg>(node).picture(Some(&rich));
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
         let mut wire = Vec::new();

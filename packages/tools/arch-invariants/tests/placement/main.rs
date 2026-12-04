@@ -24,7 +24,7 @@ use nativeview_arch_invariants::placement::policy_constants::{
     check_policy_constants, constant_hits, PolicyConstantException, POLICY_CONSTANT_EXCEPTIONS,
 };
 use nativeview_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
-use nativeview_cli::policy_registry::POLICIES;
+use nativeview_xtask::policy_registry::POLICIES;
 use nativeview_arch_invariants::placement::{identifier_words, live};
 use nativeview_arch_invariants::rust_modules::RustFileKinds;
 use nativeview_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};

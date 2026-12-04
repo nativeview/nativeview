@@ -12,9 +12,6 @@
 //! 4. Dropping `SurfaceRuntime` while background threads hammer late `async_done` & `event_emit`
 //!    completes cleanly with zero UAF / panic.
 
-#[path = "../../engine/tests/loader_common/mod.rs"]
-mod loader_common;
-
 use core::ffi::c_void;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -22,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use loader_common::{compile_test_cdylib, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, SHARED_ABI_DEFS};
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, HostServiceId, InterfaceId, NvAsyncBytesDone,
     NvDirectCancelFn, NvModStatus, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,

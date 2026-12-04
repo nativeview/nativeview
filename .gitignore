@@ -2,6 +2,14 @@
 /target
 /build
 /cxx/build
+/.dart_tool/
+/pubspec.lock
+build-logic/.gradle/
+build-logic/build/
+gradle/.gradle/
+gradle/android-runtime/build/
+gradle/build/
+packages/modules/camera/flutter/darwin/nv_camera_vendor/
 packages/core/host-cxx/build/
 hosts/*/build/
 packages/backends/*/.build/
@@ -26,6 +34,7 @@ packages/modules/*/flutter/build/
 packages/modules/*/dart/.dart_tool/
 packages/modules/*/dart/pubspec.lock
 packages/modules/*/dart/build/
+packages/modules/*/android/.cxx/
 packages/modules/*/android/.gradle/
 packages/modules/*/android/.kotlin/
 packages/modules/*/android/build/

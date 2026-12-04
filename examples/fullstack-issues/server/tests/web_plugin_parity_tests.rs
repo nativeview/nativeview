@@ -52,7 +52,7 @@ fn probe_store() -> (NodeStore, Vec<NodeId>) {
                 }
                 4 => {
                     tx.edit::<HtmlDataAttrs>(n)
-                        .entries(Some(DataAttrList::from_pairs(vec![(
+                        .entries(Some(&DataAttrList::from_pairs(vec![(
                             "k".into(),
                             "v".into(),
                         )])));

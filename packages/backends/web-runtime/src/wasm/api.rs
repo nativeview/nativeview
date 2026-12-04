@@ -499,3 +499,36 @@ where
         snapshot_trigger,
     })
 }
+
+/// Mounts a standalone Dioxus root component into `#nv-root` on `SurfaceId::ROOT`.
+///
+/// Logs any browser mount failure to `console.error` so `#[wasm_bindgen(start)]` entrypoints stay
+/// one-line (`nativeview::backends::web_runtime::mount_app(App);`). For custom mount containers,
+/// table registrars, or lifecycle handles, call [`mount_app_with`] or
+/// [`start_surface_app_with_mode`].
+pub fn mount_app(root: fn() -> nativeview_dioxus::prelude::Element) {
+    if let Err(err) = mount_app_with(root, "nv-root", |_| {}) {
+        web_sys::console::error_1(&err);
+    }
+}
+
+/// Mounts a standalone Dioxus root component into `mount_id` with an optional web table registrar.
+pub fn mount_app_with(
+    root: fn() -> nativeview_dioxus::prelude::Element,
+    mount_id: &str,
+    register: fn(&mut nativeview_backend_web::WebTableRegistry),
+) -> Result<WebSurfaceController, JsValue> {
+    start_surface_app_with_mode(
+        "app",
+        DEFAULT_SURFACE_ID,
+        mount_id,
+        None,
+        false,
+        MountMode::Standalone,
+        move |surface_id, backend, viewport| {
+            let surface = nativeview_dioxus::DioxusSurface::new(surface_id, root);
+            WebAppSession::new(surface_id, surface, register, backend, viewport)
+        },
+        SurfaceRuntimeHooks::default(),
+    )
+}

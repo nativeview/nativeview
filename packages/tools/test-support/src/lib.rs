@@ -3,6 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod alloc;
+pub mod loader_common;
 pub mod web_fixtures;
 
 pub use alloc::{

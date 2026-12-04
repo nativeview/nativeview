@@ -26,7 +26,7 @@ mod native {
             let n = tx.create();
             tx.edit::<WebElement>(n)
                 .tag("nv-card")
-                .attrs(Some(attrs.clone()));
+                .attrs(Some(&attrs));
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);

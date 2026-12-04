@@ -237,7 +237,7 @@ pub fn emit_web_pkg_tsconfig_json() -> Result<String, CodegenError> {
 }
 
 // ===========================================================================
-// `rn-pkg` manifests (thin Fabric package; depends on `@nativeview/react-native`)
+// `rn-pkg` manifests (thin Fabric package; depends on `@nativeview/rn`)
 // ===========================================================================
 
 struct RnIndexViewEntry<'a> {
@@ -339,7 +339,7 @@ pub fn emit_rn_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenErro
     )
 }
 
-/// Emits `<pkg>/package.json` with React Native Fabric `codegenConfig` and `@nativeview/react-native` peer.
+/// Emits `<pkg>/package.json` with React Native Fabric `codegenConfig` and `@nativeview/rn` peer.
 pub fn emit_rn_pkg_package_json(
     spec: &HybridFileSpec,
     meta: &ExportPackageMeta<'_>,

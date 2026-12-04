@@ -511,6 +511,16 @@ impl InteractionTracker {
         self.finalize_dirty()
     }
 
+    /// Prunes nodes where `keep(id)` is `false` from hover, active, drag-over, and capture (0-alloc).
+    pub fn prune_disconnected(&mut self, mut keep: impl FnMut(NodeId) -> bool) -> bool {
+        let mut changed = false;
+        for c in [&mut self.hovered_chain, &mut self.active_chain, &mut self.drag_over_chain] {
+            let n = c.len(); c.retain(|&id| keep(id)); changed |= c.len() != n;
+        }
+        if self.captured.is_some_and(|(_, id)| !keep(id)) { self.captured = None; changed = true; }
+        changed
+    }
+
     /// Removes `id` from all tracked chains, capture, focus, and disabled state (zero-alloc).
     pub fn remove_node_slice(&mut self, id: NodeId) -> &[NodeId] {
         let prev = self.state(id);
@@ -594,29 +604,15 @@ impl InteractionTracker {
     }
 
     /// Moves keyboard focus (`FOCUS | FOCUS_VISIBLE`) to `target` (or blurs when `None`).
-    pub fn focus_keyboard(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.set_focus(target, FocusModality::Keyboard).to_vec()
-    }
-
+    pub fn focus_keyboard(&mut self, target: Option<NodeId>) -> Vec<NodeId> { self.set_focus(target, FocusModality::Keyboard).to_vec() }
     /// Moves pointer focus (`FOCUS` without `FOCUS_VISIBLE`) to `target` (or blurs when `None`).
-    pub fn focus_pointer(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.set_focus(target, FocusModality::Pointer).to_vec()
-    }
-
+    pub fn focus_pointer(&mut self, target: Option<NodeId>) -> Vec<NodeId> { self.set_focus(target, FocusModality::Pointer).to_vec() }
     /// Clears focus from the currently focused node.
-    pub fn blur(&mut self) -> Vec<NodeId> {
-        self.set_focus(None, self.focus_modality).to_vec()
-    }
-
+    pub fn blur(&mut self) -> Vec<NodeId> { self.set_focus(None, self.focus_modality).to_vec() }
     /// Marks `id` as disabled or enabled.
-    pub fn set_disabled(&mut self, id: NodeId, disabled: bool) -> Vec<NodeId> {
-        self.set_disabled_slice(id, disabled).to_vec()
-    }
-
+    pub fn set_disabled(&mut self, id: NodeId, disabled: bool) -> Vec<NodeId> { self.set_disabled_slice(id, disabled).to_vec() }
     /// Cleans up all tracked state when `id` is unmounted from the tree.
-    pub fn remove_node(&mut self, id: NodeId) -> Vec<NodeId> {
-        self.remove_node_slice(id).to_vec()
-    }
+    pub fn remove_node(&mut self, id: NodeId) -> Vec<NodeId> { self.remove_node_slice(id).to_vec() }
 
     /// Resets all tracked interaction state (retaining scratch capacity).
     pub fn clear(&mut self) {

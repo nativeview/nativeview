@@ -1,19 +1,19 @@
 # `nativeview-cli`
 
-Developer CLI binary `nv` (`packages/tools/cli`, **Tools layer**) providing `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `run`, `xcframework`, `codegen`, `docs`, `new`, and generic `prerender`.
+Developer CLI binary `nv` (`packages/tools/cli`, **Tools layer**) providing `new app`, `init`, `dev`, `pair`, `build`, `run`, `xcframework`, `sdk`, `codegen` (`hybrid`, `import-rn`, `export`), `docs`, and `doctor` (monorepo contributor commands such as `codegen abi`, `progress`, `bench`, `inspect`, and `prerender` live in `packages/tools/xtask`).
 
 ## Key Entry Points
 
-- Binary `nv` (`src/main.rs`) subcommands: `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `run`, `xcframework`, `codegen abi [--check]`, `docs`, `new`, `prerender`
-- Declarative `nativeview.toml` schema & platform manifest emitters (`src/manifest.rs`, `src/manifest_emit.rs`)
-- Shared Cargo metadata / `AppContext` / `cdylib` resolver (`src/cargo_env/`) honoring `CARGO_TARGET_DIR` and external app projects
+- Binary `nv` (`src/main.rs`) subcommands: `new app`, `init`, `dev`, `pair`, `build`, `run`, `xcframework`, `sdk`, `codegen`, `docs`, `doctor`
+- Declarative `nativeview.toml` schema & platform manifest emitters (`src/manifest/`)
+- Shared Cargo metadata / `AppContext` / `NvSdkRoot` / `sdk-manifest.json` resolver (`src/cargo_env/`) honoring `CARGO_TARGET_DIR` and external app projects
 - Portable cross-platform Rust `nativeview-web-shell` dev WASM builder (`src/web_shell.rs`)
-- Integration tests: `tests/prerender_cli_tests.rs`, `tests/docs_cli_tests.rs`, `tests/pair_live_ws.rs` (workspace architectural invariants live in `packages/tools/arch-invariants`)
+- Integration tests: `tests/docs_cli_tests.rs`, `tests/pair_live_ws.rs` (workspace architectural invariants live in `packages/tools/arch-invariants`)
 
 ```bash
-cargo run --locked -p nativeview-cli -- codegen abi --check
-cargo run --locked -p nativeview-cli -- prerender --package nativeview-example-kitchen-sink --out /tmp/frame0.nv02
+cargo xtask codegen abi --check
 cargo run --locked -p nativeview-cli -- doctor
+cargo run --locked -p nativeview-cli -- new app my-app
 ```
 
 ## Dependency Invariants

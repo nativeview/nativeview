@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Cross-platform Dioxus issue-tracker UI shared across Web WASM, Native Skia, and Headless tests via nativeview-query-dioxus and nativeview-ui."
+publish = false
 
 [features]
 # The issues family's web table plugins (`register_web_systems`), shared by the SSR server and

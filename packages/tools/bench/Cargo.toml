@@ -35,6 +35,13 @@ nativeview-interop = { workspace = true }
 nativeview-layout-yoga = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-shortcuts = { workspace = true }
+nativeview-http-wasip2 = { workspace = true }
+nativeview-rpc = { workspace = true }
+nativeview-server = { workspace = true }
+http = { workspace = true }
+minicbor = { workspace = true }
+bytes = { workspace = true }
+taffy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -68,6 +75,38 @@ harness = false
 
 [[bench]]
 name = "skia_plugins"
+harness = false
+
+[[bench]]
+name = "rsx_diff_bench"
+harness = false
+
+[[bench]]
+name = "writer_bench"
+harness = false
+
+[[bench]]
+name = "http_wasip2_bench"
+harness = false
+
+[[bench]]
+name = "container_query_bench"
+harness = false
+
+[[bench]]
+name = "layout_incremental_bench"
+harness = false
+
+[[bench]]
+name = "overlay_portal_bench"
+harness = false
+
+[[bench]]
+name = "taffy_hoisted_bench"
+harness = false
+
+[[bench]]
+name = "input_dispatch_bench"
 harness = false
 
 [lints]

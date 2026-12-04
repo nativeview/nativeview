@@ -4,9 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone pure-Rust crash-safe WAL binary KV store library"
+publish = false
 
 [dependencies]
-nativeview-abi = { path = "../../core/abi", default-features = false }
+nativeview-abi = { version = "0.1.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }

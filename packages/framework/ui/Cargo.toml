@@ -3,14 +3,19 @@ name = "nativeview-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Accessible OKLCH-themed cross-platform UI component library for Native View Engine."
+keywords = ["nativeview", "gui", "ui", "cross-platform"]
+categories = ["gui"]
 
 [features]
-default = ["virtual-list", "overlays", "motion", "web-html", "subsecond"]
+default = ["virtual-list", "overlays", "motion", "web-html"]
 virtual-list = []
 overlays = ["dep:nativeview-layout", "dep:nativeview-i18n", "dep:nativeview-timer"]
 motion = ["dep:nativeview-motion"]
 web-html = ["dep:nativeview-web-html"]
-subsecond = ["nativeview-dioxus/subsecond", "dioxus-core/subsecond"]
 spatial-focus = ["dep:nativeview-tv"]
 
 [dependencies]
@@ -24,6 +29,7 @@ nativeview-gauge = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-tables = { workspace = true }

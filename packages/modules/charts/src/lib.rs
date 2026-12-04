@@ -177,8 +177,8 @@ impl ChartRow {
     /// Writes `row` into the [`Chart`] table of `node`.
     pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
         tx.edit::<Chart>(node)
-            .spec(Some(row.spec.clone()))
-            .palette(Some(row.palette))
+            .spec(Some(&row.spec))
+            .palette(Some(&row.palette))
             .title(&row.title)
             .aria_label(&row.aria_label)
             .selected_group(row.selected.map(|s| s.group_idx))

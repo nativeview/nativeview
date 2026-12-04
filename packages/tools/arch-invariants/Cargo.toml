@@ -20,8 +20,8 @@ syn = { workspace = true, features = ["visit"] }
 toml = "1"
 
 [dev-dependencies]
-# The `nv_policy!` registry `nv codegen abi` renders (placement tests derive the manifest from it).
-nativeview-cli = { path = "../cli" }
+# The `nv_policy!` registry `cargo xtask codegen abi` renders (placement tests derive the manifest from it).
+nativeview-xtask = { path = "../xtask" }
 nativeview-test-support = { workspace = true }
 nativeview-golden = { workspace = true }
 nativeview-backend-skia = { workspace = true }

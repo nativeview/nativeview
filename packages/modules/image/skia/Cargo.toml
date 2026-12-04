@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Skia direct-paint leaf adapter for nv.image: per-presenter GPU SlabLru image cache, lock-free handle fast path, Skia Codec registration, and quantized async decode."
+publish = false
 
 [features]
 default = []

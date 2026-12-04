@@ -196,7 +196,7 @@ fn relayout_containment_boundary_parity_and_warm_ancestors() {
         let inner_leaf = make_box(&mut tx, 60.0, 24.0);
         let inner_cq_leaf = make_box(&mut tx, 40.0, 20.0);
         tx.edit::<Responsive>(inner_cq_leaf)
-            .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
                 ContainerQuery::min_width(200),
                 RowPatch::new().width_px(150.0),
             )])));
@@ -481,7 +481,7 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Layout::DISPLAY, Display::Contents);
-        tx.edit::<Responsive>(wrap).rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+        tx.edit::<Responsive>(wrap).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::min_width(500),
             patch: p,
         }])));
@@ -494,7 +494,7 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Typography::FONT_SIZE, 48.0);
-        tx.edit::<Responsive>(span).rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+        tx.edit::<Responsive>(span).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::min_width(500),
             patch: p,
         }])));
@@ -507,7 +507,7 @@ fn responsive_zero_to_one_media_contents_overlay_and_inline_typo() {
     assert!(commit_and_layout(&mut store, &mut changes, &mut layout, |tx| {
         let mut p = RowPatch::new();
         p.set(Layout::DISPLAY, Display::None);
-        tx.edit::<Responsive>(ov_host).rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+        tx.edit::<Responsive>(ov_host).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::min_width(500),
             patch: p,
         }])));
@@ -567,7 +567,7 @@ fn boundary_envs_changed_with_open_overlay_and_panic_unwind_retry() {
         let mut hide = RowPatch::new();
         hide.set(Layout::DISPLAY, Display::None);
         tx.edit::<Responsive>(ov)
-            .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
                 ContainerQuery::max_width(299),
                 hide,
             )])));

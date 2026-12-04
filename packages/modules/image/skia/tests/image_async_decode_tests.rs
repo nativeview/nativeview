@@ -293,7 +293,7 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
         tx.set_resource::<Image, ImageSrc>(
             img_node,
             Image::SRC,
-            Some(ImageSrc::EncodedBytes(png_bytes.into())),
+            Some(&ImageSrc::EncodedBytes(png_bytes.into())),
         );
         tx.edit::<Image>(img_node).fit(ImageFit::Fill);
         tx.commit_into(&mut changes);

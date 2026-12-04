@@ -6,8 +6,7 @@ use std::sync::Arc;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, NodeId, NvTable, Res, TxCore, ValidatedWords, WordEnum};
 
-use crate::easing::EasingCurve;
-use crate::spring::SpringSpec;
+use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
 #[repr(u8)]
@@ -124,7 +123,7 @@ pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionS
         tx.detach::<Motion>(node);
     } else {
         tx.edit::<Motion>(node)
-            .transitions(Some(Transitions::new(specs)));
+            .transitions(Some(&Transitions::new(specs)));
     }
 }
 
@@ -140,6 +139,7 @@ const TRANSITION_STRIDE: usize = 7;
 const MAX_TRANSITIONS: usize = 4096;
 const EASING_CUBIC: u32 = 5;
 const EASING_SPRING: u32 = 6;
+const EASING_STEP: u32 = 7;
 const PRESET_EASINGS: [EasingCurve; 5] = [
     EasingCurve::Linear,
     EasingCurve::Ease,
@@ -192,6 +192,12 @@ impl<'a> TransitionsView<'a> {
             EasingCurve::CubicBezier(c(0), c(1), c(2), c(3))
         } else if tag == EASING_SPRING {
             EasingCurve::Spring(SpringSpec::new(c(0), c(1), c(2)))
+        } else if tag == EASING_STEP {
+            let pos = *StepPosition::ALL.get(usize::try_from(w[4]).ok()?)?;
+            EasingCurve::Step {
+                count: w[3],
+                position: pos,
+            }
         } else {
             return None;
         };
@@ -222,20 +228,27 @@ impl FlatResource for Transitions {
         out.reserve(1 + self.0.len() * TRANSITION_STRIDE);
         out.push(self.0.len() as u32);
         for t in self.0.iter() {
-            let (tag, c) = match t.easing.sanitized() {
-                EasingCurve::Linear => (0, [0.0; 4]),
-                EasingCurve::Ease => (1, [0.0; 4]),
-                EasingCurve::EaseIn => (2, [0.0; 4]),
-                EasingCurve::EaseOut => (3, [0.0; 4]),
-                EasingCurve::EaseInOut => (4, [0.0; 4]),
-                EasingCurve::CubicBezier(x1, y1, x2, y2) => (EASING_CUBIC, [x1, y1, x2, y2]),
-                EasingCurve::Spring(s) => (EASING_SPRING, [s.stiffness, s.damping, s.mass, 0.0]),
+            let (tag, payload) = match t.easing.sanitized() {
+                EasingCurve::Linear => (0, [0u32; 4]),
+                EasingCurve::Ease => (1, [0u32; 4]),
+                EasingCurve::EaseIn => (2, [0u32; 4]),
+                EasingCurve::EaseOut => (3, [0u32; 4]),
+                EasingCurve::EaseInOut => (4, [0u32; 4]),
+                EasingCurve::CubicBezier(x1, y1, x2, y2) => {
+                    (EASING_CUBIC, [x1, y1, x2, y2].map(f32::to_bits))
+                }
+                EasingCurve::Spring(s) => {
+                    (EASING_SPRING, [s.stiffness, s.damping, s.mass, 0.0].map(f32::to_bits))
+                }
+                EasingCurve::Step { count, position } => {
+                    (EASING_STEP, [count, u32::from(position as u8), 0, 0])
+                }
             };
             let hdr = u32::from(t.property as u8)
                 | (tag << 8)
                 | (u32::from(t.reduced_motion_instant) << 16);
             out.extend_from_slice(&[hdr, t.duration_ms, t.delay_ms]);
-            out.extend(c.map(f32::to_bits));
+            out.extend_from_slice(&payload);
         }
         if !Self::validate(&out[start..]) {
             out.truncate(start);
@@ -264,6 +277,17 @@ impl FlatResource for Transitions {
                 }
                 // Positive finite stiffness, damping (an undamped spring never settles), mass.
                 EASING_SPRING => (0..3).all(|i| c(i).is_finite() && c(i) > 0.0) && w[6] == 0,
+                EASING_STEP => {
+                    usize::try_from(w[4])
+                        .ok()
+                        .and_then(|idx| StepPosition::ALL.get(idx).copied())
+                        .is_some_and(|pos| {
+                            let min_count = if pos == StepPosition::JumpNone { 2 } else { 1 };
+                            w[3] >= min_count
+                        })
+                        && w[5] == 0
+                        && w[6] == 0
+                }
                 _ => false,
             };
             params_ok

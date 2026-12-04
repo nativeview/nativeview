@@ -99,8 +99,8 @@ fn nv02_roundtrip_mirrors_store_across_frames() {
             .bg(Rgba::rgb(9, 8, 7))
             .label("héllo")
             .align(Align::Center)
-            .shadows(Some(Shadows(vec![1.0, 2.5])));
-        tx.edit::<Visual>(b).shadows(Some(Shadows(vec![1.0, 2.5])));
+            .shadows(Some(&Shadows(vec![1.0, 2.5])));
+        tx.edit::<Visual>(b).shadows(Some(&Shadows(vec![1.0, 2.5])));
         tx.edit::<Text>(c).text("leaf");
     });
     let ch = p.frame(|tx| {
@@ -112,10 +112,10 @@ fn nv02_roundtrip_mirrors_store_across_frames() {
     p.frame(|tx| {
         tx.set_children(b, &[c]);
         tx.remove(a);
-        tx.edit::<Visual>(b).shadows_ephemeral(Shadows(vec![3.0]));
+        tx.edit::<Visual>(b).shadows_ephemeral(&Shadows(vec![3.0]));
     });
     p.frame(|tx| {
-        tx.edit::<Visual>(b).shadows_ephemeral(Shadows(vec![4.0]));
+        tx.edit::<Visual>(b).shadows_ephemeral(&Shadows(vec![4.0]));
         let d = tx.create();
         tx.append_child(NodeId::ROOT, d);
         tx.edit::<Text>(d).text("recycled");
@@ -150,7 +150,7 @@ fn nv02_rejects_corrupt_frames_without_panicking() {
         let n = tx.create();
         tx.edit::<Visual>(n)
             .label("x")
-            .shadows(Some(Shadows(vec![1.0])));
+            .shadows(Some(&Shadows(vec![1.0])));
     });
     let good = p.bytes.clone();
     let apply = |bytes: &[u8]| {

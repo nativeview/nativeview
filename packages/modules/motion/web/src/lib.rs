@@ -11,7 +11,9 @@ use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
-use nativeview_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
+use nativeview_motion::{
+    EasingCurve, Motion, SpringSpec, StepPosition, TransitionProperty, TransitionSpec, Transitions,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 #[cfg(test)]
@@ -67,6 +69,18 @@ pub fn write_easing_css(curve: EasingCurve, out: &mut String) {
                 }
                 write_f32(out, v);
             }
+            out.push(')');
+        }
+        EasingCurve::Step { count, position } => {
+            out.push_str("steps(");
+            write_u64(out, u64::from(count));
+            out.push(',');
+            out.push_str(match position {
+                StepPosition::JumpStart => "jump-start",
+                StepPosition::JumpEnd => "jump-end",
+                StepPosition::JumpNone => "jump-none",
+                StepPosition::JumpBoth => "jump-both",
+            });
             out.push(')');
         }
         spring @ EasingCurve::Spring(spec) => {

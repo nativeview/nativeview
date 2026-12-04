@@ -9,6 +9,7 @@ pub mod extension_points;
 pub mod handles;
 pub mod hot_path;
 pub mod legacy_prefix;
+pub mod publish_closure;
 pub mod purity;
 pub mod theme;
 

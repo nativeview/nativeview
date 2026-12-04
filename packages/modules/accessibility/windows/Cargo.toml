@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Windows UI Automation (AccessKit) C-ABI bridge and NvSceneView mirror for hosts/windows-shell"
+publish = false
 
 [lib]
 crate-type = ["rlib", "cdylib"]

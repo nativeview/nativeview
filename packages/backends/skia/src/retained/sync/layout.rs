@@ -30,7 +30,7 @@ impl CompositorScene {
             this.enqueue_dirty(id);
         };
         for id in touched {
-            if env.store.is_live(id)
+            if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
             {
                 mark(self, target);
@@ -42,7 +42,7 @@ impl CompositorScene {
                 .iter()
                 .chain(paras.dirty_paint_paragraphs())
             {
-                if env.store.is_live(pid) {
+                if env.store.is_connected(pid) {
                     mark(self, pid);
                 }
             }
@@ -123,7 +123,7 @@ impl CompositorScene {
             return false;
         }
         for &id in changed_rects {
-            if env.store.is_live(id) && !env.store.is_inline(id) {
+            if env.store.is_connected(id) && !env.store.is_inline(id) {
                 self.enqueue_dirty(id);
             }
         }
@@ -131,6 +131,7 @@ impl CompositorScene {
         let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         for i in 0..initial_len {
             let id = self.dirty_nodes_scratch[i];
+            if !env.store.is_connected(id) { continue; }
             let Some(cidx) = self.live_chunk_idx(id) else {
                 let absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
                     || is_subtree_closed_overlay(env.store, id)

@@ -4,13 +4,10 @@
 //! `save_state_file` / `restore_state_file` / `clear_state_file` persist app state as the engine's
 //! `StateFile` (round trip, checksum quarantine, schema rotation, newer-schema refusal).
 
-#[path = "../../engine/tests/loader_common/mod.rs"]
-mod loader_common;
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
+use nativeview_test_support::loader_common::{compile_test_cdylib, dylib_ext, SHARED_ABI_DEFS};
 use nativeview_abi::{
     NvBufferSlice, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvSceneView, NvRuntimeStatus,
     NvStrSlice, NV_RUNTIME_ABI_VERSION,

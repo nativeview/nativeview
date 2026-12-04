@@ -1,8 +1,8 @@
 //! Shared Cargo metadata, `AppContext`, `NvSdkRoot`, target-directory, and artifact build helpers.
 
-pub(crate) mod app_context;
-pub(crate) mod artifact;
-pub(crate) mod diag;
+pub mod app_context;
+pub mod artifact;
+pub mod sdk;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -10,18 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::OnceLock;
 
-pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NvSdkRoot};
-pub(crate) use artifact::{
+pub use app_context::{
+    is_nv_sdk_root, resolve_app_and_optional_sdk, resolve_app_and_sdk, resolve_sdk_root,
+    AppContext, AppSelector, NvSdkRoot,
+};
+pub use artifact::{
     build_artifact, build_artifact_with_rustc_args, build_artifact_with_siblings,
     build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
     parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
+    BuiltCdylib,
 };
 #[cfg(test)]
-pub(crate) use artifact::parse_bin_artifact_from_json;
+pub use artifact::parse_bin_artifact_from_json;
 
 /// Parsed subset of `cargo metadata --format-version 1` (with or without `--no-deps`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CargoMetadata {
+pub struct CargoMetadata {
     pub target_directory: PathBuf,
     pub workspace_root: PathBuf,
     pub workspace_members: Vec<String>,
@@ -33,7 +37,7 @@ pub(crate) struct CargoMetadata {
 
 /// Package metadata relevant to `nv` (`cdylib` / `bin` targets, features, `[package.metadata.nativeview]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CargoPackageInfo {
+pub struct CargoPackageInfo {
     pub id: String,
     pub name: String,
     pub version: String,
@@ -47,34 +51,34 @@ pub(crate) struct CargoPackageInfo {
 
 impl CargoPackageInfo {
     /// Directory containing this package's `Cargo.toml`.
-    pub(crate) fn manifest_dir(&self) -> Option<&Path> {
+    pub fn manifest_dir(&self) -> Option<&Path> {
         self.manifest_path.parent()
     }
 
     /// Returns `true` when this package declares `feature` under `[features]`.
-    pub(crate) fn has_feature(&self, feature: &str) -> bool {
+    pub fn has_feature(&self, feature: &str) -> bool {
         self.features.iter().any(|f| f == feature)
     }
 }
 
 /// Platform-specific dynamic library filename for a Rust library crate name (`foo_bar`).
-pub(crate) fn dylib_filename(lib_name: &str) -> String {
+pub fn dylib_filename(lib_name: &str) -> String {
     let normalized = lib_name.replace('-', "_");
     format!("{}{normalized}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
 }
 
 /// Platform-specific executable filename for a Cargo binary name.
-pub(crate) fn exe_filename(bin_name: &str) -> String {
+pub fn exe_filename(bin_name: &str) -> String {
     format!("{bin_name}{}", std::env::consts::EXE_SUFFIX)
 }
 
 /// Cargo profile directory name (`"release"` or `"debug"`).
-pub(crate) fn profile_dir_name(release: bool) -> &'static str {
+pub fn profile_dir_name(release: bool) -> &'static str {
     if release { "release" } else { "debug" }
 }
 
 /// Expected compiled `cdylib` path under `target_dir/<profile>/` (used for pure path helpers).
-pub(crate) fn dylib_path_in(target_dir: &Path, lib_or_pkg_name: &str, release: bool) -> PathBuf {
+pub fn dylib_path_in(target_dir: &Path, lib_or_pkg_name: &str, release: bool) -> PathBuf {
     target_dir.join(profile_dir_name(release)).join(dylib_filename(lib_or_pkg_name))
 }
 
@@ -82,7 +86,7 @@ pub(crate) fn dylib_path_in(target_dir: &Path, lib_or_pkg_name: &str, release: b
 /// 1. Explicit `override_dir` (relative paths resolved against `workspace_root`)
 /// 2. `CARGO_TARGET_DIR` (relative paths resolved against `cwd`, matching Cargo's exact rule)
 /// 3. Fallback `<workspace_root>/target`
-pub(crate) fn resolve_target_dir_with_env(
+pub fn resolve_target_dir_with_env(
     workspace_root: &Path,
     cwd: &Path,
     override_dir: Option<PathBuf>,
@@ -107,7 +111,7 @@ pub(crate) fn resolve_target_dir_with_env(
 
 /// Preserves Cargo's `cwd`-relative `CARGO_TARGET_DIR` semantics when spawning a Cargo subprocess
 /// in a different working directory.
-pub(crate) fn preserve_relative_cargo_target_dir_from(cmd: &mut ProcessCommand, cwd: Option<&Path>) {
+pub fn preserve_relative_cargo_target_dir_from(cmd: &mut ProcessCommand, cwd: Option<&Path>) {
     let Some(raw) = std::env::var_os("CARGO_TARGET_DIR") else { return };
     let path = match raw.to_str() {
         Some(s) => {
@@ -126,15 +130,15 @@ pub(crate) fn preserve_relative_cargo_target_dir_from(cmd: &mut ProcessCommand, 
     }
 }
 
-pub(crate) fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
+pub fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
     preserve_relative_cargo_target_dir_from(cmd, None);
 }
 
-pub(crate) fn absolutize_path_from(path: &Path, cwd: &Path) -> PathBuf {
+pub fn absolutize_path_from(path: &Path, cwd: &Path) -> PathBuf {
     if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) }
 }
 
-pub(crate) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
+pub fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
@@ -144,7 +148,7 @@ pub(crate) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Returns the active `rustc` host target triple (cached once per process).
-pub(crate) fn host_target_triple() -> Option<&'static str> {
+pub fn host_target_triple() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
         let out = ProcessCommand::new("rustc").arg("-vV").output().ok()?;
@@ -162,7 +166,7 @@ pub(crate) fn host_target_triple() -> Option<&'static str> {
 }
 
 /// Parses `cargo metadata --format-version 1` JSON output (both `--no-deps` and full graphs).
-pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
+pub fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
     let meta: serde_json::Value = serde_json::from_slice(stdout)
         .map_err(|e| format!("failed to parse `cargo metadata` JSON: {e}"))?;
     let target_directory = meta
@@ -283,8 +287,8 @@ pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, Strin
     Ok(CargoMetadata { target_directory, workspace_root, workspace_members, packages, resolve_deps })
 }
 
-#[cfg(test)]
-pub(crate) fn parse_cargo_target_dir(stdout: &[u8]) -> Result<PathBuf, String> {
+/// Extracts `target_directory` from `cargo metadata --format-version 1` JSON output.
+pub fn parse_cargo_target_dir(stdout: &[u8]) -> Result<PathBuf, String> {
     parse_cargo_metadata(stdout).map(|m| m.target_directory)
 }
 
@@ -336,12 +340,12 @@ fn run_cargo_metadata(
 }
 
 /// Runs `cargo metadata --no-deps --format-version 1`.
-pub(crate) fn load_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
+pub fn load_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
     run_cargo_metadata(manifest_path, None, true, None)
 }
 
 /// Runs full `cargo metadata --format-version 1` in `cwd`, optionally filtered to `filter_platform`.
-pub(crate) fn load_full_cargo_metadata_in(
+pub fn load_full_cargo_metadata_in(
     manifest_path: Option<&Path>,
     cwd: &Path,
     filter_platform: Option<&str>,
@@ -350,7 +354,7 @@ pub(crate) fn load_full_cargo_metadata_in(
 }
 
 /// Resolves the active Cargo target directory, falling back cleanly when outside a workspace.
-pub(crate) fn resolve_cargo_target_dir_or_fallback(workspace_root: &Path) -> PathBuf {
+pub fn resolve_cargo_target_dir_or_fallback(workspace_root: &Path) -> PathBuf {
     load_cargo_metadata(None)
         .map(|m| m.target_directory)
         .unwrap_or_else(|_| {
@@ -365,7 +369,7 @@ pub(crate) fn resolve_cargo_target_dir_or_fallback(workspace_root: &Path) -> Pat
 }
 
 /// Resolves the enclosing Cargo workspace root using preloaded metadata when available.
-pub(crate) fn workspace_root_from_meta(meta: Option<&CargoMetadata>) -> PathBuf {
+pub fn workspace_root_from_meta(meta: Option<&CargoMetadata>) -> PathBuf {
     if let Some(m) = meta && m.workspace_root.is_dir() {
         return m.workspace_root.clone();
     }
@@ -386,12 +390,12 @@ pub(crate) fn workspace_root_from_meta(meta: Option<&CargoMetadata>) -> PathBuf 
 }
 
 /// Resolves the enclosing Cargo workspace root.
-pub(crate) fn find_workspace_root() -> PathBuf {
+pub fn find_workspace_root() -> PathBuf {
     workspace_root_from_meta(load_cargo_metadata(None).ok().as_ref())
 }
 
 /// Finds a package in `meta` by name (preferring workspace members when duplicate names exist).
-pub(crate) fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> Option<&'a CargoPackageInfo> {
+pub fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> Option<&'a CargoPackageInfo> {
     if !meta.workspace_members.is_empty()
         && let Some(pkg) = meta
             .packages
@@ -404,7 +408,7 @@ pub(crate) fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> O
 }
 
 /// Selects the target `cdylib` package from `meta` given optional `--package` and `--manifest-path`.
-pub(crate) fn select_cdylib_package<'a>(
+pub fn select_cdylib_package<'a>(
     meta: &'a CargoMetadata,
     package: Option<&str>,
     manifest_path: Option<&Path>,

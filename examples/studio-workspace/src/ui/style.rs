@@ -249,7 +249,7 @@ pub(crate) fn data_attrs<const N: usize>(
     let pairs: Vec<(String, String)> = pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
     nativeview_dioxus::table_attr_fn(move |tx, node| {
         tx.edit::<nativeview_web_html::HtmlDataAttrs>(node)
-            .entries(Some(nativeview_web_html::DataAttrList::from_pairs(pairs.clone())));
+            .entries(Some(&nativeview_web_html::DataAttrList::from_pairs(pairs.clone())));
     })
 }
 

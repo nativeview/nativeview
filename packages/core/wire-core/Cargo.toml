@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Sans-I/O NvWireFrame v2 protocol, Bearer-token handshake, and URI/session state machine (wasm32-clean)"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
+categories = ["network-programming", "gui"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Lean Dioxus 0.7 widget producer, scoped multi-entry batch session, zero-Tokio WidgetLocalWorker, and ergonomic nativeview-ui style/action adapters for nativeview-widgets"
+publish = false
 
 [features]
 default = []

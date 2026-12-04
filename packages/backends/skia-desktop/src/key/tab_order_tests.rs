@@ -42,7 +42,7 @@ fn tab_order_skips_controls_hidden_only_by_media_or_container_rules() {
         };
         let media_hidden = button(&mut tx);
         tx.edit::<Responsive>(media_hidden)
-            .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
+            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
                 query: MediaQuery::min_width(500),
                 patch: hide(),
             }])));
@@ -52,7 +52,7 @@ fn tab_order_skips_controls_hidden_only_by_media_or_container_rules() {
             .width(Length::points(300.0));
         let container_hidden = button(&mut tx);
         tx.edit::<Responsive>(container_hidden)
-            .container_rules(Some(ContainerRules::new(vec![ContainerRule::new(
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
                 ContainerQuery::max_width(479),
                 hide(),
             )])));

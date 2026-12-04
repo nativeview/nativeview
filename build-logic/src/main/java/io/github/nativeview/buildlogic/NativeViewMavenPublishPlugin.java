@@ -4,8 +4,13 @@ import com.vanniktech.maven.publish.AndroidSingleVariantLibrary;
 import com.vanniktech.maven.publish.JavaLibrary;
 import com.vanniktech.maven.publish.JavadocJar;
 import com.vanniktech.maven.publish.MavenPublishBaseExtension;
+import java.util.Locale;
+import org.gradle.api.GradleException;
+import org.gradle.api.InvalidUserDataException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.component.AdhocComponentWithVariants;
+import org.gradle.api.component.ConfigurationVariantDetails;
 import org.gradle.api.provider.ProviderFactory;
 import org.gradle.api.publish.PublishingExtension;
 import org.gradle.api.publish.VariantVersionMappingStrategy;
@@ -17,9 +22,11 @@ import org.gradle.external.javadoc.StandardJavadocDocletOptions;
 
 /**
  * Shared Maven Central publishing convention plugin ({@code nativeview.maven-publish}) applying
- * {@code com.vanniktech.maven.publish} 0.37.0 with Central Portal automatic release, conditional
- * GPG signing (skipped locally when no signing key is present so {@code publishToMavenLocal} works
- * without GPG), {@code io.github.nativeview} coordinates, and standard MIT/Apache-2.0 POM metadata.
+ * {@code com.vanniktech.maven.publish} 0.35.0 (for Gradle 8.13 {@code -c} compatibility) with
+ * Central Portal automatic release, GPG signing (required for Maven Central publishing; skipped
+ * locally for {@code publishToMavenLocal} when no signing key is present),
+ * {@code io.github.nativeview} coordinates, testFixtures variant stripping, and standard
+ * MIT/Apache-2.0 POM metadata.
  */
 public final class NativeViewMavenPublishPlugin implements Plugin<Project> {
     private static final String GROUP_ID = "io.github.nativeview";
@@ -60,23 +67,52 @@ public final class NativeViewMavenPublishPlugin implements Plugin<Project> {
         publishing.publishToMavenCentral(true);
 
         boolean hasSigningKey =
-                providers.gradleProperty("signingInMemoryKey").isPresent()
-                        || providers.gradleProperty("signingInMemoryKeyId").isPresent()
-                        || providers.gradleProperty("signing.keyId").isPresent()
+                isNonBlank(providers.gradleProperty("signingInMemoryKey").getOrNull())
+                        || isNonBlank(providers.gradleProperty("signingInMemoryKeyId").getOrNull())
+                        || isNonBlank(providers.gradleProperty("signing.keyId").getOrNull())
                         || isNonBlank(System.getenv("ORG_GRADLE_PROJECT_signingInMemoryKey"));
         if (hasSigningKey) {
             publishing.signAllPublications();
         }
 
+        project.getGradle().getTaskGraph().whenReady(graph -> {
+            boolean publishingCentral = graph.getAllTasks().stream()
+                    .anyMatch(t -> t.getName().toLowerCase(Locale.ROOT).contains("mavencentral"));
+            if (publishingCentral && !hasSigningKey) {
+                throw new GradleException(
+                        "GPG signing key is required for Maven Central publishing "
+                                + "(set ORG_GRADLE_PROJECT_signingInMemoryKey or signingInMemoryKey / signing.keyId). "
+                                + "Refusing unsigned upload.");
+            }
+        });
+
+        // Strip all testFixtures outgoing variants so `-test-fixtures` jars/aars and test-only
+        // dependencies (`junit`, `robolectric`) never leak into production Maven Central POMs.
+        // Run in `projectsEvaluated` so AGP has finished attaching `releaseTestFixturesVariant*`
+        // configurations to its `release` AdhocComponentWithVariants during `afterEvaluate`.
+        project.getGradle().projectsEvaluated(gradle ->
+                project.getComponents().withType(AdhocComponentWithVariants.class).all(component ->
+                        project.getConfigurations().all(config -> {
+                            if (config.getName().toLowerCase(Locale.ROOT).contains("testfixtures")) {
+                                try {
+                                    component.withVariantsFromConfiguration(
+                                            config, ConfigurationVariantDetails::skip);
+                                } catch (InvalidUserDataException ignored) {
+                                    // Configuration is not an outgoing variant of this component.
+                                }
+                            }
+                        })));
+
         publishing.coordinates(GROUP_ID, project.getName(), nvVersion);
 
         publishing.pom(pom -> {
             pom.getName().set(project.getName());
-            String desc = project.getDescription();
-            pom.getDescription().set(
-                    isNonBlank(desc)
-                            ? desc
-                            : "NativeView " + project.getName() + " runtime and UI module for JVM/Android.");
+            pom.getDescription().set(project.provider(() -> {
+                String desc = project.getDescription();
+                return isNonBlank(desc)
+                        ? desc
+                        : "NativeView " + project.getName() + " runtime and UI module for JVM/Android.";
+            }));
             pom.getInceptionYear().set("2026");
             pom.getUrl().set(REPO_URL);
 

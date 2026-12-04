@@ -30,7 +30,7 @@ pub(crate) fn tv_data_attrs(pairs: Vec<(&'static str, String)>) -> nativeview_di
                     .collect(),
             )
         });
-        tx.edit::<HtmlDataAttrs>(node).entries(entries);
+        tx.edit::<HtmlDataAttrs>(node).entries(entries.as_ref());
     })
 }
 
