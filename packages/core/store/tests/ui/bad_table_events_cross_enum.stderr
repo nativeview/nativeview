@@ -10,5 +10,5 @@ note: method defined here
   --> tests/ui/bad_table_events_cross_enum.rs:16:10
    |
 16 | #[derive(NvTable)]
-   |          ^^^^^^^^
+   |          ^^^^^^^
    = note: this error originates in the derive macro `NvTable` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -2,7 +2,7 @@ error: #[derive(EventEnum)] variant `DupDiscEvent::B` has discriminant 0, expect
  --> tests/ui/bad_event_enum_dup_disc.rs:1:45
   |
 1 | #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::EventEnum)]
-  |                                             ^^^^^^^^^^^^^^^^^^
+  |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: this error originates in the derive macro `nativeview_abi::EventEnum` (in Nightly builds, run with -Z macro-backtrace for more info)
 

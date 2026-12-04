@@ -2,6 +2,6 @@ error: #[derive(EventEnum)] on `WideReprEvent` requires `#[repr(u8)]`, found `#[
  --> tests/ui/bad_event_enum_repr_u16.rs:1:45
   |
 1 | #[derive(Debug, Clone, Copy, PartialEq, Eq, nativeview_abi::EventEnum)]
-  |                                             ^^^^^^^^^^^^^^^^^^
+  |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^
   |
   = note: this error originates in the derive macro `nativeview_abi::EventEnum` (in Nightly builds, run with -Z macro-backtrace for more info)

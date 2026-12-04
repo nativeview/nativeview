@@ -2,7 +2,7 @@ error[E0277]: the trait bound `ResourceId: OptWord` is not satisfied
  --> tests/ui/bad_opt_res_id.rs:3:10
   |
 3 | #[derive(NvTable)]
-  |          ^^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
+  |          ^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
   |
   = help: the following other types implement trait `OptWord`:
             NodeId
@@ -22,7 +22,7 @@ error[E0277]: the trait bound `ResourceId: OptWord` is not satisfied
  --> tests/ui/bad_opt_res_id.rs:3:10
   |
 3 | #[derive(NvTable)]
-  |          ^^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
+  |          ^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
   |
   = help: the following other types implement trait `OptWord`:
             NodeId
@@ -40,7 +40,7 @@ note: required by a bound in `Prop::<T, V>::new_wide`
  --> src/table/field.rs
   |
   | impl<T: NvTable, V: ScalarField> Prop<T, V> {
-  |                      ^^^^^^^^^^^ required by this bound in `Prop::<T, V>::new_wide`
+  |                     ^^^^^^^^^^^ required by this bound in `Prop::<T, V>::new_wide`
 ...
   |     pub const unsafe fn new_wide(word: u8, shift: u8, bits: u8, val_word: u8) -> Self {
   |                         -------- required by a bound in this associated function
@@ -50,7 +50,7 @@ error[E0277]: the trait bound `ResourceId: OptWord` is not satisfied
  --> tests/ui/bad_opt_res_id.rs:3:10
   |
 3 | #[derive(NvTable)]
-  |          ^^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
+  |          ^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
   |
   = help: the following other types implement trait `OptWord`:
             NodeId
@@ -78,7 +78,7 @@ error[E0277]: the trait bound `ResourceId: OptWord` is not satisfied
  --> tests/ui/bad_opt_res_id.rs:3:10
   |
 3 | #[derive(NvTable)]
-  |          ^^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
+  |          ^^^^^^^ the trait `OptWord` is not implemented for `ResourceId`
   |
   = help: the following other types implement trait `OptWord`:
             NodeId
