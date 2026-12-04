@@ -1,24 +1,72 @@
-//! URI path decoding and the single hardened relative-path validator shared by every
-//! directory-rooted [`super::AssetSource`] (`file://`, `asset://`, `nv-path://`).
+//! URI trimming, scheme stripping, path decoding, and the single hardened relative-path validator
+//! shared by every directory-rooted [`super::AssetSource`] (`file://`, `asset://`, `nv-path://`).
+//! Native ports (`nv_asset_path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
+//! exactly; `packages/modules/assets/tests/fixtures/*.tsv` holds the shared parity vectors.
+
+use nativeview_store::strip_prefix_ascii_ci;
 
 use super::AssetError;
 
-/// Validates a relative asset path (e.g. `"icons/logo.png"`), rejecting empty strings, absolute
-/// paths, any `\`, NUL bytes, `.`/`..` components, empty segments, and Windows drive prefixes.
+/// The directory every platform resolves `asset://<rel>` under: `<exe dir>/assets` on desktop,
+/// the app crate's `assets/` shipped next to the web document (`nv build --target web`, `nv dev`),
+/// Flutter's `assets/<rel>` bundle keys, and Android's `AssetManager` root.
+pub const APP_ASSET_DIR: &str = "assets";
+
+/// The whitespace every URI consumer trims: ASCII space, `\t`, `\n`, `\v` (0x0B), `\f`, `\r`.
+/// Deliberately not [`str::trim`] (which also strips Unicode spaces such as NBSP or U+2003), so
+/// every platform port agrees byte for byte.
+#[inline]
+pub const fn is_uri_ascii_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
+}
+
+/// `uri` without leading/trailing [`is_uri_ascii_space`] bytes.
+#[inline]
+pub fn trim_uri_ascii(uri: &str) -> &str {
+    uri.trim_matches(|c: char| c.is_ascii() && is_uri_ascii_space(c as u8))
+}
+
+/// The payload after `scheme` (e.g. `"asset://"`, matched ASCII case-insensitively) of the
+/// [`trim_uri_ascii`]-trimmed `uri`, or `None` for any other URI.
+#[inline]
+pub fn strip_uri_scheme<'a>(uri: &'a str, scheme: &str) -> Option<&'a str> {
+    strip_prefix_ascii_ci(trim_uri_ascii(uri), scheme)
+}
+
+/// `true` for a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
+/// `LPT0`-`LPT9`, `COM¹²³`, `LPT¹²³`; ASCII case-insensitive), judged on the segment's stem before
+/// its first `.` with trailing spaces ignored, as Windows does (`nul.txt`, `con .log`).
+pub fn is_windows_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let (Some(head), Some(tail)) = (stem.get(..3), stem.get(3..)) else {
+        return false;
+    };
+    let named = ["con", "prn", "aux", "nul"].iter().any(|n| head.eq_ignore_ascii_case(n));
+    if tail.is_empty() {
+        return named;
+    }
+    (head.eq_ignore_ascii_case("com") || head.eq_ignore_ascii_case("lpt"))
+        && (matches!(tail.as_bytes(), [b'0'..=b'9']) || matches!(tail, "¹" | "²" | "³"))
+}
+
+/// Validates a relative asset path (e.g. `"icons/logo.png"`). In this order: empty →
+/// [`AssetError::InvalidUri`]; a NUL byte, a leading `/`, any `\`, or any `:` (drive prefixes,
+/// NTFS alternate data streams) → [`AssetError::PathTraversal`]; then per segment: empty →
+/// [`AssetError::InvalidUri`]; `.`, `..`, or a [Windows device name](is_windows_device_name) →
+/// [`AssetError::PathTraversal`].
 pub fn validate_relative_asset_path(rel: &str) -> Result<&str, AssetError> {
     if rel.is_empty() {
         return Err(AssetError::InvalidUri("empty relative asset path".into()));
     }
     let bytes = rel.as_bytes();
-    if bytes.contains(&0) || bytes[0] == b'/' || bytes.contains(&b'\\') {
+    if bytes[0] == b'/' || bytes.iter().any(|b| matches!(b, 0 | b'\\' | b':')) {
         return Err(AssetError::PathTraversal);
     }
     for segment in rel.split('/') {
         if segment.is_empty() {
             return Err(AssetError::InvalidUri(format!("empty path segment in '{rel}'")));
         }
-        let sb = segment.as_bytes();
-        if segment == ".." || segment == "." || (sb.len() >= 2 && sb[0].is_ascii_alphabetic() && sb[1] == b':') {
+        if segment == ".." || segment == "." || is_windows_device_name(segment) {
             return Err(AssetError::PathTraversal);
         }
     }

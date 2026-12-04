@@ -20,9 +20,12 @@ pub use web::{asset_web_url, WEB_ASSET_BASE};
 /// The bundled-resource URI scheme (matched ASCII case-insensitively).
 pub const ASSET_SCHEME: &str = "asset://";
 
-/// The percent-encoded relative payload of an `asset://` URI (surrounding whitespace trimmed,
-/// scheme matched case-insensitively), or `None` for any other URI.
+pub use nativeview_resources::APP_ASSET_DIR;
+
+/// The percent-encoded relative payload of an `asset://` URI
+/// ([`nativeview_resources::trim_uri_ascii`]-trimmed, scheme matched case-insensitively), or
+/// `None` for any other URI.
 #[inline]
 pub fn strip_asset_scheme(uri: &str) -> Option<&str> {
-    nativeview_store::strip_prefix_ascii_ci(uri.trim(), ASSET_SCHEME)
+    nativeview_resources::strip_uri_scheme(uri, ASSET_SCHEME)
 }

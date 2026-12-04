@@ -65,9 +65,9 @@ mod imp {
         )
     }
 
-    /// Queues `job`; `true` while the image is pending: the job runs (or already runs), or
-    /// [`EnqueueOutcome::DroppedAsOldest`] refused it for newer frames' jobs, whose completion
-    /// wakes the next frame, which requests it again. `false` once the pool is closed.
+    /// Queues `job`; `true` while the image is pending: the job is accepted (runs or already
+    /// runs), or [`EnqueueOutcome::DroppedAsOldest`] refused it for newer frames' jobs and a wake
+    /// is scheduled so the next frame requests it again. `false` once the pool is closed.
     pub(crate) fn enqueue(
         pool: &ImageDecoderPool,
         key: ImageKeyHash,
@@ -75,10 +75,13 @@ mod imp {
         frame_epoch: u64,
         job: DecodeJob,
     ) -> bool {
-        match pool.enqueue(ResourceWorkerJob { key, generation, frame_epoch, payload: job }) {
-            EnqueueOutcome::Enqueued | EnqueueOutcome::Deduplicated | EnqueueOutcome::DroppedAsOldest => true,
-            EnqueueOutcome::Closed => false,
+        let outcome = pool.enqueue(ResourceWorkerJob { key, generation, frame_epoch, payload: job });
+        if outcome == EnqueueOutcome::DroppedAsOldest {
+            // Not queued: wake the next frame so it requests the image again even when every
+            // queued job is fenced or purged (their completions fire no wake).
+            pool.schedule_wake_at(pool.now_ms());
         }
+        outcome.is_accepted() || outcome == EnqueueOutcome::DroppedAsOldest
     }
 }
 

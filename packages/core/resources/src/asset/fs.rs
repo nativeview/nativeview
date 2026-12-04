@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nativeview_store::strip_prefix_ascii_ci;
 
-use super::path::{decode_relative_asset_path, percent_decode_path};
+use super::path::{decode_relative_asset_path, percent_decode_path, strip_uri_scheme};
 use super::{AssetError, AssetPayload, AssetSource, DEFAULT_MAX_ASSET_BYTES};
 
 fn io_error(path: &Path, err: &std::io::Error) -> AssetError {
@@ -16,16 +16,42 @@ fn io_error(path: &Path, err: &std::io::Error) -> AssetError {
     }
 }
 
-/// Reads the regular file at `path`, rejecting FIFOs, devices, and directories
-/// ([`AssetError::NotRegularFile`], which could block a reader forever) and enforcing `max_bytes`
-/// both against the metadata length and while reading (a file growing mid-read cannot exceed it).
-/// The buffer is sized once from the metadata, so the payload is never copied.
-pub fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<AssetPayload, AssetError> {
-    // Checked before `open`: opening a FIFO for reading blocks until a writer appears.
-    if !std::fs::metadata(path).map_err(|e| io_error(path, &e))?.is_file() {
-        return Err(AssetError::NotRegularFile);
+/// Opens `path` for reading without ever blocking on a FIFO: on Unix with `O_NONBLOCK` (and
+/// `O_NOFOLLOW` when `no_follow`: the final component must not be a symlink), elsewhere after a
+/// regular-file check (no FIFOs to block on).
+fn open_nonblocking(path: &Path, no_follow: bool) -> Result<std::fs::File, AssetError> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | if no_follow { libc::O_NOFOLLOW } else { 0 });
     }
-    let file = std::fs::File::open(path).map_err(|e| io_error(path, &e))?;
+    #[cfg(not(unix))]
+    {
+        let meta = if no_follow { std::fs::symlink_metadata(path) } else { std::fs::metadata(path) };
+        if !meta.map_err(|e| io_error(path, &e))?.is_file() {
+            return Err(AssetError::NotRegularFile);
+        }
+    }
+    options.open(path).map_err(|e| match e.raw_os_error() {
+        #[cfg(unix)]
+        Some(libc::ELOOP) if no_follow => AssetError::PathTraversal,
+        _ => io_error(path, &e),
+    })
+}
+
+/// Reads the regular file at `path`, rejecting FIFOs, devices, and directories
+/// ([`AssetError::NotRegularFile`]; the open never blocks on a FIFO, even one swapped in
+/// concurrently) and enforcing `max_bytes` both against the opened file's length and while
+/// reading (a file growing mid-read cannot exceed it). The buffer is sized once, so the payload
+/// is never copied.
+pub fn read_bounded_file(path: &Path, max_bytes: usize) -> Result<AssetPayload, AssetError> {
+    read_regular_file(path, max_bytes, false)
+}
+
+fn read_regular_file(path: &Path, max_bytes: usize, no_follow: bool) -> Result<AssetPayload, AssetError> {
+    let file = open_nonblocking(path, no_follow)?;
     let meta = file.metadata().map_err(|e| io_error(path, &e))?;
     if !meta.is_file() {
         return Err(AssetError::NotRegularFile);
@@ -56,7 +82,8 @@ pub fn read_contained_file(root: &Path, rel: &str, max_bytes: usize) -> Result<A
     if !target.starts_with(&root) {
         return Err(AssetError::PathTraversal);
     }
-    read_bounded_file(&target, max_bytes)
+    // `target` is canonical: a symlink appearing there after the check is refused.
+    read_regular_file(&target, max_bytes, true)
 }
 
 /// Local `file://` [`AssetSource`]: `file:///abs/path` or `file://localhost/abs/path` (any other
@@ -90,9 +117,18 @@ impl FileAssetSource {
         self.max_bytes
     }
 
-    /// Parses a `file://` URI into a local path, or `None` when `uri` is not a `file://` URI.
+    /// Parses a `file://` URI into a local path for this platform, or `None` when `uri` is not a
+    /// `file://` URI.
     pub fn resolve_path(uri: &str) -> Option<Result<PathBuf, AssetError>> {
-        let rest = strip_prefix_ascii_ci(uri.trim(), "file://")?;
+        Self::resolve_path_for(uri, cfg!(windows)).map(|path| path.map(PathBuf::from))
+    }
+
+    /// [`Self::resolve_path`] for Windows (`windows`) or POSIX path rules, as a string (testable on
+    /// every host). Windows accepts only a drive-absolute `/X:/...` path after decoding, so neither
+    /// `file:////server/share` nor an encoded `\\server` can reach a UNC path (an SMB connection
+    /// that leaks credentials); POSIX rejects a leading `//` (implementation-defined).
+    pub fn resolve_path_for(uri: &str, windows: bool) -> Option<Result<String, AssetError>> {
+        let rest = strip_uri_scheme(uri, "file://")?;
         let path = if rest.starts_with('/') {
             rest
         } else {
@@ -101,14 +137,22 @@ impl FileAssetSource {
                 _ => return Some(Err(AssetError::InvalidUri(format!("unsupported file URI authority in '{uri}'")))),
             }
         };
-        Some(percent_decode_path(path).map(|decoded| {
-            #[cfg(windows)]
-            let decoded = match decoded.as_bytes() {
-                [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => decoded[1..].to_owned(),
-                _ => decoded,
-            };
-            PathBuf::from(decoded)
-        }))
+        Some(percent_decode_path(path).and_then(|decoded| local_path(decoded, windows)))
+    }
+}
+
+/// The decoded `file://` path (always starting with `/`) as a local path.
+fn local_path(decoded: String, windows: bool) -> Result<String, AssetError> {
+    let bytes = decoded.as_bytes();
+    if windows {
+        return match bytes {
+            [b'/', drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => Ok(decoded[1..].to_owned()),
+            _ => Err(AssetError::PathTraversal),
+        };
+    }
+    match bytes {
+        [b'/', b'/' | b'\\', ..] => Err(AssetError::PathTraversal),
+        _ => Ok(decoded),
     }
 }
 
@@ -118,7 +162,7 @@ impl AssetSource for FileAssetSource {
     }
 
     fn can_load(&self, uri: &str) -> bool {
-        strip_prefix_ascii_ci(uri.trim(), "file://").is_some()
+        strip_uri_scheme(uri, "file://").is_some()
     }
 
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {

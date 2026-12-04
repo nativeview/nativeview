@@ -180,12 +180,15 @@ fn worker_pool_lifo_dedup_overflow_wakes_and_generation_fence() {
     pool.schedule_wake_at(2_100);
     clock.advance_ms(1_999);
     pool.notify_time_advanced();
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // `drain` returns at once while the wake is not due; the worker only fires a due wake.
+    pool.drain();
+    assert_eq!(pool.scheduled_wake_at_ms(), Some(2_100), "still pending before the deadline");
     assert_eq!(wakes.load(Ordering::Relaxed), 1, "no wake before the deadline");
     clock.advance_ms(1);
     pool.notify_time_advanced();
     pool.drain();
     assert_eq!(wakes.load(Ordering::Relaxed), 2, "wake fires at the deadline");
+    assert_eq!(pool.scheduled_wake_at_ms(), None);
 
     pool.hold(true);
     assert_eq!(pool.enqueue(job(10, g1, 1)), EnqueueOutcome::Enqueued);

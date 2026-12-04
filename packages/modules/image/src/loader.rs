@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_resources::{
     AssetError, AssetPayload, AssetSource, AssetSourceChain, DecodedResource, DecoderChain,
-    ResourceDecodeError, ResourceDecoder, DEFAULT_MAX_ASSET_BYTES,
+    strip_uri_scheme, trim_uri_ascii, ResourceDecoder, DEFAULT_MAX_ASSET_BYTES,
 };
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 use nativeview_store::strip_prefix_ascii_ci;
@@ -17,6 +17,12 @@ use crate::cache::data_uri::{decode_base64, parse_media_type};
 use crate::cache::{decode_png_scaled, image_src_hash, DecodedImage, ImageDecodeError};
 
 const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/// An image [`ResourceDecoder`]: errors stay typed [`ImageDecodeError`]s end to end.
+pub type ImageDecoder = dyn ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError>;
+
+/// An ordered chain of [`ImageDecoder`]s.
+pub type ImageDecoderChain = DecoderChain<DecodedImage, ImageDecodeParams, ImageDecodeError>;
 
 /// Parameters passed to [`ResourceDecoder<DecodedImage, ImageDecodeParams>`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -30,7 +36,7 @@ pub struct ImageDecodeParams {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct PngResourceDecoder;
 
-impl ResourceDecoder<DecodedImage, ImageDecodeParams> for PngResourceDecoder {
+impl ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError> for PngResourceDecoder {
     fn name(&self) -> &'static str {
         "png"
     }
@@ -40,14 +46,13 @@ impl ResourceDecoder<DecodedImage, ImageDecodeParams> for PngResourceDecoder {
         bytes.starts_with(&PNG_SIG)
     }
 
-    fn decode(&self, bytes: &[u8], params: &ImageDecodeParams) -> Option<Result<DecodedResource<DecodedImage>, ResourceDecodeError>> {
+    fn decode(&self, bytes: &[u8], params: &ImageDecodeParams) -> Option<Result<DecodedResource<DecodedImage>, ImageDecodeError>> {
         self.can_decode(bytes).then(|| {
             decode_png_scaled(bytes, params.max_edge)
                 .map(|img| {
                     let cost = img.byte_len();
                     DecodedResource::new(img, cost)
                 })
-                .map_err(ResourceDecodeError::from)
         })
     }
 }
@@ -55,8 +60,8 @@ impl ResourceDecoder<DecodedImage, ImageDecodeParams> for PngResourceDecoder {
 /// The process-wide image decoder chain ([`DecoderChain::global`] for images) with
 /// [`PngResourceDecoder`] as its lowest-priority built-in. Codec modules register here (e.g.
 /// `nativeview-image-skia` adds JPEG/WebP/GIF).
-pub fn image_decoders() -> &'static DecoderChain<DecodedImage, ImageDecodeParams> {
-    static CHAIN: OnceLock<&'static DecoderChain<DecodedImage, ImageDecodeParams>> = OnceLock::new();
+pub fn image_decoders() -> &'static ImageDecoderChain {
+    static CHAIN: OnceLock<&'static ImageDecoderChain> = OnceLock::new();
     CHAIN.get_or_init(|| {
         let chain = DecoderChain::global();
         chain.push(Arc::new(PngResourceDecoder));
@@ -114,11 +119,11 @@ impl AssetSource for DataUriAssetSource {
 
     #[inline]
     fn can_load(&self, uri: &str) -> bool {
-        strip_prefix_ascii_ci(uri.trim(), "data:").is_some()
+        strip_uri_scheme(uri, "data:").is_some()
     }
 
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        let rest = strip_prefix_ascii_ci(uri.trim(), "data:")?;
+        let rest = strip_uri_scheme(uri, "data:")?;
         Some(self.load_data(rest))
     }
 }
@@ -176,16 +181,16 @@ impl AssetSource for RegisteredBytesAssetSource {
 /// (unless isolated) the process-wide [`AssetSourceChain::global`] and [`image_decoders`].
 pub(crate) struct ImagePipeline {
     pub(crate) sources: AssetSourceChain,
-    pub(crate) decoders: DecoderChain<DecodedImage, ImageDecodeParams>,
+    pub(crate) decoders: ImageDecoderChain,
     use_globals: bool,
 }
 
 impl ImagePipeline {
-    pub(crate) fn with_globals(sources: AssetSourceChain, decoders: DecoderChain<DecodedImage, ImageDecodeParams>) -> Self {
+    pub(crate) fn with_globals(sources: AssetSourceChain, decoders: ImageDecoderChain) -> Self {
         Self { sources, decoders, use_globals: true }
     }
 
-    pub(crate) fn isolated(sources: AssetSourceChain, decoders: DecoderChain<DecodedImage, ImageDecodeParams>) -> Self {
+    pub(crate) fn isolated(sources: AssetSourceChain, decoders: ImageDecoderChain) -> Self {
         Self { sources, decoders, use_globals: false }
     }
 
@@ -200,16 +205,22 @@ impl ImagePipeline {
         let global = || self.use_globals.then(|| AssetSourceChain::global().load(uri)).flatten();
         match first_ok(self.sources.load(uri), global) {
             Some(result) => result.map_err(ImageDecodeError::from),
-            None => Err(ImageDecodeError::UnsupportedFormat(format!("no asset source handles '{}'", uri.trim()))),
+            None => Err(ImageDecodeError::UnsupportedFormat(format!("no asset source handles '{}'", trim_uri_ascii(uri)))),
         }
     }
 
+    /// Decodes through the chains; a panicking decoder becomes [`ImageDecodeError::DecoderPanicked`]
+    /// so the caller's failure backoff applies instead of re-decoding (and panicking) every frame.
     pub(crate) fn decode(&self, bytes: &[u8], max_edge: Option<u32>) -> Result<DecodedImage, ImageDecodeError> {
         let params = ImageDecodeParams { max_edge };
-        let global = || self.use_globals.then(|| image_decoders().decode(bytes, &params)).flatten();
-        match first_ok(self.decoders.decode(bytes, &params), global) {
-            Some(result) => result.map(|decoded| decoded.value).map_err(ImageDecodeError::from),
-            None => Err(ImageDecodeError::UnsupportedFormat("no registered decoder recognizes the payload".into())),
+        let dispatch = || {
+            let global = || self.use_globals.then(|| image_decoders().decode(bytes, &params)).flatten();
+            first_ok(self.decoders.decode(bytes, &params), global)
+        };
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(dispatch)) {
+            Ok(Some(result)) => result.map(|decoded| decoded.value),
+            Ok(None) => Err(ImageDecodeError::UnsupportedFormat("no registered decoder recognizes the payload".into())),
+            Err(_) => Err(ImageDecodeError::DecoderPanicked),
         }
     }
 }

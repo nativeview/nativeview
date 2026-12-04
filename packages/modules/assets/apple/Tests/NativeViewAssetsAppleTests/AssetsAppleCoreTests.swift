@@ -74,6 +74,43 @@ final class AssetsAppleCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(checked, 30)
     }
 
+    private static let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("tests/fixtures")
+
+    /// Expands the fixture's `\u{HEX}` code-point escapes.
+    private static func unescape(_ s: Substring) -> String {
+        var out = ""
+        var rest = s[...]
+        while let at = rest.range(of: "\\u{") {
+            out += rest[..<at.lowerBound]
+            let end = rest[at.upperBound...].firstIndex(of: "}")!
+            out.unicodeScalars.append(Unicode.Scalar(UInt32(rest[at.upperBound..<end], radix: 16)!)!)
+            rest = rest[rest.index(after: end)...]
+        }
+        return out + rest
+    }
+
+    func testSharedSchemeVectors() throws {
+        let text = try String(contentsOf: Self.fixtures.appendingPathComponent("asset_uris.tsv"), encoding: .utf8)
+        var checked = 0
+        for line in text.split(separator: "\n", omittingEmptySubsequences: true) where !line.hasPrefix("#") {
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            let uri = Self.unescape(parts[0]), expected = Self.unescape(parts[1])
+            var n = 0
+            let utf8 = Array(uri.utf8)
+            let actual: String = utf8.withUnsafeBufferPointer { buf in
+                buf.withMemoryRebound(to: CChar.self) { chars in
+                    guard let p = nv_asset_strip_scheme(chars.baseAddress, chars.count, &n) else { return "none" }
+                    return String(decoding: UnsafeRawBufferPointer(start: p, count: n), as: UTF8.self)
+                }
+            }
+            XCTAssertEqual(actual, expected, "uri \(uri.debugDescription)")
+            checked += 1
+        }
+        XCTAssertGreaterThanOrEqual(checked, 18)
+    }
+
     func testReadsFilesCaseInsensitiveSchemeAndRejectsOtherSchemes() throws {
         try write("root/icons/mark.bin", Array("hello".utf8))
         try write("root/a b.bin", [1, 2])
@@ -144,7 +181,11 @@ final class AssetsAppleCoreTests: XCTestCase {
         let root = try XCTUnwrap(box.value)
         XCTAssertTrue(root.hasPrefix("/"), root)
         if Bundle.main.bundlePath.lowercased().hasSuffix(".app") {
+            #if os(macOS)
             XCTAssertEqual(root, Bundle.main.resourcePath)
+            #else
+            XCTAssertEqual(root, (Bundle.main.resourcePath ?? "") + "/assets")
+            #endif
         } else {
             XCTAssertTrue(root.hasSuffix("/assets"), root)
         }

@@ -371,6 +371,7 @@ suite_python_tests() {
 
 # Native C++ / Apple module suites under AddressSanitizer / UBSan.
 native_modules() {
+  echo assets/cxx
   echo camera/cxx
   echo charts/cxx
   echo image/cxx

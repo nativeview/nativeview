@@ -81,6 +81,7 @@ fn standalone_web_tier2_promotion_and_url_formatting_match_flags() {
         web_shell_dir: PathBuf::from("/repo/hosts/web-shell"),
         web_out_dir: PathBuf::from("/repo/hosts/web-shell/pkg/dev"),
         extra_features: Vec::new(),
+        app_assets_dir: PathBuf::from("/repo/examples/kitchen-sink/assets"),
     };
 
     // Pure standalone web dev forces Tier-2 so `<out_dir>/pwa` always rebuilds on RSX edits.
@@ -142,6 +143,9 @@ fn non_rs_web_assets_and_dot_web_root_are_hashed_and_deduped_across_force_scans(
     fs::write(&index_html, "<html/>").unwrap();
     fs::write(&popup_html, "<popup/>").unwrap();
     fs::write(&bg_js, "console.log(1);").unwrap();
+    let assets_dir = app_dir.join("assets");
+    fs::create_dir_all(assets_dir.join("icons")).unwrap();
+    fs::write(assets_dir.join("icons/logo.png"), "png").unwrap();
 
     let manifest = NvManifest::parse_toml(
         r#"
@@ -176,7 +180,8 @@ service_worker = "background.js"
     };
 
     let assets = web_asset_watch_paths(&topo, &app, &manifest);
-    assert_eq!(assets, vec![index_html.clone(), popup_html.clone(), bg_js.clone()]);
+    // The app's `asset://` directory is staged into the PWA, so it is watched as well.
+    assert_eq!(assets, vec![assets_dir.clone(), index_html.clone(), popup_html.clone(), bg_js.clone()]);
     assert!(!assets.contains(&app_dir), "web.root = '.' must watch declared assets, not crate root");
 
     let watch_roots = resolve_watch_roots(&[], &app, &assets);

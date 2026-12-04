@@ -4,6 +4,7 @@
 #include "NvQtHost.hpp"
 #include "NvQtPaint.hpp"
 
+#include <nv/assets/nv_asset_file.hpp>
 #include <nv/host/clock.hpp>
 #include <nv/host/urls.hpp>
 #include <nv/image/cache_guard.hpp>
@@ -23,7 +24,14 @@ namespace {
 
 QImage decode_url(std::string_view url) {
   QImage img;
-  if (const auto b64 = nv::image::extract_base64_data_uri(url)) {
+  // `asset://<rel>`: `<exe dir>/assets` under the shared nativeview-assets policy.
+  if (const auto asset = nv::assets::read(url); asset.status != NV_ASSET_NOT_HANDLED) {
+    const auto* data = reinterpret_cast<const char*>(asset.bytes.data());
+    if (!asset.ok() || asset.bytes.empty() ||
+        !img.loadFromData(QByteArray::fromRawData(data, static_cast<qsizetype>(asset.bytes.size())))) {
+      return {};
+    }
+  } else if (const auto b64 = nv::image::extract_base64_data_uri(url)) {
     const QByteArray raw = QByteArray::fromBase64(
         QByteArray::fromRawData(b64->data(), static_cast<qsizetype>(b64->size())));
     if (raw.isEmpty() || !img.loadFromData(raw)) return {};

@@ -43,7 +43,9 @@ impl<T: Clone> CowList<T> {
 }
 
 /// Ordered registry of named extension-point entries with "first `Ok` wins, else first `Err`"
-/// dispatch.
+/// dispatch. `register` / `push` / `unregister` evaluate `same` (entries' `name()`) while holding
+/// the write lock, so `name()` must not register into the same chain (it is a constant in every
+/// implementation); dispatch itself holds no lock.
 pub(crate) struct ArcChain<D: ?Sized> {
     entries: CowList<Arc<D>>,
 }

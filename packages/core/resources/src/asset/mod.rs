@@ -1,19 +1,21 @@
 //! Pluggable, capability-agnostic asset loading seam ([`AssetSource`]), the ordered
-//! [`AssetSourceChain`] (with one process-wide instance), shared path handling, and built-in
-//! memory/file sources.
+//! [`AssetSourceChain`] (with one process-wide instance), shared path handling, and the built-in
+//! `file://` source.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod fs;
 mod path;
 
-use std::collections::HashMap;
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use fs::{read_bounded_file, read_contained_file, FileAssetSource};
-pub use path::{decode_relative_asset_path, percent_decode_path, validate_relative_asset_path};
+pub use path::{
+    decode_relative_asset_path, is_uri_ascii_space, is_windows_device_name, percent_decode_path,
+    strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path, APP_ASSET_DIR,
+};
 
 use crate::chain::ArcChain;
 
@@ -126,58 +128,6 @@ pub trait AssetSource: Send + Sync {
     /// Loads `uri`: `None` when this source does not handle it (checked once, here), otherwise the
     /// result.
     fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>>;
-}
-
-/// Thread-safe in-memory [`AssetSource`] mapping exact URI keys to [`AssetPayload`]s.
-#[derive(Default)]
-pub struct MemoryAssetSource {
-    entries: RwLock<HashMap<Arc<str>, AssetPayload>>,
-}
-
-impl fmt::Debug for MemoryAssetSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemoryAssetSource").field("len", &self.len()).finish()
-    }
-}
-
-impl MemoryAssetSource {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn insert(&self, uri: impl Into<Arc<str>>, payload: AssetPayload) {
-        self.entries.write().unwrap_or_else(|e| e.into_inner()).insert(uri.into(), payload);
-    }
-
-    pub fn remove(&self, uri: &str) -> Option<AssetPayload> {
-        self.entries.write().unwrap_or_else(|e| e.into_inner()).remove(uri)
-    }
-
-    pub fn clear(&self) {
-        self.entries.write().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.read().unwrap_or_else(|e| e.into_inner()).len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-}
-
-impl AssetSource for MemoryAssetSource {
-    fn name(&self) -> &'static str {
-        "memory"
-    }
-
-    fn can_load(&self, uri: &str) -> bool {
-        self.entries.read().unwrap_or_else(|e| e.into_inner()).contains_key(uri)
-    }
-
-    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        self.entries.read().unwrap_or_else(|e| e.into_inner()).get(uri).cloned().map(Ok)
-    }
 }
 
 /// Ordered, thread-safe chain of [`AssetSource`]s. Dispatch iterates a copy-on-write snapshot with

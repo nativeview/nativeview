@@ -15,7 +15,7 @@ use super::pipeline::{
     AppBuildOptions, AppRunOptions, BuildTarget,
 };
 use super::plan_format::desktop_shell_launch_args;
-use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
+use super::web_bundle::{build_web_app, copy_file_ensuring_parent, stage_app_assets};
 use crate::cargo_env::{self, AppContext, NvSdkRoot};
 use crate::static_http::mime_type_for;
 
@@ -595,4 +595,26 @@ fn web_bundle_errors_without_web_feature_or_missing_assets() {
         copy_file_ensuring_parent(Path::new("/tmp/nv-does-not-exist-xyz"), Path::new("/tmp/dst"))
             .expect_err("must reject missing web asset");
     assert!(missing_err.contains("required asset not found"), "got: {missing_err}");
+}
+
+#[test]
+fn web_stage_copies_the_app_assets_dir_for_asset_uris() {
+    let base = std::env::temp_dir().join(format!("nv_stage_app_assets_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    let (app, stage) = (base.join("app"), base.join("stage"));
+    fs::create_dir_all(app.join("assets/icons/nested")).expect("app assets");
+    fs::write(app.join("assets/icons/a b.png"), "png").expect("asset");
+    fs::write(app.join("assets/icons/nested/x.svg"), "svg").expect("nested asset");
+    fs::create_dir_all(&stage).expect("stage");
+
+    stage_app_assets(&app, &stage).expect("stage assets");
+    // `asset://icons/a%20b.png` maps to `assets/icons/a%20b.png` next to the document.
+    assert_eq!(fs::read_to_string(stage.join("assets/icons/a b.png")).expect("copied"), "png");
+    assert_eq!(fs::read_to_string(stage.join("assets/icons/nested/x.svg")).expect("copied"), "svg");
+    // No `assets/` directory: nothing staged, no error.
+    let bare = base.join("bare");
+    fs::create_dir_all(&bare).expect("bare");
+    stage_app_assets(&bare, &stage.join("bare-out")).expect("no assets is fine");
+    assert!(!stage.join("bare-out").exists());
+    let _ = fs::remove_dir_all(&base);
 }

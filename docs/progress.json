@@ -576,10 +576,10 @@
           "cxx": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core, <exe dir>/assets on Linux/Windows, symlink-contained bounded regular-file reads), one relative-path policy shared by Rust, C header, Swift and Java via a common fixture, and image-leaf asset:// support on Apple (NSBundle), web (base-relative assets/<rel>) and Android (AssetManager, validated + 32 MiB cap).",
+        "summary": "asset://<rel> bundle resolution: BundleAssetSource registered in AssetSourceChain::global() by skia-shell (Apple NSBundle ObjC core: macOS Contents/Resources, iOS <bundle>/assets; <exe dir>/assets on Linux/Windows; symlink-contained, regular-file-only, 32 MiB-capped reads), the header-only C++ resolver (cxx/, nv::assets_cxx) shared by the GTK, Qt and Windows image leaves, and one URI-trim + relative-path policy (ASCII-only trim, no ':'/NTFS streams, no Windows device names) shared by Rust, C/C++, Swift, Java and Dart via common fixtures. Image-leaf asset:// on Apple, GTK, Qt, Windows, Android (AssetManager), Flutter (AssetBundle assets/<rel>) and web (base-relative assets/<rel>, staged by nv build --target web and served by nv dev).",
         "gaps": [
-          "GTK, Qt, Windows and Flutter image leaves do not resolve asset:// yet.",
-          "web-shell must serve the app's assets/ directory next to the page."
+          "Windows leaf (nv_asset_file.hpp Win32 branch, D2D image asset:// test) is MinGW -Werror compile-verified only; a live MSVC run on Windows is pending.",
+          "hosts/web-shell production bundles (build.sh) ship no app assets/ directory; only nv dev mounts the launched app's assets/."
         ]
       },
       {

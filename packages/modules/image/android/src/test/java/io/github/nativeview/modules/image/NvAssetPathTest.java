@@ -10,14 +10,48 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Test;
 
 /** Replays the shared {@code asset://} policy vectors of {@code nativeview-assets}. */
 public class NvAssetPathTest {
-    private static Path fixture() {
+    private static Path fixture(String name) {
         // Gradle runs unit tests from the module directory (`packages/modules/image/android`).
-        return Paths.get("..", "..", "assets", "tests", "fixtures", "relative_paths.tsv");
+        return Paths.get("..", "..", "assets", "tests", "fixtures", name);
+    }
+
+    private static Path fixture() {
+        return fixture("relative_paths.tsv");
+    }
+
+    private static final Pattern ESCAPE = Pattern.compile("\\\\u\\{([0-9A-Fa-f]+)\\}");
+
+    /** Expands the fixture's {@code \\u{HEX}} code-point escapes. */
+    private static String unescape(String s) {
+        final Matcher m = ESCAPE.matcher(s);
+        final StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            m.appendReplacement(out, Matcher.quoteReplacement(new String(Character.toChars(Integer.parseInt(m.group(1), 16)))));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    @Test
+    public void sharedSchemeVectors() throws IOException {
+        int checked = 0;
+        for (String line : Files.readAllLines(fixture("asset_uris.tsv"), StandardCharsets.UTF_8)) {
+            if (line.startsWith("#")) continue;
+            final int tab = line.indexOf('\t');
+            final String uri = unescape(line.substring(0, tab));
+            final String expected = unescape(line.substring(tab + 1));
+            final String payload = NvAssetPath.stripScheme(uri);
+            assertEquals("uri " + uri, expected, payload == null ? "none" : payload);
+            checked++;
+        }
+        assertTrue(checked >= 18);
     }
 
     @Test
@@ -52,5 +86,6 @@ public class NvAssetPathTest {
         assertNull(NvAssetPath.stripScheme("file:///a"));
         assertNull(NvAssetPath.stripScheme(null));
         assertEquals(32L * 1024L * 1024L, NvAssetPath.MAX_BYTES);
+        assertTrue(NvAssetPath.isWindowsDeviceName("lpt\u00B3.x") && !NvAssetPath.isWindowsDeviceName("COM10"));
     }
 }

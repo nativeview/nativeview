@@ -527,8 +527,25 @@ where
             if g.closed || (g.queue.is_empty() && g.active_jobs == 0 && !wake_due) {
                 return;
             }
+            if !g.spawned {
+                // Pending work but no workers (every spawn failed): retry once; without workers
+                // nothing can finish it, so return instead of waiting forever.
+                g.spawned = true;
+                drop(g);
+                self.inner.spawn_workers();
+                g = self.inner.lock();
+                if !g.spawned {
+                    return;
+                }
+                continue;
+            }
             g = self.inner.drain_cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
+    }
+
+    /// The pending scheduled wake time (ms), if any (diagnostic).
+    pub fn scheduled_wake_at_ms(&self) -> Option<u64> {
+        self.inner.lock().wake_at_ms
     }
 
     pub fn in_flight_count(&self) -> usize {

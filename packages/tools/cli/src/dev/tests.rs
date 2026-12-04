@@ -302,6 +302,7 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
                 web_shell_dir: sdk_root_path.join("hosts/web-shell"),
                 web_out_dir: sdk_root_path.join("hosts/web-shell/pkg/dev"),
                 extra_features: expected_features,
+                app_assets_dir: app.manifest_dir.join("assets"),
             }
         );
         // `--no-web` and `--skia` default cleanly disable web builds.

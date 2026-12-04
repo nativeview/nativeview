@@ -5,6 +5,7 @@
 #define NV_ASSET_APPLE_H
 
 #import <Foundation/Foundation.h>
+#include <TargetConditionals.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -16,12 +17,18 @@
 
 #include "nv_asset_path.h"
 
-/* The `asset://` root: the main bundle's resources when it is an `.app` (macOS `Contents/Resources`,
- * iOS bundle root), otherwise `<executable dir>/assets` for unbundled development runs. */
+/* The `asset://` root of an `.app`: macOS `Contents/Resources` (which holds only resources), iOS
+ * `<bundle>/assets` (the iOS bundle root also holds Info.plist, the executable,
+ * embedded.mobileprovision, and _CodeSignature, which must stay unreachable). Unbundled
+ * development runs use `<executable dir>/assets`. */
 static inline NSString *nv_asset_apple_root(void) {
   NSBundle *bundle = NSBundle.mainBundle;
   if ([bundle.bundlePath.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame && bundle.resourcePath.length) {
+#if TARGET_OS_OSX
     return bundle.resourcePath;
+#else
+    return [bundle.resourcePath stringByAppendingPathComponent:@"assets"];
+#endif
   }
   NSString *exe = bundle.executablePath ?: NSProcessInfo.processInfo.arguments.firstObject;
   return exe.length ? [exe.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"assets"] : nil;

@@ -48,8 +48,9 @@ impl BundleAssetSource {
     }
 }
 
-/// The platform `asset://` root: Apple (`native` feature) the main bundle's resources of an `.app`
-/// (else `<exe dir>/assets`); Linux, Windows, and Apple without `native` `<exe dir>/assets`; web
+/// The platform `asset://` root: Apple (`native` feature) an `.app`'s macOS `Contents/Resources` or
+/// iOS `<bundle>/assets` (else `<exe dir>/assets`); Linux, Windows, and Apple without `native`
+/// `<exe dir>/assets`; web
 /// and Android `None`.
 pub fn bundle_asset_root() -> Option<PathBuf> {
     #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
@@ -61,7 +62,7 @@ pub fn bundle_asset_root() -> Option<PathBuf> {
         target_arch = "wasm32",
         target_os = "android"
     )))]
-    std::env::current_exe().ok()?.parent().map(|dir| dir.join("assets"))
+    std::env::current_exe().ok()?.parent().map(|dir| dir.join(crate::APP_ASSET_DIR))
 }
 
 /// Registers [`BundleAssetSource::discover`] in [`AssetSourceChain::global`] (replacing an earlier

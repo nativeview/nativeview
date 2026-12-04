@@ -12,11 +12,11 @@ use nativeview_media_fit::ImageFit;
 use nativeview_abi::DurationMs;
 use nativeview_resources::{
     AssetSource, AssetSourceChain, AsyncResourceState, DecoderChain, MemoryPressureHub,
-    MemoryTrimOutcome, MemoryTrimParticipant, ResourceClock, ResourceDecoder, ResourceGeneration,
+    MemoryTrimOutcome, MemoryTrimParticipant, ResourceClock, ResourceGeneration,
 };
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
-use crate::loader::{builtin_sources, ImageDecodeParams, ImagePipeline, RegisteredBytesAssetSource, RegisteredSources};
+use crate::loader::{builtin_sources, ImageDecoder, ImageDecoderChain, ImagePipeline, RegisteredBytesAssetSource, RegisteredSources};
 use crate::policy::{bucket_from_bit_index, FAILED_DECODE_RETRY_MS};
 use super::cache_state::{
     BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, META_MAX_BYTES,
@@ -86,7 +86,7 @@ impl ImageCache {
         max_entries: usize,
         max_bytes: usize,
         sources: AssetSourceChain,
-        decoders: DecoderChain<DecodedImage, ImageDecodeParams>,
+        decoders: ImageDecoderChain,
     ) -> Self {
         Self::build(max_entries, max_bytes, |_| ImagePipeline::isolated(sources, decoders))
     }
@@ -145,7 +145,7 @@ impl ImageCache {
 
     /// Registers a per-cache [`ResourceDecoder`] at the highest priority, ahead of the
     /// process-wide decoders (replacing one with the same name).
-    pub fn register_decoder(&self, decoder: Arc<dyn ResourceDecoder<DecodedImage, ImageDecodeParams>>) {
+    pub fn register_decoder(&self, decoder: Arc<ImageDecoder>) {
         self.core.pipeline.decoders.register(decoder);
     }
 

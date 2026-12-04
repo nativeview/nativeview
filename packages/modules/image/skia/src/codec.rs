@@ -8,7 +8,7 @@ use nativeview_image::{
     compute_scaled_dimensions, DecodedImage, ImageDecodeError,
     ImageDecodeParams,
 };
-use nativeview_resources::{DecodedResource, ResourceDecodeError, ResourceDecoder};
+use nativeview_resources::{DecodedResource, ResourceDecoder};
 
 const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -19,7 +19,7 @@ static SKIA_CODEC_REGISTERED: Once = Once::new();
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SkiaImageResourceDecoder;
 
-impl ResourceDecoder<DecodedImage, ImageDecodeParams> for SkiaImageResourceDecoder {
+impl ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError> for SkiaImageResourceDecoder {
     fn name(&self) -> &'static str {
         "skia-codec"
     }
@@ -33,7 +33,7 @@ impl ResourceDecoder<DecodedImage, ImageDecodeParams> for SkiaImageResourceDecod
         &self,
         bytes: &[u8],
         params: &ImageDecodeParams,
-    ) -> Option<Result<DecodedResource<DecodedImage>, ResourceDecodeError>> {
+    ) -> Option<Result<DecodedResource<DecodedImage>, ImageDecodeError>> {
         if !self.can_decode(bytes) {
             return None;
         }
@@ -42,7 +42,6 @@ impl ResourceDecoder<DecodedImage, ImageDecodeParams> for SkiaImageResourceDecod
                 let cost = img.byte_len();
                 DecodedResource::new(img, cost)
             })
-            .map_err(ResourceDecodeError::from)
         })
     }
 }

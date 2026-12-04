@@ -205,9 +205,16 @@ impl SkiaHostServices {
             })
         })));
         let native_fs = Arc::new(NativeFilesystem::new());
-        // `nv-path://data|cache|temp/...` and bundled `asset://...` for every resource consumer
-        // (images, ...).
-        register_standard_path_assets(Arc::clone(&native_fs));
+        // `nv-path://data|cache|temp/...` (under this app's own directory, named after the
+        // executable) and bundled `asset://...` for every resource consumer (images, ...).
+        let app_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_stem().and_then(|s| s.to_str()).map(str::to_owned));
+        if let Some(app_dir) = app_dir
+            && let Err(err) = register_standard_path_assets(Arc::clone(&native_fs), &app_dir)
+        {
+            eprintln!("nv-path:// disabled: app directory '{app_dir}': {err}");
+        }
         let _ = nativeview_assets::register_bundle_assets();
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)

@@ -3309,6 +3309,7 @@ dependencies = [
  "nativeview-hot-reload",
  "nativeview-linking",
  "nativeview-mdx",
+ "nativeview-resources",
  "nativeview-runtime",
  "nativeview-store",
  "nativeview-system-env",
@@ -3732,7 +3733,6 @@ dependencies = [
  "nativeview-hybrid-macros",
  "nativeview-module-build",
  "nativeview-resources",
- "nativeview-store",
  "nativeview-test-support",
 ]
 
@@ -4316,6 +4316,7 @@ name = "nativeview-resources"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "libc",
  "nativeview-abi",
  "nativeview-store",
  "nativeview-test-support",

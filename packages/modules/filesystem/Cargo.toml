@@ -19,7 +19,6 @@ nativeview-abi = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
 nativeview-resources = { workspace = true }
-nativeview-store = { workspace = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }

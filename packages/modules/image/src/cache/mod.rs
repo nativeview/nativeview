@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 use nativeview_abi::{xxh64, ColorRgba, Xxh64Hasher};
-use nativeview_resources::{AssetError, ResourceDecodeError};
+use nativeview_resources::AssetError;
 
 pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
@@ -442,33 +442,13 @@ pub enum ImageDecodeError {
     RawBufferLengthMismatch { expected: usize, actual: usize },
     /// An [`nativeview_resources::AssetSource`] failed to load the source bytes.
     Asset(AssetError),
-    /// A registered non-PNG [`nativeview_resources::ResourceDecoder`] failed.
-    Decode(ResourceDecodeError),
+    /// A registered decoder panicked (contained; the source enters the failure backoff).
+    DecoderPanicked,
 }
 
 impl From<AssetError> for ImageDecodeError {
     fn from(err: AssetError) -> Self {
         Self::Asset(err)
-    }
-}
-
-impl From<ResourceDecodeError> for ImageDecodeError {
-    fn from(err: ResourceDecodeError) -> Self {
-        Self::Decode(err)
-    }
-}
-
-impl From<ImageDecodeError> for ResourceDecodeError {
-    fn from(err: ImageDecodeError) -> Self {
-        match err {
-            ImageDecodeError::Decode(inner) => inner,
-            ImageDecodeError::UnsupportedFormat(_) => Self::UnsupportedFormat,
-            ImageDecodeError::DimensionsOutOfBounds { width, height } => Self::TooLarge {
-                size: (width as usize).saturating_mul(height as usize).saturating_mul(4),
-                limit: MAX_DECODED_IMAGE_BYTES,
-            },
-            other => Self::Corrupt(other.to_string()),
-        }
     }
 }
 
@@ -480,7 +460,7 @@ impl fmt::Display for ImageDecodeError {
             Self::UnsupportedFormat(msg) => write!(f, "unsupported image format: {msg}"),
             Self::InvalidPng(msg) => write!(f, "invalid PNG image: {msg}"),
             Self::Asset(err) => write!(f, "image source: {err}"),
-            Self::Decode(err) => write!(f, "image decoder: {err}"),
+            Self::DecoderPanicked => write!(f, "image decoder panicked"),
             Self::DimensionsOutOfBounds { width, height } => {
                 write!(f, "image dimensions {width}x{height} out of bounds")
             }

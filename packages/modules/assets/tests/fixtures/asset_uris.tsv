@@ -1,0 +1,22 @@
+# Shared `asset://` scheme + trim vectors: <uri> TAB <payload | none>. `\u{HEX}` escapes a code
+# point in either column. Trimming is exactly ASCII space, \t, \n, \v, \f, \r (never Unicode
+# spaces); the scheme is ASCII case-insensitive. Replayed by every `asset://` port.
+asset://a.png	a.png
+ASSET://a.png	a.png
+AsSeT://Icons/A.png	Icons/A.png
+\u{20}\u{9}\u{A}\u{B}\u{C}\u{D}asset://a.png\u{20}\u{B}\u{9}	a.png
+\u{B}asset://x	x
+asset://	
+asset://%20a.png%20	%20a.png%20
+\u{A0}asset://a.png	none
+\u{2003}asset://a.png	none
+\u{85}asset://a.png	none
+\u{1C}asset://a.png	none
+asset://a.png\u{A0}	a.png\u{A0}
+asset://a.png\u{2003}	a.png\u{2003}
+asset:/a.png	none
+assets://a.png	none
+asset:a.png	none
+file:///a.png	none
+asset	none
+	none

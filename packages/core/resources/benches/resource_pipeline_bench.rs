@@ -7,8 +7,8 @@ use std::sync::Arc;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::DurationMs;
 use nativeview_resources::{
-    AssetError, AssetPayload, AssetSource, AssetSourceChain, AsyncResourceState, DecodedResource,
-    DecoderChain, MemoryAssetSource, ResourceDecodeError, ResourceDecoder,
+    AssetSourceChain, AsyncResourceState, DecodedResource,
+    DecoderChain, ResourceDecodeError, ResourceDecoder,
 };
 
 const NAMES: [&str; 12] = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11"];
@@ -31,19 +31,9 @@ impl ResourceDecoder<u64, ()> for MagicDecoder {
     }
 }
 
-struct Named(&'static str, MemoryAssetSource);
-
-impl AssetSource for Named {
-    fn name(&self) -> &'static str {
-        self.0
-    }
-    fn can_load(&self, uri: &str) -> bool {
-        self.1.can_load(uri)
-    }
-    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        self.1.load(uri)
-    }
-}
+#[path = "../tests/support/named_source.rs"]
+mod named_source;
+use named_source::Named;
 
 fn bench_resource_pipeline(c: &mut Criterion) {
     let chain1: DecoderChain<u64, ()> = DecoderChain::with_decoders([Arc::new(MagicDecoder("magic", 0x42)) as Arc<dyn ResourceDecoder<u64, ()>>]);
@@ -58,11 +48,11 @@ fn bench_resource_pipeline(c: &mut Criterion) {
 
     let sources = AssetSourceChain::new();
     for name in NAMES.iter().take(7) {
-        sources.push(Arc::new(Named(name, MemoryAssetSource::new())));
+        sources.push(Named::new(name));
     }
-    let mem = MemoryAssetSource::new();
-    mem.insert("mem://icon", AssetPayload::new(Arc::<[u8]>::from(&b"icon-bytes"[..])));
-    sources.push(Arc::new(Named("icons", mem)));
+    let icons = Named::new("icons");
+    icons.insert("mem://icon", b"icon-bytes", None);
+    sources.push(icons);
     c.bench_function("asset_source_chain_load_hit_8_sources", |b| b.iter(|| black_box(sources.load(black_box("mem://icon")))));
     c.bench_function("asset_source_chain_load_miss_8_sources", |b| b.iter(|| black_box(sources.load(black_box("mem://absent")))));
 

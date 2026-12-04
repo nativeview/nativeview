@@ -1,6 +1,7 @@
 //! Minimal stdlib static HTTP/1.1 file server shared by `cargo nv docs dev` and `nv dev`
-//! (directory-index resolution, optional `404.html`, `..`-safe paths, `no-store` caching and an
-//! optional redirect hook evaluated per request).
+//! (percent-decoded, `..`-safe paths, directory-index resolution, optional `404.html`, prefix
+//! mounts of other directories, `no-store` caching and an optional redirect hook evaluated per
+//! request).
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -41,6 +42,10 @@ pub(crate) fn custom_index_redirect(web_index: &str) -> Option<Redirect> {
     })
 }
 
+/// A URL path prefix (`/assets/`) served from a directory outside the root; a miss falls back to
+/// the root.
+pub(crate) type Mount = (String, PathBuf);
+
 /// Serves `root` on `listener` forever, one thread per connection. Requests hold a read lock on
 /// `rebuild_lock` so a writer can swap files atomically.
 pub(crate) fn serve(
@@ -49,20 +54,51 @@ pub(crate) fn serve(
     rebuild_lock: Arc<RwLock<()>>,
     redirect: Option<Redirect>,
 ) {
+    serve_mounted(listener, root, Vec::new(), rebuild_lock, redirect);
+}
+
+/// [`serve`] with `mounts` checked before `root`.
+pub(crate) fn serve_mounted(
+    listener: TcpListener,
+    root: PathBuf,
+    mounts: Vec<Mount>,
+    rebuild_lock: Arc<RwLock<()>>,
+    redirect: Option<Redirect>,
+) {
+    let mounts = Arc::new(mounts);
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else { continue };
         let root = root.clone();
+        let mounts = Arc::clone(&mounts);
         let lock = Arc::clone(&rebuild_lock);
         let redirect = redirect.clone();
         thread::spawn(move || {
-            let _ = handle_connection(stream, &root, &lock, redirect.as_deref());
+            let _ = handle_connection(stream, &root, &mounts, &lock, redirect.as_deref());
         });
     }
+}
+
+/// Resolves `req_path` in the first mount whose prefix it starts with (a hit only), else under
+/// `root` ([`resolve_static_file`]).
+pub(crate) fn resolve_request(
+    root: &Path,
+    mounts: &[Mount],
+    req_path: &str,
+) -> (&'static str, Option<PathBuf>) {
+    for (prefix, dir) in mounts {
+        if let Some(rest) = req_path.strip_prefix(prefix.as_str())
+            && let ("200 OK", Some(file)) = resolve_static_file(dir, rest)
+        {
+            return ("200 OK", Some(file));
+        }
+    }
+    resolve_static_file(root, req_path)
 }
 
 fn handle_connection(
     mut stream: TcpStream,
     root: &Path,
+    mounts: &[Mount],
     rebuild_lock: &RwLock<()>,
     redirect: Option<&RedirectFn>,
 ) -> std::io::Result<()> {
@@ -95,7 +131,7 @@ fn handle_connection(
 
     let path_only = target.split('?').next().unwrap_or("/");
     let _read_guard = rebuild_lock.read();
-    let (status, file_path) = resolve_static_file(root, path_only);
+    let (status, file_path) = resolve_request(root, mounts, path_only);
     match file_path.and_then(|p| fs::read(&p).ok().map(|body| (p, body))) {
         Some((resolved, body)) => {
             let mime = mime_type_for(&resolved);
@@ -115,15 +151,24 @@ fn handle_connection(
     }
 }
 
-/// Resolves `req_path` under `root` (ignoring `.`/`..` segments), falling back to the directory's
-/// `index.html` and then `root/404.html`.
+/// Resolves `req_path` under `root` (percent-decoding each segment; ignoring `.`/`..` segments;
+/// a segment that is malformed or decodes to a separator, NUL, `.` or `..` is a miss), falling
+/// back to the directory's `index.html` and then `root/404.html`.
 pub(crate) fn resolve_static_file(root: &Path, req_path: &str) -> (&'static str, Option<PathBuf>) {
     let mut rel = PathBuf::new();
+    let mut valid = true;
     for seg in req_path.trim_start_matches('/').split('/') {
         if seg.is_empty() || seg == "." || seg == ".." {
             continue;
         }
-        rel.push(seg);
+        match nativeview_resources::percent_decode_path(seg) {
+            Ok(decoded) if !decoded.contains(['/', '\\']) && decoded != "." && decoded != ".." => rel.push(decoded),
+            _ => valid = false,
+        }
+    }
+    if !valid {
+        let fallback_404 = root.join("404.html");
+        return ("404 Not Found", fallback_404.is_file().then_some(fallback_404));
     }
 
     let direct = root.join(&rel);
@@ -181,6 +226,35 @@ pub(crate) fn mime_type_for(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paths_are_percent_decoded_contained_and_mounts_fall_back_to_the_root() {
+        let base = std::env::temp_dir().join(format!("nv_static_http_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (root, app) = (base.join("root"), base.join("app-assets"));
+        fs::create_dir_all(root.join("assets")).expect("root");
+        fs::create_dir_all(app.join("icons")).expect("app");
+        fs::write(root.join("index.html"), "idx").expect("index");
+        fs::write(root.join("assets/shell.png"), "shell").expect("shell asset");
+        fs::write(app.join("icons/a b.png"), "app").expect("app asset");
+        fs::write(base.join("secret.txt"), "secret").expect("secret");
+        let mounts = vec![("/assets/".to_owned(), app.clone())];
+
+        let hit = |p: &str| resolve_request(&root, &mounts, p);
+        assert_eq!(hit("/assets/icons/a%20b.png"), ("200 OK", Some(app.join("icons/a b.png"))));
+        assert_eq!(hit("/assets/shell.png"), ("200 OK", Some(root.join("assets/shell.png"))));
+        assert_eq!(hit("/"), ("200 OK", Some(root.join("index.html"))));
+        for escape in [
+            "/assets/../secret.txt", "/assets/%2e%2e/secret.txt", "/assets/..%2Fsecret.txt", "/%2e%2e/secret.txt",
+            "/assets/icons%2Fa%20b.png", "/assets/a%5Cb", "/assets/a%00b", "/assets/%zz", "/assets/%ff",
+        ] {
+            let (status, file) = hit(escape);
+            assert_eq!(status, "404 Not Found", "{escape}");
+            assert!(file.is_none(), "{escape}");
+        }
+        assert_eq!(resolve_static_file(&root, "/assets/missing.png").0, "404 Not Found");
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn html_responses_emit_mdn_client_hints_headers() {

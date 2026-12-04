@@ -1,5 +1,7 @@
 //! Pluggable, capability-agnostic resource decoding seam ([`ResourceDecoder`]) and the ordered
-//! [`DecoderChain`] (with one process-wide instance per `(T, P)`).
+//! [`DecoderChain`] (with one process-wide instance per `(T, P, E)`). The error type `E` defaults
+//! to [`ResourceDecodeError`]; a capability with its own typed error (images) uses that instead,
+//! so errors reach callers without conversion.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -46,7 +48,7 @@ impl std::error::Error for ResourceDecodeError {}
 
 /// Capability-agnostic extension point implemented by format/codec decoders (raster codecs,
 /// vector flat/markup parsers, fonts, audio/animation containers, etc.).
-pub trait ResourceDecoder<T: Send + Sync + 'static, P: Send + Sync + 'static = ()>: Send + Sync {
+pub trait ResourceDecoder<T: Send + Sync + 'static, P: Send + Sync + 'static = (), E: 'static = ResourceDecodeError>: Send + Sync {
     /// Stable name; registering a decoder replaces any registered decoder with the same name.
     fn name(&self) -> &'static str;
 
@@ -54,22 +56,22 @@ pub trait ResourceDecoder<T: Send + Sync + 'static, P: Send + Sync + 'static = (
     fn can_decode(&self, bytes: &[u8]) -> bool;
 
     /// Decodes `bytes`: `None` when unrecognized (sniffed once, here), otherwise the result.
-    fn decode(&self, bytes: &[u8], params: &P) -> Option<Result<DecodedResource<T>, ResourceDecodeError>>;
+    fn decode(&self, bytes: &[u8], params: &P) -> Option<Result<DecodedResource<T>, E>>;
 }
 
 /// Ordered, thread-safe chain of [`ResourceDecoder`]s. Dispatch iterates a copy-on-write snapshot
 /// with no lock held and allocates nothing; decoders may register re-entrantly while decoding.
-pub struct DecoderChain<T: Send + Sync + 'static, P: Send + Sync + 'static = ()> {
-    decoders: ArcChain<dyn ResourceDecoder<T, P>>,
+pub struct DecoderChain<T: Send + Sync + 'static, P: Send + Sync + 'static = (), E: 'static = ResourceDecodeError> {
+    decoders: ArcChain<dyn ResourceDecoder<T, P, E>>,
 }
 
-impl<T: Send + Sync + 'static, P: Send + Sync + 'static> Default for DecoderChain<T, P> {
+impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> Default for DecoderChain<T, P, E> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T: Send + Sync + 'static, P: Send + Sync + 'static> fmt::Debug for DecoderChain<T, P> {
+impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> fmt::Debug for DecoderChain<T, P, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DecoderChain").field("len", &self.len()).finish()
     }
@@ -77,13 +79,13 @@ impl<T: Send + Sync + 'static, P: Send + Sync + 'static> fmt::Debug for DecoderC
 
 type GlobalChains = RwLock<HashMap<TypeId, &'static (dyn Any + Send + Sync)>>;
 
-impl<T: Send + Sync + 'static, P: Send + Sync + 'static> DecoderChain<T, P> {
+impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> DecoderChain<T, P, E> {
     pub fn new() -> Self {
         Self::with_decoders([])
     }
 
     /// A chain holding `decoders` in priority order.
-    pub fn with_decoders(decoders: impl IntoIterator<Item = Arc<dyn ResourceDecoder<T, P>>>) -> Self {
+    pub fn with_decoders(decoders: impl IntoIterator<Item = Arc<dyn ResourceDecoder<T, P, E>>>) -> Self {
         Self { decoders: ArcChain::new(decoders) }
     }
 
@@ -110,14 +112,14 @@ impl<T: Send + Sync + 'static, P: Send + Sync + 'static> DecoderChain<T, P> {
     }
 
     /// Registers `decoder` at the highest priority, replacing any decoder with the same name.
-    pub fn register(&self, decoder: Arc<dyn ResourceDecoder<T, P>>) {
+    pub fn register(&self, decoder: Arc<dyn ResourceDecoder<T, P, E>>) {
         let name = decoder.name();
         self.decoders.register(decoder, |d| d.name() == name);
     }
 
     /// Appends `decoder` at the lowest priority (built-in fallbacks), replacing any decoder with
     /// the same name.
-    pub fn push(&self, decoder: Arc<dyn ResourceDecoder<T, P>>) {
+    pub fn push(&self, decoder: Arc<dyn ResourceDecoder<T, P, E>>) {
         let name = decoder.name();
         self.decoders.push(decoder, |d| d.name() == name);
     }
@@ -142,7 +144,7 @@ impl<T: Send + Sync + 'static, P: Send + Sync + 'static> DecoderChain<T, P> {
 
     /// Decodes `bytes` with the first decoder that succeeds; otherwise the first error, or `None`
     /// when no decoder recognizes `bytes`.
-    pub fn decode(&self, bytes: &[u8], params: &P) -> Option<Result<DecodedResource<T>, ResourceDecodeError>> {
+    pub fn decode(&self, bytes: &[u8], params: &P) -> Option<Result<DecodedResource<T>, E>> {
         self.decoders.dispatch(|dec| dec.decode(bytes, params))
     }
 }

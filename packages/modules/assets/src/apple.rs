@@ -35,7 +35,8 @@ unsafe extern "C" fn collect(ctx: *mut c_void, ptr: *const u8, len: usize) {
     }
 }
 
-/// The NSBundle resources directory of an `.app`, else `<exe dir>/assets`.
+/// The `asset://` root of an `.app` (macOS `Contents/Resources`, iOS `<bundle>/assets`), else
+/// `<exe dir>/assets`.
 pub(crate) fn root() -> Option<PathBuf> {
     let mut buf = Vec::new();
     // SAFETY: `collect` only appends to `buf`, which outlives the synchronous call.

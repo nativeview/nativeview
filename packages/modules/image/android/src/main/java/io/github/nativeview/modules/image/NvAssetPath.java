@@ -37,7 +37,11 @@ final class NvAssetPath {
         return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r';
     }
 
-    /** The percent-encoded payload of an {@code asset://} URI (ASCII-trimmed, scheme case-insensitive), else {@code null}. */
+    /**
+     * {@code nativeview_resources::strip_uri_scheme(uri, "asset://")}: the percent-encoded payload
+     * after trimming exactly space, \t, \n, \v, \f, \r (never Unicode spaces), scheme
+     * case-insensitive; else {@code null}.
+     */
     static String stripScheme(String uri) {
         if (uri == null) return null;
         int start = 0;
@@ -57,6 +61,27 @@ final class NvAssetPath {
 
     private static Decoded fail(Status status) {
         return new Decoded(status, null);
+    }
+
+    private static boolean ieq3(String s, String lower) {
+        return s.regionMatches(true, 0, lower, 0, 3);
+    }
+
+    /**
+     * {@code nativeview_resources::is_windows_device_name}: CON, PRN, AUX, NUL, COM0-9, LPT0-9,
+     * COM/LPT ¹²³ (ASCII case-insensitive), judged on the stem before the first {@code .} minus
+     * trailing spaces.
+     */
+    static boolean isWindowsDeviceName(String segment) {
+        final int dot = segment.indexOf('.');
+        int n = dot < 0 ? segment.length() : dot;
+        while (n > 0 && segment.charAt(n - 1) == ' ') n--;
+        if (n < 3) return false;
+        final String stem = segment.substring(0, n);
+        if (n == 3) return ieq3(stem, "con") || ieq3(stem, "prn") || ieq3(stem, "aux") || ieq3(stem, "nul");
+        if (n != 4 || !(ieq3(stem, "com") || ieq3(stem, "lpt"))) return false;
+        final char t = stem.charAt(3);
+        return (t >= '0' && t <= '9') || t == '\u00B9' || t == '\u00B2' || t == '\u00B3';
     }
 
     /** Percent-decodes then validates {@code rel} exactly like {@code decode_relative_asset_path}. */
@@ -90,16 +115,14 @@ final class NvAssetPath {
             return fail(Status.INVALID_ENCODING);
         }
         if (path.isEmpty()) return fail(Status.INVALID_URI);
-        if (path.charAt(0) == '/' || path.indexOf('\\') >= 0) return fail(Status.PATH_TRAVERSAL);
+        if (path.charAt(0) == '/' || path.indexOf('\\') >= 0 || path.indexOf(':') >= 0) return fail(Status.PATH_TRAVERSAL);
         int start = 0;
         while (start <= path.length()) {
             int end = path.indexOf('/', start);
             if (end < 0) end = path.length();
             final String seg = path.substring(start, end);
             if (seg.isEmpty()) return fail(Status.INVALID_URI);
-            final char c0 = seg.charAt(0);
-            final boolean drive = seg.length() >= 2 && ((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z')) && seg.charAt(1) == ':';
-            if (seg.equals(".") || seg.equals("..") || drive) return fail(Status.PATH_TRAVERSAL);
+            if (seg.equals(".") || seg.equals("..") || isWindowsDeviceName(seg)) return fail(Status.PATH_TRAVERSAL);
             start = end + 1;
         }
         return new Decoded(Status.OK, path);

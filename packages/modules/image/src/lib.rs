@@ -22,7 +22,7 @@ pub use cache::{
     MAX_IMAGE_DIMENSION,
 };
 pub use loader::{
-    image_decoders, DataUriAssetSource, ImageDecodeParams, PngResourceDecoder,
+    image_decoders, DataUriAssetSource, ImageDecodeParams, ImageDecoder, ImageDecoderChain, PngResourceDecoder,
     RegisteredBytesAssetSource,
 };
 pub use nativeview_abi::MemoryPressureLevel;

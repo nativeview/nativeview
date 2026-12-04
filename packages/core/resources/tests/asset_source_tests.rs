@@ -6,34 +6,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nativeview_resources::{
-    decode_relative_asset_path, percent_decode_path, read_bounded_file, read_contained_file,
-    validate_relative_asset_path, AssetError, AssetPayload, AssetSource, AssetSourceChain,
-    FileAssetSource, MemoryAssetSource,
+    decode_relative_asset_path, is_windows_device_name, percent_decode_path, read_bounded_file,
+    read_contained_file, strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path,
+    AssetError, AssetPayload, AssetSource, AssetSourceChain,
+    FileAssetSource,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
 nativeview_test_support::install_counting_allocator!();
 
-/// A named in-memory source (registration replaces by name, so tests need distinct names).
-struct Named(&'static str, MemoryAssetSource);
-
-impl Named {
-    fn new(name: &'static str) -> Arc<Self> {
-        Arc::new(Self(name, MemoryAssetSource::new()))
-    }
-}
-
-impl AssetSource for Named {
-    fn name(&self) -> &'static str {
-        self.0
-    }
-    fn can_load(&self, uri: &str) -> bool {
-        self.1.can_load(uri)
-    }
-    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
-        self.1.load(uri)
-    }
-}
+#[path = "support/named_source.rs"]
+mod named_source;
+use named_source::Named;
 
 const NAMES: [&str; 10] = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9"];
 
@@ -46,14 +30,30 @@ fn scratch_dir(tag: &str) -> std::path::PathBuf {
 
 #[test]
 fn relative_paths_and_percent_decoding_are_strict() {
-    for ok in ["a.png", "icons/logo.png", "a/b/c.d", "with space.bin"] {
+    for ok in [
+        "a.png", "icons/logo.png", "a/b/c.d", "with space.bin", "CONFIG", "console.log", "nullable.png", "com10",
+        "lpt", "auxiliary/x.png", "COM¹0", "COMx",
+    ] {
         assert_eq!(validate_relative_asset_path(ok), Ok(ok));
     }
-    for bad in ["../a", "a/../b", "a/..", ".", "./a", "a\\b", "a\0b", "/abs", "C:/data/x.png", "c:x", "sub/D:x"] {
+    for bad in [
+        "../a", "a/../b", "a/..", ".", "./a", "a\\b", "a\0b", "/abs", "C:/data/x.png", "c:x", "sub/D:x",
+        "logo.png:stream", "a:b", "a//b:c", "CON", "con.txt", "icons/Nul.png", "aux.tar.gz", "COM1", "lpt9.log",
+        "com0", "COM¹", "lpt³.x", "con .txt", "nul  ", "PRN.",
+    ] {
         assert_eq!(validate_relative_asset_path(bad), Err(AssetError::PathTraversal), "{bad}");
     }
     assert!(matches!(validate_relative_asset_path(""), Err(AssetError::InvalidUri(_))));
     assert!(matches!(validate_relative_asset_path("a//b"), Err(AssetError::InvalidUri(_))));
+    assert!(!is_windows_device_name("co€") && !is_windows_device_name("") && is_windows_device_name("AUX"));
+
+    // URI trimming is exactly ASCII space, \t, \n, \v, \f, \r: never Unicode spaces.
+    assert_eq!(trim_uri_ascii(" \t\n\u{b}\u{c}\rx \u{b}"), "x");
+    for kept in ["\u{a0}x", "x\u{2003}", "\u{85}x", "\u{1c}x"] {
+        assert_eq!(trim_uri_ascii(kept), kept);
+    }
+    assert_eq!(strip_uri_scheme("\u{b} FILE:///a ", "file://"), Some("/a"));
+    assert_eq!(strip_uri_scheme("\u{a0}file:///a", "file://"), None);
 
     assert_eq!(percent_decode_path("a%20b%2Fc").as_deref(), Ok("a b/c"));
     assert_eq!(percent_decode_path("caf%C3%A9").as_deref(), Ok("café"));
@@ -130,9 +130,9 @@ fn registration_priority_replacement_and_errors() {
     assert!(!chain.can_load("mem://a"));
 
     let low = Named::new("low");
-    low.1.insert("mem://a", AssetPayload::new(b"low".to_vec()));
+    low.insert("mem://a", b"low", None);
     let high = Named::new("high");
-    high.1.insert("mem://a", AssetPayload::with_media_type(b"high".to_vec(), "text/plain"));
+    high.insert("mem://a", b"high", Some("text/plain"));
     chain.push(low.clone());
     chain.register(high.clone());
     let hit = chain.load("mem://a").unwrap().unwrap();
@@ -209,7 +209,7 @@ fn chain_dispatch_allocates_nothing_in_steady_state() {
         chain.push(Named::new(name));
     }
     let target = Named::new("target");
-    target.1.insert("mem://hit", AssetPayload::new(Arc::<[u8]>::from(&b"abc"[..])));
+    target.insert("mem://hit", b"abc", None);
     chain.push(target);
     let _ = (chain.load("mem://hit"), chain.load("mem://miss"));
 

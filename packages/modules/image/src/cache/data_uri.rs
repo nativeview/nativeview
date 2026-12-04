@@ -22,7 +22,7 @@ pub(crate) fn is_tiny_inline_source(src: &str, inline_bytes: Option<&[u8]>) -> b
     if let Some(bytes) = inline_bytes {
         return is_tiny_encoded(bytes);
     }
-    let trimmed = src.trim();
+    let trimmed = nativeview_resources::trim_uri_ascii(src);
     let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") else {
         return false;
     };
@@ -236,7 +236,8 @@ pub(crate) fn decode_uri_with_fit(
 }
 
 /// Dimensions of a raw RGBA payload (`image/rgba;width=W;height=H` media type), parsed by the
-/// same [`parse_media_type`] that validated the `data:` URI.
+/// same [`parse_media_type`] that validated the `data:` URI. A bare `image/rgba` from any source
+/// cannot be decoded (its size is unknown).
 fn raw_rgba_dims(payload: &AssetPayload) -> Result<Option<(u32, u32)>, ImageDecodeError> {
     let Some(media_type) = payload.media_type.as_deref() else {
         return Ok(None);
@@ -245,7 +246,9 @@ fn raw_rgba_dims(payload: &AssetPayload) -> Result<Option<(u32, u32)>, ImageDeco
     if !meta.mime.eq_ignore_ascii_case("image/rgba") {
         return Ok(None);
     }
-    meta.raw_dims().map(Some).ok_or(ImageDecodeError::InvalidDataUri)
+    meta.raw_dims()
+        .map(Some)
+        .ok_or_else(|| ImageDecodeError::UnsupportedFormat("image/rgba payload without width/height".into()))
 }
 
 pub(crate) fn decode_bytes_with_fit(

@@ -3,6 +3,7 @@
 #include <nv/image/windows/image_paint_component.hpp>
 
 #if defined(_WIN32)
+#include <nv/assets/nv_asset_file.hpp>
 #include <nv/host/ascii.hpp>
 #include <nv/host/clock.hpp>
 #include <nv/host/urls.hpp>
@@ -199,7 +200,12 @@ ID2D1Bitmap* D2DImageCache::decode(ID2D1RenderTarget* rt, const nv::image::Image
   std::span<const uint8_t> memory = src.encoded;
   std::wstring path;
   if (src.is_url()) {
-    if (const auto b64 = nv::image::extract_base64_data_uri(src.url)) {
+    // `asset://<rel>`: `<exe dir>/assets` under the shared nativeview-assets policy.
+    if (auto asset = nv::assets::read(src.url); asset.status != NV_ASSET_NOT_HANDLED) {
+      if (!asset.ok()) return nullptr;
+      url_bytes = std::move(asset.bytes);
+      memory = url_bytes;
+    } else if (const auto b64 = nv::image::extract_base64_data_uri(src.url)) {
       url_bytes = decode_base64_bytes(*b64);
       memory = url_bytes;
     } else {

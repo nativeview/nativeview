@@ -4,22 +4,27 @@
 use std::sync::Arc;
 
 use nativeview_host_services::ServiceError;
-use nativeview_resources::{AssetError, AssetPayload, AssetSource, AssetSourceChain, DEFAULT_MAX_ASSET_BYTES};
-use nativeview_store::strip_prefix_ascii_ci;
+use nativeview_resources::{
+    strip_uri_scheme, validate_relative_asset_path, AssetError, AssetPayload, AssetSource, AssetSourceChain, DEFAULT_MAX_ASSET_BYTES,
+};
+
 
 use crate::{FilesystemBackend, StandardPathKind};
 
-/// Categories served by default: app-owned directories only. The user's documents and downloads
-/// and the config directory (which can hold credentials) are opt-in via
-/// [`StandardPathAssetSource::with_kinds`], so arbitrary markup cannot read them.
+/// Categories served by default. Each resolves to the app's own subdirectory of the OS directory
+/// (`<data>/<app_dir>/...`), never the shared directory itself (which holds other apps' data,
+/// keyrings, and caches). Documents, downloads, and config are opt-in via
+/// [`StandardPathAssetSource::with_kinds`].
 pub const DEFAULT_ASSET_PATH_KINDS: &[StandardPathKind] =
     &[StandardPathKind::Data, StandardPathKind::Cache, StandardPathKind::Temp];
 
-/// [`AssetSource`] resolving `nv-path://<category>/<rel>` (`data`, `cache`, `temp` by default;
-/// `config`, `documents`, `downloads` when allowed) through any [`FilesystemBackend`], with
-/// strict percent-decoding, traversal and symlink containment, and bounded regular-file reads.
+/// [`AssetSource`] resolving `nv-path://<category>/<rel>` to `<OS dir>/<app_dir>/<rel>` (`data`,
+/// `cache`, `temp` by default; `config`, `documents`, `downloads` when allowed) through any
+/// [`FilesystemBackend`], with strict percent-decoding, traversal and symlink containment, and
+/// bounded regular-file reads.
 pub struct StandardPathAssetSource<B: FilesystemBackend> {
     backend: Arc<B>,
+    app_dir: Arc<str>,
     kinds: &'static [StandardPathKind],
     max_bytes: usize,
 }
@@ -27,6 +32,7 @@ pub struct StandardPathAssetSource<B: FilesystemBackend> {
 impl<B: FilesystemBackend> std::fmt::Debug for StandardPathAssetSource<B> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StandardPathAssetSource")
+            .field("app_dir", &self.app_dir)
             .field("kinds", &self.kinds)
             .field("max_bytes", &self.max_bytes)
             .finish()
@@ -34,14 +40,24 @@ impl<B: FilesystemBackend> std::fmt::Debug for StandardPathAssetSource<B> {
 }
 
 impl<B: FilesystemBackend> StandardPathAssetSource<B> {
-    /// Serves [`DEFAULT_ASSET_PATH_KINDS`] capped at [`DEFAULT_MAX_ASSET_BYTES`].
-    pub fn new(backend: Arc<B>) -> Self {
-        Self::with_kinds(backend, DEFAULT_ASSET_PATH_KINDS, DEFAULT_MAX_ASSET_BYTES)
+    /// Serves [`DEFAULT_ASSET_PATH_KINDS`] under `app_dir` (the app's directory name, e.g. its
+    /// bundle identifier: one path segment) capped at [`DEFAULT_MAX_ASSET_BYTES`].
+    pub fn new(backend: Arc<B>, app_dir: &str) -> Result<Self, AssetError> {
+        Self::with_kinds(backend, app_dir, DEFAULT_ASSET_PATH_KINDS, DEFAULT_MAX_ASSET_BYTES)
     }
 
-    /// Serves exactly `kinds`, reading at most `max_bytes` per asset.
-    pub fn with_kinds(backend: Arc<B>, kinds: &'static [StandardPathKind], max_bytes: usize) -> Self {
-        Self { backend, kinds, max_bytes }
+    /// Serves exactly `kinds` under `app_dir`, reading at most `max_bytes` per asset.
+    pub fn with_kinds(
+        backend: Arc<B>,
+        app_dir: &str,
+        kinds: &'static [StandardPathKind],
+        max_bytes: usize,
+    ) -> Result<Self, AssetError> {
+        validate_relative_asset_path(app_dir)?;
+        if app_dir.contains('/') {
+            return Err(AssetError::InvalidUri(format!("app directory '{app_dir}' must be one path segment")));
+        }
+        Ok(Self { backend, app_dir: Arc::from(app_dir), kinds, max_bytes })
     }
 
     fn resolve(&self, rest: &str) -> Result<AssetPayload, AssetError> {
@@ -56,17 +72,17 @@ impl<B: FilesystemBackend> StandardPathAssetSource<B> {
             ServiceError::NotFound => AssetError::NotFound,
             other => AssetError::Io(other.to_string()),
         })?;
-        read_under(&root, rel, self.max_bytes)
+        read_under(&std::path::Path::new(&root).join(&*self.app_dir), rel, self.max_bytes)
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn read_under(root: &str, rel: &str, max_bytes: usize) -> Result<AssetPayload, AssetError> {
-    nativeview_resources::read_contained_file(std::path::Path::new(root), rel, max_bytes)
+fn read_under(root: &std::path::Path, rel: &str, max_bytes: usize) -> Result<AssetPayload, AssetError> {
+    nativeview_resources::read_contained_file(root, rel, max_bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_under(_root: &str, rel: &str, _max_bytes: usize) -> Result<AssetPayload, AssetError> {
+fn read_under(_root: &std::path::Path, rel: &str, _max_bytes: usize) -> Result<AssetPayload, AssetError> {
     nativeview_resources::decode_relative_asset_path(rel)?;
     Err(AssetError::Unsupported)
 }
@@ -86,7 +102,7 @@ fn parse_kind(segment: &str) -> Option<StandardPathKind> {
 
 #[inline]
 fn strip_scheme(uri: &str) -> Option<&str> {
-    strip_prefix_ascii_ci(uri.trim(), "nv-path://")
+    strip_uri_scheme(uri, "nv-path://")
 }
 
 impl<B: FilesystemBackend + 'static> AssetSource for StandardPathAssetSource<B> {
@@ -104,8 +120,9 @@ impl<B: FilesystemBackend + 'static> AssetSource for StandardPathAssetSource<B> 
     }
 }
 
-/// Registers `nv-path://` ([`DEFAULT_ASSET_PATH_KINDS`]) over `backend` in the process-wide
-/// [`AssetSourceChain::global`], replacing an earlier registration.
-pub fn register_standard_path_assets<B: FilesystemBackend + 'static>(backend: Arc<B>) {
-    AssetSourceChain::global().register(Arc::new(StandardPathAssetSource::new(backend)));
+/// Registers `nv-path://` ([`DEFAULT_ASSET_PATH_KINDS`] under `app_dir`) over `backend` in the
+/// process-wide [`AssetSourceChain::global`], replacing an earlier registration.
+pub fn register_standard_path_assets<B: FilesystemBackend + 'static>(backend: Arc<B>, app_dir: &str) -> Result<(), AssetError> {
+    AssetSourceChain::global().register(Arc::new(StandardPathAssetSource::new(backend, app_dir)?));
+    Ok(())
 }

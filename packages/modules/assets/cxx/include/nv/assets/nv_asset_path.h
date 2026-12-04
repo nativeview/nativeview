@@ -30,12 +30,14 @@ typedef enum NvAssetStatus {
   NV_ASSET_IO = 8,
 } NvAssetStatus;
 
+/* `nativeview_resources::is_uri_ascii_space`: exactly space, \t, \n, \v, \f, \r (never Unicode spaces). */
 static inline bool nv_asset_is_space(unsigned char c) {
   return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
 }
 
-/* Trims ASCII whitespace and strips a case-insensitive `asset://`; returns the percent-encoded
- * relative payload (length in `*rel_len`) or NULL when `uri` is not an `asset://` URI. */
+/* `nativeview_resources::strip_uri_scheme(uri, "asset://")`: trims `nv_asset_is_space` bytes and
+ * strips a case-insensitive `asset://`; returns the percent-encoded relative payload (length in
+ * `*rel_len`) or NULL when `uri` is not an `asset://` URI. */
 static inline const char *nv_asset_strip_scheme(const char *uri, size_t len, size_t *rel_len) {
   static const char k_scheme[] = "asset://";
   const size_t n = sizeof(k_scheme) - 1u;
@@ -85,11 +87,38 @@ static inline bool nv_asset_utf8_valid(const unsigned char *s, size_t n) {
   return true;
 }
 
+static inline bool nv_asset_ieq3(const char *s, const char *lower) {
+  for (size_t i = 0; i < 3u; ++i) {
+    unsigned char c = (unsigned char)s[i];
+    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+    if (c != (unsigned char)lower[i]) return false;
+  }
+  return true;
+}
+
+/* `nativeview_resources::is_windows_device_name`: CON, PRN, AUX, NUL, COM0-9, LPT0-9, COM/LPT
+ * ¹²³ (ASCII case-insensitive), judged on the stem before the first `.` minus trailing spaces. */
+static inline bool nv_asset_is_device_name(const char *seg, size_t len) {
+  size_t n = 0;
+  while (n < len && seg[n] != '.') ++n;
+  while (n && seg[n - 1u] == ' ') --n;
+  if (n < 3u) return false;
+  if (n == 3u) {
+    return nv_asset_ieq3(seg, "con") || nv_asset_ieq3(seg, "prn") || nv_asset_ieq3(seg, "aux") ||
+           nv_asset_ieq3(seg, "nul");
+  }
+  if (!nv_asset_ieq3(seg, "com") && !nv_asset_ieq3(seg, "lpt")) return false;
+  const unsigned char *t = (const unsigned char *)seg + 3u;
+  if (n == 4u) return t[0] >= '0' && t[0] <= '9';
+  return n == 5u && t[0] == 0xC2u && (t[1] == 0xB9u || t[1] == 0xB2u || t[1] == 0xB3u);
+}
+
 /* Percent-decodes then validates a relative asset path exactly like
- * `nativeview_resources::decode_relative_asset_path`: malformed escapes and empty paths/segments
- * are INVALID_URI; decoded NUL, a leading `/`, any `\`, `.`/`..` segments, and drive prefixes
- * (`C:`) are PATH_TRAVERSAL; non-UTF-8 results are INVALID_ENCODING. Writes the NUL-terminated
- * result into `out` (`cap >= len + 1` always suffices). */
+ * `nativeview_resources::decode_relative_asset_path`, in the same order: malformed escapes are
+ * INVALID_URI and a decoded NUL is PATH_TRAVERSAL (left to right); non-UTF-8 is INVALID_ENCODING;
+ * an empty path is INVALID_URI; a leading `/` or any `\` or `:` (drive prefixes, NTFS streams) is
+ * PATH_TRAVERSAL; then per segment: empty is INVALID_URI, `.`/`..`/Windows device names are
+ * PATH_TRAVERSAL. Writes the NUL-terminated result into `out` (`cap >= len + 1` always suffices). */
 static inline NvAssetStatus nv_asset_decode_relative(const char *rel, size_t len, char *out, size_t cap) {
   if (rel == NULL || out == NULL || cap == 0u) return NV_ASSET_INVALID_URI;
   size_t o = 0;
@@ -114,7 +143,7 @@ static inline NvAssetStatus nv_asset_decode_relative(const char *rel, size_t len
   if (o == 0u) return NV_ASSET_INVALID_URI;
   if (out[0] == '/') return NV_ASSET_PATH_TRAVERSAL;
   for (size_t i = 0; i < o; ++i) {
-    if (out[i] == '\\') return NV_ASSET_PATH_TRAVERSAL;
+    if (out[i] == '\\' || out[i] == ':') return NV_ASSET_PATH_TRAVERSAL;
   }
   for (size_t start = 0; start <= o;) {
     size_t end = start;
@@ -122,8 +151,7 @@ static inline NvAssetStatus nv_asset_decode_relative(const char *rel, size_t len
     const size_t seg = end - start;
     const char *s = out + start;
     if (seg == 0u) return NV_ASSET_INVALID_URI;
-    if ((seg == 1u && s[0] == '.') || (seg == 2u && s[0] == '.' && s[1] == '.') ||
-        (seg >= 2u && ((s[0] | 0x20) >= 'a' && (s[0] | 0x20) <= 'z') && s[1] == ':')) {
+    if ((seg == 1u && s[0] == '.') || (seg == 2u && s[0] == '.' && s[1] == '.') || nv_asset_is_device_name(s, seg)) {
       return NV_ASSET_PATH_TRAVERSAL;
     }
     start = end + 1u;

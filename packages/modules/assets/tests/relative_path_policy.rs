@@ -1,10 +1,42 @@
 //! Replays the shared `asset://` path vectors (`tests/fixtures/relative_paths.tsv`) against the
 //! Rust policy and the web mapping, and checks the C header's constants against the Rust ones.
 
-use nativeview_assets::{asset_status_result, asset_web_url, NV_ASSET_STATUS_NAMES, WEB_ASSET_BASE};
+use nativeview_assets::{
+    asset_status_result, asset_web_url, strip_asset_scheme, NV_ASSET_STATUS_NAMES, WEB_ASSET_BASE,
+};
 use nativeview_resources::{decode_relative_asset_path, AssetError, DEFAULT_MAX_ASSET_BYTES};
 
 const FIXTURE: &str = include_str!("fixtures/relative_paths.tsv");
+const URI_FIXTURE: &str = include_str!("fixtures/asset_uris.tsv");
+
+/// Expands the fixture's `\u{HEX}` code-point escapes.
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find("\\u{") {
+        out.push_str(&rest[..at]);
+        let end = at + rest[at..].find('}').expect("closing brace");
+        let cp = u32::from_str_radix(&rest[at + 3..end], 16).expect("hex code point");
+        out.push(char::from_u32(cp).expect("scalar value"));
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn scheme_and_trim_match_shared_vectors() {
+    let mut checked = 0;
+    for line in URI_FIXTURE.lines().filter(|l| !l.starts_with('#')) {
+        let (uri, expected) = line.split_once('\t').expect("uri<TAB>payload");
+        let (uri, expected) = (unescape(uri), unescape(expected));
+        let actual = strip_asset_scheme(&uri).map_or_else(|| "none".to_owned(), str::to_owned);
+        assert_eq!(actual, expected, "uri {uri:?}");
+        assert_eq!(asset_web_url(&uri).is_some(), expected != "none", "web uri {uri:?}");
+        checked += 1;
+    }
+    assert!(checked >= 18);
+}
 const C_HEADER: &str = include_str!("../cxx/include/nv/assets/nv_asset_path.h");
 
 fn vectors() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -64,6 +96,7 @@ fn web_url_applies_the_same_policy_and_reencodes() {
             }
         }
     }
+    assert_eq!(WEB_ASSET_BASE, format!("{}/", nativeview_assets::APP_ASSET_DIR));
     assert_eq!(asset_web_url("asset://a b?.png").unwrap().unwrap(), "assets/a%20b%3F.png");
     assert_eq!(asset_web_url("asset://dir/%25.png").unwrap().unwrap(), "assets/dir/%25.png");
     assert!(asset_web_url("https://x/a.png").is_none());
