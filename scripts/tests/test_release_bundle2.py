@@ -202,6 +202,16 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         # P2-5: Redundant npm-stage artifact upload removed.
         self.assertNotIn("name: npm-stage", self.wf_text)
 
+        # Stage 1 fetches workspace crates before offline guppy metadata in arch-invariants,
+        # verifies nativeview-physics in Layer-0, forwards NV_CRATES_PACE_SECONDS,
+        # and supports optional NPM_BOOTSTRAP_TOKEN fallback in publish-npm.
+        self.assertIn("cargo fetch --locked", self.wf_text)
+        self.assertIn("nativeview-physics", self.wf_text)
+        self.assertIn("crates_pace_seconds:", self.wf_text)
+        self.assertIn("NV_CRATES_PACE_SECONDS: ${{ inputs.crates_pace_seconds || '0' }}", self.wf_text)
+        self.assertIn("NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}", self.wf_text)
+        self.assertIn('export NODE_AUTH_TOKEN="$NPM_BOOTSTRAP_TOKEN"', self.wf_text)
+
     def test_triggers_use_valid_fnmatch_glob_and_workflow_dispatch(self) -> None:
         if self.wf is None:
             self.skipTest("PyYAML not installed")
@@ -216,6 +226,8 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertTrue(dispatch_inputs["version"].get("required"))
         self.assertIn("dry_run", dispatch_inputs)
         self.assertIs(dispatch_inputs["dry_run"].get("default"), True)
+        self.assertIn("crates_pace_seconds", dispatch_inputs)
+        self.assertEqual(str(dispatch_inputs["crates_pace_seconds"].get("default")), "0")
 
     def test_root_permissions_deny_all_and_oidc_strictly_isolated(self) -> None:
         if self.wf is None:
@@ -319,6 +331,7 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         )
         self.assertIn("scripts/check-release-versions.py", stage1_text)
         self.assertIn("cargo xtask codegen abi --check", stage1_text)
+        self.assertIn("cargo fetch --locked", stage1_text)
         self.assertIn("scripts/check-upstream-dioxus.sh", stage1_text)
         self.assertIn("cargo package --locked -p", stage1_text)
         self.assertNotIn("--no-verify", stage1_text)
@@ -328,11 +341,13 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
             "nativeview-hash",
             "nativeview-i18n",
             "nativeview-module-build",
+            "nativeview-physics",
             "nativeview-timer",
         ):
             self.assertIn(crate, stage1_text)
         self.assertIn("scripts/publish-npm.sh", stage1_text)
         self.assertIn("scripts/publish-pub.sh", stage1_text)
+        self.assertIn("NV_CRATES_PACE_SECONDS", self.wf_text)
 
 
 class CheckReleaseVersionsTest(unittest.TestCase):
@@ -664,6 +679,269 @@ class PublishCratesTopoSortTest(unittest.TestCase):
             self.assertEqual(res3.returncode, 0, res3.stderr)
             self.assertIn("REFRESHED=false", res3.stdout)
             self.assertEqual(requests_seen, [])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_pace_seconds_cli_parsing_and_behavior(self) -> None:
+        # 1. Invalid CLI / env values must exit 2.
+        for bad_args, extra_env in (
+            (["--version", "0.1.0", "--pace-seconds", "-5"], {}),
+            (["--version", "0.1.0", "--pace-seconds", "abc"], {}),
+            (["--version", "0.1.0"], {"NV_CRATES_PACE_SECONDS": "not-an-int"}),
+        ):
+            res = subprocess.run(
+                ["bash", str(PUBLISH_CRATES), *bad_args],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, **extra_env},
+            )
+            self.assertEqual(res.returncode, 2, f"expected exit 2 for {bad_args} / {extra_env}")
+            self.assertIn("pace-seconds", res.stderr)
+
+        # 2. Verify runtime pacing behavior with mock cargo, curl, sleep, and local OIDC server.
+        oidc_calls: list[tuple[str, str]] = []
+
+        class OidcHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                oidc_calls.append(("GET", self.path))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"value": "mock-jwt"}).encode("utf-8"))
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                oidc_calls.append(("POST", self.path))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"token": "refreshed-token"}).encode("utf-8"))
+
+            def log_message(self, _format: str, *_args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), OidcHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                mock_bin = tmp_path / "bin"
+                mock_bin.mkdir()
+                events_log = tmp_path / "events.log"
+                state_dir = tmp_path / "published"
+                state_dir.mkdir()
+                metadata_file = tmp_path / "meta.json"
+                metadata_file.write_text(
+                    json.dumps(
+                        {
+                            "workspace_members": ["id-a", "id-b", "id-r", "id-c"],
+                            "packages": [
+                                {
+                                    "id": "id-a",
+                                    "name": "nativeview-a",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-b",
+                                    "name": "nativeview-b",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-r",
+                                    "name": "nativeview-r",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [],
+                                },
+                                {
+                                    "id": "id-c",
+                                    "name": "nativeview-c",
+                                    "version": "0.1.0",
+                                    "publish": None,
+                                    "dependencies": [{"name": "nativeview-a", "kind": None}],
+                                },
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+                # Mock cargo: metadata, publish (race-skips nativeview-r), and package.
+                cargo_mock = mock_bin / "cargo"
+                cargo_mock.write_text(
+                    f"""#!/usr/bin/env bash
+set -euo pipefail
+sub="${{1:-}}"
+if [ "$sub" = "metadata" ]; then
+  cat "{metadata_file}"
+  exit 0
+fi
+if [ "$sub" = "package" ]; then
+  if [ "${{2:-}}" = "--help" ]; then
+    echo "--no-verify"
+    exit 0
+  fi
+  echo "package $*" >> "{events_log}"
+  exit 0
+fi
+if [ "$sub" = "publish" ]; then
+  crate=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "-p" ]; then crate="$2"; shift 2; continue; fi
+    shift
+  done
+  if [ "$crate" = "nativeview-r" ]; then
+    echo "error: crate version `0.1.0` already exists on crates.io index" >&2
+    exit 101
+  fi
+  echo "publish $crate" >> "{events_log}"
+  touch "{state_dir}/$crate"
+  exit 0
+fi
+exit 0
+""",
+                    encoding="utf-8",
+                )
+                cargo_mock.chmod(0o755)
+
+                # Mock curl: intercept index.crates.io, forward OIDC calls to real curl.
+                real_curl = "/usr/bin/curl"
+                curl_mock = mock_bin / "curl"
+                curl_mock.write_text(
+                    f"""#!/usr/bin/env bash
+set -euo pipefail
+url=""
+for arg in "$@"; do
+  case "$arg" in
+    http://*|https://*) url="$arg" ;;
+  esac
+done
+if [[ "$url" == https://index.crates.io/* ]]; then
+  crate="${{url##*/}}"
+  if [ -f "{state_dir}/$crate" ]; then
+    printf '{{"name":"%s","vers":"0.1.0"}}\\n' "$crate"
+  fi
+  exit 0
+fi
+exec "{real_curl}" "$@"
+""",
+                    encoding="utf-8",
+                )
+                curl_mock.chmod(0o755)
+
+                # Mock sleep: record duration and return immediately.
+                sleep_mock = mock_bin / "sleep"
+                sleep_mock.write_text(
+                    f"""#!/usr/bin/env bash
+echo "sleep $*" >> "{events_log}"
+exit 0
+""",
+                    encoding="utf-8",
+                )
+                sleep_mock.chmod(0o755)
+
+                # Pre-mark nativeview-b as already in crates.io sparse index.
+                (state_dir / "nativeview-b").write_text("", encoding="utf-8")
+
+                run_env = {
+                    **os.environ,
+                    "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": f"http://127.0.0.1:{port}/oidc",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "mock-actions-token",
+                    "NV_CRATES_OIDC_TOKEN_URL": f"http://127.0.0.1:{port}/tokens",
+                    "NV_OIDC_REFRESH_SECONDS": "0",
+                    "NV_OIDC_MINTED_AT": str(int(time.time()) - 10),
+                    "CARGO_REGISTRY_TOKEN": "initial-token",
+                    "CRATES_IO_BOOTSTRAP_TOKEN": "",
+                }
+
+                # Live mode with --pace-seconds 17:
+                # - nativeview-a published -> sleeps 17 and refreshes OIDC token
+                # - nativeview-b skipped (sparse index) -> no sleep
+                # - nativeview-r race-skipped (already exists) -> no sleep
+                # - nativeview-c published (last crate in queue) -> no sleep
+                res = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--pace-seconds", "17"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=run_env,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                events = events_log.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(
+                    events,
+                    [
+                        "publish nativeview-a",
+                        "sleep 17",
+                        "publish nativeview-c",
+                    ],
+                )
+                # OIDC refresh happened after sleeping (at least 3 refreshes: Layer 0, post-sleep, Layer 1).
+                self.assertGreaterEqual(len([c for c in oidc_calls if c[0] == "POST"]), 3)
+
+                # Env var NV_CRATES_PACE_SECONDS=23 works when CLI flag is omitted.
+                events_log.unlink()
+                (state_dir / "nativeview-a").unlink(missing_ok=True)
+                (state_dir / "nativeview-c").unlink(missing_ok=True)
+                res_env = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**run_env, "NV_CRATES_PACE_SECONDS": "23"},
+                )
+                self.assertEqual(res_env.returncode, 0, res_env.stderr + res_env.stdout)
+                self.assertEqual(
+                    events_log.read_text(encoding="utf-8").splitlines(),
+                    [
+                        "publish nativeview-a",
+                        "sleep 23",
+                        "publish nativeview-c",
+                    ],
+                )
+
+                # CLI --pace-seconds 0 overrides NV_CRATES_PACE_SECONDS=23 -> zero sleeps.
+                events_log.unlink()
+                (state_dir / "nativeview-a").unlink(missing_ok=True)
+                (state_dir / "nativeview-c").unlink(missing_ok=True)
+                res_override = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--pace-seconds", "0"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env={**run_env, "NV_CRATES_PACE_SECONDS": "23"},
+                )
+                self.assertEqual(res_override.returncode, 0, res_override.stderr + res_override.stdout)
+                self.assertEqual(
+                    events_log.read_text(encoding="utf-8").splitlines(),
+                    [
+                        "publish nativeview-a",
+                        "publish nativeview-c",
+                    ],
+                )
+
+                # --dry-run skips all pacing sleeps even when --pace-seconds > 0.
+                events_log.unlink()
+                res_dry = subprocess.run(
+                    ["bash", str(PUBLISH_CRATES), "--version", "0.1.0", "--dry-run", "--pace-seconds", "17"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=run_env,
+                )
+                self.assertEqual(res_dry.returncode, 0, res_dry.stderr + res_dry.stdout)
+                dry_events = events_log.read_text(encoding="utf-8").splitlines()
+                self.assertFalse(any(e.startswith("sleep ") for e in dry_events), dry_events)
         finally:
             server.shutdown()
             server.server_close()

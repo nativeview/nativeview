@@ -15,7 +15,7 @@ This specification defines the complete, single-phase `v0.1.0` release architect
 | # | Channel | Namespace / Coordinates | Wave 1 Count | Auth / Trust Model |
 |---|---|---|---|---|
 | 1 | **GitHub Releases** + **Homebrew Tap** | `github.com/nativeview/nativeview` + `nativeview/homebrew-tap` | 20 archives + 2 installers + `SHA256SUMS.txt` + formula | `GITHUB_TOKEN` + GitHub App + SLSA L3 (`actions/attest-build-provenance@v2`) |
-| 2 | **crates.io** | `nativeview`, `nativeview-*`, `nativeview-cli` (`nv`) | **65 crates** (14 topological layers) | OIDC Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) |
+| 2 | **crates.io** | `nativeview`, `nativeview-*`, `nativeview-cli` (`nv`) | **66 crates** (14 topological layers) | OIDC Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) |
 | 3 | **npm** | `@nativeview/*` | **16 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
 | 4 | **SwiftPM** | `github.com/nativeview/nativeview-swift` (tag `0.1.0`) | **33 library products** + 1 `.binaryTarget` (`NvRuntime`) | GitHub App push + SHA-256 pinned `.xcframework.zip` |
 | 5 | **Maven Central** | `io.github.nativeview:*` | **33 artifacts** (1 JAR + 32 AARs incl. runtime) | Sonatype Central Portal (`com.vanniktech.maven.publish`) + GPG signing |
@@ -53,7 +53,7 @@ flowchart TD
     TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\nupstream dioxus-core check + Layer-0 cargo package"]
     GATE --> MAT["Stage 2: Codegen Materialization & Native Matrix\n(macOS arm64/x64, Linux x64/arm64, Windows x64, Android NDK, Apple XCFramework)"]
     MAT --> GH["Stage 3: GitHub Release + SLSA Provenance\nCLI binaries, SDK .tar.{gz,zst}, NvRuntime.xcframework.zip,\nlibnv_runtime, nv-skia-shell, nv_accessibility_windows, installers, SHA256SUMS.txt"]
-    GH --> CRATES["Stage 4a: crates.io\n65 crates across 14 layers\n(OIDC Trusted Publishing)"]
+    GH --> CRATES["Stage 4a: crates.io\n66 crates across 14 layers\n(OIDC Trusted Publishing)"]
     GH --> MAVEN["Stage 4b: Maven Central\n33 io.github.nativeview:* artifacts\n+ repo1.maven.org 200 OK poll"]
     GH --> SWIFT["Stage 4c: SwiftPM Mirror\nnativeview/nativeview-swift tag X.Y.Z\n(.binaryTarget URL + SHA256)"]
     GH --> PUB["Stage 4d: pub.dev\n29 nativeview_* packages\n(Tag-triggered OIDC)"]
@@ -231,10 +231,10 @@ Stage 4e runs **after Stages 4a–4f all pass** (and is skipped on pre-releases)
 
 ### 5.1 Workspace Audit & Tightened Curation Rationale
 
-A mechanical audit of all **145 Cargo workspace members** (including post-M5/M6 module extractions plus `nativeview` and `nativeview-xtask`) against `docs/progress.json` and `cargo metadata` transitive closure established three key constraints:
+A mechanical audit of all **146 Cargo workspace members** (including post-M5/M6 module extractions plus `nativeview`, `nativeview-physics`, and `nativeview-xtask`) against `docs/progress.json` and `cargo metadata` transitive closure established three key constraints:
 
-1. **Tightened Wave 1 production closure: 65 crates across 14 topological layers:** Rather than publishing every L2-track module leaf prematurely (which hits crates.io new-crate rate limits and locks public semver before L3 hardening), **Wave 1 is strictly tightened to the minimum usable-for-production transitive closure**:
-   - **20 core crates** (`packages/core/*`, all mechanically required by the closure: `clipboard`, `linking`, and `system-env` depend on `module-build` + `hybrid-macros` → `hybrid-spec`; `nativeview-cli` depends on `codegen`; `runtime`/`dioxus`/`ui`/`router`/`sync`/`host-services` depend on `interop`).
+1. **Tightened Wave 1 production closure: 66 crates across 14 topological layers:** Rather than publishing every L2-track module leaf prematurely (which hits crates.io new-crate rate limits and locks public semver before L3 hardening), **Wave 1 is strictly tightened to the minimum usable-for-production transitive closure**:
+   - **21 core crates** (`packages/core/*`, all mechanically required by the closure: `clipboard`, `linking`, and `system-env` depend on `module-build` + `hybrid-macros` → `hybrid-spec`; `nativeview-cli` depends on `codegen`; `runtime`/`dioxus`/`ui`/`router`/`sync`/`host-services` depend on `interop`; `nativeview-physics` provides shared closed-form physics/easing solvers).
    - **5 Rust backends** (`headless`, `skia`, `skia-desktop`, `web`, `web-runtime`).
    - **19 framework crates** (`packages/framework/*`: full UI, routing, RPC, server, SSR, Hyper/Web/WASI-P2 HTTP, Query, Sync, i18n, Timer, MDX, Docs).
    - **ONLY the 19 required capability modules** directly depended on by `nativeview-ui`, `nativeview-mdx`, `nativeview-docs`, `nativeview-ssr`, and post-M5/M6 core extractions: `accessibility`, `adaptive-paint`, `charts`, `clipboard`, `date-text`, `gauge`, `image`, `island`, `linking`, `media-fit`, `motion`, `progress`, `shortcuts`, `system-env`, `text-input`, `toggle`, `tv`, `web-html`, and `web-html-web` (8 post-M5/M6 transitive additions beyond the pre-M6 11-module count).
@@ -244,7 +244,7 @@ A mechanical audit of all **145 Cargo workspace members** (including post-M5/M6 
    - **Dev-dependency version trap:** Root `[workspace.dependencies]` sets `version = "0.1.0"` on `publish = false` dev-only crates (`nativeview-test-support`, `nativeview-golden`, `nativeview-bench-schema`, `nativeview-progress-schema`, `nativeview-scaffold`). Because `version` is set, `cargo package` retains them as crates.io dev-deps instead of stripping path-only dev-deps. **Fix:** remove `version` from those 5 entries in root `[workspace.dependencies]`.
    - **`[[bench]]` packaging conflict with `nativeview-test-support` (8 relocated bench targets):** Move `CountingAlloc`-backed Criterion benchmark targets from Wave 1 crates (`cli`, `dioxus`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`, updating `packages/tools/arch-invariants/src/hygiene/bench.rs` to recognize workspace-centralized benchmarks) so `nativeview-test-support` remains strictly `publish = false` and every Wave 1 crate passes `cargo package --locked` **without `--no-verify`**.
    - **Path dependency missing `version`:** `packages/framework/sync/Cargo.toml` (`nativeview-interop`) and `packages/modules/storage/Cargo.toml` (`nativeview-abi`) omit `version = "0.1.0"`. **Fix:** add `version = "0.1.0"`.
-   - **Missing `description` & bloated module tarballs:** Populate `description`, `readme = "README.md"`, `homepage.workspace = true`, `repository.workspace = true`, `keywords`, and `categories` on all 65 Wave 1 crates; add tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env` (whose `build.rs` scripts already have zero `..` parent-dir reads) so `android/`, `apple/` SwiftPM wrappers, `dart/`, and `example/` subtrees are excluded from Rust tarballs.
+   - **Missing `description` & bloated module tarballs:** Populate `description`, `readme = "README.md"`, `homepage.workspace = true`, `repository.workspace = true`, `keywords`, and `categories` on all 66 Wave 1 crates; add tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env` (whose `build.rs` scripts already have zero `..` parent-dir reads) so `android/`, `apple/` SwiftPM wrappers, `dart/`, and `example/` subtrees are excluded from Rust tarballs.
    - **Out-of-crate `include_str!` test fixtures:** Self-contain external fixture files inside `packages/core/hybrid-spec`, `packages/core/hybrid-macros`, and `packages/core/codegen`.
    - **Explicit `publish = false`:** Set `publish = false` on all 80 non-Wave-1 crates (examples, both Rust host shells, internal tools, and non-Wave-1 modules).
 
@@ -265,13 +265,13 @@ W1 splits `packages/tools/cli` into a slim, pure-Rust, zero-`skia-safe`, zero-`d
 5. `packages/tools/cli/src/dev/` (`skia.rs`, `web.rs`, `session.rs`): spawn prebuilt `nv-skia-shell` for desktop; for `nv dev --web`, compile and serve the consumer app's standalone `[features] web` target (`nativeview-backend-web-runtime`) in PWA/WASM mode with zero dependency on `hosts/web-shell`.
 6. `packages/tools/cli/src/build/apple/xcframework.rs`: migrate from `find_workspace_root()` to `resolve_sdk_root`.
 
-### 5.3 Exact Wave 1 Publishable Crate Graph (65 Crates, 14 Topological Layers)
+### 5.3 Exact Wave 1 Publishable Crate Graph (66 Crates, 14 Topological Layers)
 
 Verified mechanically via `cargo metadata`: **0 normal, build, or optional dependencies** from any crate below onto any `publish = false` crate.
 
 | Layer | Count | Crates (`nativeview-*`) |
 |---|---|---|
-| **Layer 0** | 6 | `nativeview-abi-macros`, `nativeview-dioxus-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-module-build`, `nativeview-timer` |
+| **Layer 0** | 7 | `nativeview-abi-macros`, `nativeview-dioxus-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-module-build`, `nativeview-physics`, `nativeview-timer` |
 | **Layer 1** | 2 | `nativeview-codec`, `nativeview-hybrid-spec` |
 | **Layer 2** | 3 | `nativeview-abi`, `nativeview-hybrid-macros`, `nativeview-rpc` |
 | **Layer 3** | 5 | `nativeview-codegen`, `nativeview-query`, `nativeview-server`, `nativeview-store`, `nativeview-wire-core` |
@@ -285,11 +285,11 @@ Verified mechanically via `cargo metadata`: **0 normal, build, or optional depen
 | **Layer 11** | 4 | `nativeview-docs`, `nativeview-query-dioxus`, `nativeview-sync-server`, `nativeview-sync-web` |
 | **Layer 12** | 1 | `nativeview-ssr` |
 | **Layer 13** | 1 | `nativeview` *(new umbrella facade crate at `packages/nativeview/`)* |
-| **Total** | **65** | **20 core + 5 backends + 19 framework + 19 required modules + 1 CLI + 1 umbrella** |
+| **Total** | **66** | **21 core + 5 backends + 19 framework + 19 required modules + 1 CLI + 1 umbrella** |
 
 ### 5.4 Exact `nativeview` Umbrella Facade Feature Table (`packages/nativeview/Cargo.toml`)
 
-Every feature in `packages/nativeview/Cargo.toml` activates **only** crates inside the 65-crate Wave 1 closure:
+Every feature in `packages/nativeview/Cargo.toml` activates **only** crates inside the 66-crate Wave 1 closure:
 
 | Feature | Default | Enables | Target Use Case |
 |---|---|---|---|
@@ -334,10 +334,10 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 
 ### 5.7 crates.io OIDC Publishing & Rate-Limit Strategy
 
-- **Rate limits:** crates.io enforces **5 burst + 1 every 10 minutes** for brand-new crate names (`v0.1.0` launch of 65 new crates = ~10 hours without a burst grant) and **30 burst + 1/minute** for subsequent versions (`v0.1.1+` = ~35 minutes).
+- **Rate limits:** crates.io enforces **5 burst + 1 every 10 minutes** for brand-new crate names (`v0.1.0` launch of 66 new crates = ~10.2 hours without a burst grant) and **30 burst + 1/minute** for subsequent versions (`v0.1.1+` = ~36 minutes).
 - **Mandatory pre-tag gate (§12.6):** Obtain written confirmation of a temporary new-crate burst grant from `help@crates.io` at least 7 days before `v0.1.0`.
-- **Resumable layer publisher (`scripts/publish-crates.sh`):** Checks `https://crates.io/api/v1/crates/<name>/<ver>` (HTTP 200 → skip), publishes Layer 0 → Layer 13, polls the crates.io sparse index between layers, and honors HTTP `429 Retry-After`.
-- **OIDC transition:** `v0.1.0-rc.1` creates all 65 crate names using a temporary 24-hour `publish-new`-scoped token in the `release` GitHub Environment, immediately followed by configuring Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) on all 65 crates and revoking the bootstrap token before tagging `v0.1.0`.
+- **Resumable layer publisher (`scripts/publish-crates.sh`):** Checks `https://crates.io/api/v1/crates/<name>/<ver>` (HTTP 200 → skip), publishes Layer 0 → Layer 13, polls the crates.io sparse index between layers, honors HTTP `429 Retry-After`, and supports proactive `--pace-seconds <N>` / `NV_CRATES_PACE_SECONDS` throttling with post-sleep OIDC token refresh.
+- **OIDC transition:** `v0.1.0-rc.1` creates all 66 crate names using a temporary 24-hour `publish-new`-scoped token in the `release` GitHub Environment, immediately followed by configuring Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) on all 66 crates and revoking the bootstrap token before tagging `v0.1.0`.
 
 ---
 
@@ -668,13 +668,13 @@ flowchart LR
     W5 --> W6
 ```
 
-### Workstream W1 — Cargo Wave 1 (65 Crates), `nativeview` Umbrella, `nativeview-cli` / `nativeview-xtask` Split & Dioxus Fork Cleanup
+### Workstream W1 — Cargo Wave 1 (66 Crates), `nativeview` Umbrella, `nativeview-cli` / `nativeview-xtask` Split & Dioxus Fork Cleanup
 
 - **Scope & Files:**
   - `Cargo.toml`: remove `version = "0.1.0"` from the 5 `publish = false` dev-only entries in `[workspace.dependencies]`; add `packages/nativeview` and `packages/tools/xtask` to `members`.
   - `packages/core/dioxus/Cargo.toml` & `packages/framework/ui/Cargo.toml`: drop the 2 `dioxus-core/subsecond` feature forwards; update `docs/UPSTREAM.md` with opt-in `[patch.crates-io]` instructions.
   - `packages/framework/sync/Cargo.toml` & `packages/modules/storage/Cargo.toml`: add missing `version = "0.1.0"` on path deps.
-  - All 65 Wave 1 `Cargo.toml` files: populate `description`, `readme`, `homepage.workspace`, `repository.workspace`, `keywords`, `categories`, and tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env`.
+  - All 66 Wave 1 `Cargo.toml` files: populate `description`, `readme`, `homepage.workspace`, `repository.workspace`, `keywords`, `categories`, and tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env`.
   - All 80 non-Wave-1 `Cargo.toml` files: set `publish = false`.
   - Move the 8 `nativeview-test-support`-dependent `[[bench]]` targets (`cli`, `dioxus`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`) and update `packages/tools/arch-invariants/src/hygiene/bench.rs`.
   - `packages/core/{hybrid-spec,hybrid-macros,codegen}`: self-contain out-of-crate `include_str!` test fixtures.
@@ -689,8 +689,8 @@ flowchart LR
   cargo check -p nativeview --all-features
   # Prove upstream dioxus-core 0.7.10 compiles without [patch.crates-io]:
   scripts/check-upstream-dioxus.sh
-  # Full tarball verification (NO --no-verify) on all 6 Layer-0 crates:
-  for c in nativeview-abi-macros nativeview-dioxus-macros nativeview-hash nativeview-i18n nativeview-module-build nativeview-timer; do
+  # Full tarball verification (NO --no-verify) on all 7 Layer-0 crates:
+  for c in nativeview-abi-macros nativeview-dioxus-macros nativeview-hash nativeview-i18n nativeview-module-build nativeview-physics nativeview-timer; do
     cargo package --locked -p "$c"
   done
   cargo package --locked -p nativeview-cli --no-verify
@@ -792,10 +792,10 @@ Complete these manual setup steps **once** before tagging `v0.1.0-rc.1`:
 
 ### 12.2 crates.io Bootstrap & OIDC Transition
 
-1. **At least 7 days before `v0.1.0`:** Email `help@crates.io` requesting a temporary new-crate publish burst increase for initial launch of the **65 `nativeview-*` crates** (link `github.com/nativeview/nativeview`). Do not tag `v0.1.0-rc.1` until granted.
+1. **At least 7 days before `v0.1.0`:** Email `help@crates.io` requesting a temporary new-crate publish burst increase for initial launch of the **66 `nativeview-*` crates** (link `github.com/nativeview/nativeview`). Do not tag `v0.1.0-rc.1` until granted.
 2. Create a temporary 24-hour crates.io API token (`publish-new` + `publish-update`) as `CRATES_IO_BOOTSTRAP_TOKEN` in the `release` GitHub Environment **for `v0.1.0-rc.1` initial creation only**.
-3. Immediately after `v0.1.0-rc.1` creates all 65 crates:
-   - Configure **Trusted Publishing** (`GitHub Actions`, owner `nativeview`, repo `nativeview`, workflow `release.yml`, environment `release`) on every one of the 65 crates.
+3. Immediately after `v0.1.0-rc.1` creates all 66 crates:
+   - Configure **Trusted Publishing** (`GitHub Actions`, owner `nativeview`, repo `nativeview`, workflow `release.yml`, environment `release`) on every one of the 66 crates.
    - Delete `CRATES_IO_BOOTSTRAP_TOKEN` from GitHub Environment secrets and revoke it on crates.io so `v0.1.0` and all subsequent releases run 100% tokenless via `rust-lang/crates-io-auth-action@v1`.
 
 ### 12.3 npm (`@nativeview` Scope) Bootstrap & OIDC Transition
@@ -823,7 +823,7 @@ Complete these manual setup steps **once** before tagging `v0.1.0-rc.1`:
 ### 12.6 Final Go / No-Go Checklist for `v0.1.0`
 
 - [ ] Atomic `nativeview` / `nv` rename landed on `main` and `./scripts/check-all.sh` is green.
-- [ ] Written confirmation of `help@crates.io` temporary new-crate burst limit grant received for the 65 Wave 1 crates.
+- [ ] Written confirmation of `help@crates.io` temporary new-crate burst limit grant received for the 66 Wave 1 crates.
 - [ ] Workstreams W1–W6 merged to `main`; `[INV:publish-closure-clean]` and `ci-upstream-dioxus` are green; Layer-0 `cargo package --locked` (without `--no-verify`) passes.
 - [ ] All Wave 1 areas audited in `docs/progress.json` (`cargo xtask progress check` green).
 - [ ] `v0.1.0-rc.1` published cleanly across all 7 channels, Stage 4 idempotent re-run verified, and `scripts/smoke-release.sh` passed in clean-room CI environments.
