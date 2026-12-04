@@ -48,6 +48,52 @@ final class NveTextInputOverlaySnapshot extends NveOverlayNodeSnapshot {
   final int valueGen;
   final int listeners;
   final EdgeInsets innerPadding;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NveTextInputOverlaySnapshot &&
+      other.nodeId == nodeId &&
+      other.rect == rect &&
+      other.textStyle == textStyle &&
+      other.visible == visible &&
+      other.disabled == disabled &&
+      other.zOrder == zOrder &&
+      other.clipRect == clipRect &&
+      other.value == value &&
+      other.placeholder == placeholder &&
+      other.secure == secure &&
+      other.multiline == multiline &&
+      other.readOnly == readOnly &&
+      other.inputKind == inputKind &&
+      other.inputMode == inputMode &&
+      other.autofill == autofill &&
+      other.maxLength == maxLength &&
+      other.valueGen == valueGen &&
+      other.listeners == listeners &&
+      other.innerPadding == innerPadding;
+
+  @override
+  int get hashCode => Object.hash(
+        nodeId,
+        rect,
+        textStyle,
+        visible,
+        disabled,
+        zOrder,
+        clipRect,
+        value,
+        placeholder,
+        secure,
+        multiline,
+        readOnly,
+        inputKind,
+        inputMode,
+        autofill,
+        maxLength,
+        valueGen,
+        listeners,
+        innerPadding,
+      );
 }
 
 /// Interactive Flutter widget overlay for `nve.text_input`, mounted via [NveCanvasView.overlays].
@@ -133,13 +179,19 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
     final snap = widget.snapshot;
     final val = _textController.value;
     final composing = val.composing.isValid && !val.composing.isCollapsed;
-    if (!composing && _controlled.appPublished(snap.value, val.text, valueGen: snap.valueGen)) {
+    if (composing) {
+      _controlled.deferAppValue(snap.value, valueGen: snap.valueGen);
+    } else if (_controlled.appPublished(snap.value, val.text, valueGen: snap.valueGen)) {
       _applyHostText(snap.value);
     }
   }
 
   @override
   void dispose() {
+    if (_wasFocused && !widget.controller.isDisposed) {
+      _wasFocused = false;
+      widget.controller.reportFocus(widget.snapshot.nodeId, focused: false);
+    }
     _textController
       ..removeListener(_onEditingValueChanged)
       ..dispose();
@@ -227,17 +279,22 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
     if (_controlled.userEdited(clamped)) {
       _emitTableText(TextInputTable.eventChange, clamped);
       if (widget.controller.dispatchIsSynchronous) {
-        final verdict = _readCurrentAppValue() ?? _controlled.appValue;
-        if (_controlled.appAnswered(verdict)) {
-          _applyHostText(verdict);
+        final verdict = _readCurrentVerdict();
+        final value = verdict?.value ?? _controlled.appValue;
+        final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
+        if (_controlled.appAnswered(value, valueGen: valueGen)) {
+          _applyHostText(value);
         }
-        return verdict;
+        return value;
       }
+    } else if (_controlled.replayPendingPublish(clamped)) {
+      _applyHostText(_controlled.appValue);
+      return _controlled.appValue;
     }
     return widget.controller.dispatchIsSynchronous ? _controlled.appValue : clamped;
   }
 
-  String? _readCurrentAppValue() {
+  ({String value, int valueGen})? _readCurrentVerdict() {
     final c = widget.controller;
     if (c.isDisposed) return null;
     final nodeId = widget.snapshot.nodeId;
@@ -247,7 +304,10 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
       final table = tree.s.findTable(TextInputTable.key);
       final row = tree.s.rowOf(table, idx);
       if (row < 0) return null;
-      return tree.s.str(table!, row, TextInputTable.value);
+      return (
+        value: tree.s.str(table!, row, TextInputTable.value),
+        valueGen: tree.s.facts.valueGenerationAt(idx),
+      );
     });
   }
 
@@ -276,6 +336,7 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
     final textStyle = snap.textStyle.toTextStyle();
     final cursorColor = textStyle.color ?? const Color(0xFF000000);
     final masked = isSecureInput(snap.secure, snap.inputKind);
+    final effectiveMultiline = snap.multiline && !masked;
     final enabled = snap.visible && !snap.disabled;
     final placeholderColor = Color.fromARGB(
       ((cursorColor.toARGB32() >>> 24) * 0.5).round().clamp(0, 255),
@@ -298,8 +359,8 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
                 child: IgnorePointer(
                   child: Text(
                     snap.placeholder,
-                    maxLines: snap.multiline ? null : 1,
-                    overflow: snap.multiline ? TextOverflow.clip : TextOverflow.ellipsis,
+                    maxLines: effectiveMultiline ? null : 1,
+                    overflow: effectiveMultiline ? TextOverflow.clip : TextOverflow.ellipsis,
                     textAlign: snap.textStyle.flutterAlign,
                     style: textStyle.copyWith(color: placeholderColor),
                   ),
@@ -314,7 +375,7 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
               textAlign: snap.textStyle.flutterAlign,
               readOnly: snap.readOnly || !enabled,
               obscureText: masked,
-              maxLines: !masked && snap.multiline ? null : 1,
+              maxLines: effectiveMultiline ? null : 1,
               keyboardType: NveTextInputFlutterHints.keyboardType(
                 secure: snap.secure,
                 multiline: snap.multiline,
@@ -322,6 +383,7 @@ class _NveTextInputOverlayWidgetState extends State<_NveTextInputOverlayWidget> 
                 inputMode: snap.inputMode,
               ),
               textInputAction: NveTextInputFlutterHints.inputAction(
+                secure: snap.secure,
                 multiline: snap.multiline,
                 inputKind: snap.inputKind,
                 inputMode: snap.inputMode,

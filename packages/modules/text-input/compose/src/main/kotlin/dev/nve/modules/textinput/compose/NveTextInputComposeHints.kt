@@ -14,13 +14,12 @@ import dev.nve.modules.textinput.NveTextInputHints
 import dev.nve.modules.textinput.generated.NveTextInputValues.AutofillHint
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputKind
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputMode
-import java.text.BreakIterator
 
 /**
- * Canonical Jetpack Compose 1.8 autofill (`ContentType` / `ContentDataType.None`), `KeyboardOptions`
- * (`InputMode` -> `InputKind` fallback + `secure` numeric-password precedence), and grapheme-safe
- * `maxLength` helpers driven by generated [dev.nve.modules.textinput.generated.NveTextInputValues]
- * constants and shared [NveTextInputHints].
+ * Canonical Jetpack Compose 1.8 autofill (`ContentType` / `ContentDataType.None`) and
+ * `KeyboardOptions` (`InputMode` -> `InputKind` fallback + `secure` numeric-password precedence)
+ * helpers driven by generated [dev.nve.modules.textinput.generated.NveTextInputValues] constants
+ * and shared [NveTextInputHints].
  */
 object NveTextInputComposeHints {
     /** Maps all 16 generated [AutofillHint] values to Compose 1.8 [ContentType] (`null` for `OFF` or absent). */
@@ -135,21 +134,5 @@ object NveTextInputComposeHints {
             keyboardType = keyboardType,
             imeAction = imeAction,
         )
-    }
-
-    /** Clamps [text] to at most [maxLength] Unicode grapheme clusters (`maxLength <= 0` means unlimited). */
-    fun clampMaxLength(text: String, maxLength: Int): String {
-        if (maxLength <= 0 || text.length <= maxLength) return text
-        val iter = BreakIterator.getCharacterInstance()
-        iter.setText(text)
-        var count = 0
-        var end = iter.first()
-        while (count < maxLength) {
-            val next = iter.next()
-            if (next == BreakIterator.DONE) return text
-            end = next
-            count++
-        }
-        return text.substring(0, end)
     }
 }

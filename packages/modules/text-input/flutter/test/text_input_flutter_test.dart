@@ -204,7 +204,17 @@ void main() {
       const TextInputType.numberWithOptions(decimal: false),
     );
     expect(
+      NveTextInputFlutterHints.keyboardType(
+        secure: true,
+        multiline: true,
+        inputKind: NveInputKind.text,
+        inputMode: NveInputMode.text,
+      ),
+      TextInputType.visiblePassword,
+    );
+    expect(
       NveTextInputFlutterHints.inputAction(
+        secure: false,
         multiline: false,
         inputKind: NveInputKind.search,
         inputMode: NveInputMode.text,
@@ -213,11 +223,21 @@ void main() {
     );
     expect(
       NveTextInputFlutterHints.inputAction(
+        secure: false,
         multiline: true,
         inputKind: NveInputKind.search,
         inputMode: NveInputMode.search,
       ),
       TextInputAction.newline,
+    );
+    expect(
+      NveTextInputFlutterHints.inputAction(
+        secure: true,
+        multiline: true,
+        inputKind: NveInputKind.text,
+        inputMode: NveInputMode.text,
+      ),
+      TextInputAction.done,
     );
     expect(
       NveTextInputFlutterHints.capitalization(
@@ -424,13 +444,16 @@ void main() {
     expect(c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventChange).last.text, 'hell');
     expect(c.dispatched.where((e) => e.table == TextInputTable.key && e.event == TextInputTable.eventSubmit).last.text, 'hell');
 
-    // Secure + readOnly + multiline clamps maxLines to 1 (EditableText forbids obscured multiline).
-    c.publish(_inputScene(frameId: 2, value: 'secret', secure: true, multiline: true, readOnly: true));
+    // Secure + readOnly + multiline clamps maxLines to 1, uses visiblePassword & done, and single-line placeholder.
+    c.publish(_inputScene(frameId: 2, value: '', valueGen: 1, placeholder: 'Pass...', secure: true, multiline: true, readOnly: true));
     await tester.pump();
     final secured = tester.widget<EditableText>(find.byType(EditableText));
     expect(secured.obscureText, isTrue);
     expect(secured.readOnly, isTrue);
     expect(secured.maxLines, 1);
+    expect(secured.keyboardType, TextInputType.visiblePassword);
+    expect(secured.textInputAction, TextInputAction.done);
+    expect(tester.widget<Text>(find.text('Pass...')).maxLines, 1);
 
     // Non-secure multiline switches to unbounded maxLines.
     c.publish(_inputScene(frameId: 3, value: 'line1\nline2', secure: false, multiline: true));

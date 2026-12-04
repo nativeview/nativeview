@@ -9,6 +9,8 @@ import dev.nve.modules.textinput.generated.NveTextInputValues.AutofillHint;
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputKind;
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputMode;
 
+import java.text.BreakIterator;
+
 /**
  * Single-source Android text-input autofill hint, {@link InputType}, and {@link EditorInfo} IME
  * options mapper consuming generated {@link dev.nve.modules.textinput.generated.NveTextInputValues}
@@ -193,5 +195,41 @@ public final class NveTextInputHints {
                         ? EditorInfo.IME_ACTION_SEARCH
                         : EditorInfo.IME_ACTION_DONE;
         return action | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+    }
+
+    /**
+     * Clamps {@code text} to at most {@code maxGraphemes} Unicode grapheme clusters
+     * ({@code maxGraphemes <= 0} means unlimited), never splitting surrogate pairs or ZWJ emoji
+     * sequences. Shared across Android Views and Jetpack Compose.
+     */
+    public static String clampGraphemes(CharSequence text, int maxGraphemes) {
+        if (text == null) return "";
+        final String s = text.toString();
+        if (maxGraphemes <= 0 || s.length() <= maxGraphemes) return s;
+        final int end = advanceGraphemes(s, 0, s.length(), maxGraphemes);
+        return end >= s.length() ? s : s.substring(0, end);
+    }
+
+    static int countGraphemes(CharSequence cs, int start, int end) {
+        if (end <= start) return 0;
+        final BreakIterator it = BreakIterator.getCharacterInstance();
+        it.setText(cs.subSequence(start, end).toString());
+        int count = 0;
+        while (it.next() != BreakIterator.DONE) count++;
+        return count;
+    }
+
+    static int advanceGraphemes(CharSequence cs, int start, int end, int limit) {
+        if (limit <= 0 || end <= start) return start;
+        final BreakIterator it = BreakIterator.getCharacterInstance();
+        it.setText(cs.subSequence(start, end).toString());
+        int count = 0;
+        int pos = 0;
+        int next;
+        while (count < limit && (next = it.next()) != BreakIterator.DONE) {
+            pos = next;
+            count++;
+        }
+        return start + pos;
     }
 }

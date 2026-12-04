@@ -110,5 +110,52 @@ final class NveTextInputHintsTest {
         assertEquals(
                 EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI,
                 NveTextInputHints.imeOptions(false, InputKind.TEXT, InputMode.TEXT));
+
+        assertEquals("123456", NveTextInputHints.clampGraphemes("12345678", 6));
+        assertEquals("a\uD83D\uDC4B\uD83C\uDFFD", NveTextInputHints.clampGraphemes("a\uD83D\uDC4B\uD83C\uDFFDxyz", 2));
+        assertEquals("short", NveTextInputHints.clampGraphemes("short", 0));
+    }
+
+    @Test
+    void controlledTextHandlesAbaRaceFifoValueGenAndDeferredCompositionReset() {
+        // A -> B -> A unrelated-frame echo race: unchanged appValue must not evict ["B", "A"].
+        final NveControlledText aba = new NveControlledText();
+        assertTrue(aba.appPublished("A", "", 0));
+        assertTrue(aba.userEdited("B"));
+        assertTrue(aba.userEdited("A"));
+        assertFalse(aba.appPublished("A", "A", 0));
+        assertFalse(aba.appPublished("B", "A", 0));
+        assertFalse(aba.appPublished("A", "A", 0));
+        assertTrue(aba.appPublished("C", "A", 0));
+        assertEquals("C", aba.appValue());
+
+        // 32-entry FIFO cap: e0 evicted while e1..e32 remain in flight.
+        final NveControlledText fifo = new NveControlledText();
+        assertTrue(fifo.appPublished("", "", 0));
+        for (int i = 0; i <= NveControlledText.MAX_IN_FLIGHT; i++) {
+            assertTrue(fifo.userEdited("e" + i));
+        }
+        assertFalse(fifo.appPublished("e1", "e32", 0));
+        assertFalse(fifo.appPublished("e32", "e32", 0));
+        assertTrue(fifo.appPublished("reset", "e32", 0));
+
+        // Deferred ValueGeneration reset across active composition replays on cancel.
+        final NveControlledText comp = new NveControlledText();
+        assertTrue(comp.appPublished("base", "", 1));
+        assertTrue(comp.userEdited("local"));
+        comp.deferAppValue("base", 2);
+        assertTrue(comp.hasPendingPublish());
+        assertEquals(1, comp.lastValueGen());
+        assertTrue(comp.replayPendingPublish("local"));
+        assertEquals("base", comp.appValue());
+        assertEquals(2, comp.lastValueGen());
+        assertFalse(comp.hasPendingPublish());
+
+        // Synchronous verdict advances valueGen and absorbs matching edits.
+        assertTrue(comp.userEdited("typed"));
+        assertTrue(comp.appAnswered("TYPED", 5));
+        assertEquals("TYPED", comp.appValue());
+        assertEquals(5, comp.lastValueGen());
+        assertFalse(comp.appPublished("TYPED", "TYPED", 5));
     }
 }

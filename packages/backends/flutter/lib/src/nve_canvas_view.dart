@@ -89,8 +89,9 @@ class _NveCanvasViewState extends State<NveCanvasView> {
 
   void _onOverlayFrame() {
     if (!mounted) return;
+    final prev = _captured;
     _captureOverlays();
-    setState(() {});
+    if (!prev.sameAs(_captured)) setState(() {});
   }
 
   @override
@@ -123,9 +124,7 @@ class _NveCanvasViewState extends State<NveCanvasView> {
       suppressedOverlayNodes: _captured.suppressedNodeIds.isEmpty ? null : _captured.suppressedNodeIds,
       focusNode: _focus,
     );
-    if (_captured.entries.isEmpty) {
-      return surface;
-    }
+    if (!_hasOverlays) return surface;
     final epoch = _captured.sceneEpoch;
     return Stack(
       fit: StackFit.expand,
@@ -137,31 +136,20 @@ class _NveCanvasViewState extends State<NveCanvasView> {
     );
   }
 
-  Widget _buildPositionedOverlay(
-    BuildContext context,
-    NveCanvasController c,
-    int epoch,
-    NveCapturedOverlay entry,
-  ) {
+  Widget _buildPositionedOverlay(BuildContext context, NveCanvasController c, int epoch, NveCapturedOverlay entry) {
     final snap = entry.snapshot;
-    final child = KeyedSubtree(
-      key: ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId)),
-      child: entry.overlay.buildErased(context, c, snap),
-    );
-    final positioned = Positioned.fromRect(rect: snap.rect, child: child);
+    final key = ValueKey<(Key64, int, int)>((entry.overlay.tableKey, epoch, snap.nodeId));
+    final built = entry.overlay.buildErased(context, c, snap);
     final clip = snap.clipRect;
-    if (clip == null) {
-      return positioned;
-    }
+    if (clip == null) return Positioned.fromRect(key: key, rect: snap.rect, child: built);
     return Positioned.fromRect(
+      key: key,
       rect: clip,
       child: ClipRect(
         child: Stack(
           fit: StackFit.expand,
           clipBehavior: Clip.hardEdge,
-          children: <Widget>[
-            Positioned.fromRect(rect: snap.rect.shift(-clip.topLeft), child: child),
-          ],
+          children: <Widget>[Positioned.fromRect(rect: snap.rect.shift(-clip.topLeft), child: built)],
         ),
       ),
     );
@@ -350,21 +338,10 @@ class RenderNveCanvas extends RenderBox {
   }
 
   set suppressedOverlayNodes(Set<int>? value) {
-    if (_sameSet(_suppressedOverlayNodes, value)) return;
+    if (sameIntSet(_suppressedOverlayNodes, value)) return;
     _suppressedOverlayNodes = value;
     markNeedsPaint();
     markNeedsSemanticsUpdate();
-  }
-
-  static bool _sameSet(Set<int>? a, Set<int>? b) {
-    if (identical(a, b)) return true;
-    final lenA = a?.length ?? 0, lenB = b?.length ?? 0;
-    if (lenA != lenB) return false;
-    if (lenA == 0) return true;
-    for (final v in a!) {
-      if (!b!.contains(v)) return false;
-    }
-    return true;
   }
 
   @override

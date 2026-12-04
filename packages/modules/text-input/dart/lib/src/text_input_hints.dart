@@ -42,10 +42,37 @@ final class NveControlledText {
   int _lastValueGen = 0;
   bool _synced = false;
   bool _writing = false;
+  String? _pendingAppValue;
+  int? _pendingValueGen;
 
   String get appValue => _appValue;
   int get lastValueGen => _lastValueGen;
   bool get writing => _writing;
+  bool get hasPendingPublish => _pendingAppValue != null;
+
+  /// Records an app publish received while IME composition is active without advancing
+  /// [appValue] or [lastValueGen] until composition ends or cancels.
+  void deferAppValue(String value, {int? valueGen}) {
+    _pendingAppValue = value;
+    _pendingValueGen = valueGen != null ? (valueGen & 0xFFFFFFFF) : null;
+  }
+
+  /// Clears any publish deferred during active IME composition.
+  void clearPendingPublish() {
+    _pendingAppValue = null;
+    _pendingValueGen = null;
+  }
+
+  /// Replays a publish deferred during active IME composition once composition ends without
+  /// emitting a new user edit; returns `true` when [appValue] must be written into the widget.
+  bool replayPendingPublish(String shown) {
+    final pending = _pendingAppValue;
+    if (pending == null) return false;
+    final gen = _pendingValueGen;
+    _pendingAppValue = null;
+    _pendingValueGen = null;
+    return appPublished(pending, shown, valueGen: gen);
+  }
 
   /// Runs [body] inside a host-write guard so native change callbacks are not dispatched as edits.
   R withHostWrite<R>(R Function() body) {
@@ -62,6 +89,7 @@ final class NveControlledText {
   bool userEdited(String text) {
     if (_writing || text == _dispatched) return false;
     _dispatched = text;
+    clearPendingPublish();
     if (_inFlight.length == maxInFlight) _inFlight.removeAt(0);
     _inFlight.add(text);
     return true;
@@ -75,6 +103,7 @@ final class NveControlledText {
   /// absorbed without clobbering newer typing; unrelated frames carrying unchanged [_appValue]
   /// never evict [_inFlight].
   bool appPublished(String value, String shown, {int? valueGen}) {
+    clearPendingPublish();
     final gen = valueGen != null ? (valueGen & 0xFFFFFFFF) : _lastValueGen;
     if (_synced && gen != _lastValueGen) {
       _lastValueGen = gen;
@@ -113,6 +142,7 @@ final class NveControlledText {
   /// an edit; returns `true` when [value] must be written back to the widget (transformed or
   /// rejected edit).
   bool appAnswered(String value, {int? valueGen}) {
+    clearPendingPublish();
     if (valueGen != null) _lastValueGen = valueGen & 0xFFFFFFFF;
     _synced = true;
     _inFlight.clear();

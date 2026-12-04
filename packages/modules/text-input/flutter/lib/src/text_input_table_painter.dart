@@ -65,7 +65,7 @@ final class NveTextInputTablePainter extends NveTablePainter {
       table.boolean(row, TextInputTable.secure),
       table.enumValue(row, TextInputTable.inputKind),
     );
-    final multiline = table.boolean(row, TextInputTable.multiline);
+    final multiline = table.boolean(row, TextInputTable.multiline) && !secure;
     final shown = value.isEmpty
         ? s.str(table, row, TextInputTable.placeholder)
         : (secure ? '•' * value.runes.length : value);

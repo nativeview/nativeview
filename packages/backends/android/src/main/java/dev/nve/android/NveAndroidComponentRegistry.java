@@ -14,7 +14,7 @@ import java.util.function.IntConsumer;
  */
 public final class NveAndroidComponentRegistry {
     private final SlotRegistry<NveAndroidComponent> slots = new SlotRegistry<>();
-    private boolean hasPaint;
+    private boolean hasPaint, hasNativeView, hasNativeTypoWatcher;
 
     /** Registers {@code component} for its {@link NveAndroidComponent#tableKey()}; returns {@code this}. */
     public NveAndroidComponentRegistry register(NveAndroidComponent component) {
@@ -34,10 +34,14 @@ public final class NveAndroidComponentRegistry {
 
     boolean bind(SceneReader scene) {
         if (!slots.bind(scene)) return false;
-        hasPaint = false;
+        hasPaint = hasNativeView = hasNativeTypoWatcher = false;
         for (int k = 0; k < slots.activeCount(); k++) {
             final NveAndroidComponent comp = slots.atSlot(slots.activeSlot(k));
             if (comp instanceof NveAndroidPaintComponent) hasPaint = true;
+            if (comp instanceof NveAndroidNativeViewComponent) {
+                hasNativeView = true;
+                if (((NveAndroidNativeViewComponent) comp).watchesTypography()) hasNativeTypoWatcher = true;
+            }
         }
         return true;
     }
@@ -47,6 +51,7 @@ public final class NveAndroidComponentRegistry {
     int activeCount() { return slots.activeCount(); }
     int activeSlot(int k) { return slots.activeSlot(k); }
     boolean hasActiveComponents() { return slots.activeCount() > 0; }
+    boolean hasNativeTypoWatcher() { return hasNativeTypoWatcher; }
 
     /** Drives table-major {@link NveAndroidPaintComponent#prepareBatch} for every active paint table. */
     void preparePaintBatches(SceneReader scene, FrameHost host, float density, boolean fullSync, IntConsumer invalidateNode) {
@@ -63,7 +68,7 @@ public final class NveAndroidComponentRegistry {
     /** Notifies active native-view components of in-place resource updates during a delta frame. */
     void notifyDirtyResources(SceneReader scene, FrameHost host, float density) {
         final int count = scene.dirtyResourceCount();
-        if (count == 0 || slots.activeCount() == 0) return;
+        if (!hasNativeView || count == 0 || slots.activeCount() == 0) return;
         for (int k = 0; k < slots.activeCount(); k++) {
             final int slot = slots.activeSlot(k);
             final NveAndroidComponent comp = slots.atSlot(slot);
@@ -77,14 +82,14 @@ public final class NveAndroidComponentRegistry {
         }
     }
 
-    /** Notifies all registered native-view components when frame reconciliation starts or ends. */
+    /** Notifies active native-view components when frame reconciliation starts or ends (zero-alloc). */
     void notifyReconcile(boolean start) {
-        for (NveAndroidComponent comp : slots.values()) {
-            if (comp instanceof NveAndroidNativeViewComponent) {
-                final NveAndroidNativeViewComponent nv = (NveAndroidNativeViewComponent) comp;
-                if (start) nv.onReconcileStart();
-                else nv.onReconcileEnd();
-            }
+        if (!hasNativeView) return;
+        for (int k = 0; k < slots.activeCount(); k++) {
+            final NveAndroidComponent comp = slots.atSlot(slots.activeSlot(k));
+            if (!(comp instanceof NveAndroidNativeViewComponent)) continue;
+            final NveAndroidNativeViewComponent nv = (NveAndroidNativeViewComponent) comp;
+            if (start) nv.onReconcileStart(); else nv.onReconcileEnd();
         }
     }
 

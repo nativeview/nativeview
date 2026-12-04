@@ -7,10 +7,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -30,6 +31,7 @@ import dev.nve.host.Key64
 import dev.nve.host.SceneReader
 import dev.nve.host.TableReader
 import dev.nve.host.Utf8
+import dev.nve.modules.textinput.NveControlledText
 import dev.nve.modules.textinput.NveTextInputHints
 import dev.nve.modules.textinput.generated.NveTextInputTables.TextInput
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputMode
@@ -56,20 +58,24 @@ data class TextFieldEditOutcome(
     val committedText: String?,
 )
 
+private fun hasActiveComposition(composition: TextRange?): Boolean =
+    composition != null && !composition.collapsed
+
 /**
- * Pure IME-safe `TextFieldValue` reconciler: preserves active IME composition (`composition != null`)
- * without clamping `maxLength` or emitting `change`, then repairs lone surrogates and clamps
- * Unicode grapheme clusters (`BreakIterator`) once composition commits.
+ * Pure IME-safe `TextFieldValue` reconciler: preserves active non-collapsed IME composition
+ * (`composition != null && !composition.collapsed`) without clamping `maxLength` or emitting
+ * `change`, then repairs lone surrogates and clamps Unicode grapheme clusters
+ * ([NveTextInputHints.clampGraphemes]) once composition commits.
  */
 fun reconcileTextFieldValue(
     previousCommittedText: String,
     incoming: TextFieldValue,
     maxLength: Int,
 ): TextFieldEditOutcome {
-    if (incoming.composition != null) {
+    if (hasActiveComposition(incoming.composition)) {
         return TextFieldEditOutcome(nextValue = incoming, committedText = null)
     }
-    val clamped = NveTextInputComposeHints.clampMaxLength(Utf8.wellFormed(incoming.text), maxLength)
+    val clamped = NveTextInputHints.clampGraphemes(Utf8.wellFormed(incoming.text), maxLength)
     val sel = TextRange(
         incoming.selection.start.coerceIn(0, clamped.length),
         incoming.selection.end.coerceIn(0, clamped.length),
@@ -83,10 +89,11 @@ fun reconcileTextFieldValue(
 
 /**
  * Pluggable Jetpack Compose [NveComposeNativeViewComponent] for `nve.text_input`: controlled
- * `BasicTextField` with synchronous verdict / paired echo suppression, `SceneFact::ValueGeneration`
- * resets, Compose 1.8 autofill hints, grapheme-safe `maxLength`, IME composition events, and
- * generic `sendTableEventText` dispatch.
+ * `BasicTextField` with synchronous verdict / paired echo suppression ([NveControlledText]),
+ * `SceneFact::ValueGeneration` resets, Compose 1.8 autofill hints, grapheme-safe `maxLength`,
+ * IME composition events, and generic `sendTableEventText` dispatch.
  */
+@Stable
 class NveTextInputComposeComponent : NveComposeNativeViewComponent {
     override val tableKey: Key64 = TextInput.KEY
 
@@ -139,41 +146,25 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
         val input = snapshot as? NveTextInputSnapshot ?: return
         val enabled = visible && !node.semantics.disabled
         var fieldValue by remember(node.id) { mutableStateOf(TextFieldValue(input.value, TextRange(input.value.length))) }
-        var lastCommitted by remember(node.id) { mutableStateOf(input.value) }
-        var lastValueGen by remember(node.id) { mutableIntStateOf(input.valueGen) }
+        val controlled = remember(node.id) {
+            NveControlledText().apply { appPublished(input.value, input.value, input.valueGen) }
+        }
         var wasComposing by remember(node.id) { mutableStateOf(false) }
         var lastComposingText by remember(node.id) { mutableStateOf("") }
-        // Values sent while paired and not yet echoed, oldest first (capped at 32 like host-cxx `ControlledText`).
-        val inFlight = remember(node.id) { ArrayDeque<String>() }
+
+        fun applyHostText(value: String, selection: TextRange = fieldValue.selection) {
+            val sel = TextRange(
+                selection.start.coerceIn(0, value.length),
+                selection.end.coerceIn(0, value.length),
+            )
+            fieldValue = TextFieldValue(value, sel)
+        }
 
         LaunchedEffect(node.id, input.value, input.valueGen) {
-            val genChanged = input.valueGen != lastValueGen
-            lastValueGen = input.valueGen
-            if (genChanged) {
-                inFlight.clear()
-                lastCommitted = input.value
-                if (fieldValue.composition == null && fieldValue.text != input.value) {
-                    val sel = TextRange(
-                        fieldValue.selection.start.coerceIn(0, input.value.length),
-                        fieldValue.selection.end.coerceIn(0, input.value.length),
-                    )
-                    fieldValue = TextFieldValue(input.value, sel)
-                }
-            } else {
-                val echoed = inFlight.indexOf(input.value)
-                if (echoed >= 0) {
-                    repeat(echoed + 1) { inFlight.removeFirst() }
-                } else {
-                    inFlight.clear()
-                    lastCommitted = input.value
-                    if (fieldValue.composition == null && fieldValue.text != input.value) {
-                        val sel = TextRange(
-                            fieldValue.selection.start.coerceIn(0, input.value.length),
-                            fieldValue.selection.end.coerceIn(0, input.value.length),
-                        )
-                        fieldValue = TextFieldValue(input.value, sel)
-                    }
-                }
+            if (hasActiveComposition(fieldValue.composition)) {
+                controlled.deferAppValue(input.value, input.valueGen)
+            } else if (controlled.appPublished(input.value, fieldValue.text, input.valueGen)) {
+                applyHostText(controlled.appValue())
             }
         }
 
@@ -190,8 +181,8 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
 
         fun applyIncoming(incoming: TextFieldValue): String {
             val comp = incoming.composition
-            if (comp != null && !comp.collapsed) {
-                val start = comp.min.coerceIn(0, incoming.text.length)
+            if (hasActiveComposition(comp)) {
+                val start = comp!!.min.coerceIn(0, incoming.text.length)
                 val end = comp.max.coerceIn(start, incoming.text.length)
                 val slice = incoming.text.substring(start, end)
                 if (!wasComposing) {
@@ -209,26 +200,32 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
                 emitCompositionIfSubscribed(TextInput.Event.COMPOSITION_END, TextInput.Listeners.COMPOSITION_END, ended)
             }
 
-            val outcome = reconcileTextFieldValue(lastCommitted, incoming, input.maxLength)
+            val outcome = reconcileTextFieldValue(controlled.dispatched(), incoming, input.maxLength)
             val typed = outcome.committedText
             if (typed == null) {
+                if (!hasActiveComposition(outcome.nextValue.composition) && controlled.replayPendingPublish(outcome.nextValue.text)) {
+                    applyHostText(controlled.appValue(), outcome.nextValue.selection)
+                    return controlled.appValue()
+                }
                 fieldValue = outcome.nextValue
                 return outcome.nextValue.text
             }
+            if (!controlled.userEdited(typed)) {
+                fieldValue = outcome.nextValue
+                return controlled.dispatched()
+            }
             return if (controller.dispatchIsSynchronous) {
                 controller.sendTableEventText(TextInput.KEY, TextInput.Event.CHANGE, node.id, typed)
-                val verdict = (controller.scene[node.id]?.component as? NveTextInputSnapshot)?.value ?: typed
-                lastCommitted = verdict
-                val sel = TextRange(
-                    outcome.nextValue.selection.start.coerceIn(0, verdict.length),
-                    outcome.nextValue.selection.end.coerceIn(0, verdict.length),
-                )
-                fieldValue = TextFieldValue(verdict, sel)
+                val verdictSnap = controller.scene[node.id]?.component as? NveTextInputSnapshot
+                val verdict = verdictSnap?.value ?: typed
+                val verdictGen = verdictSnap?.valueGen ?: controlled.lastValueGen()
+                if (controlled.appAnswered(verdict, verdictGen)) {
+                    applyHostText(verdict, outcome.nextValue.selection)
+                } else {
+                    fieldValue = outcome.nextValue
+                }
                 verdict
             } else {
-                if (inFlight.size >= MAX_IN_FLIGHT_ECHOES) inFlight.removeFirst()
-                inFlight.addLast(typed)
-                lastCommitted = typed
                 fieldValue = outcome.nextValue
                 controller.sendTableEventText(TextInput.KEY, TextInput.Event.CHANGE, node.id, typed)
                 typed
@@ -240,6 +237,13 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
             autofillManager?.commit()
             controller.sendTableEventText(TextInput.KEY, TextInput.Event.SUBMIT, node.id, finalText)
         }
+        val currentSubmit by rememberUpdatedState(submitAction)
+        val keyboardActions = remember(node.id) {
+            KeyboardActions(
+                onDone = { currentSubmit() },
+                onSearch = { currentSubmit() },
+            )
+        }
 
         val masked = NveTextInputHints.isSecure(input.secure, input.inputKind)
         BasicTextField(
@@ -250,7 +254,7 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
                 .onFocusChanged {
                     if (it.isFocused != focused) {
                         focused = it.isFocused
-                        if (!it.isFocused && fieldValue.composition != null) {
+                        if (!it.isFocused && hasActiveComposition(fieldValue.composition)) {
                             applyIncoming(fieldValue.copy(composition = null))
                         }
                         controller.focusChanged(node.id, it.isFocused)
@@ -259,12 +263,9 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
             readOnly = input.readOnly,
             singleLine = !input.multiline,
             textStyle = style,
-            visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
+            visualTransformation = if (masked) PASSWORD_TRANSFORMATION else VisualTransformation.None,
             keyboardOptions = NveTextInputComposeHints.keyboardOptions(input),
-            keyboardActions = KeyboardActions(
-                onDone = { submitAction() },
-                onSearch = { submitAction() },
-            ),
+            keyboardActions = keyboardActions,
             decorationBox = { field ->
                 if (fieldValue.text.isEmpty() && input.placeholder.isNotEmpty()) {
                     BasicText(input.placeholder, style = style.copy(color = style.color.copy(alpha = 0.5f)))
@@ -275,6 +276,6 @@ class NveTextInputComposeComponent : NveComposeNativeViewComponent {
     }
 
     private companion object {
-        const val MAX_IN_FLIGHT_ECHOES = 32
+        val PASSWORD_TRANSFORMATION = PasswordVisualTransformation()
     }
 }

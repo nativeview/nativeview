@@ -1,8 +1,8 @@
 /// Native View Engine standard Flutter pack: composes `package:nve_flutter` with the standard
-/// component painter leaves (`canvas`, `svg`, `toggle`, `gauge`, `progress`, `date-text`,
-/// `charts`, `blur`), the 6 Direct-FFI OS module leaves (`clipboard`, `filesystem`, `haptics`,
-/// `linking`, `secure-store`, `system-env`), Flutter platform adapters, and the optional
-/// `libnve_os_modules` C-ABI loader.
+/// component painter and overlay leaves (`canvas`, `svg`, `image`, `text-input`, `toggle`,
+/// `gauge`, `progress`, `date-text`, `charts`, `blur`), the 6 Direct-FFI OS module leaves
+/// (`clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `system-env`), Flutter
+/// platform adapters, and the optional `libnve_os_modules` C-ABI loader.
 library;
 
 export 'package:nve_blur_flutter/nve_blur_flutter.dart';

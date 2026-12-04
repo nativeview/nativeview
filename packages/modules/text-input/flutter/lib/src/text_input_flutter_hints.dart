@@ -35,7 +35,8 @@ abstract final class NveTextInputFlutterHints {
       };
 
   /// Resolves Flutter [TextInputType] from `inputMode` (preferred) with `inputKind` fallback,
-  /// `secure`, and `multiline`.
+  /// `secure`, and `multiline` (masked fields force single-line and return `visiblePassword` for
+  /// non-numeric inputs).
   static TextInputType keyboardType({
     required bool secure,
     required bool multiline,
@@ -44,13 +45,14 @@ abstract final class NveTextInputFlutterHints {
   }) {
     final mode = effectiveInputMode(inputMode, inputKind);
     final masked = isSecureInput(secure, inputKind);
+    final effectiveMultiline = multiline && !masked;
     if (masked) {
       if (mode == NveInputMode.numeric || mode == NveInputMode.decimal || mode == NveInputMode.tel) {
         return TextInputType.numberWithOptions(decimal: mode == NveInputMode.decimal);
       }
-      return multiline ? TextInputType.multiline : TextInputType.visiblePassword;
+      return TextInputType.visiblePassword;
     }
-    if (multiline) {
+    if (effectiveMultiline) {
       return TextInputType.multiline;
     }
     return switch (mode) {
@@ -63,13 +65,16 @@ abstract final class NveTextInputFlutterHints {
     };
   }
 
-  /// Resolves Flutter [TextInputAction] for `multiline`, `inputKind`, and `inputMode`.
+  /// Resolves Flutter [TextInputAction] for `secure`, `multiline`, `inputKind`, and `inputMode`
+  /// (masked fields suppress `multiline` newline action).
   static TextInputAction inputAction({
+    required bool secure,
     required bool multiline,
     required int inputKind,
     required int inputMode,
   }) {
-    if (multiline) return TextInputAction.newline;
+    final effectiveMultiline = multiline && !isSecureInput(secure, inputKind);
+    if (effectiveMultiline) return TextInputAction.newline;
     final mode = effectiveInputMode(inputMode, inputKind);
     if (mode == NveInputMode.search || inputKind == NveInputKind.search) {
       return TextInputAction.search;

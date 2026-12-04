@@ -19,11 +19,8 @@ import dev.nve.host.SceneSemantics;
 import dev.nve.host.TableReader;
 import dev.nve.host.Utf8;
 import dev.nve.modules.textinput.generated.NveTextInputTables.TextInput;
-import dev.nve.modules.textinput.generated.NveTextInputValues.AutofillHint;
 
-import java.util.ArrayDeque;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 /**
@@ -34,7 +31,6 @@ import java.util.Map;
  */
 public final class NveTextInputAndroidComponent implements NveAndroidNativeViewComponent {
     private static final InputFilter[] NO_FILTERS = new InputFilter[0];
-    private static final int MAX_IN_FLIGHT_ECHOES = 32;
 
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
@@ -44,6 +40,11 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
     @Override
     public Key64 tableKey() {
         return TextInput.KEY;
+    }
+
+    @Override
+    public boolean watchesTypography() {
+        return true;
     }
 
     @Override
@@ -189,18 +190,8 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
             st.imeOptions = ime;
         }
 
-        if (Build.VERSION.SDK_INT >= 26 && st.autofillHint != autofill) {
-            if (autofill < 0) {
-                edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_AUTO);
-                edit.setAutofillHints((String[]) null);
-            } else if (autofill == AutofillHint.OFF) {
-                edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-                edit.setAutofillHints((String[]) null);
-            } else {
-                final String[] hints = NveTextInputHints.autofillHints(autofill);
-                edit.setImportantForAutofill(hints != null ? View.IMPORTANT_FOR_AUTOFILL_YES : View.IMPORTANT_FOR_AUTOFILL_AUTO);
-                edit.setAutofillHints(hints);
-            }
+        if (st.autofillHint != autofill) {
+            NveTextInputHints.applyAutofillHints(edit, autofill);
             st.autofillHint = autofill;
         }
 
@@ -214,38 +205,11 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
 
         final String value = scene.text(table, row, TextInput.VALUE);
         final int valueGen = scene.facts().valueGenerationAt(nodeIndex);
-        if (!NveEditText.hasActiveComposingSpan(edit.getText())) {
-            reconcilePublishedValue(st, value, valueGen);
-        } else {
-            st.appValue = value;
-            st.lastValueGen = valueGen;
-        }
-    }
-
-    private void reconcilePublishedValue(NodeState st, String value, int valueGen) {
-        final boolean write;
-        if (st.synced && valueGen != st.lastValueGen) {
-            st.lastValueGen = valueGen;
-            st.lastDispatched = value;
-            st.inFlight.clear();
-            st.appValue = value;
-            write = !value.contentEquals(st.edit.getText());
-        } else {
-            st.lastValueGen = valueGen;
-            if (popEcho(st.inFlight, value)) {
-                write = false;
-            } else if (!st.synced || !value.equals(st.appValue)) {
-                st.lastDispatched = value;
-                st.inFlight.clear();
-                write = !value.contentEquals(st.edit.getText());
-            } else {
-                write = false;
-            }
-            st.appValue = value;
-            st.synced = true;
-        }
-        if (write) {
-            quietly(() -> showValue(st.edit, value));
+        final Editable current = edit.getText();
+        if (NveEditText.hasActiveComposingSpan(current)) {
+            st.controlled.deferAppValue(value, valueGen);
+        } else if (st.controlled.appPublished(value, current == null ? "" : current.toString(), valueGen)) {
+            quietly(() -> showValue(edit, st.controlled.appValue()));
         }
     }
 
@@ -254,37 +218,42 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
         final Editable e = st.edit.getText();
         if (e == null) return "";
         final boolean endingComposition = forceEndComposition && NveEditText.hasActiveComposingSpan(e);
+        final String endedSlice = endingComposition ? st.edit.consumeComposingSlice() : null;
         final int maxLen = Math.max(0, st.maxLength);
         if (forceEndComposition || maxLen > 0) {
             quietly(() -> NveEditText.finishAndClampEditable(e, maxLen, forceEndComposition));
         }
         if (endingComposition && (st.listeners & TextInput.Listeners.COMPOSITION_END) != 0) {
-            final String ended = Utf8.wellFormed(e);
+            final String ended = Utf8.wellFormed(endedSlice);
             st.host.send(r -> r.tableEventText(
                     TextInput.KEY, TextInput.Event.COMPOSITION_END, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, ended));
         }
         final String text = Utf8.wellFormed(e);
-        if (!text.equals(st.lastDispatched)) {
-            st.lastDispatched = text;
-            if (!st.host.dispatchesSynchronously()) {
-                if (st.inFlight.size() >= MAX_IN_FLIGHT_ECHOES) st.inFlight.removeFirst();
-                st.inFlight.addLast(text);
-            }
+        final boolean hadPending = st.controlled.hasPendingPublish();
+        final String fallbackValue = hadPending ? st.controlled.pendingAppValue() : st.controlled.appValue();
+        final int fallbackGen = hadPending ? st.controlled.pendingValueGen() : st.controlled.lastValueGen();
+        final int seqBefore = st.controlled.publishSeq();
+        if (st.controlled.userEdited(text)) {
             st.host.send(r -> r.tableEventText(
                     TextInput.KEY, TextInput.Event.CHANGE, nodeId, nowUs(), 0, 0, 0, 0, 0, 0, 0, text));
             if (st.host.dispatchesSynchronously()) {
-                showVerdict(nodeId);
+                showVerdict(nodeId, seqBefore, fallbackValue, fallbackGen);
             }
+        } else if (st.controlled.replayPendingPublish(text)) {
+            quietly(() -> showValue(st.edit, st.controlled.appValue()));
         }
-        return st.host.dispatchesSynchronously() ? st.appValue : text;
+        return st.host.dispatchesSynchronously() ? st.controlled.appValue() : st.controlled.dispatched();
     }
 
-    private void showVerdict(int nodeId) {
+    private void showVerdict(int nodeId, int seqBefore, String fallbackValue, int fallbackGen) {
         final NodeState st = states.get(nodeId);
         if (st == null) return;
-        st.inFlight.clear();
-        st.lastDispatched = st.appValue;
-        quietly(() -> showValue(st.edit, st.appValue));
+        final boolean publishedDuringSend = st.controlled.publishSeq() != seqBefore;
+        final String verdict = publishedDuringSend ? st.controlled.appValue() : fallbackValue;
+        final int verdictGen = publishedDuringSend ? st.controlled.lastValueGen() : fallbackGen;
+        if (st.controlled.appAnswered(verdict, verdictGen)) {
+            quietly(() -> showValue(st.edit, st.controlled.appValue()));
+        }
     }
 
     private void quietly(Runnable change) {
@@ -294,26 +263,6 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
         } finally {
             reconcileDepth--;
         }
-    }
-
-    private static boolean popEcho(ArrayDeque<String> inFlight, String value) {
-        if (inFlight.isEmpty()) return false;
-        int matchIdx = -1;
-        int idx = 0;
-        for (String pending : inFlight) {
-            if (pending.equals(value)) {
-                matchIdx = idx;
-                break;
-            }
-            idx++;
-        }
-        if (matchIdx < 0) return false;
-        final Iterator<String> it = inFlight.iterator();
-        for (int k = 0; k <= matchIdx && it.hasNext(); k++) {
-            it.next();
-            it.remove();
-        }
-        return true;
     }
 
     private static int compositionListenerBit(int eventId) {
@@ -358,11 +307,7 @@ public final class NveTextInputAndroidComponent implements NveAndroidNativeViewC
     private static final class NodeState {
         final NveEditText edit;
         FrameHost host;
-        final ArrayDeque<String> inFlight = new ArrayDeque<>();
-        String appValue = "";
-        String lastDispatched = "";
-        int lastValueGen;
-        boolean synced;
+        final NveControlledText controlled = new NveControlledText();
         int listeners;
         int inputType = -1;
         int imeOptions = -1;

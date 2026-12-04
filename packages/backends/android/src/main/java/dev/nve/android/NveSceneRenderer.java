@@ -154,10 +154,10 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NveViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
+        tables.bind(s);
+        final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
         try {
-            tables.bind(s);
-            final boolean componentsRebound = components.bind(s);
             if (relation == SceneReader.FRAME_NEXT && !forceDensity && !componentsRebound) {
                 applyDelta(s, surface);
             } else {
@@ -351,7 +351,7 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private boolean upsert(SceneReader s, FrameHost surface, int i, boolean full) {
         if (!s.isLive(i) || s.isInline(i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
-            NveViewStyle.applyBox(root, rootStyle, tables, s, i, density);
+            NveViewStyle.applyBox(root, rootStyle, tables, s, i, density, false);
             return false;
         }
         final int id = s.nodeId(i);
@@ -365,9 +365,9 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (n != null) drop(id);
             n = install(id, create(kind, axes, id, surface));
         }
-        NveViewStyle.applyBox(n.view, n.style, tables, s, i, density);
+        NveViewStyle.applyBox(n.view, n.style, tables, s, i, density, false);
         final boolean pressable = SceneSemantics.pressable(s, tables, i);
-        NveViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable);
+        NveViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
             NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));

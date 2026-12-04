@@ -57,11 +57,6 @@ final class NveViewStyle {
         boolean hasA11yLabel;
     }
 
-    /** Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`. */
-    static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density) {
-        applyBox(view, st, t, s, index, density, false);
-    }
-
     /**
      * Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`.
      * When {@code preserveDefaultBackground} is {@code true} (native view components), never clears
@@ -74,11 +69,7 @@ final class NveViewStyle {
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NveAndroidPaintView;
         if (row < 0) {
-            if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) {
-                view.setBackground(null);
-            }
-            view.setClipToOutline(false);
-            if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+            clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             view.setAlpha(1f);
             view.setTranslationZ(0f);
             view.setVisibility(displayNone ? View.GONE : View.VISIBLE);
@@ -104,11 +95,7 @@ final class NveViewStyle {
             if (view.getBackground() != d) view.setBackground(d);
             view.setClipToOutline(radius > 0f);
         } else {
-            if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) {
-                view.setBackground(null);
-            }
-            view.setClipToOutline(false);
-            if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+            clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NveTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NveTables.Visual.Z_INDEX) * density);
@@ -118,6 +105,12 @@ final class NveViewStyle {
                 : (v.u32(row, NveTables.Visual.VISIBILITY) == NveTables.Values.Visibility.HIDDEN
                         ? View.INVISIBLE
                         : View.VISIBLE));
+    }
+
+    private static void clearBoxBackground(View view, ViewState st, boolean paintView, boolean preserveDefaultBackground) {
+        if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) view.setBackground(null);
+        view.setClipToOutline(false);
+        if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
     }
 
     static void applyText(TextView tv, TextStyle st) {
@@ -260,11 +253,6 @@ final class NveViewStyle {
             try { A11Y_SET_CHECKED_INT.invoke(info, s); return; } catch (ReflectiveOperationException ignored) {}
         }
         info.setChecked(checked == NveTables.Values.AriaTriState.TRUE);
-    }
-
-    /** Label, hint, role, heading, hidden, checked / selected, disabled, and test id for TalkBack. */
-    static void applyAccessibility(View view, ViewState st, Tables t, SceneReader s, int index, boolean interactive) {
-        applyAccessibility(view, st, t, s, index, interactive, false);
     }
 
     /**

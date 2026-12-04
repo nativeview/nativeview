@@ -12,8 +12,6 @@ import android.widget.EditText;
 
 import dev.nve.modules.textinput.generated.NveTextInputTables.TextInput.Event;
 
-import java.text.BreakIterator;
-
 /**
  * Pure-SDK {@link EditText} subclass tracking {@link #onBeginBatchEdit()} /
  * {@link #onEndBatchEdit()} nesting and IME composing spans so composing-span removal and text
@@ -88,6 +86,18 @@ final class NveEditText extends EditText {
     void clearCompositionTracking() {
         composingActive = false;
         lastComposing = "";
+    }
+
+    /**
+     * Captures the active IME composing slice (from the live composing span when non-empty, else
+     * {@code lastComposing}) and clears composition tracking before a forced composition end.
+     */
+    String consumeComposingSlice() {
+        final Editable current = getText();
+        final String live = current != null ? composingSlice(current) : "";
+        final String slice = !live.isEmpty() ? live : lastComposing;
+        clearCompositionTracking();
+        return slice;
     }
 
     void clearListeners() {
@@ -169,11 +179,7 @@ final class NveEditText extends EditText {
      * (never splitting surrogate pairs or ZWJ sequences).
      */
     static String clampGraphemes(CharSequence text, int maxGraphemes) {
-        if (text == null) return "";
-        final String s = text.toString();
-        if (maxGraphemes <= 0) return s;
-        final int end = GraphemeLengthFilter.advanceGraphemes(s, 0, s.length(), maxGraphemes);
-        return end >= s.length() ? s : s.substring(0, end);
+        return NveTextInputHints.clampGraphemes(text, maxGraphemes);
     }
 
     /**
@@ -186,7 +192,7 @@ final class NveEditText extends EditText {
             BaseInputConnection.removeComposingSpans(e);
         }
         if (maxGraphemes > 0) {
-            final int end = GraphemeLengthFilter.advanceGraphemes(e, 0, e.length(), maxGraphemes);
+            final int end = NveTextInputHints.advanceGraphemes(e, 0, e.length(), maxGraphemes);
             if (end < e.length()) {
                 e.delete(end, e.length());
             }
@@ -220,34 +226,12 @@ final class NveEditText extends EditText {
                     return null;
                 }
             }
-            final int kept = countGraphemes(dest, 0, dstart) + countGraphemes(dest, dend, dest.length());
+            final int kept = NveTextInputHints.countGraphemes(dest, 0, dstart)
+                    + NveTextInputHints.countGraphemes(dest, dend, dest.length());
             final int keep = maxGraphemes - kept;
             if (keep <= 0) return "";
-            final int insertEnd = advanceGraphemes(source, start, end, keep);
+            final int insertEnd = NveTextInputHints.advanceGraphemes(source, start, end, keep);
             return insertEnd >= end ? null : source.subSequence(start, insertEnd);
-        }
-
-        private static int countGraphemes(CharSequence cs, int start, int end) {
-            if (end <= start) return 0;
-            final BreakIterator it = BreakIterator.getCharacterInstance();
-            it.setText(cs.subSequence(start, end).toString());
-            int count = 0;
-            while (it.next() != BreakIterator.DONE) count++;
-            return count;
-        }
-
-        static int advanceGraphemes(CharSequence cs, int start, int end, int limit) {
-            if (limit <= 0 || end <= start) return start;
-            final BreakIterator it = BreakIterator.getCharacterInstance();
-            it.setText(cs.subSequence(start, end).toString());
-            int count = 0;
-            int pos = 0;
-            int next;
-            while (count < limit && (next = it.next()) != BreakIterator.DONE) {
-                pos = next;
-                count++;
-            }
-            return start + pos;
         }
     }
 

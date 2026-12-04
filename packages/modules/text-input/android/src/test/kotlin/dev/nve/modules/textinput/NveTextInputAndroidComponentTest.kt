@@ -335,4 +335,123 @@ class NveTextInputAndroidComponentTest {
         firstEdit.setText("orphan")
         assertTrue("unmounted EditText emits zero events", host.rings.isEmpty())
     }
+
+    @Test
+    fun abaUnrelatedFrameEchoDoesNotClobberNewerTyping() {
+        val s1 = scene(1, value = "A")
+        apply(s1)
+        val edit = edit(s1)
+        host.synchronous = false
+
+        edit.setText("B")
+        edit.setText("A")
+        // Unrelated dirty frame carrying unchanged appValue "A" must NOT evict ["B", "A"].
+        apply(scene(2, value = "A").also { it.dirty = intArrayOf(4) })
+        assertEquals("A", edit.text.toString())
+        // Delayed echo of "B" must be absorbed without clobbering "A".
+        apply(scene(3, value = "B").also { it.dirty = intArrayOf(4) })
+        assertEquals("A", edit.text.toString())
+        // Echo of "A" absorbed.
+        apply(scene(4, value = "A").also { it.dirty = intArrayOf(4) })
+        assertEquals("A", edit.text.toString())
+        // Genuine external change applies.
+        apply(scene(5, value = "C").also { it.dirty = intArrayOf(4) })
+        assertEquals("C", edit.text.toString())
+    }
+
+    @Test
+    fun valueGenerationResetDuringActiveImeCompositionReplaysOnCancel() {
+        val s1 = scene(1, value = "base").valueGeneration(4, 1)
+        apply(s1)
+        val edit = edit(s1)
+        host.synchronous = false
+        val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
+
+        edit.setText("local")
+        edit.setSelection(5)
+        assertTrue(ic.setComposingText("pre", 1))
+        assertEquals("localpre", edit.text.toString())
+
+        // App bumps ValueGeneration to reset back to "base" while IME composition is active.
+        apply(scene(2, value = "base").valueGeneration(4, 2).also { it.dirty = intArrayOf(4) })
+        assertEquals("active composing text must not be clobbered mid-composition", "localpre", edit.text.toString())
+
+        // Cancelling composition back to "local" replays the deferred ValueGeneration reset.
+        assertTrue(ic.setComposingText("", 1))
+        assertTrue(ic.finishComposingText())
+        assertEquals("deferred ValueGeneration reset replays on cancel", "base", edit.text.toString())
+    }
+
+    @Test
+    fun interactionDisabledTogglesEditTextEnabledState() {
+        val s1 = scene(1, value = "locked").also {
+            val inter = it.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
+            it.set(inter, 4, NveTables.Interaction.DISABLED, 1)
+        }
+        apply(s1)
+        val edit = edit(s1)
+        assertFalse("Interaction.DISABLED disables EditText", edit.isEnabled)
+
+        val s2 = scene(2, value = "unlocked").also {
+            val inter = it.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
+            it.set(inter, 4, NveTables.Interaction.DISABLED, 0)
+            it.dirty = intArrayOf(4)
+        }
+        apply(s2)
+        assertTrue("clearing Interaction.DISABLED re-enables EditText", edit.isEnabled)
+    }
+
+    @Test
+    fun forcedCompositionEndEmitsOnlyComposingSliceNotPrefix() {
+        val allComp = TextInput.Listeners.COMPOSITION_START or TextInput.Listeners.COMPOSITION_UPDATE or TextInput.Listeners.COMPOSITION_END
+        val s1 = scene(1, value = "hi ").also {
+            val inp = it.table(TextInput.KEY, NveTables.TextInput.WORDS)
+            it.setEvents(inp, 4, TextInput.EVENTS_WORD, allComp)
+        }
+        apply(s1)
+        val edit = edit(s1)
+        val ic = edit.onCreateInputConnection(EditorInfo()) ?: BaseInputConnection(edit, true)
+
+        edit.setSelection(edit.text.length)
+        host.rings.clear()
+        assertTrue(ic.setComposingText("world", 1))
+        assertEquals("hi world", edit.text.toString())
+
+        // Forced submit while composing emits COMPOSITION_END with ONLY "world", not "hi world".
+        edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
+        val compEnds = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_END) }
+        assertEquals(1, compEnds.size)
+        assertEquals("world", compEnds.single().text(0))
+        assertEquals("hi world", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) }.text(0))
+        assertEquals("hi world", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.SUBMIT) }.text(0))
+
+        // Blur while composing with prefix also emits ONLY the composing slice.
+        host.rings.clear()
+        edit.setSelection(edit.text.length)
+        assertTrue(ic.setComposingText("!", 1))
+        edit.onFocusChangeListener?.onFocusChange(edit, false)
+        val blurEnds = host.rings.filter { it.isEvent(TextInput.KEY, TextInput.Event.COMPOSITION_END) }
+        assertEquals(1, blurEnds.size)
+        assertEquals("!", blurEnds.single().text(0))
+    }
+
+    @Test
+    fun inheritedTypographyDeltaResyncsTextInputViaWatchesTypography() {
+        val s1 = scene(1, value = "styled").also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 2, NveTables.Typography.FONT_SIZE, 14f)
+        }
+        apply(s1)
+        val edit = edit(s1)
+        assertEquals(14f, edit.textSize, 0.5f)
+
+        // Delta frame marks only ancestor container node 2 dirty (NOT node 4): watchesTypography() must re-sync node 4.
+        val s2 = scene(2, value = "styled").also {
+            val typo = it.table(NveTables.Typography.KEY, NveTables.Typography.WORDS)
+            it.set(typo, 2, NveTables.Typography.FONT_SIZE, 24f)
+            it.dirty = intArrayOf(2)
+        }
+        apply(s2)
+        assertEquals(24f, edit.textSize, 0.5f)
+    }
 }

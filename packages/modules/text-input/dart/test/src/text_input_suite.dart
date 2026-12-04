@@ -143,4 +143,24 @@ void runTextInputSuite(TextInputCheck c) {
   c.eq(wrap.userEdited('typed2'), true, 'wrap typed2');
   c.eq(wrap.appPublished('init', 'typed2', valueGen: 1), true, 'wrap 0 -> 1 resets');
   c.eq(wrap.lastValueGen, 1, 'wrap gen 1');
+
+  // Deferred valueGen reset across active IME composition: replays on cancel, clears on edit.
+  final comp = NveControlledText();
+  c.eq(comp.appPublished('base', '', valueGen: 1), true, 'comp init');
+  c.eq(comp.userEdited('local'), true, 'comp local edit');
+  comp.deferAppValue('base', valueGen: 2);
+  c.eq(comp.hasPendingPublish, true, 'comp pending set');
+  c.eq(comp.lastValueGen, 1, 'comp gen not advanced while composing');
+  c.eq(comp.replayPendingPublish('local'), true, 'comp cancel replays valueGen reset');
+  c.eq(comp.appValue, 'base', 'comp appValue reset');
+  c.eq(comp.lastValueGen, 2, 'comp gen advanced on replay');
+  c.eq(comp.hasPendingPublish, false, 'comp pending cleared after replay');
+
+  // New user edit clears pending publish without advancing lastValueGen.
+  comp.deferAppValue('server', valueGen: 3);
+  c.eq(comp.userEdited('committed'), true, 'comp commit edit');
+  c.eq(comp.hasPendingPublish, false, 'comp pending cleared on commit');
+  c.eq(comp.lastValueGen, 2, 'comp gen stays 2 until app answers');
+  c.eq(comp.appPublished('server', 'committed', valueGen: 3), true, 'comp next frame resets');
+  c.eq(comp.lastValueGen, 3, 'comp gen now 3');
 }

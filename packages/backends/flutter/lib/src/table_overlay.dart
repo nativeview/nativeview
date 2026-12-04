@@ -96,35 +96,51 @@ final class NveOverlayCapture {
   final int sceneEpoch;
   final List<NveCapturedOverlay> entries;
   final Set<int> suppressedNodeIds;
+
+  /// `true` when [other] mounts identical overlays with equal snapshots and suppression sets.
+  bool sameAs(NveOverlayCapture other) {
+    if (identical(this, other)) return true;
+    if (entries.isEmpty && other.entries.isEmpty && suppressedNodeIds.isEmpty && other.suppressedNodeIds.isEmpty) return true;
+    if (sceneEpoch != other.sceneEpoch || entries.length != other.entries.length || !sameIntSet(suppressedNodeIds, other.suppressedNodeIds)) return false;
+    for (var i = 0; i < entries.length; i++) {
+      if (!identical(entries[i].overlay, other.entries[i].overlay) || entries[i].snapshot != other.entries[i].snapshot) return false;
+    }
+    return true;
+  }
+}
+
+/// Package-internal zero-alloc set equality for `Set<int>?`.
+bool sameIntSet(Set<int>? a, Set<int>? b) {
+  if (identical(a, b)) return true;
+  final lenA = a?.length ?? 0, lenB = b?.length ?? 0;
+  if (lenA != lenB) return false;
+  if (lenA == 0) return true;
+  for (final v in a!) {
+    if (!b!.contains(v)) return false;
+  }
+  return true;
 }
 
 /// Captures active [overlays] from [tree] in exact paint order. Returns [NveOverlayCapture.empty]
-/// in O(overlays) without walking the scene tree when no registered overlay table has live rows.
+/// in O(overlays) with zero allocations when no registered overlay table has live rows.
 NveOverlayCapture captureTableOverlays(
   NveSceneTree tree,
   List<NveTableOverlay<NveOverlayNodeSnapshot>> overlays, {
   String? defaultFontFamily,
   NveTreeWalk? walk,
 }) {
-  if (overlays.isEmpty) {
-    return NveOverlayCapture.empty;
-  }
+  if (overlays.isEmpty) return NveOverlayCapture.empty;
   final s = tree.s;
-  final bound = <(NveTableOverlay<NveOverlayNodeSnapshot>, TableReader)>[];
+  final root = tree.root;
+  if (root < 0) return NveOverlayCapture.empty;
+  List<(NveTableOverlay<NveOverlayNodeSnapshot>, TableReader)>? bound;
   for (final overlay in overlays) {
     final table = s.findTable(overlay.tableKey);
     if (table != null && table.rowCount > 0) {
-      bound.add((overlay, table));
+      (bound ??= <(NveTableOverlay<NveOverlayNodeSnapshot>, TableReader)>[]).add((overlay, table));
     }
   }
-  if (bound.isEmpty) {
-    return NveOverlayCapture(s.sceneEpoch, const <NveCapturedOverlay>[], const <int>{});
-  }
-
-  final root = tree.root;
-  if (root < 0) {
-    return NveOverlayCapture(s.sceneEpoch, const <NveCapturedOverlay>[], const <int>{});
-  }
+  if (bound == null) return NveOverlayCapture.empty;
 
   final typo = s.findTable(TypographyTable.key);
   final w = tree.walk(walk);
@@ -143,34 +159,21 @@ NveOverlayCapture captureTableOverlays(
             NveVisibility.hidden => true,
             _ => parentHidden,
           };
-    final opacity = vr < 0 ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
-    if (opacity <= 0.001) return;
+    if (vr >= 0 && v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0) <= 0.001) return;
 
     final rect = tree.rectOf(index).shift(-shift);
     final style = inherited.resolve(s, typo, index);
     if (!hidden && rect.width > 0 && rect.height > 0 && (clip == null || !rect.intersect(clip).isEmpty)) {
       final ir = s.rowOf(tree.interaction, index);
       final disabled = ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled);
-      for (final (overlay, table) in bound) {
+      for (final (overlay, table) in bound!) {
         final row = s.rowOf(table, index);
         if (row < 0) continue;
-        final snap = overlay.capture(
-          tree,
-          table,
-          row,
-          index,
-          rect,
-          style,
-          visible: !hidden,
-          disabled: disabled,
-          zOrder: zOrder++,
-          clipRect: clip,
-        );
+        final snap = overlay.capture(tree, table, row, index, rect, style,
+            visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip);
         if (snap != null) {
           entries.add(NveCapturedOverlay(overlay, snap));
-          if (overlay.suppressesTablePainter) {
-            suppressed.add(snap.nodeId);
-          }
+          if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
         }
       }
     }
@@ -185,12 +188,11 @@ NveOverlayCapture captureTableOverlays(
   final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
   final ov = s.overlays;
   final modal = ov.find(s.facts.topmostModal);
-  if (modal < 0) {
-    visit(root, Offset.zero, false, baseStyle, null);
-  }
+  if (modal < 0) visit(root, Offset.zero, false, baseStyle, null);
   for (var k = modal < 0 ? 0 : modal; k < ov.count; k++) {
     final ovIdx = s.indexOf(ov.nodeId(k));
+    if (ovIdx < 0) continue;
     visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle, null);
   }
-  return NveOverlayCapture(s.sceneEpoch, entries, suppressed);
+  return entries.isEmpty && suppressed.isEmpty ? NveOverlayCapture.empty : NveOverlayCapture(s.sceneEpoch, entries, suppressed);
 }

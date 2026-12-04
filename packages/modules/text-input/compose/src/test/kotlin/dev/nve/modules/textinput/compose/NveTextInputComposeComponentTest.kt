@@ -44,6 +44,7 @@ import dev.nve.host.SceneReader
 import dev.nve.host.SurfaceMeasure
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveTables
+import dev.nve.modules.textinput.NveTextInputHints
 import dev.nve.modules.textinput.generated.NveTextInputTables.TextInput
 import dev.nve.modules.textinput.generated.NveTextInputValues.AutofillHint
 import dev.nve.modules.textinput.generated.NveTextInputValues.InputKind
@@ -332,8 +333,8 @@ class NveTextInputComposeComponentTest {
         assertEquals(KeyboardCapitalization.Words, opts(autofill = AutofillHint.NAME).capitalization)
         assertEquals(KeyboardCapitalization.None, opts(autofill = AutofillHint.ONE_TIME_CODE).capitalization)
 
-        assertEquals("123456", NveTextInputComposeHints.clampMaxLength("12345678", 6))
-        assertEquals("a\uD83D\uDC4B\uD83C\uDFFD", NveTextInputComposeHints.clampMaxLength("a\uD83D\uDC4B\uD83C\uDFFDxyz", 2))
+        assertEquals("123456", NveTextInputHints.clampGraphemes("12345678", 6))
+        assertEquals("a\uD83D\uDC4B\uD83C\uDFFD", NveTextInputHints.clampGraphemes("a\uD83D\uDC4B\uD83C\uDFFDxyz", 2))
 
         val s = TestScene()
             .node(2, 1, 0f, 0f, 300f, 400f)
@@ -466,5 +467,121 @@ class NveTextInputComposeComponentTest {
         }
         assertTrue("blur flushed clamped change before blur", blurChangeIdx in 0 until blurEventIdx)
         assertEquals("blur", host.rings[blurChangeIdx].text(0))
+    }
+
+    @Test
+    fun readOnlySecureMultilineCollapsedCompositionAndUnmountWork() {
+        // Collapsed composition TextRange(n, n) must commit and clamp (not silently drop).
+        val collapsed = reconcileTextFieldValue("ab", TextFieldValue("abcdef", TextRange(6), TextRange(6, 6)), maxLength = 4)
+        assertEquals("abcd", collapsed.committedText)
+        assertEquals("abcd", collapsed.nextValue.text)
+        assertNull(collapsed.nextValue.composition)
+
+        val s = TestScene()
+            .node(2, 1, 0f, 0f, 300f, 400f)
+            .node(3, 2, 0f, 0f, 200f, 40f)
+            .node(4, 2, 0f, 50f, 200f, 40f)
+            .node(5, 2, 0f, 100f, 200f, 80f)
+        val inp = s.table(TextInput.KEY, NveTables.TextInput.WORDS)
+        s.set(inp, 3, TextInput.VALUE, "locked").set(inp, 3, TextInput.READ_ONLY, 1)
+            .set(inp, 4, TextInput.VALUE, "pw").set(inp, 4, TextInput.SECURE, 1)
+            .set(inp, 5, TextInput.VALUE, "line1").set(inp, 5, TextInput.MULTILINE, 1)
+        val dbg = s.table(NveTables.DebugId.KEY, NveTables.DebugId.WORDS)
+        s.set(dbg, 3, NveTables.DebugId.TEST_ID, "ro")
+            .set(dbg, 4, NveTables.DebugId.TEST_ID, "sec")
+            .set(dbg, 5, NveTables.DebugId.TEST_ID, "ml")
+
+        val host = FakeRuntimeHost(s)
+        val controller = NveSurfaceController(host, registry())
+        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
+        compose.setContent { NveSurface(controller, Modifier.size(300.dp, 400.dp)) }
+        compose.waitForIdle()
+
+        // readOnly field ignores edits and emits no CHANGE.
+        compose.onNodeWithTag("ro").assertTextEquals("locked")
+        assertTrue(compose.onNodeWithTag("ro").fetchSemanticsNode().config.contains(SemanticsProperties.EditableText))
+        runCatching { compose.onNodeWithTag("ro").performTextInput("x") }
+        compose.waitForIdle()
+        compose.onNodeWithTag("ro").assertTextEquals("locked")
+        assertTrue(host.rings.none { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) && it.node(0) == s.id(3) })
+
+        // secure field applies PasswordVisualTransformation (exposes Password semantics).
+        assertTrue(compose.onNodeWithTag("sec").fetchSemanticsNode().config.contains(SemanticsProperties.Password))
+
+        // multiline field preserves newline characters in edits.
+        compose.onNodeWithTag("ml").performTextReplacement("line1\nline2")
+        compose.waitForIdle()
+        compose.onNodeWithTag("ml").assertTextEquals("line1\nline2")
+        assertEquals("line1\nline2", host.rings.last { it.isEvent(TextInput.KEY, TextInput.Event.CHANGE) }.text(0))
+
+        // Unmount / detach removes all inputs cleanly without errors.
+        val empty = TestScene().node(2, 1, 0f, 0f, 300f, 400f).also {
+            it.removed.addAll(listOf(s.id(3), s.id(4), s.id(5)))
+            it.dirty = intArrayOf(2)
+        }
+        host.scene = empty
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithTag("ro", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("sec", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithTag("ml", useUnmergedTree = true).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun valueGenerationResetDuringComposingReplaysOnCancelAndAbaEchoSafe() {
+        val host = FakeRuntimeHost(fieldScene("base", valueGen = 1))
+        val controller = NveSurfaceController(host, registry())
+        controller.start(NveSource.Paired("ws://pair.example.test:9000/nve-wire"))
+        var hostView: View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NveSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+
+        // A -> B -> A unrelated-frame race: unchanged frame must not evict in-flight ["B", "base"].
+        compose.onNodeWithTag("field").performTextReplacement("B")
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").performTextReplacement("base")
+        compose.waitForIdle()
+        host.scene = fieldScene("base", valueGen = 1, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        host.scene = fieldScene("B", valueGen = 1, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("base")
+        // Echo of "base" drains in-flight queue so appValue is back at "base".
+        host.scene = fieldScene("base", valueGen = 1, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("base")
+
+        // ValueGeneration reset arriving during active IME composition must not clobber preedit,
+        // and must replay once composition cancels.
+        compose.onNodeWithTag("field").performTextReplacement("local")
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").requestFocus()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            val ic = hostView!!.onCreateInputConnection(EditorInfo())
+            assertTrue(ic != null)
+            ic!!.setComposingText("pre", 1)
+        }
+        compose.waitForIdle()
+        host.scene = fieldScene("base", valueGen = 2, frameDirty = intArrayOf(3))
+        compose.runOnIdle { controller.render() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("localpre")
+
+        compose.runOnIdle {
+            val ic = hostView!!.onCreateInputConnection(EditorInfo())
+            ic!!.beginBatchEdit()
+            ic.setComposingText("", 1)
+            ic.finishComposingText()
+            ic.endBatchEdit()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("field").assertTextEquals("base")
     }
 }
