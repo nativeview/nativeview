@@ -35,18 +35,53 @@ pub use chart_spec::{
     ChartTreemapItem,
 };
 pub use flat::ChartSpecView;
-pub use svg::{render_standalone_svg, write_web_svg_inner};
+pub use geometry::hit_test_chart;
+pub use svg::{WebSvgOptions, render_standalone_svg, write_web_svg_inner, write_web_svg_inner_with_options};
 pub use treemap::{
     NormRect, TreemapGroupInput, TreemapGroupLayout, TreemapLayout, TreemapTileInput,
     TreemapTileLayout, TreemapWeighting, layout_treemap, tile_label_visibility,
     treemap_pill_vertical,
 };
 
+use nve_abi::{
+    EventBatchBuf, EventEnum, EventFlags, NveAbi, SurfaceId, TimestampUs, ValidatedEvent,
+};
 use nve_store::{NodeId, NveTable, Res, Str, Transaction};
+
+/// Events emitted by the [`Chart`] table (`nve.chart`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NveAbi)]
+#[nve_abi(name = "NveChartEvent", c_prefix = "NVE_CHART_EVENT_")]
+pub enum ChartEvent {
+    /// User selected/activated a chart item (e.g. a treemap tile or heatmap cell).
+    /// Inline words carry `[group_idx, item_idx, 0, 0, 0, 0]`.
+    Select = 0,
+}
+
+/// Identifies one selectable chart element: `(group_idx, item_idx)` for treemaps or
+/// `(row, col)` for heatmaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ChartSelection {
+    pub group_idx: u16,
+    pub item_idx: u16,
+}
+
+impl ChartSelection {
+    #[inline]
+    pub const fn new(group_idx: u16, item_idx: u16) -> Self {
+        Self { group_idx, item_idx }
+    }
+}
 
 /// Standalone data-visualization node table (`nve.chart`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.chart", storage = "sparse", flags = "publish", priority = 105)]
+#[nve_table(
+    name = "nve.chart",
+    storage = "sparse",
+    flags = "publish",
+    priority = 105,
+    events = ChartEvent
+)]
 pub struct Chart {
     #[effect(realize, paint)]
     pub spec: Res<ChartSpec>,
@@ -56,6 +91,75 @@ pub struct Chart {
     pub title: Str,
     #[effect(paint)]
     pub aria_label: Str,
+    #[effect(paint)]
+    pub selected_group: Option<u16>,
+    #[effect(paint)]
+    pub selected_item: Option<u16>,
+}
+
+/// Returns the active [`ChartSelection`] stored on a [`Chart`] row when both group and item
+/// indices are present.
+#[inline]
+pub fn chart_selection_of(row: ChartRef<'_>) -> Option<ChartSelection> {
+    Some(ChartSelection::new(row.selected_group()?, row.selected_item()?))
+}
+
+/// Decodes a [`ChartSelection`] from the 6 inline payload words of a [`ChartEvent::Select`]
+/// record, returning `None` if either index exceeds `u16::MAX`.
+#[inline]
+pub const fn decode_chart_selection(words: &[u32; 6]) -> Option<ChartSelection> {
+    if words[0] <= u16::MAX as u32 && words[1] <= u16::MAX as u32 {
+        Some(ChartSelection {
+            group_idx: words[0] as u16,
+            item_idx: words[1] as u16,
+        })
+    } else {
+        None
+    }
+}
+
+/// Decodes a [`ValidatedEvent`] as a [`ChartSelection`] when it is a [`ChartEvent::Select`] on
+/// [`Chart::KEY`].
+#[inline]
+pub fn chart_select_event(ev: &ValidatedEvent<'_>) -> Option<ChartSelection> {
+    if ev.as_event::<ChartEvent>(Chart::KEY) == Some(ChartEvent::Select) {
+        decode_chart_selection(&ev.payload())
+    } else {
+        None
+    }
+}
+
+/// Extension helpers for emitting [`ChartEvent`] records into an [`EventBatchBuf`].
+pub trait ChartEventBufExt {
+    fn push_chart_select(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        selection: ChartSelection,
+    );
+}
+
+impl ChartEventBufExt for EventBatchBuf {
+    #[inline]
+    fn push_chart_select(
+        &mut self,
+        surface: SurfaceId,
+        node: NodeId,
+        timestamp: TimestampUs,
+        selection: ChartSelection,
+    ) {
+        self.push_event(
+            Chart::KEY,
+            surface,
+            node,
+            timestamp,
+            ChartEvent::Select,
+            EventFlags::EMPTY,
+            [u32::from(selection.group_idx), u32::from(selection.item_idx), 0, 0, 0, 0],
+            &[],
+        );
+    }
 }
 
 /// Authored values of one [`Chart`] row, compared by value for zero-churn `table_attr` diffing.
@@ -65,6 +169,7 @@ pub struct ChartRow {
     pub palette: ChartPalette,
     pub title: String,
     pub aria_label: String,
+    pub selected: Option<ChartSelection>,
 }
 
 impl ChartRow {
@@ -74,7 +179,9 @@ impl ChartRow {
             .spec(Some(row.spec.clone()))
             .palette(Some(row.palette))
             .title(&row.title)
-            .aria_label(&row.aria_label);
+            .aria_label(&row.aria_label)
+            .selected_group(row.selected.map(|s| s.group_idx))
+            .selected_item(row.selected.map(|s| s.item_idx));
     }
 }
 

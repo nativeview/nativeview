@@ -11,6 +11,10 @@ nve-charts = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Element", "Event", "KeyboardEvent", "NodeList"] }
+
 [dev-dependencies]
 nve-engine = { workspace = true }
 

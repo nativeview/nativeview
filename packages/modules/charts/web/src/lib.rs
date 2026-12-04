@@ -12,24 +12,108 @@ use nve_abi::ColorRgba;
 use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
-use nve_charts::{Chart, ChartKind, ChartPalette, ChartSpec, write_web_svg_inner};
+use nve_charts::{
+    Chart, ChartEvent, ChartKind, ChartPalette, ChartSpec, WebSvgOptions, chart_selection_of,
+    write_web_svg_inner_with_options,
+};
+#[cfg(any(target_arch = "wasm32", test))]
+use nve_charts::ChartSelection;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{Accessibility, Layout};
 
+#[cfg(target_arch = "wasm32")]
+use nve_charts::ChartEventBufExt;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
+
+const EVENTS_WORD_MASK: u32 = 1u32 << Chart::DESC.events_word;
 const SPEC_WORD_MASK: u32 = 1u32 << Chart::SPEC.word();
 const TITLE_WORD_MASK: u32 = 1u32 << Chart::TITLE.word();
 const ARIA_LABEL_WORD_MASK: u32 = 1u32 << Chart::ARIA_LABEL.word();
-const SVG_DIRTY_MASK: u32 = SPEC_WORD_MASK | TITLE_WORD_MASK | ARIA_LABEL_WORD_MASK;
+const SELECTED_WORD_MASK: u32 =
+    (1u32 << Chart::SELECTED_GROUP.word()) | (1u32 << Chart::SELECTED_ITEM.word());
+const SVG_DIRTY_MASK: u32 =
+    SPEC_WORD_MASK | TITLE_WORD_MASK | ARIA_LABEL_WORD_MASK | EVENTS_WORD_MASK;
 
 const _: () = {
     assert!(Chart::PALETTE.word() != Chart::SPEC.word());
     assert!(Chart::PALETTE.word() != Chart::TITLE.word());
     assert!(Chart::PALETTE.word() != Chart::ARIA_LABEL.word());
+    assert!(Chart::PALETTE.word() != Chart::DESC.events_word);
+    assert!(Chart::PALETTE.word() != Chart::SELECTED_GROUP.word());
+    assert!(Chart::PALETTE.word() != Chart::SELECTED_ITEM.word());
+    assert!((SELECTED_WORD_MASK & SVG_DIRTY_MASK) == 0);
 };
 
-/// Static deduplicated CSS Nesting rules for zero-JS hover/focus crosshair bands and tile focus
-/// outlines (brace-depth-aware `ssr_style_overrides` diffs only `--nve-chart-*` custom properties).
-const CHART_INTERACTION_CSS: &str = "& .nve-ch-tip{opacity:0;pointer-events:none;}& .nve-ch-rule{opacity:0;}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-tip{opacity:1;}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-rule{opacity:1;}& .nve-ch-band:focus{outline:none;}& .nve-ch-tile:is(:hover,:focus-visible) rect{stroke:var(--nve-chart-focus);}";
+/// Static deduplicated CSS Nesting rules for zero-JS hover/focus crosshair bands and interactive
+/// treemap/heatmap tile states (brace-depth-aware `ssr_style_overrides` diffs only `--nve-chart-*`
+/// custom properties).
+const CHART_INTERACTION_CSS: &str = concat!(
+    "& .nve-ch-tip{opacity:0;pointer-events:none;}",
+    "& .nve-ch-rule{opacity:0;}",
+    "& .nve-ch-band:is(:hover,:focus-within) .nve-ch-tip{opacity:1;}",
+    "& .nve-ch-band:is(:hover,:focus-within) .nve-ch-rule{opacity:1;}",
+    "& .nve-ch-band:focus{outline:none;}",
+    "& .nve-ch-tile{outline:none;}",
+    "& .nve-ch-tile text{user-select:none;pointer-events:none;}",
+    "& .nve-ch-tile[role=\"button\"]{cursor:pointer;}",
+    "& .nve-ch-tile:is(:hover,:focus-visible) rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:1.75;stroke-opacity:1;fill-opacity:0.34;}",
+    "& .nve-ch-tile[data-selected=\"true\"] rect:first-of-type{stroke:var(--nve-chart-focus);stroke-width:2.25;stroke-opacity:1;fill-opacity:0.38;}",
+);
+
+#[cfg(target_arch = "wasm32")]
+fn sync_live_selection(el: &web_sys::Element, selected: Option<ChartSelection>) {
+    if let Ok(prev) = el.query_selector_all("[data-selected=\"true\"]") {
+        for i in 0..prev.length() {
+            if let Some(node) = prev.item(i)
+                && let Ok(tile) = node.dyn_into::<web_sys::Element>()
+            {
+                let _ = tile.remove_attribute("data-selected");
+                if tile.get_attribute("role").as_deref() == Some("button") {
+                    let _ = tile.set_attribute("aria-pressed", "false");
+                }
+            }
+        }
+    }
+    if let Some(sel) = selected {
+        let mut selector = String::with_capacity(64);
+        let _ = write!(
+            selector,
+            "[data-nve-chart-group=\"{}\"][data-nve-chart-item=\"{}\"]",
+            sel.group_idx, sel.item_idx
+        );
+        if let Ok(Some(tile)) = el.query_selector(&selector) {
+            let _ = tile.set_attribute("data-selected", "true");
+            if tile.get_attribute("role").as_deref() == Some("button") {
+                let _ = tile.set_attribute("aria-pressed", "true");
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn resolve_tile_selection(
+    target: &web_sys::Element,
+    root: &web_sys::Element,
+    sinks: &nve_backend_web::WebRootEventSinks,
+) -> Option<(NodeId, ChartSelection)> {
+    let tile = target.closest("[data-nve-chart-item]").ok()??;
+    if !root.contains(Some(&tile)) {
+        return None;
+    }
+    let group_idx = tile.get_attribute("data-nve-chart-group")?.parse::<u16>().ok()?;
+    let item_idx = tile.get_attribute("data-nve-chart-item")?.parse::<u16>().ok()?;
+    let chain = nve_backend_web::collect_ancestors(&tile, root);
+    let slot = Chart::slot();
+    let select_ev = ChartEvent::Select.event_id();
+    let &(id, ref chart_el) = sinks.find(&chain, |st, id| st.listens_slot(slot, id, select_ev))?;
+    if let Ok(Some(owner)) = tile.closest("[data-nve-chart-kind]")
+        && !chart_el.is_same_node(Some(&owner))
+    {
+        return None;
+    }
+    Some((id, ChartSelection::new(group_idx, item_idx)))
+}
 
 /// `WebTableSystem` plugin for [`Chart`] (`nve.chart`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -84,7 +168,11 @@ impl ChartWebSystem {
         } else {
             row.title()
         };
-        write_web_svg_inner(&spec, row.title(), aria, w, h, out);
+        let opts = WebSvgOptions {
+            interactive: row.listeners().contains(ChartEvent::Select),
+            selected: chart_selection_of(row),
+        };
+        write_web_svg_inner_with_options(&spec, row.title(), aria, w, h, opts, out);
         true
     }
 
@@ -113,6 +201,10 @@ impl WebTableSystem for ChartWebSystem {
 
     fn owns_children(&self) -> bool {
         true
+    }
+
+    fn tracked_events_word(&self) -> Option<u8> {
+        Some(Chart::DESC.events_word)
     }
 
     fn watched_slots(&self) -> nve_store::TableSet {
@@ -165,12 +257,23 @@ impl WebTableSystem for ChartWebSystem {
         dirty_words: u32,
     ) {
         // Palette-only edits update CSS custom properties in `resolve_style`; SVG & attrs stay intact.
-        if dirty_words != 0 && (dirty_words & SVG_DIRTY_MASK) == 0 {
+        if dirty_words != 0 && (dirty_words & (SVG_DIRTY_MASK | SELECTED_WORD_MASK)) == 0 {
             return;
         }
         let Some(row) = store.try_row::<Chart>(node) else {
             return;
         };
+        // Selection-only edits on live `wasm32` DOM patch `[data-selected]` / `[aria-pressed]`
+        // in-place so the SVG never re-parses and keyboard focus stays on the activated tile.
+        #[cfg(target_arch = "wasm32")]
+        if dirty_words != 0
+            && (dirty_words & SVG_DIRTY_MASK) == 0
+            && (dirty_words & SELECTED_WORD_MASK) != 0
+            && let Some(el) = ctx.live_element
+        {
+            sync_live_selection(el, chart_selection_of(row));
+            return;
+        }
         let spec_view = store.resource::<ChartSpec>(row.spec());
         if dirty_words == 0 || (dirty_words & SPEC_WORD_MASK) != 0 {
             if let Some(spec) = spec_view {
@@ -210,6 +313,57 @@ impl WebTableSystem for ChartWebSystem {
         } else {
             ctx.clear_inner_html(node);
         }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(row) = store.try_row::<Chart>(node) {
+            sync_live_selection(el, chart_selection_of(row));
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_root_listeners(&self, ctx: &mut nve_backend_web::WebRootEventsCtx<'_>) {
+        let slot = Chart::slot();
+        let select_ev = ChartEvent::Select.event_id();
+        if !ctx.state.has_active_slot_event(slot, select_ev) {
+            ctx.detach();
+            return;
+        }
+        if ctx.is_attached() {
+            return;
+        }
+        let r = ctx.root.clone();
+        let sinks = ctx.sinks.clone();
+        ctx.on_root("click", false, move |ev| {
+            let Some(target) = nve_backend_web::target_to_element(ev.target()) else {
+                return;
+            };
+            if let Some((id, sel)) = resolve_tile_selection(&target, &r, &sinks) {
+                sinks.emit(|q, sid, ts| q.push_chart_select(sid, id, ts, sel));
+            }
+        });
+        let r = ctx.root.clone();
+        let sinks = ctx.sinks.clone();
+        ctx.on_root("keydown", false, move |ev| {
+            let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
+                return;
+            };
+            if ke.alt_key() || ke.ctrl_key() || ke.meta_key() {
+                return;
+            }
+            let key = ke.key();
+            if key != "Enter" && key != " " {
+                return;
+            }
+            let Some(target) = nve_backend_web::target_to_element(ev.target()) else {
+                return;
+            };
+            if let Some((id, sel)) = resolve_tile_selection(&target, &r, &sinks) {
+                ev.prevent_default();
+                sinks.emit(|q, sid, ts| q.push_chart_select(sid, id, ts, sel));
+            }
+        });
     }
 }
 
@@ -257,6 +411,7 @@ mod tests {
                 palette: ChartPalette::DEFAULT_DARK,
                 title: "Maturity <Trend>".to_owned(),
                 aria_label: "Maturity trend chart".to_owned(),
+                selected: None,
             },
         );
         ChartRow::write(
@@ -272,8 +427,10 @@ mod tests {
                 palette: ChartPalette::DEFAULT_DARK,
                 title: "Surface Map".to_owned(),
                 aria_label: "Treemap".to_owned(),
+                selected: Some(ChartSelection::new(0, 0)),
             },
         );
+        tx.edit::<Chart>(tree_n).listen(ChartEvent::Select);
         ChartRow::write(
             &mut tx,
             heat_n,
@@ -286,6 +443,7 @@ mod tests {
                 palette: ChartPalette::DEFAULT_DARK,
                 title: "Matrix".to_owned(),
                 aria_label: "Coverage matrix".to_owned(),
+                selected: None,
             },
         );
         let mut changes = ChangeSet::default();
@@ -303,6 +461,8 @@ mod tests {
         assert!(ssr.html.contains("class=\"nve-ch-band\""), "{}", ssr.html);
         assert!(ssr.html.contains("data-flip=\"left\""), "{}", ssr.html);
         assert!(ssr.html.contains("class=\"nve-ch-tile\""), "{}", ssr.html);
+        assert!(ssr.html.contains("role=\"button\" aria-pressed=\"true\""), "{}", ssr.html);
+        assert!(ssr.html.contains("data-selected=\"true\""), "{}", ssr.html);
         assert!(!ssr.html.contains("<style"), "strict CSP: zero inline <style> in SVG HTML");
         assert!(!ssr.html.contains("fill=\"#"), "Web SVG must use CSS vars, never baked hex");
         assert!(ssr.style_css.contains("--nve-chart-s0:#38bdf8;"), "{}", ssr.style_css);
@@ -338,6 +498,7 @@ mod tests {
                     palette,
                     title: "Trend".to_owned(),
                     aria_label: "Trend".to_owned(),
+                    selected: None,
                 },
             );
             tx.commit_into(&mut ChangeSet::default());
@@ -391,6 +552,7 @@ mod tests {
                 palette: ChartPalette::DEFAULT_DARK,
                 title: "Latency".to_owned(),
                 aria_label: "Latency".to_owned(),
+                selected: None,
             },
         );
         let mut changes = ChangeSet::default();

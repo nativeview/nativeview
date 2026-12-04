@@ -86,7 +86,7 @@ pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, L
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
 pub use primitives::{
     external_link_listeners, link_href_attr, link_table_attr, open_external_url,
-    provide_linking_backend, ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Image, ImageFit,
+    provide_linking_backend, ChartSelection, ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Image, ImageFit,
     ImageSampling, ImageSrc, Link, LinkRel, LinkRow, LinkTarget, LinkingBackend, Progress,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};

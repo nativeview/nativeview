@@ -3309,6 +3309,8 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-tables",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

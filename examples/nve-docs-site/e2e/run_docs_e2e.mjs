@@ -592,8 +592,49 @@ async function run() {
     await cdp.eval(`document.querySelector('[data-testid="treemap-weight-equal"]').click()`);
     await cdp.waitFor(`document.querySelector('[data-testid="treemap-weight-equal"]')?.getAttribute("aria-pressed") === "true"`, 4000, "treemap Equal weight toggle");
     await cdp.eval(`document.querySelector('[data-testid="treemap-area-modules"]').click()`);
-    await cdp.eval(`document.querySelector('[data-testid="treemap-chip-modules-camera"]').click()`);
-    await cdp.waitFor(`document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/camera")`, 4000, "treemap detail drawer");
+    assert(
+      !(await cdp.eval(`!!document.querySelector('[data-testid="treemap-pkg-chips"]')`)),
+      "treemap package chips must not exist"
+    );
+    await cdp.waitFor(
+      `!!Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]')).find(t => t.getAttribute("aria-label")?.startsWith("camera —"))`,
+      4000,
+      "clickable camera tile in treemap SVG"
+    );
+    await cdp.eval(`(() => {
+      const tile = Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]'))
+        .find(t => t.getAttribute("aria-label")?.startsWith("camera —"));
+      tile.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    })()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/camera")`,
+      4000,
+      "treemap detail drawer after tile click"
+    );
+    assert(
+      await cdp.eval(`(() => {
+        const tile = Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]'))
+          .find(t => t.getAttribute("aria-label")?.startsWith("camera —"));
+        return tile?.getAttribute("data-selected") === "true" && tile?.getAttribute("aria-pressed") === "true";
+      })()`),
+      "clicked treemap tile must be marked selected and aria-pressed=true"
+    );
+    // Keyboard Enter activation on another tile updates drawer and preserves focus on the tile
+    await cdp.eval(`(() => {
+      const tile = Array.from(document.querySelectorAll('[data-testid="progress-treemap-chart"] svg .nve-ch-tile[role="button"]'))
+        .find(t => t.getAttribute("aria-label")?.startsWith("charts —"));
+      tile.focus();
+      tile.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    })()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/charts")`,
+      4000,
+      "treemap detail drawer after keyboard Enter on tile"
+    );
+    assert(
+      await cdp.eval(`document.activeElement?.getAttribute("aria-label")?.startsWith("charts —")`),
+      "keyboard activation on treemap tile must preserve focus on the tile"
+    );
     await cdp.eval(`(() => {
       const inp = document.querySelector('[data-testid="module-matrix-search"]');
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;

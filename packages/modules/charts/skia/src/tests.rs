@@ -38,6 +38,7 @@ fn paint_spec_to_buffer(spec: ChartSpec, palette: ChartPalette, w: u32, h: u32) 
             palette,
             title: "Test".to_owned(),
             aria_label: "Test chart".to_owned(),
+            selected: None,
         },
     );
     tx.commit_into(&mut ChangeSet::default());
@@ -164,6 +165,7 @@ fn warm_frame_picture_cache_replay_incurs_zero_heap_allocs() {
             palette: ChartPalette::DEFAULT_DARK,
             title: "Latency".to_owned(),
             aria_label: "Latency".to_owned(),
+            selected: None,
         },
     );
     let mut changes = ChangeSet::default();

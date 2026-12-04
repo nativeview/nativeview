@@ -11,9 +11,9 @@ use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, SurfaceToken};
 pub use nve_charts::{
-    AxisFormat, AxisScale, ChartColorSlot, ChartHeatmapCell, ChartKind, ChartPalette, ChartPoint,
-    ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
-    TreemapWeighting,
+    AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
+    ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup,
+    ChartTreemapItem, TreemapWeighting,
 };
 use nve_charts::ChartRow;
 use nve_date_text::DateTextRow;
@@ -351,6 +351,8 @@ pub fn ChartView(
     #[props(default)] title: Option<String>,
     #[props(default)] aria_label: Option<String>,
     #[props(default)] palette: Option<ChartPalette>,
+    #[props(default)] selected: Option<ChartSelection>,
+    #[props(default)] on_select: Option<EventHandler<ChartSelection>>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
     #[props(default)] nve_table: Option<TableAttr>,
@@ -374,14 +376,69 @@ pub fn ChartView(
         .merge_opt(nve_style.as_ref());
 
     let label_for_a11y = aria_label.clone().or_else(|| title.clone());
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut measured_size = use_signal(|| {
+        let def_w = match spec.kind {
+            ChartKind::Sparkline => 120.0,
+            _ => 640.0,
+        };
+        (def_w, default_h)
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let spec_for_hit = on_select.as_ref().map(|_| spec.clone());
     let row = ChartRow {
         spec,
         palette: resolved_palette,
         title: title.unwrap_or_default(),
         aria_label: aria_label.unwrap_or_default(),
+        selected,
     };
     let chart_table = table_attr::<nve_charts::Chart, _>(row, ChartRow::write);
-    let combined_table = TableAttr::chain_opt(Some(chart_table), nve_table);
+    let listener_table = on_select.map(|_| {
+        table_listener_attr::<nve_charts::Chart>(nve_abi::EventSet::one(ChartEvent::Select))
+    });
+    let combined_table = TableAttr::chain_opt(
+        TableAttr::chain_opt(Some(chart_table), listener_table),
+        nve_table,
+    );
+
+    let mut listeners: Vec<Attribute> = Vec::new();
+    if let Some(cb) = on_select {
+        listeners.push(nve_events::ontableevent(move |ev: TableEvent| {
+            let data = ev.data();
+            if data.table_key == nve_charts::Chart::KEY
+                && <ChartEvent as nve_abi::EventEnum>::from_event_id(data.event_id)
+                    == Some(ChartEvent::Select)
+                && let Some(sel) = nve_charts::decode_chart_selection(&data.words)
+            {
+                cb.call(sel);
+            }
+        }));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hit_spec) = spec_for_hit {
+            listeners.push(nve_events::onlayout(move |ev: RawNveEvent| {
+                let w = ev.data().raw.payload_f32(2);
+                let h = ev.data().raw.payload_f32(3);
+                if w.is_finite() && h.is_finite() && w > 1.0 && h > 1.0 {
+                    measured_size.set((w, h));
+                }
+            }));
+            listeners.push(nve_events::onpointerdown(move |ev: PointerEvent| {
+                let data = ev.data();
+                if data.button != 0 {
+                    return;
+                }
+                if let (Some(nx), Some(ny)) = (data.norm_x, data.norm_y) {
+                    let (w, h) = *measured_size.peek();
+                    if let Some(sel) =
+                        nve_charts::hit_test_chart(&hit_spec, w, h, nx * w, ny * h)
+                    {
+                        cb.call(sel);
+                    }
+                }
+            }));
+        }
+    }
 
     rsx! {
         view {
@@ -390,6 +447,7 @@ pub fn ChartView(
             accessibility_label: label_for_a11y,
             nve_table: combined_table,
             nve_style: base_style,
+            ..listeners,
         }
     }
 }
@@ -485,5 +543,94 @@ mod tests {
         assert_eq!(read_image_src(store, empty_img.src()), None);
         let empty_a11y = store.try_row::<Accessibility>(empty_id).expect("a11y");
         assert_eq!(empty_a11y.role(), Some(AriaRole::Image));
+    }
+
+    #[test]
+    fn chart_view_selects_via_table_event_and_native_pointer_hit_test() {
+        use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, TimestampUs, NVE_POINTER_TYPE_MOUSE};
+        use nve_charts::{ChartEventBufExt, chart_selection_of};
+
+        fn sample_treemap() -> ChartSpec {
+            ChartSpec::treemap().treemap_group(
+                ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+                    ChartTreemapItem::new("abi", 80.0, ChartColorSlot::Series0).detail("L2"),
+                    ChartTreemapItem::new("store", 40.0, ChartColorSlot::Series1).detail("L2"),
+                ]),
+            )
+        }
+
+        #[component]
+        fn App() -> Element {
+            let mut sel = use_signal(|| Some(ChartSelection::new(0, 0)));
+            rsx! {
+                view {
+                    ChartView {
+                        test_id: Some("interactive-chart".to_owned()),
+                        spec: sample_treemap(),
+                        selected: sel(),
+                        on_select: move |next| sel.set(Some(next)),
+                    }
+                    ChartView {
+                        test_id: Some("static-chart".to_owned()),
+                        spec: sample_treemap(),
+                    }
+                }
+            }
+        }
+
+        let mut surface = DioxusSurface::new(SurfaceId::ROOT, App);
+        let mut backend = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut backend).expect("commit");
+
+        let interactive = surface.store().find_by_test_id("interactive-chart").expect("interactive");
+        let static_id = surface.store().find_by_test_id("static-chart").expect("static");
+
+        let inter_row = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        assert!(inter_row.listeners().contains(ChartEvent::Select));
+        assert_eq!(chart_selection_of(inter_row), Some(ChartSelection::new(0, 0)));
+
+        let static_row = surface.store().try_row::<nve_charts::Chart>(static_id).expect("row");
+        assert!(!static_row.listeners().contains(ChartEvent::Select));
+
+        // 1. Direct ChartEvent::Select updates selected state.
+        let mut batch = EventBatchBuf::new();
+        batch.push_chart_select(SurfaceId::ROOT, interactive, TimestampUs(10), ChartSelection::new(0, 1));
+        assert!(surface.dispatch_events(batch.as_validated()));
+        surface.commit_to(FrameId(2), &mut backend).expect("commit");
+        let after_ev = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        assert_eq!(chart_selection_of(after_ev), Some(ChartSelection::new(0, 1)));
+
+        // 2. Native PointerDown with target-local norm hits tile (0, 0) after Layout sets chart size.
+        let spec = sample_treemap();
+        let (w, h) = (400.0f32, 240.0f32);
+        let frame = nve_charts::geometry::compute_chart_frame(&spec, w, h);
+        let layout = nve_charts::geometry::compute_treemap_for_spec(&spec, frame.plot);
+        let t0 = layout.tiles.iter().find(|t| t.group_idx == 0 && t.item_idx == 0).expect("tile 0");
+        let (tx, ty, tw, th) = t0.rect.to_pixels(frame.plot.x, frame.plot.y, frame.plot.w, frame.plot.h);
+        let (nx, ny) = ((tx + tw * 0.5) / w, (ty + th * 0.5) / h);
+
+        let mut layout_batch = EventBatchBuf::new();
+        layout_batch.push_layout(SurfaceId::ROOT, interactive, TimestampUs(20), 0.0, 0.0, w, h);
+        assert!(surface.dispatch_events(layout_batch.as_validated()));
+        surface.commit_to(FrameId(3), &mut backend).expect("commit");
+
+        let mut ptr_batch = EventBatchBuf::new();
+        ptr_batch.push_pointer_ex_norm(
+            SurfaceId::ROOT,
+            interactive,
+            TimestampUs(30),
+            InteractionEvent::PointerDown,
+            tx + tw * 0.5,
+            ty + th * 0.5,
+            1,
+            1,
+            NVE_POINTER_TYPE_MOUSE,
+            EventFlags::EMPTY,
+            Some((nx, ny)),
+        );
+        assert!(surface.dispatch_events(ptr_batch.as_validated()));
+        surface.commit_to(FrameId(4), &mut backend).expect("commit");
+        let after_ptr = surface.store().try_row::<nve_charts::Chart>(interactive).expect("row");
+        assert_eq!(chart_selection_of(after_ptr), Some(ChartSelection::new(0, 0)));
     }
 }

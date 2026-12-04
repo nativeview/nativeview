@@ -18,10 +18,21 @@ use crate::geometry::{
 use crate::palette::{ChartColorSlot, ChartPalette};
 use crate::chart_spec::ChartSpec;
 use crate::svg_grid::{emit_heatmap, emit_treemap};
+use crate::ChartSelection;
 
 pub(crate) const SANS_FONT: &str =
     "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,sans-serif";
 pub(crate) const MONO_FONT: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+
+/// Interactive Web SVG emission options (selection highlight and button/ARIA semantics).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WebSvgOptions {
+    /// Emit `role="button"` and `aria-pressed` on selectable tiles/cells when a `ChartEvent::Select`
+    /// listener is attached.
+    pub interactive: bool,
+    /// Optional currently selected tile/cell highlighted with `data-selected="true"`.
+    pub selected: Option<ChartSelection>,
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum ColorMode<'a> {
@@ -65,7 +76,16 @@ pub fn render_standalone_svg(
     height: f32,
 ) -> String {
     let mut out = String::with_capacity(4096);
-    emit_svg(spec, ColorMode::Standalone(palette), "", "", width, height, &mut out);
+    emit_svg(
+        spec,
+        ColorMode::Standalone(palette),
+        "",
+        "",
+        width,
+        height,
+        WebSvgOptions::default(),
+        &mut out,
+    );
     out
 }
 
@@ -78,9 +98,31 @@ pub fn write_web_svg_inner(
     height: f32,
     out: &mut String,
 ) {
-    emit_svg(spec, ColorMode::WebCssVars, title, aria_label, width, height, out);
+    write_web_svg_inner_with_options(
+        spec,
+        title,
+        aria_label,
+        width,
+        height,
+        WebSvgOptions::default(),
+        out,
+    );
 }
 
+/// Writes an interactive CSP-safe Web `<svg>` with explicit interactivity & selection state.
+pub fn write_web_svg_inner_with_options(
+    spec: &ChartSpec,
+    title: &str,
+    aria_label: &str,
+    width: f32,
+    height: f32,
+    opts: WebSvgOptions,
+    out: &mut String,
+) {
+    emit_svg(spec, ColorMode::WebCssVars, title, aria_label, width, height, opts, out);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn emit_svg(
     spec: &ChartSpec,
     mode: ColorMode<'_>,
@@ -88,6 +130,7 @@ fn emit_svg(
     aria_label: &str,
     width: f32,
     height: f32,
+    opts: WebSvgOptions,
     out: &mut String,
 ) {
     let frame = compute_chart_frame(spec, width, height);
@@ -138,8 +181,8 @@ fn emit_svg(
         ChartKind::Line | ChartKind::Area | ChartKind::Sparkline => {
             emit_lines(spec, mode, plot, out)
         }
-        ChartKind::Treemap => emit_treemap(spec, mode, plot, out),
-        ChartKind::Heatmap => emit_heatmap(spec, mode, plot, out),
+        ChartKind::Treemap => emit_treemap(spec, mode, plot, opts, out),
+        ChartKind::Heatmap => emit_heatmap(spec, mode, plot, opts, out),
     }
 
     out.push_str("</svg>");

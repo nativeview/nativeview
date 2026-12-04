@@ -6,10 +6,54 @@ use crate::axes::{PlotRect, truncate_label};
 use crate::chart_spec::ChartSpec;
 use crate::geometry::{compute_heatmap_layout, compute_treemap_for_spec};
 use crate::palette::ChartColorSlot;
-use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, emit_axis_titles, write_xml_escaped};
+use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, WebSvgOptions, emit_axis_titles, write_xml_escaped};
 use crate::treemap::treemap_pill_vertical;
+use crate::ChartSelection;
 
-pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut String) {
+fn write_web_tile_open(
+    group_idx: usize,
+    item_idx: usize,
+    label: &str,
+    detail: &str,
+    opts: WebSvgOptions,
+    out: &mut String,
+) {
+    let is_selected = group_idx <= u16::MAX as usize
+        && item_idx <= u16::MAX as usize
+        && opts.selected == Some(ChartSelection::new(group_idx as u16, item_idx as u16));
+    let _ = write!(
+        out,
+        "<g class=\"nve-ch-tile\" tabindex=\"0\" data-nve-chart-group=\"{group_idx}\" data-nve-chart-item=\"{item_idx}\""
+    );
+    if opts.interactive {
+        let pressed = if is_selected { "true" } else { "false" };
+        let _ = write!(out, " role=\"button\" aria-pressed=\"{pressed}\" aria-label=\"");
+        write_xml_escaped(label, out);
+        if !detail.is_empty() {
+            out.push_str(" — ");
+            write_xml_escaped(detail, out);
+        }
+        out.push('"');
+    }
+    if is_selected {
+        out.push_str(" data-selected=\"true\"");
+    }
+    out.push_str("><title>");
+    write_xml_escaped(label, out);
+    if !detail.is_empty() {
+        out.push_str(" — ");
+        write_xml_escaped(detail, out);
+    }
+    out.push_str("</title>");
+}
+
+pub(crate) fn emit_treemap(
+    spec: &ChartSpec,
+    mode: ColorMode<'_>,
+    plot: PlotRect,
+    opts: WebSvgOptions,
+    out: &mut String,
+) {
     let layout = compute_treemap_for_spec(spec, plot);
     let hash = spec.content_hash();
 
@@ -114,13 +158,7 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
             continue;
         }
         if mode.is_web() {
-            out.push_str("<g class=\"nve-ch-tile\" tabindex=\"0\"><title>");
-            write_xml_escaped(&item.label, out);
-            if !item.detail.is_empty() {
-                out.push_str(" — ");
-                write_xml_escaped(&item.detail, out);
-            }
-            out.push_str("</title>");
+            write_web_tile_open(tile.group_idx, tile.item_idx, &item.label, &item.detail, opts, out);
         }
         let _ = write!(
             out,
@@ -179,7 +217,13 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
     }
 }
 
-pub(crate) fn emit_heatmap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut String) {
+pub(crate) fn emit_heatmap(
+    spec: &ChartSpec,
+    mode: ColorMode<'_>,
+    plot: PlotRect,
+    opts: WebSvgOptions,
+    out: &mut String,
+) {
     let layout = compute_heatmap_layout(spec, plot);
     if layout.rows == 0 || layout.cols == 0 {
         return;
@@ -214,13 +258,14 @@ pub(crate) fn emit_heatmap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
     for cell in &layout.cells {
         let Some(data) = spec.heatmap_cells.get(cell.cell_idx) else { continue };
         if mode.is_web() {
-            out.push_str("<g class=\"nve-ch-tile\" tabindex=\"0\"><title>");
-            if !data.label.is_empty() {
-                write_xml_escaped(&data.label, out);
+            let mut fallback = String::new();
+            let title_label = if !data.label.is_empty() {
+                data.label.as_str()
             } else {
-                let _ = write!(out, "{:.1}", data.value);
-            }
-            out.push_str("</title>");
+                let _ = write!(fallback, "{:.1}", data.value);
+                fallback.as_str()
+            };
+            write_web_tile_open(cell.row, cell.col, title_label, "", opts, out);
         }
         let _ = write!(
             out,

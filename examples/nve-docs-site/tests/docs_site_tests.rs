@@ -7,7 +7,10 @@ use nve_tables::TestIdExt;
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
-use nve_charts::{AxisScale, Chart, ChartSpec, TreemapWeighting};
+use nve_charts::{
+    AxisScale, Chart, ChartEventBufExt, ChartSelection, ChartSpec, TreemapWeighting,
+    chart_selection_of,
+};
 use nve_accessibility::{TableSemantics, TableSortDirection};
 use nve_tables::tables::{Accessibility, AriaTriState, TextContent};
 use nve_docs::{DocsViewport, default_component_registry};
@@ -112,6 +115,35 @@ impl InteractiveHarness {
             .resource::<ChartSpec>(row.spec())
             .expect("ChartSpec resource")
             .to_owned()
+    }
+
+    fn chart_selected(&self, test_id: &str) -> Option<ChartSelection> {
+        let id = self.find(test_id);
+        let row = self
+            .surface
+            .store()
+            .try_row::<Chart>(id)
+            .expect("Chart table row on ChartView");
+        chart_selection_of(row)
+    }
+
+    fn select_chart(&mut self, test_id: &str, selection: ChartSelection) {
+        let node_id = self.find(test_id);
+        let mut batch = EventBatchBuf::new();
+        batch.push_chart_select(
+            SurfaceId::ROOT,
+            node_id,
+            TimestampUs(self.frame_id * 1000),
+            selection,
+        );
+        assert!(
+            self.surface.dispatch_events(batch.as_validated()),
+            "chart select on {test_id} should be handled"
+        );
+        self.frame_id += 1;
+        self.surface
+            .commit_to(FrameId(self.frame_id), &mut self.backend)
+            .expect("commit_to");
     }
 
     fn table_sort_of(&self, test_id: &str) -> Option<TableSortDirection> {
@@ -349,8 +381,19 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
         1,
         "treemap-area-modules must filter ChartSpec to 1 group"
     );
-    pr.press("treemap-chip-modules-camera");
+    assert!(
+        pr.maybe_find("treemap-pkg-chips").is_none(),
+        "treemap package chips must be removed; tiles inside the treemap are clickable instead"
+    );
+    let cam_sel = nve_docs_site::progress::data::find_treemap_selection(
+        Some("modules"),
+        "modules",
+        "camera",
+    )
+    .expect("camera selection in modules treemap");
+    pr.select_chart("progress-treemap-chart", cam_sel);
     assert!(pr.text_of("treemap-detail-drawer").contains("modules/camera"));
+    assert_eq!(pr.chart_selected("progress-treemap-chart"), Some(cam_sel));
 
     // Search by platform leaf name ("android") matches modules with android leaf and excludes web-only modules
     pr.type_text("module-matrix-search", "android");

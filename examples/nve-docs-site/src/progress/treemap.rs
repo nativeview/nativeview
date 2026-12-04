@@ -1,16 +1,17 @@
 //! Hierarchical Squarified Treemap section for `/progress` with interactive weighting toggle
-//! (`Balanced √LOC | Equal Weight | Raw LOC`), area filters, and selected-package detail drawer.
+//! (`Balanced √LOC | Equal Weight | Raw LOC`), area filters, clickable treemap tiles, and
+//! selected-package detail drawer.
 
-use nve_charts::TreemapWeighting;
+use nve_charts::{ChartSelection, TreemapWeighting};
 use nve_dioxus::prelude::*;
 use nve_docs::use_docs_state;
 use nve_ui::{
-    Badge, BadgeVariant, ChartView, Separator, accent_indicator, with_subtle_nav_states,
+    Badge, BadgeVariant, ChartView, accent_indicator, with_subtle_nav_states,
 };
 
 use super::data::{
     EmbeddedPackageEntry, PROGRESS_AREAS, PROGRESS_PACKAGES, area_label, build_treemap_spec,
-    format_loc,
+    find_treemap_selection, format_loc, resolve_treemap_selection,
 };
 
 #[component]
@@ -41,6 +42,8 @@ pub fn TreemapSection() -> Element {
         .copied()
         .find(|p| p.area == sel_area && p.id == sel_id)
         .or_else(|| visible_packages.first().copied());
+    let selected_coords = selected_entry
+        .and_then(|pkg| find_treemap_selection(active_area, pkg.area, pkg.id));
 
     let weight_options: [(&'static str, &'static str, TreemapWeighting); 3] = [
         ("sqrt", "Balanced √LOC", TreemapWeighting::Sqrt),
@@ -92,7 +95,7 @@ pub fn TreemapSection() -> Element {
                     }
                     text {
                         nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "Real non-generated source LOC per directory. Amber hatched tiles uniquely mark L1 Prototype packages."
+                        "Real non-generated source LOC per directory. Click any tile to inspect package details. Amber hatched tiles uniquely mark L1 Prototype packages."
                     }
                 }
                 view {
@@ -188,16 +191,22 @@ pub fn TreemapSection() -> Element {
                 }
             }
 
-            // L4 nve-charts Squarified Treemap
+            // L4 nve-charts Squarified Treemap with clickable tiles
             ChartView {
                 test_id: Some("progress-treemap-chart".to_string()),
                 spec: treemap_spec,
                 title: Some("Workspace Package Maturity Treemap".to_string()),
-                aria_label: Some("Hierarchical squarified treemap of all tracked packages sized by source LOC".to_string()),
+                aria_label: Some("Hierarchical squarified treemap of all tracked packages sized by source LOC. Select any tile to inspect package details.".to_string()),
+                selected: selected_coords,
+                on_select: move |sel: ChartSelection| {
+                    if let Some(pkg) = resolve_treemap_selection(area_filter(), sel) {
+                        selected_pkg.set((pkg.area, pkg.id));
+                    }
+                },
                 nve_style: Some(treemap_style),
             }
 
-            // Selected-item detail drawer + interactive package inspector chips
+            // Selected-item detail drawer
             if let Some(pkg) = selected_entry {
                 view {
                     test_id: "treemap-detail-drawer",
@@ -257,68 +266,6 @@ pub fn TreemapSection() -> Element {
                                     key: "pkg-gap-{gi}",
                                     nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary).line_height_ratio(1.45),
                                     "• {gap}"
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Separator {}
-
-            // Compact clickable package selector chips to inspect any package in the detail drawer
-            view {
-                nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0),
-                text {
-                    nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.secondary),
-                    "Inspect Package Details (click any package):"
-                }
-                view {
-                    test_id: "treemap-pkg-chips",
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_row().flex_wrap(FlexWrap::Wrap).gap(5.0),
-                    for pkg in &visible_packages {
-                        {
-                            let is_sel = selected_entry.is_some_and(|s| s.area == pkg.area && s.id == pkg.id);
-                            let is_l1 = pkg.level == "L1";
-                            let bg = if is_sel {
-                                theme.status.accent.subtle
-                            } else if is_l1 {
-                                theme.status.warning.subtle
-                            } else {
-                                theme.surface.subtle
-                            };
-                            let fg = if is_sel {
-                                theme.text.link
-                            } else if is_l1 {
-                                theme.status.warning.text
-                            } else {
-                                theme.text.secondary
-                            };
-                            let bc = if is_sel {
-                                accent_indicator(&theme)
-                            } else if is_l1 {
-                                theme.status.warning.border
-                            } else {
-                                theme.border.default
-                            };
-                            let area = pkg.area;
-                            let id = pkg.id;
-                            rsx! {
-                                pressable {
-                                    key: "chip-{area}-{id}",
-                                    test_id: "treemap-chip-{area}-{id}",
-                                    accessibility_role: "button",
-                                    "aria-pressed": if is_sel { "true" } else { "false" },
-                                    nve_style: with_subtle_nav_states(
-                                        TypedStyle::new().flex_shrink(0.0).padding_xy(7.0, 3.0).radius(6.0).bg(bg).border(1.0, bc),
-                                        &theme,
-                                        is_sel,
-                                    ),
-                                    onpress: move |_| selected_pkg.set((area, id)),
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(11.0).font_family(theme.typography.code.family.css()).color(fg),
-                                        "{id} ({pkg.level})"
-                                    }
                                 }
                             }
                         }

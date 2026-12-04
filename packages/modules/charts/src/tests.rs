@@ -432,6 +432,7 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
         palette: ChartPalette::DEFAULT_LIGHT,
         title: "Coverage".to_owned(),
         aria_label: "Platform coverage matrix".to_owned(),
+        selected: Some(ChartSelection::new(0, 1)),
     };
     ChartRow::write(&mut tx, n, &row);
     tx.commit_into(&mut ChangeSet::default());
@@ -439,10 +440,59 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
     let stored = store.try_row::<Chart>(n).expect("chart row");
     assert_eq!(stored.title(), "Coverage");
     assert_eq!(stored.aria_label(), "Platform coverage matrix");
+    assert_eq!(chart_selection_of(stored), Some(ChartSelection::new(0, 1)));
     assert_eq!(store.resource::<ChartPalette>(stored.palette()), Some(ChartPalette::DEFAULT_LIGHT));
     let spec_view = store.resource::<ChartSpec>(stored.spec()).expect("chart spec");
     assert_eq!(spec_view.kind(), ChartKind::Heatmap);
     assert_eq!(spec_view.to_owned(), row.spec);
+
+    // ChartEvent::Select roundtrip through EventBatchBuf & ValidatedEvents.
+    let mut buf = nve_abi::EventBatchBuf::new();
+    buf.push_chart_select(
+        nve_abi::SurfaceId::ROOT,
+        n,
+        nve_abi::TimestampUs(42),
+        ChartSelection::new(2, 7),
+    );
+    let view = buf.as_validated();
+    assert_eq!(view.len(), 1);
+    assert_eq!(chart_select_event(&view.get(0).unwrap()), Some(ChartSelection::new(2, 7)));
+}
+
+#[test]
+fn interactive_web_svg_and_hit_test_chart_cover_treemap_and_heatmap() {
+    let tm = ChartSpec::treemap().treemap_group(
+        ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+            ChartTreemapItem::new("abi", 80.0, ChartColorSlot::Series0).detail("L2 · 4k LOC"),
+            ChartTreemapItem::new("store", 40.0, ChartColorSlot::Series1).detail("L2 · 2k LOC"),
+        ]),
+    );
+    let mut svg = String::new();
+    write_web_svg_inner_with_options(
+        &tm,
+        "Packages",
+        "Packages treemap",
+        640.0,
+        360.0,
+        WebSvgOptions {
+            interactive: true,
+            selected: Some(ChartSelection::new(0, 1)),
+        },
+        &mut svg,
+    );
+    assert!(svg.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"0\" role=\"button\" aria-pressed=\"false\""), "{svg}");
+    assert!(svg.contains("data-nve-chart-group=\"0\" data-nve-chart-item=\"1\" role=\"button\" aria-pressed=\"true\""), "{svg}");
+    assert!(svg.contains("data-selected=\"true\""), "{svg}");
+
+    // Hit-test the center of every laid-out treemap tile.
+    let frame = crate::geometry::compute_chart_frame(&tm, 640.0, 360.0);
+    let layout = crate::geometry::compute_treemap_for_spec(&tm, frame.plot);
+    for tile in &layout.tiles {
+        let (tx, ty, tw, th) = tile.rect.to_pixels(frame.plot.x, frame.plot.y, frame.plot.w, frame.plot.h);
+        let hit = hit_test_chart(&tm, 640.0, 360.0, tx + tw * 0.5, ty + th * 0.5);
+        assert_eq!(hit, Some(ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16)));
+    }
+    assert_eq!(hit_test_chart(&tm, 640.0, 360.0, f32::NAN, 10.0), None);
 }
 
 #[test]

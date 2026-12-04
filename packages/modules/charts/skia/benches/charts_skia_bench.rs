@@ -26,6 +26,7 @@ fn bench_charts_skia(c: &mut Criterion) {
             palette: ChartPalette::DEFAULT_DARK,
             title: "Line".to_owned(),
             aria_label: "Line".to_owned(),
+            selected: None,
         },
     );
     ChartRow::write(
@@ -42,6 +43,7 @@ fn bench_charts_skia(c: &mut Criterion) {
             palette: ChartPalette::DEFAULT_DARK,
             title: "Treemap".to_owned(),
             aria_label: "Treemap".to_owned(),
+            selected: None,
         },
     );
     tx.commit_into(&mut ChangeSet::default());

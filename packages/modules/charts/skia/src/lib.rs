@@ -12,7 +12,10 @@ use nve_charts::geometry::{
     category_count, compute_bar_rects, compute_chart_frame, compute_heatmap_layout,
     compute_line_series, compute_treemap_for_spec, compute_value_axis, line_x_at,
 };
-use nve_charts::{AXIS_Y, Chart, ChartKind, ChartPalette, ChartSpec, treemap_pill_vertical};
+use nve_charts::{
+    AXIS_Y, Chart, ChartKind, ChartPalette, ChartSelection, ChartSpec, chart_selection_of,
+    treemap_pill_vertical,
+};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use skia_safe::{
     ClipOp, Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathEffect, RRect, Rect,
@@ -89,13 +92,14 @@ impl SkiaTableSystem for ChartSkiaSystem {
             paint_legend(&spec, &palette, plot.x, ly, target);
         }
 
+        let selected = chart_selection_of(row);
         match spec.kind {
             ChartKind::Bar | ChartKind::StackedBar => paint_bars(&spec, &palette, plot, target),
             ChartKind::Line | ChartKind::Area | ChartKind::Sparkline => {
                 paint_lines(&spec, &palette, plot, target)
             }
-            ChartKind::Treemap => paint_treemap(&spec, &palette, plot, target),
-            ChartKind::Heatmap => paint_heatmap(&spec, &palette, plot, target),
+            ChartKind::Treemap => paint_treemap(&spec, &palette, plot, selected, target),
+            ChartKind::Heatmap => paint_heatmap(&spec, &palette, plot, selected, target),
         }
         true
     }
@@ -374,6 +378,7 @@ fn paint_treemap(
     spec: &ChartSpec,
     palette: &ChartPalette,
     plot: PlotRect,
+    selected: Option<ChartSelection>,
     target: &PluginCanvas<'_>,
 ) {
     let layout = compute_treemap_for_spec(spec, plot);
@@ -442,9 +447,12 @@ fn paint_treemap(
         if tw < 1.0 || th < 1.0 {
             continue;
         }
+        let is_selected = tile.group_idx <= u16::MAX as usize
+            && tile.item_idx <= u16::MAX as usize
+            && selected == Some(ChartSelection::new(tile.group_idx as u16, tile.item_idx as u16));
         let color = palette.color(tile.color_slot);
         let rr = RRect::new_rect_xy(Rect::from_xywh(tx, ty, tw, th), 4.0, 4.0);
-        canvas.draw_rrect(rr, &fill_paint(sk_color_alpha(color, 0.22)));
+        canvas.draw_rrect(rr, &fill_paint(sk_color_alpha(color, if is_selected { 0.38 } else { 0.22 })));
         if tile.hatched {
             let hatch_p = stroke_paint(sk_color_alpha(color, 0.38), 1.5);
             canvas.save();
@@ -457,7 +465,12 @@ fn paint_treemap(
             }
             canvas.restore();
         }
-        canvas.draw_rrect(rr, &stroke_paint(sk_color_alpha(color, 0.75), 1.0));
+        let border = if is_selected {
+            stroke_paint(sk_color(palette.focus), 2.25)
+        } else {
+            stroke_paint(sk_color_alpha(color, 0.75), 1.0)
+        };
+        canvas.draw_rrect(rr, &border);
 
         if tile.show_label || tile.show_detail {
             canvas.save();
@@ -481,6 +494,7 @@ fn paint_heatmap(
     spec: &ChartSpec,
     palette: &ChartPalette,
     plot: PlotRect,
+    selected: Option<ChartSelection>,
     target: &PluginCanvas<'_>,
 ) {
     let layout = compute_heatmap_layout(spec, plot);
@@ -519,10 +533,18 @@ fn paint_heatmap(
         let Some(data) = spec.heatmap_cells.get(cell.cell_idx) else {
             continue;
         };
+        let is_selected = cell.row <= u16::MAX as usize
+            && cell.col <= u16::MAX as usize
+            && selected == Some(ChartSelection::new(cell.row as u16, cell.col as u16));
         let color = palette.color(cell.color_slot);
         let rr = RRect::new_rect_xy(Rect::from_xywh(cell.x, cell.y, cell.w, cell.h), 4.0, 4.0);
-        canvas.draw_rrect(rr, &fill_paint(sk_color_alpha(color, 0.28)));
-        canvas.draw_rrect(rr, &stroke_paint(sk_color_alpha(color, 0.8), 1.0));
+        canvas.draw_rrect(rr, &fill_paint(sk_color_alpha(color, if is_selected { 0.42 } else { 0.28 })));
+        let border = if is_selected {
+            stroke_paint(sk_color(palette.focus), 2.25)
+        } else {
+            stroke_paint(sk_color_alpha(color, 0.8), 1.0)
+        };
+        canvas.draw_rrect(rr, &border);
         if !data.label.is_empty() && cell.w >= 26.0 && cell.h >= 18.0 {
             let max_c = ((cell.w - 6.0) / 6.0).floor().max(1.0) as usize;
             let short = truncate_label(&data.label, max_c);

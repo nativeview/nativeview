@@ -450,3 +450,65 @@ pub fn compute_treemap_for_spec(spec: &ChartSpec, plot: PlotRect) -> TreemapLayo
     }
     layout_treemap(&groups, &items, spec.weighting, plot.w, plot.h)
 }
+
+/// Hit-tests a treemap or heatmap chart at chart-local pixel coordinates `(x, y)` inside
+/// `(width, height)`, returning the matching [`crate::ChartSelection`].
+pub fn hit_test_chart(
+    spec: &ChartSpec,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+) -> Option<crate::ChartSelection> {
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    let frame = compute_chart_frame(spec, width, height);
+    let plot = frame.plot;
+    match spec.kind {
+        ChartKind::Treemap => {
+            let layout = compute_treemap_for_spec(spec, plot);
+            for tile in &layout.tiles {
+                let (tx, ty, tw, th) = tile.rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+                if tw >= 1.0
+                    && th >= 1.0
+                    && x >= tx
+                    && x <= tx + tw
+                    && y >= ty
+                    && y <= ty + th
+                    && tile.group_idx <= u16::MAX as usize
+                    && tile.item_idx <= u16::MAX as usize
+                {
+                    return Some(crate::ChartSelection::new(
+                        tile.group_idx as u16,
+                        tile.item_idx as u16,
+                    ));
+                }
+            }
+            None
+        }
+        ChartKind::Heatmap => {
+            let layout = compute_heatmap_layout(spec, plot);
+            for cell in &layout.cells {
+                if x >= cell.x
+                    && x <= cell.x + cell.w
+                    && y >= cell.y
+                    && y <= cell.y + cell.h
+                    && cell.row <= u16::MAX as usize
+                    && cell.col <= u16::MAX as usize
+                {
+                    return Some(crate::ChartSelection::new(
+                        cell.row as u16,
+                        cell.col as u16,
+                    ));
+                }
+            }
+            None
+        }
+        ChartKind::Bar
+        | ChartKind::StackedBar
+        | ChartKind::Line
+        | ChartKind::Area
+        | ChartKind::Sparkline => None,
+    }
+}

@@ -2,8 +2,8 @@
 //! shared `nve-charts` `ChartSpec` builders for `/progress` and landing teasers.
 
 use nve_charts::{
-    AxisFormat, AxisScale, ChartColorSlot, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec,
-    ChartTreemapGroup, ChartTreemapItem, TreemapWeighting,
+    AxisFormat, AxisScale, ChartColorSlot, ChartPoint, ChartReferenceLine, ChartSelection,
+    ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem, TreemapWeighting,
 };
 
 include!(concat!(env!("OUT_DIR"), "/embedded_progress.generated.rs"));
@@ -234,18 +234,62 @@ pub fn build_growth_trend_spec() -> ChartSpec {
         )
 }
 
-/// Builds the hierarchical squarified treemap `ChartSpec` across all tracked packages (or one
-/// filtered area), reserving `Series2` amber + diagonal hatching exclusively for `L1 Prototype`.
-pub fn build_treemap_spec(weighting: TreemapWeighting, area_filter: Option<&str>) -> ChartSpec {
-    let mut spec = ChartSpec::treemap().weighting(weighting);
+/// Returns the ordered `(area_key, area_title, packages)` groups matching [`build_treemap_spec`].
+pub fn treemap_groups(
+    area_filter: Option<&str>,
+) -> Vec<(&'static str, &'static str, Vec<&'static EmbeddedPackageEntry>)> {
+    let mut groups = Vec::new();
     for &(area_key, area_title) in PROGRESS_AREAS {
         if area_filter.is_some_and(|f| f != area_key) {
             continue;
         }
-        let group_slot = area_color_slot(area_key);
-        let items: Vec<ChartTreemapItem> = PROGRESS_PACKAGES
+        let entries: Vec<&'static EmbeddedPackageEntry> = PROGRESS_PACKAGES
             .iter()
             .filter(|p| p.area == area_key)
+            .collect();
+        if !entries.is_empty() {
+            groups.push((area_key, area_title, entries));
+        }
+    }
+    groups
+}
+
+/// Maps a `(area, id)` package key to its [`ChartSelection`] coordinates in [`build_treemap_spec`].
+pub fn find_treemap_selection(
+    area_filter: Option<&str>,
+    area: &str,
+    id: &str,
+) -> Option<ChartSelection> {
+    for (gi, (area_key, _, entries)) in treemap_groups(area_filter).into_iter().enumerate() {
+        if area_key != area {
+            continue;
+        }
+        if let Some(ii) = entries.iter().position(|p| p.id == id) {
+            return Some(ChartSelection::new(gi as u16, ii as u16));
+        }
+    }
+    None
+}
+
+/// Resolves a [`ChartSelection`] emitted by the treemap back to its [`EmbeddedPackageEntry`].
+pub fn resolve_treemap_selection(
+    area_filter: Option<&str>,
+    selection: ChartSelection,
+) -> Option<&'static EmbeddedPackageEntry> {
+    let groups = treemap_groups(area_filter);
+    groups
+        .get(usize::from(selection.group_idx))
+        .and_then(|(_, _, entries)| entries.get(usize::from(selection.item_idx)).copied())
+}
+
+/// Builds the hierarchical squarified treemap `ChartSpec` across all tracked packages (or one
+/// filtered area), reserving `Series2` amber + diagonal hatching exclusively for `L1 Prototype`.
+pub fn build_treemap_spec(weighting: TreemapWeighting, area_filter: Option<&str>) -> ChartSpec {
+    let mut spec = ChartSpec::treemap().weighting(weighting);
+    for (area_key, area_title, entries) in treemap_groups(area_filter) {
+        let group_slot = area_color_slot(area_key);
+        let items: Vec<ChartTreemapItem> = entries
+            .into_iter()
             .map(|p| {
                 let is_l1 = p.level == "L1";
                 let is_l0 = p.level == "L0";
@@ -261,12 +305,10 @@ pub fn build_treemap_spec(weighting: TreemapWeighting, area_filter: Option<&str>
                     .hatched(is_l1 || is_l0)
             })
             .collect();
-        if !items.is_empty() {
-            spec = spec.treemap_group(
-                ChartTreemapGroup::new(format!("{area_title} ({})", items.len()), group_slot)
-                    .items(items),
-            );
-        }
+        spec = spec.treemap_group(
+            ChartTreemapGroup::new(format!("{area_title} ({})", items.len()), group_slot)
+                .items(items),
+        );
     }
     spec
 }

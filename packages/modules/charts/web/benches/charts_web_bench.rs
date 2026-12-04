@@ -29,6 +29,7 @@ fn bench_charts_web(c: &mut Criterion) {
             palette: ChartPalette::DEFAULT_DARK,
             title: "Coverage".to_owned(),
             aria_label: "Coverage trend".to_owned(),
+            selected: None,
         },
     );
     tx.commit_into(&mut ChangeSet::default());
