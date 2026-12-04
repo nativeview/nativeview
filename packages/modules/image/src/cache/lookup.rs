@@ -203,7 +203,7 @@ impl ImageCache {
                     },
                 );
                 let generation = guard.res.generation();
-                let retry_at_ms = guard.res.retry_at_ms(&request_key);
+                let retry_at_ms = guard.res.retry_at_ms(&request_key, self.core.pool.now_ms());
                 drop(guard);
                 let registered_bytes = self.core.lookup_registered_bytes(src);
                 Err(Miss {

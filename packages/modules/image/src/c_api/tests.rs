@@ -75,7 +75,7 @@ fn c_abi_lifecycle_max_entries_evict_cancel_ttl_and_ownership() {
                 u1.len(),
                 200.0,
                 200.0,
-                100 + IN_FLIGHT_TTL_MS,
+                100 + u64::from(IN_FLIGHT_TTL_MS),
                 &mut out,
             ),
             NV_IMAGE_LOOKUP_MISS

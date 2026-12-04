@@ -246,12 +246,12 @@ impl ImageCacheCore {
         decoded: Result<(Arc<DecodedImage>, u16), ImageDecodeError>,
     ) -> Option<(Option<ImageSlotHandle>, Arc<DecodedImage>)> {
         let Ok((image, effective_bucket)) = decoded else {
-            guard.res.record_failure(request_key);
+            guard.res.record_failure(request_key, self.pool.now_ms());
             return None;
         };
         let handle = self.insert_locked(guard, src, src_hash, effective_bucket, &image);
         if handle.is_none() {
-            guard.res.record_failure(request_key);
+            guard.res.record_failure(request_key, self.pool.now_ms());
         }
         Some((handle, image))
     }

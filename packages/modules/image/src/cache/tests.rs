@@ -325,12 +325,12 @@ fn async_completion_wakes_only_for_resident_or_clampable_results() {
     // Over budget: rejected but wakes once (the repaint clamps); the key is recorded as failed.
     let big = image_key_hash("k", 512);
     assert!(core.complete_async_decode(Arc::from("k"), image_src_hash("k"), big, current, Ok((img(512, 384), 512))));
-    assert!(core.state.lock().unwrap().res.retry_at_ms(&big).is_some());
+    assert!(core.state.lock().unwrap().res.retry_at_ms(&big, core.pool.now_ms()).is_some());
     // Decode error: recorded, wakes once (the placeholder repaints into `Failed`).
     let bad = image_key_hash("bad", 64);
     let err = Err(ImageDecodeError::InvalidPng("truncated".into()));
     assert!(core.complete_async_decode(Arc::from("bad"), image_src_hash("bad"), bad, current, err));
-    assert!(core.state.lock().unwrap().res.retry_at_ms(&bad).is_some());
+    assert!(core.state.lock().unwrap().res.retry_at_ms(&bad, core.pool.now_ms()).is_some());
 }
 
 #[test]

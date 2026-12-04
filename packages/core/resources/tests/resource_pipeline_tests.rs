@@ -88,30 +88,47 @@ fn global_decoder_chains_are_per_type_singletons() {
 
 #[test]
 fn async_state_backoff_generation_fence_and_purge() {
-    let clock = ResourceClock::manual(1_000);
-    let mut state: AsyncResourceState<u64, u32> = AsyncResourceState::new(4, 64, DurationMs(500), clock.clone());
+    let mut state: AsyncResourceState<u64, u32> = AsyncResourceState::new(4, 64, DurationMs(500));
     let started = state.generation();
     assert!(state.is_current(started));
     for key in 1..=3 {
         state.lru_mut().insert(key, key as u32, 16);
     }
 
-    state.record_failure(7);
-    assert_eq!(state.retry_at_ms(&7), Some(1_500));
-    assert_eq!(state.retry_at_ms(&8), None);
-    clock.advance_ms(499);
-    assert_eq!(state.retry_at_ms(&7), Some(1_500));
-    clock.advance_ms(1);
-    assert_eq!(state.retry_at_ms(&7), None, "backoff ends at the deadline");
+    state.record_failure(7, 1_000);
+    assert_eq!(state.retry_at_ms(&7, 1_000), Some(1_500));
+    assert_eq!(state.retry_at_ms(&8, 1_000), None);
+    assert_eq!(state.retry_at_ms(&7, 1_499), Some(1_500));
+    assert_eq!(state.retry_at_ms(&7, 1_500), None, "backoff ends at the deadline");
+    state.record_failure(6, 1_000);
+    state.clear_failure(&6);
+    assert_eq!(state.retry_at_ms(&6, 1_000), None);
 
-    state.record_failure(9);
+    state.record_failure(9, 1_000);
+    assert!(state.begin_load(10, 1_000, DurationMs(100)));
     let mut evicted = Vec::new();
     let outcome = state.purge(|_, k, _| evicted.push(k));
     evicted.sort_unstable();
     assert_eq!((outcome.entries_evicted, outcome.bytes_freed, evicted), (3, 48, vec![1, 2, 3]));
     assert!(state.lru().is_empty());
     assert!(!state.is_current(started), "purge fences loads started before it");
-    assert_eq!(state.retry_at_ms(&9), None, "purge forgets failures");
+    assert_eq!(state.retry_at_ms(&9, 1_000), None, "purge forgets failures");
+    assert!(state.begin_load(10, 1_000, DurationMs(100)), "purge forgets in-flight loads");
+}
+
+#[test]
+fn async_state_in_flight_ledger_coalesces_until_end_failure_or_ttl() {
+    let mut state: AsyncResourceState<u64, u32> = AsyncResourceState::new(4, 64, DurationMs(500));
+    let ttl = DurationMs(100);
+    assert!(state.begin_load(1, 0, ttl));
+    assert!(!state.begin_load(1, 50, ttl), "coalesced while fresh");
+    assert!(!state.begin_load(1, 99, ttl));
+    assert!(state.begin_load(1, 100, ttl), "TTL un-wedges an abandoned load");
+    state.end_load(&1);
+    assert!(state.begin_load(1, 101, ttl), "ended loads may start again");
+    state.record_failure(1, 102);
+    assert!(state.begin_load(1, 103, ttl), "a failure ends the load");
+    assert!(state.begin_load(2, 103, ttl), "keys are independent");
 }
 
 fn job(key: u64, generation: ResourceGeneration, frame_epoch: u64) -> ResourceWorkerJob<u64, u64> {

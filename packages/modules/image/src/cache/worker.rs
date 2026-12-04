@@ -88,16 +88,24 @@ mod imp {
     use nativeview_resources::external_frame::FrameWakeFn;
     use nativeview_resources::pipeline::ResourceGeneration;
     use nativeview_resources::{CoalescedWake, ResourceClock};
+    use std::sync::RwLock;
 
     /// `wasm32` has no decode threads: misses decode synchronously, so the pool only keeps the
-    /// wake sink (the backoff clock lives in the cache state).
-    #[derive(Debug, Default)]
+    /// wake sink and the failure-backoff clock.
+    #[derive(Debug)]
     pub(crate) struct ImageDecoderPool {
         wake: CoalescedWake,
+        clock: RwLock<ResourceClock>,
     }
 
     impl ImageDecoderPool {
-        pub(crate) fn set_clock(&self, _clock: ResourceClock) {}
+        #[inline]
+        pub(crate) fn now_ms(&self) -> u64 {
+            self.clock.read().unwrap_or_else(|e| e.into_inner()).now_ms()
+        }
+        pub(crate) fn set_clock(&self, clock: ResourceClock) {
+            *self.clock.write().unwrap_or_else(|e| e.into_inner()) = clock;
+        }
         pub(crate) fn notify_time_advanced(&self) {}
         pub(crate) fn schedule_wake_at(&self, _deadline_ms: u64) {}
         #[inline]
@@ -128,8 +136,8 @@ mod imp {
         }
     }
 
-    pub(crate) fn new_decoder_pool(_core_weak: Weak<ImageCacheCore>, _clock: ResourceClock) -> ImageDecoderPool {
-        ImageDecoderPool::default()
+    pub(crate) fn new_decoder_pool(_core_weak: Weak<ImageCacheCore>, clock: ResourceClock) -> ImageDecoderPool {
+        ImageDecoderPool { wake: CoalescedWake::default(), clock: RwLock::new(clock) }
     }
 
     pub(crate) fn enqueue(

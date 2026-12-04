@@ -93,14 +93,11 @@ impl ImageCache {
 
     fn build(max_entries: usize, max_bytes: usize, pipeline: impl FnOnce(RegisteredSources) -> ImagePipeline) -> Self {
         let clamped_entries = max_entries.min(MAX_IMAGE_CACHE_SLOTS);
-        // One clock for the backoff and the pool's scheduled retry wakes.
-        let clock = ResourceClock::default_clock();
         let res = AsyncResourceState::with_hasher(
             clamped_entries,
             max_bytes,
             clamped_entries.min(64),
             DurationMs(FAILED_DECODE_RETRY_MS),
-            clock.clone(),
             IdentityU64BuildHasher,
         );
         let slot_cap = res.lru().max_entries();
@@ -136,7 +133,8 @@ impl ImageCache {
             pipeline,
             slot_decoded_ids,
             slot_referenced,
-            pool: new_decoder_pool(weak.clone(), clock),
+            // The one clock of the failure backoff and of the scheduled retry wakes.
+            pool: new_decoder_pool(weak.clone(), ResourceClock::default_clock()),
             decode_mode: AtomicU8::new(DecodeMode::Auto as u8),
             decode_count: AtomicU64::new(0),
             frame_epoch: AtomicU64::new(1),
@@ -161,7 +159,6 @@ impl ImageCache {
     /// and of the wake that retries a failed image when it ends; tests inject
     /// [`ResourceClock::manual`], advance it, then call [`Self::notify_clock_advanced`].
     pub fn set_clock(&self, clock: ResourceClock) {
-        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).res.set_clock(clock.clone());
         self.core.pool.set_clock(clock);
     }
 

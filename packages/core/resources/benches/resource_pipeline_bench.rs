@@ -8,7 +8,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::DurationMs;
 use nativeview_resources::{
     AssetError, AssetPayload, AssetSource, AssetSourceChain, AsyncResourceState, DecodedResource,
-    DecoderChain, MemoryAssetSource, ResourceClock, ResourceDecodeError, ResourceDecoder,
+    DecoderChain, MemoryAssetSource, ResourceDecodeError, ResourceDecoder,
 };
 
 const NAMES: [&str; 12] = ["m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8", "m9", "m10", "m11"];
@@ -66,7 +66,7 @@ fn bench_resource_pipeline(c: &mut Criterion) {
     c.bench_function("asset_source_chain_load_hit_8_sources", |b| b.iter(|| black_box(sources.load(black_box("mem://icon")))));
     c.bench_function("asset_source_chain_load_miss_8_sources", |b| b.iter(|| black_box(sources.load(black_box("mem://absent")))));
 
-    let mut state: AsyncResourceState<u64, Arc<[u8]>> = AsyncResourceState::new(64, 64 * 1024, DurationMs(2_000), ResourceClock::manual(0));
+    let mut state: AsyncResourceState<u64, Arc<[u8]>> = AsyncResourceState::new(64, 64 * 1024, DurationMs(2_000));
     state.lru_mut().insert(42, Arc::from(&[7u8; 64][..]), 64);
     c.bench_function("async_resource_state_warm_hit", |b| b.iter(|| black_box(state.lru_mut().get_mut(black_box(&42)).cloned())));
 }
