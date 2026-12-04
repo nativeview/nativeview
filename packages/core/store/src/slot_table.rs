@@ -30,6 +30,13 @@ struct Entry<T> {
 }
 
 /// Generation-checked dense per-node side table mapping [`NodeId`] -> `T`.
+///
+/// # Destroy-eviction requirement (8-bit generation wraparound)
+///
+/// [`NodeId`] carries an 8-bit generation tag (`256` distinct generations per [`NodeIndex`]).
+/// Callers **must** evict entries via [`Self::remove`] on node destroy (or [`Self::take_any_generation`]
+/// when reclaiming a recycled slot index); leaving orphaned entries across 256 slot recycles will
+/// wrap the 8-bit generation back to the stale owner's generation and alias its payload.
 #[derive(Debug)]
 pub struct NodeSlotTable<T> {
     /// Dense `NodeIndex` -> index in `entries`, or [`EMPTY`].
@@ -155,6 +162,27 @@ impl<T> NodeSlotTable<T> {
             self.slots[moved.owner.node_index()] = pos;
         }
         Some(removed.value)
+    }
+
+    /// Removes whatever entry currently occupies `idx` regardless of generation, returning
+    /// `(owner, value)`.
+    ///
+    /// Reverse-indexed side tables (such as `HotPatchIndex`) use this before binding a recycled
+    /// `NodeId` at `idx` so any stale entry from an earlier generation is cleanly evicted from
+    /// secondary indices instead of leaking.
+    #[inline]
+    pub fn take_any_generation(&mut self, idx: NodeIndex) -> Option<(NodeId, T)> {
+        let &pos = self.slots.get(idx)?;
+        let pos_usize = pos as usize;
+        if pos_usize >= self.entries.len() {
+            return None;
+        }
+        self.slots[idx] = EMPTY;
+        let removed = self.entries.swap_remove(pos_usize);
+        if let Some(moved) = self.entries.get(pos_usize) {
+            self.slots[moved.owner.node_index()] = pos;
+        }
+        Some((removed.owner, removed.value))
     }
 
     /// Drains all live values into `on_remove` and releases all backing `slots` / `entries` memory.
@@ -330,5 +358,29 @@ mod tests {
         table.insert(g2, 444u32);
         assert_eq!(table.get(other), Some(&333));
         assert_eq!(table.get(g2), Some(&444));
+    }
+
+    #[test]
+    fn take_any_generation_evicts_stale_owner_and_preserves_swap_removed_neighbor() {
+        let mut table = NodeSlotTable::new();
+        let g1 = NodeId::new(4, 1);
+        let other = NodeId::new(9, 2);
+
+        let idx4 = g1.node_index();
+        let idx999 = NodeId::new(999, 1).node_index();
+        assert_eq!(table.take_any_generation(idx4), None);
+        assert_eq!(table.take_any_generation(idx999), None);
+
+        table.insert(g1, "old");
+        table.insert(other, "keep");
+        assert_eq!(table.len(), 2);
+
+        assert_eq!(table.take_any_generation(idx4), Some((g1, "old")));
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.get(g1), None);
+        assert_eq!(table.get(other), Some(&"keep"));
+        assert_eq!(table.take_any_generation(idx4), None);
+        assert_eq!(table.remove(other), Some("keep"));
+        assert!(table.is_empty());
     }
 }

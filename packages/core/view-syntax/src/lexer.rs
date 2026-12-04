@@ -7,6 +7,13 @@ pub struct LineCol {
     pub col: u32,
 }
 
+impl LineCol {
+    #[inline]
+    pub const fn new(line: u32, col: u32) -> Self {
+        Self { line, col }
+    }
+}
+
 /// Byte offset range `start..end` into the original UTF-8 source string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ByteSpan {
@@ -74,7 +81,12 @@ impl<'a> Lex<'a> {
         }
         let mut tokens = Vec::with_capacity(src.len() / 5);
         let mut stack: Vec<(u8, usize, usize)> = Vec::new();
-        let mut pos = 0usize;
+        // Skip optional leading UTF-8 BOM (`\u{FEFF}`).
+        let mut pos = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+            3
+        } else {
+            0
+        };
         let len = bytes.len();
 
         while pos < len {
@@ -172,10 +184,7 @@ impl<'a> Lex<'a> {
                     pos = end;
                 } else {
                     let start = pos;
-                    pos += 1;
-                    while pos < len && Self::ident_cont(bytes[pos]) {
-                        pos += 1;
-                    }
+                    pos = Self::scan_ident_tail(src, pos + 1);
                     tokens.push(Token {
                         kind: Tok::OtherLit,
                         start,
@@ -189,13 +198,15 @@ impl<'a> Lex<'a> {
             if b == b'r'
                 && pos + 2 < len
                 && bytes[pos + 1] == b'#'
-                && Self::ident_head(bytes[pos + 2])
+                && (Self::ident_head(bytes[pos + 2])
+                    || (bytes[pos + 2] >= 0x80
+                        && src[pos + 2..]
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_alphabetic() || c == '_')))
             {
                 let start = pos;
-                pos += 2;
-                while pos < len && Self::ident_cont(bytes[pos]) {
-                    pos += 1;
-                }
+                pos = Self::scan_ident_tail(src, pos + 2);
                 tokens.push(Token {
                     kind: Tok::Ident,
                     start,
@@ -204,27 +215,10 @@ impl<'a> Lex<'a> {
                 });
                 continue;
             }
-            // Identifier (ASCII or Unicode).
-            if Self::ident_head(b) || b >= 0x80 {
+            // Identifier (ASCII or Unicode) and non-ASCII whitespace.
+            if Self::ident_head(b) {
                 let start = pos;
-                if b >= 0x80 {
-                    let mut chars = src[pos..].char_indices();
-                    if let Some((_, ch)) = chars.next() {
-                        pos += ch.len_utf8();
-                        for (_, ch) in chars {
-                            if ch.is_alphanumeric() || ch == '_' {
-                                pos += ch.len_utf8();
-                            } else {
-                                break;
-                            }
-                        }
-                    }
-                } else {
-                    pos += 1;
-                    while pos < len && Self::ident_cont(bytes[pos]) {
-                        pos += 1;
-                    }
-                }
+                pos = Self::scan_ident_tail(src, pos + 1);
                 tokens.push(Token {
                     kind: Tok::Ident,
                     start,
@@ -233,16 +227,48 @@ impl<'a> Lex<'a> {
                 });
                 continue;
             }
-            // Number literal.
+            if b >= 0x80 {
+                let start = pos;
+                let Some(ch) = src[pos..].chars().next() else {
+                    break;
+                };
+                if ch.is_whitespace() {
+                    pos += ch.len_utf8();
+                    continue;
+                }
+                if ch.is_alphabetic() || ch == '_' {
+                    pos = Self::scan_ident_tail(src, pos + ch.len_utf8());
+                    tokens.push(Token {
+                        kind: Tok::Ident,
+                        start,
+                        end: pos,
+                        close: 0,
+                    });
+                } else {
+                    pos += ch.len_utf8();
+                    tokens.push(Token {
+                        kind: Tok::OtherLit,
+                        start,
+                        end: pos,
+                        close: 0,
+                    });
+                }
+                continue;
+            }
+            // Number literal (disable `e`/`E` sign continuation and `.digit` fraction for `0x`/`0b`/`0o`).
             if b.is_ascii_digit() {
                 let start = pos;
+                let is_radix = b == b'0'
+                    && pos + 1 < len
+                    && matches!(bytes[pos + 1], b'x' | b'X' | b'b' | b'B' | b'o' | b'O');
                 pos += 1;
                 while pos < len {
                     let c = bytes[pos];
                     let cont = c.is_ascii_alphanumeric()
                         || c == b'_'
-                        || (c == b'.' && pos + 1 < len && bytes[pos + 1].is_ascii_digit())
-                        || ((c == b'+' || c == b'-')
+                        || (!is_radix && c == b'.' && pos + 1 < len && bytes[pos + 1].is_ascii_digit())
+                        || (!is_radix
+                            && (c == b'+' || c == b'-')
                             && pos > start
                             && matches!(bytes[pos - 1], b'e' | b'E'));
                     if cont {
@@ -393,12 +419,66 @@ impl<'a> Lex<'a> {
             .line_starts
             .partition_point(|&s| s <= clamped)
             .saturating_sub(1);
-        let line_start = self.line_starts[line_idx];
+        let mut line_start = self.line_starts[line_idx];
+        if line_idx == 0 && self.src.starts_with('\u{FEFF}') {
+            line_start = 3.min(clamped);
+        }
         let col = self.src[line_start..clamped].chars().count() + 1;
         LineCol {
             line: (line_idx + 1) as u32,
             col: col as u32,
         }
+    }
+
+    /// Attempts to skip a Rust string, raw string, byte/C string, or character literal at `pos`.
+    ///
+    /// Shared by `interp.rs` so string-interpolation scanning handles raw strings and char
+    /// literals identically to the lexer without duplicating escape logic.
+    pub(crate) fn try_skip_literal(bytes: &[u8], pos: usize) -> Result<Option<usize>, LexError> {
+        let len = bytes.len();
+        if pos >= len {
+            return Ok(None);
+        }
+        let b = bytes[pos];
+        if let Some((end, _)) = Self::try_raw_string(bytes, pos)? {
+            return Ok(Some(end));
+        }
+        if (b == b'b' || b == b'c') && pos + 1 < len && bytes[pos + 1] == b'"' {
+            return Ok(Some(Self::scan_double_quoted(bytes, pos + 1)?));
+        }
+        if b == b'b' && pos + 1 < len && bytes[pos + 1] == b'\'' {
+            return Ok(Self::try_char_literal(bytes, pos + 1));
+        }
+        if b == b'"' {
+            return Ok(Some(Self::scan_double_quoted(bytes, pos)?));
+        }
+        if b == b'\'' {
+            return Ok(Self::try_char_literal(bytes, pos));
+        }
+        Ok(None)
+    }
+
+    fn scan_ident_tail(src: &str, mut pos: usize) -> usize {
+        let bytes = src.as_bytes();
+        let len = bytes.len();
+        while pos < len {
+            let b = bytes[pos];
+            if Self::ident_cont(b) {
+                pos += 1;
+            } else if b >= 0x80 {
+                let Some(ch) = src[pos..].chars().next() else {
+                    break;
+                };
+                if ch.is_alphanumeric() || ch == '_' {
+                    pos += ch.len_utf8();
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        pos
     }
 
     #[inline]
@@ -436,10 +516,13 @@ impl<'a> Lex<'a> {
         }
         if bytes[i] == b'\\' {
             let mut j = i + 2;
-            while j < len && bytes[j] != b'\'' && bytes[j] != b'\n' && j - open <= 14 {
+            while j < len && bytes[j] != b'\'' && bytes[j] != b'\n' {
                 j += 1;
             }
             return (j < len && bytes[j] == b'\'').then_some(j + 1);
+        }
+        if bytes[i] == b'\'' || bytes[i] == b'\n' {
+            return None;
         }
         let tail = core::str::from_utf8(&bytes[i..]).ok()?;
         let ch = tail.chars().next()?;

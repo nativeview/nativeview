@@ -9,8 +9,9 @@
 
 use nativeview_view_syntax::{
     analyze_string_literal, compute_anchor_key, is_direct_root_patchable, parse_view_body,
-    parse_view_with_anchors, scan_file_views, AnchorKey, IfCond, InterpClassification,
-    InterpSlotKind, StringAnalysis, ViewArg, ViewNode,
+    parse_view_with_anchors, scan_file_views, scan_lex_views, unescape_rust_string,
+    workspace_rel_file, AnchorKey, IfCond, InterpClassification, InterpSlotKind, Lex, LineCol,
+    StringAnalysis, Tok, ViewArg, ViewNode,
 };
 
 #[test]
@@ -143,7 +144,8 @@ fn parses_elements_args_text_expr_and_all_control_flow_constructs() {
     };
     assert_eq!(txt.path, vec![0, 1]);
     let txt_args = txt.args.as_ref().expect("text args");
-    assert!(matches!(&txt_args[0], ViewArg::Positional(e) if e.raw == "\"Count: {count}\""));
+    assert!(matches!(&txt_args[0], ViewArg::Positional { value, .. } if value.raw == "\"Count: {count}\""));
+    assert!(txt.text_literal().is_some_and(|a| !a.is_static()));
     // 2: "Static title"
     let ViewNode::TextLit(lit) = &kids[2] else {
         panic!("expected TextLit");
@@ -274,9 +276,12 @@ fn scan_file_views_assigns_monotonic_ordinals_including_nested_views() {
     assert_eq!(calls[1].ordinal, 1);
     assert_eq!(calls[2].ordinal, 2);
 
-    let a0 = calls[0].root.children[0].anchor();
-    let a1 = calls[1].root.children[0].anchor();
-    let a2 = calls[2].root.children[0].anchor();
+    let r0 = calls[0].body.as_ref().expect("call 0 ok");
+    let r1 = calls[1].body.as_ref().expect("call 1 ok");
+    let r2 = calls[2].body.as_ref().expect("call 2 ok");
+    let a0 = r0.children[0].anchor();
+    let a1 = r1.children[0].anchor();
+    let a2 = r2.children[0].anchor();
     assert_eq!(a0, compute_anchor_key("src/ui/page.rs", 0, &[0]));
     assert_eq!(a1, compute_anchor_key("src/ui/page.rs", 1, &[0]));
     assert_eq!(a2, compute_anchor_key("src/ui/page.rs", 2, &[0]));
@@ -334,4 +339,355 @@ fn string_interpolation_analyzer_distinguishes_static_reactive_and_local_format(
     assert!(analyze_string_literal(r#""Unclosed {count""#, false).is_err());
     assert!(analyze_string_literal(r#""Stray } brace""#, false).is_err());
     assert!(analyze_string_literal(r#""Bad \q escape""#, false).is_err());
+}
+
+#[test]
+fn element_args_preserve_multi_param_closures_and_turbofish_generics() {
+    let block = parse_view_body(
+        r#"
+            Button(
+                on_press: move |x, y| handle(x, y),
+                on_hover: |a: i32, b: Result<i32, String>| check(a, b),
+                empty_cb: || ping(),
+                flags: A | B,
+                sig: Signal::<i32, SyncStorage>::new(0),
+                complex: make::<Vec<Result<A, B>>, fn(X) -> Y>(),
+                label: "Save",
+            )
+        "#,
+    )
+    .expect("valid element args");
+
+    let ViewNode::Element(btn) = &block.children[0] else {
+        panic!("expected Button");
+    };
+    let args = btn.args.as_ref().expect("args");
+    assert_eq!(args.len(), 7);
+    assert!(matches!(&args[0], ViewArg::Named { name, value, .. } if name == "on_press" && value.raw == "move |x, y| handle(x, y)"));
+    assert!(matches!(&args[1], ViewArg::Named { name, value, .. } if name == "on_hover" && value.raw == "|a: i32, b: Result<i32, String>| check(a, b)"));
+    assert!(matches!(&args[2], ViewArg::Named { name, value, .. } if name == "empty_cb" && value.raw == "|| ping()"));
+    assert!(matches!(&args[3], ViewArg::Named { name, value, .. } if name == "flags" && value.raw == "A | B"));
+    assert!(matches!(&args[4], ViewArg::Named { name, value, .. } if name == "sig" && value.raw == "Signal::<i32, SyncStorage>::new(0)"));
+    assert!(matches!(&args[5], ViewArg::Named { name, value, .. } if name == "complex" && value.raw == "make::<Vec<Result<A, B>>, fn(X) -> Y>()"));
+    assert!(matches!(&args[6], ViewArg::Named { name, value, .. } if name == "label" && value.raw == "\"Save\""));
+    assert_eq!(
+        args[6].analyze_string_literal().expect("ok"),
+        Some(StringAnalysis::Static("Save".into()))
+    );
+}
+
+#[test]
+fn classify_with_reactive_detects_compound_expressions_and_ignores_literals() {
+    let is_reactive = |id: &str| matches!(id, "count" | "ready" | "delta" | "active");
+
+    for reactive_case in [
+        r#""{1 + count}""#,
+        r#""{(count * 2)}""#,
+        r#""{!ready}""#,
+        r#""{-delta}""#,
+        r#""{fmt_val(count)}""#,
+        r#""{if active { \"On\" } else { \"Off\" }}""#,
+        r#""{sig.borrow()}""#,
+        r#""{sig.try_read()}""#,
+        r#""{sig.with(|v| *v)}""#,
+        r#""{sig.with_view(|v| v.len())}""#,
+    ] {
+        let analysis = analyze_string_literal(reactive_case, false)
+            .unwrap_or_else(|e| panic!("failed to analyze {reactive_case}: {e}"));
+        assert_eq!(
+            analysis.classify_with_reactive(is_reactive),
+            InterpClassification::Reactive,
+            "expected Reactive for {reactive_case}"
+        );
+    }
+
+    // String literal `"a.get()"` and field `.count` on non-reactive object must NOT be Reactive.
+    for local_case in [r#""{\"a.get()\"}""#, r#""{obj.count}""#, r#""{Mod::count}""#] {
+        let analysis = analyze_string_literal(local_case, false)
+            .unwrap_or_else(|e| panic!("failed to analyze {local_case}: {e}"));
+        assert_eq!(
+            analysis.classify_with_reactive(is_reactive),
+            InterpClassification::LocalFormat,
+            "expected LocalFormat for {local_case}"
+        );
+    }
+}
+
+#[test]
+fn head_body_brace_handles_nested_if_else_closure_return_type_and_open_range() {
+    let block = parse_view_body(
+        r#"
+            if if a { true } else { false } {
+                Text("NestedIf")
+            } else {
+                Text("OuterElse")
+            }
+            if { make_fn() }(1) && Foo { x: 1 }[0] {
+                Text("ContExpr")
+            }
+            for item in items key |x| -> Option<u64> { x.id } {
+                Text("{item}")
+            }
+            for item in items key || -> u64 { 42 } {
+                Text("{item}")
+            }
+            for i in 0.. {
+                Text("{i}")
+            }
+            for _ in .. {
+                "Forever"
+            }
+        "#,
+    )
+    .expect("all head-body brace edge cases must parse");
+
+    assert_eq!(block.children.len(), 6);
+    let ViewNode::If(i0) = &block.children[0] else {
+        panic!("expected If");
+    };
+    assert!(matches!(&i0.branches[0].cond, IfCond::Expr(e) if e.raw == "if a { true } else { false }"));
+    assert!(i0.else_branch.is_some());
+
+    let ViewNode::If(i1) = &block.children[1] else {
+        panic!("expected If");
+    };
+    assert!(matches!(&i1.branches[0].cond, IfCond::Expr(e) if e.raw == "{ make_fn() }(1) && Foo { x: 1 }[0]"));
+
+    let ViewNode::For(f2) = &block.children[2] else {
+        panic!("expected For");
+    };
+    assert_eq!(f2.iter.raw, "items");
+    assert_eq!(f2.key.as_ref().expect("key").raw, "|x| -> Option<u64> { x.id }");
+
+    let ViewNode::For(f3) = &block.children[3] else {
+        panic!("expected For");
+    };
+    assert_eq!(f3.key.as_ref().expect("key").raw, "|| -> u64 { 42 }");
+
+    let ViewNode::For(f4) = &block.children[4] else {
+        panic!("expected For");
+    };
+    assert_eq!(f4.iter.raw, "0..");
+    assert!(f4.key.is_none());
+
+    let ViewNode::For(f5) = &block.children[5] else {
+        panic!("expected For");
+    };
+    assert_eq!(f5.iter.raw, "..");
+    assert!(f5.key.is_none());
+}
+
+#[test]
+fn parse_for_handles_iterators_referencing_key_identifier() {
+    let block = parse_view_body(
+        r#"
+            for ch in key.chars() { Text("{ch}") }
+            for x in &key { Text("{x}") }
+            for x in *key { Text("{x}") }
+            for i in 0..=key { Text("{i}") }
+            for x in &key key |v| *v { Text("{x}") }
+        "#,
+    )
+    .expect("iterators referencing `key` must parse");
+
+    let expected = [
+        ("key.chars()", None),
+        ("&key", None),
+        ("*key", None),
+        ("0..=key", None),
+        ("&key", Some("|v| *v")),
+    ];
+    assert_eq!(block.children.len(), expected.len());
+    for (node, (iter_exp, key_exp)) in block.children.iter().zip(expected) {
+        let ViewNode::For(f) = node else {
+            panic!("expected For");
+        };
+        assert_eq!(f.iter.raw, iter_exp);
+        assert_eq!(f.key.as_ref().map(|k| k.raw.as_str()), key_exp);
+    }
+}
+
+#[test]
+fn scan_file_views_skips_macro_rules_isolates_errors_supports_delims_and_records_line_col() {
+    let src = "\
+macro_rules! view {
+    ($($t:tt)*) => { () };
+}
+macro_rules! helper {
+    () => { view! { \"ignored\" } };
+}
+fn a() { view! { Text(\"Braces\") } }
+fn b() { view!(Text(\"Parens\")) }
+fn c() { view![123] }
+fn d() { view![Text(\"Brackets\")] }
+";
+    let lex = Lex::tokenize(src).expect("lex");
+    let calls = scan_lex_views(&lex, "src/lib.rs");
+    assert_eq!(calls.len(), 4, "macro_rules! definitions must be skipped");
+
+    assert_eq!(calls[0].ordinal, 0);
+    assert_eq!(calls[0].macro_start, LineCol::new(7, 10));
+    assert_eq!(calls[0].macro_end, LineCol::new(7, 34));
+    assert!(calls[0].body.is_ok());
+
+    assert_eq!(calls[1].ordinal, 1);
+    assert_eq!(calls[1].macro_start, LineCol::new(8, 10));
+    assert!(calls[1].body.is_ok());
+
+    // Per-call error isolation: invalid `view![123]` returns Err without aborting `d()`.
+    assert_eq!(calls[2].ordinal, 2);
+    assert!(calls[2].body.is_err());
+
+    assert_eq!(calls[3].ordinal, 3);
+    let d_root = calls[3].body.as_ref().expect("call 3 must still parse");
+    assert_eq!(d_root.children.len(), 1);
+    assert_eq!(
+        d_root.children[0].anchor(),
+        compute_anchor_key("src/lib.rs", 3, &[0])
+    );
+
+    // Canonical workspace relative path normalizer.
+    assert_eq!(
+        workspace_rel_file(r"\\?\C:\Repo\examples\app\src\lib.rs", r"c:\Repo\"),
+        "examples/app/src/lib.rs"
+    );
+    assert_eq!(
+        workspace_rel_file("/Users/dev/nv/packages/core/src/lib.rs", "/Users/dev/nv"),
+        "packages/core/src/lib.rs"
+    );
+    assert_eq!(
+        workspace_rel_file(r".\src\main.rs", "/Users/dev/nv"),
+        "src/main.rs"
+    );
+}
+
+#[test]
+fn parser_supports_cfg_attrs_turbofish_leading_colon_empty_match_arms_and_element_spans() {
+    let src = r#"
+        #[cfg(feature = "a")]
+        ::my_crate::Comp::<Vec<T>, U>(
+            #[cfg(debug_assertions)]
+            debug: true,
+            label: "Ok",
+        ) {
+            #[cfg(test)]
+            Text("Hello {name}")
+            match state {
+                State::Empty => (),
+                State::BlockEmpty => { () },
+                #[cfg(feature = "extra")]
+                State::Full => "Full",
+            }
+        }
+    "#;
+    let block = parse_view_body(src).expect("parse extended syntax");
+    let ViewNode::Element(comp) = &block.children[0] else {
+        panic!("expected Element");
+    };
+    assert_eq!(comp.attrs.len(), 1);
+    assert_eq!(comp.attrs[0].slice(src), r#"#[cfg(feature = "a")]"#);
+    assert!(comp.leading_colon);
+    assert!(comp.is_path_qualified());
+    assert!(!comp.is_direct_root_patchable());
+    assert_eq!(comp.path_segments, vec!["my_crate", "Comp"]);
+    assert_eq!(comp.generics.as_ref().expect("generics").raw, "<Vec<T>, U>");
+    assert_eq!(comp.tag_span.slice(src), "::my_crate::Comp::<Vec<T>, U>");
+    assert!(comp.args_span.expect("args_span").slice(src).starts_with('('));
+    assert!(comp.args_span.expect("args_span").slice(src).ends_with(')'));
+
+    let args = comp.args.as_ref().expect("args");
+    assert_eq!(args.len(), 2);
+    assert_eq!(args[0].attrs().len(), 1);
+    assert_eq!(args[0].attrs()[0].slice(src), "#[cfg(debug_assertions)]");
+
+    let kids = &comp.children.as_ref().expect("children").children;
+    assert_eq!(kids.len(), 2);
+    let ViewNode::Element(txt) = &kids[0] else {
+        panic!("expected Text");
+    };
+    assert_eq!(txt.attrs.len(), 1);
+    assert_eq!(txt.tag_span.slice(src), "Text");
+    let txt_dyn = txt
+        .text_literal()
+        .expect("precomputed Text literal")
+        .as_dynamic()
+        .expect("interpolated");
+    assert_eq!(txt_dyn.slots().count(), 1);
+
+    let ViewNode::Match(m) = &kids[1] else {
+        panic!("expected Match");
+    };
+    assert_eq!(m.arms.len(), 3);
+    assert!(m.arms[0].body.children.is_empty());
+    assert!(m.arms[1].body.children.is_empty());
+    assert_eq!(m.arms[2].attrs.len(), 1);
+    assert_eq!(m.arms[2].body.children.len(), 1);
+}
+
+#[test]
+fn interp_handles_char_literals_raw_strings_and_crlf_normalization() {
+    // Char literals `'}'`, `'"'`, `':'` and raw strings inside `{...}`.
+    let a = analyze_string_literal(
+        r###""{if c == '}' { 1 } else { 0 }}-{if c == '"' { 1 } else { 0 }}-{if c == ':' { 1 } else { 0 }:.2}-{r#"}"#.len()}-{r#":"#.len():?}""###,
+        false,
+    )
+    .expect("char literals and raw strings inside interp");
+    let dyn_a = a.as_dynamic().expect("dynamic");
+    let slots: Vec<_> = dyn_a.slots().collect();
+    assert_eq!(slots.len(), 5);
+    assert_eq!(slots[0].expr, "if c == '}' { 1 } else { 0 }");
+    assert_eq!(slots[1].expr, "if c == '\"' { 1 } else { 0 }");
+    assert_eq!(slots[2].expr, "if c == ':' { 1 } else { 0 }");
+    assert_eq!(slots[2].format_spec.as_deref(), Some(".2"));
+    assert_eq!(slots[3].expr, r##"r#"}"#.len()"##);
+    assert_eq!(slots[4].expr, r##"r#":"#.len()"##);
+    assert_eq!(slots[4].format_spec.as_deref(), Some("?"));
+
+    // CRLF normalization in normal & raw strings, while explicit `\r\n` escape stays `\r\n`.
+    assert_eq!(
+        unescape_rust_string("\"a\r\nb\"", false).expect("normal crlf"),
+        "a\nb"
+    );
+    assert_eq!(
+        unescape_rust_string("\"a\r\n\\tb\"", false).expect("normal crlf with escape"),
+        "a\n\tb"
+    );
+    assert!(unescape_rust_string(r###"r#"a"###, true).is_err());
+    assert_eq!(
+        unescape_rust_string("r#\"a\r\nb\"#", true).expect("raw crlf"),
+        "a\nb"
+    );
+    assert_eq!(
+        unescape_rust_string(r#""a\r\nb""#, false).expect("explicit escape"),
+        "a\r\nb"
+    );
+}
+
+#[test]
+fn lexer_handles_hex_e_signs_long_unicode_char_bom_and_non_ascii_ident_continuation() {
+    let src = "\u{FEFF}let café = 0x1e-1 + 0xFE+1 + 1e-5 + '\\u{0000_0000_0001}';";
+    let lex = Lex::tokenize(src).expect("lex edge cases");
+    let texts: Vec<(Tok, &str)> = (0..lex.len()).map(|i| (lex.kind(i), lex.text(i))).collect();
+    assert_eq!(
+        texts,
+        vec![
+            (Tok::Ident, "let"),
+            (Tok::Ident, "café"),
+            (Tok::Punct, "="),
+            (Tok::Number, "0x1e"),
+            (Tok::Punct, "-"),
+            (Tok::Number, "1"),
+            (Tok::Punct, "+"),
+            (Tok::Number, "0xFE"),
+            (Tok::Punct, "+"),
+            (Tok::Number, "1"),
+            (Tok::Punct, "+"),
+            (Tok::Number, "1e-5"),
+            (Tok::Punct, "+"),
+            (Tok::OtherLit, "'\\u{0000_0000_0001}'"),
+            (Tok::Punct, ";"),
+        ]
+    );
+    // Line/col after BOM starts at (1, 1).
+    assert_eq!(lex.line_col(lex.tokens[0].start), LineCol::new(1, 1));
 }

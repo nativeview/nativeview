@@ -8,6 +8,7 @@
 
 mod anchor;
 mod ast;
+mod control_flow;
 mod interp;
 mod lexer;
 mod parser;
@@ -16,8 +17,8 @@ mod scanner;
 use core::fmt;
 
 pub use anchor::{
-    compute_anchor_key, is_direct_root_patchable, normalize_rel_file, AnchorKey,
-    DIRECT_ROOT_PATCHABLE_TAGS,
+    compute_anchor_key, is_direct_root_patchable, normalize_rel_file, workspace_rel_file,
+    AnchorKey, DIRECT_ROOT_PATCHABLE_TAGS,
 };
 pub use ast::{
     assign_anchors, ElementNode, ExprNode, ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm,
@@ -29,7 +30,7 @@ pub use interp::{
 };
 pub use lexer::{ByteSpan, Lex, LexError, LineCol, Tok, Token};
 pub use parser::parse_view_body;
-pub use scanner::scan_file_views;
+pub use scanner::{scan_file_views, scan_lex_views};
 
 /// Parse or lex error returned by [`parse_view_body`], [`scan_file_views`], or
 /// [`analyze_string_literal`].

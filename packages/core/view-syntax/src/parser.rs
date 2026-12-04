@@ -1,13 +1,10 @@
 //! Recursive-descent `view!` parser producing [`ViewBlock`] / [`ViewNode`] ASTs.
 
 use crate::anchor::AnchorKey;
-use crate::ast::{
-    ElementNode, ExprNode, ExprSpan, ForNode, IfBranch, IfCond, IfNode, MatchArm, MatchNode,
-    TextLitNode, ViewArg, ViewBlock, ViewNode,
-};
+use crate::ast::{ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
 use crate::interp::analyze_string_literal;
 use crate::lexer::{ByteSpan, Lex, Tok};
-use crate::scanner::{find_binding_eq, find_fat_arrow, find_head_body_brace, is_control_keyword};
+use crate::scanner::{is_control_keyword, token_expects_operand};
 use crate::SyntaxError;
 
 /// Parses the contents of one `view! { ... }` macro body (without surrounding braces).
@@ -26,12 +23,12 @@ pub(crate) fn parse_block_tokens(
     parser.parse_block_range(start, end, span)
 }
 
-struct ViewParser<'a> {
-    lex: &'a Lex<'a>,
+pub(crate) struct ViewParser<'a> {
+    pub(crate) lex: &'a Lex<'a>,
 }
 
 impl<'a> ViewParser<'a> {
-    fn err_at(&self, tok_idx: usize, msg: impl Into<String>) -> SyntaxError {
+    pub(crate) fn err_at(&self, tok_idx: usize, msg: impl Into<String>) -> SyntaxError {
         let offset = self
             .lex
             .tokens
@@ -40,13 +37,13 @@ impl<'a> ViewParser<'a> {
         SyntaxError::new(offset, msg)
     }
 
-    fn expr_span(&self, start: usize, end: usize) -> ExprSpan {
+    pub(crate) fn expr_span(&self, start: usize, end: usize) -> ExprSpan {
         let span = self.lex.range_span(start, end);
         let raw = span.slice(self.lex.src).trim().to_owned();
         ExprSpan { raw, span }
     }
 
-    fn parse_block_range(
+    pub(crate) fn parse_block_range(
         &mut self,
         start: usize,
         end: usize,
@@ -66,25 +63,57 @@ impl<'a> ViewParser<'a> {
         Ok(ViewBlock { children, span })
     }
 
-    fn parse_node(&mut self, pos: usize, end: usize) -> Result<(ViewNode, usize), SyntaxError> {
+    pub(crate) fn parse_outer_attrs(&self, mut pos: usize, end: usize) -> (Vec<ByteSpan>, usize) {
+        let mut attrs = Vec::new();
+        while pos + 1 < end && self.lex.is_punct(pos, b'#') && self.lex.is_punct(pos + 1, b'[') {
+            let close = self.lex.close(pos + 1);
+            if close >= end {
+                break;
+            }
+            attrs.push(ByteSpan::new(
+                self.lex.tokens[pos].start,
+                self.lex.tokens[close].end,
+            ));
+            pos = close + 1;
+        }
+        (attrs, pos)
+    }
+
+    pub(crate) fn parse_node(
+        &mut self,
+        start: usize,
+        end: usize,
+    ) -> Result<(ViewNode, usize), SyntaxError> {
+        let (attrs, pos) = self.parse_outer_attrs(start, end);
+        if pos >= end {
+            return Err(self.err_at(start, "expected view node after attribute"));
+        }
+        let span_start = self.lex.tokens[start].start;
         if self.lex.is_ident(pos, "if") {
-            let (node, next) = self.parse_if(pos, end)?;
+            let (mut node, next) = self.parse_if(pos, end)?;
+            node.attrs = attrs;
+            node.span.start = span_start;
             return Ok((ViewNode::If(node), next));
         }
         if self.lex.is_ident(pos, "match") {
-            let (node, next) = self.parse_match(pos, end)?;
+            let (mut node, next) = self.parse_match(pos, end)?;
+            node.attrs = attrs;
+            node.span.start = span_start;
             return Ok((ViewNode::Match(node), next));
         }
         if self.lex.is_ident(pos, "for") {
-            let (node, next) = self.parse_for(pos, end)?;
+            let (mut node, next) = self.parse_for(pos, end)?;
+            node.attrs = attrs;
+            node.span.start = span_start;
             return Ok((ViewNode::For(node), next));
         }
         if self.lex.is_punct(pos, b'{') {
             let close = self.lex.close(pos);
-            let span = ByteSpan::new(self.lex.tokens[pos].start, self.lex.tokens[close].end);
+            let span = ByteSpan::new(span_start, self.lex.tokens[close].end);
             let expr = self.expr_span(pos + 1, close);
             return Ok((
                 ViewNode::Expr(ExprNode {
+                    attrs,
                     expr,
                     span,
                     path: Vec::new(),
@@ -96,28 +125,35 @@ impl<'a> ViewParser<'a> {
         if self.lex.is_string_lit(pos) {
             let raw = self.lex.text(pos).to_owned();
             let is_raw = self.lex.kind(pos) == Tok::RawStr;
-            let span = self.lex.span(pos);
+            let lit_span = self.lex.span(pos);
             let analysis = analyze_string_literal(&raw, is_raw).map_err(|mut e| {
-                e.offset = span.start.saturating_add(e.offset);
+                e.offset = lit_span.start.saturating_add(e.offset);
                 e
             })?;
             return Ok((
                 ViewNode::TextLit(TextLitNode {
+                    attrs,
                     raw,
                     is_raw,
                     analysis,
-                    span,
+                    span: ByteSpan::new(span_start, lit_span.end),
                     path: Vec::new(),
                     anchor: AnchorKey::NONE,
                 }),
                 pos + 1,
             ));
         }
-        if let Some(ident) = self.lex.ident(pos) {
-            if is_control_keyword(ident) {
+        if (pos + 1 < end && self.lex.is_punct(pos, b':') && self.lex.is_punct(pos + 1, b':'))
+            || self.lex.ident(pos).is_some()
+        {
+            if let Some(ident) = self.lex.ident(pos)
+                && is_control_keyword(ident)
+            {
                 return Err(self.err_at(pos, format!("unexpected keyword `{ident}` in view! body")));
             }
-            let (el, next) = self.parse_element(pos, end)?;
+            let (mut el, next) = self.parse_element(pos, end)?;
+            el.attrs = attrs;
+            el.span.start = span_start;
             return Ok((ViewNode::Element(el), next));
         }
         Err(self.err_at(
@@ -133,6 +169,11 @@ impl<'a> ViewParser<'a> {
     ) -> Result<(ElementNode, usize), SyntaxError> {
         let mut path_segments = Vec::new();
         let mut pos = start;
+        let leading_colon =
+            pos + 1 < end && self.lex.is_punct(pos, b':') && self.lex.is_punct(pos + 1, b':');
+        if leading_colon {
+            pos += 2;
+        }
         let first = self
             .lex
             .ident(pos)
@@ -140,10 +181,19 @@ impl<'a> ViewParser<'a> {
         path_segments.push(first.to_owned());
         pos += 1;
 
+        let mut generics = None;
         while pos + 2 < end
             && self.lex.is_punct(pos, b':')
             && self.lex.is_punct(pos + 1, b':')
         {
+            if self.lex.is_punct(pos + 2, b'<') {
+                let gt = self
+                    .find_matching_angle_close(pos + 2, end)
+                    .ok_or_else(|| self.err_at(pos + 2, "unclosed `<...>` generic arguments"))?;
+                generics = Some(self.expr_span(pos + 2, gt + 1));
+                pos = gt + 1;
+                break;
+            }
             let seg = self
                 .lex
                 .ident(pos + 2)
@@ -151,12 +201,31 @@ impl<'a> ViewParser<'a> {
             path_segments.push(seg.to_owned());
             pos += 3;
         }
+        let tag_span = self.lex.range_span(start, pos);
 
-        let args = if pos < end && self.lex.is_punct(pos, b'(') {
+        let (args, args_span, first_pos_str_tok) = if pos < end && self.lex.is_punct(pos, b'(') {
             let close = self.lex.close(pos);
-            let parsed_args = self.parse_args(pos + 1, close)?;
+            let aspan = ByteSpan::new(self.lex.tokens[pos].start, self.lex.tokens[close].end);
+            let (parsed_args, first_str) = self.parse_args(pos + 1, close)?;
             pos = close + 1;
-            Some(parsed_args)
+            (Some(parsed_args), Some(aspan), first_str)
+        } else {
+            (None, None, None)
+        };
+
+        let text_arg = if !leading_colon
+            && path_segments.len() == 1
+            && path_segments[0] == "Text"
+            && let Some(str_tok) = first_pos_str_tok
+        {
+            let lit_span = self.lex.span(str_tok);
+            let is_raw = self.lex.kind(str_tok) == Tok::RawStr;
+            Some(
+                analyze_string_literal(self.lex.text(str_tok), is_raw).map_err(|mut e| {
+                    e.offset = lit_span.start.saturating_add(e.offset);
+                    e
+                })?,
+            )
         } else {
             None
         };
@@ -184,8 +253,14 @@ impl<'a> ViewParser<'a> {
         let span = self.lex.range_span(start, pos);
         Ok((
             ElementNode {
+                attrs: Vec::new(),
+                leading_colon,
                 path_segments,
+                generics,
+                tag_span,
                 args,
+                args_span,
+                text_arg,
                 children,
                 span,
                 path: Vec::new(),
@@ -195,295 +270,146 @@ impl<'a> ViewParser<'a> {
         ))
     }
 
-    fn parse_args(&mut self, start: usize, end: usize) -> Result<Vec<ViewArg>, SyntaxError> {
+    fn find_matching_angle_close(&self, open: usize, limit: usize) -> Option<usize> {
+        let mut cur = open + 1;
+        let mut depth = 1u32;
+        while cur < limit {
+            if self.lex.is_punct(cur, b'<') {
+                depth += 1;
+                cur += 1;
+                continue;
+            }
+            if self.lex.is_punct(cur, b'>') {
+                if !(cur > open && self.lex.is_punct(cur - 1, b'-')) {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(cur);
+                    }
+                }
+                cur += 1;
+                continue;
+            }
+            cur = self.lex.step_over(cur);
+        }
+        None
+    }
+
+    fn parse_args(
+        &mut self,
+        start: usize,
+        end: usize,
+    ) -> Result<(Vec<ViewArg>, Option<usize>), SyntaxError> {
         let mut args = Vec::new();
+        let mut first_pos_str_tok = None;
         let mut pos = start;
         while pos < end {
             if self.lex.is_punct(pos, b',') {
                 pos += 1;
                 continue;
             }
-            let arg_end = self.find_arg_end(pos, end);
-            if pos + 2 <= arg_end
-                && let Some(name) = self.lex.ident(pos)
+            let (attrs, arg_start) = self.parse_outer_attrs(pos, end);
+            if arg_start >= end || self.lex.is_punct(arg_start, b',') {
+                return Err(self.err_at(pos, "expected argument after attribute"));
+            }
+            let arg_end = self.find_arg_end(arg_start, end);
+            if arg_start + 2 <= arg_end
+                && let Some(name) = self.lex.ident(arg_start)
                 && !is_control_keyword(name)
-                && self.lex.is_punct(pos + 1, b':')
-                && !self.lex.is_punct(pos + 2, b':')
+                && self.lex.is_punct(arg_start + 1, b':')
+                && !self.lex.is_punct(arg_start + 2, b':')
             {
-                if pos + 2 >= arg_end {
-                    return Err(
-                        self.err_at(pos + 1, format!("missing value for argument `{name}:`")),
-                    );
+                if arg_start + 2 >= arg_end {
+                    return Err(self.err_at(
+                        arg_start + 1,
+                        format!("missing value for argument `{name}:`"),
+                    ));
                 }
-                let name_span = self.lex.span(pos);
-                let value = self.expr_span(pos + 2, arg_end);
+                let name_span = self.lex.span(arg_start);
+                let value = self.expr_span(arg_start + 2, arg_end);
                 args.push(ViewArg::Named {
+                    attrs,
                     name: name.to_owned(),
                     name_span,
                     value,
                 });
             } else {
-                args.push(ViewArg::Positional(self.expr_span(pos, arg_end)));
+                if args.is_empty() && arg_start + 1 == arg_end && self.lex.is_string_lit(arg_start)
+                {
+                    first_pos_str_tok = Some(arg_start);
+                }
+                args.push(ViewArg::Positional {
+                    attrs,
+                    value: self.expr_span(arg_start, arg_end),
+                });
             }
             pos = arg_end + usize::from(arg_end < end && self.lex.is_punct(arg_end, b','));
         }
-        Ok(args)
+        Ok((args, first_pos_str_tok))
     }
 
     fn find_arg_end(&self, start: usize, limit: usize) -> usize {
         let mut cur = start;
+        let mut operand_expected = true;
+        let mut in_closure_params = false;
+        let mut angle_depth = 0u32;
+
         while cur < limit {
-            if self.lex.is_punct(cur, b',') {
+            if !in_closure_params && angle_depth == 0 && self.lex.is_punct(cur, b',') {
                 return cur;
             }
+            if self.lex.is_punct(cur, b'|') {
+                if in_closure_params {
+                    in_closure_params = false;
+                    operand_expected = true;
+                    cur += 1;
+                    continue;
+                } else if angle_depth == 0 && operand_expected {
+                    if cur + 1 < limit && self.lex.is_punct(cur + 1, b'|') {
+                        operand_expected = true;
+                        cur += 2;
+                        continue;
+                    }
+                    in_closure_params = true;
+                    operand_expected = true;
+                    cur += 1;
+                    continue;
+                }
+            }
+            if !in_closure_params {
+                if angle_depth == 0
+                    && cur + 2 < limit
+                    && self.lex.is_punct(cur, b':')
+                    && self.lex.is_punct(cur + 1, b':')
+                    && self.lex.is_punct(cur + 2, b'<')
+                {
+                    angle_depth = 1;
+                    operand_expected = true;
+                    cur += 3;
+                    continue;
+                }
+                if angle_depth > 0 {
+                    if self.lex.is_punct(cur, b'<') {
+                        angle_depth += 1;
+                        cur += 1;
+                        continue;
+                    }
+                    if self.lex.is_punct(cur, b'>') {
+                        if !(cur > start && self.lex.is_punct(cur - 1, b'-')) {
+                            angle_depth -= 1;
+                            operand_expected = false;
+                        }
+                        cur += 1;
+                        continue;
+                    }
+                }
+            }
+            let is_group = self.lex.is_punct(cur, b'(')
+                || self.lex.is_punct(cur, b'[')
+                || self.lex.is_punct(cur, b'{');
+            operand_expected = !is_group && token_expects_operand(self.lex, cur);
             cur = self.lex.step_over(cur);
         }
         limit
     }
 
-    fn parse_if(&mut self, start: usize, end: usize) -> Result<(IfNode, usize), SyntaxError> {
-        let mut branches = Vec::new();
-        let mut else_branch = None;
-        let mut branch_start = start;
-        let mut pos = start + 1;
-
-        loop {
-            let body_open = find_head_body_brace(self.lex, pos, end, false)
-                .ok_or_else(|| self.err_at(branch_start, "expected `{ ... }` body for `if`"))?;
-            let cond = self.parse_if_cond(pos, body_open)?;
-            let body_close = self.lex.close(body_open);
-            let body_span = ByteSpan::new(
-                self.lex.tokens[body_open].end,
-                self.lex.tokens[body_close].start,
-            );
-            let body = self.parse_block_range(body_open + 1, body_close, body_span)?;
-            let bspan = ByteSpan::new(
-                self.lex.tokens[branch_start].start,
-                self.lex.tokens[body_close].end,
-            );
-            branches.push(IfBranch {
-                cond,
-                body,
-                span: bspan,
-            });
-            pos = body_close + 1;
-
-            if pos >= end || !self.lex.is_ident(pos, "else") {
-                break;
-            }
-            let else_tok = pos;
-            pos += 1;
-            if pos < end && self.lex.is_ident(pos, "if") {
-                branch_start = pos;
-                pos += 1;
-                continue;
-            }
-            if pos < end && self.lex.is_punct(pos, b'{') {
-                let close = self.lex.close(pos);
-                let espan =
-                    ByteSpan::new(self.lex.tokens[pos].end, self.lex.tokens[close].start);
-                else_branch = Some(self.parse_block_range(pos + 1, close, espan)?);
-                pos = close + 1;
-                break;
-            }
-            return Err(self.err_at(else_tok, "expected `if` or `{` after `else`"));
-        }
-
-        let span = self.lex.range_span(start, pos);
-        Ok((
-            IfNode {
-                branches,
-                else_branch,
-                span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
-            },
-            pos,
-        ))
-    }
-
-    fn parse_if_cond(&self, start: usize, end: usize) -> Result<IfCond, SyntaxError> {
-        if start >= end {
-            return Err(self.err_at(start, "empty condition in `if`"));
-        }
-        if self.lex.is_ident(start, "let") {
-            let eq = find_binding_eq(self.lex, start + 1, end)
-                .ok_or_else(|| self.err_at(start, "expected `=` in `if let` condition"))?;
-            if eq <= start + 1 || eq + 1 >= end {
-                return Err(self.err_at(eq, "incomplete `if let` pattern or expression"));
-            }
-            return Ok(IfCond::Let {
-                pat: self.expr_span(start + 1, eq),
-                expr: self.expr_span(eq + 1, end),
-            });
-        }
-        Ok(IfCond::Expr(self.expr_span(start, end)))
-    }
-
-    fn parse_match(&mut self, start: usize, end: usize) -> Result<(MatchNode, usize), SyntaxError> {
-        let arms_open = find_head_body_brace(self.lex, start + 1, end, false)
-            .ok_or_else(|| self.err_at(start, "expected `{ ... }` arms for `match`"))?;
-        if arms_open <= start + 1 {
-            return Err(self.err_at(start, "missing scrutinee expression after `match`"));
-        }
-        let scrutinee = self.expr_span(start + 1, arms_open);
-        let arms_close = self.lex.close(arms_open);
-        let mut arms = Vec::new();
-        let mut pos = arms_open + 1;
-
-        while pos < arms_close {
-            if self.lex.is_punct(pos, b',') {
-                pos += 1;
-                continue;
-            }
-            let arm_start = pos;
-            let arrow = find_fat_arrow(self.lex, pos, arms_close)
-                .ok_or_else(|| self.err_at(pos, "expected `=>` in `match` arm"))?;
-            let (pat, guard) = self.split_match_pat_guard(arm_start, arrow)?;
-            let body_start = arrow + 2;
-            if body_start >= arms_close {
-                return Err(self.err_at(arrow, "missing body after `=>` in `match` arm"));
-            }
-            let (body, next) = if self.lex.is_punct(body_start, b'{') {
-                let close = self.lex.close(body_start);
-                let bspan = ByteSpan::new(
-                    self.lex.tokens[body_start].end,
-                    self.lex.tokens[close].start,
-                );
-                let block = self.parse_block_range(body_start + 1, close, bspan)?;
-                (block, close + 1)
-            } else {
-                let (node, next) = self.parse_node(body_start, arms_close)?;
-                let nspan = node.span();
-                (
-                    ViewBlock {
-                        children: vec![node],
-                        span: nspan,
-                    },
-                    next,
-                )
-            };
-            let arm_span = self.lex.range_span(arm_start, next);
-            arms.push(MatchArm {
-                pat,
-                guard,
-                body,
-                span: arm_span,
-            });
-            pos = next;
-            if pos < arms_close && self.lex.is_punct(pos, b',') {
-                pos += 1;
-            }
-        }
-
-        let span = ByteSpan::new(
-            self.lex.tokens[start].start,
-            self.lex.tokens[arms_close].end,
-        );
-        Ok((
-            MatchNode {
-                scrutinee,
-                arms,
-                span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
-            },
-            arms_close + 1,
-        ))
-    }
-
-    fn split_match_pat_guard(
-        &self,
-        start: usize,
-        arrow: usize,
-    ) -> Result<(ExprSpan, Option<ExprSpan>), SyntaxError> {
-        if start >= arrow {
-            return Err(self.err_at(start, "empty pattern in `match` arm"));
-        }
-        let mut cur = start;
-        while cur < arrow {
-            if self.lex.is_ident(cur, "if") {
-                if cur + 1 >= arrow {
-                    return Err(self.err_at(cur, "empty `if` guard in `match` arm"));
-                }
-                return Ok((
-                    self.expr_span(start, cur),
-                    Some(self.expr_span(cur + 1, arrow)),
-                ));
-            }
-            cur = self.lex.step_over(cur);
-        }
-        Ok((self.expr_span(start, arrow), None))
-    }
-
-    fn parse_for(&mut self, start: usize, end: usize) -> Result<(ForNode, usize), SyntaxError> {
-        let mut in_tok = start + 1;
-        while in_tok < end && !self.lex.is_ident(in_tok, "in") {
-            in_tok = self.lex.step_over(in_tok);
-        }
-        if in_tok >= end {
-            return Err(self.err_at(start, "expected `in` keyword in `for` loop"));
-        }
-        if in_tok <= start + 1 {
-            return Err(self.err_at(start, "missing pattern before `in` in `for` loop"));
-        }
-        let pat = self.expr_span(start + 1, in_tok);
-        let iter_start = in_tok + 1;
-        let body_open = find_head_body_brace(self.lex, iter_start, end, true)
-            .ok_or_else(|| self.err_at(start, "expected `{ ... }` body for `for` loop"))?;
-        if body_open <= iter_start {
-            return Err(self.err_at(in_tok, "missing iterator expression after `in`"));
-        }
-
-        let mut key_tok = None;
-        let mut cur = iter_start;
-        while cur < body_open {
-            if self.lex.is_ident(cur, "key")
-                && !(cur > iter_start
-                    && (self.lex.is_punct(cur - 1, b'.') || self.lex.is_punct(cur - 1, b':')))
-            {
-                key_tok = Some(cur);
-                break;
-            }
-            cur = self.lex.step_over(cur);
-        }
-        let (iter, key) = match key_tok {
-            Some(kt) => {
-                if kt <= iter_start {
-                    return Err(self.err_at(kt, "missing iterator expression before `key`"));
-                }
-                if kt + 1 >= body_open {
-                    return Err(self.err_at(kt, "missing key expression after `key`"));
-                }
-                (
-                    self.expr_span(iter_start, kt),
-                    Some(self.expr_span(kt + 1, body_open)),
-                )
-            }
-            None => (self.expr_span(iter_start, body_open), None),
-        };
-
-        let body_close = self.lex.close(body_open);
-        let body_span = ByteSpan::new(
-            self.lex.tokens[body_open].end,
-            self.lex.tokens[body_close].start,
-        );
-        let body = self.parse_block_range(body_open + 1, body_close, body_span)?;
-        let span = ByteSpan::new(
-            self.lex.tokens[start].start,
-            self.lex.tokens[body_close].end,
-        );
-        Ok((
-            ForNode {
-                pat,
-                iter,
-                key,
-                body,
-                span,
-                path: Vec::new(),
-                anchor: AnchorKey::NONE,
-            },
-            body_close + 1,
-        ))
-    }
 }

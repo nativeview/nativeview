@@ -70,7 +70,7 @@ pub(super) fn diff_direct_root_args(
     for arg in old_args {
         let bits = match arg {
             ViewArg::Named { name, .. } => lookup_view_direct_spec(name).map_or(0, |s| s.bits),
-            ViewArg::Positional(_) => 0,
+            ViewArg::Positional { .. } => 0,
         };
         direct_bits_by_arg.push(bits);
         all_direct_bits |= bits;
@@ -88,7 +88,28 @@ pub(super) fn diff_direct_root_args(
 
     for (idx, (old_arg, new_arg)) in old_args.iter().zip(new_args.iter()).enumerate() {
         match (old_arg, new_arg) {
-            (ViewArg::Positional(old_expr), ViewArg::Positional(new_expr)) => {
+            (
+                ViewArg::Positional {
+                    attrs: old_attrs,
+                    value: old_expr,
+                },
+                ViewArg::Positional {
+                    attrs: new_attrs,
+                    value: new_expr,
+                },
+            ) => {
+                if old_attrs.len() != new_attrs.len()
+                    || !old_attrs
+                        .iter()
+                        .zip(new_attrs.iter())
+                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                {
+                    return Err(format!(
+                        "argument attribute changed on `{}` (line {})",
+                        new_el.tag_name(),
+                        ctx.new_line(new_expr.span.start)
+                    ));
+                }
                 if ctx.exprs_token_equal(call_idx, old_expr.span, new_expr.span) {
                     continue;
                 }
@@ -104,16 +125,30 @@ pub(super) fn diff_direct_root_args(
             }
             (
                 ViewArg::Named {
+                    attrs: old_attrs,
                     name: old_name,
                     value: old_expr,
                     ..
                 },
                 ViewArg::Named {
+                    attrs: new_attrs,
                     name: new_name,
                     value: new_expr,
                     ..
                 },
             ) => {
+                if old_attrs.len() != new_attrs.len()
+                    || !old_attrs
+                        .iter()
+                        .zip(new_attrs.iter())
+                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                {
+                    return Err(format!(
+                        "argument attribute changed on `{}` (line {})",
+                        new_el.tag_name(),
+                        ctx.new_line(new_expr.span.start)
+                    ));
+                }
                 if old_name != new_name {
                     return Err(format!(
                         "argument name changed `{old_name}` -> `{new_name}` on `{}` (line {})",

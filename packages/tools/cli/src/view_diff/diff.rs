@@ -125,13 +125,33 @@ pub fn diff_view_source(
                 reason: "view! ordinal alignment changed".to_owned(),
             };
         }
-        if let Err(reason) = diff_block(
-            &mut ctx,
-            call_idx,
-            &old_calls[call_idx].root,
-            &new_calls[call_idx].root,
-        ) {
-            return ViewDiffOutcome::NeedsRebuild { reason };
+        match (&old_calls[call_idx].body, &new_calls[call_idx].body) {
+            (Ok(old_root), Ok(new_root)) => {
+                if let Err(reason) = diff_block(&mut ctx, call_idx, old_root, new_root) {
+                    return ViewDiffOutcome::NeedsRebuild { reason };
+                }
+            }
+            (Err(_), Err(_)) => {
+                if !ctx.exprs_token_equal(
+                    call_idx,
+                    old_calls[call_idx].body_span,
+                    new_calls[call_idx].body_span,
+                ) {
+                    return ViewDiffOutcome::NeedsRebuild {
+                        reason: "unparsed view! block changed".to_owned(),
+                    };
+                }
+            }
+            (Err(err), Ok(_)) => {
+                return ViewDiffOutcome::NeedsRebuild {
+                    reason: format!("baseline view! parse error: {err}"),
+                };
+            }
+            (Ok(_), Err(err)) => {
+                return ViewDiffOutcome::NeedsRebuild {
+                    reason: format!("view! parse error: {err}"),
+                };
+            }
         }
     }
 
@@ -446,21 +466,45 @@ fn verify_composite_args_unchanged(
     };
     for (old_arg, new_arg) in old_args.iter().zip(new_args.iter()) {
         let same = match (old_arg, new_arg) {
-            (ViewArg::Positional(oe), ViewArg::Positional(ne)) => {
-                ctx.exprs_token_equal(call_idx, oe.span, ne.span)
+            (
+                ViewArg::Positional {
+                    attrs: oa,
+                    value: oe,
+                },
+                ViewArg::Positional {
+                    attrs: na,
+                    value: ne,
+                },
+            ) => {
+                oa.len() == na.len()
+                    && oa
+                        .iter()
+                        .zip(na.iter())
+                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                    && ctx.exprs_token_equal(call_idx, oe.span, ne.span)
             }
             (
                 ViewArg::Named {
+                    attrs: oa,
                     name: on,
                     value: ov,
                     ..
                 },
                 ViewArg::Named {
+                    attrs: na,
                     name: nn,
                     value: nv,
                     ..
                 },
-            ) => on == nn && ctx.exprs_token_equal(call_idx, ov.span, nv.span),
+            ) => {
+                oa.len() == na.len()
+                    && oa
+                        .iter()
+                        .zip(na.iter())
+                        .all(|(a, b)| ctx.exprs_token_equal(call_idx, *a, *b))
+                    && on == nn
+                    && ctx.exprs_token_equal(call_idx, ov.span, nv.span)
+            }
             _ => false,
         };
         if !same {

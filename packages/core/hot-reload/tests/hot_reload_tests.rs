@@ -159,8 +159,13 @@ fn stale_generation_isolation_when_node_is_recycled() {
     assert_eq!(old_node.index(), new_node.index());
     assert_ne!(old_node.generation(), new_node.generation());
 
-    // Registering new_node under key_new must not be disrupted by unbinding stale old_node.
+    // Registering new_node under key_new must evict stale old_node from key_old's bucket AND
+    // must not be disrupted by a subsequent unbind_node(old_node).
     index.register_anchor(new_node, key_new);
+    assert!(
+        index.nodes_for(key_old).is_empty(),
+        "recycled slot re-registration must evict stale owner from key_old"
+    );
     index.unbind_node(old_node);
     assert_eq!(index.anchor_of(new_node), Some(key_new));
 
@@ -344,4 +349,173 @@ fn inline_nodes_stays_inline_for_two_and_spills_on_third() {
     assert_eq!(nodes.as_slice(), &[n3, n2]);
     assert_eq!(nodes.swap_remove(1), None);
     assert_eq!(nodes.as_slice(), &[n3]);
+}
+
+#[test]
+fn recycled_slot_eviction_updates_swap_removed_sibling_reverse_slot() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut index = HotPatchIndex::new();
+
+    let key_old = AnchorKey::new(1001);
+    let key_new = AnchorKey::new(2002);
+
+    let (old_first, sibling) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    index.register_anchor(old_first, key_old);
+    index.register_anchor(sibling, key_old);
+    assert_eq!(index.nodes_for(key_old), &[old_first, sibling]);
+
+    // Destroy old_first WITHOUT unbind_node, then recycle its slot into new_node.
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[sibling]);
+        tx.remove(old_first);
+        tx.commit_into(&mut changes);
+    }
+    let recycled = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[sibling, n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(recycled.index(), old_first.index());
+    assert_ne!(recycled.generation(), old_first.generation());
+
+    // Registering recycled under key_new must evict old_first from key_old and fix sibling's slot.
+    index.register_anchor(recycled, key_new);
+    assert_eq!(index.nodes_for(key_old), &[sibling]);
+    assert_eq!(index.nodes_for(key_new), &[recycled]);
+
+    // Sibling's reverse slot must now be 0, so unbinding sibling empties key_old cleanly.
+    index.unbind_node(sibling);
+    assert!(index.nodes_for(key_old).is_empty());
+    assert_eq!(index.bound_node_count(), 1);
+}
+
+#[test]
+fn keyed_anchor_text_patch_for_unmounted_target_touches_zero_unrelated_nodes() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut index = HotPatchIndex::new();
+
+    let key_target = AnchorKey::new(0xA11C_E001);
+    let key_other = AnchorKey::new(0xB0B0_0002);
+
+    let (target, unrelated) = {
+        let mut tx = store.tx();
+        let t = tx.create();
+        let u = tx.create();
+        tx.edit::<TextContent>(t).text("Save");
+        tx.edit::<TextContent>(u).text("Save");
+        tx.set_children(NodeId::ROOT, &[t, u]);
+        tx.commit_into(&mut changes);
+        (t, u)
+    };
+    index.register_anchor(target, key_target);
+    index.register_anchor(unrelated, key_other);
+
+    // Unmount target; unrelated node still carries identical text "Save".
+    index.unbind_node(target);
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[unrelated]);
+        tx.remove(target);
+        tx.commit_into(&mut changes);
+    }
+
+    let keyed_patch = HotPatchMsg::TemplatePatch {
+        generation: 1,
+        template_key: key_target.raw(),
+        node_path: vec![],
+        target_test_id: None,
+        row_patch_words: vec![],
+        text_updates: vec![],
+        text_replacements: vec![("Save".into(), "Saved!".into())],
+    };
+    {
+        let mut tx = store.tx();
+        assert!(
+            !apply_hot_patch_now(&mut index, &mut tx, &keyed_patch),
+            "keyed patch for unmounted anchor must return false"
+        );
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        store.try_row::<TextContent>(unrelated).expect("u").text(),
+        "Save",
+        "keyed patch for unmounted anchor must touch 0 unrelated nodes"
+    );
+}
+
+#[test]
+fn pending_queue_overflow_is_sticky_until_clear() {
+    let mut queue = PendingHotPatchQueue::new();
+    let key = AnchorKey::new(42);
+    let small = HotPatchMsg::TemplatePatch {
+        generation: 1,
+        template_key: key.raw(),
+        node_path: vec![],
+        target_test_id: None,
+        row_patch_words: vec![],
+        text_updates: vec![],
+        text_replacements: vec![("a".into(), "b".into())],
+    };
+    let huge = HotPatchMsg::TemplatePatch {
+        generation: 2,
+        template_key: key.raw(),
+        node_path: vec![],
+        target_test_id: None,
+        row_patch_words: vec![],
+        text_updates: vec![],
+        text_replacements: vec![("a".into(), "x".repeat(MAX_QUEUE_ARENA_BYTES + 1))],
+    };
+
+    assert!(queue.push(&small));
+    assert!(!queue.is_overflowed());
+    assert!(!queue.push(&huge), "huge patch must trip overflow");
+    assert!(queue.is_overflowed());
+    assert_eq!(queue.len(), 1);
+
+    // Subsequent small patch that fits the cap MUST still be rejected so patches never apply out of order.
+    assert!(
+        !queue.push(&small),
+        "sticky overflow must reject subsequent small patches until clear()"
+    );
+    assert_eq!(queue.len(), 1);
+
+    queue.clear();
+    assert!(!queue.is_overflowed());
+    assert!(queue.push(&small), "clear() must reset sticky overflow state");
+    assert_eq!(queue.len(), 1);
+}
+
+#[test]
+fn unbind_node_demotes_oversized_empty_heap_bucket_to_inline() {
+    let mut index = HotPatchIndex::new();
+    let key = AnchorKey::new(999);
+    let nodes: Vec<NodeId> = (1..=64).map(|i| NodeId::new(i, 1)).collect();
+    for &n in &nodes {
+        index.register_anchor(n, key);
+    }
+    assert!(index.bucket_capacity(key) >= 64);
+
+    for &n in &nodes {
+        index.unbind_node(n);
+    }
+    assert!(index.nodes_for(key).is_empty());
+    assert_eq!(
+        index.bucket_capacity(key),
+        2,
+        "empty heap bucket with capacity > 32 must demote back to inline"
+    );
 }

@@ -68,11 +68,10 @@ pub(crate) fn apply_hot_patch_inner<'a>(
             matched_any =
                 apply_text_replacements_on_candidates(index, tx, text_replacements_len, &text_replacement_at);
         }
-        // Unkeyed / untargeted exact text replacement fallback when no live anchor or test_id exists.
-        if !matched_any
-            && target_test_id.is_none()
-            && (anchor_key.is_none() || !has_any_live_anchor(index, tx.store(), anchor_key))
-        {
+        // Unkeyed / untargeted exact text replacement fallback ONLY when neither `anchor_key`
+        // nor `target_test_id` was supplied. A keyed patch whose target is currently unmounted
+        // must never spray unrelated live nodes.
+        if !matched_any && anchor_key.is_none() && target_test_id.is_none() {
             collect_all_live_into_candidates(index, tx.store());
             matched_any =
                 apply_text_replacements_on_candidates(index, tx, text_replacements_len, &text_replacement_at);
@@ -128,14 +127,6 @@ pub(crate) fn apply_hot_patch_inner<'a>(
     }
 
     changed
-}
-
-#[inline]
-fn has_any_live_anchor(index: &HotPatchIndex, store: &NodeStore, key: AnchorKey) -> bool {
-    index
-        .anchors
-        .get(&key)
-        .is_some_and(|nodes| nodes.as_slice().iter().any(|&nid| store.is_live(nid)))
 }
 
 /// Resolves target [`NodeId`]s directly via O(1) [`AnchorKey`] lookup (zero `node_path` suffix

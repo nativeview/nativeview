@@ -12,6 +12,7 @@ categories = ["gui"]
 
 [dependencies]
 nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-hash = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }

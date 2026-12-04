@@ -1,94 +1,12 @@
-//! Deterministic `XXH64` [`AnchorKey`] computation and Tier-1 direct-root patchable allowlist.
+//! Deterministic `XXH64` [`AnchorKey`] computation, canonical workspace path normalization,
+//! and Tier-1 direct-root patchable allowlist.
 
-use core::fmt;
-
-use nativeview_hash::Xxh64Hasher;
-
-/// Collision-free 64-bit `XXH64` anchor identity for a `view!` AST node:
-/// `xxh64(normalized_rel_file \0 ordinal_le \0 static_ast_path_u16_le)` (`0 -> 1`).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct AnchorKey(pub u64);
-
-impl AnchorKey {
-    /// Sentinel value representing no anchor key.
-    pub const NONE: Self = Self(0);
-
-    #[inline]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    #[inline]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn is_none(self) -> bool {
-        self.0 == 0
-    }
-
-    /// Computes the canonical `AnchorKey` for `(rel_file, ordinal, static_ast_path)` with zero
-    /// heap allocations.
-    ///
-    /// Normalizes Windows `\` separators to `/` and strips leading `./` or `.\` segments so
-    /// compile-time `view!` macro anchors and `nv dev` (`view_diff`) always agree across OSes.
-    /// Never returns `AnchorKey::NONE` (`0` maps to `1`).
-    #[inline]
-    pub fn compute(rel_file: &str, ordinal: u32, static_ast_path: &[u16]) -> Self {
-        compute_anchor_key(rel_file, ordinal, static_ast_path)
-    }
-}
-
-impl From<u64> for AnchorKey {
-    #[inline]
-    fn from(raw: u64) -> Self {
-        Self(raw)
-    }
-}
-
-impl From<AnchorKey> for u64 {
-    #[inline]
-    fn from(key: AnchorKey) -> Self {
-        key.0
-    }
-}
-
-impl fmt::Display for AnchorKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "AnchorKey(0x{:016x})", self.0)
-    }
-}
+pub use nativeview_hash::AnchorKey;
 
 /// Computes the canonical `AnchorKey = xxh64(rel_file \0 ordinal_le \0 static_ast_path)` (`0 -> 1`).
+#[inline]
 pub fn compute_anchor_key(rel_file: &str, ordinal: u32, static_ast_path: &[u16]) -> AnchorKey {
-    let mut h = Xxh64Hasher::new(0);
-    let mut bytes = rel_file.as_bytes();
-    while bytes.len() >= 2 && bytes[0] == b'.' && (bytes[1] == b'/' || bytes[1] == b'\\') {
-        bytes = &bytes[2..];
-    }
-    let mut seg_start = 0usize;
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'\\' {
-            if seg_start < i {
-                h.update(&bytes[seg_start..i]);
-            }
-            h.update(b"/");
-            seg_start = i + 1;
-        }
-    }
-    if seg_start < bytes.len() {
-        h.update(&bytes[seg_start..]);
-    }
-    h.update(b"\0");
-    h.update_u32(ordinal);
-    h.update(b"\0");
-    for &step in static_ast_path {
-        h.update(&step.to_le_bytes());
-    }
-    let digest = h.digest();
-    AnchorKey(if digest == 0 { 1 } else { digest })
+    AnchorKey::compute(rel_file, ordinal, static_ast_path)
 }
 
 /// Normalizes a relative source path to forward slashes without leading `./` segments.
@@ -98,6 +16,53 @@ pub fn normalize_rel_file(raw: &str) -> String {
         s = rest.to_owned();
     }
     s
+}
+
+/// Canonicalizes `path` relative to `workspace_root` using `/` separators, stripping optional
+/// Windows `\\?\` verbatim prefixes and leading `./` segments so `view-macros` and `cli/view_diff`
+/// always produce identical relative paths for [`AnchorKey`] hashing across OSes.
+pub fn workspace_rel_file(path: &str, workspace_root: &str) -> String {
+    let norm_path = strip_verbatim_prefix(&path.replace('\\', "/")).to_owned();
+    let norm_root = strip_verbatim_prefix(&workspace_root.replace('\\', "/"))
+        .trim_end_matches('/')
+        .to_owned();
+    let stripped = if norm_root.is_empty() {
+        norm_path.as_str()
+    } else if paths_prefix_match(&norm_path, &norm_root) {
+        let rest = &norm_path[norm_root.len()..];
+        if rest.is_empty() {
+            ""
+        } else if let Some(after_slash) = rest.strip_prefix('/') {
+            after_slash
+        } else {
+            norm_path.as_str()
+        }
+    } else {
+        norm_path.as_str()
+    };
+    normalize_rel_file(stripped)
+}
+
+fn strip_verbatim_prefix(s: &str) -> &str {
+    s.strip_prefix("//?/").unwrap_or(s)
+}
+
+fn paths_prefix_match(path: &str, root: &str) -> bool {
+    if path.len() < root.len() {
+        return false;
+    }
+    let prefix = &path[..root.len()];
+    if prefix == root {
+        return true;
+    }
+    // Handle Windows drive-letter casing differences (`C:/...` vs `c:/...`).
+    let pb = prefix.as_bytes();
+    let rb = root.as_bytes();
+    pb.len() >= 2
+        && pb[1] == b':'
+        && rb[1] == b':'
+        && pb[0].eq_ignore_ascii_case(&rb[0])
+        && pb[1..] == rb[1..]
 }
 
 /// Exact Tier-1 direct-root patchable tag allowlist.

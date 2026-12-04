@@ -1,6 +1,7 @@
 //! String literal unescaping and interpolation analyzer distinguishing static literals,
 //! reactive interpolations, and local eager formatting.
 
+use crate::lexer::Lex;
 use crate::SyntaxError;
 
 /// Syntactic shape of one `{...}` interpolation expression inside a `view!` string literal.
@@ -32,14 +33,82 @@ pub struct InterpSlot {
 
 impl InterpSlot {
     /// Returns `true` when `expr` syntactically invokes a reactive read accessor (`.get()`,
-    /// `.read()`, `.with(`, `.with_view(`, or `.borrow()`).
+    /// `.read()`, `.try_read()`, `.with(`, `.with_view(`, or `.borrow()`) on token sequences,
+    /// ignoring string/char literals and comments.
     pub fn has_reactive_read_call(&self) -> bool {
-        let compact: String = self.expr.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains(".get()")
-            || compact.contains(".read()")
-            || compact.contains(".with(")
-            || compact.contains(".with_view(")
+        let Ok(lex) = Lex::tokenize(&self.expr) else {
+            return false;
+        };
+        lex_has_reactive_read_call(&lex)
     }
+}
+
+fn lex_has_reactive_read_call(lex: &Lex<'_>) -> bool {
+    let n = lex.len();
+    for i in 0..n {
+        if !lex.is_punct(i, b'.') || i + 2 >= n {
+            continue;
+        }
+        let Some(method) = lex.ident(i + 1) else {
+            continue;
+        };
+        if !lex.is_punct(i + 2, b'(') {
+            continue;
+        }
+        match method {
+            "get" | "read" | "try_read" | "borrow" => {
+                if lex.close(i + 2) == i + 3 {
+                    return true;
+                }
+            }
+            "with" | "with_view" => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_rust_keyword(ident: &str) -> bool {
+    matches!(
+        ident,
+        "as" | "async"
+            | "await"
+            | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "dyn"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+    )
 }
 
 /// Segment of an [`InterpolatedString`].
@@ -82,7 +151,8 @@ impl InterpolatedString {
     /// (such as `Signal`, `ReadSignal`, `Memo`, `FieldSignal`, `CopyProp`, `SharedSignal`).
     ///
     /// A string is [`InterpClassification::Reactive`] if any slot invokes a reactive read method
-    /// (`.get()`, `.read()`, `.with(...)`, `.with_view(...)`) OR references an identifier where
+    /// (`.get()`, `.read()`, `.try_read()`, `.with(...)`, `.with_view(...)`, `.borrow()`) OR
+    /// references any non-keyword identifier (not preceded by `.` or `::`) where
     /// `is_reactive_ident(ident)` returns `true`; otherwise [`InterpClassification::LocalFormat`].
     pub fn classify_with_reactive(
         &self,
@@ -91,10 +161,28 @@ impl InterpolatedString {
         let mut saw_slot = false;
         for slot in self.slots() {
             saw_slot = true;
-            if slot.has_reactive_read_call() {
-                return InterpClassification::Reactive;
-            }
-            if let Some(root) = slot.ident_root.as_deref()
+            if let Ok(lex) = Lex::tokenize(&slot.expr) {
+                if lex_has_reactive_read_call(&lex) {
+                    return InterpClassification::Reactive;
+                }
+                for i in 0..lex.len() {
+                    let Some(ident) = lex.ident(i) else {
+                        continue;
+                    };
+                    if is_rust_keyword(ident) {
+                        continue;
+                    }
+                    if i > 0 && lex.is_punct(i - 1, b'.') {
+                        continue;
+                    }
+                    if i >= 2 && lex.is_punct(i - 1, b':') && lex.is_punct(i - 2, b':') {
+                        continue;
+                    }
+                    if is_reactive_ident(ident) {
+                        return InterpClassification::Reactive;
+                    }
+                }
+            } else if let Some(root) = slot.ident_root.as_deref()
                 && is_reactive_ident(root)
             {
                 return InterpClassification::Reactive;
@@ -256,7 +344,8 @@ pub fn analyze_unescaped_template(s: &str) -> Result<StringAnalysis, SyntaxError
     }))
 }
 
-/// Unescapes a Rust normal (`"..."`) or raw (`r#"..."#`) string literal into its runtime value.
+/// Unescapes a Rust normal (`"..."`) or raw (`r#"..."#`) string literal into its runtime value,
+/// normalizing bare `\r\n` line endings to `\n` per the Rust Reference.
 pub fn unescape_rust_string(raw: &str, is_raw: bool) -> Result<String, SyntaxError> {
     if is_raw {
         let open = raw
@@ -268,19 +357,33 @@ pub fn unescape_rust_string(raw: &str, is_raw: bool) -> Result<String, SyntaxErr
         if close <= open {
             return Err(SyntaxError::new(0, "unterminated raw string literal"));
         }
-        return Ok(raw[open + 1..close].to_owned());
+        let body = &raw[open + 1..close];
+        return Ok(if body.contains("\r\n") {
+            body.replace("\r\n", "\n")
+        } else {
+            body.to_owned()
+        });
     }
     let inner = raw
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .ok_or_else(|| SyntaxError::new(0, "unterminated string literal"))?;
     if !inner.contains('\\') {
-        return Ok(inner.to_owned());
+        return Ok(if inner.contains("\r\n") {
+            inner.replace("\r\n", "\n")
+        } else {
+            inner.to_owned()
+        });
     }
 
     let mut out = String::with_capacity(inner.len());
     let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
+        if c == '\r' && chars.peek() == Some(&'\n') {
+            chars.next();
+            out.push('\n');
+            continue;
+        }
         if c != '\\' {
             out.push(c);
             continue;
@@ -352,22 +455,16 @@ fn find_matching_interp_close(s: &str, start: usize) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut i = start;
     let mut depth = 1u32;
-    let mut in_str = false;
     while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
+        match Lex::try_skip_literal(bytes, i) {
+            Ok(Some(end)) => {
+                i = end;
                 continue;
             }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
+            Err(_) => return None,
+            Ok(None) => {}
         }
-        match b {
-            b'"' => in_str = true,
+        match bytes[i] {
             b'{' => depth += 1,
             b'}' => {
                 depth -= 1;
@@ -422,29 +519,24 @@ fn parse_interp_slot(inner: &str, offset: usize) -> Result<InterpSlot, SyntaxErr
     })
 }
 
-/// Splits `expr:spec` on the first depth-0 single `:` (ignoring `::` path separators and strings).
+/// Splits `expr:spec` on the first depth-0 single `:` (ignoring `::` path separators, normal/raw
+/// strings, and character literals).
 fn split_format_spec(inner: &str) -> (&str, Option<&str>) {
     let bytes = inner.as_bytes();
     let mut i = 0usize;
     let mut paren = 0u32;
     let mut bracket = 0u32;
     let mut brace = 0u32;
-    let mut in_str = false;
     while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if b == b'\\' {
-                i += 2;
+        match Lex::try_skip_literal(bytes, i) {
+            Ok(Some(end)) => {
+                i = end;
                 continue;
             }
-            if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
+            Err(_) => return (inner, None),
+            Ok(None) => {}
         }
-        match b {
-            b'"' => in_str = true,
+        match bytes[i] {
             b'(' => paren += 1,
             b')' => paren = paren.saturating_sub(1),
             b'[' => bracket += 1,

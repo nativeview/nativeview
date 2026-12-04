@@ -5,10 +5,11 @@
 //! dependencies and preserving 0 heap allocations on plain fixed-color styles.
 
 use std::any::Any;
+use std::sync::Arc;
 
 use nativeview_store::{NodeId, Transaction};
 
-use crate::mask::color_channels_from_style_mask;
+use crate::override_mask::color_channels_from_style_mask;
 use crate::TypedStyle;
 
 /// Core color-channel bitmask: background color (`Visual::background`).
@@ -37,9 +38,11 @@ pub const STYLE_COLOR_BORDER: u8 = 1 << 2;
 /// (`STYLE_COLOR_*`) from the node's [`crate::StyleOverrideMask`]. Extensions must leave every
 /// overridden channel untouched on the node so reactive style updates/clears never clobber
 /// standalone fast-lane modifiers (e.g. `.bg(...)` or `.bg_adaptive(...)`).
-pub trait StyleExtension: Any + core::fmt::Debug {
-    /// Clones the concrete extension into a new boxed trait object.
-    fn clone_box(&self) -> Box<dyn StyleExtension>;
+pub trait StyleExtension: Any + core::fmt::Debug + Send + Sync {
+    /// Clones the concrete extension into a freshly allocated `Arc<dyn StyleExtension>`
+    /// (invoked only on copy-on-write mutation when shared; [`TypedStyle::clone`] performs
+    /// zero heap allocations via `Arc::clone`).
+    fn clone_arc(&self) -> Arc<dyn StyleExtension>;
 
     /// Structural equality against another boxed extension.
     fn eq_ext(&self, other: &dyn StyleExtension) -> bool;
@@ -79,21 +82,34 @@ pub trait StyleExtension: Any + core::fmt::Debug {
     fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId, override_color_channels: u8);
 }
 
-/// Thin cloneable, comparable wrapper around `Box<dyn StyleExtension>`.
+/// Thin cloneable, comparable wrapper around `Arc<dyn StyleExtension>`.
+///
+/// Cloning a [`TypedStyle`] carrying a [`StyleExtension`] increments the `Arc` refcount with
+/// **0 heap allocations**; mutating a shared extension clones copy-on-write via [`Self::make_mut`].
 #[derive(Debug)]
-pub(crate) struct StyleExtensionBox(pub(crate) Box<dyn StyleExtension>);
+pub(crate) struct StyleExtensionBox(pub(crate) Arc<dyn StyleExtension>);
+
+impl StyleExtensionBox {
+    #[inline]
+    pub(crate) fn make_mut(&mut self) -> &mut dyn StyleExtension {
+        if Arc::strong_count(&self.0) > 1 || Arc::weak_count(&self.0) > 0 {
+            self.0 = self.0.clone_arc();
+        }
+        Arc::get_mut(&mut self.0).unwrap_or_else(|| unreachable!())
+    }
+}
 
 impl Clone for StyleExtensionBox {
     #[inline]
     fn clone(&self) -> Self {
-        Self(self.0.clone_box())
+        Self(Arc::clone(&self.0))
     }
 }
 
 impl PartialEq for StyleExtensionBox {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ext(other.0.as_ref())
+        Arc::ptr_eq(&self.0, &other.0) || self.0.eq_ext(other.0.as_ref())
     }
 }
 
@@ -126,18 +142,18 @@ impl TypedStyle {
             .as_ref()
             .is_none_or(|b| b.0.as_any().downcast_ref::<T>().is_none());
         if needs_insert {
-            self.extension = Some(StyleExtensionBox(Box::new(T::default())));
+            self.extension = Some(StyleExtensionBox(Arc::new(T::default())));
         }
         self.extension
             .as_mut()
-            .and_then(|b| b.0.as_any_mut().downcast_mut::<T>())
+            .and_then(|b| b.make_mut().as_any_mut().downcast_mut::<T>())
             .unwrap_or_else(|| unreachable!())
     }
 
     #[inline]
     pub(crate) fn clear_extension_color_channels(&mut self, channels: u8) {
         if let Some(ref mut ext) = self.extension
-            && !ext.0.clear_color_channels(channels)
+            && !ext.make_mut().clear_color_channels(channels)
         {
             self.extension = None;
         }
@@ -151,12 +167,12 @@ impl TypedStyle {
         let channels = color_channels_from_style_mask(other_sm);
         match (&mut self.extension, &other.extension) {
             (Some(dst), Some(src)) => {
-                if !dst.0.merge_from(Some(src.0.as_ref()), channels) {
+                if !dst.make_mut().merge_from(Some(src.0.as_ref()), channels) {
                     self.extension = None;
                 }
             }
             (Some(dst), None) => {
-                if !dst.0.merge_from(None, channels) {
+                if !dst.make_mut().merge_from(None, channels) {
                     self.extension = None;
                 }
             }

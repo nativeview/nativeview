@@ -17,15 +17,23 @@ use nativeview_tables::tables::{
 
 use crate::builders::PendingStylePatch;
 use crate::mask::{
-    StyleOverrideMask, E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
-    E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS,
-    E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
-    E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
-    E_PAD_INLINE_START, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
-    L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
-    L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
-    L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
+    E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
+    E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_POSITION,
+    E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP,
+    L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
+    L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
+    L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
+    S_OPACITY, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+};
+use crate::override_mask::{
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
+    OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::{pack_media_query, TypedStyle};
 
@@ -39,12 +47,13 @@ impl TypedStyle {
         layers: u8,
         overrides: Option<&StyleOverrideMask>,
     ) {
-        self.apply_style_layers_with_prev(None, tx, node, layers, overrides);
+        self.apply_style_layers_with_prev(None, None, tx, node, layers, overrides);
     }
 
     fn apply_style_layers_with_prev(
         &self,
         prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
         tx: &mut Transaction<'_>,
         node: NodeId,
         layers: u8,
@@ -54,10 +63,10 @@ impl TypedStyle {
             self.apply_layout_layer(tx, node, overrides);
         }
         if layers & nativeview_tables::STYLE_LAYER_VISUAL != 0 {
-            self.apply_visual_layer(prev, tx, node, overrides);
+            self.apply_visual_layer(prev, prev_overrides, tx, node, overrides);
         }
         if layers & nativeview_tables::STYLE_LAYER_TYPOGRAPHY != 0 {
-            self.apply_typography_layer(prev, tx, node, overrides);
+            self.apply_typography_layer(prev, prev_overrides, tx, node, overrides);
         }
     }
 
@@ -69,8 +78,18 @@ impl TypedStyle {
     ) {
         let ov_lm = overrides.map_or(0, |o| o.layout.bits());
         let ov_em = overrides.map_or(0, |o| o.layout_ext.bits());
-        let lm = self.layout_mask.bits() & !ov_lm;
-        if lm != 0 || self.flex_wrap.is_some() {
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+
+        let mut lm = self.layout_mask.bits() & !ov_lm;
+        if ov_em & E_PAD_INLINE_START != 0 { lm &= !L_PAD_LEFT; }
+        if ov_em & E_PAD_INLINE_END != 0 { lm &= !L_PAD_RIGHT; }
+        if ov_em & E_MAR_INLINE_START != 0 { lm &= !L_MAR_LEFT; }
+        if ov_em & E_MAR_INLINE_END != 0 { lm &= !L_MAR_RIGHT; }
+        if (ov_em & (E_ROW_GAP | E_COL_GAP)) == (E_ROW_GAP | E_COL_GAP) {
+            lm &= !L_GAP;
+        }
+        let write_wrap = self.flex_wrap.filter(|_| ov_extra & OVERRIDE_FLEX_WRAP == 0);
+        if lm != 0 || write_wrap.is_some() {
             let l = &self.layout;
             let mut row = tx.edit::<Layout>(node);
             if lm & L_WIDTH != 0 { row = row.width(dim_to_length(l.width)); }
@@ -87,12 +106,8 @@ impl TypedStyle {
             if lm & L_FLEX_SHRINK != 0 { row = row.flex_shrink(l.flex_shrink); }
             if lm & L_GAP != 0 {
                 let g = Length::points(l.gap);
-                if ov_em & E_ROW_GAP == 0 {
-                    row = row.row_gap(g);
-                }
-                if ov_em & E_COL_GAP == 0 {
-                    row = row.column_gap(g);
-                }
+                if ov_em & E_ROW_GAP == 0 { row = row.row_gap(g); }
+                if ov_em & E_COL_GAP == 0 { row = row.column_gap(g); }
             }
             if lm & L_PAD_TOP != 0 { row = row.padding_top(Length::points(l.padding.top)); }
             if lm & L_PAD_RIGHT != 0 { row = row.padding_right(Length::points(l.padding.right)); }
@@ -102,87 +117,67 @@ impl TypedStyle {
             if lm & L_MAR_RIGHT != 0 { row = row.margin_right(Length::points(l.margin.right)); }
             if lm & L_MAR_BOTTOM != 0 { row = row.margin_bottom(Length::points(l.margin.bottom)); }
             if lm & L_MAR_LEFT != 0 { row = row.margin_left(Length::points(l.margin.left)); }
-            if let Some(fw) = self.flex_wrap {
-                row = row.flex_wrap(fw);
-            }
+            if let Some(fw) = write_wrap { row = row.flex_wrap(fw); }
             let _ = row;
         }
-        let em = (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) & !ov_em;
+
+        let mut em = (self.layout_ext_mask.bits() & E_LAYOUT_TABLE_BITS) & !ov_em;
+        if ov_lm & L_PAD_LEFT != 0 { em &= !E_PAD_INLINE_START; }
+        if ov_lm & L_PAD_RIGHT != 0 { em &= !E_PAD_INLINE_END; }
+        if ov_lm & L_MAR_LEFT != 0 { em &= !E_MAR_INLINE_START; }
+        if ov_lm & L_MAR_RIGHT != 0 { em &= !E_MAR_INLINE_END; }
+        if ov_lm & L_GAP != 0 { em &= !(E_COL_GAP | E_ROW_GAP); }
         if em != 0
             && let Some(ref ext) = self.layout_ext
         {
             let mut row = tx.edit::<Layout>(node);
-            if em & E_DISPLAY != 0 {
-                row = row.display(ext.display);
-            }
-            if em & E_POSITION != 0 {
-                row = row.position(ext.position);
-            }
-            if em & E_FLEX_BASIS != 0 {
-                row = row.flex_basis(dim_to_length(ext.flex_basis));
-            }
+            if em & E_DISPLAY != 0 { row = row.display(ext.display); }
+            if em & E_POSITION != 0 { row = row.position(ext.position); }
+            if em & E_FLEX_BASIS != 0 { row = row.flex_basis(dim_to_length(ext.flex_basis)); }
             if em & E_INSET_TOP != 0 { row = row.inset_top(dim_to_length(ext.insets.top)); }
             if em & E_INSET_RIGHT != 0 { row = row.inset_right(dim_to_length(ext.insets.right)); }
             if em & E_INSET_BOTTOM != 0 { row = row.inset_bottom(dim_to_length(ext.insets.bottom)); }
             if em & E_INSET_LEFT != 0 { row = row.inset_left(dim_to_length(ext.insets.left)); }
-            if em & E_ASPECT_RATIO != 0
-                && let Some(ar) = ext.aspect_ratio
-            {
+            if em & E_ASPECT_RATIO != 0 && let Some(ar) = ext.aspect_ratio {
                 row = row.aspect_ratio(Some(ar));
             }
-            if em & E_DIRECTION != 0
-                && let Some(dir) = ext.direction
-            {
+            if em & E_DIRECTION != 0 && let Some(dir) = ext.direction {
                 row = row.direction(match dir {
                     LayoutDirection::Ltr => Direction::Ltr,
                     LayoutDirection::Rtl => Direction::Rtl,
                 });
             }
-            if em & E_PAD_INLINE_ANY != 0 {
+            let pad_start = (em & E_PAD_INLINE_START != 0)
+                .then_some(ext.padding_inline.start)
+                .flatten();
+            let pad_end = (em & E_PAD_INLINE_END != 0)
+                .then_some(ext.padding_inline.end)
+                .flatten();
+            if pad_start.is_some() || pad_end.is_some() {
                 row = row.padding_inline_logical(true);
-                if em & E_PAD_INLINE_START != 0
-                    && ov_lm & L_PAD_LEFT == 0
-                    && let Some(v) = ext.padding_inline.start
-                {
-                    row = row.padding_left(Length::points(v));
-                }
-                if em & E_PAD_INLINE_END != 0
-                    && ov_lm & L_PAD_RIGHT == 0
-                    && let Some(v) = ext.padding_inline.end
-                {
-                    row = row.padding_right(Length::points(v));
-                }
+                if let Some(v) = pad_start { row = row.padding_left(Length::points(v)); }
+                if let Some(v) = pad_end { row = row.padding_right(Length::points(v)); }
             }
-            if em & E_MAR_INLINE_ANY != 0 {
+            let mar_start = (em & E_MAR_INLINE_START != 0)
+                .then_some(ext.margin_inline.start)
+                .flatten();
+            let mar_end = (em & E_MAR_INLINE_END != 0)
+                .then_some(ext.margin_inline.end)
+                .flatten();
+            if mar_start.is_some() || mar_end.is_some() {
                 row = row.margin_inline_logical(true);
-                if em & E_MAR_INLINE_START != 0
-                    && ov_lm & L_MAR_LEFT == 0
-                    && let Some(v) = ext.margin_inline.start
-                {
-                    row = row.margin_left(Length::points(v));
-                }
-                if em & E_MAR_INLINE_END != 0
-                    && ov_lm & L_MAR_RIGHT == 0
-                    && let Some(v) = ext.margin_inline.end
-                {
-                    row = row.margin_right(Length::points(v));
-                }
+                if let Some(v) = mar_start { row = row.margin_left(Length::points(v)); }
+                if let Some(v) = mar_end { row = row.margin_right(Length::points(v)); }
             }
             if let Some(ref g) = ext.grid {
-                if em & E_COL_GAP != 0
-                    && let Some(cg) = g.column_gap
-                {
+                if em & E_COL_GAP != 0 && let Some(cg) = g.column_gap {
                     row = row.column_gap(Length::points(cg));
                 }
-                if em & E_ROW_GAP != 0
-                    && let Some(rg) = g.row_gap
-                {
+                if em & E_ROW_GAP != 0 && let Some(rg) = g.row_gap {
                     row = row.row_gap(Length::points(rg));
                 }
             }
-            if em & E_CONTAINER_TYPE != 0 {
-                row = row.container_type(ext.container_type);
-            }
+            if em & E_CONTAINER_TYPE != 0 { row = row.container_type(ext.container_type); }
             let _ = row;
         }
     }
@@ -190,11 +185,16 @@ impl TypedStyle {
     fn apply_visual_layer(
         &self,
         prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
         tx: &mut Transaction<'_>,
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let prev_ov_sm = prev_overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
+
         let vm = (self.style_mask.bits() & S_VISUAL_BITS) & !ov_sm;
         if vm != 0 {
             let s = &self.style;
@@ -207,13 +207,18 @@ impl TypedStyle {
             if vm & S_Z_INDEX != 0 { vis = vis.z_index(s.z_index); }
             let _ = vis;
         }
-        if let Some(ref shadows) = self.box_shadows
-            && !prev.is_some_and(|p| p.box_shadows.as_ref() == Some(shadows))
+        if (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
+            && let Some(ref shadows) = self.box_shadows
         {
-            let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
-            tx.edit::<Visual>(node).box_shadows(bs.as_ref());
+            let prev_masked = prev_ov_extra & OVERRIDE_BOX_SHADOWS != 0;
+            if prev_masked || !prev.is_some_and(|p| arc_slice_eq(p.box_shadows.as_ref(), shadows)) {
+                let bs = (!shadows.is_empty()).then(|| BoxShadows(Arc::clone(shadows)));
+                tx.edit::<Visual>(node).box_shadows(bs.as_ref());
+            }
         }
-        let axes = self.overflow_axes;
+        let ov_axes = (u8::from(ov_extra & OVERRIDE_OVERFLOW_X != 0) * OV_X)
+            | (u8::from(ov_extra & OVERRIDE_OVERFLOW_Y != 0) * OV_Y);
+        let axes = self.overflow_axes & !ov_axes;
         if axes != 0
             && let Some((ox, oy)) = self.overflow
         {
@@ -222,62 +227,71 @@ impl TypedStyle {
             if axes & OV_Y != 0 { vis = vis.overflow_y(oy); }
             let _ = vis;
         }
-        if let Some(ref fill) = self.background_fill
-            && !prev.is_some_and(|p| p.background_fill.as_ref() == Some(fill))
+        if (ov_sm & S_BG == 0)
+            && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
+            && let Some(ref fill) = self.background_fill
         {
-            tx.edit::<Visual>(node)
-                .background_fill(Some(&BackgroundFillRes(fill.clone())));
+            let prev_masked =
+                (prev_ov_sm & S_BG != 0) || (prev_ov_extra & OVERRIDE_BACKGROUND_FILL != 0);
+            if prev_masked || !prev.is_some_and(|p| p.background_fill.as_ref() == Some(fill)) {
+                tx.edit::<Visual>(node)
+                    .background_fill(Some(&BackgroundFillRes(fill.clone())));
+            }
         }
     }
 
     fn apply_typography_layer(
         &self,
         prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
         tx: &mut Transaction<'_>,
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
         let tm = (self.style_mask.bits() & S_TYPO_BITS) & !ov_sm;
-        if tm == 0 && !self.any_typography_non_mask() {
+        let write_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
+            .then_some(self.font_family.as_ref())
+            .flatten()
+            .filter(|ff| {
+                (prev_ov_extra & OVERRIDE_FONT_FAMILY != 0)
+                    || !prev.is_some_and(|p| p.font_family.as_ref() == Some(*ff))
+            });
+        let write_lh = self.line_height.filter(|_| ov_extra & OVERRIDE_LINE_HEIGHT == 0);
+        let write_fw = self.font_weight.filter(|_| ov_extra & OVERRIDE_FONT_WEIGHT == 0);
+        let write_fs = self.font_style.filter(|_| ov_extra & OVERRIDE_FONT_STYLE == 0);
+        let write_ta = self.text_align.filter(|_| ov_extra & OVERRIDE_TEXT_ALIGN == 0);
+        let write_ws = self.white_space.filter(|_| ov_extra & OVERRIDE_WHITE_SPACE == 0);
+        let write_ow = self.overflow_wrap.filter(|_| ov_extra & OVERRIDE_OVERFLOW_WRAP == 0);
+        let write_td = self.text_decoration.filter(|_| ov_extra & OVERRIDE_TEXT_DECORATION == 0);
+        let write_us = self.user_select.filter(|_| ov_extra & OVERRIDE_USER_SELECT == 0);
+        if tm == 0
+            && write_ff.is_none()
+            && write_lh.is_none()
+            && write_fw.is_none()
+            && write_fs.is_none()
+            && write_ta.is_none()
+            && write_ws.is_none()
+            && write_ow.is_none()
+            && write_td.is_none()
+            && write_us.is_none()
+        {
             return;
         }
         let mut typo = tx.edit::<Typography>(node);
-        if tm & S_TEXT_COLOR != 0 {
-            typo = typo.color(Rgba::from(self.style.text_color));
-        }
-        if tm & S_FONT_SIZE != 0 {
-            typo = typo.font_size(self.style.font_size);
-        }
-        if let Some(ref ff) = self.font_family
-            && !prev.is_some_and(|p| p.font_family.as_ref() == Some(ff))
-        {
-            typo = typo.font_family(ff);
-        }
-        if let Some(lh) = self.line_height {
-            typo = typo.line_height(lh);
-        }
-        if let Some(w) = self.font_weight {
-            typo = typo.font_weight(w);
-        }
-        if let Some(fs) = self.font_style {
-            typo = typo.font_style(fs);
-        }
-        if let Some(align) = self.text_align {
-            typo = typo.text_align(align);
-        }
-        if let Some(ws) = self.white_space {
-            typo = typo.white_space(ws);
-        }
-        if let Some(ow) = self.overflow_wrap {
-            typo = typo.overflow_wrap(ow);
-        }
-        if let Some(td) = self.text_decoration {
-            typo = typo.text_decoration(td);
-        }
-        if let Some(us) = self.user_select {
-            typo = typo.user_select(us);
-        }
+        if tm & S_TEXT_COLOR != 0 { typo = typo.color(Rgba::from(self.style.text_color)); }
+        if tm & S_FONT_SIZE != 0 { typo = typo.font_size(self.style.font_size); }
+        if let Some(ff) = write_ff { typo = typo.font_family(ff); }
+        if let Some(lh) = write_lh { typo = typo.line_height(lh); }
+        if let Some(w) = write_fw { typo = typo.font_weight(w); }
+        if let Some(fs) = write_fs { typo = typo.font_style(fs); }
+        if let Some(align) = write_ta { typo = typo.text_align(align); }
+        if let Some(ws) = write_ws { typo = typo.white_space(ws); }
+        if let Some(ow) = write_ow { typo = typo.overflow_wrap(ow); }
+        if let Some(td) = write_td { typo = typo.text_decoration(td); }
+        if let Some(us) = write_us { typo = typo.user_select(us); }
         let _ = typo;
     }
 
@@ -285,12 +299,17 @@ impl TypedStyle {
     /// string parsing.
     #[inline]
     pub fn apply_to_tx(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.apply_to_tx_with_prev(None, tx, node, None);
+        self.apply_to_tx_with_prev_and_overrides(None, None, tx, node, None);
     }
 
     /// Writes this [`TypedStyle`] into `node`, skipping heap-backed resource reallocations
     /// (`GridTracks`, `BackgroundFill`, `StateRules`, `ResponsiveRules`, `ContainerRules`) that are
     /// unchanged from `prev`, and masking out every standalone fast-lane override in `overrides`.
+    ///
+    /// If any override bit was cleared since `prev` was applied, call
+    /// [`Self::apply_to_tx_with_prev_and_overrides`] with the previous override mask so newly
+    /// unmasked resources and extensions are rewritten even when `self == prev`.
+    #[inline]
     pub fn apply_to_tx_with_prev(
         &self,
         prev: Option<&TypedStyle>,
@@ -298,8 +317,22 @@ impl TypedStyle {
         node: NodeId,
         overrides: Option<&StyleOverrideMask>,
     ) {
+        self.apply_to_tx_with_prev_and_overrides(prev, None, tx, node, overrides);
+    }
+
+    /// Full diff-apply contract accepting both `prev` and `prev_overrides` so newly unmasked
+    /// `GridLayout`, `StyleExtension`, and resource fields are rewritten even when `self == prev`.
+    pub fn apply_to_tx_with_prev_and_overrides(
+        &self,
+        prev: Option<&TypedStyle>,
+        prev_overrides: Option<&StyleOverrideMask>,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        overrides: Option<&StyleOverrideMask>,
+    ) {
         self.apply_style_layers_with_prev(
             prev,
+            prev_overrides,
             tx,
             node,
             nativeview_tables::STYLE_LAYER_ALL,
@@ -307,21 +340,33 @@ impl TypedStyle {
         );
 
         let ov_em = overrides.map_or(0, |o| o.layout_ext.bits());
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let prev_ov_em = prev_overrides.map_or(0, |o| o.layout_ext.bits());
+        let prev_ov_extra = prev_overrides.map_or(0, |o| o.extra);
         let em = self.layout_ext_mask.bits() & !ov_em;
         if let Some(ref ext) = self.layout_ext {
             if (em & E_GRID_LAYOUT_ANY) != 0
                 && let Some(ref g) = ext.grid
             {
-                let prev_grid = prev
-                    .and_then(|p| p.layout_ext.as_deref())
-                    .and_then(|e| e.grid.as_deref());
-                let prev_em = prev.map_or(0, |p| p.layout_ext_mask.bits());
+                let same_ext_arc = prev
+                    .and_then(|p| p.layout_ext.as_ref())
+                    .is_some_and(|pe| Arc::ptr_eq(pe, ext));
+                let prev_grid = if same_ext_arc {
+                    Some(g.as_ref())
+                } else {
+                    prev.and_then(|p| p.layout_ext.as_deref())
+                        .and_then(|e| e.grid.as_deref())
+                };
+                let prev_applied_em = prev.map_or(0, |p| p.layout_ext_mask.bits()) & !prev_ov_em;
                 let write_cols = (em & E_GRID_COLS) != 0
-                    && !((prev_em & E_GRID_COLS) != 0
-                        && prev_grid.is_some_and(|pg| pg.template_columns == g.template_columns));
+                    && !((prev_applied_em & E_GRID_COLS) != 0
+                        && (same_ext_arc
+                            || prev_grid
+                                .is_some_and(|pg| pg.template_columns == g.template_columns)));
                 let write_rows = (em & E_GRID_ROWS) != 0
-                    && !((prev_em & E_GRID_ROWS) != 0
-                        && prev_grid.is_some_and(|pg| pg.template_rows == g.template_rows));
+                    && !((prev_applied_em & E_GRID_ROWS) != 0
+                        && (same_ext_arc
+                            || prev_grid.is_some_and(|pg| pg.template_rows == g.template_rows)));
                 if write_cols || write_rows {
                     let mut gl = tx.edit::<GridLayout>(node);
                     if write_cols {
@@ -353,10 +398,10 @@ impl TypedStyle {
             }
         }
 
-        if self.overscroll_behavior_x.is_some()
-            || self.overscroll_behavior_y.is_some()
-            || self.overflow_anchor.is_some()
-        {
+        let write_ox = self.overscroll_behavior_x.filter(|_| ov_extra & OVERRIDE_OVERSCROLL_X == 0);
+        let write_oy = self.overscroll_behavior_y.filter(|_| ov_extra & OVERRIDE_OVERSCROLL_Y == 0);
+        let write_oa = self.overflow_anchor.filter(|_| ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0);
+        if write_ox.is_some() || write_oy.is_some() || write_oa.is_some() {
             let derived_axes = (!tx.store().has::<Scroll>(node)).then(|| {
                 tx.store().try_row::<Visual>(node).and_then(|v| {
                     let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
@@ -371,30 +416,30 @@ impl TypedStyle {
             });
             if tx.store().has::<Scroll>(node) || matches!(derived_axes, Some(Some(_))) {
                 let mut sc = tx.edit::<Scroll>(node);
-                if let Some(Some(axes)) = derived_axes {
-                    sc = sc.axes(axes);
-                }
-                if let Some(ox) = self.overscroll_behavior_x {
-                    sc = sc.overscroll_behavior_x(ox);
-                }
-                if let Some(oy) = self.overscroll_behavior_y {
-                    sc = sc.overscroll_behavior_y(oy);
-                }
-                if let Some(oa) = self.overflow_anchor {
-                    sc = sc.overflow_anchor(oa);
-                }
+                if let Some(Some(axes)) = derived_axes { sc = sc.axes(axes); }
+                if let Some(ox) = write_ox { sc = sc.overscroll_behavior_x(ox); }
+                if let Some(oy) = write_oy { sc = sc.overscroll_behavior_y(oy); }
+                if let Some(oa) = write_oa { sc = sc.overflow_anchor(oa); }
                 let _ = sc;
             }
         }
 
         if let Some(ref ext) = self.extension {
             let ov_channels = overrides.map_or(0, StyleOverrideMask::effective_color_channels);
-            ext.0.apply_to_tx(
-                prev.and_then(|p| p.extension.as_ref().map(|e| e.0.as_ref())),
-                tx,
-                node,
-                ov_channels,
-            );
+            let prev_ov_channels =
+                prev_overrides.map_or(0, StyleOverrideMask::effective_color_channels);
+            let newly_unmasked = prev_ov_channels & !ov_channels;
+            let same_ext_arc = prev
+                .and_then(|p| p.extension.as_ref())
+                .is_some_and(|pe| Arc::ptr_eq(&pe.0, &ext.0));
+            if newly_unmasked != 0 || !same_ext_arc {
+                let prev_ext = if newly_unmasked != 0 {
+                    None
+                } else {
+                    prev.and_then(|p| p.extension.as_ref().map(|e| e.0.as_ref()))
+                };
+                ext.0.apply_to_tx(prev_ext, tx, node, ov_channels);
+            }
         }
 
         if let Some(tf) = self.transform
@@ -410,35 +455,28 @@ impl TypedStyle {
                 .origin_y(tf.origin_y);
         }
 
-        let has_state = self.state_rules.as_ref().is_some_and(|r| !r.is_empty());
-        if self.cursor.is_some()
-            || self.capture_mode.is_some()
-            || self.pointer_events.is_some()
-            || has_state
+        let write_cursor = self.cursor.filter(|_| ov_extra & OVERRIDE_CURSOR == 0);
+        let write_cap = self.capture_mode.filter(|_| ov_extra & OVERRIDE_CAPTURE_MODE == 0);
+        let write_pe = self.pointer_events.filter(|_| ov_extra & OVERRIDE_POINTER_EVENTS == 0);
+        let write_state = (ov_extra & OVERRIDE_STATE_RULES == 0)
+            && self.state_rules.as_ref().is_some_and(|r| !r.is_empty());
+        if let Some(c) = write_cursor { tx.edit::<Interaction>(node).cursor(c); }
+        if let Some(cm) = write_cap { tx.edit::<Interaction>(node).capture_mode(cm); }
+        if let Some(pe) = write_pe { tx.edit::<Interaction>(node).pointer_events(Some(pe)); }
+        if write_state
+            && ((prev_ov_extra & OVERRIDE_STATE_RULES != 0)
+                || !prev.is_some_and(|p| arc_rules_eq(&p.state_rules, &self.state_rules)))
+            && let Some(ref rules) = self.state_rules
         {
-            if let Some(c) = self.cursor {
-                tx.edit::<Interaction>(node).cursor(c);
-            }
-            if let Some(cm) = self.capture_mode {
-                tx.edit::<Interaction>(node).capture_mode(cm);
-            }
-            if let Some(pe) = self.pointer_events {
-                tx.edit::<Interaction>(node).pointer_events(Some(pe));
-            }
-            if has_state
-                && !prev.is_some_and(|p| arc_rules_eq(&p.state_rules, &self.state_rules))
-                && let Some(ref rules) = self.state_rules
-            {
-                commit_staged_rules(
-                    tx,
-                    rules.iter().map(|r| (r.state, &r.patch)),
-                    StateStyleRule::new,
-                    |tx, lowered| {
-                        tx.edit::<Interaction>(node)
-                            .state_rules(Some(&StateRules(lowered)));
-                    },
-                );
-            }
+            commit_staged_rules(
+                tx,
+                rules.iter().map(|r| (r.state, &r.patch)),
+                StateStyleRule::new,
+                |tx, lowered| {
+                    tx.edit::<Interaction>(node)
+                        .state_rules(Some(&StateRules(lowered)));
+                },
+            );
         }
 
         if let Some(q) = self.show_on
@@ -449,9 +487,11 @@ impl TypedStyle {
                 .show_on_widths(w)
                 .show_on_env(env);
         }
-        if let Some(ref rules) = self.responsive
+        if (ov_extra & OVERRIDE_RESPONSIVE == 0)
+            && let Some(ref rules) = self.responsive
             && !rules.is_empty()
-            && !prev.is_some_and(|p| arc_rules_eq(&p.responsive, &self.responsive))
+            && ((prev_ov_extra & OVERRIDE_RESPONSIVE != 0)
+                || !prev.is_some_and(|p| arc_rules_eq(&p.responsive, &self.responsive)))
         {
             commit_staged_rules(
                 tx,
@@ -463,9 +503,11 @@ impl TypedStyle {
                 },
             );
         }
-        if let Some(ref rules) = self.container_rules
+        if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
+            && let Some(ref rules) = self.container_rules
             && !rules.is_empty()
-            && !prev.is_some_and(|p| arc_rules_eq(&p.container_rules, &self.container_rules))
+            && ((prev_ov_extra & OVERRIDE_CONTAINER_RULES != 0)
+                || !prev.is_some_and(|p| arc_rules_eq(&p.container_rules, &self.container_rules)))
         {
             commit_staged_rules(
                 tx,
@@ -478,6 +520,12 @@ impl TypedStyle {
             );
         }
     }
+}
+
+/// O(1) pointer-identity fast-path equality check for `Arc`-shared slices.
+#[inline]
+fn arc_slice_eq<T: PartialEq>(a: Option<&Arc<[T]>>, b: &Arc<[T]>) -> bool {
+    a.is_some_and(|x| Arc::ptr_eq(x, b) || x == b)
 }
 
 /// O(1) pointer-identity fast-path equality check for `Arc`-shared rule vectors.

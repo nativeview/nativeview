@@ -11,15 +11,23 @@ use nativeview_tables::tables::{
 };
 
 use crate::mask::{
-    StyleOverrideMask, E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY,
-    E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS,
-    E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,
+    E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS,
     E_MAR_INLINE_ANY, E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END,
     E_PAD_INLINE_START, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR,
     L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT,
     L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT,
     L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS, S_Z_INDEX,
+    S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
+};
+use crate::override_mask::{
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
+    OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
+    OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
+    OVERRIDE_OVERSCROLL_Y, OVERRIDE_POINTER_EVENTS, OVERRIDE_RESPONSIVE, OVERRIDE_STATE_RULES,
+    OVERRIDE_TEXT_ALIGN, OVERRIDE_TEXT_DECORATION, OVERRIDE_USER_SELECT, OVERRIDE_WHITE_SPACE,
 };
 use crate::TypedStyle;
 
@@ -38,28 +46,27 @@ impl TypedStyle {
         self.clear_visual_diff(next, tx, node, overrides);
         self.clear_typography_diff(next, tx, node, overrides);
 
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+
         if (self.overscroll_behavior_x.is_some()
             || self.overscroll_behavior_y.is_some()
             || self.overflow_anchor.is_some())
             && tx.store().has::<Scroll>(node)
         {
-            let drop_ox = self.overscroll_behavior_x.is_some()
+            let drop_ox = (ov_extra & OVERRIDE_OVERSCROLL_X == 0)
+                && self.overscroll_behavior_x.is_some()
                 && next.is_none_or(|n| n.overscroll_behavior_x.is_none());
-            let drop_oy = self.overscroll_behavior_y.is_some()
+            let drop_oy = (ov_extra & OVERRIDE_OVERSCROLL_Y == 0)
+                && self.overscroll_behavior_y.is_some()
                 && next.is_none_or(|n| n.overscroll_behavior_y.is_none());
-            let drop_oa = self.overflow_anchor.is_some()
+            let drop_oa = (ov_extra & OVERRIDE_OVERFLOW_ANCHOR == 0)
+                && self.overflow_anchor.is_some()
                 && next.is_none_or(|n| n.overflow_anchor.is_none());
             if drop_ox || drop_oy || drop_oa {
                 let mut sc = tx.edit::<Scroll>(node);
-                if drop_ox {
-                    sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto);
-                }
-                if drop_oy {
-                    sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto);
-                }
-                if drop_oa {
-                    sc = sc.overflow_anchor(OverflowAnchor::Auto);
-                }
+                if drop_ox { sc = sc.overscroll_behavior_x(OverscrollBehavior::Auto); }
+                if drop_oy { sc = sc.overscroll_behavior_y(OverscrollBehavior::Auto); }
+                if drop_oa { sc = sc.overflow_anchor(OverflowAnchor::Auto); }
                 let _ = sc;
             }
         }
@@ -79,26 +86,30 @@ impl TypedStyle {
         {
             tx.detach::<Transform>(node);
         }
-        if self.cursor.is_some()
+        if (ov_extra & OVERRIDE_CURSOR == 0)
+            && self.cursor.is_some()
             && next.is_none_or(|n| n.cursor.is_none())
             && tx.store().has::<Interaction>(node)
         {
             tx.edit::<Interaction>(node).cursor(CursorKind::Auto);
         }
-        if self.capture_mode.is_some()
+        if (ov_extra & OVERRIDE_CAPTURE_MODE == 0)
+            && self.capture_mode.is_some()
             && next.is_none_or(|n| n.capture_mode.is_none())
             && tx.store().has::<Interaction>(node)
         {
             tx.edit::<Interaction>(node)
                 .capture_mode(PointerCaptureMode::None);
         }
-        if self.pointer_events.is_some()
+        if (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
+            && self.pointer_events.is_some()
             && next.is_none_or(|n| n.pointer_events.is_none())
             && tx.store().has::<Interaction>(node)
         {
             tx.edit::<Interaction>(node).pointer_events(None);
         }
-        if !self.state_rules().is_empty()
+        if (ov_extra & OVERRIDE_STATE_RULES == 0)
+            && !self.state_rules().is_empty()
             && next.is_none_or(|n| n.state_rules().is_empty())
             && tx.store().has::<Interaction>(node)
         {
@@ -113,13 +124,15 @@ impl TypedStyle {
                 .show_on_widths(0)
                 .show_on_env(0);
         }
-        if !self.responsive_rules().is_empty()
+        if (ov_extra & OVERRIDE_RESPONSIVE == 0)
+            && !self.responsive_rules().is_empty()
             && next.is_none_or(|n| n.responsive_rules().is_empty())
             && tx.store().has::<Responsive>(node)
         {
             tx.edit::<Responsive>(node).rules(None);
         }
-        if !self.container_rules().is_empty()
+        if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
+            && !self.container_rules().is_empty()
             && next.is_none_or(|n| n.container_rules().is_empty())
             && tx.store().has::<Responsive>(node)
         {
@@ -169,7 +182,9 @@ impl TypedStyle {
             }
         }
 
-        let has_layout_override = ov_lm != 0 || (ov_em & E_LAYOUT_TABLE_BITS) != 0;
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let has_layout_override =
+            overrides.is_some_and(StyleOverrideMask::has_any_layout_table_override);
         if self.any_layout() && next.is_none_or(|n| !n.any_layout()) && !has_layout_override {
             tx.detach::<Layout>(node);
             return;
@@ -179,7 +194,9 @@ impl TypedStyle {
         }
         let next_lm = next.map_or(0, |n| n.layout_mask.bits());
         let dropped = (self.layout_mask.bits() & !next_lm) & !ov_lm;
-        let dropped_wrap = self.flex_wrap.is_some() && next.is_none_or(|n| n.flex_wrap.is_none());
+        let dropped_wrap = (ov_extra & OVERRIDE_FLEX_WRAP == 0)
+            && self.flex_wrap.is_some()
+            && next.is_none_or(|n| n.flex_wrap.is_none());
         let dropped_ext = dropped_em & E_LAYOUT_TABLE_BITS;
         let drop_pad_logical = (self_em & E_PAD_INLINE_ANY) != 0
             && (next_em & E_PAD_INLINE_ANY) == 0
@@ -277,7 +294,9 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
-        let has_visual_override = (ov_sm & S_VISUAL_BITS) != 0;
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let has_visual_override =
+            overrides.is_some_and(StyleOverrideMask::has_any_visual_table_override);
         if self.any_visual() && next.is_none_or(|n| !n.any_visual()) && !has_visual_override {
             tx.detach::<Visual>(node);
             return;
@@ -287,11 +306,17 @@ impl TypedStyle {
         }
         let next_vm = next.map_or(0, |n| n.style_mask.bits() & S_VISUAL_BITS);
         let dropped = ((self.style_mask.bits() & S_VISUAL_BITS) & !next_vm) & !ov_sm;
+        let ov_axes = (u8::from(ov_extra & OVERRIDE_OVERFLOW_X != 0) * OV_X)
+            | (u8::from(ov_extra & OVERRIDE_OVERFLOW_Y != 0) * OV_Y);
         let next_ov = next.map_or(0, |n| n.overflow_axes);
-        let dropped_ov = self.overflow_axes & !next_ov;
-        let drop_shadows = self.box_shadows.is_some() && next.is_none_or(|n| n.box_shadows.is_none());
-        let drop_fill =
-            self.background_fill.is_some() && next.is_none_or(|n| n.background_fill.is_none());
+        let dropped_ov = (self.overflow_axes & !next_ov) & !ov_axes;
+        let drop_shadows = (ov_extra & OVERRIDE_BOX_SHADOWS == 0)
+            && self.box_shadows.is_some()
+            && next.is_none_or(|n| n.box_shadows.is_none());
+        let drop_fill = (ov_sm & S_BG == 0)
+            && (ov_extra & OVERRIDE_BACKGROUND_FILL == 0)
+            && self.background_fill.is_some()
+            && next.is_none_or(|n| n.background_fill.is_none());
         if dropped == 0 && dropped_ov == 0 && !drop_shadows && !drop_fill {
             return;
         }
@@ -317,7 +342,9 @@ impl TypedStyle {
         overrides: Option<&StyleOverrideMask>,
     ) {
         let ov_sm = overrides.map_or(0, StyleOverrideMask::effective_style_bits);
-        let has_typo_override = (ov_sm & S_TYPO_BITS) != 0;
+        let ov_extra = overrides.map_or(0, |o| o.extra);
+        let has_typo_override =
+            overrides.is_some_and(StyleOverrideMask::has_any_typography_table_override);
         if self.any_typography()
             && next.is_none_or(|n| !n.any_typography())
             && !has_typo_override
@@ -337,16 +364,33 @@ impl TypedStyle {
             (self.style_mask.bits() & S_FONT_SIZE != 0)
                 && (next_sm & S_FONT_SIZE == 0)
                 && (ov_sm & S_FONT_SIZE == 0);
-        let drop_ff = self.font_family.is_some() && next.is_none_or(|n| n.font_family.is_none());
-        let drop_lh = self.line_height.is_some() && next.is_none_or(|n| n.line_height.is_none());
-        let drop_fw = self.font_weight.is_some() && next.is_none_or(|n| n.font_weight.is_none());
-        let drop_fs = self.font_style.is_some() && next.is_none_or(|n| n.font_style.is_none());
-        let drop_ta = self.text_align.is_some() && next.is_none_or(|n| n.text_align.is_none());
-        let drop_ws = self.white_space.is_some() && next.is_none_or(|n| n.white_space.is_none());
-        let drop_ow = self.overflow_wrap.is_some() && next.is_none_or(|n| n.overflow_wrap.is_none());
-        let drop_td =
-            self.text_decoration.is_some() && next.is_none_or(|n| n.text_decoration.is_none());
-        let drop_us = self.user_select.is_some() && next.is_none_or(|n| n.user_select.is_none());
+        let drop_ff = (ov_extra & OVERRIDE_FONT_FAMILY == 0)
+            && self.font_family.is_some()
+            && next.is_none_or(|n| n.font_family.is_none());
+        let drop_lh = (ov_extra & OVERRIDE_LINE_HEIGHT == 0)
+            && self.line_height.is_some()
+            && next.is_none_or(|n| n.line_height.is_none());
+        let drop_fw = (ov_extra & OVERRIDE_FONT_WEIGHT == 0)
+            && self.font_weight.is_some()
+            && next.is_none_or(|n| n.font_weight.is_none());
+        let drop_fs = (ov_extra & OVERRIDE_FONT_STYLE == 0)
+            && self.font_style.is_some()
+            && next.is_none_or(|n| n.font_style.is_none());
+        let drop_ta = (ov_extra & OVERRIDE_TEXT_ALIGN == 0)
+            && self.text_align.is_some()
+            && next.is_none_or(|n| n.text_align.is_none());
+        let drop_ws = (ov_extra & OVERRIDE_WHITE_SPACE == 0)
+            && self.white_space.is_some()
+            && next.is_none_or(|n| n.white_space.is_none());
+        let drop_ow = (ov_extra & OVERRIDE_OVERFLOW_WRAP == 0)
+            && self.overflow_wrap.is_some()
+            && next.is_none_or(|n| n.overflow_wrap.is_none());
+        let drop_td = (ov_extra & OVERRIDE_TEXT_DECORATION == 0)
+            && self.text_decoration.is_some()
+            && next.is_none_or(|n| n.text_decoration.is_none());
+        let drop_us = (ov_extra & OVERRIDE_USER_SELECT == 0)
+            && self.user_select.is_some()
+            && next.is_none_or(|n| n.user_select.is_none());
         if !(dropped_color
             || dropped_size
             || drop_ff

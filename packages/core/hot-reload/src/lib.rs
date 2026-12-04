@@ -14,71 +14,12 @@
 mod apply;
 mod queue;
 
-use core::fmt;
-
 use nativeview_engine::HotPatchMsg;
 use nativeview_store::{NodeId, NodeSlotTable, Transaction};
 use rustc_hash::FxHashMap;
 
+pub use nativeview_hash::AnchorKey;
 pub use queue::{PendingHotPatchQueue, MAX_QUEUED_PATCHES, MAX_QUEUE_ARENA_BYTES};
-
-/// Collision-free 64-bit `xxh64` anchor identity for a patchable `view!` site.
-///
-/// `AnchorKey::NONE` (`0`) is reserved for unkeyed patches (e.g. `target_test_id` or untargeted
-/// exact `text_replacements`).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
-pub struct AnchorKey(pub u64);
-
-impl AnchorKey {
-    /// Sentinel value meaning "no anchor key".
-    pub const NONE: Self = Self(0);
-
-    #[inline]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    #[inline]
-    pub const fn from_raw(raw: u64) -> Option<Self> {
-        if raw == 0 { None } else { Some(Self(raw)) }
-    }
-
-    #[inline]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn is_none(self) -> bool {
-        self.0 == 0
-    }
-
-    #[inline]
-    pub const fn is_some(self) -> bool {
-        self.0 != 0
-    }
-}
-
-impl From<u64> for AnchorKey {
-    #[inline]
-    fn from(raw: u64) -> Self {
-        Self(raw)
-    }
-}
-
-impl From<AnchorKey> for u64 {
-    #[inline]
-    fn from(key: AnchorKey) -> Self {
-        key.0
-    }
-}
-
-impl fmt::Display for AnchorKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "AnchorKey(0x{:016x})", self.0)
-    }
-}
 
 /// Inline storage for up to 2 mounted [`NodeId`] instances under one [`AnchorKey`], spilling to a
 /// `Vec<NodeId>` only for multi-instance `For` loops (`>= 3` live instances).
@@ -190,6 +131,27 @@ impl InlineNodes {
             }
         }
     }
+
+    /// Reclaims an empty over-allocated `Heap` buffer (`capacity > 32`) by demoting back to inline
+    /// storage so large unmounted `For` loops do not retain heap allocations indefinitely.
+    #[inline]
+    pub fn maybe_demote(&mut self) {
+        if let Self::Heap(v) = self
+            && v.is_empty()
+            && v.capacity() > 32
+        {
+            *self = Self::new();
+        }
+    }
+
+    /// Returns the heap capacity when spilled, or `2` when stored inline.
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        match self {
+            Self::Inline { .. } => 2,
+            Self::Heap(v) => v.capacity(),
+        }
+    }
 }
 
 /// Reverse-index record binding a live [`NodeId`] back to its `(AnchorKey, slot_in_inline_nodes)`
@@ -233,17 +195,21 @@ impl HotPatchIndex {
 
     /// Registers `node` under `key` in O(1).
     ///
-    /// Ignores `NodeId::NULL` and `AnchorKey::NONE`. If `node` (exact generation) was already
-    /// bound to another anchor, it is cleanly rebound without leaving dangling slots.
+    /// Ignores `NodeId::NULL` and `AnchorKey::NONE`. If `node` (or an earlier generation at the
+    /// same `NodeIndex` slot that was destroyed without calling [`Self::unbind_node`]) was bound
+    /// to an anchor, the previous binding is evicted from `self.anchors` first so recycled slots
+    /// never leak stale entries.
     pub fn register_anchor(&mut self, node: NodeId, key: AnchorKey) {
         if node.is_null() || key.is_none() {
             return;
         }
-        if let Some(existing) = self.node_anchors.get(node) {
-            if existing.key == key {
-                return;
-            }
-            self.unbind_node(node);
+        if self.node_anchors.get(node).is_some_and(|r| r.key == key) {
+            return;
+        }
+        if let Some((old_owner, old_rev)) =
+            self.node_anchors.take_any_generation(node.node_index())
+        {
+            self.evict_from_anchor_bucket(old_owner, old_rev);
         }
         let nodes = self.anchors.entry(key).or_default();
         let slot = nodes.push(node);
@@ -254,21 +220,34 @@ impl HotPatchIndex {
     /// Evicts `node` from the live anchor index in O(1) via swap-remove when unmounted or destroyed.
     ///
     /// Generation-checked: calling `unbind_node` with a stale generation leaves a newer node at
-    /// the same index untouched.
+    /// the same index untouched. Demotes empty `Heap` buckets with `capacity > 32` back to inline.
     #[inline]
     pub fn unbind_node(&mut self, node: NodeId) {
         let Some(rev) = self.node_anchors.remove(node) else {
             return;
         };
+        self.evict_from_anchor_bucket(node, rev);
+    }
+
+    #[inline]
+    fn evict_from_anchor_bucket(&mut self, owner: NodeId, rev: ReverseAnchor) {
         if let Some(nodes) = self.anchors.get_mut(&rev.key) {
             let idx = rev.slot as usize;
-            if nodes.get(idx) == Some(node)
-                && let Some(moved) = nodes.swap_remove(idx)
-                && let Some(meta) = self.node_anchors.get_mut(moved)
-            {
-                meta.slot = rev.slot;
+            if nodes.get(idx) == Some(owner) {
+                if let Some(moved) = nodes.swap_remove(idx)
+                    && let Some(meta) = self.node_anchors.get_mut(moved)
+                {
+                    meta.slot = rev.slot;
+                }
+                nodes.maybe_demote();
             }
         }
+    }
+
+    /// Returns the internal bucket capacity for `key` (for memory-discipline verification).
+    #[inline]
+    pub fn bucket_capacity(&self, key: AnchorKey) -> usize {
+        self.anchors.get(&key).map_or(0, InlineNodes::capacity)
     }
 
     /// Returns the [`AnchorKey`] currently registered for `node` (generation-checked).

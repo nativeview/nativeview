@@ -40,6 +40,7 @@ pub struct PendingHotPatchQueue {
     text_updates: Vec<(usize, Range<usize>)>,
     text_replacements: Vec<(Range<usize>, Range<usize>)>,
     text_arena: String,
+    overflowed: bool,
 }
 
 impl PendingHotPatchQueue {
@@ -52,7 +53,17 @@ impl PendingHotPatchQueue {
             text_updates: Vec::new(),
             text_replacements: Vec::new(),
             text_arena: String::new(),
+            overflowed: false,
         }
+    }
+
+    /// Returns `true` if a cap rejected a `TemplatePatch` since the last [`Self::clear`].
+    ///
+    /// While `overflowed` is `true`, all subsequent [`Self::push`] calls are rejected so patches
+    /// can never apply out of order across a dropped intermediate patch.
+    #[inline]
+    pub const fn is_overflowed(&self) -> bool {
+        self.overflowed
     }
 
     #[inline]
@@ -87,8 +98,8 @@ impl PendingHotPatchQueue {
     }
 
     /// Enqueues a [`HotPatchMsg::TemplatePatch`]. Returns `false` if `patch` is not a
-    /// `TemplatePatch` or if enqueueing would exceed [`MAX_QUEUED_PATCHES`] or
-    /// [`MAX_QUEUE_ARENA_BYTES`].
+    /// `TemplatePatch`, if the queue has already overflowed since the last [`Self::clear`], or
+    /// if enqueueing would exceed [`MAX_QUEUED_PATCHES`] or [`MAX_QUEUE_ARENA_BYTES`].
     pub fn push(&mut self, patch: &HotPatchMsg) -> bool {
         let HotPatchMsg::TemplatePatch {
             template_key,
@@ -101,6 +112,9 @@ impl PendingHotPatchQueue {
         else {
             return false;
         };
+        if self.overflowed {
+            return false;
+        }
 
         let incoming_text: usize = text_updates.iter().map(|(_, t)| t.len()).sum::<usize>()
             + text_replacements
@@ -125,6 +139,7 @@ impl PendingHotPatchQueue {
         if self.entries.len() >= MAX_QUEUED_PATCHES
             || self.arena_bytes().saturating_add(incoming_bytes) > MAX_QUEUE_ARENA_BYTES
         {
+            self.overflowed = true;
             return false;
         }
 
@@ -170,6 +185,7 @@ impl PendingHotPatchQueue {
     /// Applies every queued hot patch directly onto `tx` via `index`, then clears the queue.
     pub fn apply_all(&mut self, index: &mut HotPatchIndex, tx: &mut Transaction<'_>) -> bool {
         if self.entries.is_empty() {
+            self.overflowed = false;
             return false;
         }
         let mut changed = false;
@@ -204,8 +220,10 @@ impl PendingHotPatchQueue {
         changed
     }
 
-    /// Clears queued entries and shrinks any post-burst over-allocated backing capacities.
+    /// Clears queued entries, resets sticky overflow state, and shrinks any post-burst
+    /// over-allocated backing capacities.
     pub fn clear(&mut self) {
+        self.overflowed = false;
         self.entries.clear();
         self.row_patch_words.clear();
         self.test_ids.clear();
