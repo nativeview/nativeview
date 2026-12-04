@@ -117,6 +117,7 @@ impl CompositorScene {
     /// Rebuilds [`Self::stacking`] in-place (0 steady-state allocations) and stamps
     /// `CHUNK_IS_REAL_SC` on every live chunk matching a `RealStackingContext` scope.
     pub(super) fn rebuild_stacking_plan<L: StoreLayoutEngine>(&mut self, env: &SceneSyncEnv<'_, L>) {
+        self.stats.stacking_rebuilds += 1;
         let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         self.stacking
             .build(env.store, env.layout_tree.scene().open_overlays(), &style_src);

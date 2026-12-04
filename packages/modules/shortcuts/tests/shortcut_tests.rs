@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use nativeview_shortcuts::{
-    KeyMatchKind, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
+    ActiveShortcuts, KeyMatchKind, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
     PlatformKeyStyle, ShortcutBindings, ShortcutInput, ShortcutRegistry, ShortcutSpec, Shortcuts,
     MAX_SHORTCUT_BINDINGS,
 };
@@ -256,4 +256,84 @@ fn shortcut_bindings_resource_rejects_hostile_words_and_roundtrips_nv02_wire() {
         .resource::<ShortcutBindings>(row.bindings())
         .expect("ShortcutBindings view");
     assert_eq!(decoded.to_owned().rules, rules);
+}
+
+#[test]
+fn active_shortcuts_ignore_detached_subtrees_and_restore_on_reattach() {
+    nativeview_shortcuts::register_shortcuts_tables();
+    let cmd_k_rule = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).pack();
+    let bindings = ShortcutBindings::new(vec![cmd_k_rule]);
+    let cmd_k = ShortcutInput {
+        key: "k",
+        code: "KeyK",
+        meta: true,
+        ..Default::default()
+    };
+
+    // O(1) unused fast path: reparenting children when no `Shortcuts` rows exist allocates 0 bytes.
+    let mut unused_store = NodeStore::new();
+    let mut unused_changes = ChangeSet::default();
+    let mut unused_active = ActiveShortcuts::new();
+    let (u_a, u_b) = {
+        let mut tx = unused_store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut unused_changes);
+        (a, b)
+    };
+    unused_active.sync(&unused_store, &unused_changes);
+    {
+        let mut tx = unused_store.tx();
+        tx.set_children(NodeId::ROOT, &[u_b, u_a]);
+        tx.commit_into(&mut unused_changes);
+    }
+    let (_, unused_allocs) = count_allocs(|| {
+        unused_active.sync(&unused_store, &unused_changes);
+    });
+    assert_eq!(unused_allocs, 0);
+    assert!(unused_active.is_empty());
+
+    // Attached subtree -> active; detached live subtree -> silent; re-attached -> active again.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut active = ActiveShortcuts::new();
+    let (panel, provider) = {
+        let mut tx = store.tx();
+        let panel = tx.create();
+        let provider = tx.create();
+        tx.edit::<Shortcuts>(provider).bindings(Some(&bindings));
+        tx.set_children(panel, &[provider]);
+        tx.set_children(NodeId::ROOT, &[panel]);
+        tx.commit_into(&mut changes);
+        (panel, provider)
+    };
+    active.sync(&store, &changes);
+    assert_eq!(active.len(), 1);
+    assert!(active.matches_prevent_default(&cmd_k, PlatformKeyStyle::Apple));
+
+    // Detach ancestor `panel` (keeps `provider` live with its `Shortcuts` row intact).
+    {
+        let mut tx = store.tx();
+        tx.detach_child(panel);
+        tx.commit_into(&mut changes);
+    }
+    assert!(store.is_live(provider) && !store.is_connected(provider));
+    assert!(changes.table(Shortcuts::slot()).is_none());
+    assert!(changes.removed.is_empty());
+    assert!(!changes.children.is_empty());
+    active.sync(&store, &changes);
+    assert!(active.is_empty(), "detached Shortcuts owner must stop firing");
+    assert!(!active.matches_prevent_default(&cmd_k, PlatformKeyStyle::Apple));
+
+    // Re-attach `panel`: shortcuts automatically become active again on sync.
+    {
+        let mut tx = store.tx();
+        tx.append_child(NodeId::ROOT, panel);
+        tx.commit_into(&mut changes);
+    }
+    assert!(store.is_connected(provider));
+    active.sync(&store, &changes);
+    assert_eq!(active.len(), 1);
+    assert!(active.matches_prevent_default(&cmd_k, PlatformKeyStyle::Apple));
 }

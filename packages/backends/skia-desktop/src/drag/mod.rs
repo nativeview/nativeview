@@ -162,7 +162,7 @@ pub(crate) fn find_drag_listener_ancestor(
 ) -> Option<NodeId> {
     let mut cur = start;
     for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if store.is_live(cur) && has_drag_listener(store, cur, ev) {
+        if store.is_connected(cur) && has_drag_listener(store, cur, ev) {
             return Some(cur);
         }
         let parent = store.parent(cur)?;
@@ -180,7 +180,7 @@ pub(crate) fn drag_node_accepts(
     source_kind: DragSourceKind,
     payload: &DragPayload,
 ) -> Option<DropEffect> {
-    if !store.is_live(target) || is_subtree_disabled(store, target) {
+    if !store.is_connected(target) || is_subtree_disabled(store, target) {
         return None;
     }
     let row = store.try_row::<DragDrop>(target)?;
@@ -298,7 +298,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.drag.events_scratch = events;
                 return Ok(None);
             }
-            if !self.replica.store().is_live(source) || is_subtree_disabled(self.replica.store(), source) {
+            if !self.replica.store().is_connected(source) || is_subtree_disabled(self.replica.store(), source) {
                 self.drag.phase = DragPhase::Idle;
                 self.drag.events_scratch = events;
                 return Ok(None);
@@ -343,7 +343,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         if let DragPhase::ActiveInternal { source, .. } = self.drag.phase
-            && (!self.replica.store().is_live(source)
+            && (!self.replica.store().is_connected(source)
                 || is_subtree_disabled(self.replica.store(), source))
         {
             self.drag.events_scratch = events;
@@ -451,7 +451,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         });
         if let Some(old_id) = active_target
             && (final_target != Some(old_id) || drop_node.is_none())
-            && self.replica.store().is_live(old_id)
+            && self.replica.store().is_connected(old_id)
             && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
         {
             let leave_meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
@@ -463,7 +463,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             events.push_drop(self.surface_id, dn, ts, x, y, drop_meta, drag_flags(modifiers, EventFlags::EMPTY), &payload_bytes);
         }
 
-        if self.replica.store().is_live(source)
+        if self.replica.store().is_connected(source)
             && let Some(end_node) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragEnd)
         {
             let end_effect = if dropped { final_effect } else { DropEffect::None };
@@ -504,12 +504,12 @@ impl<A: DesktopApp> DesktopSession<A> {
             DragPhase::ActiveInternal { session_id, source, allowed_effects, active_target, .. } => {
                 let meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::CANCELLED);
                 if let Some(target_id) = active_target
-                    && self.replica.store().is_live(target_id)
+                    && self.replica.store().is_connected(target_id)
                     && has_drag_listener(self.replica.store(), target_id, DragDropEvent::DragLeave)
                 {
                     events.push_drag_leave(self.surface_id, target_id, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
                 }
-                if self.replica.store().is_live(source)
+                if self.replica.store().is_connected(source)
                     && let Some(end_node) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragEnd)
                 {
                     events.push_drag_end(self.surface_id, end_node, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::EMPTY));
@@ -517,7 +517,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             DragPhase::ActiveExternal { session_id, payload, active_target, .. } => {
                 if let Some(target_id) = active_target
-                    && self.replica.store().is_live(target_id)
+                    && self.replica.store().is_connected(target_id)
                     && has_drag_listener(self.replica.store(), target_id, DragDropEvent::DragLeave)
                 {
                     let meta = DragEventMeta {

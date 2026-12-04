@@ -59,7 +59,7 @@ pub(crate) fn infer_mime_from_path(path: &Path) -> &'static str {
 fn find_first_files_drop_zone(store: &NodeStore) -> Option<(NodeId, DropEffect)> {
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
-        if !store.is_live(id) || is_subtree_disabled(store, id) {
+        if !store.is_connected(id) || is_subtree_disabled(store, id) {
             continue;
         }
         if let Some(row) = store.try_row::<DragDrop>(id)
@@ -333,7 +333,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             if let Some(old_id) = prev_target
                 && target != Some(old_id)
-                && self.replica.store().is_live(old_id)
+                && self.replica.store().is_connected(old_id)
                 && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
             {
                 let leave_meta = DragEventMeta {

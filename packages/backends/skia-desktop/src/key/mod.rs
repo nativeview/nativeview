@@ -100,7 +100,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// `batch` (cleared first).
     fn write_key_down(&self, batch: &mut EventBatchBuf, key: &str, code: &str, flags: EventFlags) {
         let node_id = match self.replica.backend().focused_node() {
-            Some(focused) if self.replica.store().is_live(focused) => {
+            Some(focused) if self.replica.store().is_connected(focused) => {
                 find_keydown_target_from(self.replica.store(), focused)
             }
             _ => ROOT_NODE_ID,

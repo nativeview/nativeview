@@ -60,7 +60,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     fn active_captured_node(&mut self) -> Option<NodeId> {
         let cap = self.replica.backend().captured_node()?;
         let store = self.replica.store();
-        if !store.is_live(cap) || is_subtree_disabled(store, cap) {
+        if !store.is_connected(cap) || is_subtree_disabled(store, cap) {
             let _ = self
                 .replica
                 .backend_mut()

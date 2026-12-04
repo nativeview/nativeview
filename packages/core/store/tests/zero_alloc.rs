@@ -591,3 +591,95 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         "steady-state SurfaceEventTracker::sync + EventBatchBuf + ValidatedEvents must allocate 0 bytes"
     );
 }
+
+#[test]
+fn warm_path_multi_node_detach_and_reattach_performs_zero_heap_allocations() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    // Build a 33-node multi-level subtree under `branch`.
+    let (branch, leaves) = {
+        let mut tx = store.tx();
+        let branch = tx.create();
+        let mut mids = Vec::with_capacity(4);
+        let mut leaves = Vec::with_capacity(28);
+        for _ in 0..4 {
+            let mid = tx.create();
+            let mut kids = Vec::with_capacity(7);
+            for _ in 0..7 {
+                let leaf = tx.create();
+                kids.push(leaf);
+                leaves.push(leaf);
+            }
+            tx.set_children(mid, &kids);
+            mids.push(mid);
+        }
+        tx.set_children(branch, &mids);
+        tx.set_children(NodeId::ROOT, &[branch]);
+        tx.commit_into(&mut changes);
+        (branch, leaves)
+    };
+    assert!(store.is_connected(branch));
+    assert!(leaves.iter().all(|&l| store.is_connected(l)));
+
+    // Warm up `connected_stack`, `touched`, `reparented`, and `SpanPool` with one full cycle.
+    for _ in 0..2 {
+        let mut tx = store.tx();
+        tx.detach_child(branch);
+        tx.commit_into(&mut changes);
+        assert!(!store.is_connected(branch));
+        assert!(leaves.iter().all(|&l| !store.is_connected(l)));
+
+        let mut tx = store.tx();
+        tx.insert_child(NodeId::ROOT, 0, branch);
+        tx.commit_into(&mut changes);
+        assert!(store.is_connected(branch));
+        assert!(leaves.iter().all(|&l| store.is_connected(l)));
+
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.commit_into(&mut changes);
+        assert!(!store.is_connected(leaves[0]));
+
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[branch]);
+        tx.commit_into(&mut changes);
+        assert!(store.is_connected(leaves[0]));
+    }
+
+    // Positive probe so running this single test proves `CountingAlloc` is active.
+    let (probe_box, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0xC0DEu64)));
+    assert!(probe_allocs >= 1, "CountingAlloc positive probe must observe >= 1 allocation");
+    drop(probe_box);
+
+    let (flips, allocs) = count_allocs(|| {
+        let mut count = 0usize;
+        for _ in 0..50 {
+            let mut tx = store.tx();
+            tx.detach_child(branch);
+            tx.commit_into(&mut changes);
+            count += usize::from(!store.is_connected(leaves[27]));
+
+            let mut tx = store.tx();
+            tx.insert_child(NodeId::ROOT, 0, branch);
+            tx.commit_into(&mut changes);
+            count += usize::from(store.is_connected(leaves[27]));
+
+            let mut tx = store.tx();
+            tx.set_children(NodeId::ROOT, &[]);
+            tx.commit_into(&mut changes);
+            count += usize::from(!store.is_connected(leaves[0]));
+
+            let mut tx = store.tx();
+            tx.set_children(NodeId::ROOT, &[branch]);
+            tx.commit_into(&mut changes);
+            count += usize::from(store.is_connected(leaves[0]));
+        }
+        count
+    });
+    assert_eq!(flips, 200);
+    assert_eq!(
+        allocs, 0,
+        "warm-path multi-node detach + re-attach (propagate_connected) must allocate 0 bytes, saw {allocs}"
+    );
+}

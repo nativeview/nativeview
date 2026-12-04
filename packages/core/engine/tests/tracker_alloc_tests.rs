@@ -141,3 +141,62 @@ fn interaction_tracker_breaks_cyclic_parent_chains_without_duplicates() {
     let _ = t.pointer_down_with(Some(a), cyclic_parent);
     assert_eq!(t.active_chain(), &[a, b]);
 }
+
+#[test]
+fn interaction_tracker_prune_disconnected_performs_zero_heap_allocations() {
+    let root = NodeId::new(1, 0);
+    let card = NodeId::new(2, 0);
+    let btn = NodeId::new(3, 0);
+    let label = NodeId::new(4, 0);
+
+    let parent_of = |id: NodeId| -> Option<NodeId> {
+        if id == label {
+            Some(btn)
+        } else if id == btn {
+            Some(card)
+        } else if id == card {
+            Some(root)
+        } else {
+            None
+        }
+    };
+
+    let mut t = InteractionTracker::new();
+    // Warm all internal chains & scratch buffers across two populate/prune cycles.
+    for _ in 0..2 {
+        let _ = t.pointer_move_with(Some(label), parent_of);
+        let _ = t.pointer_down_with(Some(label), parent_of);
+        let _ = t.set_drag_over_with(Some(label), parent_of);
+        t.set_capture(1, btn);
+        assert!(t.prune_disconnected(|id| id == root || id == card));
+        assert_eq!(t.hovered_chain(), &[card, root]);
+        assert_eq!(t.active_chain(), &[card, root]);
+        assert_eq!(t.drag_over_chain(), &[card, root]);
+        assert_eq!(t.captured(), None);
+        assert!(!t.prune_disconnected(|id| id == root || id == card));
+    }
+
+    let (probe_box, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0xBEEFu64)));
+    assert!(probe_allocs >= 1, "CountingAlloc positive probe must observe >= 1 allocation");
+    drop(probe_box);
+
+    let (pruned_runs, allocs) = count_allocs(|| {
+        let mut pruned = 0usize;
+        for _ in 0..200 {
+            let _ = t.pointer_move_with(Some(label), parent_of);
+            let _ = t.pointer_down_with(Some(label), parent_of);
+            let _ = t.set_drag_over_with(Some(label), parent_of);
+            t.set_capture(1, btn);
+            if t.prune_disconnected(|id| id == root || id == card) {
+                pruned += 1;
+            }
+            assert!(!t.prune_disconnected(|id| id == root || id == card));
+        }
+        pruned
+    });
+    assert_eq!(pruned_runs, 200);
+    assert_eq!(
+        allocs, 0,
+        "InteractionTracker::prune_disconnected must perform 0 heap allocations, saw {allocs}"
+    );
+}
