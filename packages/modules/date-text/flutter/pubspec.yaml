@@ -1,0 +1,26 @@
+name: nve_date_text_flutter
+description: >-
+  Flutter nve.date_text module leaf: NveDateTextTablePainter painting formatted date/timer
+  text via dart:ui Canvas and the generated DateTextTable mirror.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nve_date_text_dart:
+    path: ../dart
+  nve_flutter:
+    path: ../../../backends/flutter
+  nve_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  nve_flutter_test_support:
+    path: ../../../tools/test-support/flutter

@@ -508,13 +508,14 @@
         "direct_spec": false,
         "leaves": {
           "apple": "verified",
-          "flutter": "cross-verified",
+          "dart": "verified",
+          "flutter": "verified",
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and Flutter BackdropFilter leaf (flutter/).",
+        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and Dart/Flutter BackdropFilterLayer leaf (dart/, flutter/) wired in standard-flutter.",
         "gaps": [
-          "Native Apple and Flutter blur leaves need full end-to-end host wiring and pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
+          "Native Apple blur leaf needs full end-to-end pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
         ]
       },
       {
@@ -575,6 +576,8 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified"
         },
@@ -615,6 +618,8 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
@@ -673,6 +678,8 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
@@ -792,6 +799,8 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"
@@ -889,6 +898,8 @@
         "leaves": {
           "android": "verified",
           "apple": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "verified"

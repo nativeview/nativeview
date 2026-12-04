@@ -8,16 +8,29 @@ import 'package:nve_standard_flutter/nve_standard_flutter.dart';
 
 final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
 final _svgShape = TableShape(SvgTable.key, SvgTable.words, !SvgTable.dense, SvgTable.defaults);
+final _toggleShape = TableShape(ToggleTable.key, ToggleTable.words, !ToggleTable.dense, ToggleTable.defaults);
+final _gaugeShape = TableShape(GaugeTable.key, GaugeTable.words, !GaugeTable.dense, GaugeTable.defaults);
+final _progressShape =
+    TableShape(ProgressTable.key, ProgressTable.words, !ProgressTable.dense, ProgressTable.defaults);
+final _dateTextShape =
+    TableShape(DateTextTable.key, DateTextTable.words, !DateTextTable.dense, DateTextTable.defaults);
+final _chartShape = TableShape(ChartTable.key, ChartTable.words, !ChartTable.dense, ChartTable.defaults);
+final _blurShape = TableShape(
+  BlurSurfaceTable.key,
+  BlurSurfaceTable.words,
+  !BlurSurfaceTable.dense,
+  BlurSurfaceTable.defaults,
+);
 
 Uint8List _solidRedDrawList() {
   final words = <int>[
-    1, // opCount
+    1,
     NveDrawOpcode.fillRect,
     (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
     (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
     (ByteData(4)..setFloat32(0, 50, Endian.little)).getUint32(0, Endian.little),
     (ByteData(4)..setFloat32(0, 50, Endian.little)).getUint32(0, Endian.little),
-    0xFF0000FF, // RGBA red
+    0xFF0000FF,
   ];
   final out = Uint8List(words.length * 4);
   final view = ByteData.sublistView(out);
@@ -27,45 +40,152 @@ Uint8List _solidRedDrawList() {
   return out;
 }
 
-NveSceneTree _canvasAndSvgScene() {
+Uint8List _barChartSpecBytes() => const NveChartSpecData(
+      kind: NveChartKind.bar,
+      xLabels: <String>['A', 'B'],
+      series: <NveChartSeries>[
+        NveChartSeries(
+          name: 'S',
+          colorSlot: NveChartColorSlot.series0,
+          points: <NveChartDataPoint>[
+            NveChartDataPoint(x: 0, y: 40),
+            NveChartDataPoint(x: 1, y: 90),
+          ],
+        ),
+      ],
+    ).encode();
+
+NveSceneTree _allComponentsScene() {
   final b = SceneBuilder();
-  final root = b.node(const Rect.fromLTWH(0, 0, 200, 100));
+  final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
+
+  // Row 1 (y=0..100): canvas (0..50), svg (60..160), toggle (170..250), gauge (260..360)
   final canvasNode = b.node(const Rect.fromLTWH(0, 0, 50, 50), parent: root);
-  final svgNode = b.node(const Rect.fromLTWH(100, 0, 100, 100), parent: root);
+  final svgNode = b.node(const Rect.fromLTWH(60, 0, 100, 100), parent: root);
+  final toggleNode = b.node(const Rect.fromLTWH(170, 20, 80, 40), parent: root);
+  final gaugeNode = b.node(const Rect.fromLTWH(260, 40, 100, 20), parent: root);
+
+  // Row 2 (y=100..200): progress (0..100), date-text (110..210), chart (220..320), blur split (330..390)
+  final progressNode = b.node(const Rect.fromLTWH(0, 140, 100, 20), parent: root);
+  final dateNode = b.node(const Rect.fromLTWH(110, 130, 100, 32), parent: root);
+  final chartNode = b.node(const Rect.fromLTWH(220, 110, 100, 80), parent: root);
+  final blurLeft = b.node(const Rect.fromLTWH(330, 110, 30, 80), parent: root);
+  final blurRight = b.node(const Rect.fromLTWH(360, 110, 30, 80), parent: root);
+  final blurNode = b.node(const Rect.fromLTWH(340, 120, 40, 60), parent: root);
+
   b
     ..pinSlot(_canvasShape, 21)
     ..pinSlot(_svgShape, 22)
+    ..pinSlot(_toggleShape, 23)
+    ..pinSlot(_gaugeShape, 24)
+    ..pinSlot(_progressShape, 25)
+    ..pinSlot(_dateTextShape, 26)
+    ..pinSlot(_chartShape, 27)
+    ..pinSlot(_blurShape, 28)
     ..bits(_canvasShape, canvasNode, CanvasTable.drawList, 1)
     ..primarySlot(canvasNode, 21)
     ..bits(_svgShape, svgNode, SvgTable.picture, 2)
-    ..primarySlot(svgNode, 22);
+    ..primarySlot(svgNode, 22)
+    ..bits(_toggleShape, toggleNode, ToggleTable.checked, 1)
+    ..optBits(_toggleShape, toggleNode, ToggleTable.tint, packRgba(34, 197, 94))
+    ..primarySlot(toggleNode, 23)
+    ..f32(_gaugeShape, gaugeNode, GaugeTable.value, 80)
+    ..f32(_gaugeShape, gaugeNode, GaugeTable.max, 100)
+    ..bits(_gaugeShape, gaugeNode, GaugeTable.style, NveGaugeStyle.linear)
+    ..optBits(_gaugeShape, gaugeNode, GaugeTable.tint, packRgba(16, 185, 129))
+    ..primarySlot(gaugeNode, 24)
+    ..f32(_progressShape, progressNode, ProgressTable.value, 60)
+    ..f32(_progressShape, progressNode, ProgressTable.total, 100)
+    ..optBits(_progressShape, progressNode, ProgressTable.tint, packRgba(37, 99, 235))
+    ..primarySlot(progressNode, 25)
+    ..i64(_dateTextShape, dateNode, DateTextTable.targetEpochS, 1709215509)
+    ..bits(_dateTextShape, dateNode, DateTextTable.mode, NveDateTextMode.date)
+    ..bits(typographyShape, dateNode, TypographyTable.color, packRgba(220, 38, 38))
+    ..f32(typographyShape, dateNode, TypographyTable.fontSize, 16)
+    ..explicit(typographyShape, dateNode, <FieldSpec>[TypographyTable.color, TypographyTable.fontSize])
+    ..primarySlot(dateNode, 26)
+    ..bits(_chartShape, chartNode, ChartTable.spec, 3)
+    ..primarySlot(chartNode, 27)
+    ..bits(visualShape, blurLeft, VisualTable.background, packRgba(255, 0, 0))
+    ..bits(visualShape, blurRight, VisualTable.background, packRgba(0, 0, 255))
+    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NveBlurMaterial.regular)
+    ..f32(_blurShape, blurNode, BlurSurfaceTable.intensity, 1.0)
+    ..primarySlot(blurNode, 28);
   return b.tree();
 }
 
 void main() {
-  test('registerStandardFlutterPainters, standardFlutterTablePainters, & createStandardFlutterScenePainter paint canvas and svg', () async {
-    final painters = <NveTablePainter>[];
-    registerStandardFlutterPainters(painters);
-    expect(painters.map((p) => p.tableKey), [CanvasTable.key, SvgTable.key]);
-    expect(standardFlutterTablePainters().map((p) => p.tableKey), [CanvasTable.key, SvgTable.key]);
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('standard Flutter pack registers and renders all 8 visual component modules end-to-end', () async {
+    final tableKeys = standardFlutterTablePainters().map((p) => p.tableKey).toList();
+    expect(tableKeys, <Key64>[
+      CanvasTable.key,
+      SvgTable.key,
+      ToggleTable.key,
+      GaugeTable.key,
+      ProgressTable.key,
+      DateTextTable.key,
+      ChartTable.key,
+    ]);
+    final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
+    expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
-    final resources = InMemorySceneResources({
+    final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
       1: (CanvasTable.drawListResourceKind, _solidRedDrawList()),
       2: (SvgTable.pictureResourceKind, svgBytes),
+      3: (ChartTable.specResourceKind, _barChartSpecBytes()),
     });
 
-    final standard = createStandardFlutterScenePainter();
-    final px = await rasterize(200, 100, (c) => standard.paint(c, _canvasAndSvgScene(), Offset.zero, resources: resources));
-    expect(pixelAt(px, 200, 25, 25), (255, 0, 0, 255), reason: 'canvas node painted via standard pack');
-    // Fixture draws opaque green/shapes inside the 100x100 svg rect at x=100..200.
-    expect(pixelAt(px, 200, 115, 15).$4, greaterThan(0), reason: 'svg node painted via standard pack');
+    final standard = createStandardFlutterScenePainter(nowEpochSeconds: () => 1000);
+    final px = await rasterizeWithContext(
+      400,
+      200,
+      (pc) => standard.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
+    );
 
-    // Unregistered backend painter paints neither capability.
+    // 1. Canvas
+    expect(pixelAt(px, 400, 25, 25), (255, 0, 0, 255), reason: 'canvas painted');
+    // 2. SVG
+    expect(pixelAt(px, 400, 75, 15).$4, greaterThan(0), reason: 'svg painted');
+    // 3. Toggle (checked green track on left, white thumb on right)
+    expect(pixelAt(px, 400, 190, 40), (34, 197, 94, 255), reason: 'toggle painted');
+    expect(pixelAt(px, 400, 230, 40), (255, 255, 255, 255), reason: 'toggle thumb painted');
+    // 4. Gauge (80% linear green fill)
+    expect(pixelAt(px, 400, 290, 50), (16, 185, 129, 255), reason: 'gauge painted');
+    // 5. Progress (60% blue fill)
+    expect(pixelAt(px, 400, 30, 150), (37, 99, 235, 255), reason: 'progress painted');
+    // 6. DateText (red date glyphs inside 110..210, 130..162)
+    var redGlyphPixels = 0;
+    for (var y = 130; y < 162; y++) {
+      for (var x = 110; x < 210; x++) {
+        final p = pixelAt(px, 400, x, y);
+        if (p.$4 > 32 && p.$1 > 180 && p.$2 < 80) redGlyphPixels++;
+      }
+    }
+    expect(redGlyphPixels, greaterThan(15), reason: 'date-text painted');
+    // 7. Chart (opaque chart surface + bars inside 220..320, 110..190)
+    expect(pixelAt(px, 400, 270, 150).$4, 255, reason: 'chart painted');
+    // 8. Blur (seam at x=360, y=150 blends red & blue)
+    final seam = pixelAt(px, 400, 360, 150);
+    expect(seam.$1, greaterThan(30), reason: 'blur blended red channel: $seam');
+    expect(seam.$3, greaterThan(30), reason: 'blur blended blue channel: $seam');
+
+    // Bare backend NveScenePainter renders none of the 8 module capabilities.
     final bare = NveScenePainter();
-    final emptyPx = await rasterize(200, 100, (c) => bare.paint(c, _canvasAndSvgScene(), Offset.zero, resources: resources));
-    expect(pixelAt(emptyPx, 200, 25, 25).$4, 0);
-    expect(pixelAt(emptyPx, 200, 115, 15).$4, 0);
+    final emptyPx = await rasterizeWithContext(
+      400,
+      200,
+      (pc) => bare.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
+    );
+    expect(pixelAt(emptyPx, 400, 25, 25).$4, 0);
+    expect(pixelAt(emptyPx, 400, 190, 40).$4, 0);
+    expect(pixelAt(emptyPx, 400, 290, 50).$4, 0);
+    expect(pixelAt(emptyPx, 400, 30, 150).$4, 0);
+    expect(pixelAt(emptyPx, 400, 270, 150).$4, 0);
+    expect(pixelAt(emptyPx, 400, 358, 150), (255, 0, 0, 255), reason: 'bare painter does not blur');
+    expect(pixelAt(emptyPx, 400, 362, 150), (0, 0, 255, 255));
     standard.dispose();
     bare.dispose();
   });

@@ -8,7 +8,7 @@ import 'dart:io' show ZLibCodec;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart';
 import 'package:nve_flutter/nve_flutter.dart';
 
 /// Shape of one generated table (`*Table` constants).
@@ -197,6 +197,13 @@ final class SceneBuilder {
   void f32(TableShape shape, int index, FieldSpec f, double value) =>
       bits(shape, index, f, (ByteData(4)..setFloat32(0, value, Endian.little)).getUint32(0, Endian.little));
 
+  /// Writes a two-word signed 64-bit integer (`FieldKind.i64`) in little-endian word order.
+  void i64(TableShape shape, int index, FieldSpec f, int value) {
+    final row = _row(shape, index);
+    row[f.word] = value & 0xFFFFFFFF;
+    row[f.word + 1] = (value >> 32) & 0xFFFFFFFF;
+  }
+
   /// `Length` (f32 bits with the unit tag in the low two bits: `0` points, `1` percent).
   void length(TableShape shape, int index, FieldSpec f, double value, {bool percent = false}) => bits(shape, index, f,
       ((ByteData(4)..setFloat32(0, value, Endian.little)).getUint32(0, Endian.little) & ~3) | (percent ? 1 : 0));
@@ -358,6 +365,37 @@ final class SceneBuilder {
 
 /// Packed `r | g << 8 | b << 16 | a << 24`.
 int packRgba(int r, int g, int b, [int a = 255]) => r | (g << 8) | (b << 16) | (a << 24);
+
+final class _TestPaintingContext extends PaintingContext {
+  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+
+  void finish() => stopRecordingIfNeeded();
+}
+
+/// Rasterizes composited [PaintingContext] output (including [BackdropFilterLayer],
+/// [ClipRRectLayer], [OpacityLayer], and [PictureLayer]s) into a `width × height` RGBA buffer.
+Future<Uint8List> rasterizeWithContext(
+  int width,
+  int height,
+  void Function(PaintingContext context) draw,
+) async {
+  final bounds = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+  final root = OffsetLayer();
+  final pc = _TestPaintingContext(root, bounds);
+  try {
+    draw(pc);
+    pc.finish();
+    final img = await root.toImage(bounds);
+    try {
+      final bytes = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      return bytes!.buffer.asUint8List();
+    } finally {
+      img.dispose();
+    }
+  } finally {
+    root.dispose();
+  }
+}
 
 /// Rasterizes [draw] into a `width × height` RGBA buffer.
 Future<Uint8List> rasterize(int width, int height, void Function(Canvas canvas) draw) async {

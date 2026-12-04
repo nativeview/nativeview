@@ -665,13 +665,13 @@ suite_flutter_plugin() {
   fi
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap
-    for cap in camera canvas clipboard filesystem haptics linking secure-store svg system-env; do
+    for cap in blur camera canvas charts clipboard date-text filesystem gauge haptics linking progress secure-store svg system-env toggle; do
       (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
     done
   fi
   if [ "$status" -eq 0 ]; then
     local fcap
-    for fcap in camera canvas svg; do
+    for fcap in blur camera canvas charts date-text gauge progress svg toggle; do
       (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
     done
   fi

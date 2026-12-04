@@ -407,11 +407,12 @@ jobs:
           rm -rf "$FLUTTER_GENERATED"
           NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
-          (cd packages/modules/svg/dart && dart pub get && dart analyze --fatal-infos && dart test)
-          (cd packages/modules/canvas/dart && dart pub get && dart analyze --fatal-infos && dart test)
-          (cd packages/modules/svg/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
-          (cd packages/modules/canvas/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
-          (cd packages/modules/camera/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          for cap in blur camera canvas charts date-text gauge progress svg toggle; do
+            (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
+          done
+          for fcap in blur camera canvas charts date-text gauge progress svg toggle; do
+            (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          done
 
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)

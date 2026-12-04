@@ -1,0 +1,14 @@
+name: nve_date_text_dart
+description: Pure-Dart nve.date_text table mirror (DateTextTable, NveDateTextMode) and deterministic formatter.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  nve_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  test: ^1.25.0
