@@ -16,7 +16,7 @@ use crate::external_frame::{
     NvFramePlane, NvMappedPlane, NvVideoFrame, NV_VIDEO_FRAME_SIZE,
 };
 use crate::ffi::{NvBufferSlice, NvGestureDisposition, NvIntrinsicSize, NvSizeConstraints};
-use crate::memory_pressure::MemoryPressureLevel;
+use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 use crate::host::{
     NvHostCallbacks, NvHostEventBatchHeader, NvHostEventRecordHeader, NvHostStatus,
 };
@@ -61,6 +61,12 @@ const _: () = {
     assert!(size_of::<FrameColorRange>() == 1 && align_of::<FrameColorRange>() == 1);
     assert!(size_of::<FrameBackingKind>() == 1 && align_of::<FrameBackingKind>() == 1);
     assert!(size_of::<MemoryPressureLevel>() == 1 && align_of::<MemoryPressureLevel>() == 1);
+    assert!(size_of::<NvMemoryTrimReport>() == 24);
+    assert!(align_of::<NvMemoryTrimReport>() == align_of::<u64>());
+    assert!(offset_of!(NvMemoryTrimReport, participants_notified) == 0);
+    assert!(offset_of!(NvMemoryTrimReport, _pad) == 4);
+    assert!(offset_of!(NvMemoryTrimReport, bytes_freed) == 8);
+    assert!(offset_of!(NvMemoryTrimReport, entries_evicted) == 16);
 
     // ---- Core POD structs (ffi.rs) ----
     assert!(size_of::<NvBufferSlice>() == 2 * PTR_SIZE);
@@ -418,6 +424,6 @@ const _: () = {
     assert!(align_of::<NvSceneView>() == 8);
     assert!(align_of::<NvMappedPlane>() == 8);
     assert!(align_of::<NvVideoFrame>() == 8);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 53 * 8);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 54 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

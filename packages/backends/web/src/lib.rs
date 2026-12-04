@@ -382,6 +382,11 @@ impl WebBackend {
         self.renderer.registry_mut()
     }
 
+    /// Trims registered [`WebTableSystem`] plugin caches under OS/browser memory pressure.
+    pub fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel) {
+        self.renderer.trim_memory(level);
+    }
+
     #[inline]
     pub fn table_events(&self) -> &EventBatchBuf {
         &self.renderer.events

@@ -160,6 +160,13 @@ final class NvImageTablePainter extends NvTablePainter {
     ctx.canvas.restore();
   }
 
+  @override
+  void onMemoryPressure(NvMemoryPressureLevel level) {
+    if (!_disposed) {
+      imageCache.trimMemory(level);
+    }
+  }
+
   /// Releases the owned [NvSceneImageCache] (when not caller-supplied) and repaint notifier.
   @override
   void dispose() {

@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nativeview_abi::{
-    FocusMove, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi,
-    NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn,
-    NvSceneView, NvStrSlice, NvTickOutcome, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION,
-    NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
+    FocusMove, MemoryPressureLevel, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn,
+    NvMemoryTrimReport, NvRuntimeApi, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics,
+    NvRuntimeStatus, NvRuntimeWakeFn, NvSceneView, NvStrSlice, NvTickOutcome, SurfaceId,
+    ValidatedEvents, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_engine::Viewport;
 use nativeview_layout::FocusTraverseFlags;
@@ -284,6 +284,24 @@ unsafe extern "C" fn rt_tick_ex(
                 },
             );
         }
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn rt_notify_memory_pressure(
+    handle: NvRuntimeHandle,
+    level: u8,
+    out_report: *mut NvMemoryTrimReport,
+) -> i32 {
+    with_runtime("nv_runtime::notify_memory_pressure", handle, |rt| {
+        let Some(parsed) = MemoryPressureLevel::try_from_u8(level) else {
+            return Err(RuntimeError::InvalidArg(
+                "invalid memory pressure level (expected 1=Moderate, 2=Background, 3=Critical)",
+            ));
+        };
+        let report = rt.notify_memory_pressure(parsed)?;
+        // SAFETY: `out_report` is null or a valid caller out slot.
+        unsafe { write_opt(out_report, report.to_abi()) };
         Ok(())
     })
 }
@@ -558,6 +576,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     focus_traverse: rt_focus_traverse,
     dispatch_events_ex: rt_dispatch_events_ex,
     tick_ex: rt_tick_ex,
+    notify_memory_pressure: rt_notify_memory_pressure,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

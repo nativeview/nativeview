@@ -1,5 +1,7 @@
 package io.github.nativeview.compose
 
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -157,6 +159,8 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun publishHostChannel(channelId: Int, flags: Int = 0, payload: ByteArray? = null): Int
 
+    fun notifyMemoryPressure(level: Int): Int = NvRuntimeAbi.STATUS_OK
+
     /** `true` when dispatched events render synchronously (local app); `false` while paired. */
     val dispatchIsSynchronous: Boolean
 
@@ -260,6 +264,8 @@ class NativeRuntimeHost(
     override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int =
         surface.hostIngress().publishHostChannel(channelId, flags, payload)
 
+    override fun notifyMemoryPressure(level: Int): Int = surface.notifyMemoryPressure(level)
+
     override val dispatchIsSynchronous: Boolean get() = surface.dispatchesSynchronously()
 
     override val lastError: String get() = surface.lastError()
@@ -297,7 +303,24 @@ fun rememberNvSurfaceController(
         NvSurfaceController(host, components)
     }
     DisposableEffect(controller) {
-        onDispose { controller.close() }
+        val appContext = context.applicationContext ?: context
+        val callbacks = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                controller.onTrimMemory(level)
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) {}
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() {
+                controller.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
+            }
+        }
+        appContext.registerComponentCallbacks(callbacks)
+        onDispose {
+            appContext.unregisterComponentCallbacks(callbacks)
+            controller.close()
+        }
     }
     LaunchedEffect(controller, source) {
         controller.start(source)
@@ -660,6 +683,22 @@ class NvSurfaceController(
 
     fun publishHostChannel(channelId: Int, flags: Int = 0, payload: ByteArray? = null): Int =
         host.publishHostChannel(channelId, flags, payload)
+
+    /** Broadcasts an `NvAbi.MEMORY_PRESSURE_*` signal to the Rust runtime hub and every registered Compose component. */
+    fun notifyMemoryPressure(level: Int): Int {
+        if (closed) return NvRuntimeAbi.STATUS_INVALID_ARG
+        val status = host.notifyMemoryPressure(level)
+        if (level in NvAbi.MEMORY_PRESSURE_MODERATE..NvAbi.MEMORY_PRESSURE_CRITICAL) {
+            components.notifyMemoryPressure(level)
+        }
+        return status
+    }
+
+    /** Maps an Android `ComponentCallbacks2.TRIM_MEMORY_*` level and forwards it via [notifyMemoryPressure]. */
+    fun onTrimMemory(androidTrimLevel: Int): Int {
+        val mapped = RuntimeSurface.mapTrimMemoryLevel(androidTrimLevel)
+        return if (mapped != 0) notifyMemoryPressure(mapped) else NvRuntimeAbi.STATUS_OK
+    }
 
     /** Wake-driven or explicit re-render (e.g. after resuming). */
     fun render(): Boolean = host.render()

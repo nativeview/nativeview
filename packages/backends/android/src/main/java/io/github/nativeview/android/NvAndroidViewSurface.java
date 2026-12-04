@@ -78,6 +78,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         SurfaceMeasure measureSurface(float minWidthDp, float minHeightDp, float maxWidthDp, float maxHeightDp, int flags);
         int setIntrinsicSizeInvalidatedListener(Runnable listener);
         int pushHostEvent(int serviceId, int eventId, byte[] payload);
+        default int notifyMemoryPressure(int level) { return NvRuntimeAbi.STATUS_OK; }
         boolean render();
         default void cancelPendingTicks() {}
         String lastError();
@@ -276,6 +277,25 @@ public final class NvAndroidViewSurface extends FrameLayout {
     /** Ticks the runtime and reconciles any pending frame into native Views. */
     public boolean render() {
         return !destroyed && backend.render();
+    }
+
+    /**
+     * Broadcasts an {@code NvAbi.MEMORY_PRESSURE_*} signal to both the Rust runtime's
+     * {@code MemoryPressureHub} and every registered Android component.
+     */
+    public int notifyMemoryPressure(int level) {
+        if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        final int status = backend.notifyMemoryPressure(level);
+        if (level >= NvAbi.MEMORY_PRESSURE_MODERATE && level <= NvAbi.MEMORY_PRESSURE_CRITICAL) {
+            renderer.components().notifyMemoryPressure(level);
+        }
+        return status;
+    }
+
+    /** Maps an Android {@code ComponentCallbacks2.TRIM_MEMORY_*} level and forwards it via {@link #notifyMemoryPressure}. */
+    public int onTrimMemory(int androidTrimLevel) {
+        final int mapped = RuntimeSurface.mapTrimMemoryLevel(androidTrimLevel);
+        return mapped != 0 ? notifyMemoryPressure(mapped) : NvRuntimeAbi.STATUS_OK;
     }
 
     /**
@@ -625,6 +645,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         }
         @Override public int setIntrinsicSizeInvalidatedListener(Runnable l) { return surface.setIntrinsicSizeInvalidatedListener(l); }
         @Override public int pushHostEvent(int sid, int eid, byte[] pay) { return surface.hostIngress().pushHostEvent(sid, eid, pay); }
+        @Override public int notifyMemoryPressure(int level) { return surface.notifyMemoryPressure(level); }
         @Override public boolean render() { return surface.render(); }
         @Override public void cancelPendingTicks() { surface.cancelPendingTicks(); }
         @Override public String lastError() { return surface.lastError(); }

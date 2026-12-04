@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nativeview_abi::{
+    xxh64, EventBatchBuf, EventFlags, FrameId, MemoryPressureLevel, SurfaceId, TimestampUs,
+    ROOT_NODE_ID,
+};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
 use nativeview_dioxus::DioxusSurface;
@@ -12,6 +15,7 @@ use nativeview_engine::{
     BackendError, FrameTickHook, FrameTickRegistry, FrameTiming, FrameWaker, SlotWaker,
     StoreBackend, TickDemand, TickHookId, TickPriority, Viewport, WakeBridge,
 };
+use nativeview_resources::{MemoryPressureHub, MemoryTrimReport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::ReactiveSurface;
 
@@ -493,6 +497,14 @@ impl WebAppSession {
         }
         self.pacer.apply_demand(demand);
         Ok((timing, demand))
+    }
+
+    /// Broadcasts OS/browser memory pressure `level` to [`MemoryPressureHub::global`] and trims
+    /// registered [`nativeview_backend_web::WebTableSystem`] plugins on this session's backend.
+    pub fn notify_memory_pressure(&self, level: MemoryPressureLevel) -> MemoryTrimReport {
+        let report = MemoryPressureHub::global().notify(level);
+        self.backend.trim_memory(level);
+        report
     }
 }
 

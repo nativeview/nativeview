@@ -355,9 +355,25 @@ void WinImagePaintComponent::clear() noexcept {
   state_.clear();
 }
 
+#if defined(_WIN32)
+void D2DImageCache::trim_memory(NvMemoryPressureLevel level) noexcept {
+  if (bitmap_cache_ != nullptr) {
+    (void)nv_image_cache_trim(static_cast<NvImageCache*>(bitmap_cache_), static_cast<uint8_t>(level));
+  }
+}
+#endif
+
 void WinImagePaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
   cache_.clear_bitmaps();
+#endif
+}
+
+void WinImagePaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+#if defined(_WIN32)
+  cache_.trim_memory(level);
+#else
+  (void)level;
 #endif
 }
 

@@ -42,6 +42,8 @@ class D2DImageCache {
 
   /// Releases target-owned bitmaps and unbinds `target_`, keeping `wic_` / COM alive for reuse.
   void clear_bitmaps() noexcept;
+  /// Trims cached bitmaps under OS memory pressure (`NV_MEMORY_PRESSURE_*`).
+  void trim_memory(NvMemoryPressureLevel level) noexcept;
   /// Full teardown (bitmaps, cache handle, WIC factory, COM).
   void release() noexcept;
 
@@ -78,6 +80,7 @@ class WinImagePaintComponent final : public nv::win::WinPaintComponent {
 
   void clear() noexcept override;
   void prune_resources() noexcept override;
+  void on_memory_pressure(NvMemoryPressureLevel level) noexcept override;
 
   [[nodiscard]] const nv::image::ImagePaintState::Entry* entry_for(uint32_t node_id) const noexcept {
     return state_.find(node_id);

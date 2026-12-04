@@ -30,6 +30,7 @@ class GtkTextureLruCache {
   GdkTexture* get(const nv::image::ImageSource& src, std::string_view cache_key);
 
   void clear();
+  void trim_memory(NvMemoryPressureLevel level) noexcept;
   [[nodiscard]] size_t size() const noexcept;
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
@@ -71,6 +72,7 @@ class GtkImageComponent final : public nv::gtk::GtkNativeViewComponent {
 
   void clear() noexcept override;
   void prune_resources() noexcept override;
+  void on_memory_pressure(NvMemoryPressureLevel level) noexcept override;
 
   [[nodiscard]] const GtkTextureLruCache& cache() const noexcept { return cache_; }
   [[nodiscard]] const nv::image::ImagePaintState& state() const noexcept { return state_; }

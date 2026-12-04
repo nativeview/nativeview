@@ -104,6 +104,7 @@ pub(crate) fn trim_renderer_caches(
             caches.external_textures.clear();
             caches.plugins.clear();
             caches.shadow_tiles.clear();
+            caches.mask_filters.clear();
             caches.text_blobs.clear();
             caches.paragraph_blobs.clear();
         }

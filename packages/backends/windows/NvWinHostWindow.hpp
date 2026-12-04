@@ -208,6 +208,8 @@ class NvWinHostWindow {
   void close();
   /// Hides the window and drops its Direct2D render target + bitmap caches (`discard_render_target()`).
   void hibernate() noexcept;
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub, plugins, and D2D cache.
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept;
   /// `WM_CLOSE`: return `false` to veto.
   void set_on_close_request(std::function<bool(uint32_t)> callback) { on_close_request_ = std::move(callback); }
   void set_on_destroy(std::function<void(uint32_t)> callback) { on_destroy_ = std::move(callback); }

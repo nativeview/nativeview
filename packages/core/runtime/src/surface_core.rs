@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
 use nativeview_engine::ext::frame::FrameWaker;
+use nativeview_resources::MemoryPressureHub;
 
 use crate::builder::RuntimeError;
 use crate::direct::unbind_and_drop_app_with_direct;
@@ -29,6 +30,7 @@ pub(crate) struct SurfaceRuntimeCore {
     pub(crate) frame_waker: FrameWaker,
     pub(crate) intrinsic_size: IntrinsicSizeNotifier,
     pub(crate) host_router: RuntimeHostRouter,
+    pub(crate) memory_pressure: Arc<MemoryPressureHub>,
     pub(crate) pair_connected: Arc<AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) owner_thread: std::thread::ThreadId,

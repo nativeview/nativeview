@@ -870,6 +870,15 @@ public final class EventsJniTest {
             c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nv_get_interface_mock_alt", false),
                     NvRuntimeAbi.STATUS_OK, "re-attach custom symbol after detach");
             c.that(sf.render(), "render after re-attach");
+            // Cross-thread memory pressure JNI path + invalid level rejection.
+            final long[] report = new long[] {-1L, -1L, -1L};
+            c.eq(sf.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_MODERATE, report),
+                    NvRuntimeAbi.STATUS_OK, "notifyMemoryPressure MODERATE");
+            c.that(report[0] >= 0L && report[1] >= 0L && report[2] >= 0L, "notifyMemoryPressure populates report");
+            c.eq(sf.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL),
+                    NvRuntimeAbi.STATUS_OK, "notifyMemoryPressure CRITICAL without report");
+            c.eq(sf.notifyMemoryPressure(0), NvRuntimeAbi.STATUS_INVALID_ARG, "notifyMemoryPressure invalid 0");
+            c.eq(sf.notifyMemoryPressure(256), NvRuntimeAbi.STATUS_INVALID_ARG, "notifyMemoryPressure out-of-u8");
         }
     }
 

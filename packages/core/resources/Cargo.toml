@@ -24,5 +24,9 @@ criterion = { workspace = true }
 name = "external_frame_decode_bench"
 harness = false
 
+[[bench]]
+name = "memory_pressure_bench"
+harness = false
+
 [lints]
 workspace = true

@@ -73,6 +73,8 @@ final class MockRuntime: @unchecked Sendable {
     var resourcePayloadCalls = 0
     var registeredInterfaces: [UInt32] = []
     var unregisteredInterfaces: [UInt32] = []
+    var memoryPressureCalls: [UInt8] = []
+    var memoryPressureReport = NvMemoryTrimReport(participants_notified: 1, _pad: 0, bytes_freed: 1024, entries_evicted: 2)
 
     private var pinned: [UnsafeMutableRawPointer] = []
     private var view = NvSceneView()
@@ -100,6 +102,8 @@ final class MockRuntime: @unchecked Sendable {
         focusTraverseCalls = []; focusTraverseHandler = nil
         failCallbackClearWith = nil; onDispatchEvents = nil; resourcePayloadCalls = 0
         registeredInterfaces = []; unregisteredInterfaces = []
+        memoryPressureCalls = []
+        memoryPressureReport = NvMemoryTrimReport(participants_notified: 1, _pad: 0, bytes_freed: 1024, entries_evicted: 2)
     }
 
     fileprivate func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
@@ -464,6 +468,12 @@ final class MockRuntime: @unchecked Sendable {
             m.ticks += 1
             m.tickExCalls.append((dt, nowMs))
             outOutcome?.pointee = m.tickExOutcome
+            return m.status()
+        }
+        a.notify_memory_pressure = { _, level, outReport in
+            let m = MockRuntime.shared
+            m.memoryPressureCalls.append(level)
+            outReport?.pointee = m.memoryPressureReport
             return m.status()
         }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)

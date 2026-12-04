@@ -22,7 +22,10 @@ use crate::wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
     query_has_sync, SnapshotPersistenceGuard, SnapshotTrigger,
 };
-use crate::wasm_wake::{browser_viewport, install_resize_listener, PumpNext, WebAsyncWakeGuard, WindowResizeListener};
+use crate::wasm_wake::{
+    browser_viewport, install_resize_listener, PumpNext, VisibilityMemoryPressureGuard,
+    WebAsyncWakeGuard, WindowResizeListener,
+};
 
 #[cfg(any(feature = "dev", feature = "multi-window"))]
 #[wasm_bindgen(inline_js = "export function nv_extract_binary_message(data) {
@@ -44,6 +47,7 @@ pub(crate) struct ActiveShell {
     #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
+    _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     _async_wake: WebAsyncWakeGuard,
     _guards: Vec<Box<dyn Any>>,
@@ -486,6 +490,7 @@ where
             web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
         }
     });
+    let visibility_pressure = VisibilityMemoryPressureGuard::install(&window, &session);
 
     #[cfg(feature = "dev")]
     let hot_reload = match ws_url.filter(|u| !u.trim().is_empty()) {
@@ -526,6 +531,7 @@ where
                 #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
+                _visibility_pressure: visibility_pressure,
                 _snapshot_guard: snapshot_guard,
                 _async_wake: async_wake,
                 _guards: guards,

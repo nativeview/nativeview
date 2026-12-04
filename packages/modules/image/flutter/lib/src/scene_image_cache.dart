@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:nativeview_host/nativeview_host.dart';
 
 /// Bounded-LRU async `ui.Image` decoder & cache supporting `data:image/png;base64,...`,
 /// `data:image/rgba;width=W;height=H;base64,...`, and `file://...` URIs.
@@ -137,6 +138,27 @@ class NvSceneImageCache {
     _entries.remove(key)?.dispose();
     _failedUris.remove(key);
     _inFlight.remove(key);
+  }
+
+  /// Trims decoded entries in response to OS memory pressure ([NvMemoryPressureLevel]).
+  void trimMemory(NvMemoryPressureLevel level) {
+    if (_disposed) return;
+    switch (level) {
+      case NvMemoryPressureLevel.critical:
+        clear();
+      case NvMemoryPressureLevel.background:
+        _evictDownTo(_entries.length ~/ 4);
+      case NvMemoryPressureLevel.moderate:
+        _evictDownTo(_entries.length ~/ 2);
+    }
+  }
+
+  void _evictDownTo(int target) {
+    while (_entries.length > target) {
+      final oldestKey = _entries.keys.first;
+      final evicted = _entries.remove(oldestKey);
+      evicted?.dispose();
+    }
   }
 
   /// Clears all cached [ui.Image] entries, disposes their GPU/memory handles, and invalidates

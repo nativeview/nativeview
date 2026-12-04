@@ -200,6 +200,9 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
         if (!alive->load(std::memory_order_acquire)) return 0;
       }
       break;
+    case WM_COMPACTING:
+      notify_memory_pressure(NV_MEMORY_PRESSURE_CRITICAL);
+      break;
     case WM_CLOSE: {
       const auto alive = alive_;
       const auto cb = on_close_request_;

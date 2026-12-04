@@ -98,6 +98,8 @@ class NvGtkHost {
                             std::string* out_message = nullptr);
   /// Idle hibernation: removes the frame tick callback and drops cached textures.
   void hibernate() noexcept;
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept;
   /// Resumes the frame tick callback after hibernation.
   void resume() noexcept;
   [[nodiscard]] bool is_hibernated() const noexcept { return hibernated_; }
@@ -313,6 +315,10 @@ class NvGtkHost {
   static void on_surface_layout(GdkSurface* surface, int width, int height, gpointer user_data);
   static void on_window_size_notify(GObject* object, GParamSpec* pspec, gpointer user_data);
   static void on_window_destroy(GtkWidget* widget, gpointer user_data);
+#if GLIB_CHECK_VERSION(2, 64, 0)
+  static void on_low_memory_warning(GMemoryMonitor* monitor, GMemoryMonitorWarningLevel level,
+                                    gpointer user_data);
+#endif
   static void measure_trampoline(void* ctx, const NvTextParagraphView* para, float max_width,
                                  float* out_width, float* out_height);
   static uint32_t hit_test_trampoline(void* ctx, const NvTextParagraphView* para, float box_width, float x, float y);
@@ -378,6 +384,10 @@ class NvGtkHost {
   gulong viewport_unrealize_handler_ = 0u;
   gulong viewport_scale_handler_ = 0u;
   GdkSurface* observed_surface_ = nullptr;
+#if GLIB_CHECK_VERSION(2, 64, 0)
+  GMemoryMonitor* memory_monitor_ = nullptr;
+  gulong memory_monitor_handler_ = 0u;
+#endif
   gulong surface_scale_handler_ = 0u;
   gulong surface_layout_handler_ = 0u;
   WindowBinding window_binding_;

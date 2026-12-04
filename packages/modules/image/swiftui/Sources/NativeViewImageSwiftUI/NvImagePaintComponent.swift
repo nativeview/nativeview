@@ -101,6 +101,10 @@ public final class NvImagePaintComponent: NvSwiftUIPaintComponent, Sendable {
         self.imageCache = imageCache
     }
 
+    public func onMemoryPressure(_ level: NvMemoryPressureLevel) {
+        imageCache.trimMemory(level)
+    }
+
     public func accessibilityFallback(
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
     ) -> (role: NvAccessibilityRole, label: String)? {

@@ -37,4 +37,13 @@ extension NvRuntimeSession {
         try check(api.pointee.dispatch_events_ex(handle, batch, &changed, &disp))
         return (changed != 0, disp)
     }
+
+    /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's
+    /// `MemoryPressureHub` and returns aggregate trim telemetry.
+    @discardableResult
+    public func notifyMemoryPressure(_ level: NvMemoryPressureLevel) throws -> NvMemoryTrimReport {
+        var report = NvMemoryTrimReport()
+        try check(api.pointee.notify_memory_pressure(handle, UInt8(level.rawValue), &report))
+        return report
+    }
 }

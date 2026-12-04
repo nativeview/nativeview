@@ -28,6 +28,7 @@ nativeview-dioxus = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-view = { workspace = true }

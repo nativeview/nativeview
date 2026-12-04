@@ -80,6 +80,9 @@ sealed interface NvComposeComponent {
         prev: NvComponentSnapshot?,
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot?
+
+    /** Trims non-essential cached resources in response to `NvAbi.MEMORY_PRESSURE_*`. */
+    fun onMemoryPressure(level: Int) {}
 }
 
 /** Per-node reusable painter remembered in composition for an [NvComposePaintComponent]. */
@@ -151,6 +154,11 @@ class NvComposeComponentRegistry private constructor(private val immutable: Bool
     fun componentAtSlot(slot: Int): NvComposeComponent? = slots.atSlot(slot)
     internal fun activeCount(): Int = slots.activeCount()
     internal fun activeSlot(k: Int): Int = slots.activeSlot(k)
+
+    /** Notifies every registered component of an OS memory pressure signal (`NvAbi.MEMORY_PRESSURE_*`). */
+    fun notifyMemoryPressure(level: Int) {
+        for (comp in slots.values()) comp.onMemoryPressure(level)
+    }
 
     companion object {
         val EMPTY = NvComposeComponentRegistry(immutable = true)

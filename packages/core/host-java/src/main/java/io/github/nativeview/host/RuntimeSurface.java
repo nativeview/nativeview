@@ -224,6 +224,41 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         }
     }
 
+    /**
+     * Maps an Android {@code ComponentCallbacks2.TRIM_MEMORY_*} level to an
+     * {@code NvAbi.MEMORY_PRESSURE_*} constant, or {@code 0} when below trim threshold.
+     */
+    public static int mapTrimMemoryLevel(int androidTrimLevel) {
+        if (androidTrimLevel >= 80 || androidTrimLevel == 15) {
+            return NvAbi.MEMORY_PRESSURE_CRITICAL;
+        }
+        if (androidTrimLevel >= 40) {
+            return NvAbi.MEMORY_PRESSURE_BACKGROUND;
+        }
+        if (androidTrimLevel >= 5) {
+            return NvAbi.MEMORY_PRESSURE_MODERATE;
+        }
+        return 0;
+    }
+
+    /** Cross-thread safe: broadcasts OS memory pressure without racing {@link #close}. */
+    public int notifyMemoryPressure(int level) {
+        return notifyMemoryPressure(level, null);
+    }
+
+    /**
+     * Cross-thread safe: broadcasts OS memory pressure without racing {@link #close}, optionally
+     * writing {@code [participantsNotified, bytesFreed, entriesEvicted]} into {@code outReport3}.
+     */
+    public int notifyMemoryPressure(int level, long[] outReport3) {
+        synchronized (handleLock) {
+            final long h = handle;
+            return h == 0L
+                    ? NvRuntimeAbi.STATUS_INVALID_ARG
+                    : NativeRuntime.notifyMemoryPressure(h, level, outReport3);
+        }
+    }
+
     /** Applies a host-produced {@code NV02} frame (direct buffer {@code [0..length)}). */
     public int submitFrame(ByteBuffer nv02, int length) {
         structural("submitFrame");

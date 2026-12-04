@@ -112,6 +112,11 @@ impl WebStoreRenderer {
         &mut self.registry
     }
 
+    /// Trims registered [`WebTableSystem`] plugin caches under OS/browser memory pressure.
+    pub fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel) {
+        self.registry.trim_memory(level);
+    }
+
     /// Returns the headless/SSR retained DOM mirror for `id`.
     ///
     /// On mounted `wasm32` surfaces, [`crate::WebBackend::commit`] reconciles live DOM elements

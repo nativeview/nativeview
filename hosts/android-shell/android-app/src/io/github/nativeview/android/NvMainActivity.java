@@ -16,10 +16,10 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.linking.ActivityLinking;
 import io.github.nativeview.modules.canvas.NvCanvasAndroidComponent;
-import io.github.nativeview.modules.image.NvBitmapCache;
 import io.github.nativeview.modules.image.NvImageAndroidComponent;
 import io.github.nativeview.modules.svg.NvSvgAndroidComponent;
 import io.github.nativeview.modules.textinput.NvTextInputAndroidComponent;
@@ -144,13 +144,13 @@ public final class NvMainActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        NvBitmapCache.shared().onTrimMemory(level);
+        if (surfaceView != null) surfaceView.onTrimMemory(level);
     }
 
     @Override
     public void onLowMemory() {
         super.onLowMemory();
-        NvBitmapCache.shared().onLowMemory();
+        if (surfaceView != null) surfaceView.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL);
     }
 
     @Override

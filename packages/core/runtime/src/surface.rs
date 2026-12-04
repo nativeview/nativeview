@@ -4,8 +4,9 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{Key64, NvRuntimeMetrics, NvSceneView, SurfaceId};
+use nativeview_abi::{Key64, MemoryPressureLevel, NvRuntimeMetrics, NvSceneView, SurfaceId};
 use nativeview_engine::Viewport;
+use nativeview_resources::{MemoryPressureHub, MemoryTrimReport};
 use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
 };
@@ -72,7 +73,7 @@ impl Drop for SceneReadGuard<'_> {
 ///   `hit_test`, `hit_test_interaction`, `scroll_by`, and FFI `destroy`) MUST execute on the
 ///   thread that created the runtime. Cross-thread calls fail with [`RuntimeError::InvalidArg`].
 /// - **Cross-thread safe**: `acquire_scene` / `scene_acquire` (+ `resource_payload` while it is
-///   held), `scene_release`, `metrics`,
+///   held), `scene_release`, `metrics`, `notify_memory_pressure`, `memory_pressure_hub`,
 ///   `layout_engine_name`, `pair_is_connected`, `set_wake_callback`, `clear_wake_callback`, and
 ///   [`WakeBridge::trigger`].
 pub struct SurfaceRuntime {
@@ -130,6 +131,22 @@ impl SurfaceRuntime {
 
     pub fn clear_wake_callback(&self) {
         self.core.wake.clear_sink();
+    }
+
+    /// Returns the [`MemoryPressureHub`] bound to this surface (defaults to
+    /// [`MemoryPressureHub::global`]).
+    #[inline]
+    pub fn memory_pressure_hub(&self) -> &Arc<MemoryPressureHub> {
+        &self.core.memory_pressure
+    }
+
+    /// Broadcasts OS memory pressure `level` to this surface's [`MemoryPressureHub`] (any thread).
+    pub fn notify_memory_pressure(
+        &self,
+        level: MemoryPressureLevel,
+    ) -> Result<MemoryTrimReport, RuntimeError> {
+        self.check_not_poisoned()?;
+        Ok(self.core.memory_pressure.notify(level))
     }
 
     pub fn attach_app(&mut self, app: Box<dyn RuntimeApp>) -> Result<(), RuntimeError> {

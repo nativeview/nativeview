@@ -308,7 +308,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Trims any lazily allocated offscreen Skia surface caches and registered plugin caches on
     /// OS memory pressure.
     pub fn trim_memory(&mut self, level: MemoryPressureLevel) {
-        self.replica.backend().table_registry().trim_memory(level);
+        self.replica.backend().trim_memory(level);
         if let Some(surface) = self.gpu_surface.as_mut() {
             surface.trim_gpu_memory(level);
         }

@@ -67,6 +67,10 @@ class NvImageComposeComponent(
 ) : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvImageTables.Image.KEY
 
+    override fun onMemoryPressure(level: Int) {
+        cache.trimMemory(level)
+    }
+
     override fun capture(
         scene: SceneReader,
         table: TableReader,

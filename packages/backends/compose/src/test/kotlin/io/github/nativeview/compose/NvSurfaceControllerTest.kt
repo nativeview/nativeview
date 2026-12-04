@@ -42,6 +42,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     val hostCompletions = ArrayList<Triple<Long, Int, ByteArray?>>()
     val hostPushEvents = ArrayList<Triple<Int, Int, ByteArray?>>()
     val hostChannels = ArrayList<Triple<Int, Int, ByteArray?>>()
+    val memoryPressureLevels = ArrayList<Int>()
     var stateBytes: ByteArray? = byteArrayOf(1, 2, 3)
     var savedStateFiles = HashMap<String, Pair<Int, ByteArray>>()
     var savedFrame0Files = HashMap<String, Pair<Long, Long>>()
@@ -132,6 +133,15 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     }
 
     override fun pressHit(xDp: Float, yDp: Float): Long = 0L
+
+    override fun notifyMemoryPressure(level: Int): Int {
+        memoryPressureLevels.add(level)
+        return if (level in NvAbi.MEMORY_PRESSURE_MODERATE..NvAbi.MEMORY_PRESSURE_CRITICAL) {
+            NvRuntimeAbi.STATUS_OK
+        } else {
+            NvRuntimeAbi.STATUS_INVALID_ARG
+        }
+    }
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {
         if (setPropsStatus != NvRuntimeAbi.STATUS_OK) return setPropsStatus
@@ -539,5 +549,53 @@ class NvSurfaceControllerTest {
         c.setTextMeasurer(null)
         assertEquals(NvRuntimeAbi.STATUS_OK, c.setHostBridge(null))
         assertEquals(NvRuntimeAbi.STATUS_OK, c.setIntrinsicSizeInvalidatedListener(null))
+    }
+
+    @Test
+    fun memoryPressureForwardsToHostAndRegisteredComponents() {
+        val host = FakeRuntimeHost(TestScene())
+        val received = ArrayList<Int>()
+        val registry = NvComposeComponentRegistry().register(object : NvComposePaintComponent {
+            override val tableKey: Key64 = Key64.of(0x5044_0002L)
+            override fun capture(
+                scene: SceneReader,
+                table: io.github.nativeview.host.TableReader,
+                nodeIndex: Int,
+                resources: NvResourceLookup,
+                prev: NvComponentSnapshot?,
+                reusable: (Int) -> Boolean,
+            ): NvComponentSnapshot? = null
+            override fun createPainter(): NvComposeComponentPainter =
+                object : NvComposeComponentPainter {
+                    override fun draw(
+                        scope: androidx.compose.ui.graphics.drawscope.DrawScope,
+                        snapshot: NvComponentSnapshot,
+                    ) = Unit
+                }
+            override fun onMemoryPressure(level: Int) {
+                received.add(level)
+            }
+        })
+        val c = NvSurfaceController(host, registry)
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.onTrimMemory(0))
+        assertTrue(host.memoryPressureLevels.isEmpty())
+        assertTrue(received.isEmpty())
+
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.onTrimMemory(15))
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.onTrimMemory(40))
+        assertEquals(NvRuntimeAbi.STATUS_OK, c.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_MODERATE))
+        assertEquals(
+            listOf(
+                NvAbi.MEMORY_PRESSURE_CRITICAL,
+                NvAbi.MEMORY_PRESSURE_BACKGROUND,
+                NvAbi.MEMORY_PRESSURE_MODERATE,
+            ),
+            host.memoryPressureLevels,
+        )
+        assertEquals(host.memoryPressureLevels, received)
+
+        c.close()
+        assertEquals(NvRuntimeAbi.STATUS_INVALID_ARG, c.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL))
+        assertEquals(3, received.size)
     }
 }

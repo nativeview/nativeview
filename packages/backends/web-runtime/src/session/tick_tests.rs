@@ -1,8 +1,10 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
+use nativeview_backend_web::WebTableSystem;
 use nativeview_engine::VsyncPacer;
-use nativeview_store::Transaction;
+use nativeview_resources::{MemoryTrimOutcome, MemoryTrimParticipant};
+use nativeview_store::{TableSlot, Transaction};
 
 use super::*;
 use crate::wake::RafDriverHooks;
@@ -149,4 +151,59 @@ fn web_app_session_merges_coexisting_hooks_on_add_and_remove() {
     assert!(session.remove_tick_hook(after_later_id));
     assert!(!session.pacer().is_active());
     assert_eq!(session.pacer().pending_timeout_ms(), None);
+}
+
+#[test]
+fn web_app_session_notify_memory_pressure_reaches_hub_and_web_plugins() {
+    struct HubProbe(AtomicU8);
+    impl MemoryTrimParticipant for HubProbe {
+        fn name(&self) -> &'static str {
+            "web-test-probe"
+        }
+        fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+            self.0.store(level as u8, Ordering::Release);
+            MemoryTrimOutcome {
+                bytes_freed: 512,
+                entries_evicted: 2,
+            }
+        }
+    }
+
+    struct PluginProbe(Arc<AtomicU8>);
+    impl WebTableSystem for PluginProbe {
+        fn slot(&self) -> TableSlot {
+            TableSlot(99)
+        }
+        fn trim_memory(&self, level: MemoryPressureLevel) {
+            self.0.store(level as u8, Ordering::Release);
+        }
+    }
+
+    let hub_probe = Arc::new(HubProbe(AtomicU8::new(0)));
+    let _reg = MemoryPressureHub::global()
+        .register_scoped(Arc::clone(&hub_probe) as Arc<dyn MemoryTrimParticipant>);
+    let plugin_level = Arc::new(AtomicU8::new(0));
+    let mut backend = WebBackend::new();
+    backend.register_table_system(PluginProbe(Arc::clone(&plugin_level)));
+
+    let surface = ReactiveSurface::new(SurfaceId::ROOT, || ());
+    let session = WebAppSession::new_reactive_surface(
+        SurfaceId::ROOT,
+        surface,
+        |_| {},
+        backend,
+        Viewport::default(),
+    );
+
+    let report = session.notify_memory_pressure(MemoryPressureLevel::Background);
+    assert!(report.participants_notified >= 1);
+    assert!(report.bytes_freed >= 512);
+    assert_eq!(
+        hub_probe.0.load(Ordering::Acquire),
+        MemoryPressureLevel::Background as u8
+    );
+    assert_eq!(
+        plugin_level.load(Ordering::Acquire),
+        MemoryPressureLevel::Background as u8
+    );
 }

@@ -42,8 +42,9 @@ class NvCanvasView extends StatefulWidget {
 /// host only answers the platform's synchronous "consumed?" question from
 /// [NvCanvasController.closeRequestTarget] (Back pops the route iff no open overlay owns the
 /// request).
-class _NvCanvasViewState extends State<NvCanvasView> {
+class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver {
   final FocusNode _focus = FocusNode(debugLabel: 'NvCanvasView');
+  final GlobalKey _surfaceKey = GlobalKey();
   final NvTreeWalk _overlayWalk = NvTreeWalk();
   NvOverlayCapture _captured = NvOverlayCapture.empty;
   bool _listening = false;
@@ -53,8 +54,31 @@ class _NvCanvasViewState extends State<NvCanvasView> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _syncOverlayListener(null);
     _captureOverlays();
+  }
+
+  void _dispatchMemoryPressure(NvMemoryPressureLevel level) {
+    widget.controller.notifyMemoryPressure(level);
+    final ro = _surfaceKey.currentContext?.findRenderObject();
+    if (ro is RenderNvCanvas) {
+      ro.trimMemory(level);
+    } else {
+      widget.painter?.trimMemory(level);
+    }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _dispatchMemoryPressure(NvMemoryPressureLevel.critical);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _dispatchMemoryPressure(NvMemoryPressureLevel.background);
+    }
   }
 
   @override
@@ -96,6 +120,7 @@ class _NvCanvasViewState extends State<NvCanvasView> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     if (_listening) {
       widget.controller.removeListener(_onOverlayFrame);
       _listening = false;
@@ -127,6 +152,7 @@ class _NvCanvasViewState extends State<NvCanvasView> {
 
   Widget _buildSurfaceWithOverlays(BuildContext context, NvCanvasController c) {
     final surface = _NvCanvasSurface(
+      key: _surfaceKey,
       controller: c,
       backgroundColor: widget.backgroundColor,
       painter: widget.painter,
@@ -192,7 +218,7 @@ class _NvCanvasViewState extends State<NvCanvasView> {
 }
 
 class _NvCanvasSurface extends LeafRenderObjectWidget {
-  const _NvCanvasSurface({required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, required this.focusNode});
+  const _NvCanvasSurface({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, required this.focusNode});
 
   final NvCanvasController controller;
   final Color? backgroundColor;
@@ -289,6 +315,9 @@ class RenderNvCanvas extends RenderBox {
   bool get alwaysNeedsCompositing => _painter.hasLayerPainters;
 
   NvScenePainter get painter => _painter;
+
+  /// Trims painter text and table-painter caches for an OS memory pressure signal.
+  void trimMemory(NvMemoryPressureLevel level) => _painter.trimMemory(level);
 
   /// Swaps in a caller-owned [value], or (with `null`) a painter this render object owns; a
   /// previously owned painter is disposed.

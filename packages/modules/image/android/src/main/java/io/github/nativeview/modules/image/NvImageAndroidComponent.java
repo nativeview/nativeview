@@ -95,6 +95,11 @@ public final class NvImageAndroidComponent implements NvAndroidNativeViewCompone
         }
     }
 
+    @Override
+    public void onMemoryPressure(int level) {
+        cache.trimMemory(level);
+    }
+
     private NvResourceViews ensureResources(Context context) {
         if (resources == null) {
             resources = new NvResourceViews(context, cache);

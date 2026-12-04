@@ -125,6 +125,7 @@ pub(crate) struct ImageCacheCore {
     pub(crate) decode_mode: AtomicU8,
     pub(crate) decode_count: AtomicU64,
     pub(crate) frame_epoch: AtomicU64,
+    pub(crate) hub_registered: AtomicBool,
 }
 
 impl ImageCacheCore {

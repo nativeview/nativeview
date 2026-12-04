@@ -69,6 +69,7 @@ public final class NvSurfaceController: ObservableObject {
     private var lastTick: CFTimeInterval = 0
     private var pumpScheduled = false
     private var tickTimer: DispatchSourceTimer?
+    private var memoryPressureObserver: NvMemoryPressureObserver?
     internal var onTickSchedule: ((_ demand: UInt32, _ delayMs: UInt32) -> Void)?
     private let intrinsicLock = NSLock()
     private var intrinsicInvalidationScheduled = false
@@ -100,6 +101,7 @@ public final class NvSurfaceController: ObservableObject {
         let weakSelf = WeakController(self)
         try session.setWakeHandler { DispatchQueue.main.async { weakSelf.value?.schedulePump() } }
         try installIntrinsicSizeInvalidationCallback()
+        memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
         if getInterface == nil, let dylibPath, !dylibPath.isEmpty {
             try load(dylibPath: dylibPath)
         } else if let resolved = NvInterfaceResolver.resolve(
@@ -110,6 +112,7 @@ public final class NvSurfaceController: ObservableObject {
     }
 
     deinit {
+        memoryPressureObserver?.stop()
         cancelTickTimer()
         // Explicitly unregister and drain runtime callbacks before `session` tears down.
         _ = try? session.setIntrinsicSizeInvalidatedHandler(nil)

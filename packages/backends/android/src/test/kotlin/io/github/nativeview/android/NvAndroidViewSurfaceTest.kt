@@ -70,6 +70,7 @@ class NvAndroidViewSurfaceTest {
         var focusTraverseCalls: Int = 0
         var lastFocusTraverseFlags: Int = 0
         var focusTraverseHandler: ((Int, Int, Int) -> Pair<Int, Int>)? = null
+        val memoryPressureLevels = ArrayList<Int>()
 
         override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
@@ -174,6 +175,15 @@ class NvAndroidViewSurfaceTest {
         }
 
         override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int = NvRuntimeAbi.STATUS_OK
+
+        override fun notifyMemoryPressure(level: Int): Int {
+            memoryPressureLevels.add(level)
+            return if (level in NvAbi.MEMORY_PRESSURE_MODERATE..NvAbi.MEMORY_PRESSURE_CRITICAL) {
+                NvRuntimeAbi.STATUS_OK
+            } else {
+                NvRuntimeAbi.STATUS_INVALID_ARG
+            }
+        }
 
         override fun render(): Boolean {
             renderCalls++
@@ -622,5 +632,44 @@ class NvAndroidViewSurfaceTest {
         assertFalse(view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB)))
         assertTrue(view.isDestroyed)
         assertEquals(callsBefore, backend.focusTraverseCalls)
+    }
+
+    @Test
+    fun memoryPressureForwardsToBackendAndComponents() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(context, 9, backend)
+        val received = ArrayList<Int>()
+        surface.registerComponent(object : NvAndroidComponent {
+            override fun tableKey(): Key64 = Key64.of(0x5044_0001L)
+            override fun clear() = Unit
+            override fun onMemoryPressure(level: Int) {
+                received.add(level)
+            }
+        })
+
+        // Direct canonical level forwards to both runtime backend and registered components.
+        assertEquals(NvRuntimeAbi.STATUS_OK, surface.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_MODERATE))
+        assertEquals(listOf(NvAbi.MEMORY_PRESSURE_MODERATE), backend.memoryPressureLevels)
+        assertEquals(listOf(NvAbi.MEMORY_PRESSURE_MODERATE), received)
+
+        // Android ComponentCallbacks2 trim constants map cleanly; below-threshold is ignored.
+        assertEquals(NvRuntimeAbi.STATUS_OK, surface.onTrimMemory(0))
+        assertEquals(NvRuntimeAbi.STATUS_OK, surface.onTrimMemory(40))
+        assertEquals(NvRuntimeAbi.STATUS_OK, surface.onTrimMemory(80))
+        assertEquals(
+            listOf(
+                NvAbi.MEMORY_PRESSURE_MODERATE,
+                NvAbi.MEMORY_PRESSURE_BACKGROUND,
+                NvAbi.MEMORY_PRESSURE_CRITICAL,
+            ),
+            backend.memoryPressureLevels,
+        )
+        assertEquals(backend.memoryPressureLevels, received)
+
+        // Destroyed surface rejects pressure notifications without touching components.
+        surface.destroy()
+        assertEquals(NvRuntimeAbi.STATUS_INVALID_ARG, surface.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL))
+        assertEquals(3, received.size)
     }
 }

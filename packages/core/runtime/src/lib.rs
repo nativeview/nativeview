@@ -50,6 +50,7 @@ pub use input::{
 pub use nativeview_engine::ext::frame::{
     FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
 };
+pub use nativeview_resources::{MemoryPressureHub, MemoryPressureLevel, MemoryTrimReport};
 pub use nativeview_engine::ext::input::{
     DefaultAction, Disposition, InputHookId, InputInterceptor, InputKinds, InputPriority, KEY_DOWN,
 };

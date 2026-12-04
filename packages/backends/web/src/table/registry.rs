@@ -171,6 +171,9 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Clears all per-node plugin state when the owning renderer is reset.
     fn reset(&self) {}
 
+    /// Trims plugin-owned CPU/DOM caches in response to OS/browser memory pressure.
+    fn trim_memory(&self, _level: nativeview_abi::MemoryPressureLevel) {}
+
     /// Re-synchronizes imperative live DOM state (e.g. repainting a freshly created `<canvas>`)
     /// after an element's tag was replaced without changing this table's row.
     #[cfg(target_arch = "wasm32")]
@@ -392,6 +395,11 @@ impl WebTableRegistry {
     /// Notifies every registered plugin that the owning renderer has been reset.
     pub fn reset(&self) {
         for sys in self.slots.iter() { sys.reset(); }
+    }
+
+    /// Broadcasts `level` to every registered plugin's [`WebTableSystem::trim_memory`].
+    pub fn trim_memory(&self, level: nativeview_abi::MemoryPressureLevel) {
+        for sys in self.slots.iter() { sys.trim_memory(level); }
     }
 
     /// Resolves the element tag & optional namespace for `node` across registered plugins first,

@@ -13,4 +13,7 @@ public interface NvAndroidComponent {
 
     /** Drops all cached per-node state (called on scene epoch reset or renderer teardown). */
     void clear();
+
+    /** Trims non-essential cached resources in response to {@code NvAbi.MEMORY_PRESSURE_*}. */
+    default void onMemoryPressure(int level) {}
 }

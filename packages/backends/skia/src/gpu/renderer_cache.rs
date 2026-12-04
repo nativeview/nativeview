@@ -82,7 +82,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) direct_caches: Vec<DirectCacheEntry>,
     pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
-    mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
+    pub(super) mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
     pub(crate) shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,

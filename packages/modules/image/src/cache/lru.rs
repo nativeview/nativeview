@@ -23,6 +23,7 @@ use super::{
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
 use nativeview_abi::MemoryPressureLevel;
+use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.
@@ -44,10 +45,24 @@ impl Default for ImageCache {
 }
 
 impl ImageCache {
-    /// Returns the process-wide shared [`ImageCache`].
+    /// Returns the process-wide shared [`ImageCache`], automatically registered as a weak
+    /// participant on [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
         static SHARED: OnceLock<Arc<ImageCache>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::default())))
+        Arc::clone(SHARED.get_or_init(|| {
+            let cache = Arc::new(Self::default());
+            cache.core.hub_registered.store(true, Ordering::Release);
+            MemoryPressureHub::global().register_weak(
+                Arc::downgrade(&cache) as std::sync::Weak<dyn MemoryTrimParticipant>,
+            );
+            cache
+        }))
+    }
+
+    /// Returns `true` if this cache is automatically registered on [`MemoryPressureHub::global`].
+    #[inline]
+    pub fn is_hub_registered(&self) -> bool {
+        self.core.hub_registered.load(Ordering::Acquire)
     }
 
     /// Creates a new [`ImageCache`] bounded by both `max_entries` (clamped to
@@ -102,6 +117,7 @@ impl ImageCache {
                 decode_mode: AtomicU8::new(DecodeMode::Auto as u8),
                 decode_count: AtomicU64::new(0),
                 frame_epoch: AtomicU64::new(1),
+                hub_registered: AtomicBool::new(false),
             }),
         }
     }
@@ -374,11 +390,22 @@ impl ImageCache {
     /// - `Background`: evicts to `25%` byte cap (`0%` on iOS).
     /// - `Critical`: purges `100%`, bumps [`DecodeGeneration`], and discards queued jobs.
     pub fn trim_memory(&self, level: MemoryPressureLevel) {
+        let _ = self.trim_memory_with_outcome(level);
+    }
+
+    /// Trims resident decoded RGBA buffers under `level` and returns exact `(bytes_freed, entries_evicted)`.
+    pub fn trim_memory_with_outcome(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
         match level {
             MemoryPressureLevel::Moderate | MemoryPressureLevel::Background => {
                 let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+                let bytes_before = guard.lru.live_bytes();
+                let entries_before = guard.lru.len();
                 let target = level.trim_target_bytes(guard.lru.max_bytes());
                 self.trim_locked_to_bytes(&mut guard, target);
+                MemoryTrimOutcome {
+                    bytes_freed: bytes_before.saturating_sub(guard.lru.live_bytes()),
+                    entries_evicted: entries_before.saturating_sub(guard.lru.len()),
+                }
             }
             MemoryPressureLevel::Critical => self.purge(false),
         }
@@ -388,9 +415,11 @@ impl ImageCache {
     /// generations (`with_metadata` also forgets dimensions and registered sources), and wakes the
     /// host exactly once: decodes fenced by the bump never wake, so this repaint re-requests every
     /// visible image under the new generation.
-    fn purge(&self, with_metadata: bool) {
-        let new_gen = {
+    fn purge(&self, with_metadata: bool) -> MemoryTrimOutcome {
+        let (new_gen, outcome) = {
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
+            let bytes_before = guard.lru.live_bytes();
+            let entries_before = guard.lru.len();
             guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
             guard.lru.clear();
             guard.by_src.clear();
@@ -405,10 +434,17 @@ impl ImageCache {
             for flag in &self.core.slot_referenced {
                 flag.store(false, Ordering::Release);
             }
-            guard.generation
+            (
+                guard.generation,
+                MemoryTrimOutcome {
+                    bytes_freed: bytes_before,
+                    entries_evicted: entries_before,
+                },
+            )
         };
         self.core.pool.clear_queued(new_gen);
         self.core.pool.notify_wake_coalesced();
+        outcome
     }
 
     fn trim_locked_to_bytes(&self, guard: &mut CacheState, target_bytes: usize) {
@@ -455,6 +491,16 @@ impl ImageCache {
     }
 
     pub fn clear(&self) {
-        self.purge(true);
+        let _ = self.purge(true);
+    }
+}
+
+impl MemoryTrimParticipant for ImageCache {
+    fn name(&self) -> &'static str {
+        "image-cache"
+    }
+
+    fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+        self.trim_memory_with_outcome(level)
     }
 }

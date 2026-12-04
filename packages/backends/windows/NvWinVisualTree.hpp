@@ -196,6 +196,10 @@ class NvWinVisualTree {
   [[nodiscard]] WinComponentRegistry& components() noexcept { return components_; }
   /// Releases GPU/device-bound paint-component resources (e.g. D2D render-target reset).
   void prune_paint_resources() noexcept { components_.prune_resources(); }
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to registered paint and native plugins.
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    components_.notify_memory_pressure(level);
+  }
   [[nodiscard]] bool has_live_paint() const noexcept { return components_.has_live_paint(); }
   bool tick_live_paint() noexcept;
 

@@ -46,12 +46,15 @@ public protocol NvSwiftUIPaintComponent: AnyObject, Sendable {
     func isTimeVarying(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool
     /// Optional fallback VoiceOver role and label when `nv.accessibility` omits them (e.g. `nv.image` `alt`).
     func accessibilityFallback(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NvAccessibilityRole, label: String)?
+    /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
+    func onMemoryPressure(_ level: NvMemoryPressureLevel)
 }
 
 public extension NvSwiftUIPaintComponent {
     var phase: NvSwiftUIPaintPhase { .beforeBorders }
     func isTimeVarying(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> Bool { false }
     func accessibilityFallback(tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int) -> (role: NvAccessibilityRole, label: String)? { nil }
+    func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
 }
 
 /// Accessibility metadata exposed by an `NvSwiftUIOverlayComponent` when `nv.accessibility` omits explicit values.
@@ -151,11 +154,14 @@ public protocol NvSwiftUIOverlayComponent: AnyObject, Sendable {
     /// Builds the interactive SwiftUI overlay view for `descriptor`.
     @MainActor
     func makeView(descriptor: NvAnyOverlayDescriptor, controller: NvSurfaceController) -> AnyView
+    /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`).
+    func onMemoryPressure(_ level: NvMemoryPressureLevel)
 }
 
 public extension NvSwiftUIOverlayComponent {
     var mountsNativeOverlays: Bool { true }
     func paintFallback(_ paintContext: NvSwiftUIPaintContext, into context: inout GraphicsContext) {}
+    func onMemoryPressure(_ level: NvMemoryPressureLevel) {}
     func accessibilityInfo(
         tables: NvRuntimeTables, table: TableReader, rowIndex: Int, nodeIndex: Int
     ) -> NvOverlayAccessibilityInfo? { nil }
@@ -283,6 +289,17 @@ public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
         let id = nextObserverId; nextObserverId &+= 1; observers[id] = handler; return id
     }
     internal func removeObserver(_ id: UInt64) { lock.lock(); defer { lock.unlock() }; observers.removeValue(forKey: id) }
+
+    /// Broadcasts OS memory pressure `level` to all registered paint and overlay components
+    /// strictly outside the registry lock.
+    public func notifyMemoryPressure(_ level: NvMemoryPressureLevel) {
+        lock.lock()
+        let paintSnap = entries
+        let overlaySnap = overlayEntries
+        lock.unlock()
+        for component in paintSnap { component.onMemoryPressure(level) }
+        for overlay in overlaySnap { overlay.onMemoryPressure(level) }
+    }
 
     /// Snapshots an immutable `BoundComponentSlots` binding registered paint & overlay components to `scene`.
     public func bind(scene: NvScene) -> BoundComponentSlots {

@@ -540,5 +540,50 @@ void main() {
       expect(byLabel['Hero banner']!.flagsCollection.isImage, isTrue);
       expect(byLabel['Explicit aria']!.flagsCollection.isImage, isTrue);
     });
+
+    test('trimMemory evicts LRU entries progressively and disposes evicted ui.Images', () async {
+      final cache = NvSceneImageCache(maxEntries: 8);
+      addTearDown(cache.dispose);
+
+      final imgs = <ui.Image>[];
+      for (var i = 0; i < 4; i++) {
+        final png = makeSolidPngBytes(i * 40, 20, 200, width: 2, height: 2);
+        final uri = 'data:image/png;base64,${base64.encode(png)}';
+        final img = await cache.load(uri);
+        expect(img, isNotNull);
+        imgs.add(img!);
+      }
+      expect(cache.length, 4);
+
+      // Moderate trims down to half (oldest 2 evicted and disposed, newest 2 kept).
+      cache.trimMemory(NvMemoryPressureLevel.moderate);
+      expect(cache.length, 2);
+      expect(imgs[0].debugDisposed, isTrue);
+      expect(imgs[1].debugDisposed, isTrue);
+      expect(imgs[2].debugDisposed, isFalse);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Background trims down to 25% (2 ~/ 4 == 0) via NvScenePainter -> NvImageTablePainter.
+      final imgPainter = NvImageTablePainter(cache);
+      final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[imgPainter], ownsTablePainters: false);
+      addTearDown(() {
+        scenePainter.dispose();
+        imgPainter.dispose();
+      });
+      scenePainter.trimMemory(NvMemoryPressureLevel.background);
+      expect(cache.length, 0);
+      expect(imgs[2].debugDisposed, isTrue);
+      expect(imgs[3].debugDisposed, isTrue);
+
+      // Critical clears cache and invalidates any in-flight decode.
+      final png5 = makeSolidPngBytes(99, 88, 77, width: 2, height: 2);
+      final uri5 = 'data:image/png;base64,${base64.encode(png5)}';
+      final img5 = await cache.load(uri5);
+      expect(img5, isNotNull);
+      expect(cache.length, 1);
+      scenePainter.trimMemory(NvMemoryPressureLevel.critical);
+      expect(cache.length, 0);
+      expect(img5!.debugDisposed, isTrue);
+    });
   });
 }

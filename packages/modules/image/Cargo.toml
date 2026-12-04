@@ -22,6 +22,7 @@ flate2 = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-media-fit = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]

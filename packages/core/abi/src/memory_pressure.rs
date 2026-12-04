@@ -1,6 +1,8 @@
-//! Cross-host OS memory-pressure severity levels ([`MemoryPressureLevel`]).
+//! Cross-host OS memory-pressure severity levels ([`MemoryPressureLevel`]) and trim telemetry
+//! ([`NvMemoryTrimReport`]).
 
 use core::fmt;
+use core::mem::{align_of, offset_of, size_of};
 
 use nativeview_abi_macros::{NvAbi, ReprEnum};
 
@@ -50,3 +52,32 @@ impl fmt::Display for MemoryPressureLevel {
         f.write_str(self.as_str())
     }
 }
+
+/// 24-byte aggregate trim telemetry written by [`crate::runtime::NvRuntimeApi::notify_memory_pressure`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
+#[nativeview_abi(size = 24)]
+pub struct NvMemoryTrimReport {
+    /// Number of registered participants notified during this pressure broadcast.
+    #[nativeview_abi(offset = 0)]
+    pub participants_notified: u32,
+    /// Explicit alignment padding (`0`).
+    #[nativeview_abi(offset = 4)]
+    pub _pad: u32,
+    /// Saturating total bytes reclaimed across all notified participants.
+    #[nativeview_abi(offset = 8)]
+    pub bytes_freed: u64,
+    /// Saturating total cache entries evicted across all notified participants.
+    #[nativeview_abi(offset = 16)]
+    pub entries_evicted: u64,
+}
+
+const _: () = {
+    assert!(size_of::<NvMemoryTrimReport>() == 24);
+    // 8 on every data model except i386 System V, where `u64` fields are 4-byte aligned.
+    assert!(align_of::<NvMemoryTrimReport>() == align_of::<u64>());
+    assert!(offset_of!(NvMemoryTrimReport, participants_notified) == 0);
+    assert!(offset_of!(NvMemoryTrimReport, _pad) == 4);
+    assert!(offset_of!(NvMemoryTrimReport, bytes_freed) == 8);
+    assert!(offset_of!(NvMemoryTrimReport, entries_evicted) == 16);
+};

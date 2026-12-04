@@ -276,9 +276,20 @@ void QtImagePaintComponent::clear() noexcept {
   cache_.clear();
 }
 
+void NvQtImageCache::trim_memory(NvMemoryPressureLevel level) noexcept {
+  if (cache_ != nullptr) {
+    (void)nv_image_cache_trim(cache_, static_cast<uint8_t>(level));
+  }
+}
+
 void QtImagePaintComponent::prune_resources() noexcept {
   resolved_.clear();
   cache_.clear();
+}
+
+void QtImagePaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+  if (level >= NV_MEMORY_PRESSURE_BACKGROUND) resolved_.clear();
+  cache_.trim_memory(level);
 }
 
 std::unique_ptr<nv::qt::QtPaintComponent> make_image_paint_component() {
