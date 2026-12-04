@@ -72,17 +72,18 @@ pub(super) fn generate_typestate_builder(
     let mut build_fields: Vec<TokenStream> = Vec::new();
     let mut req_slot = 0usize;
     for prop in all_props {
+        let doc_attrs = &prop.doc_attrs;
         let ident = &prop.field_ident;
         if prop.is_optional {
             let ty = &prop.ty;
             let init = prop.default_init_expr();
-            builder_fields.push(quote! { #ident: #ty });
+            builder_fields.push(quote! { #(#doc_attrs)* #ident: #ty });
             builder_init_fields.push(quote! { #ident: #init });
             build_fields.push(quote! { #ident: self.#ident });
         } else {
             let r_param = &req_params[req_slot];
             req_slot += 1;
-            builder_fields.push(quote! { #ident: #r_param });
+            builder_fields.push(quote! { #(#doc_attrs)* #ident: #r_param });
             builder_init_fields.push(quote! { #ident: ::nativeview_view::__macro_support::Unset });
             build_fields.push(quote! { #ident: self.#ident.0 });
         }
@@ -154,12 +155,14 @@ pub(super) fn generate_typestate_builder(
             move_fields.push(quote! { __nv_phantom: ::core::marker::PhantomData });
         }
 
+        let doc_attrs = &prop.doc_attrs;
         req_setter_impls.push(quote! {
             #(#shared_attrs)*
             impl<#(#lifetimes_def,)* #(#types_def,)* #(#other_req_params,)* #(#consts_def,)*>
                 #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#src_req_args,)* #(#consts_arg,)*>
                 #where_clause
             {
+                #(#doc_attrs)*
                 #[inline]
                 pub fn #ident #m_tok(
                     self,
@@ -176,12 +179,14 @@ pub(super) fn generate_typestate_builder(
     let opt_setter_methods: Vec<TokenStream> = optional_props
         .iter()
         .map(|(_, prop)| {
+            let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident);
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
+                #(#doc_attrs)*
                 #[inline]
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
                     self.#ident = #conv;

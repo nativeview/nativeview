@@ -9,13 +9,13 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
 use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback, LocalSignal,
+    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback,
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, TextAlign};
 use nativeview_view::{
-    component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, View,
+    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
+    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
 };
 
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
@@ -26,11 +26,10 @@ use crate::theme::use_theme;
 
 #[derive(Clone)]
 struct TabsContext {
-    active: LocalSignal<String>,
+    active: ControlledSignal<String>,
     roster: Rc<RefCell<Vec<FocusableEntry>>>,
     orientation: Orientation,
     id_prefix: String,
-    on_change: Option<Callback<String>>,
 }
 
 impl TabsContext {
@@ -48,24 +47,23 @@ impl TabsContext {
     }
 
     fn select(&self, next: String) {
-        let changed = self.active.with_untracked(|cur| *cur != next);
-        if changed {
-            let _ = self.active.try_set(next.clone());
-            if let Some(handler) = self.on_change {
-                let _ = handler.try_call(next);
-            }
+        if untrack(|| self.active.get()) != next {
+            self.active.set(next);
         }
     }
 
-    fn navigate_key(&self, key: &str) {
+    fn navigate_key(&self, key: &str) -> bool {
         let items = self.roster.borrow().clone();
         let mut roving = RovingFocus::with_items(self.orientation, items);
-        let cur = self.active.peek();
+        let cur = untrack(|| self.active.get());
         let _ = roving.set_active_id(&cur);
         if let Some(next_idx) = roving.handle_key(key)
             && let Some(entry) = roving.items().get(next_idx)
         {
             self.select(entry.id.clone());
+            true
+        } else {
+            false
         }
     }
 
@@ -91,10 +89,17 @@ pub fn TabsRoot(
     #[prop(default)] with: ModifierList,
     children: AnyView,
 ) -> impl View {
-    let value_copy = value.into_copy();
-    let initial = untrack(|| value_copy.get())
-        .map(std::borrow::Cow::into_owned)
-        .unwrap_or(default_value);
+    let controlled_opt = match value {
+        OptTextProp::Static(None) => OptProp::Static(None),
+        OptTextProp::Static(Some(s)) => OptProp::Static(Some(s.into_owned())),
+        reactive => {
+            let copy = reactive.into_copy();
+            OptProp::Derived(Box::new(move || {
+                copy.get().map(std::borrow::Cow::into_owned)
+            }))
+        }
+    };
+    let active = use_controlled_signal(controlled_opt, default_value, on_change);
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let prefix = use_instance_id(
         "tabs",
@@ -104,27 +109,13 @@ pub fn TabsRoot(
             .or(tid_str.as_deref()),
     );
 
-    let active = LocalSignal::new(initial);
     let ctx = TabsContext {
         active,
         roster: Rc::new(RefCell::new(Vec::new())),
         orientation,
         id_prefix: prefix,
-        on_change,
     };
     provide_context(ctx);
-
-    if value_copy.is_reactive() {
-        create_effect(move || {
-            if let Some(controlled) = value_copy.get() {
-                let controlled_str = controlled.as_ref();
-                let differs = active.with_untracked(|cur| cur != controlled_str);
-                if differs {
-                    let _ = active.try_set(controlled.into_owned());
-                }
-            }
-        });
-    }
 
     let nv_style = nv_style.into_copy();
 
@@ -241,7 +232,7 @@ pub fn TabTrigger(
     let is_selected = move || {
         ctx_sel
             .as_ref()
-            .is_some_and(|c| c.active.with(|a| *a == val_sel))
+            .is_some_and(|c| c.active.get() == val_sel)
     };
 
     let is_sel_aria = is_selected.clone();
@@ -322,13 +313,22 @@ pub fn TabTrigger(
             }
         })
         .on_key(InteractionEvent::KeyDown, move |cx| {
-            let key = cx.event().key().to_owned();
+            let ev = cx.event();
+            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                return;
+            }
+            let key = ev.key().to_owned();
             if let Some(ref c) = ctx_key {
                 match key.as_str() {
                     "Enter" | " " | "Space" if !untrack(|| disabled.get()) => {
+                        cx.stop_propagation();
                         c.select(val_key.clone());
                     }
-                    _ => c.navigate_key(&key),
+                    _ => {
+                        if c.navigate_key(&key) {
+                            cx.stop_propagation();
+                        }
+                    }
                 }
             }
         })
@@ -377,7 +377,7 @@ pub fn TabPanel(
     let nv_style = nv_style.into_copy();
 
     let is_active = Prop::Derived(Box::new(move || {
-        ctx.as_ref().is_some_and(|c| c.active.with(|a| *a == value))
+        ctx.as_ref().is_some_and(|c| c.active.get() == value)
     }));
 
     Show::new(is_active, move || {

@@ -361,15 +361,17 @@ impl ModalShortcutBarrier {
     /// reaches lower scopes. On the next reconcile, `rearm_epoch` re-applies `open`: a vetoed
     /// close re-arms the barrier automatically.
     pub(crate) fn release(self) {
-        self.scope.with(|opt| {
+        let _ = self.scope.try_with(|opt| {
             if let Some(s) = opt.as_ref()
                 && s.ctx.manager.borrow_mut().registry.set_scope_active(s.id, false)
             {
                 bump_revision(s.ctx.revision);
             }
         });
-        let next = self.rearm_epoch.peek().wrapping_add(1);
-        let _ = self.rearm_epoch.try_set(next);
+        if self.rearm_epoch.is_alive() {
+            let next = self.rearm_epoch.peek().wrapping_add(1);
+            let _ = self.rearm_epoch.try_set(next);
+        }
     }
 }
 

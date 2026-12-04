@@ -71,11 +71,7 @@ pub(crate) fn control_desc_style(theme: &Theme, has_error: bool) -> TypedStyle {
 
 /// `{a} {b}` IDREF list of a control's own `aria-describedby` and its helper / error text id.
 pub(crate) fn join_describedby(own: Option<String>, desc_id: Option<String>) -> Option<String> {
-    match (own, desc_id) {
-        (Some(a), Some(b)) => Some(format!("{a} {b}")),
-        (Some(a), None) => Some(a),
-        (None, b) => b,
-    }
+    nativeview_view::merge_aria_ids(own.as_deref(), desc_id.as_deref())
 }
 
 /// Dynamic-Type-scaled slider geometry.

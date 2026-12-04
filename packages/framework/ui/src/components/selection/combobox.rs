@@ -431,13 +431,12 @@ pub fn Combobox(
                         },
                         |opt| opt.value.clone(),
                         move |opt_sig: ReadSignal<ComboboxOption>| {
-                            let opt = opt_sig.peek();
-                            let opt_tid = format!("{b_id_opt}-option-{}", opt.value);
-                            let opt_val = opt.value;
+                            let opt_val = opt_sig.peek().value;
+                            let opt_tid = format!("{b_id_opt}-option-{opt_val}");
+                            let is_disabled = move || opt_sig.with(|o| o.disabled);
                             let opt_val_sel = opt_val.clone();
                             let opt_val_hl = opt_val.clone();
                             let opt_val_txt = opt_val.clone();
-                            let opt_disabled = opt.disabled;
 
                             Node::new()
                                 .debug_id(opt_tid.clone())
@@ -453,11 +452,12 @@ pub fn Combobox(
                                 }))
                                 .with(
                                     InteractionProps::new()
-                                        .disabled(opt_disabled)
+                                        .disabled(is_disabled)
                                         .keep_focus_on_press(true),
                                 )
                                 .style(move || {
                                     let theme = use_theme();
+                                    let opt_disabled = is_disabled();
                                     let is_hl = !opt_disabled
                                         && state.with(|s| {
                                             s.highlighted_option()
@@ -466,7 +466,7 @@ pub fn Combobox(
                                     listbox_option_style(&theme, is_hl, opt_disabled)
                                 })
                                 .on_press(move |_| {
-                                    if !untrack(|| disabled_copy.get()) && !opt_disabled {
+                                    if !untrack(|| disabled_copy.get() || is_disabled()) {
                                         let act = state.with_mut(|s| s.select_value(&opt_val));
                                         if !state.with_untracked(|s| s.is_open()) {
                                             suppress_next_focus_open.set(true);
@@ -483,17 +483,20 @@ pub fn Combobox(
                                         }
                                     }
                                 })
-                                .child(Text(opt.label).style(move || {
-                                    let theme = use_theme();
-                                    let (is_sel, is_hl) = state.with(|s| {
-                                        let sel = s.selected().iter().any(|v| v == &opt_val_txt);
-                                        let hl = !opt_disabled
-                                            && s.highlighted_option()
-                                                .is_some_and(|o| o.value == opt_val_txt);
-                                        (sel, hl)
-                                    });
-                                    listbox_option_text_style(&theme, is_sel, is_hl)
-                                }))
+                                .child(Text(move || opt_sig.with(|o| o.label.clone())).style(
+                                    move || {
+                                        let theme = use_theme();
+                                        let opt_disabled = is_disabled();
+                                        let (is_sel, is_hl) = state.with(|s| {
+                                            let sel = s.selected().iter().any(|v| v == &opt_val_txt);
+                                            let hl = !opt_disabled
+                                                && s.highlighted_option()
+                                                    .is_some_and(|o| o.value == opt_val_txt);
+                                            (sel, hl)
+                                        });
+                                        listbox_option_text_style(&theme, is_sel, is_hl)
+                                    },
+                                ))
                         },
                     )
                 })

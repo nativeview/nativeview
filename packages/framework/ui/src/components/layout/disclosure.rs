@@ -139,7 +139,6 @@ pub fn Disclosure(
     let toggle = move || {
         if !untrack(|| disabled.get()) {
             let next = !untrack(|| open_ctrl.get());
-            spring.with_mut(|s| s.set_open(next));
             open_ctrl.set(next);
         }
     };
@@ -212,8 +211,10 @@ pub fn Disclosure(
                 })
                 .on_press(move |_| toggle())
                 .on_key(InteractionEvent::KeyDown, move |cx| {
-                    let key = cx.event().key();
-                    if matches!(key, "Enter" | " " | "Space") {
+                    if !untrack(|| disabled.get())
+                        && crate::components::actions::is_activation_key(cx.event())
+                    {
+                        cx.stop_propagation();
                         toggle();
                     }
                 })
@@ -308,19 +309,18 @@ pub fn Accordion(
         items,
         |item| item.id.clone(),
         move |item_sig: ReadSignal<AccordionItem>| {
-            let item = item_sig.peek();
-            let item_id = item.id.clone();
+            let item_id = item_sig.peek().id;
             let item_test_id = format!("{base_id_items}-item-{item_id}");
             let group = resolved_group.clone();
             let item_id_open = item_id.clone();
-            let item_id_cb = item_id.clone();
+            let item_id_cb = item_id;
 
             let mut d = Disclosure::builder()
-                .summary(item.summary)
+                .summary(move || item_sig.with(|it| it.summary.clone()))
                 .id(item_test_id.clone())
                 .test_id(item_test_id)
                 .open(move || open_ids.with(|ids| ids.iter().any(|x| x == &item_id_open)))
-                .disabled(item.disabled)
+                .disabled(move || item_sig.with(|it| it.disabled))
                 .on_open_change(move |next: bool| {
                     open_ids.with_mut(|ids| {
                         if next {
@@ -338,7 +338,7 @@ pub fn Accordion(
                         let _ = handler.try_call((item_id_cb.clone(), next));
                     }
                 })
-                .children(Text(item.content).style(move || {
+                .children(Text(move || item_sig.with(|it| it.content.clone())).style(move || {
                     let theme = use_theme();
                     TypedStyle::new()
                         .min_width_px(0.0)

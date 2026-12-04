@@ -172,6 +172,29 @@ impl DatePickerState {
     }
 
     #[inline]
+    pub fn today(&self) -> Option<CalendarDate> {
+        self.today
+    }
+
+    pub fn set_today(&mut self, today: Option<CalendarDate>) {
+        self.today = today;
+    }
+
+    /// Synchronizes `min_date` and `max_date` bounds while preserving `disabled_predicate`,
+    /// reconciling focus and clearing an out-of-bounds selection when bounds tighten.
+    pub fn sync_constraints(
+        &mut self,
+        min_date: Option<CalendarDate>,
+        max_date: Option<CalendarDate>,
+    ) {
+        if self.constraints.min_date != min_date || self.constraints.max_date != max_date {
+            self.constraints.min_date = min_date;
+            self.constraints.max_date = max_date;
+            self.reconcile_focus();
+        }
+    }
+
+    #[inline]
     pub fn constraints(&self) -> &DateConstraints {
         &self.constraints
     }

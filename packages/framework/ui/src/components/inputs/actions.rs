@@ -22,11 +22,13 @@ use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
 
 /// Declarative action bound to an interactive control (`Button`, `IconButton`, `Checkbox`,
-/// `Switch`), pairing a node [`AnyModifier`] (for example `nv.widget.action`) with an optional
-/// in-process [`Callback<Arg>`].
+/// `Switch`), pairing a node [`AnyModifier`] with an optional in-process [`Callback<Arg>`].
 ///
-/// When `invoke` is `None`, controls omit in-process press/key listeners so inert / host-dispatched
-/// action nodes keep `Interaction::LISTENERS` free of `InteractionEvent::Press`.
+/// - [`Self::from_modifier`] attaches declarative node table rows (for example `nv.widget.action`
+///   for host-dispatched WidgetKit/AppIntent actions) without subscribing to in-process press/key
+///   events, keeping `Interaction::LISTENERS` free of `InteractionEvent::Press`.
+/// - `invoke` handles gated in-process interactive callbacks (invoked only when the control is not
+///   `disabled`/`loading`).
 pub struct ControlAction<Arg: 'static = ()> {
     pub modifier: AnyModifier,
     pub invoke: Option<Callback<Arg>>,

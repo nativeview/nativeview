@@ -3,7 +3,6 @@
 //! handle snapping.
 
 use std::borrow::Cow;
-use std::cell::RefCell;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
@@ -11,11 +10,11 @@ use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal,
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, Overflow, OverflowWrap, ScrollAxes, TextAlign,
+    AriaRole, CursorKind, Display, Overflow, OverflowWrap, ScrollAxes, TextAlign,
 };
 use nativeview_view::{
-    component, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps,
-    Show, Text, View,
+    component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    ScrollProps, Show, Text, View,
 };
 
 pub use crate::components::bottom_sheet_state::{
@@ -119,17 +118,25 @@ pub fn BottomSheet(
         }
     });
 
+    let restore_if_still_open = move || {
+        if untrack(|| open_copy.get()) {
+            state.with_mut(|s| {
+                let idx = s.active_index();
+                s.open_at(idx);
+            });
+        }
+    };
+
     let emit_dismiss = Callback::new(move |()| {
         if !latch.is_open() {
+            restore_if_still_open();
             return;
         }
         let _ = latch.close(None);
-        state.with_mut(|s| {
-            let _ = s.dismiss();
-        });
         if let Some(handler) = on_dismiss {
             let _ = handler.try_call(());
         }
+        restore_if_still_open();
     });
 
     let apply_outcome = Callback::new(move |outcome: SheetSnapOutcome| match outcome {
@@ -143,9 +150,7 @@ pub fn BottomSheet(
         }
     });
 
-    let with_slot = RefCell::new(Some(with));
-
-    Show::new(open_copy, move || {
+    let sheet_show = Show::new(open_copy, move || {
         let b_id = base_id.clone();
         let h_id = handle_id.clone();
         let sc_id = scroll_id.clone();
@@ -344,7 +349,7 @@ pub fn BottomSheet(
                 .merge_opt(nv_style_copy.get().as_ref())
         };
 
-        let mut node = Node::new()
+        Node::new()
             .debug_id(b_id.clone())
             .test_id(b_id)
             .with(sheet_mod)
@@ -382,10 +387,17 @@ pub fn BottomSheet(
                         let _ = inner_scroll_top.try_set(cx.event().y().max(0.0));
                     })
                     .child(children.call()),
-            );
-        if let Some(m) = with_slot.borrow_mut().take() {
-            node = node.with(m);
-        }
-        node
-    })
+            )
+    });
+
+    if with.is_empty() {
+        AnyView::new(sheet_show)
+    } else {
+        AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().display(Display::Contents))
+                .with(with)
+                .child(sheet_show),
+        )
+    }
 }

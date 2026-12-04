@@ -141,6 +141,16 @@ impl DateRangePickerState {
             self.start_segments.set_date(None);
             self.end_segments.set_date(None);
         }
+        if let Some(a) = self.anchor
+            && self.constraints.is_disabled(a)
+        {
+            self.anchor = None;
+            self.hovered = None;
+        } else if let Some(h) = self.hovered
+            && self.constraints.is_disabled(h)
+        {
+            self.hovered = None;
+        }
         if let Some(enabled) = self.constraints.find_nearest_enabled(self.focused, 1) {
             self.focused = enabled;
             self.view_year = enabled.year;
@@ -192,6 +202,29 @@ impl DateRangePickerState {
     #[inline]
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    #[inline]
+    pub fn today(&self) -> Option<CalendarDate> {
+        self.today
+    }
+
+    pub fn set_today(&mut self, today: Option<CalendarDate>) {
+        self.today = today;
+    }
+
+    /// Synchronizes `min_date` and `max_date` bounds while preserving `disabled_predicate`,
+    /// reconciling focus and clearing an out-of-bounds selection/anchor when bounds tighten.
+    pub fn sync_constraints(
+        &mut self,
+        min_date: Option<CalendarDate>,
+        max_date: Option<CalendarDate>,
+    ) {
+        if self.constraints.min_date != min_date || self.constraints.max_date != max_date {
+            self.constraints.min_date = min_date;
+            self.constraints.max_date = max_date;
+            self.reconcile_focus();
+        }
     }
 
     #[inline]

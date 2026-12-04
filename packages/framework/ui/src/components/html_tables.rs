@@ -14,9 +14,6 @@ use nativeview_tables::tables::{
 use nativeview_view::{table_effect, ModifierList, Prop};
 #[cfg(not(any(feature = "overlays", feature = "web-html")))]
 use nativeview_view::ModifierList;
-#[cfg(feature = "web-html")]
-use nativeview_view::{table_fn, OptTextProp};
-#[cfg(not(feature = "web-html"))]
 use nativeview_view::OptTextProp;
 #[cfg(feature = "web-html")]
 use nativeview_web_html::{
@@ -221,8 +218,17 @@ pub(crate) fn html_invoker_mod(
                     _ => PopoverAction::Toggle,
                 };
                 tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
-            } else if tx.store().has::<HtmlSemantics>(node) {
-                tx.detach::<HtmlSemantics>(node);
+            } else if let Some(row) = tx.store().try_row::<HtmlSemantics>(node) {
+                let only_popover_action = row.element().is_none()
+                    && !row.open()
+                    && row.closed_by().is_none()
+                    && row.popover().is_none()
+                    && !row.data_nv_open();
+                if only_popover_action {
+                    tx.detach::<HtmlSemantics>(node);
+                } else {
+                    tx.edit::<HtmlSemantics>(node).popover_action(None);
+                }
             }
         }));
     }
@@ -314,7 +320,7 @@ pub(crate) fn html_details_mod(
 
 #[cfg(all(feature = "motion", feature = "web-html"))]
 pub(crate) fn html_summary_mod() -> ModifierList {
-    ModifierList::new().with(table_fn(|tx, node| {
+    ModifierList::new().with(nativeview_view::table_fn(|tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Summary));
     }))
@@ -371,14 +377,11 @@ pub(crate) fn html_form_mod(
                 "dialog" | "DIALOG" => Some(FormMethod::Dialog),
                 _ => None,
             };
-            let mut f = tx.edit::<HtmlForm>(node).method(m).novalidate(*novalidate);
-            if let Some(act) = action {
-                f = f.action(act);
-            }
-            if let Some(tgt) = target {
-                f = f.target(tgt);
-            }
-            let _ = f;
+            tx.edit::<HtmlForm>(node)
+                .method(m)
+                .novalidate(*novalidate)
+                .action(action.as_deref().unwrap_or(""))
+                .target(target.as_deref().unwrap_or(""));
             let attrs = DataAttrList::from_pairs(vec![
                 (
                     "nv-dirty".to_owned(),

@@ -173,22 +173,24 @@ pub fn RadioGroup(
         })),
         |(_, opt)| opt.value.clone(),
         move |row: ReadSignal<(usize, ListOption)>| {
-            let opt = row.peek().1;
+            let opt_val = row.peek().1.value;
             let idx = Memo::new(move || row.with(|(i, _)| *i));
-            let item_id = format!("{base_id_items}-{}", opt.value);
-            let opt_val_checked = opt.value.clone();
-            let opt_disabled = opt.disabled;
+            let item_id = format!("{base_id_items}-{opt_val}");
+            let opt_val_checked = opt_val.clone();
             RadioOption::builder()
                 .item_id(item_id)
                 .index(idx)
-                .option(opt)
+                .value(opt_val)
+                .label(TextProp::Derived(Box::new(move || {
+                    Cow::Owned(row.with(|(_, o)| o.label.clone()))
+                })))
                 .checked(move || value_copy.get().as_deref() == Some(opt_val_checked.as_str()))
                 .tab_stop(move || {
                     let sel = value_copy.get();
                     let stop = options_copy.with(|opts| radio_tab_stop(opts, sel.as_deref()));
                     stop == Some(idx.get())
                 })
-                .disabled(move || disabled_copy.get() || opt_disabled)
+                .disabled(move || disabled_copy.get() || row.with(|(_, o)| o.disabled))
                 .aria_describedby(OptTextProp::Derived(Box::new(move || aria_desc_copy.get())))
                 .on_select(on_select)
                 .on_nav(on_nav)
@@ -308,7 +310,8 @@ pub fn RadioGroup(
 fn RadioOption(
     item_id: String,
     index: Prop<usize>,
-    option: ListOption,
+    value: String,
+    label: TextProp,
     checked: Prop<bool>,
     tab_stop: Prop<bool>,
     disabled: Prop<bool>,
@@ -318,14 +321,14 @@ fn RadioOption(
 ) -> impl View {
     let tip_ctx = use_tooltip_trigger();
     let index = index.into_copy();
+    let label = label.into_copy();
     let checked = checked.into_copy();
     let tab_stop = tab_stop.into_copy();
     let disabled = disabled.into_copy();
     let aria_desc = aria_describedby.into_copy();
 
-    let press_val = option.value.clone();
-    let key_val = option.value;
-    let option_label = option.label;
+    let press_val = value.clone();
+    let key_val = value;
 
     let merged_desc = OptTextProp::Derived(Box::new(move || {
         merge_aria_describedby(aria_desc.get().map(Cow::into_owned), tip_ctx).map(Cow::Owned)
@@ -380,7 +383,7 @@ fn RadioOption(
         .aria(
             AriaProps::new()
                 .role(AriaRole::Radio)
-                .label(option_label.clone())
+                .label(OptTextProp::Derived(Box::new(move || Some(label.get()))))
                 .checked(move || {
                     Some(if checked.get() {
                         AriaTriState::True
@@ -460,7 +463,7 @@ fn RadioOption(
             }
         })
         .child(ring)
-        .child(Text(option_label).style(move || {
+        .child(Text(move || label.get()).style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .flex_shrink(1.0)

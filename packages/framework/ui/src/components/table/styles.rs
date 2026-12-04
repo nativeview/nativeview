@@ -235,10 +235,47 @@ pub(super) fn push_numeric_data_mod(mods: &mut ModifierList, numeric: Prop<bool>
                 std::sync::LazyLock::new(|| {
                     DataAttrList::from_pairs(vec![("nv-numeric".to_owned(), "true".to_owned())])
                 });
+            let existing: Vec<(String, String)> = tx
+                .store()
+                .try_row::<HtmlDataAttrs>(node)
+                .and_then(|row| {
+                    let res = row.entries();
+                    (!res.is_none())
+                        .then(|| tx.store().resource::<DataAttrList>(res))
+                        .flatten()
+                })
+                .map(|view| {
+                    view.iter()
+                        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             if is_num {
-                tx.edit::<HtmlDataAttrs>(node).entries(Some(&NUMERIC_ATTRS));
+                let has_other = existing.iter().any(|(k, _)| k != "nv-numeric");
+                if !has_other {
+                    tx.edit::<HtmlDataAttrs>(node).entries(Some(&NUMERIC_ATTRS));
+                } else {
+                    let mut pairs: Vec<(String, String)> = existing
+                        .into_iter()
+                        .filter(|(k, _)| k != "nv-numeric")
+                        .collect();
+                    pairs.push(("nv-numeric".to_owned(), "true".to_owned()));
+                    let list = DataAttrList::from_pairs(pairs);
+                    tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
+                }
             } else if tx.store().has::<HtmlDataAttrs>(node) {
-                tx.detach::<HtmlDataAttrs>(node);
+                let had_numeric = existing.iter().any(|(k, _)| k == "nv-numeric");
+                let remaining: Vec<(String, String)> = existing
+                    .into_iter()
+                    .filter(|(k, _)| k != "nv-numeric")
+                    .collect();
+                if remaining.is_empty() {
+                    tx.detach::<HtmlDataAttrs>(node);
+                } else if had_numeric {
+                    let list = DataAttrList::from_pairs(remaining);
+                    tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
+                }
             }
         }));
     }

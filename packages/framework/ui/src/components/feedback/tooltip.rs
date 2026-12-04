@@ -99,18 +99,7 @@ pub fn merge_aria_describedby(
             ctx.described_by.get()
         }
     });
-    match (existing.filter(|s| !s.trim().is_empty()), tip_id) {
-        (Some(base), Some(tip)) => {
-            if base.split_ascii_whitespace().any(|tok| tok == tip) {
-                Some(base)
-            } else {
-                Some(format!("{base} {tip}"))
-            }
-        }
-        (Some(base), None) => Some(base),
-        (None, Some(tip)) => Some(tip),
-        (None, None) => None,
-    }
+    nativeview_view::merge_aria_ids(existing.as_deref(), tip_id.as_deref())
 }
 
 /// Applies `PointerEvents::None` ONLY when `disabled` is `true` inside a

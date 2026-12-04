@@ -19,7 +19,7 @@ use crate::components::control_chrome::{
     control_label_style, control_value_style, slider_fill_style, slider_rail_style,
     slider_thumb_style, slider_track_style, use_is_rtl, SliderMetrics,
 };
-use crate::components::form_view::{use_form_value, HiddenInput};
+use crate::components::form_view::{use_form_value_pair, HiddenInput};
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
 use crate::components::slider_state::{
@@ -152,45 +152,22 @@ pub fn RangeSlider(
     let normalized =
         CopyProp::from_derived(move || pair.get().normalize(low_copy.get(), high_copy.get()));
 
-    // Coordinate draft restoration of low_name and high_name so both combine cleanly if both present.
-    let pending_draft_low = StoredValue::new(Option::<f64>::None);
-    let pending_draft_high = StoredValue::new(Option::<f64>::None);
-
-    let flush_draft = move || {
-        let dl = pending_draft_low.get();
-        let dh = pending_draft_high.get();
-        if (dl.is_some() || dh.is_some())
-            && let Some(handler) = on_change
-        {
-            let (cur_l, cur_h) = untrack(|| normalized.get());
-            let next = untrack(|| pair.get().normalize(dl.unwrap_or(cur_l), dh.unwrap_or(cur_h)));
-            let _ = handler.try_call(next);
-        }
-    };
-
-    use_form_value(
+    // Claim both low_name and high_name drafts together so `on_change` fires once with the combined pair.
+    use_form_value_pair(
         low_name.clone(),
-        TextProp::Derived(Box::new(move || {
-            Cow::Owned(range.get().format(normalized.get().0))
-        })),
-        false,
-        move |draft| {
-            if let Ok(v) = draft.trim().parse::<f64>() {
-                pending_draft_low.set(Some(v));
-                flush_draft();
-            }
-        },
-    );
-    use_form_value(
+        CopyProp::from_derived(move || Cow::Owned(range.get().format(normalized.get().0))),
         high_name.clone(),
-        TextProp::Derived(Box::new(move || {
-            Cow::Owned(range.get().format(normalized.get().1))
-        })),
-        false,
-        move |draft| {
-            if let Ok(v) = draft.trim().parse::<f64>() {
-                pending_draft_high.set(Some(v));
-                flush_draft();
+        CopyProp::from_derived(move || Cow::Owned(range.get().format(normalized.get().1))),
+        move |draft_low, draft_high| {
+            let dl = draft_low.and_then(|s| s.trim().parse::<f64>().ok());
+            let dh = draft_high.and_then(|s| s.trim().parse::<f64>().ok());
+            if (dl.is_some() || dh.is_some())
+                && let Some(handler) = on_change
+            {
+                let (cur_l, cur_h) = untrack(|| normalized.get());
+                let next =
+                    untrack(|| pair.get().normalize(dl.unwrap_or(cur_l), dh.unwrap_or(cur_h)));
+                let _ = handler.try_call(next);
             }
         },
     );

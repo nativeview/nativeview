@@ -338,16 +338,15 @@ pub fn Select(
                 })),
                 |(_, opt)| opt.value.clone(),
                 move |row: ReadSignal<(usize, ListOption)>| {
-                    let opt = row.peek().1;
+                    let opt_val = row.peek().1.value;
                     let idx_get = move || row.with(|(i, _)| *i);
                     let idx_peek = move || untrack(|| row.with(|(i, _)| *i));
+                    let is_disabled = move || row.with(|(_, o)| o.disabled);
                     let b_id_opt = b_id.clone();
-                    let opt_val = opt.value;
                     let opt_val_sel = opt_val.clone();
                     let opt_val_sel2 = opt_val.clone();
                     let opt_val_sel3 = opt_val.clone();
                     let opt_tid = format!("{b_id}-option-{opt_val}");
-                    let opt_disabled = opt.disabled;
 
                     Node::new()
                         .debug_id(OptTextProp::Derived(Box::new(move || {
@@ -365,17 +364,17 @@ pub fn Select(
                         }))
                         .with(
                             InteractionProps::new()
-                                .disabled(opt_disabled)
+                                .disabled(is_disabled)
                                 .keep_focus_on_press(true),
                         )
                         .style(move || {
                             let theme = use_theme();
                             let hl =
                                 options_copy.with(|opts| state.with(|s| s.highlighted(opts)));
-                            listbox_option_style(&theme, hl == Some(idx_get()), opt_disabled)
+                            listbox_option_style(&theme, hl == Some(idx_get()), is_disabled())
                         })
                         .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                            if !untrack(|| disabled_copy.get()) {
+                            if !untrack(|| disabled_copy.get() || is_disabled()) {
                                 let i = idx_peek();
                                 untrack(|| {
                                     options_copy.with(|opts| {
@@ -387,7 +386,7 @@ pub fn Select(
                             }
                         })
                         .on_press(move |_| {
-                            if untrack(|| disabled_copy.get()) {
+                            if untrack(|| disabled_copy.get() || is_disabled()) {
                                 return;
                             }
                             let i = idx_peek();
@@ -398,7 +397,7 @@ pub fn Select(
                                 let _ = commit_idx.try_call(committed);
                             }
                         })
-                        .child(Text(opt.label).style(move || {
+                        .child(Text(move || row.with(|(_, o)| o.label.clone())).style(move || {
                             let theme = use_theme();
                             let is_sel =
                                 value_copy.get().as_deref() == Some(opt_val_sel2.as_str());

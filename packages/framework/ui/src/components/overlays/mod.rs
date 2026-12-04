@@ -297,7 +297,7 @@ pub fn Popover(
                 })
                 .on_press(move |_| latch.toggle(on_open_change))
                 .on_key(InteractionEvent::KeyDown, move |cx| {
-                    if matches!(cx.event().key(), "Enter" | " " | "Space") {
+                    if crate::components::actions::is_activation_key(cx.event()) {
                         cx.stop_propagation();
                         latch.toggle(on_open_change);
                     }

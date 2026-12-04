@@ -14,7 +14,7 @@ mod tokens;
 use core::fmt;
 
 use nativeview_abi::ColorRgba;
-use nativeview_reactive::{create_effect, provide_context, try_use_context, LocalSignal};
+use nativeview_reactive::{create_effect, provide_context, try_use_context, untrack, LocalSignal};
 use nativeview_view::{component, AnyView, Prop, View};
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
@@ -60,7 +60,7 @@ impl ColorHex for ColorRgba {
 /// Provides a reactive [`Theme`] to all descendants; updates propagate without remounting subtrees.
 #[component]
 pub fn ThemeProvider(#[prop(default)] theme: Prop<Theme>, children: AnyView) -> impl View {
-    let ctx = LocalSignal::new(theme.get());
+    let ctx = LocalSignal::new(untrack(|| theme.get()));
     provide_context(ctx);
     if theme.is_reactive() {
         create_effect(move || {

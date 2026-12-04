@@ -8,10 +8,10 @@ use std::rc::Rc;
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, FlexWrap, OverflowWrap, ScrollAxes, TextAlign};
+use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, ScrollAxes, TextAlign};
 use nativeview_view::{
-    component, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, ScrollProps,
-    Show, Text, View,
+    component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    ScrollProps, Show, Text, View,
 };
 
 use crate::components::html_tables::OverlaySpec;
@@ -169,9 +169,7 @@ pub fn Sheet(
         }
     });
 
-    let with_slot = RefCell::new(Some(with));
-
-    Show::new(open_copy, move || {
+    let sheet_show = Show::new(open_copy, move || {
         let dlg_id = dialog_id.clone();
         let b_id = base_id.clone();
         let tid_str = title_id_str.clone();
@@ -306,7 +304,7 @@ pub fn Sheet(
             },
         );
 
-        let mut node = Node::new()
+        Node::new()
             .debug_id(dlg_id)
             .test_id(b_id)
             .with(sheet_mod)
@@ -386,12 +384,19 @@ pub fn Sheet(
                             .flex_col(),
                     )
                     .child(children.call()),
-            );
-        if let Some(m) = with_slot.borrow_mut().take() {
-            node = node.with(m);
-        }
-        node
-    })
+            )
+    });
+
+    if with.is_empty() {
+        AnyView::new(sheet_show)
+    } else {
+        AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().display(Display::Contents))
+                .with(with)
+                .child(sheet_show),
+        )
+    }
 }
 
 #[cfg(all(test, feature = "web-html"))]

@@ -19,7 +19,6 @@ use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::roles::{checkbox_colors, switch_colors};
 use crate::components::tooltip::{
     apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-    TooltipTriggerContext,
 };
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -94,6 +93,7 @@ pub fn Checkbox(
     #[prop(optional, strip_option, into)] name: Option<String>,
     #[prop(default)] value: OptTextProp,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<bool>>,
+    #[prop(optional, strip_option)] action: Option<ToggleAction>,
     #[prop(default)] id: OptTextProp,
     #[prop(default)] aria_describedby: OptTextProp,
     #[prop(default)] accessibility_label: OptTextProp,
@@ -108,6 +108,18 @@ pub fn Checkbox(
     let aria_desc = aria_describedby.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let nv_style = nv_style.into_copy();
+
+    let mut mods = ModifierList::new();
+    let action_invoke = if let Some(act) = action {
+        let (act_mod, invoke) = act.into_parts();
+        mods.push(act_mod);
+        invoke
+    } else {
+        None
+    };
+    mods.extend_list(with);
+
+    let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
 
     let a11y_label =
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));
@@ -188,13 +200,15 @@ pub fn Checkbox(
         if let Some(cb) = on_change {
             cf = cf.on_change(cb);
         }
+        if let Some(cb) = action_invoke {
+            cf = cf.action_invoke(cb);
+        }
         cf.build()
     });
 
-    Node::new()
+    let mut node = Node::new()
         .debug_id(id)
         .test_id(test_id)
-        .with(with)
         .aria(
             AriaProps::new()
                 .role(AriaRole::Checkbox)
@@ -243,32 +257,63 @@ pub fn Checkbox(
                 tip_ctx,
             )
         })
-        .on_focus(move |_| TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled.get())))
-        .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
-        .on_press(move |_| {
-            if !untrack(|| disabled.get())
-                && let Some(handler) = on_change
-            {
+        .with(mods);
+
+    if let Some(tip) = tip_ctx {
+        node = node
+            .on_blur(move |_| {
+                let _ = tip.on_blur.try_call(());
+            })
+            .when(
+                move || !disabled.get(),
+                move || TypedEventModifier::<Interaction> {
+                    event: InteractionEvent::Focus,
+                    listener: Rc::new(move |_| {
+                        let _ = tip.on_focus.try_call(());
+                    }),
+                },
+            );
+    }
+
+    if has_toggle_handler {
+        let toggle_active = Prop::Derived(Box::new(move || !disabled.get()));
+        node = node.when(toggle_active, move || {
+            let fire = move || {
+                if untrack(|| disabled.get()) {
+                    return;
+                }
                 let next = untrack(|| checked.get()).toggled_bool();
-                let _ = handler.try_call(next);
-            }
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            let ev = cx.event();
-            if !untrack(|| disabled.get())
-                && !ev.is_composing()
-                && !ev.meta()
-                && !ev.ctrl()
-                && !ev.alt()
-                && matches!(ev.key(), " " | "Space")
-                && let Some(handler) = on_change
-            {
-                cx.stop_propagation();
-                let next = untrack(|| checked.get()).toggled_bool();
-                let _ = handler.try_call(next);
-            }
-        })
-        .child(checkbox_box)
+                if let Some(handler) = on_change {
+                    let _ = handler.try_call(next);
+                }
+                if let Some(act) = action_invoke {
+                    let _ = act.try_call(next);
+                }
+            };
+            let press_mod = TypedEventModifier::<Interaction> {
+                event: InteractionEvent::Press,
+                listener: Rc::new(move |_| fire()),
+            };
+            let key_mod = TypedEventModifier::<Interaction> {
+                event: InteractionEvent::KeyDown,
+                listener: Rc::new(move |cx| {
+                    let ev = cx.event();
+                    if !ev.is_composing()
+                        && !ev.meta()
+                        && !ev.ctrl()
+                        && !ev.alt()
+                        && matches!(ev.key(), " " | "Space")
+                    {
+                        cx.stop_propagation();
+                        fire();
+                    }
+                }),
+            };
+            (press_mod, key_mod)
+        });
+    }
+
+    node.child(checkbox_box)
         .child(label_view)
         .child(hidden_field)
 }
@@ -494,6 +539,9 @@ pub fn Switch(
         let toggle_active = Prop::Derived(Box::new(move || !disabled.get()));
         node = node.when(toggle_active, move || {
             let fire = move || {
+                if untrack(|| disabled.get()) {
+                    return;
+                }
                 let next = !untrack(|| checked.get());
                 if let Some(handler) = on_change {
                     let _ = handler.try_call(next);

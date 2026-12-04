@@ -88,6 +88,10 @@ name = "dynamic_type_reflow_tests"
 required-features = ["overlays", "motion"]
 
 [[test]]
+name = "m4a_review_fixes_tests"
+required-features = ["overlays", "motion", "web-html"]
+
+[[test]]
 name = "modal_shortcut_barrier_tests"
 required-features = ["overlays"]
 

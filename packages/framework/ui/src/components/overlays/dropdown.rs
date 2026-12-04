@@ -63,7 +63,11 @@ fn dispatch_menu_key(
     on_select: Option<Callback<String>>,
     on_open_change: Option<Callback<bool>>,
 ) {
-    match cx.event().key() {
+    let ev = cx.event();
+    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+        return;
+    }
+    match ev.key() {
         "Enter" | " " | "Space" if latch.is_open() => {
             cx.stop_propagation();
             let selected = roving.with_untracked(|r| r.active_id().map(str::to_owned));
@@ -209,14 +213,11 @@ pub fn DropdownMenu(
                 })),
                 |(_, item)| item.id.clone(),
                 move |row: ReadSignal<(usize, MenuItem)>| {
-                    let item = row.peek().1;
+                    let item_id = row.peek().1.id;
                     let idx_get = move || row.with(|(i, _)| *i);
-                    let idx_peek = move || untrack(|| row.with(|(i, _)| *i));
-                    let item_test_id = format!("{b_id}-item-{}", item.id);
-                    let item_id = item.id;
-                    let item_label = item.label;
-                    let item_disabled = item.disabled;
-                    let item_destructive = item.destructive;
+                    let is_disabled = move || row.with(|(_, it)| it.disabled);
+                    let is_destructive = move || row.with(|(_, it)| it.destructive);
+                    let item_test_id = format!("{b_id}-item-{item_id}");
 
                     Node::new()
                         .debug_id(item_test_id.clone())
@@ -224,7 +225,7 @@ pub fn DropdownMenu(
                         .aria(AriaProps::new().role(AriaRole::MenuItem))
                         .with(
                             InteractionProps::new()
-                                .disabled(item_disabled)
+                                .disabled(is_disabled)
                                 .focusable(true)
                                 .tab_index(move || {
                                     Some(roving.with(|r| r.tab_index_for(idx_get())) as i16)
@@ -232,6 +233,7 @@ pub fn DropdownMenu(
                         )
                         .style(move || {
                             let theme = use_theme();
+                            let item_disabled = is_disabled();
                             let is_active = !item_disabled
                                 && roving.with(|r| r.active_index() == Some(idx_get()));
                             let bg = if is_active {
@@ -267,8 +269,9 @@ pub fn DropdownMenu(
                             )
                         })
                         .on_press(move |_| {
+                            let (cur_idx, item_disabled) =
+                                untrack(|| row.with(|(i, it)| (*i, it.disabled)));
                             if !item_disabled && latch.is_open() {
-                                let cur_idx = idx_peek();
                                 roving.with_mut(|r| {
                                     let _ = r.set_active_index(cur_idx);
                                 });
@@ -281,11 +284,12 @@ pub fn DropdownMenu(
                         .on_key(InteractionEvent::KeyDown, move |cx| {
                             dispatch_menu_key(cx, roving, latch, on_select, on_open_change);
                         })
-                        .child(Text(item_label).style(move || {
+                        .child(Text(move || row.with(|(_, it)| it.label.clone())).style(move || {
                             let theme = use_theme();
+                            let item_disabled = is_disabled();
                             let is_active = !item_disabled
                                 && roving.with(|r| r.active_index() == Some(idx_get()));
-                            let fg = if item_destructive {
+                            let fg = if is_destructive() {
                                 error_text(&theme)
                             } else {
                                 theme.text.primary
@@ -411,8 +415,12 @@ pub fn DropdownMenu(
                 })
                 .on_press(move |_| latch.toggle(on_open_change))
                 .on_key(InteractionEvent::KeyDown, move |cx| {
+                    let ev = cx.event();
+                    if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                        return;
+                    }
                     if !latch.is_open() {
-                        if matches!(cx.event().key(), "ArrowDown" | "Enter" | " " | "Space") {
+                        if matches!(ev.key(), "ArrowDown" | "Enter" | " " | "Space") {
                             cx.stop_propagation();
                             if let Some(handler) = on_open_change {
                                 let _ = handler.try_call(true);

@@ -10,7 +10,7 @@ use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_interop::traits::{use_trait, SizeClass};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Overflow, OverflowWrap, TextAlign};
+use nativeview_tables::tables::{AriaRole, Display, Overflow, OverflowWrap, TextAlign};
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, Text, View,
@@ -287,19 +287,16 @@ pub fn Dialog(
                     OptTextProp::default(),
                     OptTextProp::default(),
                 );
-                Node::new()
+                crate::components::actions::ButtonPressable::builder()
                     .test_id(cbtn)
                     .with(cinv)
-                    .aria(AriaProps::new().role(AriaRole::Button))
-                    .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                    .style(make_trigger_style)
-                    .on_press(move |_| {
-                        let _ = dismiss.try_call(());
-                    })
-                    .child(
+                    .nv_style(make_trigger_style)
+                    .on_press(dismiss)
+                    .children(
                         Text(move || close_copy.get().unwrap_or(Cow::Borrowed("")))
                             .style(make_trigger_text_style),
                     )
+                    .build()
             },
         );
 
@@ -396,33 +393,37 @@ pub fn Dialog(
                     OptTextProp::default(),
                     OptTextProp::default(),
                 );
-                Node::new()
-                    .debug_id(tid.clone())
+                let mut pb = crate::components::actions::ButtonPressable::builder()
+                    .id(tid.clone())
                     .test_id(tid)
                     .with(tinv)
-                    .aria(AriaProps::new().role(AriaRole::Button))
-                    .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                    .style(make_trigger_style)
-                    .on_press(move |_| {
-                        if let Some(handler) = on_open_change {
-                            let _ = handler.try_call(true);
-                        }
-                    })
-                    .child(
+                    .nv_style(make_trigger_style)
+                    .children(
                         Text(move || trigger_copy.get().unwrap_or(Cow::Borrowed("")))
                             .style(make_trigger_text_style),
-                    )
+                    );
+                if let Some(handler) = on_open_change {
+                    pb = pb.on_press(move |()| {
+                        let _ = handler.try_call(true);
+                    });
+                }
+                pb.build()
             },
         );
         let dlg = build_dialog_node(Some(with));
         AnyView::new(Node::new().child(trig_view).child(dlg))
-    } else {
+    } else if with.is_empty() {
         // Zero in-flow backdrop wrapper: mount directly into region when `open` is true.
-        let with_slot = RefCell::new(Some(with));
-        AnyView::new(Show::new(open_copy, move || {
-            let m = with_slot.borrow_mut().take();
-            build_dialog_node(m)
-        }))
+        AnyView::new(Show::new(open_copy, move || build_dialog_node(None)))
+    } else {
+        // Keep caller `with` modifiers on a non-unmounting `display: contents` host so repeated
+        // open -> close -> open cycles preserve every modifier with zero extra layout boxes.
+        AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().display(Display::Contents))
+                .with(with)
+                .child(Show::new(open_copy, move || build_dialog_node(None))),
+        )
     }
 }
 

@@ -109,32 +109,25 @@ pub fn Form(
 ) -> impl View {
     let controller_prop = controller.into_copy();
     let init_ext = untrack(|| controller_prop.get());
-    let fallback_ctrl = LocalSignal::new(if init_ext.is_some() {
-        FormController::new()
-    } else if let Some(key) = persist_key {
-        let mut c = FormController::with_default_persistence(key);
-        let _ = c.restore_draft();
-        c
+    let fallback_ctrl = LocalSignal::new(if let Some(key) = persist_key {
+        FormController::with_default_persistence(key)
     } else {
         FormController::new()
     });
     let init_active = init_ext.unwrap_or(fallback_ctrl);
-    if init_ext.is_some() {
-        init_active.with_mut(|c| {
-            if !c.has_restored_draft() && !c.is_dirty() {
-                let _ = c.restore_draft();
-            }
-        });
-    }
+    init_active.with_mut(|c| {
+        if !c.has_restored_draft() && !c.is_dirty() {
+            let _ = c.restore_draft();
+        }
+    });
 
     let ctrl_sig = LocalSignal::new(init_active);
-    let last_restored = StoredValue::new(init_ext);
+    let last_restored = StoredValue::new(init_active);
     if controller_prop.is_reactive() {
         create_effect(move || {
-            let ext = controller_prop.get();
-            let active = ext.unwrap_or(fallback_ctrl);
-            if ext.is_some() && last_restored.get() != ext {
-                last_restored.set(ext);
+            let active = controller_prop.get().unwrap_or(fallback_ctrl);
+            if last_restored.get() != active {
+                last_restored.set(active);
                 active.with_mut(|c| {
                     if !c.has_restored_draft() && !c.is_dirty() {
                         let _ = c.restore_draft();
@@ -336,7 +329,7 @@ pub(crate) fn use_form_value<M>(
     name: Option<String>,
     value: impl IntoTextProp<M>,
     optional: bool,
-    on_draft: impl FnOnce(String) + 'static,
+    on_draft: impl FnMut(String) + 'static,
 ) {
     let Some(field) = name else {
         return;
@@ -360,31 +353,135 @@ pub(crate) fn use_form_value<M>(
         d
     });
 
+    let on_draft = std::rc::Rc::new(std::cell::RefCell::new(on_draft));
     if let Some(d) = draft {
-        apply_restored_draft(d, on_draft);
+        let cb = std::rc::Rc::clone(&on_draft);
+        apply_restored_draft(d, move |val| (cb.borrow_mut())(val));
     }
 
     let bound_ctrl = StoredValue::new(ctrl_init);
     create_effect(move || {
         let ctrl = ctx.controller.get();
         let next = value_copy.get();
+        let mut swapped_draft = None;
         if bound_ctrl.get() != ctrl {
             bound_ctrl.set(ctrl);
-            ctrl.with_mut(|c| {
+            swapped_draft = ctrl.with_mut(|c| {
                 if optional {
                     c.mark_optional(&field);
                 }
                 c.ensure_text_field(&field, next.as_ref());
+                c.take_restored_draft(&field).filter(|d| d != next.as_ref())
             });
         }
         let differs = ctrl.with_untracked(|c| c.text_ref(&field) != Some(next.as_ref()));
         if differs {
             ctrl.with_mut(|c| c.set_text(&field, next.as_ref()));
         }
+        if let Some(d) = swapped_draft {
+            untrack(|| (on_draft.borrow_mut())(d));
+        }
     });
 }
 
-fn apply_restored_draft(draft: String, on_draft: impl FnOnce(String) + 'static) {
+/// Coordinated two-field variant of [`use_form_value`] (used by [`crate::RangeSlider`]):
+/// claims restored drafts for both optional field names in one step and delivers the combined
+/// `(Option<String>, Option<String>)` pair once (both on mount and on controller swap).
+pub(crate) fn use_form_value_pair(
+    first_name: Option<String>,
+    first_value: CopyProp<Cow<'static, str>>,
+    second_name: Option<String>,
+    second_value: CopyProp<Cow<'static, str>>,
+    on_drafts: impl FnMut(Option<String>, Option<String>) + 'static,
+) {
+    if first_name.is_none() && second_name.is_none() {
+        return;
+    }
+    let Some(ctx) = try_use_context::<FormSubmitContext>() else {
+        return;
+    };
+    let ctrl_init = untrack(|| ctx.controller.get());
+    let init_first = untrack(|| first_value.get());
+    let init_second = untrack(|| second_value.get());
+
+    fn claim_pair(
+        ctrl: LocalSignal<FormController>,
+        first_name: Option<&str>,
+        f_val: &str,
+        second_name: Option<&str>,
+        s_val: &str,
+    ) -> (Option<String>, Option<String>) {
+        ctrl.with_mut(|c| {
+            let d1 = first_name.and_then(|field| {
+                c.ensure_text_field(field, f_val);
+                let d = c.take_restored_draft(field).filter(|d| d != f_val);
+                if c.text_ref(field) != Some(f_val) {
+                    c.set_text(field, f_val);
+                }
+                d
+            });
+            let d2 = second_name.and_then(|field| {
+                c.ensure_text_field(field, s_val);
+                let d = c.take_restored_draft(field).filter(|d| d != s_val);
+                if c.text_ref(field) != Some(s_val) {
+                    c.set_text(field, s_val);
+                }
+                d
+            });
+            (d1, d2)
+        })
+    }
+
+    let (d1, d2) = claim_pair(
+        ctrl_init,
+        first_name.as_deref(),
+        init_first.as_ref(),
+        second_name.as_deref(),
+        init_second.as_ref(),
+    );
+    let on_drafts = std::rc::Rc::new(std::cell::RefCell::new(on_drafts));
+    if d1.is_some() || d2.is_some() {
+        let cb = std::rc::Rc::clone(&on_drafts);
+        apply_restored_draft((d1, d2), move |(v1, v2)| (cb.borrow_mut())(v1, v2));
+    }
+
+    let bound_ctrl = StoredValue::new(ctrl_init);
+    create_effect(move || {
+        let ctrl = ctx.controller.get();
+        let next_first = first_value.get();
+        let next_second = second_value.get();
+        let swapped = if bound_ctrl.get() != ctrl {
+            bound_ctrl.set(ctrl);
+            let pair = claim_pair(
+                ctrl,
+                first_name.as_deref(),
+                next_first.as_ref(),
+                second_name.as_deref(),
+                next_second.as_ref(),
+            );
+            (pair.0.is_some() || pair.1.is_some()).then_some(pair)
+        } else {
+            ctrl.with_mut(|c| {
+                if let Some(ref field) = first_name
+                    && c.text_ref(field) != Some(next_first.as_ref())
+                {
+                    c.set_text(field, next_first.as_ref());
+                }
+                if let Some(ref field) = second_name
+                    && c.text_ref(field) != Some(next_second.as_ref())
+                {
+                    c.set_text(field, next_second.as_ref());
+                }
+            });
+            None
+        };
+        if let Some((v1, v2)) = swapped {
+            untrack(|| (on_drafts.borrow_mut())(v1, v2));
+        }
+    });
+}
+
+fn apply_restored_draft<T: 'static>(draft: T, on_draft: impl FnOnce(T) + 'static) {
     let pending = std::cell::RefCell::new(Some((draft, on_draft)));
     create_effect(move || {
         if let Some((draft_val, cb)) = pending.borrow_mut().take() {

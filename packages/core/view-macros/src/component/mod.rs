@@ -42,6 +42,7 @@ pub(crate) struct ComponentProp {
     pub(crate) field_ident: Ident,
     pub(crate) fn_pat: Pat,
     pub(crate) param_attrs: Vec<Attribute>,
+    pub(crate) doc_attrs: Vec<Attribute>,
     pub(crate) ty: Type,
     pub(crate) kind: PropKind,
     pub(crate) attr: PropAttr,
@@ -261,7 +262,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             }
             FnArg::Typed(mut pat_type) => {
                 let prop_attr = PropAttr::parse_from_attrs(&mut pat_type.attrs)?;
-                let param_attrs = extract_param_attrs(&pat_type.attrs)?;
+                let extracted = extract_param_attrs(&pat_type.attrs)?;
                 let field_ident = extract_field_ident(&pat_type.pat, idx)?;
                 let ty = (*pat_type.ty).clone();
                 let kind = classify_prop_type(&ty);
@@ -275,7 +276,8 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
                 props.push(ComponentProp {
                     field_ident,
                     fn_pat: (*pat_type.pat).clone(),
-                    param_attrs,
+                    param_attrs: extracted.lint_attrs,
+                    doc_attrs: extracted.doc_attrs,
                     ty,
                     kind,
                     attr: prop_attr,
@@ -316,9 +318,10 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     let field_defs: Vec<TokenStream> = props
         .iter()
         .map(|p| {
+            let doc_attrs = &p.doc_attrs;
             let ident = &p.field_ident;
             let ty = &p.ty;
-            quote! { #ident: #ty }
+            quote! { #(#doc_attrs)* #ident: #ty }
         })
         .collect();
 
@@ -373,12 +376,14 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
     let direct_setters: Vec<TokenStream> = props
         .iter()
         .map(|prop| {
+            let doc_attrs = &prop.doc_attrs;
             let ident = &prop.field_ident;
             let marker = format_ident!("__NvM");
             let val_ident = format_ident!("__nv_val");
             let (m_gen, arg_ty, conv) = prop.input_spec(&marker, &val_ident);
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
+                #(#doc_attrs)*
                 #[inline]
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
                     self.#ident = #conv;
@@ -524,4 +529,39 @@ fn first_type_arg(args: &PathArguments) -> Option<&Type> {
         GenericArgument::Type(t) => Some(t),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_component;
+    use quote::quote;
+
+    #[test]
+    fn preserves_param_doc_attrs_on_struct_fields_and_builder_setters() {
+        let tokens = expand_component(
+            quote! {},
+            quote! {
+                pub fn DocCard(
+                    /// Required card title.
+                    title: TextProp,
+                    /// Optional badge label.
+                    #[prop(default)]
+                    badge: OptTextProp,
+                ) -> impl View {
+                    Text(title)
+                }
+            },
+        );
+        let rendered = tokens.to_string();
+        let title_docs = rendered.matches("Required card title.").count();
+        let badge_docs = rendered.matches("Optional badge label.").count();
+        assert!(
+            title_docs >= 4,
+            "expected required param doc on struct field, direct setter, builder field, and builder setter; got {title_docs} in:\n{rendered}"
+        );
+        assert!(
+            badge_docs >= 4,
+            "expected optional param doc on struct field, direct setter, builder field, and builder setter; got {badge_docs} in:\n{rendered}"
+        );
+    }
 }

@@ -102,10 +102,17 @@ pub fn DatePicker(
         let loc = locale_copy.get();
         let val = value_copy.get();
         let ctrl_open = open_copy.get();
+        let cur_today = today_copy.get();
+        let cur_min = min_copy.get();
+        let cur_max = max_copy.get();
         state.with_mut(|s| {
             if s.locale() != &loc {
                 s.set_locale(loc);
             }
+            if s.today() != cur_today {
+                s.set_today(cur_today);
+            }
+            s.sync_constraints(cur_min, cur_max);
             if last_value_prop.get() != val {
                 last_value_prop.set(val);
                 s.set_selected(val);
@@ -397,10 +404,17 @@ pub fn DateRangePicker(
         let loc = locale_copy.get();
         let val = value_copy.get();
         let ctrl_open = open_copy.get();
+        let cur_today = today_copy.get();
+        let cur_min = min_copy.get();
+        let cur_max = max_copy.get();
         state.with_mut(|s| {
             if s.locale() != &loc {
                 s.set_locale(loc);
             }
+            if s.today() != cur_today {
+                s.set_today(cur_today);
+            }
+            s.sync_constraints(cur_min, cur_max);
             if last_value_prop.get() != val {
                 last_value_prop.set(val);
                 s.set_selected(val);
