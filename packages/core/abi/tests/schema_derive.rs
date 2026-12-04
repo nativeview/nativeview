@@ -185,7 +185,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 60);
+    assert_eq!(rt.consts.len(), 75);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(
         alias_names,
@@ -206,7 +206,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 50);
+    assert_eq!(rt.vtables[0].methods.len(), 51);
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

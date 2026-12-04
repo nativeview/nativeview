@@ -84,6 +84,11 @@ pub use host::{
 };
 pub use table::NV_PRIMARY_SLOT_NONE;
 pub use runtime::{
+    FocusMove, NV_FOCUS_DIR_DOWN, NV_FOCUS_DIR_FIRST, NV_FOCUS_DIR_LAST, NV_FOCUS_DIR_LEFT,
+    NV_FOCUS_DIR_NEXT, NV_FOCUS_DIR_PREV, NV_FOCUS_DIR_RIGHT, NV_FOCUS_DIR_UP,
+    NV_FOCUS_TRAVERSE_MASK, NV_FOCUS_TRAVERSE_NONE, NV_FOCUS_TRAVERSE_NO_WRAP,
+    NV_FOCUS_TRAVERSE_OUT_SCROLLED, NV_FOCUS_TRAVERSE_OUT_TRAPPED, NV_FOCUS_TRAVERSE_OUT_WRAPPED,
+    NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
     NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
     NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,

@@ -174,6 +174,15 @@ public final class NativeRuntime {
     /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
     public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 
+    /**
+     * Queries the surface's installed {@code FocusTraversalPolicy} in {@code direction}
+     * ({@code NvRuntimeAbi.FOCUS_DIR_*}) from {@code currentFocused} ({@code 0}: unfocused),
+     * writing the resolved raw {@code NodeId} to {@code outTarget[0]} and
+     * {@code NvRuntimeAbi.FOCUS_TRAVERSE_OUT_*} bits to {@code outFlags[0]} (if non-null).
+     */
+    public static native int focusTraverse(
+            long handle, int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags);
+
     /** Scrolls {@code nodeId} by {@code (dx, dy)}; writes the clamped offset to {@code outXY} when non-null. */
     public static native int scrollBy(long handle, int nodeId, float dx, float dy, float[] outXY);
 

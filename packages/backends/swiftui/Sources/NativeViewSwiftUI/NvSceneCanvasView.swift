@@ -354,6 +354,7 @@ public struct NvSceneCanvasView: View {
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
         .nvCloseRequestKey { controller.forwardCloseKey(CloseRequestKey.escape, down: $0, repeat: $1) }
+        .nvTabFocusKey { controller.handleTabKey(reverse: $0) }
         .accessibilityElement(children: .contain)
     }
 

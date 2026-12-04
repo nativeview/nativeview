@@ -6,9 +6,10 @@ use nativeview_abi::{EventBatchBuf, EventFlags, NodeId, TimestampUs, ROOT_NODE_I
 use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality};
 use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
+use nativeview_layout::{FocusMove, FocusTraversalPolicy, FocusTraverseFlags};
+
 use crate::key_code::{
-    collect_tab_order, find_keydown_target_from, has_keydown_listener, winit_key_str,
-    winit_physical_key_code,
+    find_keydown_target_from, has_keydown_listener, winit_key_str, winit_physical_key_code,
 };
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
@@ -136,42 +137,32 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.handle_keydown_ex(key, "", meta, ctrl, shift, alt, false, false, false)
     }
 
+    /// Installs a custom [`FocusTraversalPolicy`] on this session's scene.
+    pub fn set_focus_traversal_policy(&mut self, policy: Box<dyn FocusTraversalPolicy>) {
+        self.replica
+            .backend_mut()
+            .set_focus_traversal_policy(policy);
+    }
+
     pub(crate) fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
-        // The scene's topmost modal (what the runtime publishes as the `topmost_modal` fact).
-        let backend = self.replica.backend();
-        let store = self.replica.store();
-        let scene = backend.layout_tree().scene();
-        let modal = scene.topmost_modal();
-        let order = if let Some(modal_id) = modal {
-            let overlays = scene.open_overlays();
-            if let Some(first) = overlays.iter().position(|o| o.node == modal_id) {
-                let mut combined = Vec::new();
-                for ov in &overlays[first..] {
-                    for id in collect_tab_order(backend, store, ov.node) {
-                        if !combined.contains(&id) {
-                            combined.push(id);
-                        }
-                    }
-                }
-                combined
-            } else {
-                collect_tab_order(backend, store, modal_id)
-            }
+        let dir = if reverse {
+            FocusMove::Prev
         } else {
-            collect_tab_order(backend, store, NodeId::ROOT)
+            FocusMove::Next
         };
-        if order.is_empty() {
-            // Active modal traps Tab even when it has zero focusable descendants.
-            return Ok(modal.is_some());
+        let current = self.replica.backend().focused_node();
+        let outcome = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.traverse_focus(store, current, dir, FocusTraverseFlags::SCROLL_INTO_VIEW)
+        };
+        let Some(next) = outcome.target else {
+            return Ok(outcome.trapped);
+        };
+        let changed = self.focus_node_with_modality(Some(next), FocusModality::Keyboard)?;
+        if outcome.scrolled && !changed {
+            self.rasterize_current();
         }
-        let cur = backend.focused_node();
-        let next = match cur.and_then(|id| order.iter().position(|&n| n == id)) {
-            Some(idx) if reverse => order[(idx + order.len() - 1) % order.len()],
-            Some(idx) => order[(idx + 1) % order.len()],
-            None if reverse => order[order.len() - 1],
-            None => order[0],
-        };
-        self.focus_node_with_modality(Some(next), FocusModality::Keyboard)
+        Ok(changed || outcome.scrolled || outcome.trapped)
     }
 
     /// Helper forwarding a non-repeat `winit` keyboard press to

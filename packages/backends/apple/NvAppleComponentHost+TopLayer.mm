@@ -212,8 +212,9 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
   return [self pressTopLayerAtPoint:p hitView:hit];
 }
 
-/// Tab / Shift-Tab while a modal is open: the next / previous key view inside the active layer,
-/// wrapping; never a view under the modal.
+/// Tab / Shift-Tab while a modal is open: queries the runtime's unified `focus_traverse` policy
+/// and focuses the mapped native `NSView` (falling back to AppKit key-view order only for native
+/// subviews without a scene focusable); never escapes beneath the modal.
 - (BOOL)_trapTabForEvent:(NSEvent *)event {
   constexpr unsigned short kTabKeyCode = 48u;  // kVK_Tab
   NSView *root = [_adapter nvHostRootView];
@@ -221,6 +222,23 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
   if (event.keyCode != kTabKeyCode || overlay == nil || event.window != root.window ||
       [_reconciler topLayer].topmost_modal() == 0u) {
     return NO;
+  }
+  const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
+  uint32_t targetId = 0u;
+  uint32_t outFlags = 0u;
+  const uint8_t dir = back ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
+  if (_session.focus_traverse([self _focusedNodeId], dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
+                              &targetId, &outFlags) == NV_RUNTIME_OK) {
+    if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+      [self renderFrame];
+    }
+    if (targetId != 0u) {
+      NSView *mapped = [_reconciler nativeViewForNodeId:targetId];
+      if (mapped != nil) {
+        if (mapped != [self _focusedView]) [self _focusView:mapped];
+        return YES;
+      }
+    }
   }
   NSView *start = [self _focusedView];
   NSView *first = nil, *last = nil, *before = nil, *after = nil;
@@ -239,7 +257,6 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
       return false;
     });
   }
-  const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
   NSView *target = back ? (seen && before != nil ? before : last) : (seen && after != nil ? after : first);
   if (target != nil && target != start) [self _focusView:target];
   return YES;

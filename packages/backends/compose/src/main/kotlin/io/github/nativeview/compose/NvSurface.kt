@@ -43,6 +43,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -162,6 +166,11 @@ fun NvSurface(
             // `Escape` reaches the runtime as a plain key; the press is consumed iff its first DOWN
             // found an overlay owning the close request.
             .onPreviewKeyEvent { ev ->
+                if (ev.key == Key.Tab && ev.type == KeyEventType.KeyDown
+                    && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+                ) {
+                    return@onPreviewKeyEvent controller.traverseFocus(reverse = ev.isShiftPressed)
+                }
                 if (ev.key != Key.Escape || (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp)) {
                     return@onPreviewKeyEvent false
                 }

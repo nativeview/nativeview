@@ -281,13 +281,23 @@ impl SpatialFocusEngine {
     /// valid navigation target exists in that direction. Zero allocations once group memory has
     /// seen every group.
     pub fn move_focus(&mut self, direction: FocusDirection) -> Option<NodeId> {
+        self.move_focus_with_wrap(direction, self.wrap_axis).0
+    }
+
+    /// Like [`Self::move_focus`] with an explicit per-call `allow_wrap` override, returning
+    /// `(target, wrapped)`.
+    pub(crate) fn move_focus_with_wrap(
+        &mut self,
+        direction: FocusDirection,
+        allow_wrap: bool,
+    ) -> (Option<NodeId>, bool) {
         let Some(current) = self
             .focused
             .and_then(|id| self.node(id).copied())
             .filter(|n| n.rect.is_valid())
         else {
             self.focused = None;
-            return self.focus_initial();
+            return (self.focus_initial(), false);
         };
 
         let trap = self.active_trap(&current);
@@ -295,25 +305,66 @@ impl SpatialFocusEngine {
             && self.nodes.iter().any(|n| n.traps_focus && n.is_eligible())
         {
             // Focus sits behind an active trap (e.g. a modal opened over it): enter the trap.
-            return self.focus_initial();
+            return (self.focus_initial(), false);
         }
         let explicit = current.next[direction.slot()];
         if explicit == current.id {
-            return None;
+            return (None, false);
         }
+        let mut wrapped = false;
         let target = match self.node(explicit) {
             Some(node) if node.is_eligible() && trap.allows(node) => *node,
             _ => {
                 let geometric = match self.best_geometric(&current, direction, trap) {
                     Some(id) => Some(id),
-                    None if self.wrap_axis => self.best_wrap(&current, direction, trap),
+                    None if allow_wrap => {
+                        let w = self.best_wrap(&current, direction, trap);
+                        if w.is_some() {
+                            wrapped = true;
+                        }
+                        w
+                    }
                     None => None,
-                }?;
-                self.resolve_group_memory(&current, geometric, trap)?
+                };
+                let Some(geometric) = geometric else {
+                    return (None, false);
+                };
+                let Some(resolved) = self.resolve_group_memory(&current, geometric, trap) else {
+                    return (None, false);
+                };
+                resolved
             }
         };
         self.commit_focus(&target);
-        Some(target.id)
+        (Some(target.id), wrapped)
+    }
+
+    /// Clears the node arena while retaining capacity, focus, and group memory.
+    #[inline]
+    pub(crate) fn clear_nodes_keep_memory(&mut self) {
+        self.clear_nodes();
+    }
+
+    /// Prunes unmounted node references from `focused`, `group_memory`, and the node arena
+    /// without allocating.
+    pub(crate) fn prune_disconnected(&mut self, is_connected: impl Fn(NodeId) -> bool) {
+        if self.focused.is_some_and(|id| !is_connected(id)) {
+            self.focused = None;
+        }
+        self.group_memory.retain(|&(_, id)| is_connected(id));
+        let mut i = 0;
+        while i < self.nodes.len() {
+            let id = self.nodes[i].id;
+            if !is_connected(id) {
+                self.nodes.swap_remove(i);
+                self.slot_by_index[id.index()] = EMPTY_SLOT;
+                if let Some(moved) = self.nodes.get(i) {
+                    self.slot_by_index[moved.id.index()] = arena_slot(i);
+                }
+            } else {
+                i += 1;
+            }
+        }
     }
 
     /// Returns `true` when [`Self::handle_input`] would not drop `input` as a throttled repeat.

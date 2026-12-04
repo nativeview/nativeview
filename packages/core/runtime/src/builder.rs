@@ -13,7 +13,9 @@ use nativeview_abi::{
 };
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
 use nativeview_engine::Viewport;
-use nativeview_layout::{DynLayoutEngine, LaidOutScene, TaffyStoreLayout, TextMeasurer};
+use nativeview_layout::{
+    DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, TaffyStoreLayout, TextMeasurer,
+};
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
@@ -120,6 +122,7 @@ pub struct RuntimeBuilder {
     realization: Option<RealizationOrder>,
     app: Option<Box<dyn RuntimeApp>>,
     tick_hooks: Vec<Box<dyn FrameTickHook>>,
+    focus_traversal_policy: Option<Box<dyn FocusTraversalPolicy>>,
 }
 
 impl Default for RuntimeBuilder {
@@ -139,6 +142,7 @@ impl RuntimeBuilder {
             realization: None,
             app: None,
             tick_hooks: Vec::new(),
+            focus_traversal_policy: None,
         }
     }
 
@@ -185,6 +189,11 @@ impl RuntimeBuilder {
         self
     }
 
+    pub fn focus_traversal_policy(mut self, policy: Box<dyn FocusTraversalPolicy>) -> Self {
+        self.focus_traversal_policy = Some(policy);
+        self
+    }
+
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
         let scene = if self.headless {
@@ -198,6 +207,9 @@ impl RuntimeBuilder {
                 None => LaidOutScene::new(layout),
             };
             s.set_viewport(self.viewport);
+            if let Some(policy) = self.focus_traversal_policy {
+                s.set_focus_traversal_policy(policy);
+            }
             Some(s)
         };
 

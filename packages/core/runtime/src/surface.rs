@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use nativeview_abi::{Key64, NvRuntimeMetrics, NvSceneView, SurfaceId, ValidatedEvents};
 use nativeview_engine::Viewport;
-use nativeview_layout::DynLayoutEngine;
+use nativeview_layout::{
+    DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
+};
 use nativeview_store::{ChangeSet, NodeId, ResourceId};
 use nativeview_tables::tables::{Overflow, Scroll, Visual};
 
@@ -531,6 +533,52 @@ impl SurfaceRuntime {
             }
             (x, y)
         })
+    }
+
+    /// Installs a custom [`FocusTraversalPolicy`] on this surface's scene (no-op on headless
+    /// surfaces).
+    pub fn set_focus_traversal_policy(
+        &mut self,
+        policy: Box<dyn FocusTraversalPolicy>,
+    ) -> Result<(), RuntimeError> {
+        self.with_write(|inner| {
+            if let Some(scene) = inner.state.scene.as_mut() {
+                scene.set_focus_traversal_policy(policy);
+            }
+            Ok(())
+        })
+    }
+
+    /// Runs the surface's [`FocusTraversalPolicy`] for `(current, direction, flags)`.
+    /// Headless surfaces cleanly return [`FocusTraversalOutcome::default()`].
+    pub fn traverse_focus(
+        &mut self,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+    ) -> Result<FocusTraversalOutcome, RuntimeError> {
+        self.traverse_focus_shared(current, direction, flags)
+    }
+
+    pub(crate) fn traverse_focus_shared(
+        &self,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+    ) -> Result<FocusTraversalOutcome, RuntimeError> {
+        let outcome = self.with_write(|inner| {
+            let (store, _, state) = inner.split_store_and_state();
+            let Some(scene) = state.scene.as_mut() else {
+                return Ok(FocusTraversalOutcome::default());
+            };
+            let outcome = scene.traverse_focus(store, current, direction, flags);
+            state.needs_publish |= outcome.scrolled;
+            Ok(outcome)
+        })?;
+        if outcome.scrolled {
+            self.core.wake.trigger();
+        }
+        Ok(outcome)
     }
 
     /// Releases one scene reader lock and, when it was the final reader, flushes any armed paired

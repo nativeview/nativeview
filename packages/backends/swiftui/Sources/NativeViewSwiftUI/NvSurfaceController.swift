@@ -25,6 +25,15 @@ public struct NvSurfaceMeasurement: Equatable, Sendable {
     }
 }
 
+/// Result of `NvRuntimeSession.focusTraverse(current:direction:flags:)`.
+public struct NvFocusTraverseOutcome: Equatable, Sendable {
+    public let target: NodeId
+    public let flags: UInt32
+    public var isTrapped: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED)) != 0 }
+    public var didScroll: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_SCROLLED)) != 0 }
+    public var didWrap: Bool { (flags & UInt32(NV_FOCUS_TRAVERSE_OUT_WRAPPED)) != 0 }
+}
+
 // MARK: - Surface Controller (`libnv_runtime` surface + attached `nv_get_interface` app)
 
 /// One NV surface hosted by `libnv_runtime`: attaches an app (static, explicit, process image,
@@ -332,6 +341,49 @@ public final class NvSurfaceController: ObservableObject {
         let consumed = forwardCloseKey(key, down: true)
         forwardCloseKey(key, down: false)
         return consumed
+    }
+
+    /// Advances focus in `direction` (`NV_FOCUS_DIR_*`) through the runtime's unified
+    /// `FocusTraversalPolicy`, dispatching `Blur`/`Focus` events and pumping when scroll-into-view
+    /// moved a scroll container. Returns `true` when focus moved or an active modal trapped Tab.
+    @discardableResult
+    public func traverseFocus(
+        direction: UInt8,
+        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
+    ) -> Bool {
+        guard let outcome = try? session.focusTraverse(
+            current: NodeId(raw: focusedNodeId),
+            direction: direction,
+            flags: flags
+        ) else {
+            return false
+        }
+        if outcome.didScroll {
+            pump()
+        }
+        let next = outcome.target.raw
+        if next == 0 {
+            return outcome.isTrapped
+        }
+        if next != focusedNodeId {
+            let prev = focusedNodeId
+            focusedNodeId = next
+            let ts = NvEvent.nowUs()
+            var evs: [NvEvent] = []
+            if prev != 0 {
+                evs.append(NvEvent(surfaceId: surfaceId, nodeId: prev, timestampUs: ts, kind: .blur))
+            }
+            evs.append(NvEvent(surfaceId: surfaceId, nodeId: next, timestampUs: ts, kind: .focus))
+            dispatchEvents(evs)
+        }
+        return true
+    }
+
+    /// Handles a hardware `Tab` / `Shift+Tab` press via `traverseFocus`.
+    @discardableResult
+    public func handleTabKey(reverse: Bool) -> Bool {
+        let dir = UInt8(reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT)
+        return traverseFocus(direction: dir, flags: UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW))
     }
 
     @discardableResult

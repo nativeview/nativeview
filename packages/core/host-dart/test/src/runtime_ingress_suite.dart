@@ -147,10 +147,11 @@ void runRuntimeIngress(Check c) {
   c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
   c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 36 * _ptr, 'api.publish_host_channel is slot 36');
   c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 37 * _ptr, 'api.register_host_ops is slot 37');
-  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 8) * _ptr, 'api.direct_surface_token');
-  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 7) * _ptr, 'api.hit_test_painted');
-  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.module_reload');
-  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.load_app_module_symbol is last');
+  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 9) * _ptr, 'api.direct_surface_token');
+  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 8) * _ptr, 'api.hit_test_painted');
+  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 3) * _ptr, 'api.module_reload');
+  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.load_app_module_symbol');
+  c.eq(apiOffset((a) => a.focusTraverse = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.focus_traverse is last');
   final api = NativeHeap.zeroed<NvRuntimeApi>(apiSize);
   try {
     c.eq(runtimeApiSlotsComplete(ffi.nullptr), false, 'NULL vtable is incomplete');

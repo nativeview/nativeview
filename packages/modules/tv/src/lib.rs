@@ -17,6 +17,7 @@ pub mod gamepad;
 pub mod geometry;
 pub mod overscan;
 pub mod spatial_focus;
+pub mod spatial_policy;
 pub mod throttle;
 pub mod web_keys;
 
@@ -29,5 +30,6 @@ pub use spatial_focus::{
     FocusOutcome, GROUP_MEMORY_CAPACITY, RemoteInput, SpatialFocusEngine, SpatialFocusGroupId,
     SpatialFocusNode,
 };
+pub use spatial_policy::{SpatialFocusOverrides, SpatialFocusPolicy};
 pub use throttle::{DEFAULT_REPEAT_INTERVAL_US, RepeatThrottle};
 pub use web_keys::{TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key};

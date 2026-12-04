@@ -4844,7 +4844,10 @@ name = "nativeview-tv"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-engine",
+ "nativeview-layout",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
 ]
 

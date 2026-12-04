@@ -460,6 +460,21 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
                 : PRESS_HIT_UNKNOWN;
     }
 
+    @Override
+    public int focusTraverse(
+            int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags) {
+        if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
+        if (inFrame) return NvRuntimeAbi.STATUS_BUSY;
+        final int[] flagsBuf = outFlags != null && outFlags.length > 0 ? outFlags : out;
+        flagsBuf[0] = 0;
+        final int st = NativeRuntime.focusTraverse(handle, currentFocused, direction, flags, outTarget, flagsBuf);
+        if (st == NvRuntimeAbi.STATUS_OK
+                && (flagsBuf[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
+            needsFrame = true;
+        }
+        return st;
+    }
+
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame}. */
     @Override
     public int scrollBy(int nodeId, float dx, float dy) {

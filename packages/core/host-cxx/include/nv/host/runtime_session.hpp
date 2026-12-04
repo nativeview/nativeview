@@ -407,6 +407,16 @@ class RuntimeSession {
     return static_cast<NvRuntimeStatus>(api_->scroll_by(handle_, node_id, dx, dy, out_x, out_y));
   }
 
+  /// Computes the next focus target in `direction` (`NV_FOCUS_DIR_*`) from `current_focused`
+  /// (`0` when unfocused) under the surface's installed `FocusTraversalPolicy`.
+  [[nodiscard]] NvRuntimeStatus focus_traverse(uint32_t current_focused, uint8_t direction,
+                                                uint32_t flags, uint32_t* out_target,
+                                                uint32_t* out_flags = nullptr) noexcept {
+    if (!valid() || out_target == nullptr) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(
+        api_->focus_traverse(handle_, current_focused, direction, flags, out_target, out_flags));
+  }
+
   /// Scrolls `node_id` to the absolute offset `(x, y)` (non-finite: keep that axis), clamped by the
   /// runtime; `out_x` / `out_y` receive the applied offset. (A host-side composition of
   /// `scroll_by`: the runtime keeps one relative scroll slot.)

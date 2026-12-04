@@ -426,6 +426,11 @@ final class MockRuntime: @unchecked Sendable {
             m.loads.append((String(decoding: UnsafeBufferPointer(start: path.ptr, count: path.len), as: UTF8.self), carry))
             return m.status()
         }
+        a.focus_traverse = { _, _, _, _, outTarget, outFlags in
+            outTarget?.pointee = 0
+            outFlags?.pointee = 0
+            return MockRuntime.shared.status()
+        }
         let p = UnsafeMutablePointer<NvRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

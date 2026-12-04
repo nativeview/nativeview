@@ -37,8 +37,11 @@ pub use paragraph::measure::{
     paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
     run_text_slice, sanitize_run_font_size, single_run_text_style,
 };
+pub use nativeview_abi::FocusMove;
 pub use scene::{
-    CloseRequestAction, SceneGeometry, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
+    CloseRequestAction, FocusTraversalCtx, FocusTraversalOutcome, FocusTraversalPolicy,
+    FocusTraversalScratch, FocusTraverseFlags, FocusTraverseOutFlags, SceneGeometry,
+    TabOrderPolicy, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
     CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome, InteractionChange,
     InstantScrollPhysics, ItemCount, ItemPaintPhase, LaidOutScene, NoCommitHooks,
     OverlayState, PressOutcome, ResolvedOverlay, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,

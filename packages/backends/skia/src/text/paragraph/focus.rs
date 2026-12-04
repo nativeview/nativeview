@@ -2,7 +2,9 @@
 
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::{FocusRecoveryResult, LayoutRect};
-use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout::{
+    FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags, StoreLayoutEngine,
+};
 use nativeview_store::NodeStore;
 use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
@@ -22,6 +24,40 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn focused_node(&self) -> Option<NodeId> {
         self.focused_node
+    }
+
+    /// Installs a custom [`FocusTraversalPolicy`] on this backend's scene.
+    #[inline]
+    pub fn set_focus_traversal_policy(&mut self, policy: Box<dyn FocusTraversalPolicy>) {
+        self.layout_tree
+            .scene_mut()
+            .set_focus_traversal_policy(policy);
+    }
+
+    /// Computes the next focus target in `direction` under the scene's installed
+    /// [`FocusTraversalPolicy`], syncing compositor scroll offsets and open overlays when
+    /// `SCROLL_INTO_VIEW` moves any scroll container.
+    pub fn traverse_focus(
+        &mut self,
+        store: &NodeStore,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+    ) -> FocusTraversalOutcome {
+        let outcome = self
+            .layout_tree
+            .scene_mut()
+            .traverse_focus(store, current, direction, flags);
+        if outcome.scrolled {
+            self.reconcile_overlays_if_open(store);
+            let count = self.layout_tree.scene().last_focus_scroll_dirty().len();
+            for idx in 0..count {
+                let pid = self.layout_tree.scene().last_focus_scroll_dirty()[idx];
+                let (cx, cy) = self.layout_tree.scene().scroll_offset(pid);
+                self.update_scene_scroll(store, pid, cx, cy);
+            }
+        }
+        outcome
     }
 
     /// Returns `true` when any registered [`SkiaEditHandler`] owns `node_id`.

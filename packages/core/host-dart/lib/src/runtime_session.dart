@@ -421,6 +421,16 @@ final class RuntimeSession {
     return _outU32.value;
   }
 
+  /// Queries the surface's installed `FocusTraversalPolicy` in [direction] (`nvFocusDir*`)
+  /// from [currentFocused] (`0`: unfocused), returning `(target, flags)` (`nvFocusTraverseOut*`).
+  ({int target, int flags}) focusTraverse(int currentFocused, int direction, {int flags = 0}) {
+    api.check(
+      api.focusTraverse(_live, currentFocused, direction, flags, _outU32, _outU32 + 1),
+      'focus_traverse',
+    );
+    return (target: _outU32[0], flags: _outU32[1]);
+  }
+
   /// Scrolls container [nodeId] by `(dx, dy)`; returns its clamped offset.
   (double x, double y) scrollBy(int nodeId, double dx, double dy) {
     api.check(api.scrollBy(_live, nodeId, dx, dy, _outF32, _outF32 + 1), 'scroll_by');

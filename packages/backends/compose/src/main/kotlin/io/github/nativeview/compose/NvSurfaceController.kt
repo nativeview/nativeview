@@ -92,6 +92,18 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
      */
     fun pressHit(xDp: Float, yDp: Float): Long
 
+    fun focusTraverse(
+        currentFocused: Int,
+        direction: Int,
+        flags: Int,
+        outTarget: IntArray,
+        outFlags: IntArray,
+    ): Int {
+        if (outTarget.isNotEmpty()) outTarget[0] = 0
+        if (outFlags.isNotEmpty()) outFlags[0] = 0
+        return NvRuntimeAbi.STATUS_UNSUPPORTED
+    }
+
     /**
      * Forwards embedding-host props encoded as a single `BinWriter` `NvBinValue` map. When
      * [outChanged] is non-null (length >= 1), `outChanged[0]` receives whether the app changed.
@@ -183,6 +195,14 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
 
     override fun pressHit(xDp: Float, yDp: Float): Long = surface.pressHit(xDp, yDp)
+
+    override fun focusTraverse(
+        currentFocused: Int,
+        direction: Int,
+        flags: Int,
+        outTarget: IntArray,
+        outFlags: IntArray,
+    ): Int = surface.focusTraverse(currentFocused, direction, flags, outTarget, outFlags)
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = surface.setProps(binMap, outChanged)
 
@@ -471,8 +491,41 @@ class NvSurfaceController(
         val press = slab.pressOutcome(xDp, yDp, host.pressHit(xDp, yDp), closes)
         if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) closes.dispatchClose(host, now())
     }
+    /**
+     * Advances focus via the runtime's unified `FocusTraversalPolicy` (honoring `NO_WRAP` outside
+     * modals so hardware Tab can exit an embedded surface, and trapping unconditionally inside
+     * modals). Returns `true` when focus moved or an active modal trapped Tab.
+     */
+    fun traverseFocus(reverse: Boolean): Boolean {
+        val dir = if (reverse) NvRuntimeAbi.FOCUS_DIR_PREV else NvRuntimeAbi.FOCUS_DIR_NEXT
+        val flags = NvRuntimeAbi.FOCUS_TRAVERSE_NO_WRAP or NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW
+        focusTargetOut[0] = 0
+        focusFlagsOut[0] = 0
+        val st = host.focusTraverse(focusedNodeId, dir, flags, focusTargetOut, focusFlagsOut)
+        if (st != NvRuntimeAbi.STATUS_OK) return false
+        val target = focusTargetOut[0]
+        val outFlags = focusFlagsOut[0]
+        val trapped = (outFlags and NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED) != 0
+        if ((outFlags and NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
+            render()
+        }
+        if (target == 0) return trapped
+        if (target != focusedNodeId) {
+            val prev = focusedNodeId
+            focusedNodeId = target
+            host.send {
+                val ts = now()
+                if (prev != 0) it.blur(prev, ts)
+                it.focus(target, ts)
+            }
+        }
+        return true
+    }
+
     /** The overlays one press light-dismisses, front to back (reused). */
     private val closes = CloseBatch()
+    private val focusTargetOut = IntArray(1)
+    private val focusFlagsOut = IntArray(1)
     private var focusedNodeId = 0
 
     /** Encodes a `BinWriter` payload and sends a named `nv.custom` event to the runtime. */

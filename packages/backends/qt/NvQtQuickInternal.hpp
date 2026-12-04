@@ -211,14 +211,6 @@ class NvQtQuickItem::Impl final : public QtHost {
   bool top_layers_dirty_ = false;
   host::OverlayFocusRestore modal_focus_;
   bool settling_focus_ = false;    // `settle_overlay_focus` re-entrancy guard
-  /// `step_tab` scratch, reused: a tab stop (sort key, visit order) and the sorted-children stack.
-  struct TabStop {
-    int32_t key = 0;
-    uint32_t seq = 0u;
-    QuickNodeView* view = nullptr;
-  };
-  std::vector<TabStop> tab_stops_;
-  std::vector<QuickNodeView*> tab_kids_;
   std::unordered_set<QuickNodeView*> scrollers_;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)

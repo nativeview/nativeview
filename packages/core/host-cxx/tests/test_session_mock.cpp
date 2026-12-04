@@ -208,6 +208,15 @@ void test_scene_reader_and_session_mock() {
   mock_api.load_app_module_symbol = [](NvRuntimeHandle, NvStrSlice, NvStrSlice, uint32_t) -> int32_t {
     return NV_RUNTIME_IO;
   };
+  mock_api.focus_traverse = [](NvRuntimeHandle, uint32_t cur, uint8_t dir, uint32_t flags,
+                               uint32_t* out_target, uint32_t* out_flags) -> int32_t {
+    if (out_target == nullptr) return NV_RUNTIME_INVALID_ARG;
+    *out_target = (cur == 0u && dir == NV_FOCUS_DIR_NEXT) ? 1u : 0u;
+    if (out_flags != nullptr) {
+      *out_flags = (flags & NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW) != 0u ? NV_FOCUS_TRAVERSE_OUT_SCROLLED : 0u;
+    }
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);

@@ -326,6 +326,41 @@ class NvCanvasController extends ChangeNotifier {
     return consumed;
   }
 
+  /// Advances focus via the runtime's unified `FocusTraversalPolicy` (`nvFocusDirNext` /
+  /// `nvFocusDirPrev`), dispatching `Blur`/`Focus` events and ticking if `SCROLL_INTO_VIEW` moved
+  /// a scroll container. Returns `true` when focus moved or an active modal trapped Tab.
+  bool traverseFocus({required bool reverse, int flags = nvFocusTraverseScrollIntoView}) {
+    if (isDisposed) {
+      return false;
+    }
+    final dir = reverse ? nvFocusDirPrev : nvFocusDirNext;
+    final ({int target, int flags}) outcome;
+    try {
+      outcome = session.focusTraverse(focusedNodeId, dir, flags: flags);
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+      return false;
+    }
+    if ((outcome.flags & nvFocusTraverseOutScrolled) != 0) {
+      tick();
+    }
+    final next = outcome.target;
+    final trapped = (outcome.flags & nvFocusTraverseOutTrapped) != 0;
+    if (next == 0) {
+      return trapped;
+    }
+    final prev = focusedNodeId;
+    if (next != prev) {
+      _focused = next;
+      final ts = _nowUs();
+      dispatch([
+        if (prev != 0) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
+        RuntimeEvent.focus(next, timestampUs: ts),
+      ]);
+    }
+    return true;
+  }
+
   /// The press hit at [point]: the runtime's deepest painted node (raw `NodeId`, `0`: nothing
   /// painted; `hit_test_painted`, which honors `pointer-events`, `visibility`, transforms, clips
   /// and paragraph runs), hit-tested once per press and fed to both [topLayerPress] and

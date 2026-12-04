@@ -284,4 +284,23 @@ public extension View {
         self
         #endif
     }
+
+    /// Routes hardware `Tab` / `Shift+Tab` key presses (without Cmd/Ctrl/Option modifiers) to
+    /// `onTab(reverse)` on platforms with SwiftUI `onKeyPress`.
+    @ViewBuilder
+    func nvTabFocusKey(_ onTab: @escaping (_ reverse: Bool) -> Bool) -> some View {
+        #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
+        if #available(macOS 14.0, iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
+            self.onKeyPress(.tab, phases: [.down, .repeat]) { press in
+                let blocked: EventModifiers = [.command, .control, .option]
+                guard press.modifiers.isDisjoint(with: blocked) else { return .ignored }
+                return onTab(press.modifiers.contains(.shift)) ? .handled : .ignored
+            }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }

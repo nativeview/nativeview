@@ -303,6 +303,19 @@ pub struct NvRuntimeApi {
         symbol_name: NvStrSlice,
         carry_state: u32,
     ) -> i32,
+    /// Owner thread; computes the next focus target in `direction` (`NV_FOCUS_DIR_*`) from
+    /// `current_focused` (`NodeId::NULL` when unfocused) under the surface's installed
+    /// `FocusTraversalPolicy`, honoring `flags` (`NV_FOCUS_TRAVERSE_*`) and writing the resolved
+    /// target (`NodeId::NULL` when none) and output flags (`NV_FOCUS_TRAVERSE_OUT_*`) to
+    /// `out_target` and `out_flags`.
+    pub focus_traverse: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        current_focused: NodeId,
+        direction: u8,
+        flags: u32,
+        out_target: *mut NodeId,
+        out_flags: *mut u32,
+    ) -> i32,
 }
 
 nativeview_abi_macros::abi_callbacks! {

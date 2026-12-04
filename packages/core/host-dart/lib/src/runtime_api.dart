@@ -50,6 +50,7 @@ final class RuntimeApi {
         dispatchEvents = vtable.ref.dispatchEvents.asFunction(),
         hitTest = vtable.ref.hitTest.asFunction(),
         hitTestPainted = vtable.ref.hitTestPainted.asFunction(),
+        focusTraverse = vtable.ref.focusTraverse.asFunction(),
         scrollBy = vtable.ref.scrollBy.asFunction(),
         sceneAcquire = vtable.ref.sceneAcquire.asFunction(),
         sceneRelease = vtable.ref.sceneRelease.asFunction(),
@@ -143,6 +144,7 @@ final class RuntimeApi {
   final NvRuntimeDispatchEventsDart dispatchEvents;
   final NvRuntimeHitTestDart hitTest;
   final NvRuntimeHitTestPaintedDart hitTestPainted;
+  final NvRuntimeFocusTraverseDart focusTraverse;
   final NvRuntimeScrollByDart scrollBy;
   final NvRuntimeSceneAcquireDart sceneAcquire;
   final NvRuntimeSceneReleaseDart sceneRelease;

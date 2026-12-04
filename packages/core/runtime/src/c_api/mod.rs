@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nativeview_abi::{
-    NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi, NvRuntimeConfig,
-    NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn, NvSceneView,
-    NvStrSlice, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION, NV_RUNTIME_FLAG_HEADLESS,
-    NV_RUNTIME_SCHEMA_HASH,
+    FocusMove, NodeId, NvBufferSlice, NvEventBatch, NvGetInterfaceFn, NvRuntimeApi,
+    NvRuntimeConfig, NvRuntimeHandle, NvRuntimeMetrics, NvRuntimeStatus, NvRuntimeWakeFn,
+    NvSceneView, NvStrSlice, SurfaceId, ValidatedEvents, NV_RUNTIME_ABI_VERSION,
+    NV_RUNTIME_FLAG_HEADLESS, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_engine::Viewport;
+use nativeview_layout::FocusTraverseFlags;
 use nativeview_engine::app::format_panic_payload;
 
 use crate::app::CAbiAppAdapter;
@@ -309,6 +310,33 @@ unsafe extern "C" fn rt_hit_test_painted(
     })
 }
 
+unsafe extern "C" fn rt_focus_traverse(
+    handle: NvRuntimeHandle,
+    current_focused: NodeId,
+    direction: u8,
+    flags: u32,
+    out_target: *mut NodeId,
+    out_flags: *mut u32,
+) -> i32 {
+    with_runtime("nv_runtime::focus_traverse", handle, |rt| {
+        let out_target_ptr = required(out_target, "null out_target")?;
+        let Some(dir) = FocusMove::from_raw(direction) else {
+            return Err(RuntimeError::InvalidArg("invalid focus_traverse direction"));
+        };
+        let Some(parsed_flags) = FocusTraverseFlags::from_bits(flags) else {
+            return Err(RuntimeError::InvalidArg("invalid focus_traverse flags"));
+        };
+        let current = (!current_focused.is_null()).then_some(current_focused);
+        let outcome = rt.traverse_focus_shared(current, dir, parsed_flags)?;
+        // SAFETY: `out_target_ptr` is validated non-null; `out_flags` may be null.
+        unsafe {
+            out_target_ptr.write(outcome.target.unwrap_or(NodeId::NULL));
+            write_opt(out_flags, outcome.out_flags().bits());
+        }
+        Ok(())
+    })
+}
+
 unsafe extern "C" fn rt_scroll_by(
     handle: NvRuntimeHandle,
     node_id: NodeId,
@@ -481,6 +509,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     attach_module: module::rt_attach_module,
     module_reload: module::rt_module_reload,
     load_app_module_symbol: app_files::rt_load_app_module_symbol,
+    focus_traverse: rt_focus_traverse,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

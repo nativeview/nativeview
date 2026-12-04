@@ -197,6 +197,16 @@ public final class NvRuntimeSession {
         return NodeId(raw: raw)
     }
 
+    /// Queries the surface's installed `FocusTraversalPolicy` for the next focus target in
+    /// `direction` (`NV_FOCUS_DIR_*`) from `current` (`.null` when unfocused).
+    public func focusTraverse(
+        current: NodeId = .null, direction: UInt8, flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NONE)
+    ) throws -> NvFocusTraverseOutcome {
+        var target: UInt32 = 0, outFlags: UInt32 = 0
+        try check(api.pointee.focus_traverse(handle, current.raw, direction, flags, &target, &outFlags))
+        return NvFocusTraverseOutcome(target: NodeId(raw: target), flags: outFlags)
+    }
+
     /// Scrolls `node` by a delta (zero queries) and returns the clamped absolute offset.
     @discardableResult
     public func scroll(_ node: NodeId, by delta: CGVector) throws -> CGPoint {

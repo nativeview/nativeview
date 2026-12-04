@@ -3,51 +3,9 @@
 // scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
 #include "NvWinHost.hpp"
 
-#include <algorithm>
 #include <utility>
-#include <vector>
 
 namespace nv::win {
-
-namespace {
-
-bool is_tab_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
-  const int16_t ti = v.interaction.tab_index.value_or(0);
-  if (v.interaction.disabled || ti < 0) return false;
-  return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
-         (v.interaction.tab_index.has_value() && *v.interaction.tab_index >= 0) ||
-         v.wants(NV_INTERACTION_EVENT_PRESS) || v.wants(NV_INTERACTION_EVENT_FOCUS) ||
-         v.wants(NV_INTERACTION_EVENT_KEY_DOWN) || v.wants(NV_INTERACTION_EVENT_KEY_UP);
-}
-
-bool is_node_shown(const WinNodeVisual& v) noexcept {
-  return !v.display_none && v.visual.visibility != NV_VISIBILITY_HIDDEN && v.visual.opacity > 0.001f;
-}
-
-struct TabEntry {
-  uint32_t id = 0u;
-  int16_t tab_index = 0;
-  size_t order = 0u;
-};
-
-void collect_tab_candidates(const NvWinVisualTree& tree, std::span<const uint32_t> ids, bool visible,
-                            std::vector<TabEntry>& out) {
-  for (const uint32_t id : ids) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr || v->display_none || v->interaction.disabled) continue;
-    const bool v_vis = v->visual.visibility == NV_VISIBILITY_HIDDEN    ? false
-                       : v->visual.visibility == NV_VISIBILITY_VISIBLE ? true
-                                                                        : visible;
-    if (!v_vis || !is_node_shown(*v)) continue;
-    if (is_tab_focusable(tree, *v)) {
-      out.push_back(TabEntry{id, v->interaction.tab_index.value_or(0), out.size()});
-    }
-    collect_tab_candidates(tree, v->children, v_vis, out);
-  }
-}
-
-
-}  // namespace
 
 bool NvWinHost::dispatch_key(uint32_t node_id, NvInteractionEvent kind, std::string_view key, std::string_view code,
                               uint32_t flags, uint32_t key_code) {
@@ -101,47 +59,21 @@ uint32_t NvWinHost::step_tab_focus(bool reverse) { return step_tab_focus_inner(r
 
 uint32_t NvWinHost::step_tab_focus_inner(bool reverse, bool* modal_trapped) {
   if (modal_trapped != nullptr) *modal_trapped = false;
-  // Scope traversal to the runtime's `topmost_modal` fact and the overlays above it; the host
-  // never re-derives the inert root.
-  const host::TopLayerPolicy policy = tree_.top_layer();
-  const auto overlays = policy.overlays();
-  const size_t first_active = policy.topmost_modal_index();
-  const bool modal_open = first_active < overlays.size();
-
-  std::vector<TabEntry> candidates;
-  if (modal_open) {
-    for (size_t i = first_active; i < overlays.size(); ++i) {
-      const uint32_t single[] = {overlays[i].node_id};
-      collect_tab_candidates(tree_, single, true, candidates);
-    }
-  } else {
-    collect_tab_candidates(tree_, tree_.root_children(), true, candidates);
-    for (const NvOverlayItem& ov : overlays) {
-      const uint32_t single[] = {ov.node_id};
-      collect_tab_candidates(tree_, single, true, candidates);
-    }
+  uint32_t next = 0u;
+  uint32_t out_flags = 0u;
+  const uint8_t dir = reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
+  const NvRuntimeStatus st = session_->runtime().focus_traverse(
+      focused_, dir, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &next, &out_flags);
+  if (st != NV_RUNTIME_OK) return 0u;
+  if (modal_trapped != nullptr) *modal_trapped = (out_flags & NV_FOCUS_TRAVERSE_OUT_TRAPPED) != 0u;
+  if ((out_flags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) {
+    const auto alive = alive_;
+    (void)session_->pump();
+    if (!alive->load(std::memory_order_acquire)) return 0u;
+    sync_views();
+    if (!alive->load(std::memory_order_acquire)) return 0u;
   }
-  if (candidates.empty()) {
-    if (modal_open && modal_trapped != nullptr) *modal_trapped = true;
-    return 0u;
-  }
-
-  std::stable_sort(candidates.begin(), candidates.end(), [](const TabEntry& a, const TabEntry& b) {
-    const bool a_pos = a.tab_index > 0;
-    const bool b_pos = b.tab_index > 0;
-    if (a_pos != b_pos) return a_pos;
-    if (a_pos && a.tab_index != b.tab_index) return a.tab_index < b.tab_index;
-    return a.order < b.order;
-  });
-
-  size_t next_idx = reverse ? candidates.size() - 1u : 0u;
-  for (size_t i = 0u; i < candidates.size(); ++i) {
-    if (candidates[i].id == focused_) {
-      next_idx = reverse ? (i == 0u ? candidates.size() - 1u : i - 1u) : ((i + 1u) % candidates.size());
-      break;
-    }
-  }
-  const uint32_t next = candidates[next_idx].id;
+  if (next == 0u) return 0u;
   (void)set_focused_node(next);
   return next;
 }
