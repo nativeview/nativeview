@@ -1,6 +1,5 @@
 package dev.nve.compose
 
-import dev.nve.android.SvgFixture as AndroidSvgFixture
 import dev.nve.android.TestScene as AndroidTestScene
 import dev.nve.android.imageSourceBytes as androidImageSourceBytes
 import dev.nve.android.isEvent as androidIsEvent
@@ -9,7 +8,6 @@ import dev.nve.host.Key64
 import java.nio.ByteBuffer
 
 typealias TestScene = AndroidTestScene
-typealias SvgFixture = AndroidSvgFixture
 
 /** Node [id] of the captured state (fails the test when it is absent). */
 fun NveSceneState.at(id: Int): NveNode = this[id] ?: error("no node ${Integer.toHexString(id)}")

@@ -9,12 +9,12 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import dev.nve.android.SvgFixture
 import dev.nve.android.TestScene
 import dev.nve.compose.NveComposeComponentRegistry
 import dev.nve.compose.NveResource
 import dev.nve.compose.NveSceneCapture
 import dev.nve.compose.NveSceneState
+import dev.nve.modules.svg.SvgFixture
 import dev.nve.modules.svg.SvgPicture
 import dev.nve.modules.svg.generated.NveSvgTables
 import org.junit.Assert.assertEquals

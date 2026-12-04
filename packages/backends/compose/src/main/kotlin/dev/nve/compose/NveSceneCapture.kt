@@ -39,13 +39,14 @@ object NveSceneCapture {
         chained: Boolean,
     ) {
         val t = SceneSemantics.Tables().bind(s)
-        components.bind(s)
+        val componentsRebound = components.bind(s)
+        val incremental = chained && !componentsRebound
         val style = SceneSemantics.TextStyle()
         val root = SceneSemantics.ROOT_INDEX
         // Copied resources stay valid along an unbroken chain of one epoch, minus the ids this
         // frame (re)defined: a skipped frame's dirty list is lost, a new epoch reuses ids.
         val reusable = { id: Int -> chained && id != 0 && !s.isResourceDirty(id) }
-        var rootDirty = !chained
+        var rootDirty = !incremental
         val ov = s.overlays()
         val nextOverlays = if (ov.count() == 0) {
             emptyList()
@@ -66,7 +67,7 @@ object NveSceneCapture {
         // Closed (HIDDEN) overlay subtrees stay captured (keep-alive): only hoisted roots leave
         // their parent's `children` (rendered from `overlays`); a closed or un-hoisted one stays
         // nested and invisible, so reopening shows the same nodes without a rebuild.
-        if (chained) {
+        if (incremental) {
             for (k in 0 until s.removedCount()) into.remove(s.removedId(k))
             val rebuilt = HashSet<Int>(s.dirtyCount() + s.movedCount())
             val scrollParents = HashSet<Int>()
@@ -144,7 +145,7 @@ object NveSceneCapture {
             for (i in root + 1 until s.nodeCapacity()) {
                 if (!s.isLive(i) || s.isInline(i)) continue
                 val id = s.nodeId(i)
-                into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                into.put(node(s, t, i, resources, components, if (componentsRebound) null else into[id], reusable, style))
                 live.add(id)
             }
             into.retainOnly(live)

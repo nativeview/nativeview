@@ -99,29 +99,35 @@ interface NveComposeNativeViewComponent : NveComposeComponent {
  * registrations change). Plain nodes pay one bitmask test; component nodes index directly in O(1).
  */
 @Stable
-class NveComposeComponentRegistry {
+class NveComposeComponentRegistry private constructor(private val immutable: Boolean) {
+    constructor() : this(immutable = false)
+
     private val slots = SlotRegistry<NveComposeComponent>()
 
-    fun register(component: NveComposeComponent): NveComposeComponentRegistry {
-        slots.register(component.tableKey, component)
-        return this
+    private fun requireMutable() {
+        if (immutable) throw UnsupportedOperationException("NveComposeComponentRegistry.EMPTY is immutable")
     }
 
-    fun registerAll(other: NveComposeComponentRegistry): NveComposeComponentRegistry {
+    fun register(component: NveComposeComponent): NveComposeComponentRegistry = apply {
+        requireMutable()
+        slots.register(component.tableKey, component)
+    }
+
+    fun registerAll(other: NveComposeComponentRegistry): NveComposeComponentRegistry = apply {
+        requireMutable()
         slots.registerAll(other.slots)
-        return this
     }
 
     val isEmpty: Boolean get() = slots.isEmpty
     val size: Int get() = slots.size()
 
-    internal fun bind(scene: SceneReader) { slots.bind(scene) }
+    internal fun bind(scene: SceneReader): Boolean = slots.bind(scene)
     internal fun resolveSlot(scene: SceneReader, index: Int): Int = slots.resolveSlot(scene, index)
     fun componentAtSlot(slot: Int): NveComposeComponent? = slots.atSlot(slot)
     internal fun activeCount(): Int = slots.activeCount()
     internal fun activeSlot(k: Int): Int = slots.activeSlot(k)
 
     companion object {
-        val EMPTY = NveComposeComponentRegistry()
+        val EMPTY = NveComposeComponentRegistry(immutable = true)
     }
 }

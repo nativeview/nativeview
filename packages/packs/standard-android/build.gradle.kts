@@ -67,6 +67,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.10.0")
 
+    testImplementation(testFixtures("dev.nve:nve-host-java"))
+    testImplementation(testFixtures("dev.nve:nve-backend-android"))
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

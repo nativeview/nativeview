@@ -7,6 +7,7 @@ import android.graphics.RectF;
 
 import dev.nve.android.NveAndroidPaintComponent;
 import dev.nve.android.NvePaintLayer;
+import dev.nve.android.ResourcePaintTableCache;
 import dev.nve.host.FrameHost;
 import dev.nve.host.Key64;
 import dev.nve.host.Rgba;
@@ -17,10 +18,6 @@ import dev.nve.modules.canvas.generated.NveCanvasTables;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
 import java.util.function.IntConsumer;
 
 /**
@@ -30,21 +27,17 @@ import java.util.function.IntConsumer;
  * {@link Canvas} inside the shared container-capable {@code NveAndroidPaintView}.
  */
 public final class NveCanvasAndroidComponent implements NveAndroidPaintComponent, DrawList.Sink {
-    private static final class Entry {
-        int resourceId;
+    private static final class Entry extends ResourcePaintTableCache.Entry {
         ByteBuffer drawList;
         ByteBuffer retainedBuffer;
-        int boundPass;
     }
 
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path polyPath = new Path();
     private final RectF scratchRect = new RectF();
-    private final Map<Integer, Entry> entries = new HashMap<>();
-    private final Map<Integer, List<Integer>> byResource = new HashMap<>();
+    private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
 
-    private int pass;
     private Canvas activeCanvas;
     private int activeWidth;
     private int activeHeight;
@@ -70,9 +63,7 @@ public final class NveCanvasAndroidComponent implements NveAndroidPaintComponent
 
     @Override
     public void clear() {
-        entries.clear();
-        byResource.clear();
-        pass = 0;
+        cache.clear();
     }
 
     @Override
@@ -83,83 +74,7 @@ public final class NveCanvasAndroidComponent implements NveAndroidPaintComponent
             float density,
             boolean fullSync,
             IntConsumer invalidateNode) {
-        if (++pass == 0) {
-            pass = 1;
-            for (Entry e : entries.values()) e.boundPass = 0;
-        }
-        if (fullSync) {
-            final int rows = table.rowCount();
-            final Map<Integer, Entry> prev = new HashMap<>(entries);
-            entries.clear();
-            byResource.clear();
-            for (int r = 0; r < rows; r++) {
-                final int nodeId = table.isSparse() ? table.owner(r) : scene.nodeId(r);
-                if (nodeId == 0) continue;
-                final Entry reused = prev.get(nodeId);
-                final Entry entry = reused != null ? reused : new Entry();
-                entry.resourceId = 0;
-                entries.put(nodeId, entry);
-                if (bindRow(entry, nodeId, table, r, scene, host, true)) {
-                    invalidateNode.accept(nodeId);
-                }
-            }
-            return;
-        }
-        for (int k = 0; k < scene.removedCount(); k++) dropNode(scene.removedId(k));
-        for (int k = 0; k < table.detachedCount(); k++) dropNode(table.detachedOwner(k));
-        final int tableDirty = table.dirtyCount();
-        if (tableDirty > 0) {
-            for (int k = 0; k < tableDirty; k++) {
-                syncNode(table.dirtyOwner(k), table, scene, host, false, invalidateNode);
-            }
-        } else {
-            final int slot = table.slot();
-            for (int k = 0; k < scene.dirtyCount(); k++) {
-                final int idx = scene.dirtyIndex(k);
-                if (scene.hasTable(idx, slot)) {
-                    syncNode(scene.nodeId(idx), table, scene, host, false, invalidateNode);
-                }
-            }
-        }
-        for (int k = 0; k < scene.dirtyResourceCount(); k++) {
-            final int resId = scene.dirtyResource(k);
-            final List<Integer> users = byResource.get(resId);
-            if (users == null) continue;
-            for (int u = 0; u < users.size(); u++) {
-                final int nodeId = users.get(u);
-                final Entry entry = entries.get(nodeId);
-                if (entry == null || entry.boundPass == pass) continue;
-                syncNode(nodeId, table, scene, host, true, invalidateNode);
-            }
-        }
-    }
-
-    private void syncNode(
-            int nodeId,
-            TableReader table,
-            SceneReader scene,
-            FrameHost host,
-            boolean forceResource,
-            IntConsumer invalidateNode) {
-        final int idx = scene.resolve(nodeId);
-        if (idx <= 0 || scene.isInline(idx)) {
-            dropNode(nodeId);
-            return;
-        }
-        final int row = scene.rowOf(table, idx);
-        if (row < 0) {
-            dropNode(nodeId);
-            return;
-        }
-        Entry entry = entries.get(nodeId);
-        final boolean created = entry == null;
-        if (created) {
-            entry = new Entry();
-            entries.put(nodeId, entry);
-        }
-        if (bindRow(entry, nodeId, table, row, scene, host, forceResource || created)) {
-            invalidateNode.accept(nodeId);
-        }
+        cache.prepareBatch(scene, table, host, fullSync, invalidateNode);
     }
 
     private boolean bindRow(
@@ -171,11 +86,10 @@ public final class NveCanvasAndroidComponent implements NveAndroidPaintComponent
             FrameHost host,
             boolean forceResource) {
         final int resId = table.u32(row, NveCanvasTables.Canvas.DRAW_LIST);
-        if (resId == entry.resourceId && !forceResource && !scene.isResourceDirty(resId)) {
+        if (resId == entry.resourceId() && !forceResource && !scene.isResourceDirty(resId)) {
             return false;
         }
-        indexResource(entry, nodeId, resId);
-        entry.boundPass = pass;
+        cache.indexResource(entry, nodeId, resId);
         final ByteBuffer src = resId == 0 ? null : host.resource(resId);
         if (src == null || !host.resourceKind().equals(DrawList.KIND)) {
             final boolean had = entry.drawList != null;
@@ -207,28 +121,9 @@ public final class NveCanvasAndroidComponent implements NveAndroidPaintComponent
         return true;
     }
 
-    private void dropNode(int nodeId) {
-        final Entry removed = entries.remove(nodeId);
-        if (removed != null) indexResource(removed, nodeId, 0);
-    }
-
-    private void indexResource(Entry entry, int nodeId, int nextResId) {
-        if (entry.resourceId == nextResId) return;
-        if (entry.resourceId != 0) {
-            final List<Integer> users = byResource.get(entry.resourceId);
-            if (users != null && users.remove(Integer.valueOf(nodeId)) && users.isEmpty()) {
-                byResource.remove(entry.resourceId);
-            }
-        }
-        entry.resourceId = nextResId;
-        if (nextResId != 0) {
-            byResource.computeIfAbsent(nextResId, k -> new ArrayList<>(1)).add(nodeId);
-        }
-    }
-
     @Override
     public void paint(int nodeId, Canvas canvas, int widthPx, int heightPx, float density) {
-        final Entry entry = entries.get(nodeId);
+        final Entry entry = cache.get(nodeId);
         if (entry == null || entry.drawList == null) return;
         stream(canvas, widthPx, heightPx, density, entry.drawList);
     }

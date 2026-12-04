@@ -1,4 +1,4 @@
-package dev.nve.android
+package dev.nve.modules.svg
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -16,7 +16,7 @@ Android hosts read the `NveSceneView` that `libnve_runtime` publishes (32-byte `
 - The cached buffer is re-created **only** when a native slab pointer or capacity grows; empty slabs bind to a non-null sentinel with capacity `0` to avoid ART null-address quirks.
 - Generated bindings live in package **`dev.nve.host.generated`** (`packages/core/host-java`): `NveAbi` (constants, `NVE_RUNTIME_SCHEMA_HASH` / `NVE_CORE_ABI_SCHEMA_HASH` as `Key64`, record layouts) and `NveTables` (word-table keys and field specs), read through `dev.nve.host.SceneReader` and the static `dev.nve.host` runtime.
 - `NveAndroidEventsJni.cpp` encodes `EventRing` events into `NveDirectEvent` batches and calls the host text measurer back into Java (`NveTextMeasurer`, `StaticLayout`).
-- **`NveCanvasView.java`** paints `NVE_DRAW1` vector draw lists directly onto `android.graphics.Canvas`; **`NveSceneRenderer`** turns scene frames into native Android Views in O(changed).
+- **`NveSceneRenderer`** turns scene frames into native Android Views in O(changed) and dispatches pluggable paint/native components (such as `NveCanvasAndroidComponent` and `NveSvgAndroidComponent` from `packages/modules/{canvas,svg}/android`) into `NveAndroidPaintView` and native View hosts.
 - **TalkBack accessibility** — `NveViewStyle` maps the accessibility tables of each node (label, role, hint, states) onto View semantics for Android's `AccessibilityNodeProvider`; there is no separate metadata slab.
 - **Live pairing** — `NveAndroidRuntimeJni.cpp` connects the runtime to `cargo nve pair` without re-pushing `.so` binaries.
 

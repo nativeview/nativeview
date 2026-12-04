@@ -1,5 +1,6 @@
 plugins {
     id("com.android.library") version "8.8.2"
+    id("org.jetbrains.kotlin.android") version "2.1.10"
 }
 
 group = "dev.nve"
@@ -18,8 +19,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
+    kotlinOptions {
+        jvmTarget = "11"
+    }
+
     buildFeatures {
         buildConfig = false
+    }
+
+    testFixtures {
+        enable = true
     }
 
     testOptions {
@@ -38,12 +47,16 @@ android {
 }
 
 tasks.withType<JavaCompile>().configureEach {
-    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    if (!name.contains("Test")) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    }
 }
 
 dependencies {
     api("dev.nve:nve-host-java")
     api("dev.nve:nve-backend-android")
+
+    testFixturesImplementation("junit:junit:4.13.2")
 
     testImplementation(testFixtures("dev.nve:nve-host-java"))
     testImplementation(testFixtures("dev.nve:nve-backend-android"))

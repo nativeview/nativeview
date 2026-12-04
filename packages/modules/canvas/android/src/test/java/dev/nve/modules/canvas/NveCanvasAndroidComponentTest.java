@@ -12,16 +12,13 @@ import android.widget.FrameLayout;
 import dev.nve.android.NveAndroidComponentRegistry;
 import dev.nve.android.NveAndroidPaintView;
 import dev.nve.android.NveSceneRenderer;
+import dev.nve.android.TestResourceHost;
 import dev.nve.android.TestScene;
-import dev.nve.host.FrameHost;
 import dev.nve.host.ImageSource;
-import dev.nve.host.Key64;
 import dev.nve.host.PackedTable;
 import dev.nve.modules.canvas.generated.NveCanvasTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.HashMap;
-import java.util.Map;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -37,29 +34,6 @@ import org.robolectric.annotation.GraphicsMode;
 @Config(sdk = {34})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class NveCanvasAndroidComponentTest {
-    private static final class Resources implements FrameHost {
-        final Map<Integer, ByteBuffer> bytes = new HashMap<>();
-        final Map<Integer, Key64> kinds = new HashMap<>();
-        private Key64 kind = Key64.ZERO;
-
-        @Override public int send(FrameHost.EventWriter writer) { return 0; }
-        @Override public boolean dispatchesSynchronously() { return false; }
-        @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
-        @Override public long pressHit(float x, float y) { return 0L; }
-
-        @Override
-        public ByteBuffer resource(int id) {
-            kind = kinds.getOrDefault(id, Key64.ZERO);
-            final ByteBuffer b = bytes.get(id);
-            return b == null ? null : b.duplicate();
-        }
-
-        @Override
-        public Key64 resourceKind() {
-            return kind;
-        }
-    }
-
     private static ByteBuffer fillRectDrawList(int rgba) {
         final ByteBuffer b = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
                 .putInt(1)
@@ -95,10 +69,9 @@ public class NveCanvasAndroidComponentTest {
         final NveCanvasAndroidComponent comp = new NveCanvasAndroidComponent();
         final NveSceneRenderer renderer = new NveSceneRenderer(
                 context, root, 1f, new NveAndroidComponentRegistry().register(comp));
-        final Resources host = new Resources();
+        final TestResourceHost host = new TestResourceHost();
 
-        host.bytes.put(12, fillRectDrawList(0xFF0000FF)); // red in RGBA wire order
-        host.kinds.put(12, DrawList.KIND);
+        host.put(12, DrawList.KIND, fillRectDrawList(0xFF0000FF)); // red in RGBA wire order
         final TestScene f1 = canvasScene(1L);
         renderer.apply(f1.reader(), host);
         final View view = renderer.viewOf(f1.id(2));

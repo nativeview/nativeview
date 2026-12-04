@@ -523,20 +523,12 @@ private fun Modifier.nvePaintBox(
     var m = this
     if (box.radius > 0f) m = m.clip(shape)
     if (fill) m = m.background(argb(box.background), shape)
-    return when (layer) {
-        NveComposePaintLayer.BEFORE_BORDERS -> {
-            m = m.drawBehind { draw() }
-            if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
-            m
-        }
-        NveComposePaintLayer.FOREGROUND -> {
-            if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
-            m.drawWithContent {
-                drawContent()
-                draw()
-            }
-        }
+    m = if (layer == NveComposePaintLayer.BEFORE_BORDERS) {
+        m.drawBehind { draw() }
+    } else {
+        m.drawWithContent { drawContent(); draw() }
     }
+    return if (stroke) m.border(box.borderWidth.dp, argb(box.borderColor), shape) else m
 }
 
 private fun Modifier.nveSemantics(node: NveNode, visible: Boolean): Modifier {

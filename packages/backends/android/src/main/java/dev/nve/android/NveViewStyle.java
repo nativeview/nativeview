@@ -97,11 +97,24 @@ final class NveViewStyle {
 
     /** Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`. */
     static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density) {
+        applyBox(view, st, t, s, index, density, false);
+    }
+
+    /**
+     * Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`.
+     * When {@code preserveDefaultBackground} is {@code true} (native view components), never clears
+     * a view's platform-default background unless NVE previously attached {@link ViewState#background}.
+     */
+    static void applyBox(
+            View view, ViewState st, Tables t, SceneReader s, int index, float density,
+            boolean preserveDefaultBackground) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NveAndroidPaintView;
         if (row < 0) {
-            view.setBackground(null);
+            if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) {
+                view.setBackground(null);
+            }
             view.setClipToOutline(false);
             if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
             view.setAlpha(1f);
@@ -129,7 +142,9 @@ final class NveViewStyle {
             if (view.getBackground() != d) view.setBackground(d);
             view.setClipToOutline(radius > 0f);
         } else {
-            view.setBackground(null);
+            if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) {
+                view.setBackground(null);
+            }
             view.setClipToOutline(false);
             if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
         }
