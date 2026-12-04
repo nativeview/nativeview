@@ -157,7 +157,7 @@ impl PairReplicaClient {
 
     #[inline]
     pub fn has_pending_frame(&self) -> bool {
-        !self.pending_frames.is_empty() || self.client.has_pending_item()
+        !self.pending_frames.is_empty() || self.client.pending_items() != 0
     }
 
     pub fn set_wake_callback(&mut self, wake: Option<WireWakeCallback>) {

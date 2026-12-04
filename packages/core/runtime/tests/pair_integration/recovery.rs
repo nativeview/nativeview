@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use nativeview_engine::Viewport;
-use nv_runtime::RuntimeBuilder;
+use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_wire::{NvWireFrame, NvWireKind, NvWireServer, NvWireServerConfig};
 
 use super::{encode_scene, read_text_slab, wait_until, StatefulSceneServer};
@@ -35,6 +35,29 @@ fn build_mid_frame_corrupt_nv02(frame_num: u32) -> Vec<u8> {
     out[16..20].copy_from_slice(&2u32.to_le_bytes()); // 2 ops
     out[20..24].copy_from_slice(&total_words.to_le_bytes());
     out
+}
+
+// Tests wait on the runtime's inbound queue, never on `wire_bytes_rx`: bytes are counted when the
+// client reader routes a frame, BEFORE the reconnect loop forwards it into the bounded queue that
+// `tick()` drains. Ticking on bytes alone races the forwarder under load (a tick sees only part
+// of a batch, or drains a burst while it is still in flight so it never overflows). Deadlines
+// are liveness bounds only; no ordering depends on wall-clock time.
+
+/// Waits until at least `n` inbound items are queued for the next `tick()`.
+fn wait_for_pending_inbound(rt: &SurfaceRuntime, n: usize) {
+    assert!(
+        wait_until(Duration::from_secs(30), || rt.pair_pending_inbound().expect("pending") >= n),
+        "{n} broadcast frames must reach the runtime inbound queue"
+    );
+}
+
+/// Waits until a burst sent without `tick()` has overflowed the bounded inbound queue. Once drops
+/// are counted the `Overflowed` sentinel is queued and no later `tick()` can lose it.
+fn wait_for_inbound_overflow(rt: &SurfaceRuntime) {
+    assert!(
+        wait_until(Duration::from_secs(30), || rt.pair_dropped_inbound().expect("dropped") > 0),
+        "a burst beyond the 256-item inbound queue without tick() must overflow it"
+    );
 }
 
 fn recv_non_ack_inbound(
@@ -132,16 +155,11 @@ fn corrupt_nv02_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     }
 
     // Queue BOTH valid Frame 2 AND mid-frame corrupt Frame 3 BEFORE a single `tick()`!
-    let rx_before_batch = rt.metrics().unwrap().wire_bytes_rx;
     let f2_valid = scene_srv2.update_label_delta("BATCH_V2_BEFORE_CORRUPT");
     let f3_corrupt = build_mid_frame_corrupt_nv02(3);
     assert_eq!(server_nocache.broadcast_command_delta(2, &f2_valid).unwrap(), 1);
     assert_eq!(server_nocache.broadcast_command_delta(3, &f3_corrupt).unwrap(), 1);
-    // Wait deterministically until live transport metrics reflect BOTH frames already enqueued.
-    let expected_batch_bytes = (f2_valid.len() + f3_corrupt.len()) as u64;
-    assert!(wait_until(Duration::from_secs(2), || {
-        rt.metrics().unwrap().wire_bytes_rx >= rx_before_batch + expected_batch_bytes
-    }));
+    wait_for_pending_inbound(&rt, 2);
     assert!(rt.tick(0.016).expect("multi-frame batch tick must recover, not error"));
     {
         let g = rt.acquire_scene().unwrap();
@@ -160,15 +178,12 @@ fn corrupt_nv02_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
 
     // While `waiting_for_keyframe`: stale delta AND even a corrupt keyframe MUST NOT emit another
     // KeyframeRequest (strictly rate-limited per session/epoch).
-    let rx_before_stale = rt.metrics().unwrap().wire_bytes_rx;
     let f4_stale = scene_srv2.update_label_delta("STALE_DELTA_IGNORED");
     assert_eq!(server_nocache.broadcast_command_delta(4, &f4_stale).unwrap(), 1);
     assert_eq!(server_nocache.broadcast_scene_keyframe(5, b"NOT_NV02").unwrap(), 1);
-    let expected_stale_bytes = (f4_stale.len() + b"NOT_NV02".len()) as u64;
-    assert!(wait_until(Duration::from_secs(2), || {
-        rt.metrics().unwrap().wire_bytes_rx >= rx_before_stale + expected_stale_bytes
-    }));
+    wait_for_pending_inbound(&rt, 2);
     let _ = rt.tick(0.016).expect("still no abort on broken keyframe");
+    assert_eq!(rt.pair_pending_inbound().unwrap(), 0, "tick must consume both stale frames");
     assert!(
         recv_non_ack_inbound(&server_nocache, Duration::from_millis(150)).is_none(),
         "must not spam duplicate KeyframeRequests in same resync epoch"
@@ -218,20 +233,17 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     assert!(wait_until(Duration::from_secs(3), || rt.pair_is_connected()));
     assert!(wait_until(Duration::from_secs(3), || rt.tick(0.016).unwrap()));
 
-    // Flood 320 CommandDeltas without calling tick() -> triggers WireInboundItem::Overflowed!
-    let rx_before = rt.metrics().unwrap().wire_bytes_rx;
-    let mut total_delta_bytes = 0u64;
+    // Flood 320 CommandDeltas (> the 256-item inbound queue) without calling tick() so nothing
+    // drains the queue -> overflow is guaranteed once the frames are routed.
+    assert_eq!(rt.pair_dropped_inbound().unwrap(), 0);
     for seq in 2..=321u32 {
         let delta = scene_srv.update_label_delta(&format!("OVERFLOW_DELTA_{seq}"));
-        total_delta_bytes += delta.len() as u64;
         assert_eq!(server.broadcast_command_delta(seq, &delta).unwrap(), 1);
     }
-    assert!(wait_until(Duration::from_secs(4), || {
-        rt.metrics().unwrap().wire_bytes_rx >= rx_before + total_delta_bytes
-    }));
+    wait_for_inbound_overflow(&rt);
 
     // Drain until the Overflowed sentinel is processed -> tick() stays Ok and emits ONE KeyframeRequest.
-    let req_deadline = Instant::now() + Duration::from_secs(4);
+    let req_deadline = Instant::now() + Duration::from_secs(30);
     let req = loop {
         let _ = rt.tick(0.016).expect("overflow tick must not error");
         if let Some(m) = recv_non_ack_inbound(&server, Duration::from_millis(50)) {
@@ -307,21 +319,19 @@ fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cac
         read_text_slab(g.view()).contains("CACHED_KF_OVERFLOW_V2")
     }));
 
-    let rx_before = rt.metrics().unwrap().wire_bytes_rx;
+    assert_eq!(rt.pair_dropped_inbound().unwrap(), 0);
     for seq in 3..=330u32 {
         let presence = NvWireFrame::new(NvWireKind::Presence, seq, vec![1, 2, 3, 4]);
         assert_eq!(server.broadcast_frame(&presence).unwrap(), 1);
     }
-    assert!(wait_until(Duration::from_secs(4), || {
-        rt.metrics().unwrap().wire_bytes_rx >= rx_before + (328 * 20)
-    }));
+    wait_for_inbound_overflow(&rt);
 
     // Tick processes `Overflowed`, resets replica, and sends ONE explicit `KeyframeRequest`.
     // Server MUST reply immediately from `latest_keyframe` (NEVER swallowing it!) with zero
     // producer involvement, restoring `CACHED_KF_OVERFLOW_V2`!
     let mut saw_reset = false;
     let mut saw_recovered = false;
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !saw_recovered && Instant::now() < deadline {
         let _ = rt.tick(0.016).expect("overflow tick must stay Ok");
         let g = rt.acquire_scene().unwrap();

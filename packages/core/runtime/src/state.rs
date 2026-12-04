@@ -394,7 +394,7 @@ impl RuntimeInner {
         }
         let follow_up = self.pair.as_mut().is_some_and(|pair| {
             pair.sync_metrics(&mut self.state.metrics);
-            pair.has_pending_frame()
+            pair.pending_inbound() != 0
         });
         (follow_up, armed_ack)
     }

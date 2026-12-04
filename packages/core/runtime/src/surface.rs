@@ -605,4 +605,24 @@ impl SurfaceRuntime {
         }
         Ok(m)
     }
+
+    /// Inbound pair frames dropped by bounded-queue overflow since `pair_connect` (cumulative
+    /// across reconnects). Non-zero means an `Overflowed` resync sentinel was (or is being) queued.
+    pub fn pair_dropped_inbound(&self) -> Result<u64, RuntimeError> {
+        self.check_not_poisoned()?;
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: `read_guard()` prevents concurrent writes to `inner`; the counter is atomic.
+        let inner = unsafe { &*self.core.inner.get() };
+        Ok(inner.pair.as_ref().map_or(0, |pair| pair.dropped_inbound()))
+    }
+
+    /// Inbound pair items already queued for the next `tick()`. Unlike `wire_bytes_rx`, which
+    /// counts frames when the socket reader routes them, this only counts items a `tick()` sees.
+    pub fn pair_pending_inbound(&self) -> Result<usize, RuntimeError> {
+        self.check_not_poisoned()?;
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: `read_guard()` prevents concurrent writes to `inner`; the queue length is atomic.
+        let inner = unsafe { &*self.core.inner.get() };
+        Ok(inner.pair.as_ref().map_or(0, |pair| pair.pending_inbound()))
+    }
 }
