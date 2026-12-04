@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <unordered_set>
 
 namespace nve::image_gtk {
@@ -25,9 +26,11 @@ class GtkTextureLruCache {
 
   /// Borrowed texture (owned by the cache), decoded on a miss; `nullptr` when undecodable.
   GdkTexture* get(const nve::image::ImageSource& src);
+  /// Precomputed-key overload: avoids re-hashing `encoded` bytes or allocating on hits.
+  GdkTexture* get(const nve::image::ImageSource& src, std::string_view cache_key);
 
   void clear();
-  [[nodiscard]] size_t size() const noexcept { return size_; }
+  [[nodiscard]] size_t size() const noexcept;
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
 
@@ -35,7 +38,6 @@ class GtkTextureLruCache {
   static void evict_texture(uintptr_t handle, void* ctx) noexcept;
   void* cache_ = nullptr;  // owned `NveImageCache*`
   size_t max_entries_;
-  size_t size_ = 0u;
   uint64_t hits_ = 0u;
   uint64_t misses_ = 0u;
 };
@@ -76,7 +78,7 @@ class GtkImageComponent final : public nve::gtk::GtkNativeViewComponent {
  private:
   static void on_drop(void* ctx, uint32_t node_id) noexcept;
   static void on_update(void* ctx, uint32_t node_id, const nve::image::ImagePaintState::Entry& entry,
-                        bool source_changed, bool visual_changed);
+                        nve::image::ChangeFlags changes);
 
   nve::image::ImagePaintState state_;
   GtkTextureLruCache cache_;

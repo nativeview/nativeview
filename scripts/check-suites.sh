@@ -373,6 +373,8 @@ suite_python_tests() {
 native_modules() {
   echo camera/cxx
   echo charts/cxx
+  echo image/cxx
+  echo media-fit/cxx
   [ "$OS_NAME" != "Darwin" ] || echo camera/apple
 }
 

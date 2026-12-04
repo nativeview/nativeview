@@ -17,8 +17,8 @@ namespace nve::qt {
 /// Embeddable Qt 6 `QWidget` host: one `libnve_runtime` surface (`QtHost`) mirrored into
 /// retained widgets by `RetainedTree` (O(changed) per frame). Every node is an `NveQtNodeWidget`
 /// painting its visuals (background, border, radius, inset shadows; outer shadows on a sibling
-/// below it) and content (typography-styled text, fitted / tinted images, and opt-in
-/// `QtPaintComponent` plugins); text inputs are `QLineEdit` / `QPlainTextEdit`, scroll containers
+/// below it) and content (typography-styled text and opt-in `QtPaintComponent` plugins);
+/// text inputs are `QLineEdit` / `QPlainTextEdit`, scroll containers
 /// host a `QScrollArea`, and opt-in `QtWidgetNativeViewComponent` plugins mount native `QWidget`s.
 /// Press / link / hover / focus / text / submit / scroll events, cursors, z-order, opacity,
 /// visibility, clipping, accessibility, live resize, and the `QtHost` app lifecycles.

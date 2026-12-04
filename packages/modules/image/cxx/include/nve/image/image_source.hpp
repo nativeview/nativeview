@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <nve/host/api.h>
+#include <nve/host/ascii.hpp>
 #include <nve/host/utf8.h>
 #include <nve/host/xxh64.hpp>
 
@@ -51,6 +52,27 @@ struct ImageSource {
                 static_cast<unsigned long long>(nve::host::xxh64(src.encoded)),
                 src.encoded.size());
   return key;
+}
+
+/// Extracts the non-empty base64 payload from a `data:image/<subtype>[;params];base64,<payload>`
+/// URI. Locates the first `,`, verifies the header starts with `data:image/` (with a non-empty
+/// subtype) and ends with `;base64` (ASCII case-insensitive), and returns the payload slice.
+[[nodiscard]] inline std::optional<std::string_view> extract_base64_data_uri(
+    std::string_view uri) noexcept {
+  constexpr std::string_view kPrefix = "data:image/";
+  constexpr std::string_view kSuffix = ";base64";
+  if (!nve::host::ascii_starts_with_ci(uri, kPrefix)) return std::nullopt;
+  const size_t comma = uri.find(',');
+  if (comma == std::string_view::npos || comma <= kPrefix.size() + kSuffix.size()) {
+    return std::nullopt;
+  }
+  const std::string_view header = uri.substr(0u, comma);
+  if (!nve::host::ascii_iequals(header.substr(header.size() - kSuffix.size()), kSuffix)) {
+    return std::nullopt;
+  }
+  const std::string_view payload = uri.substr(comma + 1u);
+  if (payload.empty()) return std::nullopt;
+  return payload;
 }
 
 /// Decodes `FlatResource` `nve.res.image_src` (`u32 tag | u32 byte_len | payload zero-padded to 4 B`).

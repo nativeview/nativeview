@@ -1,8 +1,13 @@
 #include "NveGtkDirectModules.hpp"
 #include "NveGtkWindowManager.hpp"
+#include "nve_host_modules.generated.h"
 
 #include <linux/nve_app_scene_linux_core.h>
 #include <nve/os_modules/app_scene_wm_wiring.hpp>
+#if NVE_MOD_IMAGE
+#include <nve/host/testing/scripted_app.hpp>
+#include <nve/image/image_source.hpp>
+#endif
 
 #include <cmath>
 #include <cstdlib>
@@ -116,6 +121,9 @@ void nve_test_gtk_window_manager() {
 
   // M4: unmap hibernates and map resumes rendering ticks cleanly (no permanent tick death).
   nve::gtk::NveGtkWindowManager resident;
+  resident.set_host_initializer([](nve::gtk::NveGtkHost& h) {
+    nve::host_modules::register_component_plugins(h);
+  });
   resident.set_presence(2u /* Accessory */);
   auto* ctrl = resident.open_headless_controller(1u);
   NVE_GTK_WM_CHECK(ctrl != nullptr && ctrl->is_hibernated() && resident.visible_window_count() == 0u);
@@ -132,6 +140,21 @@ void nve_test_gtk_window_manager() {
       .intrinsic_sizing = true,
   });
   NVE_GTK_WM_CHECK(fly != nullptr && !fly->is_hibernated());
+#if NVE_MOD_IMAGE
+  nve::host::testing::ScriptedApp fly_app;
+  fly_app.w.create(1u);
+  fly_app.w.create(2u);
+  constexpr std::string_view kPng1x1 =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  fly_app.w.define_resource(10u, nve::image::kImageSrcKind, nve::image::encode_image_url(kPng1x1));
+  fly_app.w.set(2u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 10u);
+  const uint32_t fly_kids[] = {2u};
+  fly_app.w.set_children(1u, fly_kids);
+  NVE_GTK_WM_CHECK(fly->attach_interface(&nve::host::testing::ScriptedApp::get_interface));
+  auto* fly_img = dynamic_cast<const nve::image_gtk::GtkImageComponent*>(
+      fly->components().find_native_by_key(NVE_TABLE_IMAGE_KEY));
+  NVE_GTK_WM_CHECK(fly_img != nullptr && fly_img->cache().size() == 1u);
+#endif
   NVE_GTK_WM_CHECK(gtk_window_get_decorated(resident.window_for_surface(2u)) == FALSE);
   NVE_GTK_WM_CHECK(resident.measure_and_resize_flyout(2u, NveWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
   g_signal_emit_by_name(resident.window_for_surface(2u), "unmap");
@@ -139,6 +162,9 @@ void nve_test_gtk_window_manager() {
   g_signal_emit_by_name(resident.window_for_surface(2u), "map");
   NVE_GTK_WM_CHECK(!fly->is_hibernated());
   NVE_GTK_WM_CHECK(resident.hibernate_window(2u) && fly->is_hibernated() && resident.visible_window_count() == 0u);
+#if NVE_MOD_IMAGE
+  NVE_GTK_WM_CHECK(fly_img->cache().size() == 0u);
+#endif
   NVE_GTK_WM_CHECK(resident.show_window(2u) && !fly->is_hibernated() && resident.visible_window_count() == 1u);
   resident.close_all();
 

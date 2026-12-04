@@ -19,7 +19,8 @@ using namespace nve::gtk::test;
 namespace h = nve::host;
 
 constexpr uint32_t kColumn = 2u, kHeading = 3u, kCheck = 4u, kDisabled = 5u, kEntry = 6u, kSearch = 7u,
-                   kNotes = 8u, kImgUrl = 9u, kImgBytes = 10u, kImgFile = 11u, kImgBad = 12u, kHidden = 13u;
+                   kNotes = 8u, kImgUrl = 9u, kImgBytes = 10u, kImgFile = 11u, kImgBad = 12u, kHidden = 13u,
+                   kImgTint = 14u, kImgRoleTab = 15u;
 
 std::vector<uint8_t> png(int w, int hgt, uint32_t rgba) {
   std::vector<uint8_t> px(static_cast<size_t>(w * hgt * 4));
@@ -120,11 +121,16 @@ void test_a11y_inputs_images_and_styles() {
   image(w, kImgBytes, 61u, nve::image::encode_image_bytes(red), "");
   image(w, kImgFile, 62u, nve::image::encode_image_url(file_url), "");
   image(w, kImgBad, 63u, nve::image::encode_image_url("data:image/png;base64,AAAA"), "");
+  image(w, kImgTint, 65u, nve::image::encode_image_bytes(red), "Tinted");
+  w.set(kImgTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 0, 255));
+  image(w, kImgRoleTab, 66u, nve::image::encode_image_bytes(red), "TabIcon");
+  a11y(w, kImgRoleTab, NVE_ARIA_ROLE_TAB, "TabIcon");
   text_node(w, kHidden, "hidden");
   w.set(kHidden, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_VISIBILITY, NVE_VISIBILITY_HIDDEN);
   w.set_bool(kHidden, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_HIDDEN, true);
 
-  const uint32_t kids[] = {kHeading, kCheck, kDisabled, kEntry, kSearch, kNotes, kImgUrl, kImgBytes, kImgFile, kImgBad, kHidden};
+  const uint32_t kids[] = {kHeading, kCheck, kDisabled, kEntry, kSearch, kNotes, kImgUrl,
+                           kImgBytes, kImgFile, kImgBad, kImgTint, kImgRoleTab, kHidden};
   w.set_children(kColumn, kids);
   const uint32_t root_kids[] = {kColumn};
   w.set_children(1u, root_kids);
@@ -139,7 +145,7 @@ void test_a11y_inputs_images_and_styles() {
   NveGtkHost host;
   nve::host_modules::register_component_plugins(host);
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NVE_CHECK(host.view_count() == 12u);
+  NVE_CHECK(host.view_count() == 14u);
 
   // --- Accessibility.
   GtkWidget* heading = host.widget_for_node_id(kHeading);
@@ -225,12 +231,42 @@ void test_a11y_inputs_images_and_styles() {
   NVE_CHECK(paintable(kImgBad) == nullptr);
   NVE_CHECK(gtk_picture_get_content_fit(GTK_PICTURE(host.widget_for_node_id(kImgUrl))) == GTK_CONTENT_FIT_CONTAIN);
   NVE_CHECK(gtk_picture_get_content_fit(GTK_PICTURE(host.widget_for_node_id(kImgBytes))) == GTK_CONTENT_FIT_COVER);
-  NVE_CHECK(img_comp->cache().size() == 3u && img_comp->cache().misses() == 4u);
+  // Explicit non-default ARIA role on an Image matches both AT-SPI widget role and host semantics.
+  NVE_CHECK(role_of(host.widget_for_node_id(kImgUrl)) == GTK_ACCESSIBLE_ROLE_IMG);
+  NVE_CHECK(role_of(host.widget_for_node_id(kImgRoleTab)) == GTK_ACCESSIBLE_ROLE_TAB);
+  NVE_CHECK(host.accessibility_info_for_node_id(kImgRoleTab)->role == GTK_ACCESSIBLE_ROLE_TAB);
+  // CPU tinting: red 4x3 PNG tinted solid blue produces B=255, G=0, R=0, A=255 pixels.
+  const auto sample_bgra = [](GdkPaintable* p) {
+    NVE_CHECK(p != nullptr && GDK_IS_TEXTURE(p));
+    GdkTexture* t = GDK_TEXTURE(p);
+    const int tw = gdk_texture_get_width(t);
+    const int th = gdk_texture_get_height(t);
+    NVE_CHECK(tw > 0 && th > 0);
+    std::vector<uint8_t> buf(static_cast<size_t>(tw) * static_cast<size_t>(th) * 4u);
+    gdk_texture_download(t, buf.data(), static_cast<gsize>(tw) * 4u);
+    return buf;
+  };
+  {
+    const auto px = sample_bgra(paintable(kImgTint));
+    NVE_CHECK(px[0] == 255u && px[1] == 0u && px[2] == 0u && px[3] == 255u);
+  }
+  // Cache: url, red bytes (shared by kImgBytes/kImgTint/kImgRoleTab -> 2 hits), file, bad (miss).
+  NVE_CHECK(img_comp->cache().size() == 3u && img_comp->cache().hits() == 2u && img_comp->cache().misses() == 4u);
+  // Tint-only update re-tints via cache hit (no new decode miss) and updates pixels to green.
+  const uint64_t misses_before_tint = img_comp->cache().misses();
+  app.w.set(kImgTint, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 255, 0));
+  flush(host);
+  NVE_CHECK(img_comp->cache().misses() == misses_before_tint);
+  {
+    const auto px = sample_bgra(paintable(kImgTint));
+    NVE_CHECK(px[0] == 0u && px[1] == 255u && px[2] == 0u && px[3] == 255u);
+  }
   // The same bytes under another resource id hit the cache.
+  const uint64_t hits_before_reuse = img_comp->cache().hits();
   app.w.define_resource(64u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(red));
   app.w.set(kImgBad, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, 64u);
   flush(host);
-  NVE_CHECK(paintable(kImgBad) == paintable(kImgBytes) && img_comp->cache().hits() == 1u);
+  NVE_CHECK(paintable(kImgBad) == paintable(kImgBytes) && img_comp->cache().hits() == hits_before_reuse + 1u);
   // Re-decode contract: an unrelated update keeps the applied texture without a cache lookup;
   // the same id republished with new bytes (node row untouched) re-resolves it.
   const uint64_t lookups = img_comp->cache().hits() + img_comp->cache().misses();
@@ -260,10 +296,11 @@ void test_a11y_inputs_images_and_styles() {
   const std::string cls = "-node-" + std::to_string(kImgFile) + " {";
   NVE_CHECK(host.active_css().find(cls) != std::string::npos);
   app.w.remove(kImgFile);
-  const uint32_t fewer[] = {kHeading, kCheck, kDisabled, kEntry, kSearch, kNotes, kImgUrl, kImgBytes, kImgBad, kHidden};
+  const uint32_t fewer[] = {kHeading, kCheck, kDisabled, kEntry, kSearch, kNotes,
+                            kImgUrl, kImgBytes, kImgBad, kImgTint, kImgRoleTab, kHidden};
   app.w.set_children(kColumn, fewer);
   flush(host);
-  NVE_CHECK(host.widget_for_node_id(kImgFile) == nullptr && host.view_count() == 11u);
+  NVE_CHECK(host.widget_for_node_id(kImgFile) == nullptr && host.view_count() == 13u);
   NVE_CHECK(host.active_css().find(cls) == std::string::npos);
 }
 

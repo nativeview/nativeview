@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 
 #if defined(_WIN32)
 #include <d2d1.h>
@@ -30,13 +32,17 @@ class D2DImageCache {
   D2DImageCache& operator=(const D2DImageCache&) = delete;
 
   /// Bitmap of `src` on `rt` (decoded on a miss; `nullptr` when unsupported/undecodable).
-  /// Borrowed until `release()` or eviction.
+  /// Borrowed until `clear_bitmaps()`, `release()`, or eviction.
   ID2D1Bitmap* bitmap(ID2D1RenderTarget* rt, const nve::image::ImageSource& src,
                       std::optional<uint32_t> tint = std::nullopt);
+  /// Zero-allocation hit path when `full_cache_key` is already precomputed (incorporating `tint`
+  /// when present, e.g. `base_key + '\0' + 8-hex`).
   ID2D1Bitmap* bitmap(ID2D1RenderTarget* rt, const nve::image::ImageSource& src,
-                      std::string_view cache_key, std::optional<uint32_t> tint = std::nullopt);
+                      std::string_view full_cache_key, std::optional<uint32_t> tint = std::nullopt);
 
+  /// Releases target-owned bitmaps and unbinds `target_`, keeping `wic_` / COM alive for reuse.
   void clear_bitmaps() noexcept;
+  /// Full teardown (bitmaps, cache handle, WIC factory, COM).
   void release() noexcept;
 
  private:
@@ -78,9 +84,17 @@ class WinImagePaintComponent final : public nve::win::WinPaintComponent {
   }
 
  private:
+#if defined(_WIN32)
+  static void on_drop(void* ctx, uint32_t node_id) noexcept;
+  static void on_update(void* ctx, uint32_t node_id, const nve::image::ImagePaintState::Entry& entry,
+                        nve::image::ChangeFlags changes);
+#endif
+
   nve::image::ImagePaintState state_;
 #if defined(_WIN32)
   D2DImageCache cache_;
+  /// Precomputed composite keys (`base_key + '\0' + hex8(tint)`) stored only for tinted nodes.
+  std::unordered_map<uint32_t, std::string> tinted_keys_;
 #endif
 };
 

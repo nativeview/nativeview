@@ -7,12 +7,14 @@
 #include <nve/host/clock.hpp>
 #include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
+#include <nve/image/cache_guard.hpp>
 #include <nve/image/image_cache_abi.h>
 #include <nve/media_fit/placement.hpp>
 
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <wincrypt.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -26,12 +28,10 @@ namespace nve::image_windows {
 namespace {
 
 using host::ascii_starts_with_ci;
+using Microsoft::WRL::ComPtr;
 
-/// Base64 payload of a `data:image/...;base64,` URL (native `CryptStringToBinaryA`).
-std::vector<uint8_t> data_url_bytes(std::string_view url) {
-  const size_t marker = url.find(";base64,");
-  if (marker == std::string_view::npos) return {};
-  const std::string_view b64 = url.substr(marker + 8u);
+/// Decodes a base64 payload slice via native `CryptStringToBinaryA`.
+std::vector<uint8_t> decode_base64_bytes(std::string_view b64) {
   if (b64.empty() || b64.size() > 0x7FFFFFFFu) return {};
   DWORD len = 0u;
   if (!::CryptStringToBinaryA(b64.data(), static_cast<DWORD>(b64.size()), CRYPT_STRING_BASE64,
@@ -79,14 +79,15 @@ std::wstring local_file(std::string_view url) {
   return drive_path(resolved) ? resolved : std::wstring();
 }
 
-std::string keyed_with_tint(std::string_view base_key, std::optional<uint32_t> tint) {
-  if (!tint.has_value()) return std::string(base_key);
-  char suffix[20];
-  std::snprintf(suffix, sizeof(suffix), "#tint:%08x", *tint);
+/// Builds a collision-free tinted cache key using `'\0'` (never valid in URLs) as separator.
+std::string make_tinted_cache_key(std::string_view base_key, uint32_t tint) {
+  char hex[12];
+  const int n = std::snprintf(hex, sizeof(hex), "%08x", tint);
   std::string out;
-  out.reserve(base_key.size() + 14u);
+  out.reserve(base_key.size() + 1u + static_cast<size_t>(std::max(0, n)));
   out.append(base_key);
-  out.append(suffix);
+  out.push_back('\0');
+  if (n > 0) out.append(hex, static_cast<size_t>(n));
   return out;
 }
 
@@ -100,6 +101,7 @@ void D2DImageCache::clear_bitmaps() noexcept {
   if (bitmap_cache_ != nullptr) {
     nve_image_cache_trim(static_cast<NveImageCache*>(bitmap_cache_), NVE_MEMORY_PRESSURE_CRITICAL);
   }
+  target_ = nullptr;
 }
 
 void D2DImageCache::release() noexcept {
@@ -127,13 +129,25 @@ void D2DImageCache::bind_target(ID2D1RenderTarget* rt) noexcept {
 ID2D1Bitmap* D2DImageCache::bitmap(ID2D1RenderTarget* rt, const nve::image::ImageSource& src,
                                    std::optional<uint32_t> tint) {
   if (src.url.empty() && src.encoded.empty()) return nullptr;
-  const std::string key = nve::image::image_cache_key(src);
-  return bitmap(rt, src, key, tint);
+  if (src.is_url() && !tint.has_value()) {
+    return bitmap(rt, src, src.url, std::nullopt);
+  }
+  std::string owned_base;
+  std::string_view base_key = src.url;
+  if (!src.is_url()) {
+    owned_base = nve::image::image_cache_key(src);
+    base_key = owned_base;
+  }
+  if (!tint.has_value()) return bitmap(rt, src, base_key, std::nullopt);
+  const std::string tinted_key = make_tinted_cache_key(base_key, *tint);
+  return bitmap(rt, src, tinted_key, tint);
 }
 
 ID2D1Bitmap* D2DImageCache::bitmap(ID2D1RenderTarget* rt, const nve::image::ImageSource& src,
-                                   std::string_view cache_key, std::optional<uint32_t> tint) {
-  if (rt == nullptr || cache_key.empty() || (src.url.empty() && src.encoded.empty())) return nullptr;
+                                   std::string_view full_cache_key, std::optional<uint32_t> tint) {
+  if (rt == nullptr || full_cache_key.empty() || (src.url.empty() && src.encoded.empty())) {
+    return nullptr;
+  }
   bind_target(rt);
   if (bitmap_cache_ == nullptr) {
     const uint32_t cap = static_cast<uint32_t>(std::max<size_t>(1u, max_entries_));
@@ -141,30 +155,32 @@ ID2D1Bitmap* D2DImageCache::bitmap(ID2D1RenderTarget* rt, const nve::image::Imag
     if (bitmap_cache_ == nullptr) return nullptr;
   }
   auto* c = static_cast<NveImageCache*>(bitmap_cache_);
-  const std::string full_key = keyed_with_tint(cache_key, tint);
-  const auto* key_ptr = reinterpret_cast<const uint8_t*>(full_key.data());
+  const auto* key_ptr = reinterpret_cast<const uint8_t*>(full_cache_key.data());
   const uint64_t now_ms = host::steady_now_ms();
   NveImageLookupResult res{};
   const uint8_t status =
-      nve_image_cache_lookup(c, key_ptr, full_key.size(), 0.0f, 0.0f, now_ms, &res);
+      nve_image_cache_lookup(c, key_ptr, full_cache_key.size(), 0.0f, 0.0f, now_ms, &res);
   if (status == NVE_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
     return reinterpret_cast<ID2D1Bitmap*>(res.user_handle);
   }
-  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
-    return nullptr;
-  }
+  if (status != NVE_IMAGE_LOOKUP_MISS) return nullptr;
+
+  nve::image::InFlightCancelGuard cancel_guard(c, key_ptr, full_cache_key.size(), res.bucket,
+                                               res.generation);
   ID2D1Bitmap* bmp = decode(rt, src, tint);
   if (bmp == nullptr) {
-    nve_image_cache_fail(c, key_ptr, full_key.size(), res.bucket, res.generation, now_ms);
+    cancel_guard.disarm();
+    nve_image_cache_fail(c, key_ptr, full_cache_key.size(), res.bucket, res.generation, now_ms);
     return nullptr;
   }
   const D2D1_SIZE_U px = bmp->GetPixelSize();
   const size_t bytes =
       std::max<size_t>(1u, static_cast<size_t>(px.width) * static_cast<size_t>(px.height) * 4u);
-  if (nve_image_cache_deliver(c, key_ptr, full_key.size(), res.bucket, res.generation, px.width,
-                              px.height, bytes, reinterpret_cast<uintptr_t>(bmp), now_ms) != 0u) {
-    return bmp;
-  }
+  const uint8_t ok = nve_image_cache_deliver(
+      c, key_ptr, full_cache_key.size(), res.bucket, res.generation, px.width, px.height, bytes,
+      reinterpret_cast<uintptr_t>(bmp), now_ms);
+  cancel_guard.disarm();
+  if (ok != 0u) return bmp;
   bmp->Release();
   return nullptr;
 }
@@ -183,16 +199,16 @@ ID2D1Bitmap* D2DImageCache::decode(ID2D1RenderTarget* rt, const nve::image::Imag
   std::span<const uint8_t> memory = src.encoded;
   std::wstring path;
   if (src.is_url()) {
-    if (ascii_starts_with_ci(src.url, "data:image/")) {
-      url_bytes = data_url_bytes(src.url);
+    if (const auto b64 = nve::image::extract_base64_data_uri(src.url)) {
+      url_bytes = decode_base64_bytes(*b64);
       memory = url_bytes;
     } else {
       path = local_file(src.url);
     }
     if (memory.empty() && path.empty()) return nullptr;
   }
-  IWICBitmapDecoder* decoder = nullptr;
-  IWICStream* stream = nullptr;
+  ComPtr<IWICBitmapDecoder> decoder;
+  ComPtr<IWICStream> stream;
   HRESULT hr = E_FAIL;
   if (!path.empty()) {
     hr = wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
@@ -204,25 +220,27 @@ ID2D1Bitmap* D2DImageCache::decode(ID2D1RenderTarget* rt, const nve::image::Imag
                                         static_cast<DWORD>(memory.size()));
     }
     if (SUCCEEDED(hr)) {
-      hr = wic_->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnLoad, &decoder);
+      hr = wic_->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad,
+                                         &decoder);
     }
   }
-  IWICBitmapFrameDecode* frame = nullptr;
-  IWICFormatConverter* converter = nullptr;
-  ID2D1Bitmap* bitmap = nullptr;
+  ComPtr<IWICBitmapFrameDecode> frame;
+  ComPtr<IWICFormatConverter> converter;
+  ComPtr<ID2D1Bitmap> bitmap;
   if (SUCCEEDED(hr)) hr = decoder->GetFrame(0u, &frame);
   if (SUCCEEDED(hr)) hr = wic_->CreateFormatConverter(&converter);
   if (SUCCEEDED(hr)) {
-    hr = converter->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
+    hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone,
                                nullptr, 0.0, WICBitmapPaletteTypeCustom);
   }
   if (SUCCEEDED(hr)) {
     if (!tint.has_value()) {
-      hr = rt->CreateBitmapFromWicBitmap(converter, nullptr, &bitmap);
+      hr = rt->CreateBitmapFromWicBitmap(converter.Get(), nullptr, &bitmap);
     } else {
       UINT w = 0u, h = 0u;
       hr = converter->GetSize(&w, &h);
-      if (SUCCEEDED(hr) && w > 0u && h > 0u && static_cast<uint64_t>(w) * h <= 64u * 1024u * 1024u) {
+      if (SUCCEEDED(hr) && w > 0u && h > 0u &&
+          static_cast<uint64_t>(w) * static_cast<uint64_t>(h) <= 64u * 1024u * 1024u) {
         const UINT stride = w * 4u;
         std::vector<uint8_t> px(static_cast<size_t>(stride) * static_cast<size_t>(h));
         hr = converter->CopyPixels(nullptr, stride, static_cast<UINT>(px.size()), px.data());
@@ -247,11 +265,26 @@ ID2D1Bitmap* D2DImageCache::decode(ID2D1RenderTarget* rt, const nve::image::Imag
       }
     }
   }
-  for (IUnknown* u : {static_cast<IUnknown*>(converter), static_cast<IUnknown*>(frame),
-                      static_cast<IUnknown*>(decoder), static_cast<IUnknown*>(stream)}) {
-    if (u != nullptr) u->Release();
+  return SUCCEEDED(hr) ? bitmap.Detach() : nullptr;
+}
+
+void WinImagePaintComponent::on_drop(void* ctx, uint32_t node_id) noexcept {
+  static_cast<WinImagePaintComponent*>(ctx)->tinted_keys_.erase(node_id);
+}
+
+void WinImagePaintComponent::on_update(void* ctx, uint32_t node_id,
+                                       const nve::image::ImagePaintState::Entry& entry,
+                                       nve::image::ChangeFlags changes) {
+  auto* self = static_cast<WinImagePaintComponent*>(ctx);
+  if (!entry.tint.has_value() || entry.empty()) {
+    self->tinted_keys_.erase(node_id);
+    return;
   }
-  return SUCCEEDED(hr) ? bitmap : nullptr;
+  if (nve::image::has_change(changes,
+                             nve::image::ChangeFlags::Source | nve::image::ChangeFlags::Tint) ||
+      !self->tinted_keys_.contains(node_id)) {
+    self->tinted_keys_[node_id] = make_tinted_cache_key(entry.cache_key_view(), *entry.tint);
+  }
 }
 #endif
 
@@ -263,8 +296,14 @@ void WinImagePaintComponent::prepare_batch(const host::SceneReader& scene, const
                                            host::ResourceBinder& binder,
                                            host::ResourceLookup resources,
                                            host::PaintInvalidator invalidator, bool full) {
+#if defined(_WIN32)
+  state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
+                       resources, invalidator, full, &WinImagePaintComponent::on_drop, this,
+                       &WinImagePaintComponent::on_update, this);
+#else
   state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
                        resources, invalidator, full);
+#endif
 }
 
 bool WinImagePaintComponent::paint(nve::win::WinPaintContext& ctx, uint32_t node_id,
@@ -273,7 +312,13 @@ bool WinImagePaintComponent::paint(nve::win::WinPaintContext& ctx, uint32_t node
   if (ctx.rt == nullptr) return false;
   const auto* entry = state_.find(node_id);
   if (entry == nullptr || entry->empty()) return false;
-  ID2D1Bitmap* bmp = cache_.bitmap(ctx.rt, entry->source_view(), entry->cache_key, entry->tint);
+  std::string_view key = entry->cache_key_view();
+  if (entry->tint.has_value()) {
+    const auto it = tinted_keys_.find(node_id);
+    if (it == tinted_keys_.end()) return false;
+    key = it->second;
+  }
+  ID2D1Bitmap* bmp = cache_.bitmap(ctx.rt, entry->source_view(), key, entry->tint);
   if (bmp == nullptr) return false;
   const D2D1_SIZE_U px = bmp->GetPixelSize();
   const D2D1_SIZE_F dip = bmp->GetSize();
@@ -304,6 +349,7 @@ bool WinImagePaintComponent::paint(nve::win::WinPaintContext& ctx, uint32_t node
 
 void WinImagePaintComponent::clear() noexcept {
 #if defined(_WIN32)
+  tinted_keys_.clear();
   cache_.release();
 #endif
   state_.clear();
@@ -311,7 +357,7 @@ void WinImagePaintComponent::clear() noexcept {
 
 void WinImagePaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
-  cache_.release();
+  cache_.clear_bitmaps();
 #endif
 }
 

@@ -7,7 +7,6 @@
 #include <nve/host/controlled_text.hpp>
 #include <nve/host/retained_tree.hpp>
 
-#include <QImage>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QString>

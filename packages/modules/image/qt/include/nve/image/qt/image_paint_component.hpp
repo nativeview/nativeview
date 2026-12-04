@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 
 namespace nve::image_qt {
@@ -48,9 +49,11 @@ class NveQtImageCache {
 
   /// Cached decode of `src` (implicitly shared; null when undecodable, which is not cached).
   [[nodiscard]] QImage get(const nve::image::ImageSource& src);
+  /// Precomputed-key overload: avoids re-hashing `encoded` bytes or allocating on hits.
+  [[nodiscard]] QImage get(const nve::image::ImageSource& src, std::string_view cache_key);
 
   void clear();
-  [[nodiscard]] size_t size() const noexcept { return size_; }
+  [[nodiscard]] size_t size() const noexcept;
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
 
@@ -58,7 +61,6 @@ class NveQtImageCache {
   static void evict_entry(uintptr_t user_handle, void* ctx);
 
   NveImageCache* cache_ = nullptr;
-  size_t size_ = 0u;
   uint64_t hits_ = 0u;
   uint64_t misses_ = 0u;
 };
@@ -97,7 +99,7 @@ class QtImagePaintComponent final : public nve::qt::QtPaintComponent {
 
   static void on_drop(void* ctx, uint32_t node_id) noexcept;
   static void on_update(void* ctx, uint32_t node_id, const nve::image::ImagePaintState::Entry& entry,
-                        bool source_changed, bool visual_changed);
+                        nve::image::ChangeFlags changes);
   QImage resolve_entry(const nve::image::ImagePaintState::Entry& entry);
 
   nve::image::ImagePaintState state_;

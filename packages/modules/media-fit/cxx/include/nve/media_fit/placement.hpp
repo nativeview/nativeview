@@ -89,15 +89,14 @@ struct ImagePlacement {
          std::isfinite(p.dst_w) && std::isfinite(p.dst_h);
 }
 
-[[nodiscard]] inline std::optional<ImagePlacement> compute_placement(
-    float dst_x, float dst_y, float dst_w, float dst_h, uint32_t img_w, uint32_t img_h,
+[[nodiscard]] inline std::optional<ImagePlacement> compute_placement_f(
+    float dst_x, float dst_y, float dst_w, float dst_h, float iw, float ih,
     uint32_t fit) noexcept {
   if (!std::isfinite(dst_x) || !std::isfinite(dst_y) || !std::isfinite(dst_w) ||
-      !std::isfinite(dst_h) || dst_w <= 0.0f || dst_h <= 0.0f || img_w == 0u || img_h == 0u) {
+      !std::isfinite(dst_h) || !std::isfinite(iw) || !std::isfinite(ih) || dst_w <= 0.0f ||
+      dst_h <= 0.0f || iw <= 0.0f || ih <= 0.0f) {
     return std::nullopt;
   }
-  const float iw = static_cast<float>(img_w);
-  const float ih = static_cast<float>(img_h);
   uint32_t effective_fit = fit;
   if (fit == NVE_IMAGE_FIT_SCALE_DOWN) {
     effective_fit = (iw > dst_w || ih > dst_h) ? NVE_IMAGE_FIT_CONTAIN : NVE_IMAGE_FIT_NONE;
@@ -160,6 +159,14 @@ struct ImagePlacement {
     }
   }
   return is_finite_placement(p) ? std::optional<ImagePlacement>{p} : std::nullopt;
+}
+
+[[nodiscard]] inline std::optional<ImagePlacement> compute_placement(
+    float dst_x, float dst_y, float dst_w, float dst_h, uint32_t img_w, uint32_t img_h,
+    uint32_t fit) noexcept {
+  if (img_w == 0u || img_h == 0u) return std::nullopt;
+  return compute_placement_f(dst_x, dst_y, dst_w, dst_h, static_cast<float>(img_w),
+                             static_cast<float>(img_h), fit);
 }
 
 [[nodiscard]] inline std::optional<ImagePlacement> compute_placement_scaled(

@@ -7,17 +7,44 @@
 #include "nve/media_fit/placement.hpp"
 
 #include <nve/host/component_registry.hpp>
+#include <nve/host/scene_nodes.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace nve::image {
+
+/// Bitmask describing which aspects of an `ImagePaintState::Entry` changed in a batch update.
+enum class ChangeFlags : uint8_t {
+  None = 0u,
+  Source = 1u << 0u,
+  Tint = 1u << 1u,
+  Props = 1u << 2u,
+};
+
+[[nodiscard]] constexpr ChangeFlags operator|(ChangeFlags a, ChangeFlags b) noexcept {
+  return static_cast<ChangeFlags>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
+}
+
+[[nodiscard]] constexpr ChangeFlags operator&(ChangeFlags a, ChangeFlags b) noexcept {
+  return static_cast<ChangeFlags>(static_cast<uint8_t>(a) & static_cast<uint8_t>(b));
+}
+
+constexpr ChangeFlags& operator|=(ChangeFlags& a, ChangeFlags b) noexcept {
+  a = a | b;
+  return a;
+}
+
+[[nodiscard]] constexpr bool has_change(ChangeFlags flags, ChangeFlags mask) noexcept {
+  return (flags & mask) != ChangeFlags::None;
+}
 
 class ImagePaintState {
  public:
@@ -30,6 +57,7 @@ class ImagePaintState {
     bool is_url = false;
     std::string url;
     std::vector<uint8_t> encoded;
+    /// Populated only for `EncodedBytes` (`~32` B, SSO); URLs borrow `url` via `cache_key_view()`.
     std::string cache_key;
 
     [[nodiscard]] bool empty() const noexcept { return !has_source || (url.empty() && encoded.empty()); }
@@ -37,11 +65,15 @@ class ImagePaintState {
     [[nodiscard]] ImageSource source_view() const noexcept {
       return is_url ? ImageSource::from_url(url) : ImageSource::from_encoded(encoded);
     }
+
+    [[nodiscard]] std::string_view cache_key_view() const noexcept {
+      return is_url ? std::string_view(url) : std::string_view(cache_key);
+    }
   };
 
   using DropCallback = void (*)(void* ctx, uint32_t node_id) noexcept;
-  using UpdateCallback = void (*)(void* ctx, uint32_t node_id, const Entry& entry, bool source_changed,
-                                  bool visual_changed);
+  using UpdateCallback = void (*)(void* ctx, uint32_t node_id, const Entry& entry,
+                                  ChangeFlags changes);
 
   void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -54,9 +86,13 @@ class ImagePaintState {
       binder.clear(nid);
       if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
     };
+    const auto is_live_node = [&](uint32_t nid, uint32_t idx) noexcept {
+      return scene.is_live(idx) && !scene.is_inline(idx) && !host::is_display_contents(scene, idx) &&
+             scene.node_id(idx) == nid;
+    };
     const auto is_live_owner = [&](uint32_t nid) noexcept {
       const uint32_t idx = host::node_index(nid);
-      return scene.is_live(idx) && scene.node_id(idx) == nid && table.row_of_node(idx).has_value();
+      return is_live_node(nid, idx) && table.row_of_node(idx).has_value();
     };
     for (const uint32_t nid : detached_owners) drop_owner(nid);
     if (full && !entries_.empty()) {
@@ -68,8 +104,7 @@ class ImagePaintState {
     }
     const auto sync_owner = [&](uint32_t nid, bool force_reread) {
       const uint32_t idx = host::node_index(nid);
-      const auto row =
-          (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
+      const auto row = is_live_node(nid, idx) ? table.row_of_node(idx) : std::nullopt;
       if (!row) {
         drop_owner(nid);
         return;
@@ -85,8 +120,10 @@ class ImagePaintState {
       binder.set_one(nid, src_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
-      const bool props_changed = !inserted && (e.fit != fit || e.sampling != sampling || e.tint != tint);
-      const bool tint_changed = !inserted && (e.tint != tint);
+
+      ChangeFlags changes = ChangeFlags::None;
+      if (inserted || e.fit != fit || e.sampling != sampling) changes |= ChangeFlags::Props;
+      if (e.tint != tint) changes |= ChangeFlags::Tint;
       const bool id_changed = inserted || e.resource_id != src_id;
       e.resource_id = src_id;
       e.fit = fit;
@@ -101,18 +138,18 @@ class ImagePaintState {
           if (e.has_source) {
             e.has_source = false;
             e.is_url = false;
-            e.url.clear();
-            e.encoded.clear();
-            e.cache_key.clear();
+            std::string{}.swap(e.url);
+            std::vector<uint8_t>{}.swap(e.encoded);
+            std::string{}.swap(e.cache_key);
             source_changed = true;
           }
         } else if (decoded->is_url()) {
           if (!e.has_source || !e.is_url || e.url != decoded->url) {
             e.has_source = true;
             e.is_url = true;
-            e.url.assign(decoded->url);
-            e.encoded.clear();
-            e.cache_key = image_cache_key(*decoded);
+            std::string(decoded->url).swap(e.url);
+            std::vector<uint8_t>{}.swap(e.encoded);
+            std::string{}.swap(e.cache_key);
             source_changed = true;
           }
         } else {
@@ -121,19 +158,19 @@ class ImagePaintState {
               !std::ranges::equal(decoded->encoded, e.encoded)) {
             e.has_source = true;
             e.is_url = false;
-            e.url.clear();
-            e.encoded.assign(decoded->encoded.begin(), decoded->encoded.end());
+            std::string{}.swap(e.url);
+            std::vector<uint8_t>(decoded->encoded.begin(), decoded->encoded.end()).swap(e.encoded);
             e.cache_key = std::move(next_key);
             source_changed = true;
           }
         }
       }
+      if (inserted || source_changed) changes |= ChangeFlags::Source;
 
-      const bool visual_changed = inserted || props_changed || source_changed;
-      if (on_update != nullptr && (visual_changed || tint_changed)) {
-        on_update(update_ctx, nid, e, inserted || source_changed, visual_changed);
+      if (changes != ChangeFlags::None) {
+        if (on_update != nullptr) on_update(update_ctx, nid, e, changes);
+        invalidator.invalidate(nid);
       }
-      if (visual_changed) invalidator.invalidate(nid);
     };
     host::for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_owner);
   }

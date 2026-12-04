@@ -21,12 +21,7 @@ bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept {
          a.described_by == b.described_by && a.active_descendant == b.active_descendant;
 }
 
-namespace {
-
-/// Longest `font-family` name emitted into CSS (real family names are far shorter).
-constexpr size_t kMaxFontFamily = 256u;
-
-GtkAccessibleRole aria_to_gtk(uint8_t role) noexcept {
+GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept {
   switch (role) {
     case NVE_ARIA_ROLE_BUTTON: return GTK_ACCESSIBLE_ROLE_BUTTON;
     case NVE_ARIA_ROLE_LINK: return GTK_ACCESSIBLE_ROLE_LINK;
@@ -80,12 +75,10 @@ GtkAccessibleRole aria_to_gtk(uint8_t role) noexcept {
   }
 }
 
-}  // namespace
-
 /// Explicit `nve.accessibility.role`, else the node kind's native role (`host::aria_role`).
 GtkAccessibleRole gtk_internal::accessible_role(const host::NodeData& node) noexcept {
   const std::optional<uint8_t> role = host::aria_role(node);
-  return role ? aria_to_gtk(*role) : GTK_ACCESSIBLE_ROLE_GENERIC;
+  return role ? aria_role_to_gtk(*role) : GTK_ACCESSIBLE_ROLE_GENERIC;
 }
 
 namespace {
@@ -279,6 +272,9 @@ std::string css_float(double value) {
 }
 
 namespace {
+
+/// Longest `font-family` name emitted into CSS (real family names are far shorter).
+constexpr size_t kMaxFontFamily = 256u;
 
 /// Visits each authored family made safe for a CSS string and Pango, with its generic (`None`
 /// when quoted or not a generic). A family Pango cannot name (a quoted `"Foo, Bar"`: Pango

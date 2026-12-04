@@ -175,6 +175,7 @@ class NveWinHost {
 
   // --- Introspection ------------------------------------------------------------------------
   [[nodiscard]] const NveWinVisualTree& visual_tree() const noexcept { return tree_; }
+  [[nodiscard]] NveWinVisualTree& visual_tree() noexcept { return tree_; }
   /// Surface area to repaint since the last call (`NveWinVisualTree::take_damage`).
   [[nodiscard]] Rect take_damage() noexcept { return tree_.take_damage(); }
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }

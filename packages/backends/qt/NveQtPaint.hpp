@@ -10,7 +10,6 @@
 #include <nve/host/scene_nodes.hpp>
 
 #include <QColor>
-#include <QImage>
 #include <QMarginsF>
 #include <QPainter>
 #include <QPainterPath>

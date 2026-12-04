@@ -8,6 +8,9 @@
 
 namespace nve::gtk {
 
+/// Maps any `NVE_ARIA_ROLE_*` constant to its GTK 4 `GtkAccessibleRole`.
+[[nodiscard]] GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept;
+
 /// Cairo paint target handed to `GtkPaintComponent::paint` inside `GtkWidgetClass::snapshot`.
 struct GtkPaintContext {
   cairo_t* cr = nullptr;

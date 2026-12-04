@@ -428,7 +428,7 @@ bool write_bmp(std::string_view path, uint32_t w, uint32_t h, const uint8_t* bgr
 
 }  // namespace
 
-bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
+bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
                                uint32_t height_px, float scale_factor, std::string_view out_bmp_path,
                                std::string* out_error) {
   if (width_px == 0u || height_px == 0u || width_px > 16384u || height_px > 16384u) {
@@ -478,7 +478,7 @@ bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTe
       }
     }
   }
-  const_cast<WinComponentRegistry&>(tree.components()).prune_resources();
+  tree.components().prune_resources();
   cache.release();
   if (rt != nullptr) rt->Release();
   if (previous != nullptr) ::SelectObject(dc, previous);

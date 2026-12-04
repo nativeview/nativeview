@@ -14,6 +14,7 @@
 #if NVE_MOD_IMAGE
 #include <wincodec.h>
 #include <wincrypt.h>
+#include <wrl/client.h>
 #endif
 
 #include <cmath>
@@ -346,6 +347,130 @@ void test_paint_cache_images() {
   img_cache.release();
   NVE_CHECK(img_cache.bitmap(s.rt, url) != nullptr);  // re-decoded after a release
 }
+
+std::vector<uint8_t> encode_bgra_png(IWICImagingFactory* wic, UINT w, UINT h,
+                                     const uint32_t* bgra) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IStream> stream;
+  NVE_CHECK(SUCCEEDED(::CreateStreamOnHGlobal(nullptr, TRUE, &stream)));
+  ComPtr<IWICBitmapEncoder> encoder;
+  NVE_CHECK(SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)));
+  NVE_CHECK(SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)));
+  ComPtr<IWICBitmapFrameEncode> frame;
+  NVE_CHECK(SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)));
+  NVE_CHECK(SUCCEEDED(frame->Initialize(nullptr)));
+  NVE_CHECK(SUCCEEDED(frame->SetSize(w, h)));
+  WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+  NVE_CHECK(SUCCEEDED(frame->SetPixelFormat(&fmt)));
+  NVE_CHECK(SUCCEEDED(frame->WritePixels(h, w * 4u, w * h * 4u,
+                                         const_cast<BYTE*>(reinterpret_cast<const BYTE*>(bgra)))));
+  NVE_CHECK(SUCCEEDED(frame->Commit()));
+  NVE_CHECK(SUCCEEDED(encoder->Commit()));
+  HGLOBAL hmem = nullptr;
+  NVE_CHECK(SUCCEEDED(::GetHGlobalFromStream(stream.Get(), &hmem)));
+  const SIZE_T sz = ::GlobalSize(hmem);
+  const void* ptr = ::GlobalLock(hmem);
+  NVE_CHECK(ptr != nullptr && sz > 0u);
+  std::vector<uint8_t> out(static_cast<const uint8_t*>(ptr), static_cast<const uint8_t*>(ptr) + sz);
+  ::GlobalUnlock(hmem);
+  return out;
+}
+
+/// End-to-end `WinImagePaintComponent` D2D pixel test: fit modes, NEAREST vs LINEAR sampling,
+/// premultiplied CPU tinting, rounded clip, opacity, and `render_visual_tree_to_bmp` + resume.
+void test_image_scene_component_pixels() {
+  Offscreen s(220u, 110u);
+  const uint32_t split_px[2] = {0xFFFF0000u, 0xFF0000FFu};  // left red, right blue (BGRA)
+  const uint32_t green_px[8] = {0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u,
+                                0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u, 0xFF00FF00u};
+  const uint32_t white_px[4] = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+  const auto split_png = encode_bgra_png(s.wic, 2u, 1u, split_px);
+  const auto green4x2 = encode_bgra_png(s.wic, 4u, 2u, green_px);
+  const auto white2x2 = encode_bgra_png(s.wic, 2u, 2u, white_px);
+
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.define_resource(80u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(split_png));
+  w.define_resource(81u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(green4x2));
+  w.define_resource(82u, nve::image::kImageSrcKind, nve::image::encode_image_bytes(white2x2));
+
+  auto add_img = [&](uint32_t id, float x, float y, float bw, float bh, uint32_t res, uint32_t fit,
+                     uint32_t sampling) {
+    place(w, id, x, y, bw, bh);
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SRC, res);
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_FIT, fit);
+    w.set(id, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_SAMPLING, sampling);
+  };
+  // Row 1: NEAREST vs LINEAR sampling on 2x1 red|blue, CONTAIN vs NONE vs FILL on 4x2 green.
+  add_img(2u, 10.0f, 10.0f, 20.0f, 10.0f, 80u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(3u, 40.0f, 10.0f, 20.0f, 10.0f, 80u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_LINEAR);
+  add_img(4u, 70.0f, 10.0f, 20.0f, 20.0f, 81u, NVE_IMAGE_FIT_CONTAIN, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(5u, 100.0f, 10.0f, 20.0f, 20.0f, 81u, NVE_IMAGE_FIT_NONE, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(6u, 130.0f, 10.0f, 20.0f, 20.0f, 81u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  add_img(7u, 160.0f, 10.0f, 20.0f, 20.0f, 81u, NVE_IMAGE_FIT_SCALE_DOWN, NVE_IMAGE_SAMPLING_NEAREST);
+  // Row 2: CPU tint (premultiplied blue & 50% green), rounded clip, 50% opacity.
+  add_img(8u, 10.0f, 50.0f, 20.0f, 20.0f, 82u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  w.set(8u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 0, 255, 255));
+  add_img(9u, 40.0f, 50.0f, 20.0f, 20.0f, 81u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  w.set_f32(9u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_RADIUS, 10.0f);
+  add_img(10u, 70.0f, 50.0f, 20.0f, 20.0f, 82u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  w.set(10u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(255, 0, 0, 255));
+  w.set_f32(10u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OPACITY, 0.5f);
+  add_img(11u, 100.0f, 50.0f, 20.0f, 20.0f, 82u, NVE_IMAGE_FIT_FILL, NVE_IMAGE_SAMPLING_NEAREST);
+  w.set(11u, NVE_TABLE_IMAGE_DESC, NVE_TABLE_IMAGE_TINT, h::rgba(0, 255, 0, 128));
+
+  const uint32_t kids[] = {2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u};
+  w.set_children(1u, kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 220.0f, .height = 110.0f});
+  nve::host_modules::register_component_plugins(*host_owner);
+  NVE_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
+                                            host_owner->text_measurer(), s.cache)));
+
+  // NEAREST: crisp red|blue boundary at x=19/x=20; LINEAR: blended purple across x=49/x=50.
+  NVE_CHECK(s.pixel(19, 15) == 0xFFFF0000u && s.pixel(20, 15) == 0xFF0000FFu);
+  const uint32_t lin_l = s.pixel(49, 15), lin_r = s.pixel(50, 15);
+  NVE_CHECK((((lin_l >> 16u) & 0xFFu) > 20u && (lin_l & 0xFFu) > 20u) ||
+            (((lin_r >> 16u) & 0xFFu) > 20u && (lin_r & 0xFFu) > 20u));
+  // CONTAIN (4x2 -> 20x10 centered): top letterbox white, middle green.
+  NVE_CHECK(s.pixel(80, 11) == 0xFFFFFFFFu && s.pixel(80, 20) == 0xFF00FF00u);
+  // NONE & SCALE_DOWN (4x2 inside 20x20): corner white, center green.
+  NVE_CHECK(s.pixel(101, 11) == 0xFFFFFFFFu && s.pixel(110, 20) == 0xFF00FF00u);
+  NVE_CHECK(s.pixel(161, 11) == 0xFFFFFFFFu && s.pixel(170, 20) == 0xFF00FF00u);
+  // FILL: corners and center green.
+  NVE_CHECK(s.pixel(131, 11) == 0xFF00FF00u && s.pixel(140, 20) == 0xFF00FF00u);
+  // Premultiplied CPU tint: solid blue, and 50% alpha green over white -> ~(127, 255, 127).
+  NVE_CHECK(s.pixel(20, 60) == 0xFF0000FFu);
+  const uint32_t half_tint = s.pixel(110, 60);
+  NVE_CHECK(((half_tint >> 8u) & 0xFFu) > 240u && ((half_tint >> 16u) & 0xFFu) >= 115u &&
+            ((half_tint >> 16u) & 0xFFu) <= 140u);
+  // Rounded clip: corner stays white, center is green.
+  NVE_CHECK(s.pixel(41, 51) == 0xFFFFFFFFu && s.pixel(50, 60) == 0xFF00FF00u);
+  // Opacity 0.5: red over white -> ~(255, 127, 127).
+  const uint32_t op_px = s.pixel(80, 60);
+  NVE_CHECK(((op_px >> 16u) & 0xFFu) > 240u && ((op_px >> 8u) & 0xFFu) >= 115u &&
+            ((op_px >> 8u) & 0xFFu) <= 140u);
+
+  // `render_visual_tree_to_bmp` renders image nodes and keeps WIC reusable for later painting.
+  const ScratchDir scratch("nve_win_img_bmp");
+  const std::string out_bmp = scratch.file("images.bmp");
+  std::string err;
+  NVE_CHECK(render_visual_tree_to_bmp(host_owner->visual_tree(), host_owner->text_measurer(), 220u,
+                                      110u, 1.0f, out_bmp, &err));
+  std::ifstream in(out_bmp, std::ios::binary);
+  const std::vector<uint8_t> bmp{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  NVE_CHECK(bmp.size() == 54u + 220u * 110u * 4u && bmp[0] == 'B' && bmp[1] == 'M');
+  // Bottom-up BMP: (x=20, y=60) is row (109 - 60) = 49 -> solid blue tinted node #8 (BGRA: 255,0,0).
+  const uint8_t* p8 = bmp.data() + 54u + (49u * 220u + 20u) * 4u;
+  NVE_CHECK(p8[0] == 255u && p8[1] == 0u && p8[2] == 0u);
+  // Repaint to the offscreen target after BMP export succeeds (WIC survived `prune_resources()`).
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
+                                            host_owner->text_measurer(), s.cache)));
+  NVE_CHECK(s.pixel(20, 60) == 0xFF0000FFu);
+}
 #endif
 
 void test_screenshot_bmp() {
@@ -461,6 +586,7 @@ void nve_test_win_direct2d() {
   test_shadow_effect_pixels();
 #if NVE_MOD_IMAGE
   test_paint_cache_images();
+  test_image_scene_component_pixels();
 #endif
   test_screenshot_bmp();
 }

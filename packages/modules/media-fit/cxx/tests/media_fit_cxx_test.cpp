@@ -57,6 +57,27 @@ void test_placement_and_overflow_guards() {
   assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100u, 100u, NVE_IMAGE_FIT_NONE).has_value());
   assert(!compute_placement(kMax, 0.0f, kMax, 100.0f, 100u, 100u, NVE_IMAGE_FIT_CONTAIN).has_value());
   assert(!unclipped_image_dest_rect(kMax, 100.0f, 1e-30f, 50.0f, NVE_IMAGE_FIT_COVER).has_value());
+
+  // Float natural dimensions (e.g. odd pixel sizes at dpr > 1: 3x3 @ 2x -> 1.5x1.5, 1x1 @ 2x -> 0.5x0.5).
+  const auto f_none = compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 1.5f, 1.5f, NVE_IMAGE_FIT_NONE);
+  assert(f_none.has_value());
+  assert(std::fabs(f_none->src_w - 1.5f) < 1e-5f && std::fabs(f_none->src_h - 1.5f) < 1e-5f);
+  assert(std::fabs(f_none->dst_x - 4.25f) < 1e-5f && std::fabs(f_none->dst_w - 1.5f) < 1e-5f);
+
+  const auto f_clip = compute_placement_f(0.0f, 0.0f, 1.0f, 1.0f, 1.5f, 1.5f, NVE_IMAGE_FIT_NONE);
+  assert(f_clip.has_value());
+  assert(std::fabs(f_clip->src_x - 0.25f) < 1e-5f && std::fabs(f_clip->src_w - 1.0f) < 1e-5f);
+  assert(f_clip->src_x + f_clip->src_w <= 1.5f + 1e-5f);
+
+  const auto f_cover = compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 1.5f, 1.0f, NVE_IMAGE_FIT_COVER);
+  assert(f_cover.has_value());
+  assert(std::fabs(f_cover->src_x - 0.25f) < 1e-5f && std::fabs(f_cover->src_w - 1.0f) < 1e-5f);
+  assert(std::fabs(f_cover->src_h - 1.0f) < 1e-5f);
+
+  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, 0.0f, 1.5f, NVE_IMAGE_FIT_FILL).has_value());
+  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, -1.0f, 1.5f, NVE_IMAGE_FIT_FILL).has_value());
+  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, kNan, 1.5f, NVE_IMAGE_FIT_FILL).has_value());
+  assert(!compute_placement_f(0.0f, 0.0f, 10.0f, 10.0f, kInf, 1.5f, NVE_IMAGE_FIT_FILL).has_value());
 }
 
 void test_scaled_dimensions_and_sampling() {

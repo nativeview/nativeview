@@ -3,9 +3,9 @@
 
 #include "NveQtPaint.hpp"
 
-#include <nve/host/ascii.hpp>
 #include <nve/host/clock.hpp>
 #include <nve/host/urls.hpp>
+#include <nve/image/cache_guard.hpp>
 #include <nve/media_fit/placement.hpp>
 
 #include <QByteArray>
@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <string>
 
 namespace nve::image_qt {
 
@@ -21,12 +22,9 @@ namespace {
 
 QImage decode_url(std::string_view url) {
   QImage img;
-  if (url.size() >= 11u && host::ascii_iequals(url.substr(0u, 11u), "data:image/")) {
-    const size_t marker = url.find(";base64,");
-    if (marker == std::string_view::npos || marker + 8u >= url.size()) return {};
-    const std::string_view b64 = url.substr(marker + 8u);
-    const QByteArray raw =
-        QByteArray::fromBase64(QByteArray(b64.data(), static_cast<qsizetype>(b64.size())));
+  if (const auto b64 = nve::image::extract_base64_data_uri(url)) {
+    const QByteArray raw = QByteArray::fromBase64(
+        QByteArray::fromRawData(b64->data(), static_cast<qsizetype>(b64->size())));
     if (raw.isEmpty() || !img.loadFromData(raw)) return {};
   } else if (const auto local = host::local_image_path(url)) {  // never a remote / UNC file
     const QByteArray raw(local->data(), static_cast<qsizetype>(local->size()));
@@ -58,15 +56,17 @@ QImage decode_image(const nve::image::ImageSource& src) {
 
 bool image_fit_rects(uint8_t fit, const QRectF& box, const QSizeF& image, QRectF& out_dst,
                      QRectF& out_src) noexcept {
-  if (!std::isfinite(image.width()) || !std::isfinite(image.height()) || image.width() <= 0.0 ||
-      image.height() <= 0.0) {
+  constexpr double kMaxDim = static_cast<double>(std::numeric_limits<uint32_t>::max());
+  if (!std::isfinite(box.x()) || !std::isfinite(box.y()) || !std::isfinite(box.width()) ||
+      !std::isfinite(box.height()) || !std::isfinite(image.width()) ||
+      !std::isfinite(image.height()) || image.width() <= 0.0 || image.height() <= 0.0 ||
+      image.width() > kMaxDim || image.height() > kMaxDim) {
     return false;
   }
-  const uint32_t iw = static_cast<uint32_t>(std::max(1.0, std::round(image.width())));
-  const uint32_t ih = static_cast<uint32_t>(std::max(1.0, std::round(image.height())));
-  const auto placed = nve::media_fit::compute_placement(
+  const auto placed = nve::media_fit::compute_placement_f(
       static_cast<float>(box.x()), static_cast<float>(box.y()), static_cast<float>(box.width()),
-      static_cast<float>(box.height()), iw, ih, fit);
+      static_cast<float>(box.height()), static_cast<float>(image.width()),
+      static_cast<float>(image.height()), fit);
   if (!placed) return false;
   out_dst = QRectF(placed->dst_x, placed->dst_y, placed->dst_w, placed->dst_h);
   out_src = QRectF(placed->src_x, placed->src_y, placed->src_w, placed->src_h);
@@ -83,12 +83,21 @@ QImage tinted_image(const QImage& image, const QColor& tint) {
 
 bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fit,
                  uint8_t sampling) {
-  if (image.isNull()) return false;
-  const qreal dpr = image.devicePixelRatio() > 0.0 ? image.devicePixelRatio() : 1.0;
-  QRectF dst;
-  QRectF src;
-  if (!image_fit_rects(fit, box, QSizeF(image.size()) / dpr, dst, src)) return false;
-  src = QRectF(src.topLeft() * dpr, src.size() * dpr);
+  if (image.isNull() || image.width() <= 0 || image.height() <= 0) return false;
+  const qreal raw_dpr = image.devicePixelRatio();
+  const qreal dpr = (std::isfinite(raw_dpr) && raw_dpr > 0.0) ? raw_dpr : 1.0;
+  // Compute placement directly in pixel space so odd sizes at dpr > 1 (e.g. 3x3 @ 2x) never round
+  // logical dimensions or overshoot `[0, image.width()] x [0, image.height()]`.
+  const auto placed = nve::media_fit::compute_placement(
+      static_cast<float>(box.x() * dpr), static_cast<float>(box.y() * dpr),
+      static_cast<float>(box.width() * dpr), static_cast<float>(box.height() * dpr),
+      static_cast<uint32_t>(image.width()), static_cast<uint32_t>(image.height()), fit);
+  if (!placed) return false;
+  const QRectF dst(static_cast<qreal>(placed->dst_x) / dpr,
+                   static_cast<qreal>(placed->dst_y) / dpr,
+                   static_cast<qreal>(placed->dst_w) / dpr,
+                   static_cast<qreal>(placed->dst_h) / dpr);
+  const QRectF src(placed->src_x, placed->src_y, placed->src_w, placed->src_h);
   p.save();
   p.setRenderHint(QPainter::Antialiasing, true);
   p.setRenderHint(QPainter::SmoothPixmapTransform, sampling != NVE_IMAGE_SAMPLING_NEAREST);
@@ -101,17 +110,13 @@ bool paint_image(QPainter& p, const QRectF& box, const QImage& image, uint8_t fi
 // NveQtImageCache
 // -----------------------------------------------------------------------------
 
-void NveQtImageCache::evict_entry(uintptr_t user_handle, void* ctx) {
+void NveQtImageCache::evict_entry(uintptr_t user_handle, void*) {
   delete reinterpret_cast<QImage*>(user_handle);
-  if (ctx != nullptr) {
-    auto* count = static_cast<size_t*>(ctx);
-    if (*count > 0u) --(*count);
-  }
 }
 
 NveQtImageCache::NveQtImageCache(size_t max_entries) {
   const uint32_t cap = static_cast<uint32_t>(std::max<size_t>(1u, max_entries));
-  cache_ = nve_image_cache_create(cap, SIZE_MAX, &NveQtImageCache::evict_entry, &size_);
+  cache_ = nve_image_cache_create(cap, SIZE_MAX, &NveQtImageCache::evict_entry, nullptr);
 }
 
 NveQtImageCache::~NveQtImageCache() {
@@ -121,37 +126,51 @@ NveQtImageCache::~NveQtImageCache() {
   }
 }
 
+size_t NveQtImageCache::size() const noexcept {
+  if (cache_ == nullptr) return 0u;
+  size_t entries = 0u;
+  return nve_image_cache_stats(cache_, &entries, nullptr) != 0u ? entries : 0u;
+}
+
 QImage NveQtImageCache::get(const nve::image::ImageSource& src) {
-  if (cache_ == nullptr || (src.url.empty() && src.encoded.empty())) return {};
+  if (src.url.empty() && src.encoded.empty()) return {};
+  if (src.is_url()) return get(src, src.url);
   const std::string key = nve::image::image_cache_key(src);
-  const auto* key_ptr = reinterpret_cast<const uint8_t*>(key.data());
+  return get(src, key);
+}
+
+QImage NveQtImageCache::get(const nve::image::ImageSource& src, std::string_view cache_key) {
+  if (cache_ == nullptr || cache_key.empty() || (src.url.empty() && src.encoded.empty())) {
+    return {};
+  }
+  const auto* key_ptr = reinterpret_cast<const uint8_t*>(cache_key.data());
   const uint64_t now_ms = host::steady_now_ms();
   NveImageLookupResult out{};
   const uint8_t status =
-      nve_image_cache_lookup(cache_, key_ptr, key.size(), 0.0f, 0.0f, now_ms, &out);
+      nve_image_cache_lookup(cache_, key_ptr, cache_key.size(), 0.0f, 0.0f, now_ms, &out);
   if (status == NVE_IMAGE_LOOKUP_HIT && out.user_handle != 0u) {
     ++hits_;
     return *reinterpret_cast<const QImage*>(out.user_handle);
   }
-  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
-    return {};
-  }
+  if (status != NVE_IMAGE_LOOKUP_MISS) return {};
+
   ++misses_;
+  nve::image::InFlightCancelGuard cancel_guard(cache_, key_ptr, cache_key.size(), out.bucket,
+                                               out.generation);
   QImage decoded = decode_image(src);
   if (decoded.isNull()) {
-    nve_image_cache_fail(cache_, key_ptr, key.size(), out.bucket, out.generation, now_ms);
+    cancel_guard.disarm();
+    nve_image_cache_fail(cache_, key_ptr, cache_key.size(), out.bucket, out.generation, now_ms);
     return {};
   }
   auto* heap = new QImage(decoded);
   const size_t byte_cost = static_cast<size_t>(std::max<qsizetype>(1, decoded.sizeInBytes()));
   const uint8_t ok = nve_image_cache_deliver(
-      cache_, key_ptr, key.size(), out.bucket, out.generation, static_cast<uint32_t>(decoded.width()),
-      static_cast<uint32_t>(decoded.height()), byte_cost, reinterpret_cast<uintptr_t>(heap), now_ms);
-  if (ok != 0u) {
-    ++size_;
-  } else {
-    delete heap;
-  }
+      cache_, key_ptr, cache_key.size(), out.bucket, out.generation,
+      static_cast<uint32_t>(decoded.width()), static_cast<uint32_t>(decoded.height()), byte_cost,
+      reinterpret_cast<uintptr_t>(heap), now_ms);
+  cancel_guard.disarm();
+  if (ok == 0u) delete heap;
   return decoded;
 }
 
@@ -171,7 +190,7 @@ void QtImagePaintComponent::on_drop(void* ctx, uint32_t node_id) noexcept {
 
 QImage QtImagePaintComponent::resolve_entry(const nve::image::ImagePaintState::Entry& entry) {
   if (entry.empty()) return {};
-  QImage img = cache_.get(entry.source_view());
+  QImage img = cache_.get(entry.source_view(), entry.cache_key_view());
   if (!img.isNull() && entry.tint.has_value()) {
     img = tinted_image(img, nve::qt::qcolor(*entry.tint));
   }
@@ -180,10 +199,13 @@ QImage QtImagePaintComponent::resolve_entry(const nve::image::ImagePaintState::E
 
 void QtImagePaintComponent::on_update(void* ctx, uint32_t node_id,
                                       const nve::image::ImagePaintState::Entry& entry,
-                                      bool source_changed, bool) {
+                                      nve::image::ChangeFlags changes) {
   auto* self = static_cast<QtImagePaintComponent*>(ctx);
   auto it = self->resolved_.find(node_id);
-  const bool need_decode = source_changed || it == self->resolved_.end() || it->second.tint != entry.tint;
+  const bool need_decode =
+      nve::image::has_change(changes,
+                             nve::image::ChangeFlags::Source | nve::image::ChangeFlags::Tint) ||
+      it == self->resolved_.end();
   if (!need_decode) return;
   self->resolved_[node_id] = Resolved{self->resolve_entry(entry), entry.tint};
 }

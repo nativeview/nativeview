@@ -15,7 +15,6 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
-#include <list>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -183,7 +182,7 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
                               const Rect* dirty = nullptr);
 
 /// Headless: paints `tree` into a 32-bit DIB and writes `out_bmp_path` (no window needed).
-bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
+bool render_visual_tree_to_bmp(NveWinVisualTree& tree, const DirectWriteTextMeasurer& text, uint32_t width_px,
                                uint32_t height_px, float scale_factor, std::string_view out_bmp_path,
                                std::string* out_error = nullptr);
 
@@ -220,7 +219,7 @@ class NveWinHostWindow {
   }
 
   /// Renders the current tree to a `.bmp` (client size x DPI scale).
-  bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr) const;
+  bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr);
 
   void set_title(std::string_view title);
   /// Moves the window to screen `(x, y)` with a client area of `width` x `height` DIPs.

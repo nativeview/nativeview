@@ -336,7 +336,7 @@ float NveWinHostWindow::effective_dpi_scale() const noexcept {
   return (std::isfinite(active_scale_) && active_scale_ > 0.0f) ? active_scale_ : dpi_scale();
 }
 
-bool NveWinHostWindow::save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error) const {
+bool NveWinHostWindow::save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error) {
   const WinHostConfig& c = host_->config();
   const auto size = [&c](float dips) { return static_cast<uint32_t>(std::max(1.0f, std::round(dips * c.scale_factor))); };
   return render_visual_tree_to_bmp(host_->visual_tree(), host_->text_measurer(), size(c.width), size(c.height),

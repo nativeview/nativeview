@@ -5,11 +5,11 @@
 #include <nve/host/ascii.hpp>
 #include <nve/host/clock.hpp>
 #include <nve/host/urls.hpp>
+#include <nve/image/cache_guard.hpp>
 #include <nve/image/image_cache_abi.h>
 
 #include <algorithm>
 #include <string>
-#include <vector>
 
 namespace nve::image_gtk {
 
@@ -32,13 +32,10 @@ GdkTexture* decode_url(std::string_view uri) {
   GError* err = nullptr;
   GdkTexture* tex = nullptr;
 
-  if (ascii_starts_with_ci(uri, "data:image/")) {
-    const size_t marker = uri.find(";base64,");
-    if (marker == std::string_view::npos) return nullptr;
-    const std::string b64(uri.substr(marker + 8u));
-    if (b64.empty()) return nullptr;
+  if (const auto b64 = nve::image::extract_base64_data_uri(uri)) {
+    const std::string b64_str(*b64);
     gsize decoded_len = 0;
-    guchar* decoded = g_base64_decode(b64.c_str(), &decoded_len);
+    guchar* decoded = g_base64_decode(b64_str.c_str(), &decoded_len);
     if (decoded == nullptr || decoded_len == 0) {
       g_free(decoded);
       return nullptr;
@@ -67,22 +64,26 @@ GdkTexture* tint_texture(GdkTexture* src, uint32_t rgba) {
   const int w = gdk_texture_get_width(src);
   const int h = gdk_texture_get_height(src);
   if (w <= 0 || h <= 0) return nullptr;
+  constexpr uint64_t kMaxTintPixels = 64u * 1024u * 1024u;
+  if (static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxTintPixels) return nullptr;
   const gsize stride = static_cast<gsize>(w) * 4u;
-  std::vector<uint8_t> buf(stride * static_cast<gsize>(h));
-  gdk_texture_download(src, buf.data(), stride);
+  const gsize total_bytes = stride * static_cast<gsize>(h);
+  auto* buf = static_cast<uint8_t*>(g_try_malloc(total_bytes));
+  if (buf == nullptr) return nullptr;
+  gdk_texture_download(src, buf, stride);
   // `gdk_texture_download` writes B8G8R8A8 premultiplied on little-endian.
   const uint32_t tr = rgba & 0xFFu;
   const uint32_t tg = (rgba >> 8u) & 0xFFu;
   const uint32_t tb = (rgba >> 16u) & 0xFFu;
   const uint32_t ta = (rgba >> 24u) & 0xFFu;
-  for (size_t i = 0u; i + 3u < buf.size(); i += 4u) {
+  for (gsize i = 0u; i + 3u < total_bytes; i += 4u) {
     const uint32_t a = (static_cast<uint32_t>(buf[i + 3u]) * ta + 127u) / 255u;
     buf[i + 0u] = static_cast<uint8_t>((tb * a + 127u) / 255u);
     buf[i + 1u] = static_cast<uint8_t>((tg * a + 127u) / 255u);
     buf[i + 2u] = static_cast<uint8_t>((tr * a + 127u) / 255u);
     buf[i + 3u] = static_cast<uint8_t>(a);
   }
-  GBytes* bytes = g_bytes_new(buf.data(), buf.size());
+  GBytes* bytes = g_bytes_new_take(buf, total_bytes);
   GdkTexture* out = gdk_memory_texture_new(w, h, GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, bytes, stride);
   g_bytes_unref(bytes);
   return out;
@@ -100,33 +101,20 @@ GtkContentFit content_fit(uint8_t fit) noexcept {
 }
 #endif
 
-GtkAccessibleRole aria_role_to_gtk(uint8_t role) noexcept {
-  switch (role) {
-    case NVE_ARIA_ROLE_BUTTON: return GTK_ACCESSIBLE_ROLE_BUTTON;
-    case NVE_ARIA_ROLE_LINK: return GTK_ACCESSIBLE_ROLE_LINK;
-    case NVE_ARIA_ROLE_PRESENTATION: return GTK_ACCESSIBLE_ROLE_PRESENTATION;
-    case NVE_ARIA_ROLE_IMAGE:
-    default: return GTK_ACCESSIBLE_ROLE_IMG;
-  }
-}
-
 }  // namespace
 
 // -----------------------------------------------------------------------------
 // GtkTextureLruCache (backed by `nve_image_cache_*` C ABI)
 // -----------------------------------------------------------------------------
 
-void GtkTextureLruCache::evict_texture(uintptr_t handle, void* ctx) noexcept {
+void GtkTextureLruCache::evict_texture(uintptr_t handle, void*) noexcept {
   if (handle != 0u) g_object_unref(reinterpret_cast<GdkTexture*>(handle));
-  if (auto* self = static_cast<GtkTextureLruCache*>(ctx); self != nullptr && self->size_ > 0u) {
-    --self->size_;
-  }
 }
 
 GtkTextureLruCache::GtkTextureLruCache(size_t max_entries)
     : max_entries_(std::max<size_t>(1u, max_entries)) {
   cache_ = nve_image_cache_create(static_cast<uint32_t>(max_entries_), SIZE_MAX,
-                                  &GtkTextureLruCache::evict_texture, this);
+                                  &GtkTextureLruCache::evict_texture, nullptr);
 }
 
 GtkTextureLruCache::~GtkTextureLruCache() {
@@ -136,27 +124,45 @@ GtkTextureLruCache::~GtkTextureLruCache() {
   }
 }
 
+size_t GtkTextureLruCache::size() const noexcept {
+  if (cache_ == nullptr) return 0u;
+  size_t entries = 0u;
+  return nve_image_cache_stats(static_cast<const NveImageCache*>(cache_), &entries, nullptr) != 0u
+             ? entries
+             : 0u;
+}
+
 GdkTexture* GtkTextureLruCache::get(const nve::image::ImageSource& src) {
-  if ((src.url.empty() && src.encoded.empty()) || cache_ == nullptr) return nullptr;
+  if (src.url.empty() && src.encoded.empty()) return nullptr;
+  if (src.is_url()) return get(src, src.url);
   const std::string key = nve::image::image_cache_key(src);
-  const auto* key_ptr = reinterpret_cast<const uint8_t*>(key.data());
+  return get(src, key);
+}
+
+GdkTexture* GtkTextureLruCache::get(const nve::image::ImageSource& src, std::string_view cache_key) {
+  if (cache_ == nullptr || cache_key.empty() || (src.url.empty() && src.encoded.empty())) {
+    return nullptr;
+  }
+  const auto* key_ptr = reinterpret_cast<const uint8_t*>(cache_key.data());
   const uint64_t now_ms = host::steady_now_ms();
   auto* c = static_cast<NveImageCache*>(cache_);
 
   NveImageLookupResult res{};
-  const uint8_t status = nve_image_cache_lookup(c, key_ptr, key.size(), 0.0f, 0.0f, now_ms, &res);
+  const uint8_t status =
+      nve_image_cache_lookup(c, key_ptr, cache_key.size(), 0.0f, 0.0f, now_ms, &res);
   if (status == NVE_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
     ++hits_;
     return reinterpret_cast<GdkTexture*>(res.user_handle);
   }
-  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
-    return nullptr;
-  }
+  if (status != NVE_IMAGE_LOOKUP_MISS) return nullptr;
 
   ++misses_;
+  nve::image::InFlightCancelGuard cancel_guard(c, key_ptr, cache_key.size(), res.bucket,
+                                               res.generation);
   GdkTexture* decoded = src.is_url() ? decode_url(src.url) : decode_bytes(src.encoded);
   if (decoded == nullptr) {
-    nve_image_cache_fail(c, key_ptr, key.size(), res.bucket, res.generation, now_ms);
+    cancel_guard.disarm();
+    nve_image_cache_fail(c, key_ptr, cache_key.size(), res.bucket, res.generation, now_ms);
     return nullptr;
   }
 
@@ -164,12 +170,10 @@ GdkTexture* GtkTextureLruCache::get(const nve::image::ImageSource& src) {
   const uint32_t h = static_cast<uint32_t>(std::max(0, gdk_texture_get_height(decoded)));
   const size_t bytes = std::max<size_t>(1u, static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
   const uint8_t inserted = nve_image_cache_deliver(
-      c, key_ptr, key.size(), res.bucket, res.generation, w, h, bytes,
+      c, key_ptr, cache_key.size(), res.bucket, res.generation, w, h, bytes,
       reinterpret_cast<uintptr_t>(decoded), now_ms);
-  if (inserted != 0u) {
-    ++size_;
-    return decoded;
-  }
+  cancel_guard.disarm();
+  if (inserted != 0u) return decoded;
   g_object_unref(decoded);
   return nullptr;
 }
@@ -178,7 +182,6 @@ void GtkTextureLruCache::clear() {
   if (cache_ != nullptr) {
     nve_image_cache_trim(static_cast<NveImageCache*>(cache_), NVE_MEMORY_PRESSURE_CRITICAL);
   }
-  size_ = 0u;
 }
 
 // -----------------------------------------------------------------------------
@@ -187,14 +190,13 @@ void GtkTextureLruCache::clear() {
 
 uint16_t GtkImageComponent::subtag(const host::SceneReader&, const host::SceneTables& tables,
                                    uint32_t index) const noexcept {
-  uint8_t role = NVE_ARIA_ROLE_IMAGE;
   if (tables.accessibility.has(index)) {
     if (const auto explicit_role =
             tables.accessibility.at(index).opt_u32(NVE_TABLE_ACCESSIBILITY_ROLE)) {
-      role = static_cast<uint8_t>(*explicit_role);
+      return static_cast<uint16_t>(nve::gtk::aria_role_to_gtk(static_cast<uint8_t>(*explicit_role)));
     }
   }
-  return static_cast<uint16_t>(aria_role_to_gtk(role));
+  return static_cast<uint16_t>(GTK_ACCESSIBLE_ROLE_IMG);
 }
 
 void GtkImageComponent::on_drop(void* ctx, uint32_t node_id) noexcept {
@@ -204,13 +206,12 @@ void GtkImageComponent::on_drop(void* ctx, uint32_t node_id) noexcept {
 }
 
 void GtkImageComponent::on_update(void* ctx, uint32_t node_id,
-                                  const nve::image::ImagePaintState::Entry&, bool source_changed,
-                                  bool visual_changed) {
+                                  const nve::image::ImagePaintState::Entry&,
+                                  nve::image::ChangeFlags changes) {
   auto* self = static_cast<GtkImageComponent*>(ctx);
-  if (source_changed || visual_changed) {
-    // Only re-resolve the texture when the source or tint changed (fit-only changes don't hit LRU
-    // when source is unchanged — handled via `source_changed`, plus tint updates).
-    if (source_changed) self->pending_texture_resolve_.insert(node_id);
+  if (nve::image::has_change(changes,
+                             nve::image::ChangeFlags::Source | nve::image::ChangeFlags::Tint)) {
+    self->pending_texture_resolve_.insert(node_id);
   }
 }
 
@@ -221,21 +222,9 @@ void GtkImageComponent::prepare_batch(const host::SceneReader& scene, const host
                                       std::span<const uint32_t> resource_dirty_owners,
                                       host::ResourceBinder& binder, host::ResourceLookup resources,
                                       bool full) {
-  // Capture pre-update tints for dirty owners so a tint-only edit re-resolves without touching LRU
-  // on ALT-only edits.
-  std::vector<std::pair<uint32_t, std::optional<uint32_t>>> prev_tints;
-  prev_tints.reserve(dirty_owners.size());
-  for (const uint32_t nid : dirty_owners) {
-    if (const auto* e = state_.find(nid)) prev_tints.emplace_back(nid, e->tint);
-  }
   state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
                        resources, {}, full, &GtkImageComponent::on_drop, this,
                        &GtkImageComponent::on_update, this);
-  for (const auto& [nid, old_tint] : prev_tints) {
-    if (const auto* e = state_.find(nid); e != nullptr && e->tint != old_tint) {
-      pending_texture_resolve_.insert(nid);
-    }
-  }
 }
 
 void GtkImageComponent::mount_batch(nve::gtk::GtkNativeSyncContext&, const host::SceneReader&,
@@ -268,10 +257,10 @@ void GtkImageComponent::sync_batch(nve::gtk::GtkNativeSyncContext&, const host::
 #endif
     const bool had_pending = pending_texture_resolve_.erase(item.id) > 0u;
     const bool had_mount = mounted_needs_texture_.erase(item.id) > 0u;
-    const bool needs_resolve = had_pending || had_mount;
-    if (!needs_resolve) continue;
+    if (!had_pending && !had_mount) continue;
 
-    GdkTexture* tex = entry->empty() ? nullptr : cache_.get(entry->source_view());
+    GdkTexture* tex =
+        entry->empty() ? nullptr : cache_.get(entry->source_view(), entry->cache_key_view());
     if (tex != nullptr && entry->tint.has_value()) {
       GdkTexture* tinted = tint_texture(tex, *entry->tint);
       gtk_picture_set_paintable(GTK_PICTURE(w), tinted != nullptr ? GDK_PAINTABLE(tinted) : nullptr);

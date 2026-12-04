@@ -34,8 +34,8 @@ struct SceneGraphStats {
 /// Qt Quick host (`QQuickItem` on the retained Qt Scene Graph) for any NVE app: one `QtHost`
 /// runtime surface mirrored by `RetainedTree` into GUI-thread node records, which
 /// `updatePaintNode` turns into a retained `QSGNode` tree (transform / opacity / clip / scroll
-/// per node; plain backgrounds as rect nodes; boxes, text, images and canvases as textures painted
-/// by the same code as the Widgets host, re-rasterized only when they change). Input: mouse
+/// per node; plain backgrounds as rect nodes; boxes, text and paint-component plugins as textures
+/// painted by the same code as the Widgets host, re-rasterized only when they change). Input: mouse
 /// press / links, hover + cursors, wheel scrolling, focus, keyboard activation, text editing with
 /// IME; accessibility exposes every node as a `QAccessibleInterface`.
 class NveQtQuickItem : public QQuickItem {
@@ -105,7 +105,7 @@ class NveQtQuickItem : public QQuickItem {
 
  protected:
   /// GUI thread, before each scene-graph sync: rasterizes the dirty records (text, shadows,
-  /// images) so the render thread only uploads textures.
+  /// paint components) so the render thread only uploads textures.
   void updatePolish() override;
   QSGNode* updatePaintNode(QSGNode* old_node, UpdatePaintNodeData* data) override;
   /// The item leaves its window: Qt deletes the node tree; forget every wrapper pointer.
