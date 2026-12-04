@@ -304,7 +304,7 @@ publish_layer() {
     published+=("$pkg_name")
   done
 
-  if [ "$DRY_RUN" != "true" ] && [ "${#published[@]}" -gt 0 ] && [ "$layer_num" -lt 4 ]; then
+  if [ "$DRY_RUN" != "true" ] && [ "${#published[@]}" -gt 0 ]; then
     echo "Waiting for Layer ${layer_num} packages to appear on pub.dev API..."
     for pkg_name in "${published[@]}"; do
       wait_for_pub_visibility "$pkg_name" "$VERSION"

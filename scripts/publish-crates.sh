@@ -459,7 +459,7 @@ for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
     fi
   done
 
-  if [ "$DRY_RUN" != "true" ] && [ "${#PUBLISHED_IN_LAYER[@]}" -gt 0 ] && [ $(( idx + 1 )) -lt "$LAYER_COUNT" ]; then
+  if [ "$DRY_RUN" != "true" ] && [ "${#PUBLISHED_IN_LAYER[@]}" -gt 0 ]; then
     echo "Waiting for Layer ${idx} crates to appear in crates.io sparse index..."
     for crate in "${PUBLISHED_IN_LAYER[@]}"; do
       wait_for_sparse_index "$crate" "$VERSION"

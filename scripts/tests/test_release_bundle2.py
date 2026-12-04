@@ -349,6 +349,70 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         self.assertIn("scripts/publish-pub.sh", stage1_text)
         self.assertIn("NV_CRATES_PACE_SECONDS", self.wf_text)
 
+    def test_android_sdk_and_stage3_to_5_hardening(self) -> None:
+        # 1. Broken android-actions/setup-android@v3 completely removed in favor of preinstalled SDK setup.
+        self.assertNotIn("android-actions/setup-android", self.wf_text)
+        self.assertGreaterEqual(
+            self.wf_text.count('SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"'),
+            2,
+        )
+        self.assertGreaterEqual(self.wf_text.count('echo "ANDROID_HOME=${SDK_ROOT}"'), 2)
+        self.assertGreaterEqual(self.wf_text.count('echo "ANDROID_SDK_ROOT=${SDK_ROOT}"'), 2)
+        self.assertGreaterEqual(self.wf_text.count('yes | "$SDKMANAGER" --licenses >/dev/null || true'), 2)
+        self.assertIn("platforms;android-36", self.wf_text)
+        self.assertIn("build-tools;36.0.0", self.wf_text)
+        self.assertIn("cmake;3.22.1", self.wf_text)
+
+        # 2. Android 4-ABI loop builds & bundles libnativeview_image.so with explicit SONAME.
+        self.assertIn(
+            'cargo rustc --locked --release -p nativeview-image --features c-api --target "$target" --lib --crate-type cdylib -- -C link-arg=-Wl,-soname,libnativeview_image.so',
+            self.wf_text,
+        )
+        self.assertIn(
+            '-DNV_IMAGE_CACHE_PREBUILT_LIB="${PWD}/target/${target}/release/libnativeview_image.so"',
+            self.wf_text,
+        )
+        self.assertIn(
+            'cp "target/${target}/release/libnativeview_image.so" "${STAGE}/jniLibs/${abi}/"',
+            self.wf_text,
+        )
+        android_rt_gradle = (REPO_ROOT / "gradle/android-runtime/build.gradle.kts").read_text(encoding="utf-8")
+        self.assertIn("libnv_android_shell.so", android_rt_gradle)
+        self.assertIn("libnativeview_image.so", android_rt_gradle)
+
+        # 3. publish-npm avoids setup-node registry-url OIDC conflict and strips _authToken when bootstrap is unset.
+        self.assertNotIn("registry-url: 'https://registry.npmjs.org'", self.wf_text)
+        self.assertIn("grep -v '_authToken'", self.wf_text)
+
+        # 4. publish-maven auto-decodes base64 GPG_SIGNING_KEY and uses --no-parallel.
+        self.assertIn("-----BEGIN PGP PRIVATE KEY BLOCK-----", self.wf_text)
+        self.assertIn("base64 --decode", self.wf_text)
+        self.assertIn("publishAndReleaseToMavenCentral --no-daemon --no-parallel", self.wf_text)
+
+        # 5. publish-swift-mirror and publish-homebrew pin unborn HEAD to refs/heads/main.
+        self.assertEqual(self.wf_text.count("git symbolic-ref HEAD refs/heads/main"), 2)
+
+        if self.wf is not None:
+            # Verify JDK 17 in build-runtimes and JDK 21 in publish-maven remain configured.
+            rt_steps = self.jobs["build-runtimes"]["steps"]
+            self.assertTrue(
+                any(
+                    s.get("uses") == "actions/setup-java@v4" and str(s.get("with", {}).get("java-version")) == "17"
+                    for s in rt_steps
+                )
+            )
+            maven_steps = self.jobs["publish-maven"]["steps"]
+            self.assertTrue(
+                any(
+                    s.get("uses") == "actions/setup-java@v4" and str(s.get("with", {}).get("java-version")) == "21"
+                    for s in maven_steps
+                )
+            )
+            npm_steps = self.jobs["publish-npm"]["steps"]
+            for s in npm_steps:
+                if s.get("uses") == "actions/setup-node@v4":
+                    self.assertNotIn("registry-url", s.get("with", {}))
+
 
 class CheckReleaseVersionsTest(unittest.TestCase):
     def _create_synthetic_repo(self, root: Path, version: str) -> None:
@@ -484,6 +548,47 @@ class CheckReleaseVersionsTest(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 1)
             self.assertIn("MISSING", res.stderr)
+
+    def test_validates_gradle_property_get_or_else_versions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._create_synthetic_repo(root, "0.1.0")
+            (root / "gradle/publish-settings.gradle.kts").write_text(
+                'val wave1Artifacts = linkedMapOf(\n    "nativeview-svg-android" to "packages/modules/svg/android",\n)\n',
+                encoding="utf-8",
+            )
+            (root / "gradle/publish-build.gradle.kts").write_text(
+                'val nvVersion = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")\n',
+                encoding="utf-8",
+            )
+            svg_gradle = root / "packages/modules/svg/android/build.gradle.kts"
+            svg_gradle.parent.mkdir(parents=True, exist_ok=True)
+            svg_gradle.write_text(
+                'version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")\n',
+                encoding="utf-8",
+            )
+
+            ok = subprocess.run(
+                ["python3", str(CHECK_VERSIONS), "--version", "0.1.0", "--repo-root", str(root), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr + ok.stdout)
+            self.assertIn("packages/modules/svg/android/build.gradle.kts", ok.stdout)
+
+            svg_gradle.write_text(
+                'version = providers.gradleProperty("nativeviewVersion").getOrElse("0.0.9")\n',
+                encoding="utf-8",
+            )
+            bad = subprocess.run(
+                ["python3", str(CHECK_VERSIONS), "--version", "0.1.0", "--repo-root", str(root), "--strict"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("packages/modules/svg/android/build.gradle.kts", bad.stderr)
 
 
 class PublishCratesTopoSortTest(unittest.TestCase):
@@ -877,6 +982,8 @@ exit 0
                     env=run_env,
                 )
                 self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+                # Final layer (nativeview-c) must also wait for sparse-index visibility before returning.
+                self.assertIn("[indexed] nativeview-c@0.1.0 is visible in crates.io sparse index.", res.stdout)
                 events = events_log.read_text(encoding="utf-8").splitlines()
                 self.assertEqual(
                     events,
@@ -1288,6 +1395,22 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
         self.assertNotIn("NvSceneReader", smoke_text)
         self.assertIn("-DNV_RUNTIME_SKIP_CARGO=ON", smoke_text)
         self.assertIn(r'sub(/^\*/, "", file)', smoke_text)
+
+    def test_publish_scripts_wait_for_final_layer_visibility(self) -> None:
+        crates_text = PUBLISH_CRATES.read_text(encoding="utf-8")
+        self.assertNotIn('[ $(( idx + 1 )) -lt "$LAYER_COUNT" ]', crates_text)
+        self.assertIn('wait_for_sparse_index "$crate" "$VERSION"', crates_text)
+
+        npm_text = PUBLISH_NPM.read_text(encoding="utf-8")
+        layer2_idx = npm_text.index("# Layer 2:")
+        layer2_tail = npm_text[layer2_idx:]
+        self.assertIn("wait_for_npm_visibility", layer2_tail)
+        for pkg in ("@nativeview/cli", "@nativeview/rn", "@nativeview/nitro-ui"):
+            self.assertIn(f'"{pkg}"', layer2_tail)
+
+        pub_text = PUBLISH_PUB.read_text(encoding="utf-8")
+        self.assertNotIn('[ "$layer_num" -lt 4 ]', pub_text)
+        self.assertIn('wait_for_pub_visibility "$pkg_name" "$VERSION"', pub_text)
 
 
 class ZeroLegacyPrefixTest(unittest.TestCase):

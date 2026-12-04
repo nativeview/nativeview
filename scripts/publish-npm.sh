@@ -769,4 +769,10 @@ build_pack_and_publish "@nativeview/cli" "${REPO_ROOT}/packages/tools/cli-npm" "
 build_pack_and_publish "@nativeview/rn" "${REPO_ROOT}/hosts/rn-kit" "js"
 build_pack_and_publish "@nativeview/nitro-ui" "${REPO_ROOT}/hosts/nitro-ui-kit" "js"
 
+if [ "$DRY_RUN" != "true" ]; then
+  for pkg_name in "@nativeview/cli" "@nativeview/rn" "@nativeview/nitro-ui"; do
+    wait_for_npm_visibility "$pkg_name" "$VERSION"
+  done
+fi
+
 echo "npm publish pipeline complete for version ${VERSION} (tag=${DIST_TAG}, dry_run=${DRY_RUN})."
