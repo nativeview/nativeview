@@ -2,7 +2,7 @@
 // Stored handles are JNI `jobject` global references (`NewGlobalRef` on deliver, `DeleteGlobalRef`
 // in `evict_cb`, `NewLocalRef` inside `nve_image_cache_lookup_retained` under the Rust mutex).
 #include <jni.h>
-#include <nve/host/image_cache_abi.h>
+#include <nve/image/image_cache_abi.h>
 
 #include <cstdint>
 #include <string>

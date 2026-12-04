@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nve_flutter_test_support/nve_flutter_test_support.dart';
 import 'package:nve_standard_flutter/nve_standard_flutter.dart';
 
+final _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
 final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
 final _svgShape = TableShape(SvgTable.key, SvgTable.words, !SvgTable.dense, SvgTable.defaults);
 final _toggleShape = TableShape(ToggleTable.key, ToggleTable.words, !ToggleTable.dense, ToggleTable.defaults);
@@ -59,11 +60,12 @@ NveSceneTree _allComponentsScene() {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
 
-  // Row 1 (y=0..100): canvas (0..50), svg (60..160), toggle (170..250), gauge (260..360)
+  // Row 1 (y=0..100): canvas (0..50), svg (60..160), toggle (170..250), gauge (260..360), image (365..395)
   final canvasNode = b.node(const Rect.fromLTWH(0, 0, 50, 50), parent: root);
   final svgNode = b.node(const Rect.fromLTWH(60, 0, 100, 100), parent: root);
   final toggleNode = b.node(const Rect.fromLTWH(170, 20, 80, 40), parent: root);
   final gaugeNode = b.node(const Rect.fromLTWH(260, 40, 100, 20), parent: root);
+  final imageNode = b.node(const Rect.fromLTWH(365, 10, 30, 30), parent: root);
 
   // Row 2 (y=100..200): progress (0..100), date-text (110..210), chart (220..320), blur split (330..390)
   final progressNode = b.node(const Rect.fromLTWH(0, 140, 100, 20), parent: root);
@@ -82,6 +84,7 @@ NveSceneTree _allComponentsScene() {
     ..pinSlot(_dateTextShape, 26)
     ..pinSlot(_chartShape, 27)
     ..pinSlot(_blurShape, 28)
+    ..pinSlot(_imageShape, 29)
     ..bits(_canvasShape, canvasNode, CanvasTable.drawList, 1)
     ..primarySlot(canvasNode, 21)
     ..bits(_svgShape, svgNode, SvgTable.picture, 2)
@@ -94,6 +97,9 @@ NveSceneTree _allComponentsScene() {
     ..bits(_gaugeShape, gaugeNode, GaugeTable.style, NveGaugeStyle.linear)
     ..optBits(_gaugeShape, gaugeNode, GaugeTable.tint, packRgba(16, 185, 129))
     ..primarySlot(gaugeNode, 24)
+    ..bits(_imageShape, imageNode, ImageTable.src, 4)
+    ..bits(_imageShape, imageNode, ImageTable.fit, NveImageFit.fill)
+    ..primarySlot(imageNode, 29)
     ..f32(_progressShape, progressNode, ProgressTable.value, 60)
     ..f32(_progressShape, progressNode, ProgressTable.total, 100)
     ..optBits(_progressShape, progressNode, ProgressTable.tint, packRgba(37, 99, 235))
@@ -133,13 +139,30 @@ void main() {
     expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
+    final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);
     final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
       1: (CanvasTable.drawListResourceKind, _solidRedDrawList()),
       2: (SvgTable.pictureResourceKind, svgBytes),
       3: (ChartTable.specResourceKind, _barChartSpecBytes()),
+      4: (ImageTable.srcResourceKind, encodeImageBytes(pngBytes)),
     });
 
     final standard = createStandardFlutterScenePainter(nowEpochSeconds: () => 1000);
+    final imagePainter = standard.tablePainters.whereType<NveImageTablePainter>().single;
+    var imageDecoded = 0;
+    imagePainter.repaint.addListener(() => imageDecoded++);
+
+    // First pass triggers async PNG decode; wait for repaint notification, then paint final frame.
+    await rasterizeWithContext(
+      400,
+      200,
+      (pc) => standard.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
+    );
+    for (var i = 0; i < 50 && imageDecoded == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(imageDecoded, 1, reason: 'inline PNG decoded and notified repaint');
+
     final px = await rasterizeWithContext(
       400,
       200,
@@ -155,9 +178,11 @@ void main() {
     expect(pixelAt(px, 400, 230, 40), (255, 255, 255, 255), reason: 'toggle thumb painted');
     // 4. Gauge (80% linear green fill)
     expect(pixelAt(px, 400, 290, 50), (16, 185, 129, 255), reason: 'gauge painted');
-    // 5. Progress (60% blue fill)
+    // 5. Image (real inline PNG decoded and painted at 365..395, 10..40)
+    expect(pixelAt(px, 400, 380, 25), (14, 165, 233, 255), reason: 'image painted decoded PNG pixels');
+    // 6. Progress (60% blue fill)
     expect(pixelAt(px, 400, 30, 150), (37, 99, 235, 255), reason: 'progress painted');
-    // 6. DateText (red date glyphs inside 110..210, 130..162)
+    // 7. DateText (red date glyphs inside 110..210, 130..162)
     var redGlyphPixels = 0;
     for (var y = 130; y < 162; y++) {
       for (var x = 110; x < 210; x++) {
@@ -166,7 +191,7 @@ void main() {
       }
     }
     expect(redGlyphPixels, greaterThan(15), reason: 'date-text painted');
-    // 7. Chart (non-bg series0 bars inside 220..320, 110..190)
+    // 8. Chart (non-bg series0 bars inside 220..320, 110..190)
     final s0 = NveChartPalette.defaultDark.colorRgba(NveChartColorSlot.series0);
     final s0r = s0 & 0xFF, s0g = (s0 >>> 8) & 0xFF, s0b = (s0 >>> 16) & 0xFF;
     var chartSeriesPixels = 0;
@@ -179,12 +204,12 @@ void main() {
       }
     }
     expect(chartSeriesPixels, greaterThan(40), reason: 'chart painted non-bg series0 bars');
-    // 8. Blur (seam at x=360, y=150 blends red & blue)
+    // 9. Blur (seam at x=360, y=150 blends red & blue)
     final seam = pixelAt(px, 400, 360, 150);
     expect(seam.$1, greaterThan(30), reason: 'blur blended red channel: $seam');
     expect(seam.$3, greaterThan(30), reason: 'blur blended blue channel: $seam');
 
-    // Bare backend NveScenePainter renders none of the 8 module capabilities.
+    // Bare backend NveScenePainter renders none of the 9 module capabilities.
     final bare = NveScenePainter();
     final emptyPx = await rasterizeWithContext(
       400,
@@ -194,6 +219,7 @@ void main() {
     expect(pixelAt(emptyPx, 400, 25, 25).$4, 0);
     expect(pixelAt(emptyPx, 400, 190, 40).$4, 0);
     expect(pixelAt(emptyPx, 400, 290, 50).$4, 0);
+    expect(pixelAt(emptyPx, 400, 380, 25).$4, 0, reason: 'bare painter does not paint image');
     expect(pixelAt(emptyPx, 400, 30, 150).$4, 0);
     expect(pixelAt(emptyPx, 400, 270, 150).$4, 0);
     expect(pixelAt(emptyPx, 400, 358, 150), (255, 0, 0, 255), reason: 'bare painter does not blur');

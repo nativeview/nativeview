@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.widget.ImageView
 import dev.nve.android.ManualExecutor
+import dev.nve.host.generated.NveImageCachePolicy
 import dev.nve.mediafit.generated.NveMediaFitValues
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -103,21 +104,32 @@ class NveAndroidBitmapCacheTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun failedDecodeRespectsRetryBackoffUntilCleared() {
+    fun failedDecodeRespectsRetryBackoffAcrossBucketsAndExpiresDeterministically() {
+        var clock = 1_000L
         val gated = ManualExecutor()
-        val cache = NveBitmapCache(32 * 1024 * 1024, gated)
+        val cache = NveBitmapCache(32 * 1024 * 1024, gated) { clock }
         val missing = "file:///nonexistent_nve_test_image.png"
         val fit = NveMediaFitValues.ImageFit.CONTAIN
         cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
         assertEquals(1, gated.submitted)
         gated.settle()
-        // Immediate retry within FAILED_DECODE_RETRY_MS must not enqueue another decode job.
+        // Immediate retry within FAILED_DECODE_RETRY_MS (same or different bucket) must not enqueue.
+        cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
+        cache.lookupOrLoad(null, missing, null, missing, 512, 512, fit, true) {}
+        assertEquals("failure backoff must apply across buckets for the same srcKey", 1, gated.submitted)
+        // Just before expiration: still backed off.
+        clock += NveImageCachePolicy.FAILED_DECODE_RETRY_MS - 1L
         cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
         assertEquals(1, gated.submitted)
-        // Clearing resets backoff so a subsequent load retries.
+        // At expiration: retries deterministically.
+        clock += 1L
+        cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
+        assertEquals("backoff expiration must allow retry", 2, gated.submitted)
+        gated.settle()
+        // Clearing also resets backoff immediately.
         cache.clear()
         cache.lookupOrLoad(null, missing, null, missing, 64, 64, fit, true) {}
-        assertEquals(2, gated.submitted)
+        assertEquals(3, gated.submitted)
     }
 
     @Test

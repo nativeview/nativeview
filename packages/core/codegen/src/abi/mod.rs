@@ -64,6 +64,16 @@ struct CModuleAbi<'a> {
     guard: String,
 }
 
+/// Standalone capability-module Java ABI constants and enum codes generated from `#[derive(NveAbi)]`.
+#[derive(Template)]
+#[template(path = "java/NveModuleAbi.java", escape = "none")]
+struct JavaModuleAbi<'a> {
+    package: &'a str,
+    class: &'a str,
+    has_u64_const: bool,
+    m: &'a ModuleAbiModel<'a>,
+}
+
 macro_rules! templates {
     ($($name:ident: $path:literal => $field:ident: $ty:ty;)*) => {$(
         #[derive(Template)]
@@ -172,6 +182,19 @@ pub fn generate_module_c_abi_header(
     let m = ModuleAbiModel::new(desc)?;
     let guard = format!("NVE_{}_ABI_GENERATED_H", spell::screaming(stem));
     render(&CModuleAbi { m: &m, guard }, relative_path)
+}
+
+/// Renders a standalone capability-module Java ABI constants/enum class from a `#[derive(NveAbi)]`
+/// [`AbiFileDescriptor`].
+pub fn generate_module_java_abi_file(
+    package: &str,
+    class: &str,
+    desc: &AbiFileDescriptor,
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let m = ModuleAbiModel::new(desc)?;
+    let has_u64_const = m.consts().any(|k| k.ty == "u64");
+    render(&JavaModuleAbi { package, class, has_u64_const, m: &m }, relative_path)
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].

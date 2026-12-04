@@ -44,6 +44,14 @@ final class NvePaintContext {
 abstract class NveTablePainter {
   Key64 get tableKey;
   Listenable? get repaint => null;
+  /// Called once per painted frame even when zero rows of [tableKey] are painted, so stateful
+  /// painters can advance per-frame caches and resource version trackers without false gaps.
+  void onFrame(NveSceneTree tree, NveSceneResources? resources) {}
+  /// Optional fallback semantic label for nodes carrying [tableKey] when no explicit
+  /// `Accessibility.label` is set.
+  String? semanticLabel(SceneReader scene, TableReader table, int row, int index) => null;
+  /// Whether nodes carrying [tableKey] expose the Flutter `isImage` semantics flag by default.
+  bool isSemanticImage(SceneReader scene, TableReader table, int row, int index) => false;
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
   void dispose() {}
 }
@@ -58,10 +66,9 @@ abstract interface class NveTableLayerPainter {
 
 /// Retained-free scene painter; keeps only a per-paint text layout cache.
 final class NveScenePainter {
-  NveScenePainter({
-    List<NveTablePainter>? tablePainters,
-    List<NveTableLayerPainter>? layerPainters,
-  })  : _tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
+  NveScenePainter({List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters, bool ownsTablePainters = true})
+      : _ownsTablePainters = ownsTablePainters,
+        _tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
         _layerPainters = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]) {
     _painterDispatch = NveSlotDispatch<NveTablePainter>(_tablePainters, _tablePainterKey);
     _layerDispatch = NveSlotDispatch<NveTableLayerPainter>(_layerPainters, _layerPainterKey);
@@ -76,6 +83,7 @@ final class NveScenePainter {
   /// opacity layers): painting allocates no `Paint` per node or per frame.
   final Paint _fill = Paint();
 
+  final bool _ownsTablePainters;
   List<NveTablePainter> _tablePainters;
   List<NveTableLayerPainter> _layerPainters;
   List<NveTablePainter> get tablePainters => _tablePainters;
@@ -89,18 +97,23 @@ final class NveScenePainter {
   bool get isDisposed => _disposed;
   bool get hasLayerPainters => _layerPainters.isNotEmpty;
 
-  /// Replaces registered module painters in place while keeping cached text layouts and decoded
-  /// images intact. Duplicate `tableKey`s throw [ArgumentError] before mutating state.
+  /// Replaces registered module painters in place while keeping cached text layouts intact.
+  /// Duplicate `tableKey`s throw [ArgumentError] before mutating state. When `ownsTablePainters` is
+  /// `true`, replaced table painters no longer in [tablePainters] are disposed.
   void updatePainters({List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) {
     final nextTable = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]);
     final nextLayer = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]);
     final nextPainterDispatch = NveSlotDispatch<NveTablePainter>(nextTable, _tablePainterKey);
     final nextLayerDispatch = NveSlotDispatch<NveTableLayerPainter>(nextLayer, _layerPainterKey);
+    final prevTable = _tablePainters;
     _tablePainters = nextTable;
     _layerPainters = nextLayer;
     _painterDispatch = nextPainterDispatch;
     _layerDispatch = nextLayerDispatch;
     _slotsResolved = false;
+    if (_ownsTablePainters) {
+      for (final prev in prevTable) { if (!nextTable.any((p) => identical(p, prev))) prev.dispose(); }
+    }
   }
 
   /// Visit marks reused by every paint walk (epoch-stamped, no per-paint allocation).
@@ -126,9 +139,7 @@ final class NveScenePainter {
   bool _slotsResolved = false;
 
   void _ensureSlots(SceneReader s) {
-    if (_slotsResolved && _resolvedEpoch == s.sceneEpoch && _resolvedLayoutHash == s.tableLayoutHash) {
-      return;
-    }
+    if (_slotsResolved && _resolvedEpoch == s.sceneEpoch && _resolvedLayoutHash == s.tableLayoutHash) return;
     _resolvedEpoch = s.sceneEpoch;
     _resolvedLayoutHash = s.tableLayoutHash;
     _slotsResolved = true;
@@ -142,8 +153,7 @@ final class NveScenePainter {
   }
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
-  void paint(Canvas canvas, NveSceneTree tree, Offset origin,
-          {NveSceneResources? resources, String? defaultFontFamily}) =>
+  void paint(Canvas canvas, NveSceneTree tree, Offset origin, {NveSceneResources? resources, String? defaultFontFamily}) =>
       _runPaint(canvas, null, tree, origin, resources, defaultFontFamily);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
@@ -159,18 +169,14 @@ final class NveScenePainter {
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
         final stale = !used.contains(k);
-        if (stale) {
-          p.dispose();
-        }
+        if (stale) p.dispose();
         return stale;
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NveSceneTree tree, Offset origin,
       NveSceneResources? resources, String? defaultFontFamily) {
     final root = tree.root;
-    if (root < 0 || _painting) {
-      return;
-    }
+    if (root < 0 || _painting) return;
     final saveCount = canvas?.getSaveCount();
     _painting = true;
     try {
@@ -185,18 +191,15 @@ final class NveScenePainter {
       _input = _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
       _transform = _transformSlot >= 0 ? s.tableAtSlot(_transformSlot) : null;
       _painterDispatch.bindFrame(s);
-      if (pc != null) {
-        _layerDispatch.bindFrame(s);
-      }
+      if (pc != null) _layerDispatch.bindFrame(s);
+      for (final p in _tablePainters) { p.onFrame(tree, resources); }
       _usedText.clear();
       _usedParagraphs.clear();
       final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
       _node(root, Offset.zero, false, baseStyle);
       final ov = s.overlays;
       for (var k = 0; k < ov.count; k++) {
-        if (ov.hasBackdropScrim(k)) {
-          _canvas.drawRect(tree.rectOf(root).shift(origin), _fill..color = Color(ov.backdropArgb(k)));
-        }
+        if (ov.hasBackdropScrim(k)) _canvas.drawRect(tree.rectOf(root).shift(origin), _fill..color = Color(ov.backdropArgb(k)));
         final ovIdx = s.indexOf(ov.nodeId(k));
         _node(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle);
       }
@@ -204,9 +207,7 @@ final class NveScenePainter {
       _pruneCache(_paragraphs, _usedParagraphs);
     } finally {
       // Balanced canvas even when a malformed scene throws mid-tree; no borrowed reader escapes.
-      if (saveCount != null) {
-        canvas!.restoreToCount(saveCount);
-      }
+      if (saveCount != null) canvas!.restoreToCount(saveCount);
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
       _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _transform = null;
@@ -228,9 +229,7 @@ final class NveScenePainter {
 
   void _node(int index, Offset shift, bool parentHidden, NveTextStyle inherited) {
     final t = _tree, s = t.s;
-    if (!_walk.enter(index) || t.isDisplayNone(index)) {
-      return;
-    }
+    if (!_walk.enter(index) || t.isDisplayNone(index)) return;
     final v = t.visual;
     final vr = s.rowOf(v, index);
     final hidden = vr < 0
@@ -241,9 +240,7 @@ final class NveScenePainter {
             _ => parentHidden,
           };
     final opacity = vr < 0 ? 1.0 : v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0);
-    if (opacity <= 0.001) {
-      return;
-    }
+    if (opacity <= 0.001) return;
     final rect = t.rectOf(index).shift(_origin - shift);
     final tr = s.rowOf(_transform, index);
     final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
@@ -254,25 +251,15 @@ final class NveScenePainter {
       if (!hidden && rect.width > 0 && rect.height > 0) {
         if (vr >= 0) {
           final bg = v!.color(vr, VisualTable.background).packed;
-          if ((bg >>> 24) != 0) {
-            _canvas.drawRRect(rrect, _fill..color = nveColor(bg));
-          }
+          if ((bg >>> 24) != 0) _canvas.drawRRect(rrect, _fill..color = nveColor(bg));
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0) {
-          _boxBorder(v!, vr, rect, radius);
-        }
+        if (vr >= 0) _boxBorder(v!, vr, rect, radius);
       }
       final kids = t.paintOrder(index);
-      if (kids.isEmpty) {
-        return;
-      }
+      if (kids.isEmpty) return;
       final childShift = shift + t.scrollShift(index);
-      void paintKids() {
-        for (final kid in kids) {
-          _node(kid, childShift, hidden, style);
-        }
-      }
+      void paintKids() { for (final kid in kids) { _node(kid, childShift, hidden, style); } }
 
       if (!t.clipsChildren(index)) {
         paintKids();
@@ -290,11 +277,7 @@ final class NveScenePainter {
           ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)),
               (cc, _) => _withContext(cc, paintContent))
           : _withContext(c, paintContent);
-      if (opacity < 0.999) {
-        pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), run);
-      } else {
-        run(pc, Offset.zero);
-      }
+      opacity < 0.999 ? pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), run) : run(pc, Offset.zero);
       return;
     }
 
@@ -304,15 +287,11 @@ final class NveScenePainter {
       saves++;
     }
     if (tr >= 0) {
-      _canvas
-        ..save()
-        ..transform(_matrix(_transform!, tr, rect));
+      _canvas..save()..transform(_matrix(_transform!, tr, rect));
       saves++;
     }
     paintContent();
-    for (; saves > 0; saves--) {
-      _canvas.restore();
-    }
+    for (; saves > 0; saves--) { _canvas.restore(); }
   }
 
   Float64List _matrix(TableReader tf, int row, Rect rect) {
@@ -509,19 +488,13 @@ final class NveScenePainter {
     )..layout(maxWidth: math.max(0.0, width + 0.5));
   }
 
-  /// Releases cached text layouts and disposes registered table painters.
+  /// Releases cached text layouts and (when owned) disposes registered table painters.
   void dispose() {
     _disposed = true;
-    for (final p in _text.values) {
-      p.dispose();
-    }
+    for (final p in _text.values) { p.dispose(); }
     _text.clear();
-    for (final p in _paragraphs.values) {
-      p.dispose();
-    }
+    for (final p in _paragraphs.values) { p.dispose(); }
     _paragraphs.clear();
-    for (final p in _tablePainters) {
-      p.dispose();
-    }
+    if (_ownsTablePainters) { for (final p in _tablePainters) { p.dispose(); } }
   }
 }

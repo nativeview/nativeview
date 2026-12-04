@@ -82,6 +82,7 @@ set(_nve_direct_module_includes
   "${NVE_REPO_ROOT}/packages/modules/system-env/cxx/include/nve/system_env"
   "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include"
   "${NVE_REPO_ROOT}/packages/modules/haptics/cxx/include/nve/haptics"
+  "${NVE_REPO_ROOT}/packages/modules/image/cxx/include"
 )
 
 add_library(nve_android_shell SHARED
@@ -155,6 +156,8 @@ if(NOT ANDROID)
       "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java"
       "${NVE_REPO_ROOT}/packages/modules/media-fit/android/src/main/java/dev/nve/mediafit/generated/NveMediaFitValues.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/ImageSource.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/NveNativeImageCache.java"
+      "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageCacheAbi.java"
       "${NVE_REPO_ROOT}/packages/modules/image/android/src/main/java/dev/nve/modules/image/generated/NveImageTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
@@ -180,7 +183,11 @@ if(NOT ANDROID)
     set_tests_properties(android_events_jni_test PROPERTIES ENVIRONMENT "NVE_MOCK_EVENT_LOG=${_nve_event_log}")
     add_test(NAME android_pair_jni_test
       COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.android.jni.PairJniTest "${NVE_FIXTURES}")
-    set_tests_properties(android_scene_jni_test android_events_jni_test android_pair_jni_test PROPERTIES TIMEOUT 60)
+    add_test(NAME android_image_cache_jni_test
+      COMMAND "${Java_JAVA_EXECUTABLE}" ${_nve_java} dev.nve.modules.image.ImageCacheJniTest)
+    set_tests_properties(
+      android_scene_jni_test android_events_jni_test android_pair_jni_test android_image_cache_jni_test
+      PROPERTIES TIMEOUT 60)
 
     # Direct-FFI Kotlin JNI suite against live `libnve_runtime` v8 (`-Xcheck:jni`).
     add_library(nve_mock_direct_ffi MODULE tests/mock_direct_ffi_app.cpp)

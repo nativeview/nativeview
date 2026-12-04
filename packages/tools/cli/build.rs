@@ -230,12 +230,15 @@ fn main() -> Result<(), String> {
         }
 
         for (header_stem, desc_path) in &c_abi_headers {
+            let header_pascal = to_pascal(header_stem);
             let _ = write!(
                 c_abi_entries,
                 "    RegisteredModuleCAbi {{\n\
                  \x20       cap_dir: {cap_dir:?},\n\
                  \x20       mod_stem: {stem:?},\n\
                  \x20       header_stem: {header_stem:?},\n\
+                 \x20       header_pascal: {header_pascal:?},\n\
+                 \x20       java_package: {java_lit},\n\
                  \x20       desc: &{crate_ident}::{desc_path},\n\
                  \x20   }},\n"
             );
@@ -271,6 +274,8 @@ fn main() -> Result<(), String> {
          \x20   pub cap_dir: &'static str,\n\
          \x20   pub mod_stem: &'static str,\n\
          \x20   pub header_stem: &'static str,\n\
+         \x20   pub header_pascal: &'static str,\n\
+         \x20   pub java_package: Option<&'static str>,\n\
          \x20   pub desc: &'static nve_abi::schema::AbiFileDescriptor,\n\
          }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\

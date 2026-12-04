@@ -19,8 +19,8 @@ public interface NveAndroidNativeViewComponent extends NveAndroidComponent {
     /** Creates and initially binds the native {@link View} for {@code nodeId}. */
     View mount(Context context, int nodeId, int subtag, SceneReader scene, TableReader table, FrameHost host, float density);
 
-    /** Synchronizes a dirty node's existing native {@link View} from {@code table}. */
-    void sync(View view, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density);
+    /** Synchronizes a dirty or full-frame node's existing native {@link View} from {@code table}. */
+    void sync(View view, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density, boolean full);
 
     /** Tears down a removed or detached node's native {@link View}. */
     void unmount(View view, int nodeId);

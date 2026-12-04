@@ -331,7 +331,7 @@ public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         final int id = s.nodeId(i);
         final int compSlot = components.resolveSlot(s, i);
-        if (compSlot >= 0) return NveComponentSync.upsertComponent(this, s, surface, i, id, compSlot);
+        if (compSlot >= 0) return NveComponentSync.upsertComponent(this, s, surface, i, id, compSlot, full);
         final Kind kind = SceneSemantics.kindOf(s, tables, i);
         final int axes = kind == Kind.SCROLL ? tables.scroll.u32(s.rowOf(tables.scroll, i), NveTables.Scroll.AXES) : 0;
         NveViewNode n = nodes.get(id);

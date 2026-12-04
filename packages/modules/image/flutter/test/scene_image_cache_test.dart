@@ -134,6 +134,70 @@ void main() {
       expect(clearedImg.debugDisposed, isTrue);
       expect(clearedDecoded, 0);
       expect(cache.containsKey('res:c'), isFalse);
+
+      // 3. Stale decode returning null or throwing after evict()/clear() must NOT poison _failedUris.
+      for (final useClear in <bool>[false, true]) {
+        for (final failWithThrow in <bool>[false, true]) {
+          final key = 'res:stale_${useClear ? "clear" : "evict"}_${failWithThrow ? "err" : "null"}';
+          final stale = Completer<ui.Image?>();
+          expect(cache.resolveOrRequest(key, decode: () => stale.future), isNull);
+          expect(cache.isInFlight(key), isTrue);
+          if (useClear) {
+            cache.clear();
+          } else {
+            cache.evict(key);
+          }
+          if (failWithThrow) {
+            stale.completeError(StateError('stale decode failed'));
+          } else {
+            stale.complete(null);
+          }
+          await Future<void>.delayed(Duration.zero);
+
+          final retry = Completer<ui.Image?>();
+          var retryDecoded = 0;
+          expect(cache.resolveOrRequest(key, onDecoded: () => retryDecoded++, decode: () => retry.future), isNull);
+          expect(cache.isInFlight(key), isTrue, reason: '$key must not be poisoned in _failedUris');
+          final img = await makeImage(64, 128, 255);
+          retry.complete(img);
+          await Future<void>.delayed(Duration.zero);
+          expect(identical(cache.getCached(key), img), isTrue);
+          expect(retryDecoded, 1);
+        }
+      }
+
+      // 4. Overlapping-generation stale null/throw completion while a newer generation is in-flight
+      //    never clobbers the newer in-flight entry or poisons _failedUris.
+      for (final useClear in <bool>[false, true]) {
+        for (final failWithThrow in <bool>[false, true]) {
+          final key = 'res:overlap_${useClear ? "clear" : "evict"}_${failWithThrow ? "err" : "null"}';
+          final stale = Completer<ui.Image?>();
+          expect(cache.resolveOrRequest(key, decode: () => stale.future), isNull);
+          if (useClear) {
+            cache.clear();
+          } else {
+            cache.evict(key);
+          }
+          final fresh = Completer<ui.Image?>();
+          var freshDecoded = 0;
+          expect(cache.resolveOrRequest(key, onDecoded: () => freshDecoded++, decode: () => fresh.future), isNull);
+          if (failWithThrow) {
+            stale.completeError(StateError('stale overlapping decode failed'));
+          } else {
+            stale.complete(null);
+          }
+          await Future<void>.delayed(Duration.zero);
+          expect(cache.isInFlight(key), isTrue, reason: 'stale completion must not remove newer in-flight entry');
+          expect(freshDecoded, 0);
+
+          final freshImg = await makeImage(32, 192, 96);
+          fresh.complete(freshImg);
+          await Future<void>.delayed(Duration.zero);
+          expect(freshImg.debugDisposed, isFalse);
+          expect(identical(cache.getCached(key), freshImg), isTrue);
+          expect(freshDecoded, 1);
+        }
+      }
     });
 
     test('computes exact cover/contain/fill/none/scaleDown placement geometry via nve_media_fit', () {
@@ -273,6 +337,208 @@ void main() {
       expect(pixelAt(px, 100, 25, 75).$4, 0);
       expect(imagePainter.imageCache.length, 0);
       painter.dispose();
+    });
+
+    test('resolveFilterQuality maps all sampling modes and scale geometries', () {
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.nearest, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.none);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.linear, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.low);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 100, srcH: 100, dstW: 50, dstH: 50), FilterQuality.medium);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.high, srcW: 50, srcH: 50, dstW: 100, dstH: 100), FilterQuality.high);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 64, srcH: 64, dstW: 64, dstH: 64), FilterQuality.none);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 128, srcH: 128, dstW: 64, dstH: 64), FilterQuality.medium);
+      expect(NveImageTablePainter.resolveFilterQuality(NveImageSampling.auto, srcW: 64, srcH: 64, dstW: 128, dstH: 128), FilterQuality.low);
+    });
+
+    testWidgets('tint, ImageFit modes, and rounded radius clipping paint accurately', (tester) async {
+      final whitePng = makeSolidPngBytes(255, 255, 255, width: 10, height: 10);
+      final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        1: (ImageTable.srcResourceKind, _imageSrcBytes(1, whitePng)),
+      });
+      final imagePainter = NveImageTablePainter();
+      final painter = NveScenePainter(tablePainters: <NveTablePainter>[imagePainter]);
+      var decoded = 0;
+      imagePainter.repaint.addListener(() => decoded++);
+
+      await tester.runAsync(() async {
+        // 1. Tint + rounded radius clipping.
+        final b1 = SceneBuilder();
+        final r1 = b1.node(const Rect.fromLTWH(0, 0, 100, 100));
+        final n1 = b1.node(const Rect.fromLTWH(0, 0, 60, 60), parent: r1);
+        b1
+          ..pinSlot(imageShape, 12)
+          ..bits(imageShape, n1, ImageTable.src, 1)
+          ..bits(imageShape, n1, ImageTable.fit, NveImageFit.fill)
+          ..optBits(imageShape, n1, ImageTable.tint, packRgba(255, 0, 0))
+          ..f32(visualShape, n1, VisualTable.borderRadius, 20)
+          ..primarySlot(n1, 12);
+        await rasterize(100, 100, (c) => painter.paint(c, b1.tree(frameId: const Key64(1, 0)), Offset.zero, resources: resources));
+        for (var i = 0; i < 50 && decoded == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final px1 = await rasterize(100, 100, (c) => painter.paint(c, b1.tree(frameId: const Key64(1, 0)), Offset.zero, resources: resources));
+        expect(pixelAt(px1, 100, 30, 30), (255, 0, 0, 255), reason: 'tint applies srcIn color filter');
+        expect(pixelAt(px1, 100, 1, 1).$4, 0, reason: 'rounded radius clips corner pixels');
+
+        // 2. Contain (10x10 inside 80x40 -> centered 40x40 at x=20..60) vs none (centered 10x10 at x=35..45, y=15..25).
+        for (final (frame, fit, inside, outside) in <(int, int, (int, int), (int, int))>[
+          (2, NveImageFit.contain, (40, 20), (5, 20)),
+          (3, NveImageFit.none, (40, 20), (25, 20)),
+          (4, NveImageFit.scaleDown, (40, 20), (25, 20)),
+          (5, NveImageFit.cover, (5, 20), (90, 20)),
+        ]) {
+          final bf = SceneBuilder();
+          final rf = bf.node(const Rect.fromLTWH(0, 0, 100, 100));
+          final nf = bf.node(const Rect.fromLTWH(0, 0, 80, 40), parent: rf);
+          bf
+            ..pinSlot(imageShape, 12)
+            ..bits(imageShape, nf, ImageTable.src, 1)
+            ..bits(imageShape, nf, ImageTable.fit, fit)
+            ..primarySlot(nf, 12);
+          final pxf = await rasterize(100, 100, (c) => painter.paint(c, bf.tree(frameId: Key64(frame, 0)), Offset.zero, resources: resources));
+          expect(pixelAt(pxf, 100, inside.$1, inside.$2), (255, 255, 255, 255), reason: 'fit=$fit paints inside');
+          expect(pixelAt(pxf, 100, outside.$1, outside.$2).$4, 0, reason: 'fit=$fit leaves outside transparent');
+        }
+      });
+      painter.dispose();
+    });
+
+    testWidgets('zero-image frames preserve cache and multiple observers + sessions stay isolated', (tester) async {
+      final blue = makeSolidPngBytes(0, 0, 255, width: 4, height: 4);
+      final green = makeSolidPngBytes(0, 255, 0, width: 4, height: 4);
+      final sharedCache = NveSceneImageCache();
+
+      SceneBuilder imgScene() {
+        final b = SceneBuilder();
+        final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+        final n = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
+        b
+          ..pinSlot(imageShape, 12)
+          ..bits(imageShape, n, ImageTable.src, 9)
+          ..bits(imageShape, n, ImageTable.fit, NveImageFit.fill)
+          ..primarySlot(n, 12);
+        return b;
+      }
+
+      SceneBuilder emptyScene() {
+        final b = SceneBuilder();
+        b.node(const Rect.fromLTWH(0, 0, 100, 100));
+        return b;
+      }
+
+      final sessionA = InMemorySceneResources(<int, (Key64, Uint8List)>{9: (ImageTable.srcResourceKind, _imageSrcBytes(1, blue))});
+      final sessionB = InMemorySceneResources(<int, (Key64, Uint8List)>{9: (ImageTable.srcResourceKind, _imageSrcBytes(1, green))});
+      final p1 = NveImageTablePainter(sharedCache);
+      final p2 = NveImageTablePainter();
+      final sceneA = NveScenePainter(tablePainters: <NveTablePainter>[p1], ownsTablePainters: false);
+      final sceneB = NveScenePainter(tablePainters: <NveTablePainter>[p2]);
+      var dec1 = 0, dec2 = 0;
+      p1.repaint.addListener(() => dec1++);
+      p2.repaint.addListener(() => dec2++);
+
+      await tester.runAsync(() async {
+        // Multi-session isolation: same cache, same resource id 9, two sessions never collide.
+        await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(1, 0)), Offset.zero, resources: sessionA));
+        await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(1, 0)), Offset.zero, resources: sessionB));
+        for (var i = 0; i < 50 && dec1 < 2; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(sharedCache.length, 2, reason: 'distinct sessions get distinct version keys');
+        final pxA = await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(1, 0)), Offset.zero, resources: sessionA));
+        final pxB = await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(1, 0)), Offset.zero, resources: sessionB));
+        expect(pixelAt(pxA, 100, 20, 20), _blue);
+        expect(pixelAt(pxB, 100, 20, 20), _green);
+
+        // Zero-image frame 2 between frame 1 and frame 3 must NOT evict sessionA's cached decode.
+        final decBeforeGap = dec1;
+        await rasterize(100, 100, (c) => sceneA.paint(c, emptyScene().tree(frameId: const Key64(2, 0)), Offset.zero, resources: sessionA));
+        expect(sharedCache.length, 2, reason: 'onFrame observes 0-image frame without evicting');
+        final pxA3 = await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(3, 0)), Offset.zero, resources: sessionA));
+        expect(pixelAt(pxA3, 100, 20, 20), _blue);
+        expect(dec1, decBeforeGap, reason: 'no spurious re-decode after 0-image frame');
+
+        // Multi-observer isolation: p2 observes the same sessionA independently and both receive dirty retirement.
+        await rasterize(100, 100, (c) => sceneB.paint(c, imgScene().tree(frameId: const Key64(3, 0)), Offset.zero, resources: sessionA));
+        for (var i = 0; i < 50 && dec2 == 0; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(p2.imageCache.length, 1);
+        sessionA.map[9] = (ImageTable.srcResourceKind, _imageSrcBytes(1, green));
+        await rasterize(100, 100, (c) => sceneA.paint(c, imgScene().tree(frameId: const Key64(4, 0), dirtyResources: const [9]), Offset.zero, resources: sessionA));
+        await rasterize(100, 100, (c) => sceneB.paint(c, imgScene().tree(frameId: const Key64(4, 0), dirtyResources: const [9]), Offset.zero, resources: sessionA));
+        for (var i = 0; i < 50 && dec2 < 2; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        final pxB4 = await rasterize(100, 100, (c) => sceneB.paint(c, imgScene().tree(frameId: const Key64(4, 0)), Offset.zero, resources: sessionA));
+        expect(pixelAt(pxB4, 100, 20, 20), _green, reason: 'second observer independently evicted stale version');
+      });
+
+      // Dispose semantics: caller-supplied cache survives painter.dispose(); owned cache is disposed.
+      p1.dispose();
+      expect(sharedCache.length, greaterThan(0), reason: 'caller-supplied cache is not disposed by painter');
+      sceneA.dispose();
+      sceneB.dispose();
+      expect(p2.imageCache.length, 0, reason: 'owned cache disposed with painter');
+      sharedCache.dispose();
+    });
+
+    test('dispose safely ignores late async decode notifications', () async {
+      final cache = NveSceneImageCache();
+      addTearDown(cache.dispose);
+      final completer = Completer<ui.Image?>();
+      final painter = NveImageTablePainter(cache);
+      var notified = 0;
+      painter.repaint.addListener(() => notified++);
+      expect(cache.resolveOrRequest('late:key', onDecoded: () {
+        // Trigger painter's callback path via real URI resolve before dispose.
+      }, decode: () => completer.future), isNull);
+
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 40, 40));
+      final img = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
+      b
+        ..pinSlot(imageShape, 12)
+        ..bits(imageShape, img, ImageTable.src, 7)
+        ..primarySlot(img, 12);
+      final png = makeSolidPngBytes(255, 0, 0, width: 4, height: 4);
+      final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
+        7: (ImageTable.srcResourceKind, _imageSrcBytes(1, png)),
+      });
+      final scenePainter = NveScenePainter(tablePainters: <NveTablePainter>[painter]);
+      await rasterize(40, 40, (c) => scenePainter.paint(c, b.tree(), Offset.zero, resources: resources));
+      // Dispose immediately while decode is in flight; late completion must not throw.
+      scenePainter.dispose();
+      completer.complete(null);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(notified, 0);
+    });
+
+    test('NveCanvasSemanticsAssembler exposes Image.alt and isImage with Accessibility.label override', () {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
+      final altImg = b.node(const Rect.fromLTWH(0, 0, 40, 40), parent: root);
+      final ariaImg = b.node(const Rect.fromLTWH(50, 0, 40, 40), parent: root);
+      final decorativeImg = b.node(const Rect.fromLTWH(100, 0, 40, 40), parent: root);
+      b
+        ..pinSlot(imageShape, 12)
+        ..str(imageShape, altImg, ImageTable.alt, 'Hero banner')
+        ..str(imageShape, ariaImg, ImageTable.alt, 'Fallback alt')
+        ..str(a11yShape, ariaImg, AccessibilityTable.label, 'Explicit aria')
+        ..str(imageShape, decorativeImg, ImageTable.alt, 'Hidden ornament')
+        ..optBits(a11yShape, decorativeImg, AccessibilityTable.role, NveAriaRole.presentation);
+      final imgPainter = NveImageTablePainter();
+      addTearDown(imgPainter.dispose);
+      final asm = NveCanvasSemanticsAssembler();
+      final nodes = asm.build(
+        b.tree(),
+        const Rect.fromLTWH(0, 0, 200, 200),
+        (_, __) {},
+        tablePainters: <NveTablePainter>[imgPainter],
+      );
+      final byLabel = <String, SemanticsData>{for (final n in nodes) n.getSemanticsData().label: n.getSemanticsData()};
+      expect(byLabel.keys, <String>['Hero banner', 'Explicit aria']);
+      expect(byLabel['Hero banner']!.flagsCollection.isImage, isTrue);
+      expect(byLabel['Explicit aria']!.flagsCollection.isImage, isTrue);
     });
   });
 }

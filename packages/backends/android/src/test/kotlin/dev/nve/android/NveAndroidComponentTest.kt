@@ -459,7 +459,7 @@ class NveAndroidComponentTest : RendererTestBase() {
                 setOnClickListener { nativeClicks++ }
             }
 
-            override fun sync(view: View, nodeId: Int, scene: SceneReader, table: TableReader, host: FrameHost, density: Float) {}
+            override fun sync(view: View, nodeId: Int, scene: SceneReader, table: TableReader, host: FrameHost, density: Float, full: Boolean) {}
             override fun unmount(view: View, nodeId: Int) {}
         }
         renderer.registerComponent(comp)
@@ -524,7 +524,7 @@ class NveAndroidComponentTest : RendererTestBase() {
                 return FrameLayout(context).apply { tag = "native-$subtag" }
             }
 
-            override fun sync(view: View, nodeId: Int, scene: SceneReader, table: TableReader, host: FrameHost, density: Float) {
+            override fun sync(view: View, nodeId: Int, scene: SceneReader, table: TableReader, host: FrameHost, density: Float, full: Boolean) {
                 log.add("sync:$nodeId")
             }
 

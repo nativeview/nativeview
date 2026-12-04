@@ -8,7 +8,6 @@ import dev.nve.host.PackedTable
 import dev.nve.host.SceneReader
 import dev.nve.host.generated.NveTables
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /**
  * Packed runtime frames for JVM tests over [PackedSceneBuilder] (the JNI layout, incl. the sparse
@@ -139,13 +138,3 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
 /** True when this `NVEV` v2 batch holds `(table, event)` at [index]. */
 fun EventRingReader.isEvent(table: Key64, event: Int, index: Int = 0): Boolean =
     count() > index && table(index) == table && event(index) == event
-
-/** `ImageSource` `FlatResource` wire bytes (`u32 tag | u32 length | payload zero-padded to 4 B`). */
-fun imageSourceBytes(tag: Int, payload: ByteArray): ByteBuffer {
-    val padded = (payload.size + 3) and 3.inv()
-    return ByteBuffer.allocateDirect(8 + padded).order(ByteOrder.LITTLE_ENDIAN).apply {
-        putInt(tag).putInt(payload.size).put(payload)
-        repeat(padded - payload.size) { put(0.toByte()) }
-        flip()
-    }
-}

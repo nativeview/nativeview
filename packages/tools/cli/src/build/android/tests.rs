@@ -321,6 +321,9 @@ android = "compose"
 
     let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false);
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/backends/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/image/android\") { name = \"nve-image-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/image/compose\") { name = \"nve-image-compose\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/media-fit/android\") { name = \"nve-media-fit-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/android\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/android\")"));

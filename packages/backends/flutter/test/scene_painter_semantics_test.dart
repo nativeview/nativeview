@@ -359,6 +359,24 @@ void main() {
       recorder.endRecording().dispose();
     });
 
+    test('updatePainters and dispose follow consistent table painter ownership', () {
+      final log = <String>[];
+      final a = _RecordingPainter('a', log);
+      final b = _RecordingPainter('b', log);
+      final c = _RecordingPainter('c', log);
+      final owned = NveScenePainter(tablePainters: <NveTablePainter>[a, b]);
+      owned.updatePainters(tablePainters: <NveTablePainter>[b, c]);
+      expect(log, <String>['dispose:a'], reason: 'replaced painter disposed; retained painter kept');
+      owned.dispose();
+      expect(log, <String>['dispose:a', 'dispose:b', 'dispose:c']);
+
+      log.clear();
+      final borrowed = NveScenePainter(tablePainters: <NveTablePainter>[a], ownsTablePainters: false);
+      borrowed.updatePainters(tablePainters: <NveTablePainter>[b]);
+      borrowed.dispose();
+      expect(log, isEmpty, reason: 'caller-owned table painters are never disposed by NveScenePainter');
+    });
+
   });
 
   group('NveCanvasSemanticsAssembler', () {
@@ -446,6 +464,11 @@ final class _RecordingPainter extends NveTablePainter {
     if (fill case final c?) {
       ctx.canvas.drawRect(rect, Paint()..color = nveColor(c));
     }
+  }
+
+  @override
+  void dispose() {
+    log.add('dispose:$label');
   }
 }
 

@@ -6,6 +6,7 @@ library;
 import 'package:flutter/rendering.dart';
 import 'package:nve_host/nve_host.dart';
 
+import 'scene_painter.dart';
 import 'scene_tree.dart';
 
 final class NveCanvasSemanticsAssembler {
@@ -16,10 +17,11 @@ final class NveCanvasSemanticsAssembler {
 
   /// Children of the canvas semantics node in paint order; [onTap] receives the raw `NodeId`
   /// and its on-screen center.
-  List<SemanticsNode> build(NveSceneTree tree, Rect surface, void Function(int nodeId, Offset center) onTap) {
+  List<SemanticsNode> build(NveSceneTree tree, Rect surface, void Function(int nodeId, Offset center) onTap,
+      {List<NveTablePainter> tablePainters = const <NveTablePainter>[]}) {
     final out = <SemanticsNode>[];
     final live = <int>{};
-    final collector = _Collector(tree, _nodes, live, out, onTap);
+    final collector = _Collector(tree, _nodes, live, out, onTap, tablePainters);
     final w = tree.walk(_walk);
     final s = tree.s;
     // Everything beneath the runtime's `topmost_modal` fact is inert: hidden from accessibility
@@ -40,10 +42,11 @@ final class NveCanvasSemanticsAssembler {
 }
 
 final class _Collector {
-  _Collector(this.t, this.cache, this.live, this.out, this.onTap)
+  _Collector(this.t, this.cache, this.live, this.out, this.onTap, List<NveTablePainter> painters)
       : a11y = t.s.findTable(AccessibilityTable.key),
         text = t.s.findTable(TextTable.key),
-        input = t.s.findTable(TextInputTable.key);
+        input = t.s.findTable(TextInputTable.key),
+        boundPainters = [for (final p in painters) if (t.s.findTable(p.tableKey) case final tbl?) (p, tbl)];
 
   final NveSceneTree t;
   final Map<int, SemanticsNode> cache;
@@ -51,6 +54,7 @@ final class _Collector {
   final List<SemanticsNode> out;
   final void Function(int nodeId, Offset center) onTap;
   final TableReader? a11y, text, input;
+  final List<(NveTablePainter, TableReader)> boundPainters;
 
   SceneReader get s => t.s;
 
@@ -94,7 +98,7 @@ final class _Collector {
     final ir = s.rowOf(input, index);
     final tr = s.rowOf(text, index);
     final pressable = t.eventMask(index) & NveInteractionEventSet.press != 0;
-    final isImage = role == NveAriaRole.image;
+    var isImage = role == NveAriaRole.image;
     String a11yStr(FieldSpec f) => ar >= 0 ? s.str(a11y!, ar, f) : '';
     var label = a11yStr(AccessibilityTable.label);
     var value = a11yStr(AccessibilityTable.valueText);
@@ -113,6 +117,12 @@ final class _Collector {
       } else if (tr >= 0) {
         label = s.str(text!, tr, TextTable.text);
       }
+    }
+    for (final (painter, table) in boundPainters) {
+      final row = s.rowOf(table, index);
+      if (row < 0) continue;
+      if (!isImage && painter.isSemanticImage(s, table, row, index)) isImage = true;
+      if (label.isEmpty) label = painter.semanticLabel(s, table, row, index) ?? '';
     }
     if (label.isEmpty && value.isEmpty && hint.isEmpty && !pressable && ar < 0 && !isImage) {
       return;

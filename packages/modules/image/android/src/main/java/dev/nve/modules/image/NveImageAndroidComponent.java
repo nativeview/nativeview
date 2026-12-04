@@ -20,6 +20,7 @@ import dev.nve.modules.image.generated.NveImageTables;
 public final class NveImageAndroidComponent implements NveAndroidNativeViewComponent {
     private final NveBitmapCache cache;
     private NveResourceViews resources;
+    private Runnable unregisterCallbacks;
 
     public NveImageAndroidComponent() {
         this(NveBitmapCache.shared());
@@ -55,9 +56,10 @@ public final class NveImageAndroidComponent implements NveAndroidNativeViewCompo
             SceneReader scene,
             TableReader table,
             FrameHost host,
-            float density) {
+            float density,
+            boolean full) {
         if (view instanceof ImageView) {
-            ensureResources(view.getContext()).sync(nodeId, (ImageView) view, scene, table, host, density);
+            ensureResources(view.getContext()).sync(nodeId, (ImageView) view, scene, table, host, density, full);
         }
     }
 
@@ -84,12 +86,21 @@ public final class NveImageAndroidComponent implements NveAndroidNativeViewCompo
     public void clear() {
         if (resources != null) {
             resources.clear();
+            resources = null;
+        }
+        if (unregisterCallbacks != null) {
+            final Runnable r = unregisterCallbacks;
+            unregisterCallbacks = null;
+            r.run();
         }
     }
 
     private NveResourceViews ensureResources(Context context) {
         if (resources == null) {
             resources = new NveResourceViews(context, cache);
+            if (context != null) {
+                unregisterCallbacks = cache.registerComponentCallbacks(context);
+            }
         }
         return resources;
     }

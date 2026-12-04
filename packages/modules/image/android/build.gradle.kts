@@ -28,6 +28,10 @@ android {
         buildConfig = false
     }
 
+    testFixtures {
+        enable = true
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true

@@ -300,10 +300,10 @@ fn discovered_catalog(out_root: &Path) -> Result<nve_codegen::ModuleCatalog, Str
         .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
 }
 
-/// Standalone C11/C++20 module ABI headers generated from `#[derive(NveAbi)]` descriptors declared
-/// under `[package.metadata.nve.c_abi_headers]`.
+/// Standalone C11/C++20 (and Java when `java_package` is set) module ABI files generated from
+/// `#[derive(NveAbi)]` descriptors declared under `[package.metadata.nve.c_abi_headers]`.
 fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
-    let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len());
+    let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len() * 2);
     for entry in REGISTERED_MODULE_C_ABI {
         out.push(nve_codegen::generate_module_c_abi_header(
             entry.desc,
@@ -313,6 +313,18 @@ fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::
                 entry.cap_dir, entry.mod_stem, entry.header_stem
             ),
         )?);
+        if let Some(java_pkg) = entry.java_package {
+            let pkg_path = java_pkg.replace('.', "/");
+            out.push(nve_codegen::generate_module_java_abi_file(
+                &format!("{java_pkg}.generated"),
+                &format!("Nve{}Abi", entry.header_pascal),
+                entry.desc,
+                format!(
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Abi.java",
+                    entry.cap_dir, entry.header_pascal
+                ),
+            )?);
+        }
     }
     Ok(out)
 }

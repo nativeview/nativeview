@@ -6,16 +6,6 @@ package dev.nve.modules.image;
  * loaded (e.g. pure-JVM unit tests).
  */
 final class NveNativeImageCache {
-    static final int STATUS_MISS = 0;
-    static final int STATUS_HIT = 1;
-    static final int STATUS_IN_FLIGHT = 2;
-    static final int STATUS_FAILED_BACKOFF = 3;
-    static final int STATUS_INVALID = 4;
-
-    static final int PRESSURE_MODERATE = 1;
-    static final int PRESSURE_BACKGROUND = 2;
-    static final int PRESSURE_CRITICAL = 3;
-
     private NveNativeImageCache() {}
 
     static long tryCreate(int maxEntries, long maxBytes) {

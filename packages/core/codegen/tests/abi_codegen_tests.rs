@@ -90,8 +90,8 @@ fn templates_are_lf_only_and_under_650_lines() {
             path.display()
         );
     }
-    // 44 host ABI/table/shared-value/codec templates + 15 `export_pkg/` package/manifest/anchor templates.
-    assert_eq!(files.len(), 59, "one template per generated file");
+    // 45 host ABI/table/shared-value/codec templates + 15 `export_pkg/` package/manifest/anchor templates.
+    assert_eq!(files.len(), 60, "one template per generated file");
 }
 
 #[test]

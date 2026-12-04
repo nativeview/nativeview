@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -51,6 +52,7 @@ sealed interface NveImageSourceData {
 data class NveImageSnapshot(
     val source: NveImageSourceData?,
     val fit: Int = NveMediaFitValues.ImageFit.COVER,
+    val sampling: Int = NveMediaFitValues.ImageSampling.AUTO,
     val alt: String = "",
     val tint: Int? = null,
     override val resourceId: Int = 0,
@@ -83,13 +85,21 @@ class NveImageComposeComponent(
             decodeSource(resources.resource(resId))
         }
         val fit = table.u32(row, NveImageTables.Image.FIT)
+        val sampling = table.u32(row, NveImageTables.Image.SAMPLING)
         val alt = scene.text(table, row, NveImageTables.Image.ALT)
         val tint = if (table.isPresent(row, NveImageTables.Image.TINT)) {
             table.color(row, NveImageTables.Image.TINT)
         } else {
             null
         }
-        return NveImageSnapshot(source = source, fit = fit, alt = alt, tint = tint, resourceId = resId)
+        return NveImageSnapshot(
+            source = source,
+            fit = fit,
+            sampling = sampling,
+            alt = alt,
+            tint = tint,
+            resourceId = resId,
+        )
     }
 
     @Composable
@@ -116,10 +126,14 @@ class NveImageComposeComponent(
         val fit = img.fit
         val bytes = (source as? NveImageSourceData.Encoded)?.bytes?.bytes
         val url = (source as? NveImageSourceData.Url)?.url
-        val key = bytes?.let { NveBitmapCache.encodedKey(img.resourceId, it) } ?: url.orEmpty()
+        val key = remember(img.resourceId, source) {
+            bytes?.let { NveBitmapCache.encodedKey(img.resourceId, it) } ?: url.orEmpty()
+        }
         val resolved = rememberKeyedBitmap(
             key = key,
             bucket = NveBitmapCache.requestedBucket(reqW, reqH, fit),
+            fit = fit,
+            cache = cache,
             sync = { cache.peekOrDecodeTiny(appContext, key, bytes, url, reqW, reqH, fit) },
             load = { cache.awaitBitmap(appContext, key, bytes, url, reqW, reqH, fit) },
         )
@@ -127,14 +141,16 @@ class NveImageComposeComponent(
             Box(modifier)
             return
         }
+        val imageBitmap = remember(resolved) { resolved.asImageBitmap() }
         val colorFilter = img.tint?.let { ColorFilter.tint(Color(Rgba.toArgb(it)), BlendMode.SrcIn) }
         val desc = if (node.semantics.label.isEmpty() && img.alt.isNotEmpty()) img.alt else null
         Image(
-            bitmap = resolved.asImageBitmap(),
+            bitmap = imageBitmap,
             contentDescription = desc,
             modifier = modifier,
             contentScale = contentScale(fit),
             colorFilter = colorFilter,
+            filterQuality = filterQuality(img.sampling, resolved.width, resolved.height, reqW, reqH),
         )
     }
 
@@ -159,11 +175,13 @@ class NveImageComposeComponent(
 internal fun rememberKeyedBitmap(
     key: String,
     bucket: Int,
+    fit: Int,
+    cache: NveBitmapCache,
     sync: () -> Bitmap?,
     load: suspend () -> Bitmap?,
 ): Bitmap? {
-    val initial = remember(key, bucket) { sync() }
-    val latest by produceState<Pair<String, Bitmap?>?>(initialValue = null, key, bucket) {
+    val initial = remember(key, bucket, fit, cache) { sync() }
+    val latest by produceState<Pair<String, Bitmap?>?>(initialValue = null, key, bucket, fit, cache) {
         value = key to (initial ?: load())
     }
     return initial ?: latest?.takeIf { it.first == key }?.second
@@ -200,4 +218,24 @@ internal fun contentScale(fit: Int): ContentScale = when (fit) {
     NveMediaFitValues.ImageFit.NONE -> ContentScale.None
     NveMediaFitValues.ImageFit.SCALE_DOWN -> ContentScale.Inside
     else -> ContentScale.Crop
+}
+
+internal fun filterQuality(sampling: Int, srcW: Int, srcH: Int, dstW: Int, dstH: Int): FilterQuality {
+    val isExact = dstW > 0 && dstH > 0 && srcW == dstW && srcH == dstH
+    val isMinifying = dstW > 0 && dstH > 0 && (dstW < srcW || dstH < srcH)
+    return when (sampling) {
+        NveMediaFitValues.ImageSampling.NEAREST -> FilterQuality.None
+        NveMediaFitValues.ImageSampling.LINEAR -> FilterQuality.Low
+        NveMediaFitValues.ImageSampling.HIGH -> when {
+            isExact -> FilterQuality.None
+            isMinifying -> FilterQuality.Medium
+            else -> FilterQuality.High
+        }
+        else -> when {
+            dstW <= 0 || dstH <= 0 -> FilterQuality.Medium
+            isExact -> FilterQuality.None
+            isMinifying -> FilterQuality.Medium
+            else -> FilterQuality.Low
+        }
+    }
 }

@@ -193,26 +193,33 @@ class RenderNveCanvas extends RenderBox {
   }
 
   /// Atomically updates the active painter configuration; owned painters update [tablePainters] /
-  /// [layerPainters] in place without discarding cached text layouts or decoded GPU images.
+  /// [layerPainters] in place without discarding cached text layouts.
   void configurePainter({NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) {
     assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
     final hadLayers = _painter.hasLayerPainters;
     if (painter == null && _ownsPainter) {
-      if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) { return; }
+      if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) return;
       final prevTables = _painter.tablePainters, prevLayers = _painter.layerPainters;
-      _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindRepaintsFor(prevTables, prevLayers, false); _bindRepaints(true); }
+      if (attached) _bindRepaintsFor(prevTables, prevLayers, false);
+      try {
+        _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
+      } catch (_) {
+        if (attached) _bindRepaintsFor(prevTables, prevLayers, true);
+        rethrow;
+      }
+      if (attached) _bindRepaints(true);
     } else {
-      if (painter != null && identical(painter, _painter)) { return; }
+      if (painter != null && identical(painter, _painter)) return;
       final next = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters);
-      if (attached) { _bindRepaints(false); }
-      if (_ownsPainter) { _painter.dispose(); }
+      if (attached) _bindRepaints(false);
+      if (_ownsPainter) _painter.dispose();
       _painter = next;
       _ownsPainter = painter == null;
-      if (attached) { _bindRepaints(true); }
+      if (attached) _bindRepaints(true);
     }
-    if (_painter.hasLayerPainters != hadLayers) { markNeedsCompositingBitsUpdate(); }
+    if (_painter.hasLayerPainters != hadLayers) markNeedsCompositingBitsUpdate();
     markNeedsPaint();
+    markNeedsSemanticsUpdate();
   }
 
   void _bindRepaints(bool listen) => _bindRepaintsFor(_painter.tablePainters, _painter.layerPainters, listen);
@@ -408,9 +415,9 @@ class RenderNveCanvas extends RenderBox {
     final c = _controller;
     final built = c.isDisposed
         ? const <SemanticsNode>[]
-        : c.withTree((tree) => _semantics.build(tree, Offset.zero & size, (id, center) {
-              c.dispatch([RuntimeEvent.press(id, center.dx, center.dy)]);
-            }));
+        : c.withTree((tree) => _semantics.build(tree, Offset.zero & size,
+              (id, center) => c.dispatch([RuntimeEvent.press(id, center.dx, center.dy)]),
+              tablePainters: _painter.tablePainters));
     node.updateWith(config: config, childrenInInversePaintOrder: [...children, ...built.reversed]);
   }
 }

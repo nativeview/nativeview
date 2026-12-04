@@ -24,15 +24,41 @@ final class NveImageTablePainter extends NveTablePainter {
   final NveSceneImageCache imageCache;
   final bool _ownsCache;
   final ChangeNotifier _repaint = ChangeNotifier();
+  final Paint _paint = Paint()..isAntiAlias = true;
+  final Expando<ResourceVersions> _versionsByResources = Expando<ResourceVersions>('NveImageTablePainter.versions');
   bool _disposed = false;
 
   static String _inlineKey(int version) => 'nve-res:$version';
+
+  ResourceVersions _versionsFor(NveSceneResources resources) =>
+      _versionsByResources[resources] ??= ResourceVersions();
 
   @override
   Key64 get tableKey => ImageTable.key;
 
   @override
   Listenable get repaint => _repaint;
+
+  @override
+  void onFrame(NveSceneTree tree, NveSceneResources? resources) {
+    if (resources == null) return;
+    final s = tree.s;
+    _versionsFor(resources).observe(
+      s.sceneEpoch,
+      s.frameId,
+      s.dirtyResources,
+      onRetired: (v) => imageCache.evict(_inlineKey(v)),
+    );
+  }
+
+  @override
+  String? semanticLabel(SceneReader scene, TableReader table, int row, int index) {
+    final alt = scene.str(table, row, ImageTable.alt);
+    return alt.isEmpty ? null : alt;
+  }
+
+  @override
+  bool isSemanticImage(SceneReader scene, TableReader table, int row, int index) => true;
 
   void _notifyDecoded() {
     if (!_disposed) {
@@ -66,7 +92,8 @@ final class NveImageTablePainter extends NveTablePainter {
       return;
     }
     final s = ctx.tree.s;
-    resources.versions.observe(
+    final versions = _versionsFor(resources);
+    versions.observe(
       s.sceneEpoch,
       s.frameId,
       s.dirtyResources,
@@ -78,7 +105,7 @@ final class NveImageTablePainter extends NveTablePainter {
       NveImageUrl(:final uri) => imageCache.resolveOrRequest(uri, onDecoded: _notifyDecoded),
       NveImageBytes(:final bytes) when bytes.isEmpty => null,
       NveImageBytes(:final bytes) => imageCache.resolveOrRequest(
-          _inlineKey(resources.versions.versionOf(id)),
+          _inlineKey(versions.versionOf(id)),
           onDecoded: _notifyDecoded,
           decode: () => NveSceneImageCache.decodeEncodedBytes(Uint8List.fromList(bytes)),
         ),
@@ -111,7 +138,7 @@ final class NveImageTablePainter extends NveTablePainter {
       placement.dstRect.width,
       placement.dstRect.height,
     );
-    final paint = Paint()
+    _paint
       ..filterQuality = resolveFilterQuality(
         table.enumValue(row, ImageTable.sampling),
         srcW: srcRect.width,
@@ -119,17 +146,17 @@ final class NveImageTablePainter extends NveTablePainter {
         dstW: dstRect.width,
         dstH: dstRect.height,
       )
-      ..isAntiAlias = true;
-    if (table.optColor(row, ImageTable.tint) case final tint?) {
-      paint.colorFilter = ColorFilter.mode(nveColor(tint.packed), BlendMode.srcIn);
-    }
+      ..colorFilter = switch (table.optColor(row, ImageTable.tint)) {
+        final tint? => ColorFilter.mode(nveColor(tint.packed), BlendMode.srcIn),
+        null => null,
+      };
     ctx.canvas.save();
     if (radius > 0.0) {
       ctx.canvas.clipRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
     } else {
       ctx.canvas.clipRect(rect);
     }
-    ctx.canvas.drawImageRect(img, srcRect, dstRect, paint);
+    ctx.canvas.drawImageRect(img, srcRect, dstRect, _paint);
     ctx.canvas.restore();
   }
 

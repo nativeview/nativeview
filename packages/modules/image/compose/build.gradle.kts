@@ -57,6 +57,7 @@ dependencies {
 
     testImplementation(testFixtures("dev.nve:nve-host-java"))
     testImplementation(testFixtures("dev.nve:nve-backend-android"))
+    testImplementation(testFixtures("dev.nve:nve-image-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 

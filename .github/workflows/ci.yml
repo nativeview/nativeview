@@ -291,6 +291,7 @@ jobs:
           ./packages/backends/compose/gradlew -p packages/modules/charts/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/widgets/android testDebugUnitTest --no-daemon --console=plain
           ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain
 
   macos:

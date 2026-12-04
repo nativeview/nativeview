@@ -9,6 +9,7 @@ import dev.nve.host.FrameHost;
 import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
+import dev.nve.host.generated.NveTables;
 import dev.nve.mediafit.generated.NveMediaFitValues;
 import dev.nve.modules.image.generated.NveImageTables;
 
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
@@ -37,6 +39,9 @@ final class NveResourceViews {
         long requestSeq;
         long boundFrameId;
         int boundEpoch;
+        float boundDensity;
+        int boundBucket = -1;
+        String appliedAlt;
 
         ImageSlot(int nodeId, ImageView view) {
             this.nodeId = nodeId;
@@ -88,13 +93,13 @@ final class NveResourceViews {
     }
 
     /** Re-syncs an existing mounted {@link ImageView} from {@code nve.image}. */
-    void sync(int nodeId, ImageView view, SceneReader s, TableReader table, FrameHost surface, float density) {
+    void sync(int nodeId, ImageView view, SceneReader s, TableReader table, FrameHost surface, float density, boolean full) {
         ImageSlot slot = slotsByNode.get(nodeId);
         if (slot == null || slot.view != view) {
             mount(nodeId, view, s, table, surface, density);
             return;
         }
-        bindImage(slot, s, table, surface, density, false);
+        bindImage(slot, s, table, surface, density, full);
     }
 
     /** Forgets {@code nodeId} (its view is dropped) and cancels any pending async image assignment. */
@@ -106,7 +111,14 @@ final class NveResourceViews {
         index(slot, 0);
     }
 
-    /** Re-reads the image when its resource id changed or {@code force} (dirty bytes, new view). */
+    private static boolean hasExplicitAccessibilityLabel(SceneReader s, int nodeIndex) {
+        final TableReader a11y = s.findTable(NveTables.Accessibility.KEY);
+        if (a11y == null) return false;
+        final int row = s.rowOf(a11y, nodeIndex);
+        return row >= 0 && !s.text(a11y, row, NveTables.Accessibility.LABEL).isEmpty();
+    }
+
+    /** Re-reads the image when its resource id, density, or size bucket changed, or {@code force}. */
     void bindImage(ImageSlot slot, SceneReader s, TableReader table, FrameHost surface, float density, boolean force) {
         final int i = s.resolve(slot.nodeId);
         if (i <= 0) return;
@@ -121,12 +133,29 @@ final class NveResourceViews {
             view.clearColorFilter();
         }
         final String alt = s.text(table, row, NveImageTables.Image.ALT);
-        if (view.getContentDescription() == null && !alt.isEmpty()) view.setContentDescription(alt);
+        final CharSequence currentDesc = view.getContentDescription();
+        if (!hasExplicitAccessibilityLabel(s, i)
+                && (currentDesc == null || Objects.equals(currentDesc, slot.appliedAlt))) {
+            final String nextAlt = alt.isEmpty() ? null : alt;
+            if (!Objects.equals(currentDesc, nextAlt)) view.setContentDescription(nextAlt);
+            slot.appliedAlt = nextAlt;
+        } else {
+            slot.appliedAlt = null;
+        }
+        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
+        final int reqW = Math.max(0, Math.round(s.width(i) * d));
+        final int reqH = Math.max(0, Math.round(s.height(i) * d));
+        final int bucket = NveBitmapCache.requestedBucket(reqW, reqH, fit);
         final int res = table.u32(row, NveImageTables.Image.SRC);
-        if (res == slot.resourceId && !force && !s.isResourceDirty(res)) return;
+        if (res == slot.resourceId && !force && !s.isResourceDirty(res)
+                && slot.boundDensity == d && slot.boundBucket == bucket) {
+            return;
+        }
         index(slot, res);
         slot.boundFrameId = s.frameId();
         slot.boundEpoch = s.sceneEpoch();
+        slot.boundDensity = d;
+        slot.boundBucket = bucket;
         final long reqSeq = ++slot.requestSeq;
         activeImageSeq.put(view, reqSeq);
 
@@ -143,9 +172,6 @@ final class NveResourceViews {
             return;
         }
 
-        final float d = Float.isFinite(density) && density > 0f ? density : 1f;
-        final int reqW = Math.max(0, Math.round(s.width(i) * d));
-        final int reqH = Math.max(0, Math.round(s.height(i) * d));
         final byte[] inline = src.bytes();
         final String url = inline == null ? src.url : null;
         final String cacheKey = inline != null ? NveBitmapCache.encodedKey(res, inline) : url;

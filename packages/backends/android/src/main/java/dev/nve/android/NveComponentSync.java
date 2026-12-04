@@ -12,7 +12,7 @@ import dev.nve.host.TableReader;
 final class NveComponentSync {
     private NveComponentSync() {}
 
-    static boolean upsertComponent(NveSceneRenderer r, SceneReader s, FrameHost surface, int i, int id, int compSlot) {
+    static boolean upsertComponent(NveSceneRenderer r, SceneReader s, FrameHost surface, int i, int id, int compSlot, boolean full) {
         final NveAndroidComponent comp = r.components().componentAtSlot(compSlot);
         NveViewNode n = r.node(id);
         final boolean created;
@@ -40,7 +40,7 @@ final class NveComponentSync {
             NveViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable, true);
             r.bindPress(n, pressable, surface);
             if (!created) {
-                nv.sync(n.view, id, s, tr, surface, r.density());
+                nv.sync(n.view, id, s, tr, surface, r.density(), full);
             }
             n.boundPass = r.pass();
             return created;

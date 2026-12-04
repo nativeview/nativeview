@@ -8,7 +8,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 
+import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveImageCachePolicy;
+import dev.nve.modules.image.generated.NveImageCacheAbi;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -22,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 /**
  * Thread-safe byte-bounded quantized-LRU {@link Bitmap} cache with off-UI thumbnail decoding
@@ -68,6 +71,7 @@ public final class NveBitmapCache implements AutoCloseable {
 
     private final int maxBytes;
     private final Object nativeLock = new Object();
+    private final int[] nativeMeta = new int[3];
     private long nativeHandle;
     private final LruCache<String, Bitmap> lru;
     /**
@@ -76,7 +80,7 @@ public final class NveBitmapCache implements AutoCloseable {
      * header could not be read, so it is not re-read on every request.
      */
     private final LruCache<String, int[]> dimensions = new LruCache<>(1024);
-    /** Monotonic timestamps (ms) of failed decodes for pure-JVM backoff enforcement. */
+    /** Monotonic timestamps (ms) of failed decodes keyed by {@code srcKey} for pure-JVM backoff. */
     private final LruCache<String, Long> failedAtMs = new LruCache<>(1024);
     private final AtomicLong generation = new AtomicLong(1L);
     private final Object inflightLock = new Object();
@@ -90,6 +94,7 @@ public final class NveBitmapCache implements AutoCloseable {
     private final ArrayDeque<Consumer<Bitmap>> deferred = new ArrayDeque<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Executor executor;
+    private final LongSupplier clockMs;
     private int pendingJobs;
     /** Process-wide {@code ComponentCallbacks2} registration shared by every embedding surface. */
     private ComponentCallbacks2 componentCallbacks;
@@ -97,13 +102,19 @@ public final class NveBitmapCache implements AutoCloseable {
     private int componentCallbackRefs;
 
     private static final int[] UNREADABLE_HEADER = new int[0];
+    private static final Object NATIVE_BACKOFF_SENTINEL = new Object();
 
     public NveBitmapCache(int maxBytes) {
-        this(maxBytes, defaultExecutor());
+        this(maxBytes, defaultExecutor(), NveBitmapCache::monotonicNowMs);
     }
 
     /** A cache decoding on {@code executor} (tests inject a gated one to land purges mid-decode). */
     public NveBitmapCache(int maxBytes, Executor executor) {
+        this(maxBytes, executor, NveBitmapCache::monotonicNowMs);
+    }
+
+    /** A cache with injectable {@code executor} and monotonic millisecond {@code clockMs} (for deterministic backoff tests). */
+    public NveBitmapCache(int maxBytes, Executor executor, LongSupplier clockMs) {
         this.maxBytes = Math.max(64 * 1024, maxBytes);
         this.nativeHandle = NveNativeImageCache.tryCreate(128, this.maxBytes);
         this.lru = new LruCache<String, Bitmap>(this.maxBytes) {
@@ -112,7 +123,8 @@ public final class NveBitmapCache implements AutoCloseable {
                 return Math.max(1, value.getAllocationByteCount());
             }
         };
-        this.executor = executor;
+        this.executor = executor != null ? executor : defaultExecutor();
+        this.clockMs = clockMs != null ? clockMs : NveBitmapCache::monotonicNowMs;
     }
 
     private static Executor defaultExecutor() {
@@ -171,7 +183,9 @@ public final class NveBitmapCache implements AutoCloseable {
 
     int maxBytes() { return maxBytes; }
 
-    private static long nowMs() { return Math.max(0L, (System.nanoTime() - START_NANOS) / 1_000_000L); }
+    private static long monotonicNowMs() { return Math.max(0L, (System.nanoTime() - START_NANOS) / 1_000_000L); }
+
+    private long nowMs() { return Math.max(0L, clockMs.getAsLong()); }
 
     int sizeBytes() {
         synchronized (nativeLock) {
@@ -205,66 +219,71 @@ public final class NveBitmapCache implements AutoCloseable {
         return dims != null ? computeTargetBucket(dims[0], dims[1], reqW, reqH, fit) : requestedBucket(reqW, reqH, fit);
     }
 
-    private Bitmap nativeGet(String key) {
+    /**
+     * Probes the native cache once for {@code srcKey} (checking both natural-res hit and failure
+     * backoff in one JNI call) and, when {@code bucket > 0}, probes {@code bucketKey}. Reuses
+     * {@link #nativeMeta} under {@link #nativeLock} to avoid per-call array allocations.
+     */
+    private Object probeNative(String srcKey, int bucket) {
         synchronized (nativeLock) {
             if (nativeHandle == 0L) return null;
-            final int[] meta = new int[3];
-            final Object hit = NveNativeImageCache.nativeLookup(
-                    nativeHandle, key, 0f, 0f, nowMs(), meta);
-            if (meta[0] == NveNativeImageCache.STATUS_HIT && hit instanceof Bitmap) {
-                return (Bitmap) hit;
+            final long now = nowMs();
+            final Object natHit = NveNativeImageCache.nativeLookup(
+                    nativeHandle, srcKey, 0f, 0f, now, nativeMeta);
+            final int natStatus = nativeMeta[0];
+            if (natStatus == NveImageCacheAbi.IMAGE_LOOKUP_HIT && natHit instanceof Bitmap) {
+                return natHit;
             }
-            if (meta[0] == NveNativeImageCache.STATUS_MISS) {
-                NveNativeImageCache.nativeCancel(nativeHandle, key, meta[1], meta[2]);
+            if (natStatus == NveImageCacheAbi.IMAGE_LOOKUP_MISS) {
+                NveNativeImageCache.nativeCancel(nativeHandle, srcKey, nativeMeta[1], nativeMeta[2]);
+            } else if (natStatus == NveImageCacheAbi.IMAGE_LOOKUP_FAILED_BACKOFF) {
+                return NATIVE_BACKOFF_SENTINEL;
+            }
+            if (bucket > 0) {
+                final String bKey = bucketKey(srcKey, bucket);
+                final Object bHit = NveNativeImageCache.nativeLookup(
+                        nativeHandle, bKey, 0f, 0f, now, nativeMeta);
+                final int bStatus = nativeMeta[0];
+                if (bStatus == NveImageCacheAbi.IMAGE_LOOKUP_HIT && bHit instanceof Bitmap) {
+                    return bHit;
+                }
+                if (bStatus == NveImageCacheAbi.IMAGE_LOOKUP_MISS) {
+                    NveNativeImageCache.nativeCancel(nativeHandle, bKey, nativeMeta[1], nativeMeta[2]);
+                }
             }
             return null;
         }
     }
 
-    private boolean isInFailureBackoff(String key) {
-        if (key == null || key.isEmpty()) return false;
-        synchronized (nativeLock) {
-            if (nativeHandle != 0L) {
-                final int[] meta = new int[3];
-                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, nowMs(), meta);
-                if (meta[0] == NveNativeImageCache.STATUS_MISS) {
-                    NveNativeImageCache.nativeCancel(nativeHandle, key, meta[1], meta[2]);
-                }
-                return meta[0] == NveNativeImageCache.STATUS_FAILED_BACKOFF;
-            }
-        }
-        final Long failedAt = failedAtMs.get(key);
+    private boolean isInJvmFailureBackoff(String srcKey) {
+        final Long failedAt = failedAtMs.get(srcKey);
         if (failedAt == null) return false;
         if ((nowMs() - failedAt) < FAILED_DECODE_RETRY_MS) return true;
-        failedAtMs.remove(key);
+        failedAtMs.remove(srcKey);
         return false;
     }
 
-    private void recordFailure(String key) {
-        if (key == null || key.isEmpty()) return;
+    private void recordFailure(String srcKey) {
+        if (srcKey == null || srcKey.isEmpty()) return;
         final long now = nowMs();
         synchronized (nativeLock) {
             if (nativeHandle != 0L) {
-                final int[] meta = new int[3];
-                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
-                if (meta[0] == NveNativeImageCache.STATUS_MISS || meta[0] == NveNativeImageCache.STATUS_IN_FLIGHT) {
-                    NveNativeImageCache.nativeFail(nativeHandle, key, meta[1], meta[2], now);
+                NveNativeImageCache.nativeLookup(nativeHandle, srcKey, 0f, 0f, now, nativeMeta);
+                if (nativeMeta[0] == NveImageCacheAbi.IMAGE_LOOKUP_MISS
+                        || nativeMeta[0] == NveImageCacheAbi.IMAGE_LOOKUP_IN_FLIGHT) {
+                    NveNativeImageCache.nativeFail(nativeHandle, srcKey, nativeMeta[1], nativeMeta[2], now);
                 }
                 return;
             }
         }
-        failedAtMs.put(key, now);
+        failedAtMs.put(srcKey, now);
     }
 
     public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
         if (srcKey == null || srcKey.isEmpty()) return null;
         final int bucket = neededBucket(srcKey, reqW, reqH, fit);
-        final Bitmap nativeNat = nativeGet(srcKey);
-        if (nativeNat != null) return nativeNat;
-        if (bucket > 0) {
-            final Bitmap nativeBucket = nativeGet(bucketKey(srcKey, bucket));
-            if (nativeBucket != null) return nativeBucket;
-        }
+        final Object nativeHit = probeNative(srcKey, bucket);
+        if (nativeHit instanceof Bitmap) return (Bitmap) nativeHit;
         final Bitmap nat = lru.get(srcKey);
         if (nat != null) return nat;
         return bucket > 0 ? lru.get(bucketKey(srcKey, bucket)) : null;
@@ -279,13 +298,12 @@ public final class NveBitmapCache implements AutoCloseable {
         synchronized (nativeLock) {
             if (nativeHandle != 0L) {
                 final long now = nowMs();
-                final int[] meta = new int[3];
-                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
+                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, nativeMeta);
                 return NveNativeImageCache.nativeDeliver(
                         nativeHandle,
                         key,
-                        meta[1],
-                        meta[2],
+                        nativeMeta[1],
+                        nativeMeta[2],
                         bitmap.getWidth(),
                         bitmap.getHeight(),
                         Math.max(1, bitmap.getAllocationByteCount()),
@@ -325,11 +343,17 @@ public final class NveBitmapCache implements AutoCloseable {
             boolean asyncAllowed,
             Consumer<Bitmap> onReady) {
         if (srcKey == null || srcKey.isEmpty()) return null;
-        final Bitmap hit = getSync(srcKey, reqW, reqH, fit);
-        if (hit != null) return hit;
-
-        final String failureKey = bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit));
-        if (isInFailureBackoff(failureKey)) return null;
+        final int bucket = neededBucket(srcKey, reqW, reqH, fit);
+        final Object nativeProbe = probeNative(srcKey, bucket);
+        if (nativeProbe == NATIVE_BACKOFF_SENTINEL) return null;
+        if (nativeProbe instanceof Bitmap) return (Bitmap) nativeProbe;
+        final Bitmap nat = lru.get(srcKey);
+        if (nat != null) return nat;
+        if (bucket > 0) {
+            final Bitmap bucketHit = lru.get(bucketKey(srcKey, bucket));
+            if (bucketHit != null) return bucketHit;
+        }
+        if (isInJvmFailureBackoff(srcKey)) return null;
 
         final Context appContext = context != null && context.getApplicationContext() != null
                 ? context.getApplicationContext()
@@ -346,7 +370,7 @@ public final class NveBitmapCache implements AutoCloseable {
         if (!asyncAllowed || onReady == null || isTinyEncoded(inlineBytes)) {
             final NveBitmapDecoder.Decoded decoded = NveBitmapDecoder.decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
             if (decoded == null) {
-                recordFailure(bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit)));
+                recordFailure(srcKey);
                 return null;
             }
             commit(srcKey, decoded, reqW, reqH, fit);
@@ -397,7 +421,7 @@ public final class NveBitmapCache implements AutoCloseable {
                 if (current && decoded != null) {
                     commit(srcKey, decoded, reqW, reqH, fit);
                 } else if (current) {
-                    recordFailure(bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit)));
+                    recordFailure(srcKey);
                 }
             }
             // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
@@ -416,6 +440,7 @@ public final class NveBitmapCache implements AutoCloseable {
 
     /** Records natural dimensions and caches {@code decoded} when it fits (residency is optional). */
     private void commit(String srcKey, NveBitmapDecoder.Decoded decoded, int reqW, int reqH, int fit) {
+        failedAtMs.remove(srcKey);
         if (decoded.rawW > 0 && decoded.rawH > 0) dimensions.put(srcKey, new int[] {decoded.rawW, decoded.rawH});
         put(storeKey(srcKey, decoded, reqW, reqH, fit), decoded.bitmap);
     }
@@ -467,7 +492,7 @@ public final class NveBitmapCache implements AutoCloseable {
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             synchronized (nativeLock) {
                 if (nativeHandle != 0L) {
-                    NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_BACKGROUND);
+                    NveNativeImageCache.nativeTrim(nativeHandle, NveAbi.MEMORY_PRESSURE_BACKGROUND);
                 }
             }
             lru.trimToSize(maxBytes / 4);
@@ -475,7 +500,7 @@ public final class NveBitmapCache implements AutoCloseable {
                 || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             synchronized (nativeLock) {
                 if (nativeHandle != 0L) {
-                    NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_MODERATE);
+                    NveNativeImageCache.nativeTrim(nativeHandle, NveAbi.MEMORY_PRESSURE_MODERATE);
                 }
             }
             lru.trimToSize(maxBytes / 2);
@@ -494,7 +519,7 @@ public final class NveBitmapCache implements AutoCloseable {
         generation.incrementAndGet();
         synchronized (nativeLock) {
             if (nativeHandle != 0L) {
-                NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_CRITICAL);
+                NveNativeImageCache.nativeTrim(nativeHandle, NveAbi.MEMORY_PRESSURE_CRITICAL);
             }
         }
         lru.evictAll();

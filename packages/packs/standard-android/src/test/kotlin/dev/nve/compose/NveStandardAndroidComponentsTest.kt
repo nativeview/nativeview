@@ -1,6 +1,7 @@
 package dev.nve.compose
 
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -16,7 +17,6 @@ import dev.nve.android.NveAndroidPaintView
 import dev.nve.android.NveSceneRenderer
 import dev.nve.android.TestResourceHost
 import dev.nve.android.TestScene
-import dev.nve.android.imageSourceBytes
 import dev.nve.host.Rgba
 import dev.nve.host.generated.NveTables
 import dev.nve.modules.canvas.DrawList
@@ -36,11 +36,13 @@ import dev.nve.modules.gauge.NveGaugeAndroidComponent
 import dev.nve.modules.gauge.compose.NveGaugeComposeComponent
 import dev.nve.modules.gauge.generated.NveGaugeTables
 import dev.nve.modules.image.ImageSource
+import dev.nve.modules.image.NveBitmapCache
 import dev.nve.modules.image.NveImageAndroidComponent
 import dev.nve.modules.image.compose.NveImageComposeComponent
 import dev.nve.modules.image.compose.NveImageSnapshot
 import dev.nve.modules.image.compose.NveImageSourceData
 import dev.nve.modules.image.generated.NveImageTables
+import dev.nve.modules.image.imageSourceBytes
 import dev.nve.modules.progress.NveProgressAndroidComponent
 import dev.nve.modules.progress.compose.NveProgressComposeComponent
 import dev.nve.modules.progress.generated.NveProgressTables
@@ -61,6 +63,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -127,8 +130,15 @@ class NveStandardAndroidComponentsTest {
         return count
     }
 
+    private fun pngBytes(argb: Int, w: Int = 4, h: Int = 4): ByteArray {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(argb) }
+        val out = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
     @Test
-    fun standardPackRegistersResolvesAndPaintsAllSevenComponentsInOneScene() {
+    fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NveStandardAndroidComponents.composeRegistry()
         val android = NveStandardAndroidComponents.androidRegistry()
         assertEquals(8, compose.size)
@@ -190,7 +200,9 @@ class NveStandardAndroidComponentsTest {
             .primary(8, 7)
             .primary(9, 8)
 
-        val imgWire = imageSourceBytes(0, "asset://pack.png".toByteArray())
+        val imgColor = 0xFF0EA5E9.toInt()
+        val imgPng = pngBytes(imgColor)
+        val imgWire = imageSourceBytes(1, imgPng)
         val composeLookup = { id: Int ->
             when (id) {
                 10 -> NveResource(SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -201,7 +213,7 @@ class NveStandardAndroidComponentsTest {
             }
         }
 
-        // 1. Jetpack Compose: all 7 resolve, capture snapshots, and paint non-empty Skia pixels.
+        // 1. Jetpack Compose: all 8 resolve, capture snapshots, and paint/decode real pixels.
         val state = NveSceneState()
         NveSceneCapture.capture(scene.reader(), composeLookup, state, compose)
         val expectedCompose = listOf(
@@ -243,9 +255,20 @@ class NveStandardAndroidComponentsTest {
         val imgNode = state[scene.id(9)]!!
         assertTrue(compose.componentAtSlot(imgNode.componentSlot) is NveImageComposeComponent)
         val imgSnap = imgNode.component as NveImageSnapshot
-        assertEquals(NveImageSourceData.Url("asset://pack.png"), imgSnap.source)
+        val encoded = imgSnap.source as NveImageSourceData.Encoded
+        val composeDecoded = NveBitmapCache(4 * 1024 * 1024).peekOrDecodeTiny(
+            RuntimeEnvironment.getApplication(),
+            NveBitmapCache.encodedKey(imgSnap.resourceId, encoded.bytes.bytes),
+            encoded.bytes.bytes,
+            null,
+            40,
+            40,
+            imgSnap.fit,
+        )
+        assertNotNull("Compose image decoded real inline PNG", composeDecoded)
+        assertEquals(imgColor, composeDecoded!!.getPixel(1, 1))
 
-        // 2. Android Views: all 7 paint leaves + native ImageView resolve and render.
+        // 2. Android Views: all 8 components (7 paint leaves + native ImageView) resolve and render.
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
         host.put(11, DrawList.KIND, ByteBuffer.wrap(drawListBytes))
@@ -280,6 +303,9 @@ class NveStandardAndroidComponentsTest {
         }
         val iv = renderer.viewOf(scene.id(9)) as ImageView
         assertEquals("Pack image", iv.contentDescription)
+        val ivBmp = (iv.drawable as? BitmapDrawable)?.bitmap
+        assertNotNull("Android Views ImageView decoded inline PNG", ivBmp)
+        assertEquals(imgColor, ivBmp!!.getPixel(1, 1))
     }
 
     @Test
