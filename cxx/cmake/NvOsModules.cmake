@@ -19,7 +19,7 @@ include_guard(GLOBAL)
 set(_nv_module_catalog "${CMAKE_CURRENT_LIST_DIR}/NvModuleCatalog.generated.cmake")
 if(NOT EXISTS "${_nv_module_catalog}")
   message(FATAL_ERROR
-    "Missing ${_nv_module_catalog}: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root."
+    "Missing ${_nv_module_catalog}: run `cargo run --locked -p nativeview-xtask -- codegen abi` from the repository root."
   )
 endif()
 include("${_nv_module_catalog}")

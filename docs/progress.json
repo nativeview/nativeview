@@ -1136,6 +1136,12 @@
         "summary": "Slim pure-Rust developer CLI (nv, zero skia-safe/dioxus-core): new app/init, dev hot-reload daemon + standalone web PWA + wait/status, pair remote streaming + Wave 1 host RPC, build/run/xcframework via nativeview.toml & read-only sdk-manifest.json cache, sdk install/path/verify, docs validate/build/serve, codegen hybrid/import-rn/export, and doctor."
       },
       {
+        "id": "cli-npm",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "npm launcher package (@nativeview/cli) dispatching `nv` to platform-specific prebuilt native binaries (@nativeview/cli-{darwin,linux,win32}-*)."
+      },
+      {
         "id": "golden",
         "level": "L2",
         "disposition": "keep",

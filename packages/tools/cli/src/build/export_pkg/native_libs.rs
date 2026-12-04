@@ -57,7 +57,7 @@ fn sanitize_min_ios(min_ios: &str) -> String {
 }
 
 /// Cargo `--target-dir` scoped by `min_ios` so Cargo build caches never mix different
-/// `IPHONEOS_DEPLOYMENT_TARGET` values across `rn-pkg` (`15.1`) and `nitro-ui-pkg` (`16.0`).
+/// `IPHONEOS_DEPLOYMENT_TARGET` values across `rn-pkg` (`16.0`) and `nitro-ui-pkg` (`16.0` or custom).
 pub(super) fn ios_xcf_target_dir(target_dir: &Path, min_ios: &str) -> PathBuf {
     target_dir
         .join("nv-hosts")
@@ -421,7 +421,7 @@ pub(super) fn android_cmake_configure_args(
 
 /// Builds ONLY the thin component crate's native libraries: `<Mod>Core.xcframework` (dynamic iOS
 /// `.framework`) and `lib<crate>.so` (Android). Shared `NvRuntime.xcframework` and
-/// `libnv_android_shell.so` live in `@nativeview/react-native` / `@nativeview/nitro-ui`.
+/// `libnv_android_shell.so` live in `@nativeview/rn` / `@nativeview/nitro-ui`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_component_mobile_native_libs(
     app: &AppContext,

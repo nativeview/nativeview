@@ -74,7 +74,11 @@ pub(crate) fn scaffold_external_app(
 ) -> Result<(), String> {
     validate_app_name(name)?;
     let lib_name = name.replace('-', "_");
-    let app_id = format!("com.example.{lib_name}");
+    let id_slug: String = name
+        .replace('_', "-")
+        .trim_matches('-')
+        .to_owned();
+    let app_id = format!("com.example.{id_slug}");
 
     let cargo_toml_path = dest_dir.join("Cargo.toml");
     if cargo_toml_path.exists() {
@@ -140,7 +144,7 @@ pub fn App() -> Element {
                 "Hello from NativeView ({count})"
             }
             Button {
-                onpress: move |_| count += 1,
+                on_press: move |_| count += 1,
                 "Increment"
             }
         }
@@ -149,7 +153,16 @@ pub fn App() -> Element {
 
 #[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
 mod cdylib_export {
-    nativeview::dioxus::export_nv_app!(super::App);
+    struct AppSpec;
+
+    impl nativeview::dioxus::nv_app::DioxusAppSpec for AppSpec {
+        fn create_surface(surface_id: nativeview::abi::SurfaceId) -> super::DioxusSurface {
+            super::DioxusSurface::new(surface_id, super::App)
+        }
+    }
+
+    type NativeApp = nativeview::dioxus::nv_app::DioxusSurfaceApp<AppSpec>;
+    nativeview::engine::export_nv_app!(NativeApp);
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -222,6 +235,9 @@ mod tests {
         assert!(cargo.contains("nativeview = { version = \"0.1.0\""));
         assert!(cargo.contains("web = [\"nativeview/web\""));
         assert!(tmp.join("nativeview.toml").is_file());
+        let manifest = nativeview_cli::manifest::NvManifest::load_for_dir(&tmp)
+            .expect("scaffolded nativeview.toml must parse cleanly");
+        assert_eq!(manifest.app.id.as_deref(), Some("com.example.demo-app"));
         assert!(tmp.join("src/lib.rs").is_file());
         assert!(tmp.join("web/index.html").is_file());
         let _ = fs::remove_dir_all(&tmp);

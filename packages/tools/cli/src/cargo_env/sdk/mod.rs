@@ -2,15 +2,25 @@
 //! SHA-256 verified prebuilt artifact resolution (`libnv_runtime`, `nv-skia-shell`,
 //! `NvRuntime.xcframework`, `nv_accessibility_windows`, Android `jniLibs`).
 
+mod archive;
+mod sha256;
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use super::NvSdkRoot;
+
+pub use archive::validate_relative_sdk_path;
+pub use archive::{
+    extract_archive, fetch_and_extract_verified, fetch_and_extract_verified_with_policy,
+};
+pub use sha256::sha256_file_hex;
 
 pub const SDK_MANIFEST_FILENAME: &str = "sdk-manifest.json";
 pub const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -117,203 +127,6 @@ pub fn default_prebuilt_cache_dir(version: &str) -> PathBuf {
     default_cache_root()
         .join("prebuilt")
         .join(normalize_version_tag(version))
-}
-
-fn ascii_lower_owned(s: &str) -> String {
-    let mut out = s.to_owned();
-    out.make_ascii_lowercase();
-    out
-}
-
-fn ends_with_ignore_ascii_case(haystack: &str, suffix: &str) -> bool {
-    haystack.len() >= suffix.len()
-        && haystack.as_bytes()[haystack.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
-}
-
-/// Computes lowercase hex SHA-256 of a file using standard host utilities (`shasum`, `sha256sum`, or `certutil`).
-pub fn sha256_file_hex(path: &Path) -> Result<String, String> {
-    if let Ok(out) = Command::new("shasum").args(["-a", "256"]).arg(path).output()
-        && out.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if let Some(hex) = stdout.split_whitespace().next()
-            && hex.len() == 64
-        {
-            return Ok(ascii_lower_owned(hex));
-        }
-    }
-    if let Ok(out) = Command::new("sha256sum").arg(path).output()
-        && out.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if let Some(hex) = stdout.split_whitespace().next()
-            && hex.len() == 64
-        {
-            return Ok(ascii_lower_owned(hex));
-        }
-    }
-    #[cfg(windows)]
-    if let Ok(out) = Command::new("certutil")
-        .args(["-hashfile"])
-        .arg(path)
-        .arg("SHA256")
-        .output()
-        && out.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        for line in stdout.lines() {
-            let mut compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-            if compact.len() == 64 && compact.bytes().all(|b| b.is_ascii_hexdigit()) {
-                compact.make_ascii_lowercase();
-                return Ok(compact);
-            }
-        }
-    }
-    Err(format!(
-        "failed to compute SHA-256 for '{}' (expected `shasum`, `sha256sum`, or `certutil` on PATH)",
-        path.display()
-    ))
-}
-
-/// Extracts `.tar.gz`, `.tar.zst`, `.tar.xz`, or `.zip` into `dest_dir`.
-pub fn extract_archive(archive: &Path, dest_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(dest_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", dest_dir.display()))?;
-    let name = archive
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    let status = if ends_with_ignore_ascii_case(name, ".zip") {
-        if cfg!(windows) {
-            Command::new("tar")
-                .args(["-xf"])
-                .arg(archive)
-                .arg("-C")
-                .arg(dest_dir)
-                .status()
-        } else {
-            Command::new("unzip")
-                .args(["-q", "-o"])
-                .arg(archive)
-                .arg("-d")
-                .arg(dest_dir)
-                .status()
-        }
-    } else if ends_with_ignore_ascii_case(name, ".tar.zst") {
-        Command::new("tar")
-            .args(["--zstd", "-xf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(dest_dir)
-            .status()
-    } else {
-        Command::new("tar")
-            .args(["-xf"])
-            .arg(archive)
-            .arg("-C")
-            .arg(dest_dir)
-            .status()
-    }
-    .map_err(|e| format!("failed to extract '{}': {e}", archive.display()))?;
-    if !status.success() {
-        return Err(format!(
-            "extracting '{}' into '{}' failed with {status}",
-            archive.display(),
-            dest_dir.display()
-        ));
-    }
-    Ok(())
-}
-
-/// Downloads `url` (or copies a local `file://` / filesystem path), verifies `expected_sha256`
-/// when non-empty, and atomically extracts into `dest_dir`.
-pub fn fetch_and_extract_verified(
-    url_or_path: &str,
-    expected_sha256: Option<&str>,
-    dest_dir: &Path,
-) -> Result<(), String> {
-    let parent = dest_dir
-        .parent()
-        .ok_or_else(|| format!("invalid cache destination '{}'", dest_dir.display()))?;
-    fs::create_dir_all(parent)
-        .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-
-    let filename = url_or_path
-        .rsplit('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("artifact.tar.gz");
-    let pid = std::process::id();
-    let tmp_archive = parent.join(format!(".nv-dl-{pid}-{filename}"));
-    let tmp_stage = parent.join(format!(".nv-stage-{pid}-{filename}"));
-    let _ = fs::remove_file(&tmp_archive);
-    let _ = fs::remove_dir_all(&tmp_stage);
-
-    if let Some(local) = url_or_path.strip_prefix("file://") {
-        fs::copy(local, &tmp_archive)
-            .map_err(|e| format!("failed to copy '{local}': {e}"))?;
-    } else if Path::new(url_or_path).is_file() {
-        fs::copy(url_or_path, &tmp_archive)
-            .map_err(|e| format!("failed to copy '{url_or_path}': {e}"))?;
-    } else {
-        let status = Command::new("curl")
-            .args(["-fsSL", "--retry", "3", "-o"])
-            .arg(&tmp_archive)
-            .arg(url_or_path)
-            .status()
-            .map_err(|e| format!("failed to spawn `curl` for '{url_or_path}': {e}"))?;
-        if !status.success() {
-            let _ = fs::remove_file(&tmp_archive);
-            return Err(format!("`curl` failed fetching '{url_or_path}' ({status})"));
-        }
-    }
-
-    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-        let actual = sha256_file_hex(&tmp_archive)?;
-        if !actual.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&tmp_archive);
-            return Err(format!(
-                "SHA-256 mismatch for '{url_or_path}': expected {expected}, got {actual}"
-            ));
-        }
-    }
-
-    extract_archive(&tmp_archive, &tmp_stage)?;
-    let _ = fs::remove_file(&tmp_archive);
-
-    // Unwrap a single top-level wrapper directory if present (e.g. `nativeview-sdk-v0.1.0/`).
-    let content_root = unwrap_single_dir(&tmp_stage);
-    if dest_dir.exists() {
-        fs::remove_dir_all(dest_dir)
-            .map_err(|e| format!("failed to replace '{}': {e}", dest_dir.display()))?;
-    }
-    fs::rename(&content_root, dest_dir).map_err(|e| {
-        format!(
-            "failed to move '{}' -> '{}': {e}",
-            content_root.display(),
-            dest_dir.display()
-        )
-    })?;
-    let _ = fs::remove_dir_all(&tmp_stage);
-    Ok(())
-}
-
-fn unwrap_single_dir(dir: &Path) -> PathBuf {
-    let Ok(rd) = fs::read_dir(dir) else {
-        return dir.to_path_buf();
-    };
-    let entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|x| x.path())).collect();
-    if entries.len() == 1
-        && entries[0].is_dir()
-        && entries[0]
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| !n.ends_with(".xcframework"))
-    {
-        entries[0].clone()
-    } else {
-        dir.to_path_buf()
-    }
 }
 
 fn find_file_recursive(root: &Path, matcher: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -529,9 +342,12 @@ pub fn resolve_prebuilt_android_runtime(sdk_root: &NvSdkRoot) -> Result<Option<P
     }
     println!("==> Fetching prebuilt Android runtime from SDK v{}...", manifest.version);
     fetch_and_extract_verified(&art.url, Some(&art.sha256), &cache_dir)?;
-    if cache_dir.is_dir() {
+    if cache_dir.join("jniLibs").is_dir() {
         Ok(Some(cache_dir))
     } else {
-        Err(format!("failed to stage Android runtime under '{}'", cache_dir.display()))
+        Err(format!(
+            "extracted Android runtime under '{}' is missing `jniLibs/` directory",
+            cache_dir.display()
+        ))
     }
 }

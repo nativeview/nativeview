@@ -122,7 +122,7 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
   └──► Fullstack, Sync & Tooling (packages/framework/*, packages/tools/*)
         nativeview-ui (OKLCH 4-polarity Theme), nativeview-router, nativeview-i18n, nativeview-mdx, nativeview-docs,
         nativeview-rpc / nativeview-rpc-wire / nativeview-ssr / nativeview-query / nativeview-sync (QUIC/WT/WSS CRDT + SDUI),
-        nativeview-codegen (6 languages), nativeview-cli (nv dev wait, nv progress, nv bench, nv new)
+        nativeview-codegen (6 languages), nativeview-cli (nv dev wait, nv build, nv sdk, nv new app), nativeview-xtask (cargo xtask codegen/progress/bench)
 ```
 
 ---
@@ -131,11 +131,11 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
 
 ```bash
 # 1. Verify ABI codegen parity and run the fast cross-platform check suite
-cargo run --locked -p nativeview-cli -- codegen abi --check
+cargo xtask codegen abi --check
 ./scripts/check-all.sh --quick
 
 # 2. Check honest repo progress or run Criterion + C++20 benchmarks
-cargo run --locked -p nativeview-cli -- progress status
+cargo xtask progress status
 cargo bench -p nativeview-bench
 
 # 3. Iterate on Rust UI with sub-second agentic hot reload (Skia, Web, or iOS Sim)

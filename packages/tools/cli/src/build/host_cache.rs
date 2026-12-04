@@ -357,9 +357,13 @@ fn prebuild_nv_runtime(
     if sdk_root.is_packaged_sdk() {
         let triple = crate::cargo_env::host_target_triple()
             .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
-        if let Some(prebuilt) = crate::cargo_env::sdk::resolve_prebuilt_runtime_lib(sdk_root, triple)? {
-            return Ok(prebuilt);
-        }
+        return crate::cargo_env::sdk::resolve_prebuilt_runtime_lib(sdk_root, triple)?
+            .ok_or_else(|| {
+                format!(
+                    "packaged SDK at '{}' does not provide a prebuilt `libnv_runtime` for '{triple}' (reinstall with `nv sdk install --force`)",
+                    sdk_root.path().display()
+                )
+            });
     }
     let spec = prebuild_runtime_spec(
         sdk_root.path(),
@@ -400,9 +404,14 @@ fn build_skia_shell(
     if sdk_root.is_packaged_sdk() {
         let triple = crate::cargo_env::host_target_triple()
             .ok_or_else(|| "could not determine host target triple via `rustc -vV`".to_owned())?;
-        if let Some(binary_path) = crate::cargo_env::sdk::resolve_prebuilt_skia_shell(sdk_root, triple)? {
-            return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
-        }
+        let binary_path = crate::cargo_env::sdk::resolve_prebuilt_skia_shell(sdk_root, triple)?
+            .ok_or_else(|| {
+                format!(
+                    "packaged SDK at '{}' does not provide a prebuilt `nv-skia-shell` for '{triple}' (reinstall with `nv sdk install --force`)",
+                    sdk_root.path().display()
+                )
+            })?;
+        return Ok(BuiltHostShell { binary_path, a11y_dll_path: None });
     }
     let sdk = sdk_root.path();
     println!("==> Building host shell 'nativeview-skia-shell'...");

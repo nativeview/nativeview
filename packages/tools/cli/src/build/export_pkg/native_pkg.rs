@@ -1,5 +1,5 @@
 //! Thin, multi-component-safe mobile package builders & `--dry-run` planners for
-//! `--target rn-pkg` (peer `@nativeview/react-native`) and `--target nitro-ui-pkg` (peer `@nativeview/nitro-ui`).
+//! `--target rn-pkg` (peer `@nativeview/rn`) and `--target nitro-ui-pkg` (peer `@nativeview/nitro-ui`).
 //!
 //! Component packages never vendor shared Apple/Android host runtimes or `libnv_android_shell.so`;
 //! they emit only the component's wrappers, manifests, dynamic iOS `.framework` XCFramework
@@ -56,8 +56,8 @@ pub(crate) fn format_rn_pkg_plan(
     platforms: &ExportPlatformSelection,
 ) -> String {
     format_mobile_pkg_plan(
-        "rn-pkg (React Native Fabric, peer @nativeview/react-native, zero Jetpack Compose)",
-        "@nativeview/react-native (NativeViewReactNative pod + :nativeview_react-native Gradle subproject)",
+        "rn-pkg (React Native Fabric, peer @nativeview/rn, zero Jetpack Compose)",
+        "@nativeview/rn (NativeViewReactNative pod + :nativeview_react-native Gradle subproject)",
         app,
         sdk_root,
         manifest.apple.resolved_rn_min_ios(),
@@ -75,7 +75,7 @@ pub(crate) fn format_rn_pkg_plan(
                 ctx.android_package.replace('.', "/")
             ),
             format!(
-                "package.json (RN codegenConfig name={}, peer @nativeview/react-native)",
+                "package.json (RN codegenConfig name={}, peer @nativeview/rn)",
                 nativeview_codegen::rn_codegen_spec_name(&ctx.spec)
             ),
         ],

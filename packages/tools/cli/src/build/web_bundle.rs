@@ -263,7 +263,7 @@ pub(crate) fn publish_staged_web_app(
 /// `<out_dir>/pwa/` (plus `<out_dir>/extension/` when `[web.extension]` is present).
 pub(crate) fn build_web_app(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     out_dir: &Path,
     release: bool,
@@ -275,7 +275,7 @@ pub(crate) fn build_web_app(
             app.manifest_path.display()
         ));
     }
-    let toolchain = prepare_web_app_toolchain(app, Some(sdk_root))?;
+    let toolchain = prepare_web_app_toolchain(app, sdk_root)?;
     let staged = stage_web_app_with_toolchain(app, manifest, out_dir, release, &toolchain)?;
     publish_staged_web_app(staged, out_dir)
 }

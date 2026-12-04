@@ -176,10 +176,11 @@ impl Default for AppleSection {
 }
 
 impl AppleSection {
-    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"15.1"`
-    /// (matching RN 0.76+ `min_ios_version_supported`) unless `[apple].min_ios` was explicitly set.
+    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"16.0"`
+    /// (matching `NativeViewReactNative.podspec` and `Package.swift` `.iOS(.v16)`) unless
+    /// `[apple].min_ios` was explicitly set.
     pub fn resolved_rn_min_ios(&self) -> &str {
-        if self.min_ios_explicit { &self.min_ios } else { "15.1" }
+        if self.min_ios_explicit { &self.min_ios } else { "16.0" }
     }
 
     /// Minimum iOS deployment target for NitroUI `nitro-ui-pkg` exports: defaults to `"16.0"`

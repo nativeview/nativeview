@@ -33,7 +33,7 @@ for arg in "$@"; do
 done
 
 echo "==> [1/6] Generating NV ABI / Swift headers..."
-(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-cli -- codegen abi >/dev/null)
+(cd "$REPO_ROOT" && cargo run --locked -q -p nativeview-xtask -- codegen abi >/dev/null)
 
 echo "==> [2/6] Cross-compiling nativeview-example-widgets-demo ($RUST_TARGET, $PROFILE)..."
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
@@ -70,6 +70,7 @@ TARGET_TRIPLE="arm64-apple-ios${IOS_MIN}-simulator"
 SWIFT_OBJ_LIBS=()
 for obj in \
   "$PRODUCTS_DIR/NativeViewHost.o" \
+  "$PRODUCTS_DIR/NativeViewLinkingTables.o" \
   "$PRODUCTS_DIR/NativeViewMediaFit.o" \
   "$PRODUCTS_DIR/NativeViewImageApple.o" \
   "$PRODUCTS_DIR/NativeViewSvgApple.o" \

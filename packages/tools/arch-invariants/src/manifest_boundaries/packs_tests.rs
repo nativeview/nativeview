@@ -240,6 +240,36 @@ void register() {
     validate_flutter_pack(pubspec, lib_missing, painters_ok, &tracked, &mut v3);
     assert!(v3.iter().any(|x| x.reason.contains("nativeview_clipboard_dart")));
 
+    // Dart Pub Workspace versioned dependencies (`^0.1.0`) resolve identically to `path:` entries.
+    let pubspec_ws = r#"
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
+  nativeview_svg_flutter: ^0.1.0
+  nativeview_blur_flutter: ^0.1.0
+  nativeview_text_input_flutter: ^0.1.0
+  nativeview_clipboard_dart: ^0.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+"#;
+    let mut v_ws = Vec::new();
+    validate_flutter_pack(pubspec_ws, lib_ok, painters_ok, &tracked, &mut v_ws);
+    assert!(v_ws.is_empty(), "expected clean workspace flutter pack, got: {v_ws:#?}");
+
+    // Missing tracked pubspec.yaml for a workspace versioned dep must fail.
+    let mut partial_tracked = tracked.clone();
+    partial_tracked.remove("packages/modules/clipboard/dart/pubspec.yaml");
+    let mut v_ws_missing = Vec::new();
+    validate_flutter_pack(pubspec_ws, lib_ok, painters_ok, &partial_tracked, &mut v_ws_missing);
+    assert!(
+        v_ws_missing.iter().any(|x| x.reason.contains("nativeview_clipboard_dart")),
+        "missing workspace module pubspec.yaml must fail: {v_ws_missing:#?}"
+    );
+
     // Empty pubspec/painters must fail every non-empty assertion.
     let mut v4 = Vec::new();
     validate_flutter_pack("name: empty\n", "", "", &tracked, &mut v4);

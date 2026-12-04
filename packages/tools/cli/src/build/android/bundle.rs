@@ -291,24 +291,34 @@ fn build_shared_android_native_libs(
     println!("==> Cross-compiling app cdylib '{}' ({ANDROID_RUST_TARGET})...", app.package_name);
     let app_so = build_artifact(&android_app_cdylib_spec(app, release, env.clone()))?;
 
-    if sdk_root.is_packaged_sdk()
-        && let Some(prebuilt_dir) = crate::cargo_env::sdk::resolve_prebuilt_android_runtime(sdk_root)?
-    {
+    if sdk_root.is_packaged_sdk() {
+        let prebuilt_dir = crate::cargo_env::sdk::resolve_prebuilt_android_runtime(sdk_root)?
+            .ok_or_else(|| {
+                format!(
+                    "packaged SDK at '{}' does not provide a prebuilt Android runtime (`runtime[\"android-all\"]`); reinstall with `nv sdk install --force`",
+                    sdk_root.path().display()
+                )
+            })?;
         let shell_so = prebuilt_dir.join("jniLibs/arm64-v8a/libnv_android_shell.so");
-        let image_so = prebuilt_dir.join("jniLibs/arm64-v8a/libnativeview_image.so");
-        if shell_so.is_file() {
-            let effective_image_so = if image_so.is_file() {
-                image_so
-            } else {
-                shell_so.clone()
-            };
-            return Ok(AndroidNativeLibs {
-                shell_so,
-                image_so: effective_image_so,
-                app_so,
-                libcxx_shared: toolchain.ndk.libcxx_shared.clone(),
-            });
+        if !shell_so.is_file() {
+            return Err(format!(
+                "packaged SDK Android runtime at '{}' is missing `jniLibs/arm64-v8a/libnv_android_shell.so` (reinstall with `nv sdk install --force`)",
+                prebuilt_dir.display()
+            ));
         }
+        let image_so = prebuilt_dir.join("jniLibs/arm64-v8a/libnativeview_image.so");
+        if !image_so.is_file() {
+            return Err(format!(
+                "packaged SDK Android runtime at '{}' is missing `jniLibs/arm64-v8a/libnativeview_image.so` (reinstall with `nv sdk install --force`)",
+                prebuilt_dir.display()
+            ));
+        }
+        return Ok(AndroidNativeLibs {
+            shell_so,
+            image_so,
+            app_so,
+            libcxx_shared: toolchain.ndk.libcxx_shared.clone(),
+        });
     }
 
     println!("==> Prebuilding nativeview-runtime staticlib ({ANDROID_RUST_TARGET})...");

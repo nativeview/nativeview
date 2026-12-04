@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use clap::Subcommand;
 
 use crate::cargo_env::sdk::{
-    default_sdk_cache_dir, fetch_and_extract_verified, normalize_version_tag, sha256_file_hex,
-    SdkManifest, CLI_VERSION, SDK_MANIFEST_FILENAME,
+    default_sdk_cache_dir, fetch_and_extract_verified_with_policy, normalize_version_tag,
+    sha256_file_hex, validate_relative_sdk_path, SdkManifest, CLI_VERSION, SDK_MANIFEST_FILENAME,
 };
 use crate::cargo_env::{absolutize_path_from, is_nv_sdk_root};
 
@@ -26,9 +26,12 @@ pub(crate) enum SdkAction {
         /// Optional explicit download URL (defaults to GitHub Releases `nativeview-sdk-v<ver>.tar.gz`).
         #[arg(long)]
         url: Option<String>,
-        /// Expected SHA-256 hex digest for verification.
+        /// Expected SHA-256 hex digest for verification (auto-resolved from SHA256SUMS.txt/.sha256 when omitted).
         #[arg(long)]
         sha256: Option<String>,
+        /// Explicitly allow installing an archive with no SHA-256 checksum (unsafe; for local unsigned archives only).
+        #[arg(long, default_value_t = false)]
+        allow_unverified: bool,
         /// Reinstall even if the versioned cache directory already exists.
         #[arg(long, default_value_t = false)]
         force: bool,
@@ -60,8 +63,16 @@ pub(crate) fn cmd_sdk(action: SdkAction) {
             archive,
             url,
             sha256,
+            allow_unverified,
             force,
-        } => run_sdk_install(&version, archive.as_deref(), url.as_deref(), sha256.as_deref(), force),
+        } => run_sdk_install(
+            &version,
+            archive.as_deref(),
+            url.as_deref(),
+            sha256.as_deref(),
+            allow_unverified,
+            force,
+        ),
         SdkAction::Path { version, sdk_root } => run_sdk_path(&version, sdk_root.as_deref()),
         SdkAction::Verify { sdk_root, version } => run_sdk_verify(sdk_root.as_deref(), &version),
     };
@@ -76,6 +87,7 @@ pub(crate) fn run_sdk_install(
     archive: Option<&Path>,
     url: Option<&str>,
     sha256: Option<&str>,
+    allow_unverified: bool,
     force: bool,
 ) -> Result<(), String> {
     let tag = normalize_version_tag(version);
@@ -93,7 +105,7 @@ pub(crate) fn run_sdk_install(
         format!("{GITHUB_RELEASES_BASE}/{tag}/nativeview-sdk-{tag}.tar.gz")
     };
     println!("==> Installing NativeView SDK {tag} into {}...", dest.display());
-    fetch_and_extract_verified(&source, sha256, &dest)?;
+    fetch_and_extract_verified_with_policy(&source, sha256, allow_unverified, &dest)?;
     verify_sdk_dir(&dest)?;
     println!("Installed NativeView SDK {tag} at {}", dest.display());
     Ok(())
@@ -160,8 +172,21 @@ pub(crate) fn verify_sdk_dir(dir: &Path) -> Result<(), String> {
         }
     }
     if let Some(rel_manifest) = manifest.generated_files_manifest.as_deref() {
-        let sums_path = dir.join(rel_manifest);
+        let safe_manifest = validate_relative_sdk_path(rel_manifest).map_err(|e| {
+            format!("invalid generated_files_manifest '{rel_manifest}' in {SDK_MANIFEST_FILENAME}: {e}")
+        })?;
+        let sums_path = dir.join(&safe_manifest);
+        let canon_root = fs::canonicalize(dir)
+            .map_err(|e| format!("failed to canonicalize SDK dir '{}': {e}", dir.display()))?;
         if sums_path.is_file() {
+            let canon_sums = fs::canonicalize(&sums_path)
+                .map_err(|e| format!("failed to canonicalize '{}': {e}", sums_path.display()))?;
+            if !canon_sums.starts_with(&canon_root) {
+                return Err(format!(
+                    "generated_files_manifest '{rel_manifest}' resolves outside SDK root '{}'",
+                    dir.display()
+                ));
+            }
             let text = fs::read_to_string(&sums_path)
                 .map_err(|e| format!("failed to read '{}': {e}", sums_path.display()))?;
             for (idx, line) in text.lines().enumerate() {
@@ -176,19 +201,37 @@ pub(crate) fn verify_sdk_dir(dir: &Path) -> Result<(), String> {
                     .unwrap_or_default()
                     .trim()
                     .trim_start_matches('*');
-                if expected.len() != 64 || rel_file.is_empty() {
+                if expected.len() != 64
+                    || !expected.bytes().all(|b| b.is_ascii_hexdigit())
+                    || rel_file.is_empty()
+                {
                     return Err(format!(
                         "malformed checksum line {} in '{}'",
                         idx + 1,
                         sums_path.display()
                     ));
                 }
-                let file_path = dir.join(rel_file);
+                let safe_file = validate_relative_sdk_path(rel_file).map_err(|e| {
+                    format!(
+                        "unsafe path '{rel_file}' on line {} of '{}': {e}",
+                        idx + 1,
+                        sums_path.display()
+                    )
+                })?;
+                let file_path = dir.join(&safe_file);
                 if !file_path.is_file() {
                     return Err(format!(
                         "missing generated file '{}' listed in '{}'",
                         rel_file,
                         sums_path.display()
+                    ));
+                }
+                let canon_file = fs::canonicalize(&file_path)
+                    .map_err(|e| format!("failed to canonicalize '{}': {e}", file_path.display()))?;
+                if !canon_file.starts_with(&canon_root) {
+                    return Err(format!(
+                        "generated file '{rel_file}' resolves outside SDK root '{}'",
+                        dir.display()
                     ));
                 }
                 let actual = sha256_file_hex(&file_path)?;
@@ -202,4 +245,66 @@ pub(crate) fn verify_sdk_dir(dir: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn mk_tmp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nv-sdk-verify-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn verify_sdk_dir_rejects_traversal_in_manifest_and_sums() {
+        let tmp = mk_tmp("traversal");
+        let sdk = tmp.join("sdk");
+        fs::create_dir_all(&sdk).unwrap();
+        fs::write(tmp.join("outside.txt"), "secret").unwrap();
+        let outside_sha = sha256_file_hex(&tmp.join("outside.txt")).unwrap();
+
+        // 1. Traversal in `generated_files_manifest`.
+        fs::write(
+            sdk.join(SDK_MANIFEST_FILENAME),
+            r#"{"schema_version":1,"version":"0.1.0","generated_files_manifest":"../outside.txt"}"#,
+        )
+        .unwrap();
+        let err = verify_sdk_dir(&sdk).expect_err("must reject traversal in generated_files_manifest");
+        assert!(err.contains(".."), "unexpected error: {err}");
+
+        // 2. Traversal in `generated-files.sha256` entry.
+        fs::write(
+            sdk.join(SDK_MANIFEST_FILENAME),
+            r#"{"schema_version":1,"version":"0.1.0","generated_files_manifest":"generated-files.sha256"}"#,
+        )
+        .unwrap();
+        fs::write(
+            sdk.join("generated-files.sha256"),
+            format!("{outside_sha}  ../outside.txt\n"),
+        )
+        .unwrap();
+        let err = verify_sdk_dir(&sdk).expect_err("must reject traversal in generated-files.sha256");
+        assert!(err.contains(".."), "unexpected error: {err}");
+
+        // 3. Absolute path in `generated-files.sha256`.
+        fs::write(
+            sdk.join("generated-files.sha256"),
+            format!("{outside_sha}  /etc/hosts\n"),
+        )
+        .unwrap();
+        let err = verify_sdk_dir(&sdk).expect_err("must reject absolute path in generated-files.sha256");
+        assert!(err.contains("absolute"), "unexpected error: {err}");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

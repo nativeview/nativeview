@@ -14,7 +14,7 @@ $BuildDir = Join-Path $ScriptDir "build"
 Write-Host "==> [1/4] Generating NV ABI / C++ headers..."
 Push-Location $RepoRoot
 try {
-    cargo run --locked -q -p nativeview-cli -- codegen abi
+    cargo run --locked -q -p nativeview-xtask -- codegen abi
 } finally {
     Pop-Location
 }

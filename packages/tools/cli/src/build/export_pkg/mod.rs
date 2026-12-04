@@ -18,7 +18,7 @@ use nativeview_codegen::{export_lib_stem, HybridFileSpec};
 use super::pipeline::{BuildTarget, ResolvedBuildPlan};
 use crate::cargo_env::{AppContext, NvSdkRoot};
 
-/// Optional native host modules bundled out of the box by shared mobile kits (`@nativeview/react-native`,
+/// Optional native host modules bundled out of the box by shared mobile kits (`@nativeview/rn`,
 /// `@nativeview/nitro-ui`) and accepted by component export targets (`rn-pkg`, `nitro-ui-pkg`).
 pub(super) const SUPPORTED_EXPORT_HOST_MODULES: &[&str] = &["canvas", "svg"];
 

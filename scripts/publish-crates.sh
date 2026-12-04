@@ -400,6 +400,11 @@ LAYER_COUNT="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))'
 TOTAL_CRATES="$(python3 -c 'import json,sys; print(sum(len(l) for l in json.loads(sys.argv[1])))' "$LAYERS_JSON")"
 echo "Resolved ${TOTAL_CRATES} publishable workspace crate(s) across ${LAYER_COUNT} topological layer(s) for version ${VERSION}."
 
+DRY_RUN_NO_VERIFY_FLAGS=(--no-verify)
+if cargo package --help 2>&1 | grep -q -- '--exclude-lockfile'; then
+  DRY_RUN_NO_VERIFY_FLAGS+=(--exclude-lockfile)
+fi
+
 for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
   LAYER_CRATES=()
   while IFS= read -r crate_line; do
@@ -415,7 +420,7 @@ for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
       if [ "$idx" -eq 0 ]; then
         cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate"
       else
-        cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate" --no-verify
+        cargo package --locked --manifest-path "$MANIFEST_PATH" -p "$crate" "${DRY_RUN_NO_VERIFY_FLAGS[@]}"
       fi
       continue
     fi

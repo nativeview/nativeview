@@ -6,22 +6,31 @@ import PackageDescription
 // "cannot find '…' in scope" on a fresh clone.
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
+    "apple/Sources/NativeViewLinkingTables/NvLinkingTables.generated.swift",
     "apple/Sources/NativeViewLinkingApple/LinkingHybridSpec.generated.swift",
     "apple/Tests/NativeViewLinkingAppleTests/LinkingContractVectors.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-xtask -- codegen abi` from the repository root")
 }
 
 let package = Package(
     name: "NativeViewLinkingApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
     products: [
+        .library(name: "NativeViewLinkingTables", targets: ["NativeViewLinkingTables"]),
         .library(name: "NativeViewLinkingApple", targets: ["NativeViewLinkingApple"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
     ],
     targets: [
+        .target(
+            name: "NativeViewLinkingTables",
+            dependencies: [
+                .product(name: "NativeViewHost", package: "host-swift"),
+            ],
+            path: "apple/Sources/NativeViewLinkingTables"
+        ),
         .target(
             name: "LinkingHybridAbi",
             dependencies: [
@@ -41,6 +50,7 @@ let package = Package(
         .target(
             name: "NativeViewLinkingApple",
             dependencies: [
+                "NativeViewLinkingTables",
                 "LinkingHybridAbi",
                 "NativeViewLinkingAppleCore",
                 .product(name: "CNvAbi", package: "host-swift"),

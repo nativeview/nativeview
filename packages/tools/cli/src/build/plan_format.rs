@@ -74,13 +74,16 @@ pub(crate) struct PlanRunOptions<'a> {
 /// Formats a deterministic `--dry-run` plan for `nv build` or `nv run`.
 pub(crate) fn format_app_plan(
     app: &AppContext,
-    sdk_root: &NvSdkRoot,
+    sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
 ) -> String {
     let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
+    let sdk_display = sdk_root
+        .map(|s| s.path().display().to_string())
+        .unwrap_or_else(|| "<none (standalone web)>".to_owned());
     let mut out = format!(
         "Native View Engine — {} Plan\n  app:      {} ({}, lib={})\n  manifest: {}\n  sdk_root: {}\n  target:   {}{}\n  profile:  {profile}\n  modules:  {}\n  out_dir:  {}\n\n",
         if run_opts.is_some() { "Run" } else { "Build" },
@@ -88,7 +91,7 @@ pub(crate) fn format_app_plan(
         app.package_name,
         app.lib_name,
         app.manifest_path.display(),
-        sdk_root.path().display(),
+        sdk_display,
         plan.target.as_str(),
         plan.shell.map(|s| format!(" (shell={})", s.as_str())).unwrap_or_default(),
         modules_cache_key(&app.host_modules),
@@ -97,7 +100,9 @@ pub(crate) fn format_app_plan(
 
     match plan.target {
         BuildTarget::Macos | BuildTarget::Linux | BuildTarget::Windows => {
-            format_desktop_plan(&mut out, app, sdk_root, manifest, plan, profile, run_opts);
+            if let Some(sdk) = sdk_root {
+                format_desktop_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+            }
         }
         BuildTarget::Web => {
             let wasm_cmd = app_wasm_spec(app, plan.release).cargo_args().join(" ");
@@ -120,10 +125,14 @@ pub(crate) fn format_app_plan(
             }
         }
         BuildTarget::IosSim => {
-            format_ios_sim_plan(&mut out, app, sdk_root, manifest, plan, profile, run_opts);
+            if let Some(sdk) = sdk_root {
+                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+            }
         }
         BuildTarget::Android => {
-            format_android_plan(&mut out, app, sdk_root, manifest, plan, profile, run_opts);
+            if let Some(sdk) = sdk_root {
+                format_android_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+            }
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             out.push_str("[export] handled by export_pkg::format_export_plan.\n");
@@ -156,13 +165,18 @@ fn format_ios_sim_plan(
 
     let build_dir =
         ios_sim_host_cache_dir(&app.target_directory, plan.release, min_ios, &app.host_modules);
-    let rt_spec =
-        ios_sim_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, None, min_ios);
-    let rt_lib = app
-        .target_directory
-        .join(IOS_SIM_RUST_TARGET)
-        .join(profile)
-        .join("libnv_runtime.a");
+    let rt_lib = if sdk_root.is_packaged_sdk() {
+        sdk_root
+            .path()
+            .join("lib")
+            .join(IOS_SIM_RUST_TARGET)
+            .join("libnv_runtime.a")
+    } else {
+        app.target_directory
+            .join(IOS_SIM_RUST_TARGET)
+            .join(profile)
+            .join("libnv_runtime.a")
+    };
     let cfg = ios_sim_cmake_configure_args(
         &sdk_root.path().join("hosts").join("ios-shell"),
         &build_dir,
@@ -173,13 +187,24 @@ fn format_ios_sim_plan(
         true,
     );
     let bld = cmake_build_args(&build_dir, IOS_SIM_CMAKE_TARGET, plan.release, false);
-    out.push_str(&format!(
-        "[2/3] iOS Simulator host shell\n  cmd  cargo {}\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
-        rt_spec.cargo_args().join(" "),
-        build_dir.display(),
-        cfg.join(" "),
-        bld.join(" "),
-    ));
+    if sdk_root.is_packaged_sdk() {
+        out.push_str(&format!(
+            "[2/3] iOS Simulator host shell (packaged SDK prebuilt runtime)\n  prebuilt libnv_runtime.a ({IOS_SIM_RUST_TARGET})\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
+            build_dir.display(),
+            cfg.join(" "),
+            bld.join(" "),
+        ));
+    } else {
+        let rt_spec =
+            ios_sim_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, None, min_ios);
+        out.push_str(&format!(
+            "[2/3] iOS Simulator host shell\n  cmd  cargo {}\n  cache {}\n  cmd  cmake {}\n  cmd  cmake {}\n\n",
+            rt_spec.cargo_args().join(" "),
+            build_dir.display(),
+            cfg.join(" "),
+            bld.join(" "),
+        ));
+    }
 
     let exe = manifest.resolved_executable(&info);
     let bundle_id = manifest.resolved_id(&info);
@@ -260,19 +285,28 @@ fn format_android_plan(
     );
     let apk_path = android_apk_output_path(&plan.out_dir, &app.lib_name, plan.release);
 
-    out.push_str(&format!(
-        "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk})\n\
-         \x20 abi   nv codegen abi (in-process)\n\
-         \x20 cmd   cargo {rt_cmd}\n\
-         \x20 cmd   cargo {img_cmd}\n\
-         \x20 cmd   cargo {app_cmd}\n\
-         \x20 cache {}\n\
-         \x20 cmd   cmake {}\n\
-         \x20 cmd   cmake --build {} --target nv_android_shell --parallel\n\n",
-        cache_dir.display(),
-        cfg.join(" "),
-        cache_dir.display(),
-    ));
+    if sdk_root.is_packaged_sdk() {
+        out.push_str(&format!(
+            "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk}, packaged SDK prebuilt)\n\
+             \x20 abi      prebuilt SDK headers (read-only)\n\
+             \x20 prebuilt libnv_android_shell.so + libnativeview_image.so (runtime[\"android-all\"])\n\
+             \x20 cmd      cargo {app_cmd}\n\n",
+        ));
+    } else {
+        out.push_str(&format!(
+            "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk})\n\
+             \x20 abi   cargo xtask codegen abi (workspace checkout)\n\
+             \x20 cmd   cargo {rt_cmd}\n\
+             \x20 cmd   cargo {img_cmd}\n\
+             \x20 cmd   cargo {app_cmd}\n\
+             \x20 cache {}\n\
+             \x20 cmd   cmake {}\n\
+             \x20 cmd   cmake --build {} --target nv_android_shell --parallel\n\n",
+            cache_dir.display(),
+            cfg.join(" "),
+            cache_dir.display(),
+        ));
+    }
 
     match shell {
         AndroidShell::View => {
@@ -349,23 +383,34 @@ fn format_desktop_plan(
 
     out.push_str("[2/3] Host shell\n");
     if shell == HostShell::Skia {
-        let rel = if plan.release { " --release" } else { "" };
-        out.push_str(&format!(
-            "  cmd  cargo build -p nativeview-skia-shell --bin nativeview-skia-shell{rel}\n\n"
-        ));
+        if sdk_root.is_packaged_sdk() {
+            out.push_str("  prebuilt nv-skia-shell (from packaged SDK)\n\n");
+        } else {
+            let rel = if plan.release { " --release" } else { "" };
+            out.push_str(&format!(
+                "  cmd  cargo build -p nativeview-skia-shell --bin nativeview-skia-shell{rel}\n\n"
+            ));
+        }
     } else if let Some(hdir) = shell.cmake_host_dir()
         && let Some(target_name) = shell.cmake_target_name()
     {
         let is_win = plan.target == BuildTarget::Windows;
         let build_dir =
             host_cache_dir(&app.target_directory, shell, plan.release, &app.host_modules);
-        let rt_spec =
-            prebuild_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, is_win);
-        out.push_str(&format!("  cmd  cargo {}\n", rt_spec.cargo_args().join(" ")));
-        if shell == HostShell::Windows {
-            let a11y_spec =
-                prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.release);
-            out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
+        if sdk_root.is_packaged_sdk() {
+            out.push_str("  prebuilt libnv_runtime (from packaged SDK)\n");
+            if shell == HostShell::Windows {
+                out.push_str("  prebuilt nv_accessibility_windows (optional, from packaged SDK)\n");
+            }
+        } else {
+            let rt_spec =
+                prebuild_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, is_win);
+            out.push_str(&format!("  cmd  cargo {}\n", rt_spec.cargo_args().join(" ")));
+            if shell == HostShell::Windows {
+                let a11y_spec =
+                    prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.release);
+                out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
+            }
         }
         let rt_lib = app.target_directory.join(profile).join(format!(
             "{}nv_runtime{}",

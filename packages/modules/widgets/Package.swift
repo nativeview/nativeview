@@ -9,7 +9,7 @@ for generated in [
     "apple/Sources/NativeViewWidgetsHostApple/WidgetsHybridSpec.generated.swift",
     "apple/Sources/NativeViewWidgetsProviderApple/NvWidgetsTables.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
-    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
+    fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-xtask -- codegen abi` from the repository root")
 }
 
 // Two distinct Apple library products so Main Apps (`NativeViewWidgetsHostApple`) and WidgetKit `.appex`
@@ -25,6 +25,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../core/host-swift"),
         .package(path: "../adaptive-paint"),
+        .package(path: "../linking"),
         .package(path: "../media-fit"),
         .package(path: "../image"),
         .package(path: "../svg"),
@@ -65,6 +66,7 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewLinkingTables", package: "linking"),
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
                 .product(name: "NativeViewImageApple", package: "image"),
                 .product(name: "NativeViewSvgApple", package: "svg"),
@@ -84,6 +86,7 @@ let package = Package(
                 .product(name: "CNvAbi", package: "host-swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "NativeViewAdaptivePaintApple", package: "adaptive-paint"),
+                .product(name: "NativeViewLinkingTables", package: "linking"),
                 .product(name: "NativeViewMediaFit", package: "media-fit"),
                 .product(name: "NativeViewImageApple", package: "image"),
                 .product(name: "NativeViewSvgApple", package: "svg"),
