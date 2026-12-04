@@ -13,7 +13,7 @@ fn posix(uri: &str) -> Result<String, AssetError> {
 
 #[test]
 fn windows_accepts_only_drive_absolute_paths() {
-    assert_eq!(windows("file:///C:/Users/a.png"), Ok("C:/Users/a.png".into()));
+    assert_eq!(windows("file:///C:/img/a.png"), Ok("C:/img/a.png".into()));
     assert_eq!(windows("FILE://localhost/d:/x%20y.png"), Ok("d:/x y.png".into()));
     assert_eq!(windows("file:///C:%5Cdir%5Ca.png"), Ok("C:\\dir\\a.png".into()));
     for unc in [
