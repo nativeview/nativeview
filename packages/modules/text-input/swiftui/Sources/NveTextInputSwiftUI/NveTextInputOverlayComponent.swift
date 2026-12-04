@@ -19,6 +19,7 @@ public struct NveTextInputProps: Equatable, Sendable {
     public let inputMode: NveTextInputApple.NveInputMode
     public let autofill: NveTextInputApple.NveAutofillHint?
     public let maxLength: Int
+    public let valueGen: UInt32
 
     public init(
         value: String,
@@ -30,7 +31,8 @@ public struct NveTextInputProps: Equatable, Sendable {
         inputKind: NveTextInputApple.NveInputKind,
         inputMode: NveTextInputApple.NveInputMode = .text,
         autofill: NveTextInputApple.NveAutofillHint? = nil,
-        maxLength: Int = 0
+        maxLength: Int = 0,
+        valueGen: UInt32 = 0
     ) {
         self.value = value
         self.placeholder = placeholder
@@ -42,6 +44,7 @@ public struct NveTextInputProps: Equatable, Sendable {
         self.inputMode = inputMode
         self.autofill = autofill
         self.maxLength = maxLength
+        self.valueGen = valueGen
     }
 
     public var hintInput: NveTextInputHintInput {
@@ -62,17 +65,23 @@ public struct NveTextInputProps: Equatable, Sendable {
         let kindRaw = table.enumValue(row, NveTextInputTables.TextInput.inputKind) ?? 0
         let modeRaw = table.enumValue(row, NveTextInputTables.TextInput.inputMode) ?? 0
         let autofillRaw = table.enumValue(row, NveTextInputTables.TextInput.autofill)
+        let inputKind = NveTextInputApple.NveInputKind(rawValue: kindRaw) ?? .text
+        let rawSecure = table.bool(row, NveTextInputTables.TextInput.secure) == true
+        let rawMultiline = table.bool(row, NveTextInputTables.TextInput.multiline) == true
+        let secure = rawSecure || inputKind == .password
+        let multiline = rawMultiline && !secure
         return NveTextInputProps(
             value: value,
             placeholder: placeholder,
-            secure: table.bool(row, NveTextInputTables.TextInput.secure) == true,
-            multiline: table.bool(row, NveTextInputTables.TextInput.multiline) == true,
+            secure: secure,
+            multiline: multiline,
             readOnly: table.bool(row, NveTextInputTables.TextInput.readOnly) == true,
             disabled: tables.isDisabled(nodeIndex),
-            inputKind: NveTextInputApple.NveInputKind(rawValue: kindRaw) ?? .text,
+            inputKind: inputKind,
             inputMode: NveTextInputApple.NveInputMode(rawValue: modeRaw) ?? .text,
             autofill: autofillRaw.flatMap(NveTextInputApple.NveAutofillHint.init(rawValue:)),
-            maxLength: Int(table.u32(row, NveTextInputTables.TextInput.maxLength) ?? 0)
+            maxLength: Int(table.u32(row, NveTextInputTables.TextInput.maxLength) ?? 0),
+            valueGen: tables.scene.facts.valueGenerationAt(UInt32(nodeIndex))
         )
     }
 }
@@ -109,12 +118,15 @@ public struct NveTextInputDescriptor: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Deterministic identity for mounted overlays: toggles of `multiline` or `secure` recreate the
-/// backing AppKit / UIKit control cleanly (`NSSecureTextField` vs `NSTextField` vs `NSTextView`).
+/// Deterministic identity for mounted overlays: toggles of `multiline` recreate `NSTextView`/
+/// `UITextView` vs field; on macOS, `secure` toggles recreate `NSSecureTextField` vs `NSTextField`
+/// (UIKit toggles `UITextField.isSecureTextEntry` in place without dismissing the keyboard).
 private struct NveTextInputIdentity: Hashable {
     let nodeId: NodeId
     let multiline: Bool
+    #if os(macOS)
     let secure: Bool
+    #endif
 }
 
 /// Opt-in SwiftUI `NveSwiftUIOverlayComponent` realizing `nve.text_input` (`NveTextInputTables.TextInput.key`):
@@ -238,9 +250,14 @@ public final class NveTextInputOverlayComponent: NveSwiftUIOverlayComponent, @un
         guard let desc = descriptor.payload(as: NveTextInputDescriptor.self) else {
             return AnyView(EmptyView())
         }
+        #if os(macOS)
+        let identity = NveTextInputIdentity(nodeId: desc.id, multiline: desc.props.multiline, secure: desc.props.secure)
+        #else
+        let identity = NveTextInputIdentity(nodeId: desc.id, multiline: desc.props.multiline)
+        #endif
         return AnyView(
             NvePlatformTextInput(descriptor: desc, controller: controller)
-                .id(NveTextInputIdentity(nodeId: desc.id, multiline: desc.props.multiline, secure: desc.props.secure))
+                .id(identity)
         )
     }
 }

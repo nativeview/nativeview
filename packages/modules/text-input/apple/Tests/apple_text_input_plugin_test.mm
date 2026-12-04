@@ -434,7 +434,7 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   EXPECT(LiveTextInputApp::batches[0][2].kind == NVE_TEXT_INPUT_EVENT_SUBMIT &&
          LiveTextInputApp::batches[0][2].text == "SNAP!");
 
-  // Focus + blur mid-composition emits balanced CompositionEnd("") + Blur.
+  // Focus + blur mid-composition emits atomic [CompositionEnd(""), Blur] in one batch.
   LiveTextInputApp::batches.clear();
   fire_did_begin(f2);
   EXPECT(LiveTextInputApp::batches.size() == 1u &&
@@ -446,12 +446,12 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   fire_did_change(f2, ed);
   LiveTextInputApp::batches.clear();
   fire_did_end(f2);
-  EXPECT(LiveTextInputApp::batches.size() == 2u);
+  EXPECT(LiveTextInputApp::batches.size() == 1u && LiveTextInputApp::batches[0].size() == 2u);
   EXPECT(LiveTextInputApp::batches[0][0].kind == NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
-  EXPECT(LiveTextInputApp::batches[1][0].table == NVE_TABLE_INTERACTION &&
-         LiveTextInputApp::batches[1][0].kind == NVE_INTERACTION_EVENT_BLUR);
+  EXPECT(LiveTextInputApp::batches[0][1].table == NVE_TABLE_INTERACTION &&
+         LiveTextInputApp::batches[0][1].kind == NVE_INTERACTION_EVENT_BLUR);
 
-  // Detach while focused + composing emits balanced cleanup and clears delegate.
+  // Detach while focused + composing defers atomic [CompositionEnd(""), Blur] off-reconcile.
   fire_did_begin(f2);
   [ed setMarkedText:@"w" selectedRange:NSMakeRange(6, 0) replacementRange:NSMakeRange(5, 0)];
   f2.stringValue = @"SNAP!w";
@@ -459,12 +459,16 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   LiveTextInputApp::batches.clear();
   [v2.nveHost clearNativeNodeViews];
   EXPECT(f2.delegate == nil);
-  EXPECT(LiveTextInputApp::batches.size() == 2u);
+  EXPECT(LiveTextInputApp::batches.empty());
+  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+  EXPECT(LiveTextInputApp::batches.size() == 1u && LiveTextInputApp::batches[0].size() == 2u);
   EXPECT(LiveTextInputApp::batches[0][0].kind == NVE_TEXT_INPUT_EVENT_COMPOSITION_END);
-  EXPECT(LiveTextInputApp::batches[1][0].kind == NVE_INTERACTION_EVENT_BLUR);
+  EXPECT(LiveTextInputApp::batches[0][1].kind == NVE_INTERACTION_EVENT_BLUR);
 }
 
 }  // namespace
+
+void run_apple_text_input_lifecycle_tests();
 
 int main() {
   @autoreleasepool {
@@ -473,6 +477,7 @@ int main() {
     test_input_mode_precedence_secure_pin_and_max_length_guard();
     test_mounted_props_subtag_recreation_and_async_echo_suppression();
     test_live_app_ime_uaf_transform_submit_focus_and_detach();
+    run_apple_text_input_lifecycle_tests();
     std::printf("apple_text_input_plugin_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

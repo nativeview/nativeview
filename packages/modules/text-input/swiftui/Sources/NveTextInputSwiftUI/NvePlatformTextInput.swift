@@ -194,23 +194,39 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
 
     private func applySingleLineProps(to field: NSTextField, coordinator: Coordinator) {
         let props = descriptor.props
-        field.placeholderString = props.placeholder
-        field.isEnabled = !props.disabled
-        field.isEditable = !props.readOnly && !props.disabled
-        field.isSelectable = !props.disabled
-        NveTextInputHints.apply(props.hintInput, to: field)
-        field.font = macFont(for: descriptor.style)
-        field.textColor = macColor(for: descriptor.style.color)
-        field.alignment = macAlignment(descriptor.style.align)
-        field.setAccessibilityLabel(descriptor.accessibilityLabel)
-        field.setAccessibilityHelp(descriptor.accessibilityHint)
+        let prev = coordinator.lastApplied
+        if prev == nil || prev?.props.placeholder != props.placeholder {
+            field.placeholderString = props.placeholder
+        }
+        if prev == nil || prev?.props.disabled != props.disabled || prev?.props.readOnly != props.readOnly {
+            field.isEnabled = !props.disabled
+            field.isEditable = !props.readOnly && !props.disabled
+            field.isSelectable = !props.disabled
+        }
+        if prev == nil || prev?.props.hintInput != props.hintInput {
+            NveTextInputHints.apply(props.hintInput, to: field)
+        }
+        if prev == nil || prev?.style != descriptor.style {
+            field.font = macFont(for: descriptor.style)
+            field.textColor = macColor(for: descriptor.style.color)
+            field.alignment = macAlignment(descriptor.style.align)
+        }
+        if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
+            prev?.accessibilityHint != descriptor.accessibilityHint
+        {
+            field.setAccessibilityLabel(descriptor.accessibilityLabel)
+            field.setAccessibilityHelp(descriptor.accessibilityHint)
+        }
+        coordinator.lastApplied = descriptor
 
         let editor = field.currentEditor() as? NSTextView
         let hasMarked = editor.map { $0.hasMarkedText() || $0.markedRange().length > 0 } ?? false
         if !hasMarked && coordinator.state.isComposing {
-            coordinator.state.deferAppValue(props.value)
+            coordinator.state.deferAppValue(props.value, valueGen: props.valueGen)
             coordinator.scheduleSilentCompositionReconcile()
-        } else if coordinator.state.shouldApplyAppValue(props.value, currentShownText: field.stringValue, hasMarkedText: hasMarked) {
+        } else if coordinator.state.shouldApplyAppValue(
+            props.value, valueGen: props.valueGen, currentShownText: field.stringValue, hasMarkedText: hasMarked
+        ) {
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: field, editor: editor)
             }
@@ -219,23 +235,37 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
 
     private func applyMultilineProps(to tv: NvePlatformNSTextView, coordinator: Coordinator) {
         let props = descriptor.props
-        let fg = macColor(for: descriptor.style.color)
-        tv.isEditable = !props.readOnly && !props.disabled
-        tv.isSelectable = !props.disabled
-        tv.font = macFont(for: descriptor.style)
-        tv.textColor = fg
-        tv.insertionPointColor = fg
-        tv.alignment = macAlignment(descriptor.style.align)
-        tv.placeholderString = props.placeholder
-        tv.placeholderColor = fg.withAlphaComponent(0.45)
-        tv.setAccessibilityLabel(descriptor.accessibilityLabel)
-        tv.setAccessibilityHelp(descriptor.accessibilityHint)
+        let prev = coordinator.lastApplied
+        if prev == nil || prev?.props.disabled != props.disabled || prev?.props.readOnly != props.readOnly {
+            tv.isEditable = !props.readOnly && !props.disabled
+            tv.isSelectable = !props.disabled
+        }
+        if prev == nil || prev?.props.placeholder != props.placeholder {
+            tv.placeholderString = props.placeholder
+        }
+        if prev == nil || prev?.style != descriptor.style {
+            let fg = macColor(for: descriptor.style.color)
+            tv.font = macFont(for: descriptor.style)
+            tv.textColor = fg
+            tv.insertionPointColor = fg
+            tv.alignment = macAlignment(descriptor.style.align)
+            tv.placeholderColor = fg.withAlphaComponent(0.45)
+        }
+        if prev == nil || prev?.accessibilityLabel != descriptor.accessibilityLabel ||
+            prev?.accessibilityHint != descriptor.accessibilityHint
+        {
+            tv.setAccessibilityLabel(descriptor.accessibilityLabel)
+            tv.setAccessibilityHelp(descriptor.accessibilityHint)
+        }
+        coordinator.lastApplied = descriptor
 
         let hasMarked = tv.hasMarkedText() || tv.markedRange().length > 0
         if !hasMarked && coordinator.state.isComposing {
-            coordinator.state.deferAppValue(props.value)
+            coordinator.state.deferAppValue(props.value, valueGen: props.valueGen)
             coordinator.scheduleSilentCompositionReconcile()
-        } else if coordinator.state.shouldApplyAppValue(props.value, currentShownText: tv.string, hasMarkedText: hasMarked) {
+        } else if coordinator.state.shouldApplyAppValue(
+            props.value, valueGen: props.valueGen, currentShownText: tv.string, hasMarkedText: hasMarked
+        ) {
             coordinator.state.withHostWrite {
                 Coordinator.writePreservingSelection(props.value, to: tv)
             }
@@ -245,6 +275,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate, NSTextViewDelegate {
         var descriptor: NveTextInputDescriptor
+        var lastApplied: NveTextInputDescriptor?
         let controller: NveSurfaceController
         let state = NveControlledTextState()
         weak var textField: NSTextField?
@@ -347,6 +378,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
+                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
                 writeText: { Self.writePreservingSelection($0, to: field, editor: editor) }
             )
         }
@@ -389,6 +421,7 @@ internal struct NveMacTextInputRepresentable: NSViewRepresentable {
                 isSynchronous: controller.dispatchesSynchronously,
                 dispatch: emit,
                 readAppValue: { controller.store.textInputValue(for: descriptor.id) },
+                readValueGen: { self.controller.store.valueGeneration(for: UInt64(self.descriptor.id.raw)) },
                 writeText: { Self.writePreservingSelection($0, to: tv) }
             )
         }

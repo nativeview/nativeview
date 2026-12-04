@@ -636,8 +636,11 @@ int main() {
       const NveEventBatch batch = evs.batch();
       const auto span = nve::host::batch_events(batch);
       CHECK(span.size() == 4u);
-      CHECK([nve::apple::event_name(span[0], batch) isEqualToString:@"textChange"]);
-      CHECK([nve::apple::payload_dictionary_from_event(span[0], batch)[@"text"] isEqualToString:@"hello"]);
+      CHECK([nve::apple::event_name(span[0], batch) isEqualToString:@"tableEvent"]);
+      NSDictionary<NSString *, id> *textDict = nve::apple::payload_dictionary_from_event(span[0], batch);
+      CHECK([textDict[@"table"] isEqual:@(NVE_TABLE_TEXT_INPUT_KEY)]);
+      CHECK([textDict[@"event"] isEqual:@(NVE_TEXT_INPUT_EVENT_CHANGE)]);
+      CHECK([textDict[@"text"] isEqualToString:@"hello"]);
       CHECK([nve::apple::event_name(span[1], batch) isEqualToString:@"scroll"]);
       CHECK([nve::apple::payload_dictionary_from_event(span[1], batch)[@"height"] isEqual:@400.0f]);
       CHECK([nve::apple::event_name(span[2], batch) isEqualToString:@"keyDown"]);

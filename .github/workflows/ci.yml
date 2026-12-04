@@ -365,6 +365,10 @@ jobs:
             echo "error: empty nve_macos_shell unexpectedly linked optional module frameworks" >&2
             exit 1
           fi
+          if nm -U build/macos-shell-empty/nve_macos_shell | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+            echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+            exit 1
+          fi
 
       - name: Build iOS Simulator host shell (base + all optional modules)
         run: |
@@ -385,6 +389,10 @@ jobs:
           cmake --build build/ios-shell-base --target nve_ios_shell --parallel
           if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
             echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
+          if nm -U build/ios-shell-base/nve_ios_shell | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
+            echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
             exit 1
           fi
           cmake -S hosts/ios-shell -B build/ios-shell-all -G Ninja \

@@ -438,7 +438,14 @@ suite_macos_appkit() {
   fi
   NVE_TEST_KITCHEN_SINK_DYLIB="$KITCHEN_SINK_DYLIB" \
     NVE_TEST_STUDIO_DYLIB="$STUDIO_DYLIB" \
-    ctest --test-dir "$build_dir" --output-on-failure
+    ctest --test-dir "$build_dir" --output-on-failure || return 1
+  local empty_dir="$BUILD_ROOT/macos-shell-empty"
+  cmake_configure hosts/macos-shell "$empty_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} -DNVE_SKIP_CODEGEN=ON -DNVE_MODULES="" || return 1
+  cmake --build "$empty_dir" --target nve_macos_shell || return 1
+  if nm -U "$empty_dir/nve_macos_shell" | grep -E 'NveAppleTextInput|NveInputTextField|NveSecureInputTextField|make_text_input_view_component|text_input5apple'; then
+    echo "error: empty nve_macos_shell unexpectedly linked text-input module symbols" >&2
+    return 1
+  fi
 }
 
 has_ios_sim_target() {
@@ -484,6 +491,10 @@ suite_ios_simulator_sdk() {
     cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
     if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia|ImageIO'; then
       echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+      return 1
+    fi
+    if nm -U "$base_dir/nve_ios_shell" | grep -E 'NveAppleTextInput|NveIosTextField|NveIosTextView|make_text_input_view_component|text_input5apple'; then
+      echo "error: default nve_ios_shell unexpectedly linked text-input module symbols" >&2
       return 1
     fi
   else

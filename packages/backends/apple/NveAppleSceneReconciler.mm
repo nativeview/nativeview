@@ -71,6 +71,8 @@ struct NveAppleAdapter {
   std::unordered_map<const void *, uint32_t> ids;
   std::unordered_set<uint32_t> chrome_synced_nodes;
   std::unordered_set<uint32_t> batch_extra_dirty;
+  std::vector<uint32_t> view_updated_stamp;
+  uint32_t sync_epoch = 0u;
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
   std::vector<uint32_t> scroll_queue;
   std::vector<uint32_t> scrolled_nodes;
@@ -105,6 +107,8 @@ struct NveAppleAdapter {
     batch_extra_dirty.clear();
     extra_paint_dirty.clear();
     prepared_paint_nodes.clear();
+    if (++sync_epoch == 0u) { view_updated_stamp.assign(view_updated_stamp.size(), 0u); sync_epoch = 1u; }
+    if (view_updated_stamp.size() < s.node_capacity()) view_updated_stamp.resize(s.node_capacity(), 0u);
     if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
       plugins.clear_paint_state();
       last_paint_epoch = s.scene_epoch();
@@ -187,9 +191,10 @@ struct NveAppleAdapter {
       return;
     }
     auto nv = std::static_pointer_cast<NativeViewComponent>(rc->plugin);
+    const bool wants_view = nv->needs_view_data();
     for (MountItem<AppleView> &m : mounts) {
-      const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index);
-      const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index};
+      const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, m.index, wants_view);
+      const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, m.id, m.index, &tables};
       AppleView h;
       h.view = nv->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
       h.kind = NodeKind::Container;
@@ -243,14 +248,16 @@ struct NveAppleAdapter {
 
   void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index,
                         bool from_mount = false) {
-    const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index);
+    const bool want_view = h.native_plugin != nullptr && h.native_plugin->needs_view_data();
+    const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index, want_view);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     chrome_synced_nodes.insert(h.node_id);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, chrome.view);
       apply_z_and_place(h, chrome.view.style.z_index, chrome.geometry);
-      if (!from_mount && h.native_plugin->needs_view_data()) {
-        h.native_plugin->update_view(h.view, TablePluginContext{&s, nullptr, &chrome.view, host, resources, h.node_id, index});
+      if (!from_mount && want_view) {
+        h.native_plugin->update_view(h.view, TablePluginContext{&s, nullptr, &chrome.view, host, resources, h.node_id, index, &tables});
+        if (index < view_updated_stamp.size()) view_updated_stamp[index] = sync_epoch;
       }
     } else {
       [views nveUpdateNativeView:h.view forNode:chrome.view];
@@ -305,14 +312,9 @@ struct NveAppleAdapter {
     const bool wants_view = nv->needs_view_data();
     for (const SyncItem<AppleView> &it : items) {
       if (it.handle == nullptr || !it.handle->batch_mounted || it.handle->native_plugin.get() != nv) continue;
-      if (wants_view) {
-        const apple::NodeChrome chrome = apple::read_node_chrome(s, tables, it.index);
-        const TablePluginContext ctx{&s, nullptr, &chrome.view, host, resources, it.id, it.index};
-        nv->update_view(it.handle->view, ctx);
-      } else {
-        const TablePluginContext ctx{&s, nullptr, nullptr, host, resources, it.id, it.index};
-        nv->update_view(it.handle->view, ctx);
-      }
+      if (it.index < view_updated_stamp.size() && view_updated_stamp[it.index] == sync_epoch) continue;
+      const auto chrome = wants_view ? std::optional<apple::NodeChrome>(apple::read_node_chrome(s, tables, it.index, true)) : std::nullopt;
+      nv->update_view(it.handle->view, TablePluginContext{&s, nullptr, chrome ? &chrome->view : nullptr, host, resources, it.id, it.index, &tables});
     }
   }
 
@@ -333,7 +335,7 @@ struct NveAppleAdapter {
       if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
         auto nv = std::static_pointer_cast<NativeViewComponent>(mod->plugin);
         const NodeView v = nve::apple::node_view(n);
-        const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
+        const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
         AppleView h;
         h.view = nv->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
         h.kind = NodeKind::Container;
@@ -357,7 +359,7 @@ struct NveAppleAdapter {
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
       apply_z_and_place(h, v.style.z_index, n);
-      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
+      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index, tables};
       h.native_plugin->update_view(h.view, ctx);
       return;
     }

@@ -161,7 +161,10 @@ target_compile_options(nve_apple_image_plugin_test PRIVATE -fobjc-arc -Wall -Wex
 target_link_libraries(nve_apple_image_plugin_test PRIVATE nve::image_apple nve_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_plugin_test COMMAND nve_apple_image_plugin_test)
 
-add_executable(nve_apple_text_input_plugin_test "${NVE_MODULES_DIR}/text-input/apple/Tests/apple_text_input_plugin_test.mm")
+add_executable(nve_apple_text_input_plugin_test
+  "${NVE_MODULES_DIR}/text-input/apple/Tests/apple_text_input_plugin_test.mm"
+  "${NVE_MODULES_DIR}/text-input/apple/Tests/apple_text_input_lifecycle_test.mm"
+)
 target_compile_options(nve_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_include_directories(nve_apple_text_input_plugin_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(nve_apple_text_input_plugin_test PRIVATE nve::text_input_apple nve_test_macos_shell)

@@ -48,7 +48,7 @@ public final class NveSceneStore: ObservableObject {
     public private(set) var lastRemovedCount = 0
 
     public let session: NveRuntimeSession
-    /// Slot-indexed `PaintComponent` registry (`NveSvgPaintComponent`, `NveCanvasPaintComponent`, …).
+    /// Slot-indexed `PaintComponent` & `OverlayComponent` registry (`NveSvgPaintComponent`, `NveTextInputOverlayComponent`, …).
     public let components: NveSwiftUIComponentRegistry
     /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`, …) by id, with their kind.
     private var flatResources: [UInt32: (kind: Key64, bytes: [UInt8])] = [:]
@@ -115,6 +115,12 @@ public final class NveSceneStore: ObservableObject {
     }
 
     public func scrollOffset(for id: NodeId) -> CGPoint { scrollOffsets[id] ?? .zero }
+
+    /// Published `SceneFact::ValueGeneration` token for raw `nodeId` (`0` when absent or non-input).
+    public func valueGeneration(for nodeId: UInt64) -> UInt32 {
+        guard let raw = UInt32(exactly: nodeId) else { return 0 }
+        return withTables { t in t.scene.index(of: NodeId(raw: raw)).map { t.scene.facts.valueGenerationAt(UInt32($0)) } ?? 0 } ?? 0
+    }
 
     /// Scrolls `id` by `delta` (clamped by the runtime) and returns the runtime's new scroll
     /// position. The drawn offsets (``scrollOffset(for:)``) change only with the next published
@@ -203,10 +209,9 @@ public final class NveSceneStore: ObservableObject {
         overlays: inout [NveAnyOverlayDescriptor], selectable: inout [NveSelectableTextDescriptor],
         accessibility: inout [NveSceneAccessibilityElement]
     ) {
-        if includeOverlays || includeSelectableText {
-            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil,
-                            includeOverlays: includeOverlays, includeSelectable: includeSelectableText,
-                            overlays: &overlays, selectable: &selectable)
+        let wantOverlays = includeOverlays && (tables.boundComponents?.hasOverlaySlots == true)
+        if wantOverlays || includeSelectableText {
+            collectOverlays(tables, root, inheritedVisible: true, opacity: 1, translate: translate, clip: nil, includeOverlays: wantOverlays, includeSelectable: includeSelectableText, overlays: &overlays, selectable: &selectable)
         }
         collect(tables, root, translate: translate, clip: nil, into: &accessibility)
     }
@@ -232,8 +237,6 @@ public final class NveSceneStore: ObservableObject {
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let clipped = clip.map { rect.intersection($0) } ?? rect
         if visible && !clipped.isNull && clipped.width > 0 && clipped.height > 0 {
-            let a11y = t.accessibility(i)
-            let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
             if let ov = t.registeredOverlayComponent(at: i) {
                 if includeOverlays, ov.component.mountsNativeOverlays,
                    let desc = ov.component.makeDescriptor(
@@ -246,6 +249,8 @@ public final class NveSceneStore: ObservableObject {
             } else if includeSelectable, !t.hasRegisteredPaintComponent(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
+                    let a11y = t.accessibility(i)
+                    let a11yLabel = a11y?.label?.isEmpty == false ? a11y?.label : nil
                     if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,
                        let paraText = t.scene.paragraphTextString(for: span), !paraText.isEmpty
                     {

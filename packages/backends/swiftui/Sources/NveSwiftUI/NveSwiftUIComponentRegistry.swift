@@ -183,6 +183,7 @@ public struct BoundComponentSlots: @unchecked Sendable {
     public func entry(forSlot primarySlot: UInt8) -> (component: any NveSwiftUIPaintComponent, tableIndex: Int)? {
         let i = Int(primarySlot); return i < slots.count ? slots[i] : nil
     }
+    @inline(__always) public var hasOverlaySlots: Bool { overlayMaskLo != 0 || overlayMaskHi != 0 }
     @inline(__always)
     public func hasOverlaySlot(_ primarySlot: UInt8) -> Bool {
         primarySlot < 64 ? (overlayMaskLo & (UInt64(1) &<< primarySlot)) != 0

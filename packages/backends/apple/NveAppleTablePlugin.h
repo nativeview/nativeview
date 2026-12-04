@@ -46,6 +46,7 @@ struct TablePluginContext {
   NveAppleComponentHost *_Nullable host{nil};
   NveAppleResourceProvider _Nullable resources{nil};
   uint32_t node_id{0u}, node_index{0u};
+  const nve::host::SceneTables *_Nullable tables{nullptr};
 };
 
 /// Common base for opt-in Apple component plugins (`PaintComponent` and `NativeViewComponent`).

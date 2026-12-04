@@ -45,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
   /// `YES` while views are being reconciled: UIKit / AppKit callbacks fired by view updates
   /// (scrolling, text, focus) are deferred instead of re-entering the runtime.
   BOOL _reconciling;
+  /// `YES` once `teardownSession` begins: suppresses deferred events and main-queue pumps.
+  BOOL _tornDown;
   /// The scene guard held during reconcile (`resource_payload` borrows from it).
   const nve::host::RuntimeSceneGuard *_Nullable _activeScene;
   nve::apple::ValueArena _arena;

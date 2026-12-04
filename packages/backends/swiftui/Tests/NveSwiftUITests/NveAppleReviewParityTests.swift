@@ -42,9 +42,8 @@ private func countDark(_ image: CGImage, in rect: CGRect, threshold: UInt8 = 150
 
 /// Deep Apple parity tests closing every Lens 4 gap from the Track 1B.2 Slice 3 review:
 /// off-thread deinit callback safety, atomic detach, single-hop coalescing, Model A baselines &
-/// edge proposals, live `NveSurfaceRepresentable` dedup/onDisappear, AppKit `NSTextView`/
-/// `NSTextField` IME + hit-test clipping + teardown + content-box inset, typography fidelity, and
-/// all 8 Canvas DrawList opcodes + transparent clear + bounded cache eviction.
+/// edge proposals, live `NveSurfaceRepresentable` dedup/onDisappear, hit-test clipping, typography
+/// fidelity, and all 8 Canvas DrawList opcodes + transparent clear + bounded cache eviction.
 final class NveAppleReviewParityTests: XCTestCase {
     private var m: MockRuntime { MockRuntime.shared }
 

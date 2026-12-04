@@ -326,5 +326,112 @@ final class NveTextInputSwiftUITests: XCTestCase {
         XCTAssertNotNil(clippedHost.hitTest(NSPoint(x: 25, y: 20)))
         XCTAssertNil(clippedHost.hitTest(NSPoint(x: 75, y: 20)))
     }
+
+    @MainActor
+    func testMakeViewRepresentableValueGenerationResetPasswordMultilineAndReentrantDispatchBatch() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 260, height: 160))
+        let plain = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 200, height: 36))
+        let pwdMulti = d.addNode(parent: root, rect: CGRect(x: 10, y: 60, width: 200, height: 60))
+        d.setChildren(root, [plain, pwdMulti])
+
+        let plainVal = d.intern("abc")
+        let plainPh = d.intern("Name")
+        d.edit(
+            NveTextInputTables.TextInput.key, words: NveTextInputTables.TextInput.words,
+            sparse: true, defaults: NveTextInputTables.TextInput.defaults, plain, primary: true
+        ) {
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.value, plainVal)
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.placeholder, plainPh)
+        }
+        d.valueGenerations[plain.index] = 1
+
+        let pwdVal = d.intern("s3cr3t")
+        let pwdPh = d.intern("Password")
+        d.edit(
+            NveTextInputTables.TextInput.key, words: NveTextInputTables.TextInput.words,
+            sparse: true, defaults: NveTextInputTables.TextInput.defaults, pwdMulti, primary: true
+        ) {
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.value, pwdVal)
+            NveSwiftUISceneDouble.putStr(&$0, NveTextInputTables.TextInput.placeholder, pwdPh)
+            NveSwiftUISceneDouble.put(&$0, NveTextInputTables.TextInput.inputKind, NveTextInputApple.NveInputKind.password.rawValue)
+            NveSwiftUISceneDouble.put(&$0, NveTextInputTables.TextInput.multiline, UInt32(1))
+        }
+
+        let comp = NveTextInputOverlayComponent()
+        let registry = NveSwiftUIComponentRegistry(overlays: [comp])
+        let controller = try d.makeController(surfaceId: 72, components: registry)
+        controller.store.sync()
+
+        // 1. Finding #5: inputKind == .password forces secure=true and effective multiline=false.
+        let overlays = controller.store.sceneOverlays(includeOverlays: true, includeSelectableText: false).overlays
+        let descs = controller.store.textInputs()
+        XCTAssertEqual(descs.count, 2)
+        XCTAssertEqual(descs[0].props.valueGen, 1)
+        XCTAssertEqual(controller.store.valueGeneration(for: UInt64(plain.raw)), 1)
+        XCTAssertTrue(descs[1].props.secure)
+        XCTAssertFalse(descs[1].props.multiline)
+        let a11yById = Dictionary(uniqueKeysWithValues: controller.store.accessibilityElements().map { ($0.id, $0) })
+        XCTAssertEqual(a11yById[pwdMulti]?.isSecure, true)
+        XCTAssertEqual(a11yById[pwdMulti]?.value, "••••••")
+
+        // 2. Exercise `NveTextInputOverlayComponent.makeView` + `NveMacTextInputRepresentable.makeNSView`/`updateNSView`
+        //    through real `NSHostingView` mounting (single-line NSTextField & password NSSecureTextField).
+        func firstSubview<T: NSView>(of type: T.Type, in view: NSView) -> T? {
+            if let hit = view as? T { return hit }
+            for sub in view.subviews {
+                if let hit = firstSubview(of: type, in: sub) { return hit }
+            }
+            return nil
+        }
+
+        let hostPlain = NSHostingView(rootView: comp.makeView(descriptor: overlays[0], controller: controller))
+        hostPlain.frame = NSRect(x: 0, y: 0, width: 200, height: 36)
+        hostPlain.layoutSubtreeIfNeeded()
+        let plainField = try XCTUnwrap(firstSubview(of: NSTextField.self, in: hostPlain))
+        XCTAssertFalse(plainField is NSSecureTextField)
+        XCTAssertEqual(plainField.stringValue, "abc")
+        XCTAssertEqual(plainField.placeholderString, "Name")
+
+        let hostPwd = NSHostingView(rootView: comp.makeView(descriptor: overlays[1], controller: controller))
+        hostPwd.frame = NSRect(x: 0, y: 0, width: 200, height: 60)
+        hostPwd.layoutSubtreeIfNeeded()
+        let pwdField = try XCTUnwrap(firstSubview(of: NSSecureTextField.self, in: hostPwd))
+        XCTAssertEqual(pwdField.stringValue, "s3cr3t")
+        XCTAssertNil(firstSubview(of: NSTextView.self, in: hostPwd), "password + multiline must never mount NSTextView")
+
+        // 3. Finding #4: SceneFact::ValueGeneration app-reset round-trip through live `updateNSView`.
+        let coord = try XCTUnwrap(plainField.delegate as? NveMacTextInputRepresentable.Coordinator)
+        // Simulate async/non-echoing user edit "abcd" while app keeps "abc" at gen 1.
+        _ = coord.state.handleUserEdit(newText: "abcd", hasMarkedText: false, markedText: nil)
+        plainField.stringValue = "abcd"
+        // Same value="abc", same valueGen=1 -> updateNSView must NOT clobber "abcd".
+        hostPlain.rootView = comp.makeView(descriptor: overlays[0], controller: controller)
+        hostPlain.layoutSubtreeIfNeeded()
+        XCTAssertEqual(plainField.stringValue, "abcd")
+
+        // Bump ValueGeneration -> 2 with same value="abc" -> updateNSView MUST snap back to "abc".
+        d.valueGenerations[plain.index] = 2
+        d.frameId += 1
+        controller.store.sync()
+        XCTAssertEqual(controller.store.valueGeneration(for: UInt64(plain.raw)), 2)
+        let overlaysGen2 = controller.store.sceneOverlays(includeOverlays: true, includeSelectableText: false).overlays
+        hostPlain.rootView = comp.makeView(descriptor: overlaysGen2[0], controller: controller)
+        hostPlain.layoutSubtreeIfNeeded()
+        XCTAssertEqual(plainField.stringValue, "abc")
+
+        // 4. Finding #7: re-entrant `NveSurfaceController.dispatchBatch` does not clobber outer batch.
+        d.dispatchedBatches.removeAll()
+        var didReenter = false
+        d.onDispatchEvents = { _ in
+            guard !didReenter else { return }
+            didReenter = true
+            dispatchTextInputActions([.submit("inner")], nodeId: plain, controller: controller)
+        }
+        dispatchTextInputActions([.textChange("outer")], nodeId: plain, controller: controller)
+        d.onDispatchEvents = nil
+        XCTAssertEqual(d.dispatchedBatches.count, 2)
+        XCTAssertEqual(textEventIds(d.dispatchedBatches[0]).first?.text, "outer")
+        XCTAssertEqual(textEventIds(d.dispatchedBatches[1]).first?.text, "inner")
+    }
     #endif
 }

@@ -37,7 +37,7 @@ final class NveRuntimeHostTests: XCTestCase {
     }
 
     /// root(0,0,200,300) → [card(bg red, radius 8, z 1), title(text "Hello", inherits typography),
-    ///   scroll(0,100,200,100) → [row(0,100,200,400)], input(secure), badge(role=img)]
+    ///   scroll(0,100,200,100) → [row(0,100,200,400)], input(role=textBox), badge(role=img)]
     private func buildScene() -> (root: NodeId, card: NodeId, title: NodeId, scroll: NodeId, input: NodeId, badge: NodeId) {
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 300))

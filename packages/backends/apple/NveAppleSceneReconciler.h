@@ -16,7 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Container every runtime root view mounts into.
 - (NvePlatformView *)nveHostRootView;
 - (void)nveEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload;
-/// Creates the platform view realizing `node.kind` (label, text field, scroll view, container).
+/// Creates the platform view realizing `node.kind` (label, scroll view, container).
 - (NvePlatformView *)nveCreateNativeViewForNode:(const nve::apple::NodeView &)node;
 /// Applies content, style, and semantics.
 - (void)nveUpdateNativeView:(NvePlatformView *)view

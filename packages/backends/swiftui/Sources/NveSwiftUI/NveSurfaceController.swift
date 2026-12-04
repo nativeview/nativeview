@@ -226,17 +226,25 @@ public final class NveSurfaceController: ObservableObject {
         return changed
     }
 
+    /// Swaps `inboundBatch` into a local buffer before dispatching so re-entrant calls inside
+    /// `session.dispatch` never alias or clobber the active batch, reusing capacity in steady state.
+    @discardableResult
+    private func sendInboundBatch(_ fill: (inout EventBatchBuilder) -> Bool) -> Bool {
+        var batch = EventBatchBuilder()
+        swap(&batch, &inboundBatch)
+        batch.clear()
+        let ok = fill(&batch) && !batch.isEmpty
+        let changed = ok ? ((try? batch.withRawBatch { try session.dispatch($0) }) ?? false) : false
+        batch.clear()
+        if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
+        if ok { pump() }
+        return changed
+    }
+
     @discardableResult
     public func dispatchEvents(_ events: [NveEvent]) -> Bool {
         guard !events.isEmpty else { return false }
-        inboundBatch.clear()
-        for event in events {
-            trackFocus(event)
-            inboundBatch.push(event)
-        }
-        guard let changed = try? inboundBatch.withRawBatch({ try session.dispatch($0) }) else { return false }
-        pump()
-        return changed
+        return sendInboundBatch { batch in for event in events { trackFocus(event); batch.push(event) }; return true }
     }
 
     @discardableResult
@@ -246,49 +254,36 @@ public final class NveSurfaceController: ObservableObject {
     /// events such as `pushTableEvent` / `pushTableEventText`) and pumps the runtime.
     @discardableResult
     public func dispatchBatch(_ build: (inout EventBatchBuilder) -> Void) -> Bool {
-        inboundBatch.clear()
-        build(&inboundBatch)
-        guard !inboundBatch.isEmpty else { return false }
-        inboundBatch.withValidated { reader in
-            for i in 0 ..< reader.count {
-                guard let rec = reader.record(at: i), let inter = rec.interaction else { continue }
-                if inter == .focus { focusedNodeId = rec.node }
-                else if inter == .blur, rec.node == focusedNodeId { focusedNodeId = 0 }
+        sendInboundBatch { batch in
+            build(&batch)
+            guard !batch.isEmpty else { return false }
+            batch.withValidated { reader in
+                for i in 0 ..< reader.count {
+                    guard let rec = reader.record(at: i), let inter = rec.interaction else { continue }
+                    if inter == .focus { focusedNodeId = rec.node }
+                    else if inter == .blur, rec.node == focusedNodeId { focusedNodeId = 0 }
+                }
             }
+            return true
         }
-        let changed = (try? inboundBatch.withRawBatch { try session.dispatch($0) }) ?? false
-        pump()
-        return changed
     }
 
     public func dispatchCommand(name: String, value: NveBinValue, nodeId: UInt32 = 1) {
-        inboundBatch.clear()
-        guard (try? inboundBatch.pushCustomEvent(
-            surfaceId: surfaceId, nodeId: nodeId, timestampUs: NveEvent.nowUs(), name: name, value: value
-        )) != nil else { return }
-        _ = try? inboundBatch.withRawBatch { try session.dispatch($0) }
-        pump()
+        _ = sendInboundBatch { (try? $0.pushCustomEvent(surfaceId: surfaceId, nodeId: nodeId, timestampUs: NveEvent.nowUs(), name: name, value: value)) != nil }
     }
 
     public func dispatchCommand(name: String, args: [String: Any] = [:]) {
-        guard let entries = try? NveBinValue.canonicalEntries(from: args) else { return }
-        dispatchCommand(name: name, value: .map(entries))
+        if let entries = try? NveBinValue.canonicalEntries(from: args) { dispatchCommand(name: name, value: .map(entries)) }
     }
 
     /// Dispatches one non-bubbling (`EventFlags.noBubble`) `"close"` custom event per node, in
     /// order, as one batch (a light dismiss closing nested overlays together). No-op when empty.
     public func dispatchClose(nodeIds: [NodeId]) {
-        inboundBatch.clear()
-        let timestamp = NveEvent.nowUs()
-        for nodeId in nodeIds where !nodeId.isNull {
-            inboundBatch.pushCustom(
-                surface: surfaceId, node: nodeId.raw, timestamp: timestamp,
-                name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble
-            )
+        _ = sendInboundBatch { batch in
+            let ts = NveEvent.nowUs()
+            for id in nodeIds where !id.isNull { batch.pushCustom(surface: surfaceId, node: id.raw, timestamp: ts, name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble) }
+            return !batch.isEmpty
         }
-        guard !inboundBatch.isEmpty else { return }
-        _ = try? inboundBatch.withRawBatch { try session.dispatch($0) }
-        pump()
     }
 
     /// The focused node (raw `NodeId`, `0`: none), tracked from the `focus` / `blur` events this

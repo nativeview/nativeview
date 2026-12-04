@@ -22,13 +22,15 @@ struct NodeChrome {
   NodeView view{};
 };
 
-/// Reads only chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`, `DragDrop`) for
-/// `sync_node_chrome` / `mount_batch` on component-managed nodes (skips 13-table `read_node`).
+/// Reads chrome tables (`Layout`, `Visual`, `Interaction`, `Accessibility`, `DragDrop`) for
+/// `sync_node_chrome` / `mount_batch` on component-managed nodes; when `resolve_typography` is
+/// `true`, also resolves own + inherited `nve.typography` onto `view.style`.
 NodeChrome read_node_chrome(const nve::host::SceneReader &scene,
                             const nve::host::SceneTables &tables,
-                            uint32_t index);
+                            uint32_t index,
+                            bool resolve_typography = false);
 
-/// Core view subtag (kind + text-input secure/multiline + selectable text) for `SlotTagAdapter`.
+/// Core view subtag (kind + selectable text) for `SlotTagAdapter`.
 uint16_t core_node_subtag(const nve::host::SceneReader &scene,
                           const nve::host::SceneTables &tables,
                           uint32_t index) noexcept;

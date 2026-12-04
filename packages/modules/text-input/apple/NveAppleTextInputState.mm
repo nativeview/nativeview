@@ -81,9 +81,29 @@ void dispatch_single_text_event(NveAppleComponentHost *host, uint32_t node_id, N
   }
 }
 
-std::optional<std::string> read_live_app_value(NveAppleComponentHost *host, uint32_t node_id) {
+void dispatch_focus_events(NveAppleComponentHost *host, uint32_t node_id, bool close_composition, bool focused) {
+  if (host == nil || node_id == 0u) return;
+  nve::host::OwnedEvents evs;
+  const uint32_t surface_id = host.surfaceId;
+  const uint64_t ts = nve::host::steady_now_us();
+  if (close_composition) {
+    (void)evs.push_table_event_text(
+        NVE_TABLE_TEXT_INPUT_KEY, surface_id, node_id, ts,
+        static_cast<uint32_t>(NVE_TEXT_INPUT_EVENT_COMPOSITION_END), "");
+  }
+  if (focused) (void)evs.push_focus(surface_id, node_id, ts);
+  else (void)evs.push_blur(surface_id, node_id, ts);
+  if (!evs.empty()) [host dispatchOwnedEvents:std::move(evs)];
+}
+
+struct LiveAppValue {
+  std::string value;
+  uint32_t value_gen = 0u;
+};
+
+std::optional<LiveAppValue> read_live_app_value(NveAppleComponentHost *host, uint32_t node_id) {
   if (host == nil || node_id == 0u) return std::nullopt;
-  __block std::optional<std::string> out;
+  __block std::optional<LiveAppValue> out;
   [host withSceneReader:^(const nve::host::SceneReader &scene) {
     const uint32_t idx = nve::host::node_index(node_id);
     const NveNodeRow *row = scene.is_live(idx) ? scene.row(idx) : nullptr;
@@ -91,7 +111,10 @@ std::optional<std::string> read_live_app_value(NveAppleComponentHost *host, uint
     nve::host::BoundTable table;
     table.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
     if (!table.has(idx)) return;
-    out = std::string(table.at(idx).str(NVE_TABLE_TEXT_INPUT_VALUE, scene));
+    out = LiveAppValue{
+        std::string(table.at(idx).str(NVE_TABLE_TEXT_INPUT_VALUE, scene)),
+        scene.facts().value_generation_at(idx),
+    };
   }];
   return out;
 }
@@ -99,11 +122,12 @@ std::optional<std::string> read_live_app_value(NveAppleComponentHost *host, uint
 }  // namespace
 
 bool TextInputPluginState::should_apply_app_text(NveAppleComponentHost *host, uint32_t node_id, NSString *value,
-                                                 NSString *shown, BOOL has_marked) {
+                                                 uint32_t value_gen, NSString *shown, BOOL has_marked) {
   auto &st = nodes[node_id];
   const std::string val_str = value.UTF8String ?: "";
   if (has_marked) {
     st.pending_app = val_str;
+    st.pending_value_gen = value_gen;
     return false;
   }
   if (st.composing) {
@@ -125,6 +149,7 @@ bool TextInputPluginState::should_apply_app_text(NveAppleComponentHost *host, ui
     if (it == nodes.end()) return false;
     if (emitted) {
       it->second.pending_app = val_str;
+      it->second.pending_value_gen = value_gen;
       return false;
     }
   }
@@ -132,8 +157,11 @@ bool TextInputPluginState::should_apply_app_text(NveAppleComponentHost *host, ui
   if (it == nodes.end()) return false;
   auto &live = it->second;
   live.pending_app.reset();
-  if (live.synced && val_str == live.controlled.app_value()) return false;
-  const bool write = live.controlled.app_published(val_str, shown.UTF8String ?: "");
+  live.pending_value_gen.reset();
+  if (live.synced && value_gen == live.controlled.last_value_gen() && val_str == live.controlled.app_value()) {
+    return false;
+  }
+  const bool write = live.controlled.app_published_with_gen(val_str, value_gen, shown.UTF8String ?: "");
   live.synced = true;
   if (write) live.last_committed = val_str;
   return write;
@@ -181,6 +209,7 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
   if (emitted) {
     st.last_committed = cur;
     st.pending_app.reset();
+    st.pending_value_gen.reset();
     batch.push_back({NVE_TEXT_INPUT_EVENT_CHANGE, cur});
   }
   if (!batch.empty()) dispatch_text_events(host, node_id, batch);
@@ -193,7 +222,7 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
       if (const auto answer = read_live_app_value(host, node_id)) {
         auto it2 = nodes.find(node_id);
         if (it2 == nodes.end()) return;
-        const bool snap = it2->second.controlled.app_answered(*answer);
+        const bool snap = it2->second.controlled.app_answered(answer->value, answer->value_gen);
         it2->second.synced = true;
         if (snap) {
           it2->second.last_committed = it2->second.controlled.app_value();
@@ -209,9 +238,12 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
 
   if (it->second.pending_app.has_value()) {
     const std::string deferred = std::move(*it->second.pending_app);
+    const uint32_t deferred_gen = it->second.pending_value_gen.value_or(it->second.controlled.last_value_gen());
     it->second.pending_app.reset();
-    if ((!it->second.synced || deferred != it->second.controlled.app_value()) &&
-        it->second.controlled.app_published(deferred, cur)) {
+    it->second.pending_value_gen.reset();
+    if ((!it->second.synced || deferred_gen != it->second.controlled.last_value_gen() ||
+         deferred != it->second.controlled.app_value()) &&
+        it->second.controlled.app_published_with_gen(deferred, deferred_gen, cur)) {
       it->second.synced = true;
       it->second.last_committed = deferred;
       const auto scope = it->second.controlled.host_write();
@@ -232,8 +264,7 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
     it->second.comp_text.clear();
     it->second.pre_comp.clear();
   }
-  if (close_comp) dispatch_single_text_event(host, node_id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "");
-  [host dispatchFocusOnNodeId:node_id focused:focused];
+  dispatch_focus_events(host, node_id, close_comp, focused == YES);
 }
 
 BOOL TextInputPluginState::handle_submit(uint32_t node_id, NSString *text, BOOL has_marked) {
@@ -254,6 +285,7 @@ BOOL TextInputPluginState::handle_submit(uint32_t node_id, NSString *text, BOOL 
   if (cur != it->second.last_committed && it->second.controlled.user_edited(cur)) {
     it->second.last_committed = cur;
     it->second.pending_app.reset();
+    it->second.pending_value_gen.reset();
     batch.push_back({NVE_TEXT_INPUT_EVENT_CHANGE, cur});
   }
   batch.push_back({NVE_TEXT_INPUT_EVENT_SUBMIT, cur});
@@ -268,8 +300,13 @@ void TextInputPluginState::clear_node(uint32_t node_id) {
   const bool was_composing = it->second.composing;
   const bool was_focused = it->second.focused;
   nodes.erase(it);
-  if (was_composing) dispatch_single_text_event(host, node_id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "");
-  if (was_focused) [host dispatchFocusOnNodeId:node_id focused:NO];
+  if (was_composing && was_focused) {
+    dispatch_focus_events(host, node_id, /*close_composition=*/true, /*focused=*/false);
+  } else if (was_composing) {
+    dispatch_single_text_event(host, node_id, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+  } else if (was_focused) {
+    dispatch_focus_events(host, node_id, /*close_composition=*/false, /*focused=*/false);
+  }
 }
 
 bool TextInputPluginState::is_composing(uint32_t node_id) const noexcept {

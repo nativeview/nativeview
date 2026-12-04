@@ -8,6 +8,7 @@
 
 #include <nve/host/bound_table.hpp>
 #include <nve/text_input/nve_text_input_tables.generated.h>
+#include <nve/text_input/text_input_hints.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -189,6 +190,20 @@ namespace nve::text_input::apple {
 
 namespace {
 
+struct EffectiveInputFlags {
+  bool secure = false;
+  bool multiline = false;
+};
+
+EffectiveInputFlags effective_input_flags(const nve::host::RowRef &row) noexcept {
+  if (!row.present()) return {};
+  const bool raw_secure = row.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
+  const uint32_t kind = row.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND);
+  const bool sec = nve::text_input::is_secure_input(raw_secure, kind);
+  const bool multi = row.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE) && !sec;
+  return {sec, multi};
+}
+
 class TextInputViewComponent final : public nve::apple::NativeViewComponent {
  public:
   uint64_t table_key() const noexcept override { return NVE_TABLE_TEXT_INPUT_KEY; }
@@ -199,28 +214,25 @@ class TextInputViewComponent final : public nve::apple::NativeViewComponent {
   }
 
   uint8_t subtag(uint32_t node_index) const noexcept override {
-    const nve::host::RowRef row = table_.at(node_index);
-    if (!row.present()) return 0u;
-    const bool secure = row.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
-    const bool multiline = row.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
-    return static_cast<uint8_t>((secure ? 1u : 0u) | (multiline ? 2u : 0u));
+    const EffectiveInputFlags eff = effective_input_flags(table_.at(node_index));
+#if TARGET_OS_OSX
+    return static_cast<uint8_t>((eff.secure ? 1u : 0u) | (eff.multiline ? 2u : 0u));
+#else
+    return static_cast<uint8_t>(eff.multiline ? 2u : 0u);
+#endif
   }
 
   NvePlatformView *_Nullable create_view(const nve::apple::TablePluginContext &ctx) override {
-    const nve::host::RowRef row = table_.at(ctx.node_index);
-    const bool secure = row.present() && row.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
-    const bool multiline = row.present() && row.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
+    const EffectiveInputFlags eff = effective_input_flags(table_.at(ctx.node_index));
     NveAppleTextInputDelegate *delegate = [[NveAppleTextInputDelegate alloc] initWithState:state_ nodeId:ctx.node_id];
     delegates_[ctx.node_id] = delegate;
 #if TARGET_OS_OSX
-    (void)multiline;
-    NSTextField *field = make_input_field(secure);
+    NSTextField *field = make_input_field(eff.secure);
     field.delegate = delegate;
     return field;
 #else
-    (void)secure;
     UIView *view = nil;
-    if (multiline) {
+    if (eff.multiline) {
       NveIosTextView *tv = [[NveIosTextView alloc] initWithFrame:CGRectZero textContainer:nil];
       tv.backgroundColor = UIColor.clearColor;
       tv.delegate = delegate;
@@ -242,11 +254,12 @@ class TextInputViewComponent final : public nve::apple::NativeViewComponent {
     const nve::host::RowRef row = table_.at(ctx.node_index);
     if (!row.present()) return;
 
+    const EffectiveInputFlags eff = effective_input_flags(row);
     TextInputProps props{};
     props.value = row.str(NVE_TABLE_TEXT_INPUT_VALUE, *ctx.scene);
     props.placeholder = row.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, *ctx.scene);
-    props.secure_text_entry = row.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
-    props.multiline = row.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
+    props.secure_text_entry = eff.secure;
+    props.multiline = eff.multiline;
     props.read_only = row.boolean(NVE_TABLE_TEXT_INPUT_READ_ONLY);
     props.disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
     props.input_kind = static_cast<uint8_t>(row.bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND));
@@ -271,7 +284,8 @@ class TextInputViewComponent final : public nve::apple::NativeViewComponent {
                                                                : @"";
 #endif
     const BOOL has_marked = is_text_input_composing_ime(view);
-    const bool should_write = state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, shown, has_marked);
+    const uint32_t value_gen = ctx.scene->facts().value_generation_at(ctx.node_index);
+    const bool should_write = state_->should_apply_app_text(ctx.host, ctx.node_id, next_val, value_gen, shown, has_marked);
     auto live_it = state_->nodes.find(ctx.node_id);
     if (live_it == state_->nodes.end()) return;
     {
@@ -342,6 +356,7 @@ class TextInputViewComponent final : public nve::apple::NativeViewComponent {
 
   bool blur_view(NvePlatformView *_Nonnull view) override {
 #if TARGET_OS_OSX
+    if (!is_view_focused(view)) return false;
     NSWindow *window = view.window;
     if (window == nil) return false;
     return [window makeFirstResponder:nil];

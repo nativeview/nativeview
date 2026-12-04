@@ -66,13 +66,14 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 }
 
 - (void)teardownSession {
+  _tornDown = YES;
   [self _removeMemoryPressureObservers];
   [self _removeTopLayerInput];
   if (_pairRequested) {
     [self disconnectPaired];
   }
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
-  [_reconciler clearNativeNodeViews];
+  [self clearNativeNodeViews];
   // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
   // cleanly may the box die. If either fails (e.g. non-owner thread), leak rather than UAF.
   _onIntrinsicSizeInvalidated = nil;
@@ -92,10 +93,11 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 }
 
 - (void)_deferToNextTurn:(void (^)(NveAppleComponentHost *host))block {
+  if (_tornDown) return;
   __weak NveAppleComponentHost *weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     NveAppleComponentHost *host = weakSelf;
-    if (host != nil) block(host);
+    if (host != nil && !host->_tornDown) block(host);
   });
 }
 
@@ -353,15 +355,9 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
     std::memcpy(words.data(), payloadWords, nwords * sizeof(uint32_t));
   }
   if (_reconciling) {
-    NSData *bytesCopy = bytes != nil ? [bytes copy] : nil;
+    NSData *bytesCopy = [bytes copy];
     [self _deferToNextTurn:^(NveAppleComponentHost *host) {
-      [host dispatchTableEvent:eventId
-                      forTable:tableKey
-                        nodeId:nodeId
-                         flags:flags
-                       payload:nwords > 0u ? words.data() : nullptr
-                  payloadCount:nwords
-                         bytes:bytesCopy];
+      [host dispatchTableEvent:eventId forTable:tableKey nodeId:nodeId flags:flags payload:nwords > 0u ? words.data() : nullptr payloadCount:nwords bytes:bytesCopy];
     }];
     return;
   }
@@ -390,14 +386,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
     NSArray<NSString *> *pathsCopy = [filePaths copy];
     NSString *textCopy = [text copy];
     [self _deferToNextTurn:^(NveAppleComponentHost *host) {
-      (void)[host dispatchExternalDragEvent:kind
-                                     nodeId:nodeId
-                                          x:x
-                                          y:y
-                                  sessionId:sessionId
-                                 dropEffect:dropEffect
-                                  filePaths:pathsCopy
-                                       text:textCopy];
+      (void)[host dispatchExternalDragEvent:kind nodeId:nodeId x:x y:y sessionId:sessionId dropEffect:dropEffect filePaths:pathsCopy text:textCopy];
     }];
     return YES;
   }
@@ -446,18 +435,19 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 }
 
 - (void)_schedulePump {
-  if (_pumpScheduled) return;
+  if (_pumpScheduled || _tornDown) return;
   _pumpScheduled = YES;
   __weak NveAppleComponentHost *weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     NveAppleComponentHost *strongSelf = weakSelf;
-    if (strongSelf == nil) return;
+    if (strongSelf == nil || strongSelf->_tornDown) return;
     strongSelf->_pumpScheduled = NO;
     [strongSelf renderFrame];
   });
 }
 
 - (void)renderFrame {
+  if (_tornDown) return;
   if (_reconciling) {  // view updates re-entered us: tick after this reconcile finishes
     [self _schedulePump];
     return;
@@ -525,7 +515,11 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 
 - (NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_reconciler nativeViewForNodeId:nodeId]; }
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view { return [_reconciler nodeIdForNativeView:view]; }
-- (void)clearNativeNodeViews { [_reconciler clearNativeNodeViews]; }
+- (void)clearNativeNodeViews {
+  const BOOL prev = _reconciling; _reconciling = YES;
+  [_reconciler clearNativeNodeViews];
+  _reconciling = prev;
+}
 - (void)notifyMemoryPressure:(NveMemoryPressureLevel)level { [_reconciler notifyMemoryPressure:level]; }
 
 - (void)forceResync {

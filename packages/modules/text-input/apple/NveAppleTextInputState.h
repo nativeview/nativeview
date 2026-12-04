@@ -27,13 +27,15 @@ struct AppleTextInputNodeState {
   std::string pre_comp;
   std::string comp_text;
   std::optional<std::string> pending_app;
+  std::optional<uint32_t> pending_value_gen;
 };
 
 struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState> {
   std::unordered_map<uint32_t, AppleTextInputNodeState> nodes;
 
   bool should_apply_app_text(NveAppleComponentHost *_Nullable host, uint32_t node_id,
-                             NSString *_Nonnull value, NSString *_Nonnull shown, BOOL has_marked);
+                             NSString *_Nonnull value, uint32_t value_gen,
+                             NSString *_Nonnull shown, BOOL has_marked);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
                    NSString *_Nullable marked_text, void (^_Nullable write_back)(NSString *_Nonnull next_text));
   void handle_focus(uint32_t node_id, BOOL focused);

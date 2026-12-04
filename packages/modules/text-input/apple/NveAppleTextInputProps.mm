@@ -1,5 +1,9 @@
 #import "NveAppleTextInputState.h"
 
+#if !TARGET_OS_OSX
+#import "NveIosInputField.h"
+#endif
+
 #include <algorithm>
 
 namespace nve::text_input::apple {
@@ -109,6 +113,9 @@ void apply_text_input_props(NvePlatformView *view, const TextInputProps &props, 
     apply_text_input_hints(tv, hints);
     if (apply_text && tv.markedTextRange == nil && ![(tv.text ?: @"") isEqualToString:next_text]) {
       write_text_input_preserving_selection(tv, next_text);
+      if ([tv isKindOfClass:[NveIosTextView class]]) {
+        [(NveIosTextView *)tv updateNvePlaceholderVisibility];
+      }
     }
   }
 #endif

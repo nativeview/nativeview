@@ -33,11 +33,11 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
 
 NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
-    case nve::host::NodeKind::TextInput: return NodeKind::Container;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
-    case nve::host::NodeKind::View: return NodeKind::Container;
     case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
+    case nve::host::NodeKind::View:
+    case nve::host::NodeKind::TextInput: return NodeKind::Container;
   }
   return NodeKind::Container;
 }
@@ -158,10 +158,10 @@ uint8_t resolved_user_select(const nve::host::SceneReader &scene,
 
 }  // namespace
 
-NodeChrome read_node_chrome(const nve::host::SceneReader &scene,
-                            const nve::host::SceneTables &tables,
-                            uint32_t index) {
-  const nve::host::NodeData d = nve::host::read_node_chrome(scene, tables, index);
+NodeChrome read_node_chrome(const nve::host::SceneReader &scene, const nve::host::SceneTables &tables,
+                            uint32_t index, bool resolve_typography) {
+  nve::host::NodeData d = nve::host::read_node_chrome(scene, tables, index);
+  if (resolve_typography) d.text_style = nve::host::resolve_inherited_text_style(scene, tables, index);
   return NodeChrome{d, node_view(d)};
 }
 
