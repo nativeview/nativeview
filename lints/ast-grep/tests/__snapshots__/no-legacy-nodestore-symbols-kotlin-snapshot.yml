@@ -17,4 +17,4 @@ snapshots:
     - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 10
-      end: 29
+      end: 28

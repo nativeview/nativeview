@@ -17,7 +17,7 @@ snapshots:
     - source: NvDirectEvent
       style: primary
       start: 0
-      end: 14
+      end: 13
   "NvEventPayloadTag tag;\n":
     labels:
     - source: NvEventPayloadTag
@@ -41,10 +41,10 @@ snapshots:
     - source: NvEventPayloadTag
       style: primary
       start: 9
-      end: 27
+      end: 26
   "nv::EventPayload payload;\n":
     labels:
     - source: EventPayload
       style: primary
-      start: 5
-      end: 17
+      start: 4
+      end: 16

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Key64 } from '@nativeview/host';
+import { Key64 } from '../src/index.ts';
 import {
   NV_DRAW_LIST_HEADER_SIZE,
   NV_DRAW_LIST_KIND,
@@ -16,7 +16,7 @@ import {
   decodeDrawList,
   validateDrawList,
   type NvDrawListSink,
-} from '@nativeview/host/draw-list';
+} from '../src/generated/nv_draw_list.generated.ts';
 
 function f32Bits(v: number): number {
   const buf = new ArrayBuffer(4);

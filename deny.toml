@@ -36,9 +36,14 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path deps without `version` are fine where crates.io never sees them: in `publish = false` crates
+# and in any crate's dev-dependencies. A publishable crate's normal/build path deps still error.
+allow-wildcard-paths = true
 highlight = "simplest-path"
 deny = [
-    { crate = "fnv", reason = "Standardize on const fn xxh64 via nativeview-hash" },
+    # `h2` (hyper `http2`, needed by `nativeview-http-hyper` `server-auto`) hard-depends on `fnv`
+    # in every 0.4 release; any other path to `fnv` still fails. See docs/UPSTREAM.md.
+    { crate = "fnv", wrappers = ["h2"], reason = "Standardize on const fn xxh64 via nativeview-hash" },
 ]
 
 [bans.workspace-dependencies]

@@ -11,7 +11,7 @@ snapshots:
     - source: NvDirectEvent
       style: primary
       start: 15
-      end: 29
+      end: 28
   "let payload: EventPayload\n":
     labels:
     - source: EventPayload
@@ -23,7 +23,7 @@ snapshots:
     - source: NvEventPayloadTag
       style: primary
       start: 10
-      end: 28
+      end: 27
   "struct StylePatch {}\n":
     labels:
     - source: StylePatch

@@ -47,7 +47,7 @@ snapshots:
         }
       style: primary
       start: 41
-      end: 90
+      end: 89
     - source: pub
       style: secondary
       start: 41
@@ -72,12 +72,12 @@ snapshots:
             pub b: u32,
         }
       style: primary
-      start: 100
-      end: 147
+      start: 99
+      end: 146
     - source: pub
       style: secondary
-      start: 100
-      end: 103
+      start: 99
+      end: 102
   "#[repr(C, align(64))]\npub struct MissingDerive {\n    pub x: u32,\n}\n":
     labels:
     - source: |-

@@ -11,7 +11,7 @@ snapshots:
     - source: NvEventPayloadTag
       style: primary
       start: 12
-      end: 30
+      end: 29
   "const { StylePatch } = msg;\n":
     labels:
     - source: StylePatch
