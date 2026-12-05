@@ -174,7 +174,7 @@ impl FrameTickHook for ProgressTickHook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProgressRow;
+    use crate::ProgressValue;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     nativeview_test_support::install_counting_allocator!();
@@ -199,8 +199,8 @@ mod tests {
             let a = tx.create();
             let b = tx.create();
             tx.set_children(NodeId::ROOT, &[a, b]);
-            ProgressRow::write(&mut tx, a, &ProgressRow { value: 0.4, total: 1.0, ..Default::default() });
-            ProgressRow::write(&mut tx, b, &ProgressRow { indeterminate: true, timer_start_s: 1_000, timer_end_s: 1_100, ..Default::default() });
+            ProgressValue { value: 0.4, total: 1.0, ..Default::default() }.write(&mut tx, a);
+            ProgressValue { indeterminate: true, timer_start_s: 1_000, timer_end_s: 1_100, ..Default::default() }.write(&mut tx, b);
             tx.commit_into(&mut changes);
             (a, b)
         };
@@ -233,15 +233,11 @@ mod tests {
             let mut tx = store.tx();
             let t = tx.create();
             tx.set_children(NodeId::ROOT, &[det_node, t]);
-            ProgressRow::write(
-                &mut tx,
-                t,
-                &ProgressRow {
-                    timer_start_s: 1_000,
-                    timer_end_s: 1_010,
-                    ..Default::default()
-                },
-            );
+            ProgressValue {
+                timer_start_s: 1_000,
+                timer_end_s: 1_010,
+                ..Default::default()
+            }.write(&mut tx, t);
             tx.commit_into(&mut changes);
             t
         };

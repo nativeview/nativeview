@@ -72,7 +72,7 @@ pub use store::NodeStore;
 pub use store::types::{RealizationOrder, StoreStats, TableStorage};
 pub use table::{
     desc, slot_of, tables_schema_hash, HasEvents, NvTable, Prop, RegistryError, Res, ResProp,
-    ScalarField, Str, StrProp, TableField, TableSlot, MAX_STATIC_TABLE_SLOTS,
+    ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
 };
 pub use tx::{Transaction, TxCore};
 pub use value::{GridLine, Length, OptWord, Rgba, WordValue};

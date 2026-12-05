@@ -8,7 +8,7 @@ use nativeview_reactive::{untrack, Callback};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, TextAlign};
 use nativeview_view::{
-    component, table_effect, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    component, table_value, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
     TypedEventModifier, View,
 };
 
@@ -347,15 +347,13 @@ pub fn Switch(
     let nv_style = nv_style.into_copy();
 
     let mut mods = ModifierList::new();
-    let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleRow {
+    let toggle_row = Prop::Derived(Box::new(move || nativeview_toggle::ToggleValue {
         checked: checked.get(),
         disabled: disabled.get(),
         label: label_copy.get().map(Cow::into_owned).unwrap_or_default(),
         tint: tint.get().map(nativeview_store::Rgba::from),
     }));
-    mods.push(table_effect(toggle_row, |tx, n, row| {
-        nativeview_toggle::ToggleRow::write(tx, n, row);
-    }));
+    mods.push(table_value::<nativeview_toggle::ToggleValue, _>(toggle_row));
 
     let action_invoke = if let Some(act) = action {
         let (act_mod, invoke) = act.into_parts();

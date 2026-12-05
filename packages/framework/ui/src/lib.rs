@@ -61,11 +61,11 @@ pub use components::{
     ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField, FormHiddenField,
     FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, IconButton, Image,
     ImageFit, ImageSampling, ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags,
-    KeyboardInsets, Link, LinkRel, LinkRow, LinkTarget, LinkingBackend, ListOption, PressAction,
+    KeyboardInsets, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend, ListOption, PressAction,
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
     TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
-    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputValue, TextInputTable,
     ToggleAction, TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
@@ -158,11 +158,11 @@ pub mod prelude {
         ErrorContext, ErrorFallback, Form, FormField, FormHiddenField, FormSubmitButton,
         FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, IconButton, Image, ImageFit,
         ImageSampling, ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets,
-        Link, LinkRel, LinkRow, LinkTarget, ListOption, PressAction, Progress, RadioGroup,
+        Link, LinkRel, LinkValue, LinkTarget, ListOption, PressAction, Progress, RadioGroup,
         RangeSlider, Row, ScaledRow, Separator, Slider, SliderRange, Spacer, SplitBound, SplitPane,
         SplitPaneState, Stack, Switch, TabList, TabPanel, TabTrigger, Table, TableAlign, TableBody,
         TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TabsRoot,
-        TextInput, TextInputEvent, TextInputRow, TextInputTable, ToggleAction, TooltipTrigger,
+        TextInput, TextInputEvent, TextInputValue, TextInputTable, ToggleAction, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };
     pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};

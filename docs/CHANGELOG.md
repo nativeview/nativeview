@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Generated `<Table>Value` Types (`#[derive(NvTable)]`)
+
+- `#[derive(NvTable)]` now emits one owned, value-compared `<Table>Value` per table, beside `<Table>Ref` / `<Table>Mut`: `Str` → `String`, `Res<R>` → `Option<R>`, scalars as declared, and every field of an `#[nv_table(inherited)]` table wrapped in `Option` (`None` → `clear_*`, inherit). `Default` decodes each scalar from `DESC.defaults` (the words `default_words` / `clear_*` read, so it can never drift from `#[default(..)]`); `PartialEq` compares `f32` / `f64` bitwise (also inside `Option`); `Clone` / `Debug` / `PartialEq` / `Eq` hold behind higher-ranked bounds on each field's inner type (no opt-out attribute); `Copy` when the table has no `Str` / `Res` field; `write(&self, tx, node)` goes through the edit builder. New `nativeview_store::TableValue` trait and `nativeview_view::table_value(prop)` modifier.
+- Deleted the 10 hand-written mirrors (`TextInputRow`, `ImageRow`, `ToggleRow`, `ProgressRow`, `GaugeRow`, `DateTextRow`, `LinkRow`, `SvgRow`, `ChartRow`, `WidgetStyleRow`) and their hand-copied `Default` / bitwise `PartialEq` / field-by-field `write`; domain helpers moved to inherent impls on the generated values (`ProgressValue::fraction_at`, `GaugeValue::normalized_fraction`, `DateTextValue::format_at`, `LinkValue::new`, `ChartValue::{with_selection, selection}`, `WidgetStyleValue` flag builders). `ChartValue` now carries the table's `selected_group` / `selected_item`; `SvgValue::picture` / `ChartValue::{spec, palette}` are `Option`.
+- New mechanical invariant `[INV:generated-table-values]` (`hygiene::table_values::check_no_hand_written_table_values`): no derived value struct in a crate may carry exactly a production `NvTable`'s field names. It also caught `IslandProps` (now the generated `IslandValue`; dead `clear_from` removed); `Transform2D` and `AdaptivePaintSpec` sit on its shrink-only `PENDING_TABLE_MIRRORS` ratchet for follow-up migration.
+
+---
+
 ## Single Zero-VDOM Frontend: `nativeview-view` Migration (M4) & Dioxus Removal (M5)
 
 - **M4 — every first-party UI on `nativeview-view`**:

@@ -45,7 +45,7 @@ pub use treemap::{
 use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, NvAbi, SurfaceId, TimestampUs, ValidatedEvent,
 };
-use nativeview_store::{NodeId, NvTable, Res, Str, Transaction};
+use nativeview_store::{NodeId, NvTable, Res, Str};
 
 /// Events emitted by the [`Chart`] table (`nv.chart`).
 #[repr(u8)]
@@ -161,26 +161,19 @@ impl ChartEventBufExt for EventBatchBuf {
     }
 }
 
-/// Authored values of one [`Chart`] row, compared by value for zero-churn reactive `table_effect` writes.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ChartRow {
-    pub spec: ChartSpec,
-    pub palette: ChartPalette,
-    pub title: String,
-    pub aria_label: String,
-    pub selected: Option<ChartSelection>,
-}
+impl ChartValue {
+    /// Sets both `selected_group` / `selected_item` from one optional [`ChartSelection`].
+    #[inline]
+    pub fn with_selection(mut self, selection: Option<ChartSelection>) -> Self {
+        self.selected_group = selection.map(|s| s.group_idx);
+        self.selected_item = selection.map(|s| s.item_idx);
+        self
+    }
 
-impl ChartRow {
-    /// Writes `row` into the [`Chart`] table of `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Chart>(node)
-            .spec(Some(&row.spec))
-            .palette(Some(&row.palette))
-            .title(&row.title)
-            .aria_label(&row.aria_label)
-            .selected_group(row.selected.map(|s| s.group_idx))
-            .selected_item(row.selected.map(|s| s.item_idx));
+    /// The selection when both `selected_group` and `selected_item` are set.
+    #[inline]
+    pub fn selection(&self) -> Option<ChartSelection> {
+        Some(ChartSelection::new(self.selected_group?, self.selected_item?))
     }
 }
 

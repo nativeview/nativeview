@@ -11,10 +11,10 @@ use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
 pub use nativeview_text_input::{
-    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputRow,
+    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputValue,
 };
 use nativeview_view::{
-    component, table_effect, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
+    component, table_value, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
     OptTextProp, Prop, TextProp, TypedEventModifier, View,
 };
 
@@ -106,7 +106,7 @@ pub fn TextInput(
 
     let row_prop = Prop::Derived(Box::new(move || {
         let kind = resolved_kind.get();
-        TextInputRow {
+        TextInputValue {
             value: value_copy.get().into_owned(),
             placeholder: placeholder_copy
                 .get()
@@ -180,9 +180,7 @@ pub fn TextInput(
                     }
                 }),
         )
-        .with(table_effect(row_prop, |tx, n, row| {
-            TextInputRow::write(tx, n, row);
-        }))
+        .with(table_value::<TextInputValue, _>(row_prop))
         .style(move || {
             if resolved_kind.get() == InputKind::Hidden {
                 TypedStyle::new()

@@ -10,7 +10,7 @@ use nativeview_reactive::{
     create_child_scope, create_effect_with_payload_in_scope, current_scope_id, in_scope,
     on_node_cleanup_in_scope, untrack, ScopeId,
 };
-use nativeview_store::{NodeId, NvTable, Transaction};
+use nativeview_store::{NodeId, NvTable, TableValue, Transaction};
 use smallvec::SmallVec;
 
 use crate::context::{with_mount_cx, MountCx};
@@ -373,6 +373,15 @@ pub fn table_effect<T: Clone + 'static, M>(
         prop: prop.into_prop(),
         apply: f,
     }
+}
+
+/// Writes a generated `<Table>Value` (static or reactive) onto the node: [`table_effect`] over
+/// [`TableValue::write`], so equal values never rewrite the row.
+#[inline]
+pub fn table_value<V: TableValue + Clone + 'static, M>(
+    prop: impl IntoProp<V, M>,
+) -> TableEffectModifier<V, impl FnMut(&mut Transaction<'_>, NodeId, &V) + 'static> {
+    table_effect(prop, |tx, node, value: &V| value.write(tx, node))
 }
 
 /// Scope-disposal `NodeStore` cleanup modifier returned by [`table_cleanup`].

@@ -11,6 +11,7 @@ pub mod hot_path;
 pub mod legacy_prefix;
 pub mod publish_closure;
 pub mod purity;
+pub mod table_values;
 pub mod theme;
 
 use std::collections::{BTreeMap, BTreeSet};

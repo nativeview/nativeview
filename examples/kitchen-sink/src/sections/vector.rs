@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
-use nativeview_svg::{parse_svg_path_data, FillRule, Paint, SvgPicture, SvgRow, VectorShape};
+use nativeview_svg::{parse_svg_path_data, FillRule, Paint, SvgPicture, SvgValue, VectorShape};
 use nativeview_svg_macros::svg_picture;
 use nativeview_tables::tables::AriaRole;
 use nativeview_tables::FlexWrap;
@@ -17,7 +17,7 @@ use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
 };
 use nativeview_view::{
-    component, table_effect, view, AriaProps, OptProp, OptTextProp, TextProp, View,
+    component, table_value, view, AriaProps, OptProp, OptTextProp, TextProp, View,
 };
 
 use crate::i18n_copy::copy;
@@ -183,14 +183,11 @@ fn SvgTile(
                 Node(
                     test_id: test_id,
                     aria: AriaProps::new().role(AriaRole::Image).label(label),
-                    with: table_effect(
-                        move || SvgRow {
-                            picture: picture.clone(),
-                            tint: tint.get().map(Into::into),
-                            mirror_directional: false,
-                        },
-                        SvgRow::write,
-                    ),
+                    with: table_value::<SvgValue, _>(move || SvgValue {
+                        picture: Some(picture.clone()),
+                        tint: tint.get().map(Into::into),
+                        mirror_directional: false,
+                    }),
                     style: TypedStyle::new().width_px(width).height_px(height),
                 )
             }

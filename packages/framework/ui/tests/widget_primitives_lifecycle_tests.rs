@@ -10,9 +10,9 @@ use std::cell::RefCell;
 
 use common::UiHarness;
 use nativeview_abi::{ColorRgba, InteractionEvent, NodeId};
-use nativeview_gauge::{Gauge as GaugeTable, GaugeRow};
+use nativeview_gauge::{Gauge as GaugeTable, GaugeValue};
 use nativeview_linking::Link;
-use nativeview_progress::{Progress as ProgressTable, ProgressRow};
+use nativeview_progress::{Progress as ProgressTable, ProgressValue};
 use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_store::{Length, Transaction};
 use nativeview_style::TypedStyle;
@@ -474,24 +474,24 @@ fn degenerate_numeric_inputs_and_counts_down_behave_deterministically() {
     assert_eq!(p_down.fraction_at(0), Some(0.75));
 
     // Bitwise NaN equality keeps table diffing intact.
-    let g_nan_a = GaugeRow {
+    let g_nan_a = GaugeValue {
         value: f32::NAN,
-        ..GaugeRow::default()
+        ..GaugeValue::default()
     };
-    let g_nan_b = GaugeRow {
+    let g_nan_b = GaugeValue {
         value: f32::NAN,
-        ..GaugeRow::default()
+        ..GaugeValue::default()
     };
     assert_eq!(g_nan_a, g_nan_b);
-    let p_nan_a = ProgressRow {
+    let p_nan_a = ProgressValue {
         value: f32::NAN,
         total: f32::NAN,
-        ..ProgressRow::default()
+        ..ProgressValue::default()
     };
-    let p_nan_b = ProgressRow {
+    let p_nan_b = ProgressValue {
         value: f32::NAN,
         total: f32::NAN,
-        ..ProgressRow::default()
+        ..ProgressValue::default()
     };
     assert_eq!(p_nan_a, p_nan_b);
 }

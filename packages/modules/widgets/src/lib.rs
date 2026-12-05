@@ -94,7 +94,7 @@ pub use store::{
 };
 pub use tables::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionPayload,
-    WidgetActionRow, WidgetStyle, WidgetStyleRow, MAX_ACTION_PAYLOAD_BYTES,
+    WidgetActionRow, WidgetStyle, WidgetStyleValue, MAX_ACTION_PAYLOAD_BYTES,
     WIDGET_ACTION_CODEC_NV_CODEC, WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,

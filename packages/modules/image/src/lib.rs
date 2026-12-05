@@ -36,4 +36,4 @@ pub use policy::{
     quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_CACHE_POLICY, IMAGE_DECODE_BUCKETS,
     MAX_PENDING_DECODE_JOBS, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
 };
-pub use table::{read_image_src, Image, ImageRow, ImageSrc, ImageSrcView, MAX_IMAGE_BYTES};
+pub use table::{read_image_src, Image, ImageValue, ImageSrc, ImageSrcView, MAX_IMAGE_BYTES};

@@ -250,11 +250,11 @@ fn text_input_disabled_read_only_secure_multiline_and_modifier_chaining() {
     #[component]
     fn FlagsAndChainingApp() -> impl View {
         let chained = ModifierList::new().with(table_fn(|tx, node| {
-            let row = nativeview_image::ImageRow {
+            let row = nativeview_image::ImageValue {
                 alt: "chained-icon".to_owned(),
                 ..Default::default()
             };
-            nativeview_image::ImageRow::write(tx, node, &row);
+            row.write(tx, node);
         }));
         view! {
             ThemeProvider(theme: Theme::LIGHT) {

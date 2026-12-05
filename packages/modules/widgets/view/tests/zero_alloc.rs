@@ -9,7 +9,7 @@ use nativeview_test_support::measure_allocs;
 use nativeview_view::{Node, Text, View};
 use nativeview_widgets::{
     ImageAccentMode, WidgetAction, WidgetActionPayload, WidgetEntryInput, WidgetFamily,
-    WidgetProducer, WidgetScenePublisher, WidgetStyle, WidgetStyleRow, WidgetTimelineMeta,
+    WidgetProducer, WidgetScenePublisher, WidgetStyle, WidgetStyleValue, WidgetTimelineMeta,
     WIDGET_STYLE_ACCENTABLE, WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 use nativeview_widgets_view::{
@@ -29,7 +29,7 @@ fn lightweight_timeline_widget() -> impl View {
             entry.with(|snap| {
                 let phase = snap.state_bytes.first().copied().unwrap_or(0) % 4;
                 let cfg_privacy = snap.config.first().copied().unwrap_or(0) % 2 == 1;
-                WidgetStyleRow::new()
+                WidgetStyleValue::default()
                     .container_relative_shape(true)
                     .accentable(phase % 2 == 1)
                     .privacy_sensitive(cfg_privacy)

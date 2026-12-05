@@ -2,7 +2,7 @@ use super::*;
 use nativeview_abi::SurfaceId;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_charts::{
-    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine, ChartRow,
+    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine, ChartValue,
     ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
 };
 use nativeview_engine::{StoreBackend, Viewport};
@@ -30,17 +30,13 @@ fn paint_spec_to_buffer(spec: ChartSpec, palette: ChartPalette, w: u32, h: u32) 
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    ChartRow::write(
-        &mut tx,
-        n,
-        &ChartRow {
-            spec,
-            palette,
-            title: "Test".to_owned(),
-            aria_label: "Test chart".to_owned(),
-            selected: None,
-        },
-    );
+    ChartValue {
+        spec: Some(spec),
+        palette: Some(palette),
+        title: "Test".to_owned(),
+        aria_label: "Test chart".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());
 
     let mut surf = CpuSkiaSurface::new_with_scale(w, h, 1.0).expect("cpu surface");
@@ -155,19 +151,15 @@ fn warm_frame_picture_cache_replay_incurs_zero_heap_allocs() {
     tx.edit::<Layout>(chart)
         .width(Length::points(320.0))
         .height(Length::points(180.0));
-    ChartRow::write(
-        &mut tx,
-        chart,
-        &ChartRow {
-            spec: ChartSpec::line()
-                .x_labels(["A", "B", "C", "D"])
-                .series(ChartSeries::from_ys("Lat", ChartColorSlot::Series0, [10.0, 25.0, 18.0, 32.0])),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Latency".to_owned(),
-            aria_label: "Latency".to_owned(),
-            selected: None,
-        },
-    );
+    ChartValue {
+        spec: Some(ChartSpec::line()
+            .x_labels(["A", "B", "C", "D"])
+            .series(ChartSeries::from_ys("Lat", ChartColorSlot::Series0, [10.0, 25.0, 18.0, 32.0]))),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Latency".to_owned(),
+        aria_label: "Latency".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, chart);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -222,17 +214,15 @@ fn selected_treemap_tile_and_heatmap_cell_paint_distinct_focus_pixels() {
         let mut tx = store.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        ChartRow::write(
-            &mut tx,
-            n,
-            &ChartRow {
-                spec,
-                palette: pal,
-                title: "Sel".to_owned(),
-                aria_label: "Sel".to_owned(),
-                selected: sel,
-            },
-        );
+        ChartValue {
+            spec: Some(spec),
+            palette: Some(pal),
+            title: "Sel".to_owned(),
+            aria_label: "Sel".to_owned(),
+            ..Default::default()
+        }
+        .with_selection(sel)
+        .write(&mut tx, n);
         tx.commit_into(&mut ChangeSet::default());
         let mut surf = CpuSkiaSurface::new_with_scale(320, 200, 1.0).expect("cpu surface");
         surf.canvas().clear(Color::BLACK);

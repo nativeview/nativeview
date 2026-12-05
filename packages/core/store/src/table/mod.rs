@@ -5,6 +5,8 @@ mod field;
 #[cfg(test)]
 mod packing_tests;
 #[cfg(test)]
+mod value_tests;
+#[cfg(test)]
 mod wire_tests;
 
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -73,6 +75,18 @@ pub unsafe trait NvTable: 'static {
 
     /// Process-local slot, registered on first use.
     fn slot() -> TableSlot;
+}
+
+/// Owned value snapshot of one table row: the `<Table>Value` type `#[derive(NvTable)]` emits for
+/// every table (`Str` → `String`, `Res<R>` → `Option<R>`, inherited fields → `Option<_>`).
+///
+/// Lets value-keyed writers (`nativeview_view::table_value`) stay generic over tables.
+pub trait TableValue: Default {
+    /// The table this value writes.
+    type Table: NvTable;
+
+    /// Writes every field onto `node`'s [`Self::Table`] row inside `tx`.
+    fn write(&self, tx: &mut crate::Transaction<'_>, node: crate::NodeId);
 }
 
 /// Marker and typed listener-mask handle for tables declared with `#[nv_table(events = E)]`.

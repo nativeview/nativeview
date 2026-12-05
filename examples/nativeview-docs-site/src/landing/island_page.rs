@@ -8,13 +8,12 @@ use std::sync::RwLock;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::{DocsRoute, navigate_to, use_docs_state};
-use nativeview_island::{IslandProps, IslandTrigger, percent_decode, percent_encode};
+use nativeview_island::{IslandValue, IslandTrigger, percent_decode, percent_encode};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::AriaRole;
 use nativeview_ui::{link_href_modifier, with_subtle_nav_states};
-use nativeview_view::modifier::table_effect;
-use nativeview_view::{component, AriaProps, Node, Text, View};
+use nativeview_view::{component, table_value, AriaProps, Node, Text, View};
 
 static ISLAND_MODULE_SRCS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
 
@@ -151,20 +150,15 @@ pub fn ExampleIslandPage(slug: &'static str) -> impl View {
         )
     };
 
-    let island_mod = table_effect(
-        move || IslandProps {
-            app: slug.to_string(),
-            src: src.clone(),
-            instance: instance.clone(),
-            config: String::new(),
-            trigger: IslandTrigger::Load,
-            generation: generation.get(),
-            suspended: suspended.get(),
-        },
-        |tx, node, props: &IslandProps| {
-            props.write_to(tx, node);
-        },
-    );
+    let island_mod = table_value::<IslandValue, _>(move || IslandValue {
+        app: slug.to_string(),
+        src: src.clone(),
+        instance: instance.clone(),
+        config: String::new(),
+        trigger: IslandTrigger::Load,
+        generation: generation.get(),
+        suspended: suspended.get(),
+    });
 
     Node::new()
         .test_id("example-island-page")

@@ -12,6 +12,7 @@ use crate::tok::{
 };
 
 mod emit;
+mod value;
 
 #[cfg(test)]
 mod tests;
@@ -59,7 +60,7 @@ pub(crate) fn derive(input: TokenStream) -> Result<String, String> {
 
 pub(crate) fn derive_tokens(tokens: &[Tok]) -> Result<String, String> {
     let t = parse(tokens)?;
-    Ok(emit::emit(&t))
+    Ok(emit::emit(&t) + &value::emit_value(&t))
 }
 
 fn effect_bit(name: &str) -> Result<u8, String> {

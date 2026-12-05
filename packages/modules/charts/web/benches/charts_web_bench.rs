@@ -3,7 +3,7 @@ use std::hint::black_box;
 use criterion::{Criterion, criterion_group, criterion_main};
 use nativeview_backend_web::{ResolvedNodeStyle, WebBackend, WebTableSystem};
 use nativeview_charts::{
-    AxisFormat, ChartColorSlot, ChartPalette, ChartRow, ChartSeries, ChartSpec,
+    AxisFormat, ChartColorSlot, ChartPalette, ChartValue, ChartSeries, ChartSpec,
 };
 use nativeview_charts_web::ChartWebSystem;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -13,25 +13,21 @@ fn bench_charts_web(c: &mut Criterion) {
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    ChartRow::write(
-        &mut tx,
-        n,
-        &ChartRow {
-            spec: ChartSpec::line()
-                .show_legend(true)
-                .y_format(AxisFormat::Percent)
-                .x_labels((0..16).map(|i| format!("W{i}")))
-                .series(ChartSeries::from_ys(
-                    "Pass",
-                    ChartColorSlot::Series0,
-                    (0..16).map(|i| 40.0 + i as f32 * 3.5),
-                )),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Coverage".to_owned(),
-            aria_label: "Coverage trend".to_owned(),
-            selected: None,
-        },
-    );
+    ChartValue {
+        spec: Some(ChartSpec::line()
+            .show_legend(true)
+            .y_format(AxisFormat::Percent)
+            .x_labels((0..16).map(|i| format!("W{i}")))
+            .series(ChartSeries::from_ys(
+                "Pass",
+                ChartColorSlot::Series0,
+                (0..16).map(|i| 40.0 + i as f32 * 3.5),
+            ))),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Coverage".to_owned(),
+        aria_label: "Coverage trend".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());
 
     let mut web = WebBackend::new();

@@ -5,15 +5,15 @@ use std::borrow::Cow;
 
 use nativeview_abi::ColorRgba;
 pub use nativeview_date_text::DateTextMode;
-use nativeview_date_text::DateTextRow;
-use nativeview_gauge::GaugeRow;
+use nativeview_date_text::DateTextValue;
+use nativeview_gauge::GaugeValue;
 pub use nativeview_gauge::GaugeStyle;
-use nativeview_progress::ProgressRow;
+use nativeview_progress::ProgressValue;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, TextAlign};
 use nativeview_view::{
-    component, table_effect, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View,
+    component, table_value, AriaProps, LeafNode, ModifierList, OptProp, OptTextProp, Prop, View,
 };
 
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};
@@ -44,7 +44,7 @@ pub fn Gauge(
     let tint_copy = tint.into_copy();
     let nv_style = nv_style.into_copy();
 
-    let row_prop = Prop::Derived(Box::new(move || GaugeRow {
+    let row_prop = Prop::Derived(Box::new(move || GaugeValue {
         value: value_copy.get(),
         min: min_copy.get(),
         max: max_copy.get(),
@@ -64,9 +64,7 @@ pub fn Gauge(
                 .role(AriaRole::Meter)
                 .label(OptTextProp::Derived(Box::new(move || label_copy.get()))),
         )
-        .with(table_effect(row_prop, |tx, n, row| {
-            GaugeRow::write(tx, n, row);
-        }))
+        .with(table_value::<GaugeValue, _>(row_prop))
         .style(move || {
             let theme = use_theme();
             let base = if style_copy.get().is_circular() {
@@ -113,7 +111,7 @@ pub fn Progress(
     let tint_copy = tint.into_copy();
     let nv_style = nv_style.into_copy();
 
-    let row_prop = Prop::Derived(Box::new(move || ProgressRow {
+    let row_prop = Prop::Derived(Box::new(move || ProgressValue {
         value: value_copy.get(),
         total: total_copy.get(),
         indeterminate: indeterminate_copy.get(),
@@ -130,9 +128,7 @@ pub fn Progress(
                 .role(AriaRole::ProgressBar)
                 .label(accessibility_label),
         )
-        .with(table_effect(row_prop, |tx, n, row| {
-            ProgressRow::write(tx, n, row);
-        }))
+        .with(table_value::<ProgressValue, _>(row_prop))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
@@ -163,7 +159,7 @@ pub fn DateText(
     let fallback_copy = fallback.into_copy();
     let nv_style = nv_style.into_copy();
 
-    let row_prop = Prop::Derived(Box::new(move || DateTextRow {
+    let row_prop = Prop::Derived(Box::new(move || DateTextValue {
         start_epoch_s: start_copy.get(),
         target_epoch_s: target_copy.get(),
         mode: mode_copy.get(),
@@ -172,9 +168,7 @@ pub fn DateText(
 
     LeafNode::new()
         .test_id(test_id)
-        .with(table_effect(row_prop, |tx, n, row| {
-            DateTextRow::write(tx, n, row);
-        }))
+        .with(table_value::<DateTextValue, _>(row_prop))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()

@@ -1,6 +1,6 @@
 //! Permanent `[INV:no-link-in-core-or-backends]` mechanical guard (Slice M6-3).
 //!
-//! Now that `Link`, `LinkTarget`, `LinkRel`, `LinkRow`, `LinkDragContributor`, and `LinkWebSystem`
+//! Now that `Link`, `LinkTarget`, `LinkRel`, `LinkValue`, `LinkDragContributor`, and `LinkWebSystem`
 //! live exclusively in `packages/modules/linking/*`, and `NV_TEXT_RUN_FLAG_LINK` /
 //! `TextRunFlags::LINK` / `NodeKind::Link` / `has_link` / `openable_link` are deleted from core
 //! and backends, this guard enforces zero tolerance for NV link symbols, definitions, or table
@@ -21,7 +21,7 @@ const LINK_EVICTION_SPEC: EvictionSpec = EvictionSpec {
     exact_idents: &[
         "LinkTarget",
         "LinkRel",
-        "LinkRow",
+        "LinkValue",
         "LinkDragContributor",
         "LinkWebSystem",
         "NvLinkTarget",
@@ -52,7 +52,7 @@ const LINK_EVICTION_SPEC: EvictionSpec = EvictionSpec {
         "TextRunFlags::LINK",
     ],
     string_keys: &["\"nv.link\"", "'nv.link'", "nv/linking/"],
-    rust_item_names: &["Link", "LinkTarget", "LinkRel", "LinkRow"],
+    rust_item_names: &["Link", "LinkTarget", "LinkRel", "LinkValue"],
     rust_mod_names: &["link", "linking"],
     non_rust_type_names: &["Link"],
     enum_variants: &[("NodeKind", &["Link", "LINK"])],
@@ -110,7 +110,7 @@ mod tests {
                 "const int textRunFlagLink = 1 << 2;",
             ),
             ("packages/backends/web/src/lib.rs", "const KEY: &str = \"nv.link\";"),
-            ("packages/backends/web/src/lib.rs", "use nativeview_linking::LinkRow;"),
+            ("packages/backends/web/src/lib.rs", "use nativeview_linking::LinkValue;"),
             ("packages/backends/gtk/NvGtkStyleA11y.cpp", "bool has_link = true;"),
             ("packages/backends/gtk/a.cpp", "#include <nv/linking/nv_linking_tables.generated.h>"),
             ("packages/core/host-cxx/include/nv/host/a.hpp", "struct Link { int x; };"),

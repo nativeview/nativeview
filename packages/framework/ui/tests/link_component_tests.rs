@@ -20,14 +20,14 @@ fn link_sets_aria_role_interaction_defaults_and_chains_modifier_without_wrapper(
     #[component]
     fn App() -> impl View {
         let extra = ModifierList::new().with(table_fn(|tx, node| {
-            let row = nativeview_image::ImageRow {
+            let row = nativeview_image::ImageValue {
                 src: Some(nativeview_image::ImageSrc::Url(
                     "https://cdn.example/icon.png".into(),
                 )),
                 alt: "icon".into(),
                 ..Default::default()
             };
-            nativeview_image::ImageRow::write(tx, node, &row);
+            row.write(tx, node);
         }));
         view! {
             ThemeProvider(theme: Theme::default()) {

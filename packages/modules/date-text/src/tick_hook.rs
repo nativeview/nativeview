@@ -232,7 +232,7 @@ impl FrameTickHook for DateTextTickHook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DateTextRow;
+    use crate::DateTextValue;
     use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
@@ -295,12 +295,12 @@ mod tests {
             let a = tx.create();
             let b = tx.create();
             tx.set_children(NodeId::ROOT, &[a, b]);
-            DateTextRow::write(&mut tx, a, &DateTextRow {
+            DateTextValue {
                 start_epoch_s: 0, target_epoch_s: 1_700_000_000, mode: DateTextMode::Date, fallback: String::new(),
-            });
-            DateTextRow::write(&mut tx, b, &DateTextRow {
+            }.write(&mut tx, a);
+            DateTextValue {
                 start_epoch_s: 1_200, target_epoch_s: 1_100, mode: DateTextMode::BoundedCountdown, fallback: String::new(),
-            });
+            }.write(&mut tx, b);
             tx.commit_into(&mut changes);
             (a, b)
         };
@@ -331,15 +331,15 @@ mod tests {
             let r = tx.create();
             let u = tx.create();
             tx.set_children(NodeId::ROOT, &[static_node, f, r, u]);
-            DateTextRow::write(&mut tx, f, &DateTextRow {
+            DateTextValue {
                 start_epoch_s: 1_000, target_epoch_s: 1_002, mode: DateTextMode::BoundedCountdown, fallback: "0:00".to_owned(),
-            });
-            DateTextRow::write(&mut tx, r, &DateTextRow {
+            }.write(&mut tx, f);
+            DateTextValue {
                 start_epoch_s: 0, target_epoch_s: 1_000 - 3_600, mode: DateTextMode::Relative, fallback: String::new(),
-            });
-            DateTextRow::write(&mut tx, u, &DateTextRow {
+            }.write(&mut tx, r);
+            DateTextValue {
                 start_epoch_s: 1_050, target_epoch_s: 0, mode: DateTextMode::Timer, fallback: String::new(),
-            });
+            }.write(&mut tx, u);
             tx.commit_into(&mut changes);
             (f, r, u)
         };

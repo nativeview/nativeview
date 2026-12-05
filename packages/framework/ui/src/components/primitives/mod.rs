@@ -13,17 +13,17 @@ use std::sync::Arc;
 use nativeview_abi::{ColorRgba, SurfaceToken};
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_abi::InteractionEvent;
-use nativeview_charts::ChartRow;
+use nativeview_charts::ChartValue;
 pub use nativeview_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartEvent, ChartHeatmapCell, ChartKind, ChartPalette,
     ChartPoint, ChartReferenceLine, ChartSelection, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem, TreemapWeighting,
 };
-use nativeview_image::ImageRow;
+use nativeview_image::ImageValue;
 pub use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
 use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nativeview_linking::DirectLinkingClient;
-pub use nativeview_linking::{LinkRel, LinkRow, LinkTarget, LinkingBackend};
+pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend};
 use nativeview_reactive::{
     provide_context, try_use_context, Callback, LocalSignal, Memo, ReadSignal,
 };
@@ -33,7 +33,7 @@ use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_view::{
-    component, table_effect, table_fn, AnyModifier, AnyView, AriaProps, IntoProp, LeafNode,
+    component, table_value, table_fn, AnyModifier, AnyView, AriaProps, IntoProp, LeafNode,
     ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View,
 };
 
@@ -49,13 +49,13 @@ pub fn link_modifier(
     target: LinkTarget,
     rel: LinkRel,
 ) -> AnyModifier {
-    let row = LinkRow {
+    let row = LinkValue {
         href: href.into(),
         target,
         rel,
     };
     AnyModifier::new(table_fn(move |tx, node| {
-        LinkRow::write(tx, node, &row);
+        row.write(tx, node);
     }))
 }
 
@@ -151,13 +151,13 @@ pub fn Link(
 
     let link_prop =
         if !href_copy.is_reactive() && !target_copy.is_reactive() && !rel_copy.is_reactive() {
-            Prop::Static(LinkRow {
+            Prop::Static(LinkValue {
                 href: href_copy.get().into_owned(),
                 target: target_copy.get(),
                 rel: rel_copy.get(),
             })
         } else {
-            Prop::Derived(Box::new(move || LinkRow {
+            Prop::Derived(Box::new(move || LinkValue {
                 href: href_copy.get().into_owned(),
                 target: target_copy.get(),
                 rel: rel_copy.get(),
@@ -173,9 +173,7 @@ pub fn Link(
                 .hint(accessibility_hint),
         )
         .with(InteractionProps::new().focusable(true))
-        .with(table_effect(link_prop, |tx, n, row| {
-            LinkRow::write(tx, n, row);
-        }))
+        .with(table_value::<LinkValue, _>(link_prop))
         .style(move || {
             TypedStyle::new()
                 .cursor(CursorKind::Pointer)
@@ -307,7 +305,7 @@ pub fn Image(
             ImageSrc::Url(u) if u.is_empty() => None,
             other => Some(other),
         };
-        ImageRow {
+        ImageValue {
             src: src_opt,
             alt: alt_copy.get().map(Cow::into_owned).unwrap_or_default(),
             fit: fit_copy.get(),
@@ -321,9 +319,7 @@ pub fn Image(
     LeafNode::new()
         .test_id(test_id)
         .aria(AriaProps::new().role(role_prop).label(label_prop))
-        .with(table_effect(row_prop, |tx, n, row| {
-            ImageRow::write(tx, n, row);
-        }))
+        .with(table_value::<ImageValue, _>(row_prop))
         .style(move || nv_style.get().unwrap_or_default())
         .with(with)
 }
@@ -371,13 +367,14 @@ pub fn ChartView(
 
     let row_prop = Prop::Derived(Box::new(move || {
         let theme = use_theme();
-        ChartRow {
-            spec: spec_copy.get(),
-            palette: palette_copy.get().unwrap_or(theme.charts),
+        ChartValue {
+            spec: Some(spec_copy.get()),
+            palette: Some(palette_copy.get().unwrap_or(theme.charts)),
             title: title_copy.get().map(Cow::into_owned).unwrap_or_default(),
             aria_label: aria_copy.get().map(Cow::into_owned).unwrap_or_default(),
-            selected: selected_copy.get(),
+            ..Default::default()
         }
+        .with_selection(selected_copy.get())
     }));
 
     let label_prop =
@@ -386,9 +383,7 @@ pub fn ChartView(
     let mut node = LeafNode::new()
         .test_id(test_id)
         .aria(AriaProps::new().role(AriaRole::Region).label(label_prop))
-        .with(table_effect(row_prop, |tx, n, row| {
-            ChartRow::write(tx, n, row);
-        }))
+        .with(table_value::<ChartValue, _>(row_prop))
         .style(compute_style)
         .with(with);
 

@@ -74,7 +74,7 @@ pub use form_view::{
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
 pub use text_input::{
-    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputRow, TextInputTable,
+    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputValue, TextInputTable,
 };
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,
@@ -90,7 +90,7 @@ pub use overlays::{Dialog, Modal, Popover, Tooltip};
 pub use primitives::{
     external_link_modifier, link_href_modifier, link_modifier, open_external_url,
     provide_linking_backend, ChartSelection, ChartView, DateText, DateTextMode, Gauge, GaugeStyle,
-    Image, ImageFit, ImageSampling, ImageSrc, Link, LinkRel, LinkRow, LinkTarget, LinkingBackend,
+    Image, ImageFit, ImageSampling, ImageSrc, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend,
     Progress,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};

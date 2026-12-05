@@ -11,6 +11,15 @@ use nativeview_arch_invariants::{
 // Repo hygiene & benchmark / CountingAlloc coverage
 // ============================================================================
 
+/// Enforces [INV:generated-table-values].
+#[test]
+fn no_hand_written_nv_table_value_mirrors() {
+    assert_no_violations(
+        "No hand-written struct mirroring an NvTable's fields (use the generated `<Table>Value`)",
+        &hygiene::table_values::check_no_hand_written_table_values(repo_index()),
+    );
+}
+
 /// Enforces [INV:backlog-open-only], [INV:generated-files-hygiene], and [INV:max-650-lines].
 #[test]
 fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_ratchet() {

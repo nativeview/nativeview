@@ -38,7 +38,7 @@ pub use picture::{
 };
 
 pub use nativeview_abi::ColorRgba;
-use nativeview_store::{NodeId, NvTable, Res, Rgba, Transaction};
+use nativeview_store::{NvTable, Res, Rgba};
 
 /// Vector SVG node table (`nv.svg`).
 #[derive(NvTable)]
@@ -54,26 +54,6 @@ pub struct Svg {
     /// Mirror horizontally under RTL layouts (`[dir=rtl]`).
     #[effect(paint)]
     pub mirror_directional: bool,
-}
-
-/// The authored values of one [`Svg`] row, compared by value: pass it to a value-keyed writer
-/// (`table_effect(SvgRow { .. }, |tx, n, row| SvgRow::write(tx, n, row))`) so unchanged pictures are never
-/// re-encoded or re-interned across renders.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SvgRow {
-    pub picture: SvgPicture,
-    pub tint: Option<Rgba>,
-    pub mirror_directional: bool,
-}
-
-impl SvgRow {
-    /// Writes `row` into the [`Svg`] table of `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Svg>(node)
-            .picture(Some(&row.picture))
-            .tint(row.tint)
-            .mirror_directional(row.mirror_directional);
-    }
 }
 
 pub const MAX_SVG_SHAPES: usize = 4096;

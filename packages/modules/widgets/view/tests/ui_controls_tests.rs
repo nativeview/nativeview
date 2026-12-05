@@ -48,7 +48,7 @@ fn ui_controls_in_widget_batch_session_emit_tables_without_in_process_listeners(
                     .container_relative_shape()
                     .accentable()
                     .privacy_sensitive_if(privacy)
-                    .into_row()
+                    .into_value()
             });
 
             let complete_btn = Button::builder()

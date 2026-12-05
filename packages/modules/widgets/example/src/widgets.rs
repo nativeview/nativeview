@@ -9,7 +9,7 @@ use nativeview_date_text::DateTextMode;
 use nativeview_gauge::GaugeStyle;
 use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
-use nativeview_svg::{SvgPicture, SvgRow};
+use nativeview_svg::{SvgPicture, SvgValue};
 use nativeview_svg_macros::svg_picture;
 use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, Card, DateText, Gauge, PressAction, Progress, Switch,
@@ -29,12 +29,12 @@ static PULSE_ICON: LazyLock<SvgPicture> = LazyLock::new(|| svg_picture!("assets/
 
 fn svg_icon_mod(picture: SvgPicture, tint: ColorRgba) -> impl Modifier {
     table_fn(move |tx, node| {
-        let row = SvgRow {
+        let row = SvgValue {
             picture,
             tint: Some(tint.into()),
             mirror_directional: false,
         };
-        SvgRow::write(tx, node, &row);
+        row.write(tx, node);
     })
 }
 
@@ -100,7 +100,7 @@ pub fn TodosWidget() -> impl View {
     view! {
         Card(
             with: ModifierList::new().with(widget_style_modifier(
-                widget_style().container_relative_shape().into_row(),
+                widget_style().container_relative_shape().into_value(),
             )),
             nv_style: move || {
                 TypedStyle::new()

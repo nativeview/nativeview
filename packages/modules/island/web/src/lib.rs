@@ -180,22 +180,22 @@ pub fn write_mount_root(app: &str, instance: &str, out: &mut String) {
 mod tests {
     use super::*;
     use nativeview_backend_web::WebBackend;
-    use nativeview_island::{IslandProps, IslandTrigger};
+    use nativeview_island::{IslandValue, IslandTrigger};
     use nativeview_store::ChangeSet;
 
-    fn island_store(props: &IslandProps) -> NodeStore {
+    fn island_store(props: &IslandValue) -> NodeStore {
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let node = tx.create();
         tx.append_child(NodeId::ROOT, node);
-        props.write_to(&mut tx, node);
+        props.write(&mut tx, node);
         tx.commit_into(&mut ChangeSet::default());
         store
     }
 
     #[test]
     fn ssr_wraps_frame0_in_an_unadopted_mount_root_and_escapes_attributes() {
-        let props = IslandProps {
+        let props = IslandValue {
             app: "kitchen-sink".into(),
             src: "/x.js".into(),
             instance: "island-\"ks".into(),
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn owning_children_keeps_the_mount_root_out_of_hydration_pairing() {
-        let props = IslandProps {
+        let props = IslandValue {
             app: "studio".into(),
             instance: "island-studio".into(),
             ..Default::default()

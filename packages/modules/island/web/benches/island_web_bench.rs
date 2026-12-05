@@ -3,13 +3,13 @@ use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_backend_web::WebBackend;
-use nativeview_island::{IslandProps, IslandTrigger};
+use nativeview_island::{IslandValue, IslandTrigger};
 use nativeview_island_web::{register_island_systems, IslandWebSystem};
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
 fn bench_island_web_ssr(c: &mut Criterion) {
     let mut store = NodeStore::new();
-    let props = IslandProps {
+    let props = IslandValue {
         app: "studio".into(),
         src: "/examples/_islands/studio/0123456789abcdef/nativeview_web_shell.js".into(),
         instance: "island-studio".into(),
@@ -22,7 +22,7 @@ fn bench_island_web_ssr(c: &mut Criterion) {
         let mut tx = store.tx();
         let node = tx.create();
         tx.append_child(NodeId::ROOT, node);
-        props.write_to(&mut tx, node);
+        props.write(&mut tx, node);
         tx.commit_into(&mut ChangeSet::default());
     }
     let mut web = WebBackend::new();

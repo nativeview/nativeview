@@ -17,11 +17,11 @@ use nativeview_svg::{Svg, SvgPicture};
 use nativeview_tables::tables::{
     register_core_tables, Display, Layout, TextContent, Visual,
 };
-use nativeview_toggle::{Toggle, ToggleRow};
+use nativeview_toggle::{Toggle, ToggleValue};
 use nativeview_widgets::{
     fallback_system_color_for_node, match_stock_light_theme_rgba, register_widget_tables,
     BudgetKind, ImageAccentMode, WidgetAction, WidgetError, WidgetScenePublisher, WidgetStyle,
-    WidgetStyleRow, MAX_SVG_OP_BYTES, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES, WIDGET_STYLE_ACCENTABLE,
+    WidgetStyleValue, MAX_SVG_OP_BYTES, MAX_WIDGET_DEPTH, MAX_WIDGET_NODES, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 
@@ -76,14 +76,11 @@ fn publisher_publishes_exhaustive_scene_facts_and_box_kinds() {
     tx.edit::<Layout>(contents).display(Display::Contents);
     tx.edit::<Layout>(visible).display(Display::Flex);
     tx.edit::<TextContent>(visible).text("hello");
-    WidgetStyleRow::write(
-        &mut tx,
-        visible,
-        &WidgetStyleRow::new()
-            .accentable(true)
-            .privacy_sensitive(true)
-            .image_accent_mode(ImageAccentMode::Accented),
-    );
+    WidgetStyleValue::default()
+        .accentable(true)
+        .privacy_sensitive(true)
+        .image_accent_mode(ImageAccentMode::Accented)
+        .write(&mut tx, visible);
     tx.commit_into(&mut ChangeSet::default());
 
     let mut publisher = WidgetScenePublisher::new();
@@ -134,16 +131,12 @@ fn publisher_prunes_toggle_descendants_non_destructively_before_budgets() {
     let mut tx = store.tx();
     let switch_node = tx.create();
     tx.set_children(NodeId::ROOT, &[switch_node]);
-    ToggleRow::write(
-        &mut tx,
-        switch_node,
-        &ToggleRow {
-            checked: true,
-            disabled: false,
-            label: "Auto-sync".to_owned(),
-            tint: None,
-        },
-    );
+    ToggleValue {
+        checked: true,
+        disabled: false,
+        label: "Auto-sync".to_owned(),
+        tint: None,
+    }.write(&mut tx, switch_node);
 
     let mut parent = switch_node;
     let mut fallback_chain = Vec::new();

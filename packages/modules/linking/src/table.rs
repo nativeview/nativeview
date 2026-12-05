@@ -1,4 +1,4 @@
-//! Cross-platform `nv.link` word table ([`Link`], [`LinkTarget`], [`LinkRel`], [`LinkRow`])
+//! Cross-platform `nv.link` word table ([`Link`], [`LinkTarget`], [`LinkRel`], [`LinkValue`])
 //! and drag-payload contributor ([`LinkDragContributor`]).
 
 use std::sync::Arc;
@@ -7,7 +7,7 @@ use nativeview_abi::DragPayload;
 use nativeview_engine::drag::{
     build_internal_drag_payload, DragPayloadContributor, DragPayloadRegistry,
 };
-use nativeview_store::{word_flags, NodeId, NodeStore, NvTable, Str, Transaction, WordEnum};
+use nativeview_store::{word_flags, NodeId, NodeStore, NvTable, Str, WordEnum};
 
 /// Navigation target context for an [`Link`] (`nv.link`).
 #[repr(u8)]
@@ -71,15 +71,7 @@ pub struct Link {
     pub rel: LinkRel,
 }
 
-/// Value-keyed snapshot of a [`Link`] row for declarative UI builders (`nativeview_view::table_effect`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LinkRow {
-    pub href: String,
-    pub target: LinkTarget,
-    pub rel: LinkRel,
-}
-
-impl LinkRow {
+impl LinkValue {
     /// Convenience constructor for a link with default target and empty `rel`.
     #[inline]
     pub fn new(href: impl Into<String>) -> Self {
@@ -88,14 +80,6 @@ impl LinkRow {
             target: LinkTarget::Default,
             rel: LinkRel::EMPTY,
         }
-    }
-
-    /// Writes all fields of `self` onto `node`'s [`Link`] row inside `tx`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Link>(node)
-            .href(&row.href)
-            .target(row.target)
-            .rel(row.rel);
     }
 }
 
@@ -134,12 +118,12 @@ mod tests {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            let row = LinkRow {
+            let row = LinkValue {
                 href: "https://nv.dev/docs".into(),
                 target: LinkTarget::Blank,
                 rel: LinkRel::NOOPENER | LinkRel::NOFOLLOW,
             };
-            LinkRow::write(&mut tx, n, &row);
+            row.write(&mut tx, n);
             tx.commit_into(&mut changes);
             n
         };

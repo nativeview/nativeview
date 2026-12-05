@@ -193,64 +193,41 @@ pub struct WidgetAction {
     pub payload: Res<WidgetActionPayload>,
 }
 
-/// Ergonomic value builder for writing [`WidgetStyle`] rows into a `NodeStore` transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct WidgetStyleRow {
-    pub flags: u8,
-    pub image_accent_mode: ImageAccentMode,
-}
-
-impl WidgetStyleRow {
+/// Fluent `WIDGET_STYLE_*` flag builders over the generated [`WidgetStyleValue`].
+impl WidgetStyleValue {
     #[inline]
-    pub const fn new() -> Self {
-        Self {
-            flags: 0,
-            image_accent_mode: ImageAccentMode::Auto,
-        }
-    }
-
-    #[inline]
-    pub const fn accentable(mut self, enabled: bool) -> Self {
+    const fn with_style_flag(mut self, flag: u8, enabled: bool) -> Self {
         if enabled {
-            self.flags |= WIDGET_STYLE_ACCENTABLE;
+            self.style_flags |= flag;
         } else {
-            self.flags &= !WIDGET_STYLE_ACCENTABLE;
+            self.style_flags &= !flag;
         }
         self
     }
 
+    /// Sets or clears [`WIDGET_STYLE_ACCENTABLE`].
     #[inline]
-    pub const fn privacy_sensitive(mut self, enabled: bool) -> Self {
-        if enabled {
-            self.flags |= WIDGET_STYLE_PRIVACY_SENSITIVE;
-        } else {
-            self.flags &= !WIDGET_STYLE_PRIVACY_SENSITIVE;
-        }
-        self
+    pub const fn accentable(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_ACCENTABLE, enabled)
     }
 
+    /// Sets or clears [`WIDGET_STYLE_PRIVACY_SENSITIVE`].
     #[inline]
-    pub const fn container_relative_shape(mut self, enabled: bool) -> Self {
-        if enabled {
-            self.flags |= WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE;
-        } else {
-            self.flags &= !WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE;
-        }
-        self
+    pub const fn privacy_sensitive(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_PRIVACY_SENSITIVE, enabled)
     }
 
+    /// Sets or clears [`WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE`].
+    #[inline]
+    pub const fn container_relative_shape(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, enabled)
+    }
+
+    /// Sets the tinted/accented image rendering mode.
     #[inline]
     pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
         self.image_accent_mode = mode;
         self
-    }
-
-    /// Writes this row onto `node` inside `tx`.
-    #[inline]
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<WidgetStyle>(node)
-            .style_flags(row.flags)
-            .image_accent_mode(row.image_accent_mode);
     }
 }
 

@@ -126,7 +126,7 @@ fn no_link_in_core_or_backends() {
     let idx = repo_index();
     let violations = link_eviction_guard::check_no_link_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NV Link/LinkTarget/LinkRel/LinkRow/NV_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
+        "Zero NV Link/LinkTarget/LinkRel/LinkValue/NV_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
         &violations,
     );
 }
