@@ -4,7 +4,7 @@
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
-use nativeview_example_kitchen_sink::KitchenSinkModule;
+use nativeview_example_kitchen_sink_app::KitchenSinkModule;
 use nativeview_tables::TestIdExt;
 
 mod common;
@@ -267,7 +267,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
         MenuEventSource, NvModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,
         EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, NV_MOD_DESKTOP_MENU_SERVICE_ID,
     };
-    use nativeview_example_kitchen_sink::{KS_MENU_INCREMENT, KS_MENU_RESET};
+    use nativeview_example_kitchen_sink_app::{KS_MENU_INCREMENT, KS_MENU_RESET};
 
     unsafe extern "C" fn test_get_ops(
         env_ctx: *mut c_void,

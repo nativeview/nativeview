@@ -104,8 +104,6 @@ name = "{lib_name}"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["cdylib-export"]
-cdylib-export = []
 web = ["nativeview/web", "dep:wasm-bindgen"]
 
 [dependencies]
@@ -151,8 +149,10 @@ pub fn App() -> impl View {
     }
 }
 
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
+// The app's `nv_get_interface` export. Only a leaf package (no dependents, no `[[bin]]`) may
+// export it; split the export into a cdylib-only crate before another crate depends on this one.
+#[cfg(not(target_arch = "wasm32"))]
+mod native_export {
     struct AppSpec;
 
     impl nativeview::app::ReactiveAppSpec for AppSpec {

@@ -18,7 +18,7 @@ mod suite {
     use nativeview_clipboard::DirectClipboardClient;
     use nativeview_clipboard_web::WebClipboard;
     use nativeview_engine::{NvApp, Viewport};
-    use nativeview_example_kitchen_sink::KitchenSinkModule;
+    use nativeview_example_kitchen_sink_app::KitchenSinkModule;
     use nativeview_haptics::spec::HapticsBackend as DirectHapticsOps;
     use nativeview_haptics::DirectHapticsClient;
     use nativeview_host_services::{
@@ -27,7 +27,7 @@ mod suite {
     };
     use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
     use nativeview_linking::DirectLinkingClient;
-    use nativeview_studio_workspace::StudioWorkspaceModule;
+    use nativeview_studio_workspace_app::StudioWorkspaceModule;
     use nativeview_system_env::{
         RawThemeSnapshot, SystemEnvThemeChangedEvent, NV_MOD_SYSTEM_ENV_SERVICE_ID,
     };
@@ -457,7 +457,7 @@ mod suite {
         let mem = Arc::new(MemoryHostServices::new());
         mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
         mem.inject_async_pending(TEST_CUSTOM_SERVICE_A, 1);
-        let studio_svc = nativeview_studio_workspace::StudioHostServices::with_memory(Arc::clone(&mem));
+        let studio_svc = nativeview_studio_workspace_app::StudioHostServices::with_memory(Arc::clone(&mem));
         let r1 = studio_svc
             .invoke_raw_with_id(TEST_CUSTOM_SERVICE_A, 1, 701, &[])
             .unwrap();

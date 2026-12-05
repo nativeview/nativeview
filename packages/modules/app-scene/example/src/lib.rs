@@ -59,5 +59,5 @@ pub fn create_multi_surface_app(
     ReactiveMultiSurfaceNvApp::create(surface_id)
 }
 
-#[cfg(feature = "cdylib-export")]
+#[cfg(not(target_arch = "wasm32"))]
 nativeview_engine::export_nv_app!(ReactiveMultiSurfaceNvApp<AppSceneDemoApp>);

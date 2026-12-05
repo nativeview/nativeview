@@ -330,7 +330,7 @@ suite_rust_wasm() {
     cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib -- -D warnings
   done
   cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
   check_web_shell_wasm_matrix
   cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
   cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown

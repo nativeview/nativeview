@@ -10,9 +10,9 @@ use nativeview_backend_web::{
 };
 use nativeview_tables::tables::register_core_tables;
 use nativeview_engine::Viewport;
-use nativeview_example_kitchen_sink::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
+use nativeview_example_kitchen_sink_app::{KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION};
 use nativeview_store::{ChangeSet, NodeStore};
-use nativeview_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
+use nativeview_studio_workspace_app::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
 use nativeview_web_html::{register_web_html_tables, HtmlDataAttrs};
 
 use nativeview_island::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};

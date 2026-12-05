@@ -249,8 +249,8 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
         let mut backend = WebBackend::new().with_id_scope(instance);
         let ssr = match app {
             "studio" => {
-                let services = Arc::new(nativeview_studio_workspace::StudioHostServices::new());
-                let mut module = nativeview_studio_workspace::StudioWorkspaceModule::with_services(
+                let services = Arc::new(nativeview_studio_workspace_app::StudioHostServices::new());
+                let mut module = nativeview_studio_workspace_app::StudioWorkspaceModule::with_services(
                     SurfaceId::ROOT,
                     services,
                 );
@@ -265,15 +265,15 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
                     vp.height,
                 );
                 let _ = module.dispatch_events(layout_ev.as_validated());
-                nativeview_studio_workspace::register_web_systems(backend.table_registry_mut());
+                nativeview_studio_workspace_app::register_web_systems(backend.table_registry_mut());
                 backend.set_viewport(SurfaceId::ROOT, vp);
                 module.commit_to_timed(FrameId(1), &mut backend).ok()?;
                 backend.render_ssr(module.surface().store())
             }
             "kitchen-sink" => {
                 let mut module =
-                    nativeview_example_kitchen_sink::KitchenSinkModule::create(SurfaceId::ROOT);
-                nativeview_example_kitchen_sink::register_web_systems(backend.table_registry_mut());
+                    nativeview_example_kitchen_sink_app::KitchenSinkModule::create(SurfaceId::ROOT);
+                nativeview_example_kitchen_sink_app::register_web_systems(backend.table_registry_mut());
                 backend.set_viewport(SurfaceId::ROOT, vp);
                 module.commit_to_timed(FrameId(1), &mut backend).ok()?;
                 backend.render_ssr(module.surface().store())

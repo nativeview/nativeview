@@ -11,7 +11,7 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_example_kitchen_sink::create_surface;
+use nativeview_example_kitchen_sink_app::create_surface;
 use nativeview_store::{NodeId, Rgba};
 use nativeview_svg::{FillRule, Paint, Svg, SvgPicture};
 use nativeview_svg_skia::SvgSkiaSystem;

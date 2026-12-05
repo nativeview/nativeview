@@ -26,8 +26,8 @@ use nativeview_interop::traits::{
     ColorScheme, Locale, ReactiveTraitStore, SizeClass, TraitStore, UiDensity,
 };
 use nativeview_router::Routable;
-use nativeview_studio_workspace::theme::LayoutMetrics;
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::theme::LayoutMetrics;
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, DensityMode, StudioAccentTrait, StudioCompactModeTrait,
     StudioHostServices, StudioRoute, StudioTraitPreviewChip, StudioWorkspaceModule, WorkspaceState,
     create_surface_with_services, resolve_studio_layout, studio_accent_override,

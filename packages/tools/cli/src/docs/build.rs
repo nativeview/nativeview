@@ -30,11 +30,9 @@ pub(crate) struct SitePackageBin {
     pub target_dir: PathBuf,
 }
 
-/// Selects the binary target name and `--no-default-features` flag for a docs site package:
-/// - Prefers a binary matching `pkg.name`, or auto-selects the single declared binary.
-/// - Passes `--no-default-features` only when the package declares a `cdylib-export` feature
-///   (preventing exported `NvApp` symbols from interposing with dynamically loaded example cdylibs).
-pub(crate) fn select_site_bin_target(pkg: &CargoPackageInfo) -> Result<(&str, bool), String> {
+/// Selects the binary target of a docs site package: a binary matching `pkg.name`, or the single
+/// declared binary.
+pub(crate) fn select_site_bin_target(pkg: &CargoPackageInfo) -> Result<&str, String> {
     let bin_name = if let Some(exact) = pkg.bin_names.iter().find(|b| b.as_str() == pkg.name) {
         exact.as_str()
     } else if let [only] = pkg.bin_names.as_slice() {
@@ -51,8 +49,7 @@ pub(crate) fn select_site_bin_target(pkg: &CargoPackageInfo) -> Result<(&str, bo
             pkg.bin_names.join(", ")
         ));
     };
-    let no_default_features = pkg.has_feature("cdylib-export");
-    Ok((bin_name, no_default_features))
+    Ok(bin_name)
 }
 
 /// Resolves and builds the site builder binary ONCE using preloaded `CargoMetadata`.
@@ -90,14 +87,14 @@ pub(crate) fn resolve_site_package_bin(
         return Ok(None);
     };
 
-    let (bin_name, no_default_features) = match select_site_bin_target(pkg) {
+    let bin_name = match select_site_bin_target(pkg) {
         Ok(sel) => sel,
         Err(err) if is_explicit => return Err(err),
         Err(_) => return Ok(None),
     };
 
     let bin_path =
-        cargo_env::build_workspace_bin_in(resolved_meta, &pkg.name, bin_name, no_default_features)?;
+        cargo_env::build_workspace_bin_in(resolved_meta, &pkg.name, bin_name)?;
     Ok(Some(SitePackageBin {
         package: pkg.name.clone(),
         bin_path,
@@ -177,22 +174,12 @@ mod tests {
     }
 
     #[test]
-    fn select_site_bin_target_auto_selects_matching_or_single_bin_and_gates_cdylib_export() {
-        let default_site = pkg(
-            "nativeview-docs-site",
-            &["helper", "nativeview-docs-site"],
-            &["cdylib-export", "default"],
-        );
-        assert_eq!(
-            select_site_bin_target(&default_site).unwrap(),
-            ("nativeview-docs-site", true)
-        );
+    fn select_site_bin_target_auto_selects_matching_or_single_bin() {
+        let default_site = pkg("nativeview-docs-site", &["helper", "nativeview-docs-site"], &["default"]);
+        assert_eq!(select_site_bin_target(&default_site).unwrap(), "nativeview-docs-site");
 
         let custom_single = pkg("acme-docs", &["build-docs"], &["default"]);
-        assert_eq!(
-            select_site_bin_target(&custom_single).unwrap(),
-            ("build-docs", false)
-        );
+        assert_eq!(select_site_bin_target(&custom_single).unwrap(), "build-docs");
 
         let no_bins = pkg("acme-docs", &[], &[]);
         assert!(select_site_bin_target(&no_bins).is_err());

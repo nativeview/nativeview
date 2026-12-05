@@ -1,18 +1,16 @@
 [package]
-name = "nativeview-example-kitchen-sink"
+name = "nativeview-example-kitchen-sink-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [lib]
-name = "nativeview_example_kitchen_sink"
-# rlib for direct headless/CLI/WASM embedding + cdylib for Tier-2 hot-swap reloading!
-crate-type = ["rlib", "cdylib"]
+# The app as a library; its `nv_get_interface` `cdylib` is the thin `cdylib/` package
+# (`nativeview-example-kitchen-sink`) [INV:app-export-leaf-only].
+name = "nativeview_example_kitchen_sink_app"
 
 [features]
-default = ["cdylib-export"]
-cdylib-export = []
 # The Kitchen Sink's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = [
     "dep:nativeview-accessibility-web",

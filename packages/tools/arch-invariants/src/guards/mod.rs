@@ -166,6 +166,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx guards::ui_focus::check_ui_controls_no_focus_signal_hack,
     idx native::widgets::check_widgets_no_static_init_registry,
     idx dag::check_zero_dioxus,
+    idx dag::app_export::check_app_export_leaf_only,
     idx placement::live::check_backend_allowlist,
     idx placement::live::check_backend_capability_names,
     idx placement::live::check_backend_prod_loc,

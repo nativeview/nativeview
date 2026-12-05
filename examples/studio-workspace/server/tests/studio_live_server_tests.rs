@@ -17,7 +17,7 @@ use nativeview_rpc::{
     RpcStatus, procedures,
 };
 use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, STUDIO_ROOM_ID,
     SYNC_EDITS_COUNTER_KEY, WORKSPACE_TITLE_KEY, make_studio_live_room_surface,
     register_web_systems,

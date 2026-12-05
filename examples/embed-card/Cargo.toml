@@ -10,8 +10,6 @@ name = "embed_card"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
-default = ["cdylib-export"]
-cdylib-export = []
 hot-reload = ["nativeview-app/hot-reload", "nativeview-view/hot-reload"]
 web = [
     "dep:nativeview-backend-web",

@@ -16,7 +16,7 @@ use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, NodeStore};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     SHARED_NOTES_KEY, STUDIO_ROOM_ID, StudioPeerMeta, WORKSPACE_TITLE_KEY, clear_pending_room,
     create_surface, set_pending_room,
 };

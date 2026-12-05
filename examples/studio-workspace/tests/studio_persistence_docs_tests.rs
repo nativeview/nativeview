@@ -12,7 +12,7 @@ use nativeview_text_input::{TextInput, TextInputEvent};
 use nativeview_engine::NvApp;
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, FlatResource, NodeStore, ValidatedWords};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, DocBlockKind,
     HOST_SURFACES, PersistConfig, STATE_FILE_NAME, StudioWorkspaceModule,
     WORKSPACE_SNAPSHOT_MAGIC, WORKSPACE_SNAPSHOT_VERSION, WorkbenchPreset, WorkspaceState,
@@ -323,7 +323,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     std::fs::write(dir.join(STATE_FILE_NAME), &newer_env).expect("write v99 state");
     assert!(matches!(
         WorkspaceStore::open_with_config(&dir, cfg),
-        Err(nativeview_studio_workspace::PersistError::Persistence(
+        Err(nativeview_studio_workspace_app::PersistError::Persistence(
             nativeview_engine::PersistenceError::SchemaMismatch {
                 expected,
                 actual: 99
@@ -338,7 +338,7 @@ fn workspace_store_cold_save_atomic_replace_corrupt_recovery_and_full_restart() 
     // `with_services`) must surface the future-schema failure via `persist_open_error()`.
     let mod_v99 = StudioWorkspaceModule::with_services_and_persist_dir(
         SurfaceId::ROOT,
-        std::sync::Arc::new(nativeview_studio_workspace::StudioHostServices::new()),
+        std::sync::Arc::new(nativeview_studio_workspace_app::StudioHostServices::new()),
         &dir,
     );
     assert!(mod_v99.persist_store().is_none());

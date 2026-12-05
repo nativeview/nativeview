@@ -12,7 +12,7 @@ use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_canvas_web::CanvasWebSystem;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_example_kitchen_sink::{
+use nativeview_example_kitchen_sink_app::{
     create_surface, decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset,
     GallerySection, KitchenSinkModule, KitchenSinkState, LocalePreset, SpringPreset, ThemeMode,
     KITCHEN_SINK_STATE_MAGIC,

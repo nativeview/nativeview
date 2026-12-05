@@ -87,10 +87,8 @@ impl NvApp for MyApp {
     fn restore_state(&mut self, state: &[u8]) { let _ = state; }
 }
 
-#[cfg(feature = "cdylib-export")]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::MyApp);
-}
+#[cfg(not(target_arch = "wasm32"))]
+nativeview_engine::export_nv_app!(MyApp);
 ```
 
 ## FFI Panic Isolation
@@ -101,6 +99,6 @@ Unwinding a Rust panic across an `extern "C"` boundary is Undefined Behavior. Ev
 - **Safe fallback values** — On panic, `ffi_catch_unwind` catches the payload, stores a formatted message in `LAST_FFI_PANIC` (readable via `last_ffi_panic()` / `take_last_ffi_panic()`), and returns safe defaults (`NULL` handle, `NvBufferSlice::EMPTY`, `0` redraw flag, `NvGestureDisposition::PassThrough`).
 - **Release profile guarantee** — `[profile.release]` in root `Cargo.toml` explicitly keeps `panic = "unwind"` so native `cdylib` plugins and embedded surfaces retain panic isolation even in optimized builds.
 
-<Callout kind="danger" title="Always gate export_nv_app! in a private submodule">
-When a crate is compiled both as an `rlib` (for workspace tests or WASM shells) and as a `cdylib`, put `export_nv_app!` inside `#[cfg(feature = "cdylib-export")] mod cdylib_export { ... }`. This isolates the `nv_get_interface` symbol into its own codegen unit and prevents MSVC `LNK2005` duplicate-symbol link errors.
+<Callout kind="danger" title="Invoke export_nv_app! only in a leaf package">
+`nv_get_interface` is one global symbol, and a crate built as `rlib` + `cdylib` carries it in both. Invoke `export_nv_app!` only in a package that no other crate depends on and that has no `[[bin]]` targets. An app that others link (`kitchen-sink`, `studio-workspace`, `nativeview-docs-site`) keeps its code in an rlib and exports from a thin `crate-type = ["cdylib"]` crate in its `cdylib/` directory. `[INV:app-export-leaf-only]` enforces this.
 </Callout>

@@ -12,7 +12,7 @@ use nativeview_canvas_web::CanvasWebSystem;
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::NodeStore;
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     StudioHostServices, StudioWorkspaceModule, create_surface_for_viewport,
 };
 use nativeview_tables::tables::TextContent;

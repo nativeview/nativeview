@@ -14,7 +14,7 @@ use direct_services::*;
 #[test]
 fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_without_duplicates() {
     register_studio_tables();
-    let default_env = nativeview_studio_workspace::StudioSystemEnv::default();
+    let default_env = nativeview_studio_workspace_app::StudioSystemEnv::default();
     let host = FullMockDirectEnv::new(default_env.theme, default_env.locale);
     let view = |m: &StudioWorkspaceModule| m.state_snapshot().current.active_view;
     let queue_empty = |h: &FullMockDirectEnv| h.linking.take_pending_url().unwrap().is_none();
@@ -60,7 +60,7 @@ fn linking_pending_queue_is_loss_free_across_unbound_and_unmounted_windows_witho
 #[test]
 fn linking_launch_url_silent_ignore_live_events_and_external_url_scheme_guard() {
     register_studio_tables();
-    let default_env = nativeview_studio_workspace::StudioSystemEnv::default();
+    let default_env = nativeview_studio_workspace_app::StudioSystemEnv::default();
     let host = FullMockDirectEnv::new(default_env.theme, default_env.locale);
     // Cold-start with non-Studio web shell URL must be ignored silently!
     host.linking

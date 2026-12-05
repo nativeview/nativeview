@@ -12,7 +12,7 @@ use nativeview_backend_web_runtime::{MountHook, MountMode, SsrRenderResult, Surf
 use nativeview_backend_web_runtime::DEFAULT_SURFACE_ID;
 use nativeview_engine::Viewport;
 #[cfg(feature = "app-kitchen-sink")]
-use nativeview_example_kitchen_sink::tv_web::{KitchenSinkTvHandle, KitchenSinkTvHost};
+use nativeview_example_kitchen_sink_app::tv_web::{KitchenSinkTvHandle, KitchenSinkTvHost};
 use nativeview_inspector_web::{InspectorFlags, WebBackendInspectorExt};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 use nativeview_island_web::IslandMountHandle;
@@ -153,7 +153,7 @@ impl KitchenSinkTvHost for SessionTvHost {
         f(g.backend_mut());
         true
     }
-    fn mutate_state(&self, f: &mut dyn FnMut(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> bool {
+    fn mutate_state(&self, f: &mut dyn FnMut(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> bool {
         let Some(s) = self.session.upgrade() else { return false };
         let Ok(mut g) = s.try_borrow_mut() else { return false };
         match g.update_kitchen_sink_state(f) {

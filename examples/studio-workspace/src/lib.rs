@@ -2,8 +2,8 @@
 //! live self-editing meta-workbench built on `native-view-engine`.
 //!
 //! Exercises every single NV primitive (`View`, `Text`, `Pressable`, `ScrollView`, `TextInput`,
-//! `Image`, `SkiaCanvas`) and exports the modular `nv_get_interface` C ABI via
-//! `nativeview_engine::export_nv_app!` with zero `unsafe`, full Tier-1 hot-patching, and Tier-2 `cdylib`
+//! `Image`, `SkiaCanvas`); its `cdylib/` crate exports [`StudioWorkspaceModule`] over the modular
+//! `nv_get_interface` C ABI with zero `unsafe`, full Tier-1 hot-patching, and Tier-2 `cdylib`
 //! hot-swap state preservation (preserving every task, message, theme, X-Ray setting, `<Island>`
 //! sandbox state, Live Sync telemetry, and deterministic time-travel snapshot).
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -137,11 +137,3 @@ pub fn create_surface_with_services(
     build_surface(surface_id, store, host_services)
 }
 
-// Keep the C ABI export in its own private module so `rustc` places `nv_get_interface` in a
-// dedicated CGU. That prevents MSVC `link.exe` LNK2005 duplicate-symbol clashes when workspace
-// crates (such as `nativeview-web-shell` tests under `cargo test --workspace`) link multiple example
-// `rlib`s simultaneously while `cdylib` builds still export `nv_get_interface`.
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::StudioWorkspaceModule);
-}

@@ -50,7 +50,5 @@ pub fn create_camera_demo_app(surface_id: SurfaceId) -> CameraDemoNvApp {
     CameraDemoNvApp::create(surface_id)
 }
 
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::CameraDemoNvApp);
-}
+#[cfg(not(target_arch = "wasm32"))]
+nativeview_engine::export_nv_app!(CameraDemoNvApp);

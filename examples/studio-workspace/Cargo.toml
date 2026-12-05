@@ -1,18 +1,17 @@
 [package]
-name = "nativeview-studio-workspace"
+name = "nativeview-studio-workspace-app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
 [lib]
-name = "nativeview_studio_workspace"
-# rlib for direct headless/CLI/WASM embedding + cdylib for native hosts & Tier-2 hot-swap.
-crate-type = ["cdylib", "rlib"]
+# The app as a library; its `nv_get_interface` `cdylib` is the thin `cdylib/` package
+# (`nativeview-studio-workspace`) [INV:app-export-leaf-only].
+name = "nativeview_studio_workspace_app"
 
 [features]
-default = ["cdylib-export", "filesystem", "secure-store"]
-cdylib-export = []
+default = ["filesystem", "secure-store"]
 filesystem = ["dep:nativeview-filesystem"]
 secure-store = ["dep:nativeview-secure-store"]
 # Studio's web table plugins (`register_web_systems`) for every web host and prerenderer.

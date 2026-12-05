@@ -215,8 +215,3 @@ impl NvApp for DocsSiteModule {
         }
     }
 }
-
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::DocsSiteModule);
-}

@@ -17,12 +17,12 @@ use nativeview_haptics::{
     HapticsBackend, ImpactStyle, NotificationHaptic, NvModHapticsHostOps,
     NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID, box_haptics_host_ops,
 };
-use nativeview_studio_workspace::direct_host;
-use nativeview_studio_workspace::theme::{
+use nativeview_studio_workspace_app::direct_host;
+use nativeview_studio_workspace_app::theme::{
     LayoutMetrics, XRayPalette, author_tone, studio_theme, task_status_tone,
 };
-use nativeview_studio_workspace::ui::store::{DomainMask, StudioStore};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::ui::store::{DomainMask, StudioStore};
+use nativeview_studio_workspace_app::{
     AccentTheme, ChannelKind, ChatMessage, StudioConfig, TaskStatus, WorkspaceState,
     create_surface_with_store,
 };

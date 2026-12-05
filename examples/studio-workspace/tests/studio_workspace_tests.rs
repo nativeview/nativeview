@@ -14,10 +14,10 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_tables::tables::Visual;
 use nativeview_engine::loader::HotAppInstance;
 use nativeview_engine::{HotPatchMsg, NvApp, StoreBackend, StoreWireReplica, Viewport};
-use nativeview_studio_workspace::state::StudioConfig;
-use nativeview_studio_workspace::theme::{XRayPalette, studio_radius, studio_theme};
-use nativeview_studio_workspace::ui::store::{DomainMask, DomainValues};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::state::StudioConfig;
+use nativeview_studio_workspace_app::theme::{XRayPalette, studio_radius, studio_theme};
+use nativeview_studio_workspace_app::ui::store::{DomainMask, DomainValues};
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, ChannelKind, CornerRadiusMode, DensityMode, MAX_HISTORY,
     SyncTransportMode, TaskStatus, WORKSPACE_SNAPSHOT_MAGIC,
     WorkspaceState,

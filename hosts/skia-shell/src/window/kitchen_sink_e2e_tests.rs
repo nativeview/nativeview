@@ -122,7 +122,7 @@ fn pump_async_until(session: &mut KitchenSinkSession, what: &str, done: impl Fn(
 
 #[test]
 fn kitchen_sink_desktop_session_behavioral_e2e() {
-    let app = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let app = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,

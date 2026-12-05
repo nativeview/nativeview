@@ -79,7 +79,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         return;
     }
 
-    let mut surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut surface = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     surface.reconcile(FrameId(1));
     let store = surface.surface().store();
     let changes = surface.surface().last_changes();
@@ -281,7 +281,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         assert_rect_parity("kitchen_sink_after_swap_back_to_taffy", id, tr, fr);
     }
 
-    let mut mobile_surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut mobile_surface = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     mobile_surface.reconcile(nativeview_abi::FrameId(1));
     let mut hide_changes = ChangeSet::default();
     let desktop_only: Vec<NodeId> = node_ids

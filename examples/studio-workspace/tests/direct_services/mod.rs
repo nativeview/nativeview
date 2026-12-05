@@ -53,14 +53,14 @@ pub use nativeview_secure_store::{
     box_secure_store_backend_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
     SecureStoreBackend, NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
-pub use nativeview_studio_workspace::collab::try_use_studio_sync;
-pub use nativeview_studio_workspace::direct_host::{
+pub use nativeview_studio_workspace_app::collab::try_use_studio_sync;
+pub use nativeview_studio_workspace_app::direct_host::{
     self, STUDIO_EXTERNAL_DOCS_URL, STUDIO_KEYCHAIN_ACCOUNT, STUDIO_KEYCHAIN_SERVICE,
 };
-pub use nativeview_studio_workspace::menu::{
+pub use nativeview_studio_workspace_app::menu::{
     MENU_FILE_EXPORT_MD, MENU_FILE_IMPORT_MD, MENU_VIEW_WORKBENCH,
 };
-pub use nativeview_studio_workspace::{
+pub use nativeview_studio_workspace_app::{
     ActiveView, DocBlockKind, StudioHostServices, StudioWorkspaceModule,
 };
 pub use nativeview_system_env::{

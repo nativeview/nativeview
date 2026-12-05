@@ -24,7 +24,7 @@ use nativeview_wire::{
     NvDevCertificate, WsUpgradeDecision, WsUpgradePolicy, ensure_crypto_provider, ws_http,
 };
 
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY,
     WORKSPACE_TITLE_KEY, register_web_systems,
 };

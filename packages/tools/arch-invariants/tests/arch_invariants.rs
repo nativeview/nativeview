@@ -25,6 +25,15 @@ fn no_sdk_library_crates_in_hosts_and_zero_packages_to_hosts_deps() {
     );
 }
 
+/// Enforces [INV:app-export-leaf-only].
+#[test]
+fn nv_get_interface_exported_only_from_leaf_packages() {
+    assert_no_violations(
+        "export_nv_app!(App) (nv_get_interface) only in packages without [[bin]] targets or workspace dependents",
+        &dag::app_export::check_app_export_leaf_only(repo_index()),
+    );
+}
+
 /// Enforces [INV:zero-dioxus].
 #[test]
 fn repository_has_zero_dioxus() {

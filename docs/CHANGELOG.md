@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `nv_get_interface` Exported Only From Leaf Packages
+
+- `cargo test --workspace` linked again: `nativeview-docs-site` (bin + tests) pulled in the kitchen-sink, studio-workspace, and its own `export_nv_app!` exports, so `ld64.lld` reported duplicate `nv_get_interface`. Feature unification enabled each app's default `cdylib-export` feature in every rlib consumer, and the private `mod cdylib_export` CGU trick only hid this from MSVC.
+- Apps that other crates link now split into a library (`nativeview-example-kitchen-sink-app`, `nativeview-studio-workspace-app`, `nativeview-docs-site`) and a thin `crate-type = ["cdylib"]` package in its `cdylib/` directory that alone invokes `export_nv_app!`. The canonical package and artifact names (`nativeview-example-kitchen-sink` → `libnativeview_example_kitchen_sink.*`, `nativeview-studio-workspace`) now belong to the cdylibs, so hosts, `nv dev`, CI, and benches load the same files. Leaf apps (`embed-card`, camera and app-scene examples) export directly.
+- Removed the `cdylib-export` feature everywhere (examples, `nv new` scaffold, docs), the docs-site `--no-default-features` gate in `nv docs` / `xtask docs-site`, and the `no_default_features` parameter of `build_workspace_bin_in`.
+- New mechanical invariant `[INV:app-export-leaf-only]` (`dag::app_export::check_app_export_leaf_only`): a production `export_nv_app!(App)` (default `nv_get_interface` symbol) may appear only in a workspace package with no `[[bin]]` targets and no workspace dependents.
+
+---
+
 ## Diff-Selected Quick Gate & Green Lint/Deny Baseline
 
 - `./scripts/check-all.sh --quick` is now a pre-landing gate of ~10 min warm under a load average of 85 (599 s: arch invariants 157 s, Clippy 142 s, codegen 100 s, host-cxx 100 s, workspace 96 s; was ~28 min): a core tier (arch invariants, codegen parity, ABI checks, host-cxx/ts, Clippy, workspace tests) plus only the platform suites whose owned path globs (`scripts/check-select.sh` `suite_paths`) the diff vs the `origin/main` merge-base, uncommitted and untracked files touch; `--with <ids>` forces suites, `--base` changes the base. ast-grep, cargo-deny, host-ts and the Python tests run in a background lane concurrent with the sequential cargo lane. Every suite reports its wall time; the totals line prints the gate's.

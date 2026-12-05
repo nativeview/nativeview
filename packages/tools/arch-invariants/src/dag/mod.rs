@@ -11,6 +11,7 @@ use guppy::PackageId;
 
 use crate::Violation;
 
+pub mod app_export;
 pub mod examples;
 mod os_native;
 pub mod rpc;

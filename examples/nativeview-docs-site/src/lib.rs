@@ -3,7 +3,7 @@
 //! Shares one compiled Rust `nativeview-docs` (`nativeview-view`) application across:
 //! - Static Semantic HTML5 + Option 5 Hybrid CSS SSR (`cargo nv docs build`)
 //! - Progressive `wasm32` browser hydration + SPA routing (`wasm::hydrate_docs_app`)
-//! - Native Desktop/Mobile hosts via `export_nv_app!` (`native_app::DocsSiteModule`)
+//! - Native Desktop/Mobile hosts via `native_app::DocsSiteModule`, exported by the `cdylib/` crate
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 

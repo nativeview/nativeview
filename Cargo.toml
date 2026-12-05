@@ -145,9 +145,12 @@ members = [
     "packages/modules/widgets/web",
     "examples/embed-card",
     "examples/kitchen-sink",
+    "examples/kitchen-sink/cdylib",
     "examples/studio-workspace",
+    "examples/studio-workspace/cdylib",
     "examples/studio-workspace/server",
     "examples/nativeview-docs-site",
+    "examples/nativeview-docs-site/cdylib",
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",
     "examples/fullstack-issues/server",
@@ -311,8 +314,8 @@ nativeview-widgets = { path = "packages/modules/widgets" }
 nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
 nativeview-widgets-view = { path = "packages/modules/widgets/view" }
 nativeview-widgets-web = { path = "packages/modules/widgets/web" }
-nativeview-example-kitchen-sink = { path = "examples/kitchen-sink", default-features = false }
-nativeview-studio-workspace = { path = "examples/studio-workspace", default-features = false }
+nativeview-example-kitchen-sink-app = { path = "examples/kitchen-sink", default-features = false }
+nativeview-studio-workspace-app = { path = "examples/studio-workspace", default-features = false }
 nativeview-example-issues-api = { path = "examples/fullstack-issues/api" }
 nativeview-example-issues-client = { path = "examples/fullstack-issues/client" }
 

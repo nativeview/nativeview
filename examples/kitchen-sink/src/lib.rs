@@ -473,12 +473,3 @@ impl NvApp for KitchenSinkModule {
         let _ = self.try_restore_state(bytes);
     }
 }
-
-// Keep the C ABI export in its own private module so `rustc` places `nv_get_interface` in a
-// dedicated CGU. That prevents MSVC `link.exe` LNK2005 duplicate-symbol clashes when workspace
-// crates (such as `nativeview-web-shell` tests under `cargo test --workspace`) link multiple example
-// `rlib`s simultaneously while `cdylib` builds still export `nv_get_interface`.
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::KitchenSinkModule);
-}

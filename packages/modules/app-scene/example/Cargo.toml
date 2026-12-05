@@ -12,8 +12,6 @@ name = "nativeview_app_scene_demo"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [features]
-default = ["cdylib-export"]
-cdylib-export = []
 web = [
     "dep:nativeview-app-scene-web",
     "dep:nativeview-backend-web",

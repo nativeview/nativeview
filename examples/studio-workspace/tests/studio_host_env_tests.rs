@@ -19,7 +19,7 @@ use nativeview_clipboard::{
 };
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
-use nativeview_studio_workspace::StudioWorkspaceModule;
+use nativeview_studio_workspace_app::StudioWorkspaceModule;
 use nativeview_system_env::{
     box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
     MemorySystemEnv, NvModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
@@ -301,7 +301,7 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
         NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
     };
     use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets};
-    use nativeview_studio_workspace::ui::store::StudioStore;
+    use nativeview_studio_workspace_app::ui::store::StudioStore;
 
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);

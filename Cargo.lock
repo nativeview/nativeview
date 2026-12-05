@@ -3353,7 +3353,7 @@ dependencies = [
  "nativeview-clipboard-web",
  "nativeview-docs",
  "nativeview-engine",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-gauge-web",
  "nativeview-host-services",
  "nativeview-image",
@@ -3371,7 +3371,7 @@ dependencies = [
  "nativeview-router",
  "nativeview-shortcuts-web",
  "nativeview-store",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
  "nativeview-style",
  "nativeview-svg-web",
  "nativeview-system-env",
@@ -3387,6 +3387,14 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-docs-site-cdylib"
+version = "0.1.0"
+dependencies = [
+ "nativeview-docs-site",
+ "nativeview-engine",
 ]
 
 [[package]]
@@ -3513,6 +3521,14 @@ dependencies = [
 
 [[package]]
 name = "nativeview-example-kitchen-sink"
+version = "0.1.0"
+dependencies = [
+ "nativeview-engine",
+ "nativeview-example-kitchen-sink-app",
+]
+
+[[package]]
+name = "nativeview-example-kitchen-sink-app"
 version = "0.1.0"
 dependencies = [
  "nativeview-abi",
@@ -4300,7 +4316,7 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-desktop-menu",
  "nativeview-engine",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-filesystem",
  "nativeview-gauge-skia",
  "nativeview-haptics",
@@ -4397,7 +4413,7 @@ dependencies = [
  "nativeview-http-hyper",
  "nativeview-rpc",
  "nativeview-server",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
  "nativeview-sync",
  "nativeview-sync-server",
  "nativeview-sync-view",
@@ -4409,6 +4425,14 @@ dependencies = [
 
 [[package]]
 name = "nativeview-studio-workspace"
+version = "0.1.0"
+dependencies = [
+ "nativeview-engine",
+ "nativeview-studio-workspace-app",
+]
+
+[[package]]
+name = "nativeview-studio-workspace-app"
 version = "0.1.0"
 dependencies = [
  "criterion",
@@ -4977,7 +5001,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-haptics",
  "nativeview-haptics-web",
  "nativeview-host-services",
@@ -4996,7 +5020,7 @@ dependencies = [
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-store",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
  "nativeview-svg-web",
  "nativeview-system-env",
  "nativeview-system-env-web",

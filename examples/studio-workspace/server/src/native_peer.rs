@@ -9,7 +9,7 @@ use nativeview_sync_server::WireSyncTransport;
 use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{NvWireClientConfig, NvWireTransportKind, NvWireUri, ReconnectConfig};
 
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     DEFAULT_STUDIO_ROOM_NAME, DEFAULT_WORKSPACE_TITLE, SHARED_NOTES_KEY, SYNC_EDITS_COUNTER_KEY,
     StudioPeerMeta, WORKSPACE_TITLE_KEY,
 };
@@ -74,7 +74,7 @@ fn format_state_line(room: &RoomHandle) -> String {
 
 pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> {
     let room_id = if args.room_name == DEFAULT_STUDIO_ROOM_NAME {
-        nativeview_studio_workspace::STUDIO_ROOM_ID
+        nativeview_studio_workspace_app::STUDIO_ROOM_ID
     } else {
         RoomId::of(&args.room_name)
     };

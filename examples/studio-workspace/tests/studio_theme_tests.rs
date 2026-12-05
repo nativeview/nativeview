@@ -9,12 +9,12 @@ use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
 use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
 use nativeview_host_services::ServiceSlots;
-use nativeview_studio_workspace::theme::{author_tone, studio_theme, task_status_tone};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::theme::{author_tone, studio_theme, task_status_tone};
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, StudioHostServices, StudioSystemEnv, WorkspaceState,
     create_surface_with_services,
 };
-use nativeview_studio_workspace::{StudioConfig, TaskStatus};
+use nativeview_studio_workspace_app::{StudioConfig, TaskStatus};
 use nativeview_system_env::{
     ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot,
 };
