@@ -362,9 +362,22 @@ pub fn Switch(
     } else {
         None
     };
-    mods.extend_list(with);
 
     let has_toggle_handler = on_change.is_some() || action_invoke.is_some();
+    if has_toggle_handler {
+        // C1 declarative toggle haptics (`ToggleOn` / `ToggleOff` by next state); user `with`
+        // modifiers follow so callers can override or customize the style.
+        mods.push(nativeview_haptics::press_haptic_modifier(Prop::Derived(Box::new(
+            move || {
+                if checked.get() {
+                    nativeview_haptics::PressHaptic::ToggleOff
+                } else {
+                    nativeview_haptics::PressHaptic::ToggleOn
+                }
+            },
+        ))));
+    }
+    mods.extend_list(with);
 
     let a11y_label =
         OptTextProp::Derived(Box::new(move || a11y_copy.get().or_else(|| label_copy.get())));

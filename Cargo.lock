@@ -3667,9 +3667,16 @@ name = "nativeview-haptics-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "js-sys",
  "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
  "nativeview-haptics",
  "nativeview-hybrid-web",
+ "nativeview-store",
+ "nativeview-tables",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4913,6 +4920,7 @@ dependencies = [
  "nativeview-date-text",
  "nativeview-engine",
  "nativeview-gauge",
+ "nativeview-haptics",
  "nativeview-i18n",
  "nativeview-image",
  "nativeview-interop",

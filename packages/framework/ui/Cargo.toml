@@ -27,6 +27,7 @@ nativeview-charts = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-gauge = { workspace = true }
+nativeview-haptics = { workspace = true, features = ["view"] }
 nativeview-image = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }

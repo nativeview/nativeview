@@ -1,6 +1,9 @@
-//! Browser leaf of `nativeview-haptics` (`NV_MOD_HAPTICS_SERVICE_ID`): the generated
-//! `export_haptics_web_host!` binding (ADR-018) over `js/host.js`, which plays every impact,
-//! notification and selection style as a `navigator.vibrate` pattern.
+//! Browser leaf of `nativeview-haptics` (`NV_MOD_HAPTICS_SERVICE_ID`):
+//! - Generated `export_haptics_web_host!` binding (ADR-018) over `js/host.js`, which plays every
+//!   impact, notification, selection, and interaction style as a single-sourced PWM
+//!   `navigator.vibrate` pattern (`nv_haptics_web_policy.generated.js`).
+//! - [`HapticWebSystem`] (`WebTableSystem`): lazy, bounded-pool iOS Safari `<input type="checkbox"
+//!   switch>` decoration overlay for trusted-tap haptics on iOS 17.4+/26.5+.
 //!
 //! [`WebHaptics`] is `WebHapticsHost` on `wasm32` and the shared in-memory
 //! [`nativeview_haptics::MemoryHaptics`] elsewhere (native tests of web hosts). Both implement the
@@ -8,6 +11,13 @@
 //! `dyn HapticsBackend` directly.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+pub mod overlay;
+
+pub use overlay::{
+    has_interactive_descendant, is_excluded_haptic_host_tag, is_node_layout_static,
+    is_overlay_eligible, HapticWebSystem, HAPTIC_DECORATION_TAG, HAPTIC_OVERLAY_POOL_CAP,
+};
 
 nativeview_haptics::export_haptics_web_host!(
     nativeview_haptics::spec,

@@ -3,14 +3,22 @@ name = "nativeview-haptics-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID): generated host binding over navigator.vibrate"
+description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID): generated host binding over navigator.vibrate + iOS Safari switch overlay WebTableSystem"
 publish = false
 
 [dependencies]
+nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../../core/engine", default-features = false }
 nativeview-haptics = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 nativeview-hybrid-web = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "Event", "EventTarget", "HtmlInputElement", "Navigator", "Window"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -21,6 +29,7 @@ harness = false
 
 [dev-dependencies]
 nativeview-abi = { workspace = true }
+nativeview-backend-web = { workspace = true, features = ["ssr", "hydrate"] }
 
 [lints]
 workspace = true
