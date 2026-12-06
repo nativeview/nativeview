@@ -139,8 +139,11 @@ nativeview-timer = { workspace = true, optional = true }
 nativeview-example-issues-api = { workspace = true, optional = true }
 nativeview-example-issues-client = { workspace = true, optional = true }
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+[dev-dependencies]
+# `src/tests.rs` builds for wasm32 too (`cargo check --tests --target wasm32-unknown-unknown`).
 nativeview-image = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nativeview-shortcuts = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 tungstenite = { workspace = true }
