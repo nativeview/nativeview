@@ -233,7 +233,7 @@ fn no_duplicate_functions_workspace_wide() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Pre-existing baselined duplicate functions",
-        49,
+        48,
         &report.allowlisted_violations,
     );
 }
@@ -451,7 +451,7 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Zero bare primitive domain fields in core/{abi,engine,tables,codec} & modules/<cap>",
-        59,
+        58,
         &v_1b1d,
     );
 }

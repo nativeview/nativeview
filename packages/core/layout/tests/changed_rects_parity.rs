@@ -5,8 +5,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, TimestampUs};
+use nativeview_engine::tracker::PointerKey;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_tables::interaction::FocusModality;
+
+/// Hovers `n` with the mouse (flat: no ancestor chain), returning the dirty nodes.
+fn hover(t: &mut InteractionTracker, n: NodeId) -> Vec<NodeId> {
+    t.pointer_move_with(PointerKey::MOUSE, Some(n), |_| None).to_vec()
+}
 use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::StylePatchExt;
@@ -424,13 +431,13 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
     assert_eq!(layout.layout_of(hover_hide).unwrap().height, 30.0);
 
     // Paint-only hover rule must not trigger layout.
-    let dirty = interaction.pointer_move(Some(paint_only));
+    let dirty = hover(&mut interaction, paint_only);
     let _ = layout.sync_interaction_paragraphs(&store, &interaction, &dirty);
     assert!(!layout.compute_layout_with_interaction(&store, NodeId::ROOT, VP, Some(&interaction)));
 
     // Hover display: none collapses height to 0.
     let prev = snapshot_rects(&store, &layout);
-    let dirty = interaction.pointer_move(Some(hover_hide));
+    let dirty = hover(&mut interaction, hover_hide);
     let _ = layout.sync_interaction_paragraphs(&store, &interaction, &dirty);
     assert!(layout.compute_layout_with_interaction(&store, NodeId::ROOT, VP, Some(&interaction)));
     assert_eq!(layout.layout_of(hover_hide).unwrap().height, 0.0);
@@ -438,7 +445,8 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
 
     // Active position: absolute lifts to (0, 0).
     let prev = snapshot_rects(&store, &layout);
-    let dirty = interaction.pointer_down(Some(active_abs));
+    let _ = interaction.pointer_down_with(PointerKey::MOUSE, [0.0; 2], TimestampUs::ZERO, Some(active_abs), |_| None);
+    let dirty = interaction.last_dirty().to_vec();
     let _ = layout.sync_interaction_paragraphs(&store, &interaction, &dirty);
     assert!(layout.compute_layout_with_interaction(&store, NodeId::ROOT, VP, Some(&interaction)));
     assert_eq!(layout.layout_of(active_abs).unwrap().y, 0.0);
@@ -449,8 +457,8 @@ fn state_box_patch_hover_active_focus_vs_paint_only() {
 
     // Focus activates `container_type: size` -> `@container (min-width: 200)` now matches!
     let prev = snapshot_rects(&store, &layout);
-    let mut dirty = interaction.pointer_cancel_slice().to_vec();
-    dirty.extend(interaction.focus_keyboard(Some(focus_container)));
+    let mut dirty = interaction.pointer_cancel_all().to_vec();
+    dirty.extend(interaction.set_focus(Some(focus_container), FocusModality::Keyboard));
     let _ = layout.sync_interaction_paragraphs(&store, &interaction, &dirty);
     assert!(layout.compute_layout_with_interaction(&store, NodeId::ROOT, VP, Some(&interaction)));
     assert_eq!(
@@ -506,7 +514,7 @@ fn subtree_inherit_rebuilds_parent_box_children_on_non_promoted_was_contents_fli
     // Typography edit: `propagate_inheritance` runs `!do_full` starting at `inner` (without
     // promoting to `branch`), flips `was_contents[inner]`, and must rebuild `branch`'s flattened
     // `box_children` so `child_a` and `child_b` lay out horizontally in `branch` (Row)!
-    let _ = interaction.pointer_move(Some(inner));
+    let _ = hover(&mut interaction, inner);
     let full_before = layout.full_inherit_walk_count();
     let prev = snapshot_rects(&store, &layout);
     assert!(commit_and_layout(

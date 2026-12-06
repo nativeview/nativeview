@@ -1,92 +1,204 @@
-//! `InteractionTracker` hover / press-drag-cancel / touch / focus-modality / disabled / unmount
-//! transitions (moved with the tracker from `nativeview-tables`).
+//! `InteractionTracker` hover / press-drag-cancel / multi-pointer / W3C capture /
+//! focus-modality / disabled / unmount transitions.
 
-use nativeview_abi::NodeId;
-use nativeview_tables::interaction::{FocusModality, InteractionState};
+use nativeview_abi::{NodeId, TimestampUs};
+use nativeview_engine::tracker::{CaptureError, CaptureTransition, PointerKey, PointerType, PointerOverflow, MAX_ACTIVE_POINTERS};
 use nativeview_engine::InteractionTracker;
+use nativeview_tables::interaction::{FocusModality, InteractionState};
+
+const MOUSE: PointerKey = PointerKey::new(PointerType::Mouse, 1);
+const fn touch(id: u32) -> PointerKey {
+    PointerKey::new(PointerType::Touch, id)
+}
+const fn pen(id: u32) -> PointerKey {
+    PointerKey::new(PointerType::Pen, id)
+}
+fn leaf(_: NodeId) -> Option<NodeId> {
+    None
+}
+fn down(t: &mut InteractionTracker, key: PointerKey, n: NodeId) -> Result<bool, PointerOverflow> {
+    t.pointer_down_with(key, [0.0, 0.0], TimestampUs(1), Some(n), leaf)
+}
 
 #[test]
-fn interaction_tracker_handles_hover_drag_cancel_touch_focus_modality_disabled_and_unmount() {
+fn hover_press_drag_off_focus_disabled_and_unmount() {
     let mut t = InteractionTracker::new();
     let n10 = NodeId::new(10, 0);
     let n20 = NodeId::new(20, 0);
     let n30 = NodeId::new(30, 0);
 
     // 1. Hover enter, repeat (no dirty), switch, and leave.
-    assert_eq!(t.pointer_move(Some(n10)), vec![n10]);
+    assert_eq!(t.pointer_move_with(MOUSE, Some(n10), leaf), &[n10]);
     assert_eq!(t.state(n10), InteractionState::HOVER);
-    assert!(t.pointer_move(Some(n10)).is_empty());
-    assert_eq!(t.pointer_move(Some(n20)), vec![n10, n20]);
-    assert_eq!(t.state(n10), InteractionState::NONE);
+    assert!(t.pointer_move_with(MOUSE, Some(n10), leaf).is_empty());
+    assert_eq!(t.pointer_move_with(MOUSE, Some(n20), leaf), &[n10, n20]);
     assert_eq!(t.state(n20), InteractionState::HOVER);
 
-    // 2. Press + click completion on same node.
-    assert_eq!(t.pointer_down(Some(n20)), vec![n20]);
+    // 2. Press + click completion on the same node.
+    assert_eq!(down(&mut t, MOUSE, n20), Ok(true));
+    assert_eq!(t.last_dirty(), &[n20]);
     assert_eq!(t.state(n20), InteractionState::HOVER | InteractionState::ACTIVE);
-    assert_eq!(t.active_cursor_node(), Some(n20));
-    let (clicked, dirty) = t.pointer_up_clicked(Some(n20));
-    assert_eq!(clicked, Some(n20));
-    assert_eq!(dirty, vec![n20]);
+    assert_eq!(t.active_key(), Some(MOUSE));
+    let end = t.pointer_up_with(MOUSE, Some(n20), leaf);
+    assert_eq!(end.clicked, Some(n20));
+    assert_eq!(end.slot.map(|s| s.key), Some(MOUSE));
+    assert_eq!(t.last_dirty(), &[n20]);
     assert_eq!(t.state(n20), InteractionState::HOVER);
+    assert!(t.pointers().is_empty());
 
-    // 3. Press-cancel on drag-off.
-    assert_eq!(t.pointer_down(Some(n20)), vec![n20]);
-    assert_eq!(t.active(), Some(n20));
-    assert_eq!(t.pointer_move(Some(n30)), vec![n20, n30]);
-    assert_eq!(t.active(), None, "dragging off node 20 cancels active press");
-    assert_eq!(t.state(n20), InteractionState::NONE);
-    assert_eq!(t.state(n30), InteractionState::HOVER);
-    let (clicked_after_drag, dirty_up) = t.pointer_up_clicked(Some(n30));
-    assert_eq!(clicked_after_drag, None);
-    assert!(dirty_up.is_empty());
+    // 3. Press-cancel on drag-off: no click.
+    let _ = down(&mut t, MOUSE, n20);
+    assert_eq!(t.pointer_move_with(MOUSE, Some(n30), leaf), &[n20, n30]);
+    assert_eq!(t.active(), None, "dragging off node 20 cancels the active press");
+    let end = t.pointer_up_with(MOUSE, Some(n30), leaf);
+    assert_eq!(end.clicked, None);
+    assert!(t.last_dirty().is_empty());
 
-    // 4. Touch sticky-hover prevention on hybrid devices.
-    assert_eq!(t.hovered(), Some(n30));
-    assert_eq!(t.touch_tap(Some(n30)), vec![n30]);
-    assert_eq!(t.hovered(), None, "touch tap must clear hovered so no sticky hover remains");
-    assert_eq!(t.active(), None);
-
-    assert_eq!(t.pointer_move(Some(n10)), vec![n10]);
-    assert_eq!(t.touch_start(Some(n20)), vec![n10, n20]);
-    assert_eq!(t.hovered(), None);
-    assert_eq!(t.active(), Some(n20));
-    assert_eq!(t.touch_end(), vec![n20]);
-    assert_eq!(t.state(n20), InteractionState::NONE);
-
-    // 5. Focus modality: Pointer -> FOCUS only; Keyboard -> FOCUS | FOCUS_VISIBLE.
-    assert_eq!(t.focus_pointer(Some(n10)), vec![n10]);
-    assert_eq!(t.focus_modality(), FocusModality::Pointer);
+    // 4. Focus modality: Pointer -> FOCUS only; Keyboard -> FOCUS | FOCUS_VISIBLE.
+    assert_eq!(t.set_focus(Some(n10), FocusModality::Pointer), &[n10]);
     assert_eq!(t.state(n10), InteractionState::FOCUS);
-    assert_eq!(t.focus_keyboard(Some(n10)), vec![n10]);
-    assert_eq!(t.focus_modality(), FocusModality::Keyboard);
+    assert_eq!(t.set_focus(Some(n10), FocusModality::Keyboard), &[n10]);
     assert_eq!(t.state(n10), InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
-    assert_eq!(t.focus_pointer(Some(n10)), vec![n10]);
-    assert_eq!(t.state(n10), InteractionState::FOCUS);
-    assert_eq!(t.focus_keyboard(Some(n20)), vec![n10, n20]);
-    assert_eq!(t.state(n10), InteractionState::NONE);
-    assert_eq!(t.state(n20), InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
+    assert_eq!(t.set_focus(Some(n20), FocusModality::Keyboard), &[n10, n20]);
+    assert_eq!(t.blur(), &[n20]);
+    assert_eq!(t.set_focus(Some(n20), FocusModality::Keyboard), &[n20]);
 
-    // 6. Disabled clears active & focus and rejects new press/focus while keeping hover cursor target.
-    assert_eq!(t.pointer_down(Some(n20)), vec![n20]);
-    assert_eq!(t.set_disabled(n20, true), vec![n20]);
-    assert_eq!(t.active(), None);
-    assert_eq!(t.focused(), None);
+    // 5. Disabled clears active, focus and capture; rejects new press / focus; keeps hover.
+    let _ = t.pointer_move_with(MOUSE, Some(n20), leaf);
+    let _ = down(&mut t, MOUSE, n20);
+    t.pointers_mut().capture_now(MOUSE, n20, true).unwrap();
+    assert_eq!(t.set_disabled_slice(n20, true), &[n20]);
+    assert_eq!((t.active(), t.focused(), t.captured()), (None, None, None));
     assert_eq!(t.state(n20), InteractionState::HOVER | InteractionState::DISABLED);
-
-    assert!(t.pointer_down(Some(n20)).is_empty(), "disabled node cannot become active");
-    assert_eq!(t.active(), None);
-    assert_eq!(t.focus_keyboard(Some(n10)), vec![n10]);
-    assert!(t.focus_keyboard(Some(n20)).is_empty(), "focusing disabled node must not steal focus");
+    let _ = t.pointer_up_with(MOUSE, Some(n20), leaf);
+    let _ = down(&mut t, MOUSE, n20);
+    assert_eq!(t.active(), None, "a disabled node cannot become active");
+    let _ = t.pointer_up_with(MOUSE, Some(n20), leaf);
+    assert_eq!(t.set_focus(Some(n10), FocusModality::Keyboard), &[n10]);
+    assert!(t.set_focus(Some(n20), FocusModality::Keyboard).is_empty());
     assert_eq!(t.focused(), Some(n10));
 
-    // 7. Unmount cleanly clears hovered, active, focused, and disabled state.
-    assert_eq!(t.remove_node(n10), vec![n10]);
+    // 6. Unmount clears hovered, active, focused, and disabled state.
+    assert_eq!(t.remove_node_slice(n10), &[n10]);
     assert_eq!(t.focused(), None);
-    assert_eq!(t.state(n10), InteractionState::NONE);
-
-    assert_eq!(t.remove_node(n20), vec![n20]);
+    assert_eq!(t.remove_node_slice(n20), &[n20]);
     assert_eq!(t.hovered(), None);
     assert!(!t.is_disabled(n20));
-    assert_eq!(t.state(n20), InteractionState::NONE);
-    assert!(t.remove_node(NodeId::new(999, 0)).is_empty());
+    assert!(t.remove_node_slice(NodeId::new(999, 0)).is_empty());
+}
+
+#[test]
+fn secondary_pointers_never_steal_active_or_press() {
+    let (a, b) = (NodeId::new(1, 0), NodeId::new(2, 0));
+    let mut t = InteractionTracker::new();
+    assert_eq!(down(&mut t, touch(7), a), Ok(true), "first touch is primary");
+    assert_eq!(t.active(), Some(a));
+    assert_eq!(t.hovered(), None, "touch never sets sticky :hover");
+    assert_eq!(down(&mut t, touch(8), b), Ok(false), "second touch is secondary");
+    assert!(t.last_dirty().is_empty());
+    assert_eq!(t.active(), Some(a), "a second finger must not steal :active");
+    let end = t.pointer_up_with(touch(8), Some(b), leaf);
+    assert_eq!((end.clicked, end.slot.map(|s| s.primary)), (None, Some(false)));
+    assert_eq!(t.active(), Some(a));
+    // A new touch while the primary is still down stays secondary (W3C).
+    assert_eq!(down(&mut t, touch(9), b), Ok(false));
+    let end = t.pointer_up_with(touch(7), Some(a), leaf);
+    assert_eq!(end.clicked, Some(a));
+    assert_eq!(t.active(), None);
+    let _ = t.pointer_up_with(touch(9), Some(b), leaf);
+    // Mouse is primary even while touches are active; pens are primary per kind.
+    let _ = down(&mut t, touch(1), a);
+    assert_eq!(down(&mut t, MOUSE, b), Ok(true));
+    assert_eq!(down(&mut t, pen(3), b), Ok(true));
+    assert_eq!(down(&mut t, pen(4), b), Ok(false));
+    assert_eq!(t.pointers().len(), 4);
+}
+
+#[test]
+fn table_refuses_overflow_and_honours_settings_limit() {
+    let n = NodeId::new(5, 0);
+    let mut t = InteractionTracker::new();
+    for id in 0..MAX_ACTIVE_POINTERS as u32 {
+        assert!(down(&mut t, touch(id), n).is_ok());
+    }
+    assert_eq!(down(&mut t, touch(99), n), Err(PointerOverflow));
+    assert!(t.pointers().get(touch(99)).is_none());
+    assert_eq!(t.pointers().len(), MAX_ACTIVE_POINTERS);
+    // Ending one frees a slot; re-sending a live key is a no-op.
+    let _ = t.pointer_cancel(touch(3));
+    assert!(down(&mut t, touch(99), n).is_ok());
+    assert!(down(&mut t, touch(99), n).is_ok());
+    assert_eq!(t.pointers().len(), MAX_ACTIVE_POINTERS);
+    let _ = t.pointer_cancel_all();
+    t.pointers_mut().set_limit(2);
+    assert!(down(&mut t, touch(1), n).is_ok() && down(&mut t, touch(2), n).is_ok());
+    assert_eq!(down(&mut t, touch(3), n), Err(PointerOverflow));
+}
+
+#[test]
+fn w3c_capture_pending_override_got_lost_and_per_pointer_release() {
+    let (a, b, c) = (NodeId::new(1, 0), NodeId::new(2, 0), NodeId::new(3, 0));
+    let mut t = InteractionTracker::new();
+    let p = t.pointers_mut();
+    assert_eq!(p.set_capture(touch(1), a), Err(CaptureError::InvalidPointer), "inactive pointer");
+    let _ = down(&mut t, touch(1), a);
+    let _ = down(&mut t, touch(2), b);
+    let p = t.pointers_mut();
+    p.capture_now(touch(1), a, false).unwrap();
+    p.capture_now(touch(2), b, true).unwrap();
+    assert_eq!(p.set_capture(touch(1), NodeId::NULL), Err(CaptureError::InvalidTarget));
+    // Pending override: hasPointerCapture sees it at once, the switch happens at the next event.
+    p.set_capture(touch(1), c).unwrap();
+    assert!(p.has_capture(touch(1), c) && !p.has_capture(touch(1), a));
+    assert_eq!(p.capture_of(touch(1)), Some(a));
+    assert_eq!(p.process_pending_capture(touch(1)), CaptureTransition { lost: a, got: c });
+    assert!(p.get(touch(1)).unwrap().claimed, "an app request is a claim");
+    assert!(p.process_pending_capture(touch(1)).is_empty());
+    // Releasing a node that does not hold the capture is a no-op; releasing the holder works.
+    p.release_capture(touch(1), b).unwrap();
+    assert!(p.process_pending_capture(touch(1)).is_empty());
+    p.release_capture(touch(1), c).unwrap();
+    assert_eq!(p.process_pending_capture(touch(1)), CaptureTransition { lost: c, got: NodeId::NULL });
+    // Ending one pointer releases only its own capture.
+    let end = t.pointer_up_with(touch(1), Some(a), leaf);
+    assert_eq!(end.slot.unwrap().capture, NodeId::NULL);
+    assert_eq!(t.pointers().capture_of(touch(2)), Some(b));
+    // The primary pointer's capture governs the cursor; touch 2 is secondary.
+    assert_eq!(t.captured(), None);
+    // Unmounting the capture target prunes it.
+    assert!(t.prune_disconnected(|n| n != b));
+    assert_eq!(t.pointers().capture_of(touch(2)), None);
+}
+
+#[test]
+fn captured_press_survives_leave_and_drag_off_hover_freezes() {
+    let (a, b) = (NodeId::new(1, 0), NodeId::new(2, 0));
+    let mut t = InteractionTracker::new();
+    let _ = t.pointer_move_with(MOUSE, Some(a), leaf);
+    let _ = down(&mut t, MOUSE, a);
+    t.pointers_mut().capture_now(MOUSE, a, true).unwrap();
+    assert_eq!(t.captured(), Some((MOUSE, a)));
+    assert!(t.pointer_move_with(MOUSE, Some(b), leaf).is_empty(), "captured: hover frozen");
+    assert_eq!((t.hovered(), t.active()), (Some(a), Some(a)));
+    let _ = t.pointer_leave_slice();
+    assert_eq!((t.hovered(), t.active(), t.captured_node()), (None, Some(a), Some(a)));
+    let end = t.pointer_cancel(MOUSE);
+    assert_eq!(end.slot.unwrap().capture, a);
+    assert_eq!((t.active(), t.captured()), (None, None));
+}
+
+#[test]
+fn cancel_all_clears_every_pointer_hover_active_and_drag_over() {
+    let (a, b) = (NodeId::new(1, 0), NodeId::new(2, 0));
+    let mut t = InteractionTracker::new();
+    let _ = t.pointer_move_with(MOUSE, Some(a), leaf);
+    let _ = down(&mut t, MOUSE, a);
+    let _ = down(&mut t, touch(4), b);
+    let _ = t.set_drag_over_with(Some(b), leaf);
+    let dirty = t.pointer_cancel_all().to_vec();
+    assert_eq!(dirty, vec![a, b]);
+    assert!(t.pointers().is_empty());
+    assert_eq!((t.hovered(), t.active(), t.drag_over()), (None, None, None));
+    assert_eq!(t.exited(), &[a]);
+    assert_eq!(t.drag_exited(), &[b]);
 }

@@ -4,6 +4,9 @@
 mod buf;
 mod buf_builders;
 mod drag;
+mod pointer;
+#[cfg(test)]
+mod pointer_tests;
 mod set;
 #[cfg(test)]
 mod tests;
@@ -27,6 +30,13 @@ pub use drag::{
     NV_DROP_EFFECT_NONE,
 };
 pub(crate) use drag::DRAG_ABI_CONSTS;
+pub(crate) use pointer::POINTER_ABI_CONSTS;
+pub use pointer::{
+    is_pointer_kind, is_raw_pointer_kind, pointer_word3, NvPointerExt, NvPointerSample,
+    NV_POINTER_BUTTONS_MASK, NV_POINTER_EXT_SIZE, NV_POINTER_ID_ALL, NV_POINTER_MAX_COALESCED,
+    NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
+    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
+};
 pub use wire::{NV_EVENT_WIRE_HEADER_SIZE, NV_EVENT_WIRE_MAGIC, NV_EVENT_WIRE_VERSION};
 pub use set::{EventEnum, EventSet, EventSetIter};
 pub use validated::{
@@ -125,6 +135,14 @@ nativeview_abi_macros::abi_consts! {
     /// Pointer event `payload[4..6]` carries target-local normalized `(norm_x, norm_y)` (bit 20).
     #[nativeview_abi(hex)]
     pub const TARGET_LOCAL_NORM: Self = Self(1 << 20);
+    /// Untargeted host pointer sample (`node = NULL`) the core pointer-resolution stage hit-tests,
+    /// tracks and turns into targeted events (bit 21).
+    #[nativeview_abi(hex)]
+    pub const RAW_POINTER: Self = Self(1 << 21);
+    /// Ingress-validated flag: `bytes` holds one `NvPointerExt` record plus its coalesced
+    /// `NvPointerSample`s (bit 22).
+    #[nativeview_abi(hex)]
+    pub const POINTER_EXT: Self = Self(1 << 22);
 }
 
 const _: () = {
@@ -139,7 +157,9 @@ const _: () = {
         | EventFlags::KEY_SPLIT_BYTES.0;
     let added = EventFlags::FOCUS_VISIBLE.0
         | EventFlags::IN_TEXT_INPUT.0
-        | EventFlags::TARGET_LOCAL_NORM.0;
+        | EventFlags::TARGET_LOCAL_NORM.0
+        | EventFlags::RAW_POINTER.0
+        | EventFlags::POINTER_EXT.0;
     assert!(
         (existing & added) == 0,
         "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"
@@ -267,12 +287,6 @@ impl EventFlags {
     }
 }
 
-/// Pointer device types packed into the high half of `NvEvent::payload[3]`
-/// (`payload[3] = (buttons as u32) | ((pointer_type as u32) << 16)`).
-pub const NV_POINTER_TYPE_MOUSE: u8 = 0;
-pub const NV_POINTER_TYPE_PEN: u8 = 1;
-pub const NV_POINTER_TYPE_TOUCH: u8 = 2;
-
 /// Events emitted by the `Interaction` table (`nv.interaction`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, EventEnum, NvAbi)]
@@ -280,7 +294,8 @@ pub const NV_POINTER_TYPE_TOUCH: u8 = 2;
 #[nativeview_abi(name = "NvInteractionEvent", c_prefix = "NV_INTERACTION_EVENT_")]
 pub enum InteractionEvent {
     Press = 0,
-    LongPress = 1,
+    /// Context-menu request: secondary click, touch long press, or the Menu / Shift+F10 key.
+    ContextMenu = 1,
     Focus = 2,
     Blur = 3,
     KeyDown = 4,
@@ -292,6 +307,10 @@ pub enum InteractionEvent {
     PointerLeave = 10,
     Wheel = 11,
     PointerCancel = 12,
+    /// The pointer's capture target became this node (W3C `gotpointercapture`, non-bubbling).
+    GotPointerCapture = 13,
+    /// This node lost the pointer's capture (W3C `lostpointercapture`, non-bubbling).
+    LostPointerCapture = 14,
 }
 
 /// Events emitted by the `Scroll` table (`nv.scroll`).

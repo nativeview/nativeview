@@ -68,6 +68,7 @@ macro_rules! impl_module_web_app {
             fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.0.poll_work(waker) }
             fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.0.dispatch_events(events) }
             fn take_unconsumed_key(&mut self) -> bool { self.0.surface_mut().take_unconsumed_key() }
+            fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) { self.0.surface_mut().drain_pointer_capture_requests(sink) }
             fn bind_host(&mut self, $cbs: Option<NvHostCallbacks>) -> bool { let $s_bh = self; $bh }
             fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.0.dispatch_host_events(batch) }
             fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.0.bind_direct_host_sync(env) }

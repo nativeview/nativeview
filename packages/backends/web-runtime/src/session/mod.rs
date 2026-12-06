@@ -334,6 +334,8 @@ impl WebAppSession {
         let changed = self.app.dispatch_events(events);
         self.backend
             .report_key_unconsumed(self.app.take_unconsumed_key());
+        let backend = &mut self.backend;
+        self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
         changed
     }
 

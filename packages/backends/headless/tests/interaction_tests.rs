@@ -74,8 +74,9 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     );
 
     // Hover btn -> hover rule activates on btn and propagates `:hover` up the ancestor chain.
-    let dirty = backend.dispatch_pointer_move(&store, 50.0, 20.0);
-    assert_eq!(dirty, vec![NodeId::ROOT, btn]);
+    let (r, _) = backend.dispatch_mouse(&store, InteractionEvent::PointerMove, 50.0, 20.0);
+    assert!(r.changed);
+    assert_eq!(backend.interaction_tracker().last_dirty(), &[NodeId::ROOT, btn]);
     assert!(backend.interaction_state(NodeId::ROOT).contains(InteractionState::HOVER));
     assert!(backend.interaction_state(btn).contains(InteractionState::HOVER));
     assert_eq!(
@@ -84,15 +85,17 @@ fn headless_interaction_hover_active_focus_disabled_and_cursor() {
     );
 
     // Pointer down -> active rule overrides hover.
-    let _ = backend.dispatch_pointer_down(&store, 50.0, 20.0);
+    let _ = backend.dispatch_mouse(&store, InteractionEvent::PointerDown, 50.0, 20.0);
     assert_eq!(
         backend.effective_visual(&store, btn).background,
         ColorRgba::rgb(29, 78, 216)
     );
-    let _ = backend.dispatch_pointer_up(&store, 50.0, 20.0);
+    let (up, events) = backend.dispatch_mouse(&store, InteractionEvent::PointerUp, 50.0, 20.0);
+    assert_eq!(up.clicked, Some(btn));
+    assert!(events.as_validated().iter().any(|e| e.interaction() == Some(InteractionEvent::Press) && e.node() == btn));
 
     // Keyboard focus -> focus + focus-visible.
-    let _ = backend.dispatch_focus(Some(btn), FocusModality::Keyboard);
+    let _ = backend.set_focus(&store, Some(btn), FocusModality::Keyboard);
     assert!(backend
         .interaction_state(btn)
         .contains(InteractionState::FOCUS_VISIBLE));

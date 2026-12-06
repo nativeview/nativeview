@@ -205,6 +205,13 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         self.inner.take_unconsumed_key()
     }
 
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.inner.drain_pointer_capture_requests(sink);
+    }
+
     fn poll_work(&mut self, waker: &Waker) -> bool {
         self.inner.poll_work(waker)
     }

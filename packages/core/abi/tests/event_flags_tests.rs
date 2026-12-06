@@ -35,6 +35,7 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         1,
         1,
         NV_POINTER_TYPE_MOUSE,
+        true,
         EventFlags::EMPTY,
         Some((0.25, 0.75)),
     );
@@ -61,6 +62,7 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         1,
         1,
         NV_POINTER_TYPE_MOUSE,
+        false,
         EventFlags::TARGET_LOCAL_NORM,
         Some((f32::NAN, 0.5)),
     );

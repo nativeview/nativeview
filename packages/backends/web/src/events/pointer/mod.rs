@@ -1,0 +1,359 @@
+//! `wasm32` root-delegated `Pointer*` listeners. The DOM is the Web host's hit tester and the
+//! browser runs W3C pointer capture itself, so this host keeps no tracker: it maps each
+//! `PointerEvent` (id, type, `isPrimary`, pen / touch [`NvPointerExt`]) onto targeted NV events
+//! and keeps one capture slot per `pointerId` ([`PointerCaptures`]) for routing and norms.
+//!
+//! Captures start from declarative `OnPrimaryDown` owners (`data-nv-capture="primary"`) and from
+//! app `EventCx::set_pointer_capture` requests ([`crate::WebBackend::request_pointer_capture`]);
+//! the browser's `gotpointercapture` / `lostpointercapture` become `GotPointerCapture` /
+//! `LostPointerCapture` and end a slot, exactly as the core resolver orders them on other hosts.
+
+mod hover;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nativeview_abi::{
+    pointer_word3, EventFlags, InteractionEvent, NodeId, NvEvent, NvPointerExt,
+    NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
+};
+use nativeview_engine::ext::input::{local_norm, PointerGeometry};
+use nativeview_engine::tracker::PointerCaptureRequest;
+use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::Interaction;
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::JsCast;
+
+pub(crate) use hover::attach_pointer_hover;
+
+use crate::events::capture_slots::{CaptureSlot, CaptureSlots};
+use crate::events::drag::on_root;
+use crate::events::{
+    collect_ancestors_into, find_capture_target_in_chain, owned_target, resolve_pointerdown_dispatch,
+    target_to_element, DomListenerGuard, WebEventState,
+};
+use crate::events_dom::EventSinks;
+
+/// The live browser captures, one slot per `pointerId`.
+pub(crate) type PointerCaptures = CaptureSlots<web_sys::Element>;
+pub(crate) type SharedCaptures = Rc<RefCell<PointerCaptures>>;
+/// A listener's reused `data-nv-id` ancestor chain (no per-event `Vec`).
+type ChainScratch = RefCell<Vec<(NodeId, web_sys::Element)>>;
+
+const CAPTURED: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
+
+/// Measures a capture owner's DOM box through the slot cache (X3: only the owner has a box).
+struct OwnerGeometry<'a> {
+    captures: &'a PointerCaptures,
+    slot: &'a CaptureSlot<web_sys::Element>,
+}
+
+impl PointerGeometry for OwnerGeometry<'_> {
+    fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        (node == self.slot.node_id).then(|| {
+            self.captures.owner_rect(self.slot, |el| {
+                let r = el.get_bounding_client_rect();
+                LayoutRect { x: r.left() as f32, y: r.top() as f32, width: r.width() as f32, height: r.height() as f32 }
+            })
+        })
+    }
+}
+
+/// `pointer_id`'s capture owner and its target-local norm at `(x, y)`.
+fn captured_target(captures: &PointerCaptures, pointer_id: i32, x: f32, y: f32) -> Option<(NodeId, Option<(f32, f32)>)> {
+    let slot = captures.get(pointer_id)?;
+    Some((slot.node_id, local_norm(&OwnerGeometry { captures, slot }, slot.node_id, x, y)))
+}
+
+/// One `PointerEvent` decoded into NV pointer fields.
+struct Sample {
+    x: f32,
+    y: f32,
+    pointer_id: u32,
+    word3: u32,
+    flags: EventFlags,
+    ext: Option<NvPointerExt>,
+}
+
+impl Sample {
+    /// `button`: the W3C changed button (`-1` for none), carried as the pointer-button flag.
+    fn new(pe: &web_sys::PointerEvent, button: i16) -> Self {
+        let ptype = pointer_type_code(pe);
+        let flags = EventFlags::from_modifiers(pe.meta_key(), pe.ctrl_key(), pe.shift_key(), pe.alt_key(), false)
+            .with_pointer_button(button.clamp(0, 7) as u8);
+        Self {
+            x: pe.client_x() as f32,
+            y: pe.client_y() as f32,
+            pointer_id: pe.pointer_id().max(0) as u32,
+            word3: pointer_word3(pe.buttons(), ptype, pe.is_primary()),
+            flags,
+            ext: pointer_ext(pe, ptype),
+        }
+    }
+
+    fn emit(&self, sinks: &EventSinks, node: NodeId, kind: InteractionEvent, extra: EventFlags, norm: Option<(f32, f32)>) {
+        sinks.emit(|q, sid, ts| {
+            let ev = NvEvent::pointer(sid, node, ts, kind, self.x, self.y, self.pointer_id, self.word3, self.flags.union(extra), norm);
+            let _ = q.try_push_pointer(ev, self.ext, &[]);
+        });
+    }
+}
+
+#[inline]
+fn pointer_type_code(pe: &web_sys::PointerEvent) -> u8 {
+    match pe.pointer_type().as_str() {
+        "pen" => NV_POINTER_TYPE_PEN,
+        "touch" => NV_POINTER_TYPE_TOUCH,
+        _ => NV_POINTER_TYPE_MOUSE,
+    }
+}
+
+/// Pen / touch properties (mouse pressure is synthetic in browsers, so mice carry none). Values
+/// are clamped into the ranges ingress validation accepts.
+fn pointer_ext(pe: &web_sys::PointerEvent, ptype: u8) -> Option<NvPointerExt> {
+    if ptype == NV_POINTER_TYPE_MOUSE {
+        return None;
+    }
+    let fit = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { 0.0 };
+    Some(NvPointerExt {
+        pressure: fit(pe.pressure(), 0.0, 1.0),
+        tangential_pressure: fit(pe.tangential_pressure(), -1.0, 1.0),
+        tilt_x: fit(pe.tilt_x() as f32, -90.0, 90.0),
+        tilt_y: fit(pe.tilt_y() as f32, -90.0, 90.0),
+        twist: fit(pe.twist() as f32, 0.0, 359.0),
+        width: fit(pe.width() as f32, 0.0, f32::MAX),
+        height: fit(pe.height() as f32, 0.0, f32::MAX),
+        coalesced_count: 0,
+    })
+}
+
+#[inline]
+fn is_dom_disabled(el: &web_sys::Element) -> bool {
+    el.has_attribute("disabled") || el.get_attribute("aria-disabled").as_deref() == Some("true")
+}
+
+/// The event's owned target and its `data-nv-id` chain in `scratch` (`None`: foreign target).
+fn owned_chain(ev: &web_sys::Event, root: &web_sys::Element, scratch: &ChainScratch) -> Option<web_sys::Element> {
+    let el = target_to_element(ev.target()).filter(|el| owned_target(el, root))?;
+    collect_ancestors_into(&el, root, &mut scratch.borrow_mut());
+    Some(el)
+}
+
+/// The innermost chain node, when any chain node listens to `kind`.
+fn bubbling_target(sinks: &EventSinks, chain: &[(NodeId, web_sys::Element)], kind: InteractionEvent) -> Option<NodeId> {
+    let &(leaf, _) = chain.first()?;
+    sinks.find(chain, |st, id| st.listens::<Interaction>(id, kind)).map(|_| leaf)
+}
+
+/// Core listeners: `pointerdown` / `pointermove`-less routing (`pointerup`, `pointercancel`),
+/// `gotpointercapture` / `lostpointercapture`, and the capture-phase window `scroll` / `resize`
+/// guards that invalidate cached capture-owner rects.
+pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> [DomListenerGuard; 7] {
+    let epoch = captures.borrow().rect_epoch();
+    let window_guard = |name: &'static str| {
+        let epoch = Rc::clone(&epoch);
+        let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| epoch.set(epoch.get().wrapping_add(1)));
+        let target: web_sys::EventTarget = web_sys::window().map_or_else(|| root.clone().into(), Into::into);
+        DomListenerGuard::attach(target, name, true, cb)
+    };
+    [
+        attach_pointerdown(root, sinks, captures),
+        attach_routed(root, sinks, captures, "pointerup", InteractionEvent::PointerUp),
+        attach_routed(root, sinks, captures, "pointercancel", InteractionEvent::PointerCancel),
+        attach_capture_change(root, sinks, captures, "gotpointercapture"),
+        attach_capture_change(root, sinks, captures, "lostpointercapture"),
+        window_guard("scroll"),
+        window_guard("resize"),
+    ]
+}
+
+/// Lazy `pointermove` (installed only while a `PointerMove` subscriber exists).
+pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> DomListenerGuard {
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let captures = Rc::clone(captures);
+    let scratch = ChainScratch::default();
+    on_root(root, "pointermove", move |ev| {
+        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let s = Sample::new(pe, pe.button());
+        let captured = captured_target(&captures.borrow(), pe.pointer_id(), s.x, s.y);
+        if let Some((cap, norm)) = captured {
+            if sinks.state.borrow().listens::<Interaction>(cap, InteractionEvent::PointerMove) {
+                s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
+            }
+            return;
+        }
+        if !sinks.state.borrow().tracker.has_active_of::<Interaction>(InteractionEvent::PointerMove)
+            || owned_chain(&ev, &r, &scratch).is_none()
+        {
+            return;
+        }
+        if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), InteractionEvent::PointerMove) {
+            s.emit(&sinks, leaf, InteractionEvent::PointerMove, EventFlags::EMPTY, None);
+        }
+    })
+}
+
+fn attach_pointerdown(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> DomListenerGuard {
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let captures = Rc::clone(captures);
+    let scratch = ChainScratch::default();
+    on_root(root, "pointerdown", move |ev| {
+        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        if owned_chain(&ev, &r, &scratch).is_none() {
+            return;
+        }
+        let chain = scratch.borrow();
+        let pid = pe.pointer_id();
+        let existing = captures.borrow().node_of(pid);
+        let mut captured = false;
+        if pe.button() == 0 {
+            let owner = {
+                let st = sinks.state.borrow();
+                let meta = chain.iter().map(|(id, el)| {
+                    (*id, is_dom_disabled(el), el.get_attribute("data-nv-capture").as_deref() == Some("primary"))
+                });
+                find_capture_target_in_chain(&st, meta)
+            };
+            if let Some((id, el)) = owner.map(|i| &chain[i]) {
+                captured = start_capture(&captures, pid, *id, el);
+            }
+        }
+        let st = sinks.state.borrow();
+        let ids = chain.iter().map(|&(id, _)| id);
+        let Some((target, extra)) = resolve_pointerdown_dispatch(&st, ids, existing, captured, pe.button()) else {
+            return;
+        };
+        drop(st);
+        let s = Sample::new(pe, pe.button());
+        let norm = if extra.contains(EventFlags::CAPTURE) {
+            captured_target(&captures.borrow(), pid, s.x, s.y).and_then(|(_, n)| n)
+        } else {
+            None
+        };
+        s.emit(&sinks, target, InteractionEvent::PointerDown, extra, norm);
+    })
+}
+
+/// `setPointerCapture(pointer_id)` on `el` plus its slot; `false` when the browser refuses (the
+/// pointer is not active) or every slot is taken.
+fn start_capture(captures: &SharedCaptures, pointer_id: i32, node: NodeId, el: &web_sys::Element) -> bool {
+    if el.set_pointer_capture(pointer_id).is_err() {
+        return false;
+    }
+    match captures.borrow_mut().begin(pointer_id, node, el.clone()) {
+        Ok(_) => true,
+        Err(el) => {
+            let _ = el.release_pointer_capture(pointer_id);
+            false
+        }
+    }
+}
+
+/// `pointerup` / `pointercancel`: to the capture owner (`CAPTURE | NO_BUBBLE`) while captured,
+/// else bubbling from the hit. The browser releases the capture right after and fires
+/// `lostpointercapture`, which ends the slot.
+fn attach_routed(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    captures: &SharedCaptures,
+    name: &'static str,
+    kind: InteractionEvent,
+) -> DomListenerGuard {
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let captures = Rc::clone(captures);
+    let scratch = ChainScratch::default();
+    on_root(root, name, move |ev| {
+        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let button = if kind == InteractionEvent::PointerCancel { -1 } else { pe.button() };
+        let s = Sample::new(pe, button);
+        let captured = captured_target(&captures.borrow(), pe.pointer_id(), s.x, s.y);
+        if let Some((cap, norm)) = captured {
+            if sinks.state.borrow().listens::<Interaction>(cap, kind) {
+                s.emit(&sinks, cap, kind, CAPTURED, norm);
+            }
+            return;
+        }
+        if owned_chain(&ev, &r, &scratch).is_none() {
+            return;
+        }
+        if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), kind) {
+            s.emit(&sinks, leaf, kind, EventFlags::EMPTY, None);
+        }
+    })
+}
+
+/// `gotpointercapture` / `lostpointercapture` at a slot's element: `GotPointerCapture` /
+/// `LostPointerCapture` (bubbling, like W3C) to its owner; a loss ends the slot. When a capture
+/// moved to another node (a later `setPointerCapture`), the previous owner's loss arrives while the
+/// slot already names the new one: it still gets its `LostPointerCapture`.
+fn attach_capture_change(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    captures: &SharedCaptures,
+    name: &'static str,
+) -> DomListenerGuard {
+    let lost = name == "lostpointercapture";
+    let kind = if lost { InteractionEvent::LostPointerCapture } else { InteractionEvent::GotPointerCapture };
+    let r = root.clone();
+    let sinks = sinks.clone();
+    let captures = Rc::clone(captures);
+    let scratch = ChainScratch::default();
+    on_root(root, name, move |ev| {
+        let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(target) = target_to_element(ev.target()) else { return };
+        let pid = pe.pointer_id();
+        let owns = {
+            let caps = captures.borrow();
+            let Some(slot) = caps.get(pid) else { return };
+            target.is_same_node(Some(&slot.element)).then_some(slot.node_id)
+        };
+        if lost && owns.is_some() {
+            let _ = captures.borrow_mut().end(pid);
+        }
+        collect_ancestors_into(&target, &r, &mut scratch.borrow_mut());
+        let chain = scratch.borrow();
+        let owner = match owns {
+            Some(owner) => owner,
+            None if lost => match chain.first() {
+                Some(&(id, _)) => id,
+                None => return,
+            },
+            None => return,
+        };
+        if sinks.find(&chain, |st, id| st.listens::<Interaction>(id, kind)).is_some() {
+            Sample::new(pe, -1).emit(&sinks, owner, kind, EventFlags::EMPTY, None);
+        }
+    })
+}
+
+/// Applies one app `set/releasePointerCapture` request against the DOM: a capture needs a live,
+/// enabled owner element and an active pointer (the browser refuses an inactive one); a release
+/// only drops the pointer from the node that holds it. Refused requests are dropped, as W3C
+/// throws on them.
+pub(crate) fn apply_capture_request(
+    captures: &SharedCaptures,
+    root: &web_sys::Element,
+    st: &WebEventState,
+    el: Option<&web_sys::Element>,
+    req: PointerCaptureRequest,
+) {
+    let Ok(pid) = i32::try_from(req.key.id) else { return };
+    if !req.capture {
+        let holds = captures.borrow().get(pid).filter(|s| s.node_id == req.node).map(|s| s.element.clone());
+        if let Some(el) = holds {
+            // `lostpointercapture` follows and ends the slot.
+            let _ = el.release_pointer_capture(pid);
+        }
+        return;
+    }
+    let Some(el) = el else { return };
+    let mut chain = Vec::new();
+    collect_ancestors_into(el, root, &mut chain);
+    let enabled = !chain.is_empty() && chain.iter().all(|(id, e)| !is_dom_disabled(e) && !st.is_disabled(*id));
+    if enabled {
+        let _ = start_capture(captures, pid, req.node, el);
+    }
+}

@@ -1,7 +1,11 @@
 //! Interactive pseudo-state tracking and cursor resolution forwarding to [`nativeview_layout::LaidOutScene`].
 
+use nativeview_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvent,
+    NV_POINTER_TYPE_MOUSE,
+};
 use nativeview_engine::InteractionTracker;
-use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout::{PointerResolution, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState};
 use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
@@ -20,7 +24,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     }
 
     #[inline]
-    pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> Vec<NodeId> {
+    pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.scene.set_node_disabled(id, disabled)
     }
 
@@ -73,52 +77,50 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.interaction_tracker_mut()
     }
 
+    /// Moves the mouse's `:hover` to `target` directly (no hit test, no events).
     #[inline]
-    pub fn interaction_tracker_mut_move(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.scene.interaction_move(target)
+    pub fn hover_node(&mut self, store: &NodeStore, target: Option<NodeId>) -> &[NodeId] {
+        self.scene.pointer_move_in_store(store, target).dirty
     }
 
+    /// Resolves raw pointer sample `ev` through the core pointer stage
+    /// ([`nativeview_layout::LaidOutScene::resolve_pointer`]), appending the targeted events to
+    /// `out`.
     #[inline]
-    pub fn interaction_tracker_mut_down(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.scene.interaction_down(target)
-    }
-
-    #[inline]
-    pub fn interaction_tracker_mut_up(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.scene.interaction_up(target)
-    }
-
-    #[inline]
-    pub fn dispatch_pointer_move(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        self.scene.dispatch_pointer_move(store, x, y)
-    }
-
-    #[inline]
-    pub fn dispatch_pointer_leave(&mut self) -> Vec<NodeId> {
-        self.scene.dispatch_pointer_leave()
-    }
-
-    #[inline]
-    pub fn dispatch_pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        self.scene.dispatch_pointer_down(store, x, y)
-    }
-
-    #[inline]
-    pub fn dispatch_pointer_up(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        self.scene.dispatch_pointer_up(store, x, y)
-    }
-
-    #[inline]
-    pub fn dispatch_pointer_cancel(&mut self) -> Vec<NodeId> {
-        self.scene.dispatch_pointer_cancel()
-    }
-
-    #[inline]
-    pub fn dispatch_focus(
+    pub fn dispatch_pointer(
         &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        self.scene.resolve_pointer(store, ev, out)
+    }
+
+    /// Test driver: resolves a primary-button mouse sample of `kind` at `(x, y)`, returning the
+    /// resolution and the targeted events.
+    pub fn dispatch_mouse(
+        &mut self,
+        store: &NodeStore,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+    ) -> (PointerResolution, EventBatchBuf) {
+        let mut raw = EventBatchBuf::with_capacity(1, 0);
+        raw.push_pointer_raw(SurfaceId::ROOT, TimestampUs::ZERO, kind, x, y, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+        let mut out = EventBatchBuf::new();
+        let ev = raw.as_validated().get(0).expect("one raw sample");
+        let r = self.scene.resolve_pointer(store, &ev, &mut out).unwrap_or_default();
+        (r, out)
+    }
+
+    /// Moves focus to `node_id` under `modality`, returning the dirty nodes.
+    #[inline]
+    pub fn set_focus(
+        &mut self,
+        store: &NodeStore,
         node_id: Option<NodeId>,
         modality: FocusModality,
-    ) -> Vec<NodeId> {
-        self.scene.dispatch_focus(node_id, modality)
+    ) -> &[NodeId] {
+        self.scene.set_focus_in_store(store, node_id, modality).dirty
     }
 }

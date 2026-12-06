@@ -178,7 +178,7 @@ fn hover_state_rules_and_transforms_never_give_a_contents_node_a_box() {
 
     // Hovering `plain` bubbles to the wrapper, whose `:hover` rule must not paint (or, with
     // `opacity: 0`, cull) a box it does not have.
-    let _ = f.backend.dispatch_pointer_move(&f.store, 30.0, 15.0);
+    let _ = f.backend.dispatch_mouse(&f.store, nativeview_abi::InteractionEvent::PointerMove, 30.0, 15.0);
     assert!(
         f.backend
             .interaction_state(wrapper)

@@ -3,14 +3,15 @@
 //! and OS window blur cancellation for [`DesktopSession`].
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, NV_POINTER_TYPE_MOUSE,
+    EventBatchBuf, EventFlags, InteractionEvent, NvPointerExt, TimestampUs,
+    NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_backend_skia::{FocusModality, InteractionState};
+use nativeview_layout::PointerResolution;
 use winit::keyboard::ModifiersState;
 
 use crate::input::press_focus_at;
 pub(crate) use crate::pointer_helpers::mouse_button_code;
-use nativeview_engine::focus_query::is_subtree_disabled;
 
 pub(crate) mod helpers;
 #[cfg(test)]
@@ -19,107 +20,72 @@ mod focus_tests;
 mod norm_tests;
 #[cfg(test)]
 mod top_layer_press_tests;
+#[cfg(test)]
+mod touch_tests;
 
-use crate::pointer_helpers::{
-    button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
-    pointer_flags,
-};
+use crate::pointer_helpers::{button_mask, pointer_flags};
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
 
-const PRIMARY_POINTER_ID: u32 = 1;
+/// winit's touch phases, as the core pointer stage sees them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TouchPhase {
+    Started,
+    Moved,
+    Ended,
+    Cancelled,
+}
 
 impl<A: DesktopApp> DesktopSession<A> {
-    /// Pushes a primary-mouse pointer event for `target` with the current button mask
-    /// (`finalize_input_turn` attaches the shared capture-owner norms).
+    /// Resolves one raw pointer sample through the core pointer stage
+    /// (`nativeview_layout::LaidOutScene::apply_pointer` against the Skia hit test): the
+    /// top-layer press, hit-test / W3C capture, the `PointerTable`, and the synthesized
+    /// enter / leave / capture / `Press` events land in `events`.
     #[allow(clippy::too_many_arguments)]
-    fn push_mouse(
-        &self,
+    fn resolve_raw_pointer(
+        &mut self,
         events: &mut EventBatchBuf,
-        target: NodeId,
-        ts: TimestampUs,
         kind: InteractionEvent,
+        pointer: (u32, u8),
         x: f32,
         y: f32,
         flags: EventFlags,
-    ) {
-        events.push_pointer_ex(
-            self.surface_id,
-            target,
-            ts,
-            kind,
-            x,
-            y,
-            PRIMARY_POINTER_ID,
-            self.pointer_buttons,
-            NV_POINTER_TYPE_MOUSE,
-            flags,
+        ext: Option<NvPointerExt>,
+    ) -> PointerResolution {
+        let mut raw = std::mem::take(&mut self.raw_pointer_scratch);
+        raw.clear();
+        let ts = TimestampUs(now_us());
+        let pushed = raw.try_push_pointer_raw_ext(
+            self.surface_id, ts, kind, x, y, pointer.0, self.pointer_buttons, pointer.1, flags, ext, &[],
         );
+        let r = match (pushed, raw.as_validated().get(0)) {
+            (Ok(()), Some(ev)) => {
+                let (store, backend) = self.replica.store_and_backend_mut();
+                backend.resolve_pointer(store, &ev, events).unwrap_or_default()
+            }
+            _ => PointerResolution::default(),
+        };
+        self.raw_pointer_scratch = raw;
+        r
     }
 
-    fn active_captured_node(&mut self) -> Option<NodeId> {
-        let cap = self.replica.backend().captured_node()?;
-        let store = self.replica.store();
-        if !store.is_connected(cap) || is_subtree_disabled(store, cap) {
-            let _ = self
-                .replica
-                .backend_mut()
-                .release_pointer_capture(PRIMARY_POINTER_ID);
-            return None;
-        }
-        Some(cap)
-    }
-
-    fn push_hover_transitions(
-        &self,
+    #[inline]
+    fn resolve_mouse(
+        &mut self,
         events: &mut EventBatchBuf,
-        ts: TimestampUs,
+        kind: InteractionEvent,
         x: f32,
         y: f32,
-        buttons: u16,
+        button: u8,
         modifiers: ModifiersState,
-    ) {
-        let store = self.replica.store();
-        let tracker = self.replica.backend().interaction_tracker();
-        let nb_flags = pointer_flags(modifiers, 0, EventFlags::NO_BUBBLE);
-        for &ex_id in tracker.exited() {
-            if has_direct_listener(store, ex_id, InteractionEvent::PointerLeave) {
-                events.push_pointer_ex(
-                    self.surface_id,
-                    ex_id,
-                    ts,
-                    InteractionEvent::PointerLeave,
-                    x,
-                    y,
-                    PRIMARY_POINTER_ID,
-                    buttons,
-                    NV_POINTER_TYPE_MOUSE,
-                    nb_flags,
-                );
-            }
-        }
-        for &en_id in tracker.entered() {
-            if has_direct_listener(store, en_id, InteractionEvent::PointerEnter) {
-                events.push_pointer_ex(
-                    self.surface_id,
-                    en_id,
-                    ts,
-                    InteractionEvent::PointerEnter,
-                    x,
-                    y,
-                    PRIMARY_POINTER_ID,
-                    buttons,
-                    NV_POINTER_TYPE_MOUSE,
-                    nb_flags,
-                );
-            }
-        }
+    ) -> PointerResolution {
+        let flags = pointer_flags(modifiers, button, EventFlags::EMPTY);
+        self.resolve_raw_pointer(events, kind, (1, NV_POINTER_TYPE_MOUSE), x, y, flags, None)
     }
 
-    /// Handles pointer button press at logical `(x, y)`: emits `PointerDown` (gated on listeners),
-    /// activates primary declarative synchronous capture (`button == 0` + `OnPrimaryDown`), moves
-    /// pointer-modality focus, and updates editable-control caret/selection. Non-primary
-    /// chorded buttons never clobber primary `:active` or primary pointer capture.
+    /// Handles pointer button press at logical `(x, y)` through the core pointer stage, then
+    /// moves pointer-modality focus to the press hit and updates editable-control caret /
+    /// selection. Non-primary buttons never touch `:active`, capture, or focus.
     pub fn handle_pointer_down_logical(
         &mut self,
         x: f32,
@@ -140,116 +106,16 @@ impl<A: DesktopApp> DesktopSession<A> {
             return Ok(false);
         }
 
-        let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(6, 0);
-        let existing_capture = self.active_captured_node();
-
+        let prev_focus = self.replica.backend().focused_node();
+        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
         if button != 0 {
-            if let Some(cap_id) = existing_capture {
-                if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerDown) {
-                    self.push_mouse(
-                        &mut events,
-                        cap_id,
-                        ts,
-                        InteractionEvent::PointerDown,
-                        x,
-                        y,
-                        pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                    );
-                }
-            } else {
-                let hit = self
-                    .replica
-                    .backend()
-                    .hit_test_interaction(self.replica.store(), x, y)
-                    .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
-                if let Some(node_id) = hit
-                    && has_ancestor_listener(
-                        self.replica.store(),
-                        node_id,
-                        InteractionEvent::PointerDown,
-                    )
-                {
-                    self.push_mouse(
-                        &mut events,
-                        node_id,
-                        ts,
-                        InteractionEvent::PointerDown,
-                        x,
-                        y,
-                        pointer_flags(modifiers, button, EventFlags::EMPTY),
-                    );
-                }
-            }
             return self.finalize_input_turn(&mut events, false);
         }
-
-        let prev_focus = self.replica.backend().focused_node();
-        // One press hit, the deepest painted node (the `nativeview_layout::top_layer_press` host
-        // contract), feeds press focus and the top-layer press.
-        let press_hit = self.replica.backend().hit_test_any(self.replica.store(), x, y);
-        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), press_hit);
-        let hit = self
-            .replica
-            .backend()
-            .hit_test_interaction(self.replica.store(), x, y)
-            .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
-
-        // Top-layer light dismiss on primary pointer DOWN (`nativeview_layout::top_layer_press`, the rule
-        // every host shares): the backmost light-dismiss overlay outside the press and every one
-        // above it close in this batch, front to back. Containment is transform-aware, so
-        // non-interactive padding inside an overlay never dismisses it.
-        {
-            let store = self.replica.store();
-            let backend = self.replica.backend();
-            let scene = backend.layout_tree().scene();
-            let overlays = scene.open_overlays();
-            let press = nativeview_layout::top_layer_press(
-                overlays,
-                scene.topmost_modal(),
-                press_hit,
-                |node, ancestor| is_node_within(store, node, ancestor),
-                |&ro| backend.overlay_contains_point(store, ro, x, y),
-            );
-            for node in press.light_dismissed(overlays) {
-                events.push_custom_with_flags(self.surface_id, node, ts, "close", &[], EventFlags::NO_BUBBLE);
-            }
-        }
-
-        let mut visual_changed = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.pointer_down(store, x, y)
-        };
-        self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, modifiers);
-
-        let mut captured_id = None;
-        if let Some(hit_id) = hit
-            && let Some(cap_id) = find_capture_target(self.replica.store(), hit_id)
-        {
-            self.replica
-                .backend_mut()
-                .set_pointer_capture(PRIMARY_POINTER_ID, cap_id);
-            captured_id = Some(cap_id);
-        }
-
-        if let Some(node_id) = hit
-            && has_ancestor_listener(self.replica.store(), node_id, InteractionEvent::PointerDown)
-        {
-            let extra = if captured_id.is_some() {
-                EventFlags::CAPTURE
-            } else {
-                EventFlags::EMPTY
-            };
-            self.push_mouse(
-                &mut events,
-                node_id,
-                ts,
-                InteractionEvent::PointerDown,
-                x,
-                y,
-                pointer_flags(modifiers, button, extra),
-            );
-        }
+        let mut visual_changed = r.changed;
+        let ts = TimestampUs(now_us());
+        // The press hit of the top-layer walk (deepest painted node) also decides press focus.
+        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), r.painted);
 
         if let Some(old_id) = prev_focus
             && prev_focus != next_focus
@@ -301,7 +167,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             visual_changed = true;
         }
-        if captured_id.is_none() && !self.replica.backend().is_dragging_selection() {
+        if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
             self.maybe_begin_pending_drag(x, y);
         }
 
@@ -316,9 +182,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(down || up)
     }
 
-    /// Updates hover/drag state at logical `(x, y)`, emitting non-bubbling `PointerLeave` /
-    /// `PointerEnter` transitions and captured or listened `PointerMove` events. While pointer
-    /// capture is active, background hit-testing is bypassed so hover never leaks mid-drag.
+    /// Updates hover / drag state at logical `(x, y)` through the core pointer stage (enter /
+    /// leave transitions, captured or hit `PointerMove`).
     pub fn handle_pointer_move_logical_with_mods(
         &mut self,
         x: f32,
@@ -335,47 +200,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         if let Some(changed) = self.handle_drag_pointer_move(x, y, modifiers)? {
             return Ok(changed);
         }
-        let captured = self.active_captured_node();
-        let mut visual_changed = if captured.is_some() {
-            false
-        } else {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.pointer_move(store, x, y)
-        };
-
-        let ts = TimestampUs(now_us());
         let mut events = std::mem::take(&mut self.event_batch_scratch);
         events.clear();
-        if let Some(cap_id) = captured {
-            if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerMove) {
-                self.push_mouse(
-                    &mut events,
-                    cap_id,
-                    ts,
-                    InteractionEvent::PointerMove,
-                    x,
-                    y,
-                    pointer_flags(modifiers, 0, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                );
-            }
-        } else {
-            self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, modifiers);
-            let store = self.replica.store();
-            if let Some(hit_id) = self.replica.backend().interaction_tracker().hovered()
-                && has_ancestor_listener(store, hit_id, InteractionEvent::PointerMove)
-            {
-                self.push_mouse(
-                    &mut events,
-                    hit_id,
-                    ts,
-                    InteractionEvent::PointerMove,
-                    x,
-                    y,
-                    pointer_flags(modifiers, 0, EventFlags::EMPTY),
-                );
-            }
-        }
-
+        let mut visual_changed = self
+            .resolve_mouse(&mut events, InteractionEvent::PointerMove, x, y, 0, modifiers)
+            .changed;
         let drag_changed = {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.handle_focused_pointer_move(store, x)
@@ -399,63 +228,46 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn handle_pointer_leave(&mut self) -> bool {
         let overlay_changed = self.debug_overlay_clear_hover();
         let (x, y) = self.cursor_logical;
-        let visual_changed = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.pointer_leave(store)
-        };
-        let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(4, 0);
-        self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, self.modifiers);
+        let mods = self.modifiers;
+        let visual_changed = self
+            .resolve_mouse(&mut events, InteractionEvent::PointerLeave, x, y, 0, mods)
+            .changed;
         self.finalize_input_turn(&mut events, visual_changed)
             .unwrap_or(visual_changed)
             || overlay_changed
     }
 
-    /// Aborts any active pointer capture, drag, or `:active` state when entering pick mode.
+    /// Cancels every active pointer (W3C `pointercancel` + `lostpointercapture` per pointer),
+    /// drag, and `:active` / `:hover` when entering pick mode.
     pub(crate) fn cancel_active_pointer_for_picker(&mut self) -> Result<bool, DesktopHostError> {
         self.picker_suppress_up = false;
         let drag_cancelled = self.cancel_active_drag()?;
         let (x, y) = self.cursor_logical;
         self.replica.backend().clear_focused_pointer_drag();
         self.pointer_buttons = 0;
-        let captured = self.active_captured_node();
-        let visual_changed = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.pointer_cancel(store)
-        };
-        let ts = TimestampUs(now_us());
         let mut events = EventBatchBuf::with_capacity(4, 0);
-        if let Some(cap_id) = captured
-            && has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerCancel)
-        {
-            events.push_pointer_cancel(
-                self.surface_id,
-                cap_id,
-                ts,
-                x,
-                y,
-                PRIMARY_POINTER_ID,
-                pointer_flags(
-                    self.modifiers,
-                    0,
-                    EventFlags::CAPTURE | EventFlags::NO_BUBBLE,
-                ),
-            );
-        }
-        self.push_hover_transitions(&mut events, ts, x, y, 0, self.modifiers);
-        Ok(self.finalize_input_turn(&mut events, visual_changed)? || drag_cancelled)
+        let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
+        let r = self.resolve_raw_pointer(
+            &mut events,
+            InteractionEvent::PointerCancel,
+            (NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE),
+            x,
+            y,
+            flags,
+            None,
+        );
+        Ok(self.finalize_input_turn(&mut events, r.changed)? || drag_cancelled)
     }
 
-    /// Cancels active pointer capture and hover on OS window unfocus (`WindowEvent::Focused(false)`),
-    /// emitting `PointerCancel` (`CAPTURE | NO_BUBBLE`) to the captured node when subscribed.
+    /// Cancels every active pointer and hover on OS window unfocus (`WindowEvent::Focused(false)`).
     pub fn handle_window_unfocus(&mut self) -> Result<bool, DesktopHostError> {
         let overlay_changed = self.debug_overlay_clear_hover();
         Ok(self.cancel_active_pointer_for_picker()? || overlay_changed)
     }
 
-    /// Releases a pointer button, emitting `PointerUp` (routed to the captured node if captured
-    /// and gated on listeners) and `Press` on primary button release when `pointer_up_clicked`
-    /// resolves a target. Non-primary releases never abort primary `:active` or primary capture.
+    /// Releases a pointer button through the core pointer stage (`PointerUp` to the capture or
+    /// hit target, `LostPointerCapture`, and `Press` on a primary release over the press chain).
     pub fn handle_pointer_up_logical_ex(
         &mut self,
         x: f32,
@@ -474,95 +286,47 @@ impl<A: DesktopApp> DesktopSession<A> {
         if self.debug_overlay.is_pick_mode() {
             return Ok(false);
         }
-
-        let ts = TimestampUs(now_us());
+        if button == 0 {
+            self.replica.backend().clear_focused_pointer_drag();
+            if let Some(changed) = self.handle_drag_pointer_up(x, y, modifiers)? {
+                return Ok(changed);
+            }
+        }
         let mut events = EventBatchBuf::with_capacity(6, 0);
-        let captured = self.active_captured_node();
+        let r = self.resolve_mouse(&mut events, InteractionEvent::PointerUp, x, y, button, modifiers);
+        self.finalize_input_turn(&mut events, r.changed)
+    }
 
-        if button != 0 {
-            if let Some(cap_id) = captured {
-                if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerUp) {
-                    self.push_mouse(
-                        &mut events,
-                        cap_id,
-                        ts,
-                        InteractionEvent::PointerUp,
-                        x,
-                        y,
-                        pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                    );
-                }
-            } else {
-                let hit = self
-                    .replica
-                    .backend()
-                    .hit_test_interaction(self.replica.store(), x, y)
-                    .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
-                if let Some(target_id) = hit
-                    && has_ancestor_listener(
-                        self.replica.store(),
-                        target_id,
-                        InteractionEvent::PointerUp,
-                    )
-                {
-                    self.push_mouse(
-                        &mut events,
-                        target_id,
-                        ts,
-                        InteractionEvent::PointerUp,
-                        x,
-                        y,
-                        pointer_flags(modifiers, button, EventFlags::EMPTY),
-                    );
-                }
-            }
-            return self.finalize_input_turn(&mut events, false);
+    /// Routes one winit touch contact (`WindowEvent::Touch`) at logical `(x, y)` through the core
+    /// pointer stage: implicit capture, multi-touch `PointerTable` slots, primary-only `:active`
+    /// and `Press`. `pressure` (`0..=1`, when the device reports force) travels as `NvPointerExt`.
+    pub fn handle_touch_logical(
+        &mut self,
+        phase: TouchPhase,
+        id: u64,
+        x: f32,
+        y: f32,
+        pressure: Option<f32>,
+    ) -> Result<bool, DesktopHostError> {
+        if self.debug_overlay.is_pick_mode() {
+            return Ok(false);
         }
-
-        self.replica.backend().clear_focused_pointer_drag();
-        if let Some(changed) = self.handle_drag_pointer_up(x, y, modifiers)? {
-            return Ok(changed);
-        }
-        let hit = self
-            .replica
-            .backend()
-            .hit_test_interaction(self.replica.store(), x, y)
-            .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
-        let (clicked, visual_changed) = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.pointer_up_clicked(store, x, y)
+        let kind = match phase {
+            TouchPhase::Started => InteractionEvent::PointerDown,
+            TouchPhase::Moved => InteractionEvent::PointerMove,
+            TouchPhase::Ended => InteractionEvent::PointerUp,
+            TouchPhase::Cancelled => InteractionEvent::PointerCancel,
         };
-        self.push_hover_transitions(&mut events, ts, x, y, self.pointer_buttons, modifiers);
-
-        if let Some(cap_id) = captured {
-            if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerUp) {
-                self.push_mouse(
-                    &mut events,
-                    cap_id,
-                    ts,
-                    InteractionEvent::PointerUp,
-                    x,
-                    y,
-                    pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
-                );
-            }
-        } else if let Some(target_id) = hit
-            && has_ancestor_listener(self.replica.store(), target_id, InteractionEvent::PointerUp)
-        {
-            self.push_mouse(
-                &mut events,
-                target_id,
-                ts,
-                InteractionEvent::PointerUp,
-                x,
-                y,
-                pointer_flags(modifiers, button, EventFlags::EMPTY),
-            );
-        }
-        if let Some(clicked_id) = clicked {
-            events.push_press(self.surface_id, clicked_id, ts, x, y);
-        }
-        self.finalize_input_turn(&mut events, visual_changed)
+        // winit ids are per-contact and small; fold them into the 32-bit ABI id space, keeping
+        // `NV_POINTER_ID_ALL` reserved.
+        let pid = (id as u32 ^ (id >> 32) as u32).min(NV_POINTER_ID_ALL - 1);
+        let ext = pressure
+            .filter(|p| p.is_finite())
+            .map(|p| NvPointerExt { pressure: p.clamp(0.0, 1.0), ..NvPointerExt::default() });
+        let mut events = EventBatchBuf::with_capacity(6, 0);
+        let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
+        let r = self.resolve_raw_pointer(&mut events, kind, (pid, NV_POINTER_TYPE_TOUCH), x, y, flags, ext);
+        self.finalize_input_turn(&mut events, r.changed)
     }
 
     /// Finishes any in-progress mouse drag selection and releases primary press state.

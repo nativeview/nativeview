@@ -118,7 +118,7 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules hover");
     assert!(backend.pointer_down(&store, 20.0, 20.0));
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules active");
-    assert!(backend.pointer_up(&store, 20.0, 20.0));
+    assert!(backend.pointer_up_clicked(&store, 20.0, 20.0).1);
     assert!(backend.set_interaction_focus(&store, Some(btn), FocusModality::Keyboard));
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules focus");
 

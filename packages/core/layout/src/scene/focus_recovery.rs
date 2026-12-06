@@ -240,7 +240,11 @@ mod tests {
         let _ = scene.set_focus_in_store(&store, Some(btn), FocusModality::Keyboard);
         let _ = scene.pointer_move_in_store(&store, Some(btn));
         let _ = scene.pointer_down_in_store(&store, Some(btn));
-        scene.interaction_tracker_mut().set_capture(1, btn);
+        scene
+            .interaction_tracker_mut()
+            .pointers_mut()
+            .capture_now(nativeview_engine::tracker::PointerKey::MOUSE, btn, true)
+            .unwrap();
         assert_eq!(scene.interaction.focused(), Some(btn));
         assert_eq!(scene.interaction.hovered(), Some(btn));
         assert_eq!(scene.interaction.active(), Some(btn));

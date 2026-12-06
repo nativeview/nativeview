@@ -156,6 +156,9 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { !events.is_empty() && self.app.as_mut().is_some_and(|a| a.dispatch_events(events)) }
     fn take_close_request(&mut self) -> bool { self.app.as_mut().is_some_and(RuntimeApp::take_close_request) }
     fn take_unconsumed_key(&mut self) -> bool { self.app.as_mut().is_some_and(RuntimeApp::take_unconsumed_key) }
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) {
+        if let Some(app) = self.app.as_mut() { app.drain_pointer_capture_requests(sink); }
+    }
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         let Ok(msg) = HotPatchMsg::from_bytes(patch) else { return false; };
         if self.app.as_mut().is_some_and(|a| a.apply_hot_patch(&msg) == Ok(true)) {

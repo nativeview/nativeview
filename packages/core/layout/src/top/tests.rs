@@ -312,7 +312,7 @@ fn state_rules_display_decides_hoisting() {
 
     let mut tracker = InteractionTracker::new();
     let store = &t.store;
-    let _ = tracker.pointer_move_with(Some(a), |id| store.parent(id));
+    let _ = tracker.pointer_move_with(nativeview_engine::tracker::PointerKey::MOUSE, Some(a), |id| store.parent(id));
     let env = DisplayEnv {
         interaction: Some(&tracker),
         ..DisplayEnv::default()
@@ -324,7 +324,7 @@ fn state_rules_display_decides_hoisting() {
         "the hidden modal is not hoisted"
     );
 
-    let _ = tracker.pointer_move_with(None, |id| store.parent(id));
+    let _ = tracker.pointer_move_with(nativeview_engine::tracker::PointerKey::MOUSE, None, |id| store.parent(id));
     let env = DisplayEnv {
         interaction: Some(&tracker),
         ..DisplayEnv::default()

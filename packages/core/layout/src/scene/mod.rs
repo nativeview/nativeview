@@ -14,7 +14,7 @@ mod hit;
 mod interaction;
 mod light;
 mod overlay;
-mod pointer_geometry;
+pub mod pointer;
 pub mod top_layer_conformance;
 mod scroll;
 mod snapshot;
@@ -46,7 +46,7 @@ pub use focus_traversal::{
     FocusTraversalCtx, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraversalScratch,
     FocusTraverseFlags, FocusTraverseOutFlags, TabOrderPolicy,
 };
-pub use pointer_geometry::SceneGeometry;
+pub use pointer::SceneGeometry;
 pub use interaction::InteractionChange;
 pub use hit::helpers::paragraph_content_insets;
 pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
@@ -333,10 +333,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if self.interaction.prune_disconnected(|id| store.is_connected(id)) {
             self.bump_interaction_epoch();
         }
-        if let Some(cap) = self.interaction.captured_node()
-            && self.is_subtree_disabled(store, cap)
-        {
-            self.interaction.clear_capture();
+        if self.prune_invalid_captures(store) {
             self.bump_interaction_epoch();
         }
         self.layout

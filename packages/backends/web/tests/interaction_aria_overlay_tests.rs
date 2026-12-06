@@ -336,7 +336,7 @@ fn p1_3_disabled_ancestor_blocks_capture_and_chorded_pointerdown_uses_capture_no
         (grandparent, false, false),
         (outer_listener, false, false),
     ];
-    assert_eq!(find_capture_target_in_chain(&ev_state, &chain), None);
+    assert_eq!(find_capture_target_in_chain(&ev_state, chain.iter().copied()), None);
 
     // Re-enabling grandparent allows capture on `capture_slider` (index 1).
     {
@@ -346,14 +346,14 @@ fn p1_3_disabled_ancestor_blocks_capture_and_chorded_pointerdown_uses_capture_no
     }
     ev_state.sync(&store, &changes, |_, _, _| {});
     assert!(!is_ancestor_disabled(&store, child_thumb));
-    assert_eq!(find_capture_target_in_chain(&ev_state, &chain), Some(1));
+    assert_eq!(find_capture_target_in_chain(&ev_state, chain.iter().copied()), Some(1));
 
     // Chorded non-primary pointerdown while `capture_slider` holds capture:
     // 1) When `capture_slider` does NOT directly listen to PointerDown (even though `outer_listener` does),
     //    must emit NOTHING (never bubble out of active capture!).
     let chain_ids = [child_thumb, capture_slider, grandparent, outer_listener];
     assert_eq!(
-        resolve_pointerdown_dispatch(&ev_state, &chain_ids, Some(capture_slider), false, 2),
+        resolve_pointerdown_dispatch(&ev_state, chain_ids.iter().copied(), Some(capture_slider), false, 2),
         None
     );
 
@@ -367,7 +367,7 @@ fn p1_3_disabled_ancestor_blocks_capture_and_chorded_pointerdown_uses_capture_no
     }
     ev_state.sync(&store, &changes, |_, _, _| {});
     assert_eq!(
-        resolve_pointerdown_dispatch(&ev_state, &chain_ids, Some(capture_slider), false, 2),
+        resolve_pointerdown_dispatch(&ev_state, chain_ids.iter().copied(), Some(capture_slider), false, 2),
         Some((capture_slider, EventFlags::CAPTURE | EventFlags::NO_BUBBLE))
     );
 }

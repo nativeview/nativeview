@@ -414,11 +414,11 @@ macro_rules! impl_element_builders {
             }
 
             #[inline]
-            pub fn on_long_press(
+            pub fn on_context_menu(
                 self,
                 handler: impl Fn(&mut EventCx<'_, ValidatedEvent<'_>>) + 'static,
             ) -> Self {
-                self.on_event::<Interaction>(InteractionEvent::LongPress, handler)
+                self.on_event::<Interaction>(InteractionEvent::ContextMenu, handler)
             }
 
             #[inline]

@@ -3,6 +3,7 @@
 //! `NvRuntimeMetrics`, `NvRuntimeStatus`): the one scene ABI every host reads.
 
 mod focus;
+mod gesture;
 mod input;
 mod overlay;
 mod paragraph;
@@ -34,9 +35,15 @@ pub use focus::{
     NV_FOCUS_TRAVERSE_OUT_SCROLLED, NV_FOCUS_TRAVERSE_OUT_TRAPPED, NV_FOCUS_TRAVERSE_OUT_WRAPPED,
     NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
 };
+pub use gesture::{
+    NvGestureSettings, DOUBLE_TAP_MS, GESTURE_POLICY, LONG_PRESS_MS, MAX_ACTIVE_POINTERS,
+    MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, TOUCH_SLOP_DP,
+};
 pub use input::{
-    NvInputDisposition, NV_INPUT_DISPOSITION_CONSUMED,
-    NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
+    NvInputDisposition, PointerOutcomeFlags, NV_INPUT_DISPOSITION_CONSUMED,
+    NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_MASK,
+    NV_INPUT_DISPOSITION_PASS_THROUGH, NV_POINTER_OUTCOME_CAPTURED, NV_POINTER_OUTCOME_CLAIMED,
+    NV_POINTER_OUTCOME_MODAL_BARRIER, NV_POINTER_OUTCOME_REFUSED, NV_POINTER_OUTCOME_TARGETED,
 };
 pub use overlay::{NvOverlayFlags, NvOverlayItem, NvOverlayLayer};
 pub use scene_facts::{
@@ -66,7 +73,7 @@ nativeview_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nv_runtime_get_interface(uint32_t abi_version)`.
-    pub const NV_RUNTIME_ABI_VERSION: u32 = 15;
+    pub const NV_RUNTIME_ABI_VERSION: u32 = 16;
     /// Exact byte size of one `NvLayoutRect` record (16 bytes).
     pub const NV_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NvNodeRow` record (32 bytes, matching `nativeview_store::NodeRow`).
@@ -482,6 +489,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvRuntimeConfig as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickOutcome as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvGestureSettings as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSceneView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmRect as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvWmOpenDesc as NvStructSchema>::SCHEMA),

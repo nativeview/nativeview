@@ -11,10 +11,12 @@ use std::path::{Path, PathBuf};
 use nativeview_abi::{
     slab_ptr, DispatchResult, HostServiceId, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
     NvDirectHostApi, NvDirectHostEnv, NvGestureDisposition, NvHostApi, NvHostCallbacks,
-    NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvSizeConstraints, NvSurfaceApi, SurfaceId,
-    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
-    NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
+    NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPointerApi, NvSizeConstraints, NvSurfaceApi,
+    SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST,
+    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
 };
+
+use crate::tracker::PointerCaptureRequest;
 
 pub use staging::{
     MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nv_interface_symbol,
@@ -68,6 +70,7 @@ pub struct HotAppInstance {
     dev: Option<NvDevApi>,
     host: Option<NvHostApi>,
     direct_host: Option<NvDirectHostApi>,
+    pointer: Option<NvPointerApi>,
     bound_host: Option<NvHostCallbacks>,
     bound_direct_host: Option<NvDirectHostEnv>,
     handle: NvAppHandle,
@@ -138,6 +141,8 @@ impl HotAppInstance {
             }
             (surface, layout, component, dev, host, direct_host, handle)
         };
+        // SAFETY: As above (a static `NvPointerApi` or NULL).
+        let pointer = unsafe { (get_iface(NV_IFACE_POINTER) as *const NvPointerApi).as_ref().copied() };
 
         Ok(Self {
             module: Some(module.clone()),
@@ -147,6 +152,7 @@ impl HotAppInstance {
             dev,
             host,
             direct_host,
+            pointer,
             bound_host: None,
             bound_direct_host: None,
             handle,
@@ -207,6 +213,14 @@ impl HotAppInstance {
     /// Takes whether the last [`Self::dispatch_events`] left a `KeyDown` unconsumed.
     pub fn take_unconsumed_key(&mut self) -> bool {
         std::mem::take(&mut self.unconsumed_key)
+    }
+
+    /// Drains the pointer-capture requests of the last [`Self::dispatch_events`] (`NvPointerApi`).
+    pub fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        if let Some(api) = self.pointer {
+            // SAFETY: `self.handle` is live and `api` was resolved from the same loaded dylib.
+            unsafe { crate::app::pointer::drain_capture_requests(api, self.handle, sink) };
+        }
     }
 
     pub fn measure(&mut self, constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {

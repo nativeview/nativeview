@@ -232,6 +232,13 @@ pub trait DesktopApp {
     fn take_unconsumed_key(&mut self) -> bool {
         false
     }
+    /// Drains the W3C pointer capture requests of the last [`Self::dispatch_events`]
+    /// (`RuntimeApp::drain_pointer_capture_requests`).
+    fn drain_pointer_capture_requests(
+        &mut self,
+        _sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+    }
     /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
     fn reload(

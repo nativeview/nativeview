@@ -95,6 +95,13 @@ impl NvApp for DocsSiteModule {
         self.app.take_unconsumed_key()
     }
 
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.app.drain_pointer_capture_requests(sink);
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
             constraints.max_w.max(constraints.min_w)

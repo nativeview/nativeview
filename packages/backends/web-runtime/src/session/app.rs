@@ -8,6 +8,7 @@ use std::sync::Arc;
 use nativeview_abi::{FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, SurfaceId, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
+use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::{ReactiveSurface, View};
@@ -55,6 +56,9 @@ pub trait WebSessionApp: 'static {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
     fn take_unconsumed_key(&mut self) -> bool;
+
+    /// Drains the app's W3C pointer capture requests of the last dispatch into `sink`.
+    fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
 
     fn bind_host(&mut self, _callbacks: Option<NvHostCallbacks>) -> bool {
         false
@@ -183,6 +187,7 @@ impl WebSessionApp for ReactiveWebApp {
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool { self.app.poll_work(waker) }
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(events) }
     fn take_unconsumed_key(&mut self) -> bool { self.app.surface_mut().take_unconsumed_key() }
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.app.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.bind_host(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.dispatch_host_events(batch) }
     fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) -> bool { self.app.bind_direct_host_sync(env) }

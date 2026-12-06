@@ -95,7 +95,7 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
     // A host-provided norm (Web DOM rect) is never overwritten.
     buf.push_pointer_ex_norm(
         SurfaceId::ROOT, TRACK, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1, 1,
-        NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE, Some((0.75, 0.25)),
+        NV_POINTER_TYPE_MOUSE, true, EventFlags::CAPTURE, Some((0.75, 0.25)),
     );
     // Non-positioned events are copied verbatim.
     pointer(&mut buf, TRACK, InteractionEvent::PointerEnter, 5.0, 25.0, EventFlags::NO_BUBBLE);

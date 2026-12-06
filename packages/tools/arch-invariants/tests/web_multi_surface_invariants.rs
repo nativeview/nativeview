@@ -182,7 +182,8 @@ fn web_surface_event_ownership_enforces_mount_root_boundaries() {
     );
     for rel in [
         "packages/backends/web/src/wasm/focus_recovery.rs",
-        "packages/backends/web/src/events/pointer.rs",
+        "packages/backends/web/src/events/pointer/mod.rs",
+        "packages/backends/web/src/events/pointer/hover.rs",
         "packages/backends/web/src/events/drag.rs",
         "packages/backends/web/src/events/drag_targets.rs",
         "packages/backends/web/src/events/dom.rs",

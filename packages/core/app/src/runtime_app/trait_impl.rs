@@ -81,6 +81,13 @@ impl RuntimeApp for ReactiveRuntimeApp {
         self.surface.take_unconsumed_key()
     }
 
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.surface.drain_pointer_capture_requests(sink);
+    }
+
     fn direct_store(&self) -> Option<&NodeStore> {
         Some(self.surface.store())
     }

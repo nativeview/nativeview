@@ -373,7 +373,8 @@ impl RuntimeBuilder {
                 replica_store,
                 state: SurfaceState {
                     headless: self.headless,
-                    pointer_norm_scratch: nativeview_abi::EventBatchBuf::new(),
+                    pointer_scratch: nativeview_abi::EventBatchBuf::new(),
+                    gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
                     frame_id: FrameId::ZERO,
                     scene_epoch: 0,
                     layout_engine_name,

@@ -180,7 +180,7 @@ NSString *event_name(const NvEvent &ev, NvEventBatch batch) {
   if (ev.table == NV_TABLE_INTERACTION) {
     switch (ev.event) {
       case NV_INTERACTION_EVENT_PRESS: return @"press";
-      case NV_INTERACTION_EVENT_LONG_PRESS: return @"longPress";
+      case NV_INTERACTION_EVENT_CONTEXT_MENU: return @"contextMenu";
       case NV_INTERACTION_EVENT_FOCUS: return @"focus";
       case NV_INTERACTION_EVENT_BLUR: return @"blur";
       case NV_INTERACTION_EVENT_KEY_DOWN: return @"keyDown";
@@ -225,7 +225,7 @@ NSDictionary<NSString *, id> *payload_dictionary_from_event(const NvEvent &ev, N
   if (ev.table == NV_TABLE_INTERACTION) {
     switch (ev.event) {
       case NV_INTERACTION_EVENT_PRESS:
-      case NV_INTERACTION_EVENT_LONG_PRESS:
+      case NV_INTERACTION_EVENT_CONTEXT_MENU:
         p[@"x"] = @(nv::host::event_payload_f32(ev, 0u));
         p[@"y"] = @(nv::host::event_payload_f32(ev, 1u));
         break;

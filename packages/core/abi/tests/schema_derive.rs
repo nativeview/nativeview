@@ -90,7 +90,11 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 69);
+    assert_eq!(core.consts.len(), 82);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_POINTER_PRIMARY_BIT" && c.value == 1 << 24));
     assert!(core
         .consts
         .iter()
@@ -115,24 +119,29 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .consts
         .iter()
         .any(|c| c.name == "NV_EVENT_FLAG_TARGET_LOCAL_NORM"));
-    assert_eq!(core.aliases.len(), 15);
+    assert_eq!(core.aliases.len(), 16);
     assert_eq!(core.aliases[0].name, "NvNodeId");
     assert_eq!(core.aliases[0].rust_name, Some("NodeId"));
     assert_eq!(core.aliases[1].name, "NvSurfaceId");
     assert_eq!(core.aliases[3].name, "NvTableKey");
     assert_eq!(core.aliases[5].name, "NvDurationUs");
-    assert_eq!(core.aliases[10].name, "NvInterfaceId");
-    assert_eq!(core.aliases[11].name, "NvHostServiceId");
-    assert_eq!(core.aliases[12].name, "NvHostRequestId");
-    assert_eq!(core.aliases[13].name, "NvExternalTextureId");
+    assert_eq!(core.aliases[6].name, "NvDurationMs");
+    assert_eq!(core.aliases[11].name, "NvInterfaceId");
+    assert_eq!(core.aliases[12].name, "NvHostServiceId");
+    assert_eq!(core.aliases[13].name, "NvHostRequestId");
+    assert_eq!(core.aliases[14].name, "NvExternalTextureId");
     assert_eq!(core.callbacks.len(), 20);
     assert!(core
         .callbacks
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
     assert_eq!(core.enums.len(), 14);
-    assert_eq!(core.records.len(), 22);
-    assert_eq!(core.vtables.len(), 6);
+    assert_eq!(core.records.len(), 25);
+    assert_eq!(core.vtables.len(), 7);
+    assert!(core.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvPointerCaptureRequest" && s.size == 12
+    )));
     assert!(core.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvMemoryTrimReport" && s.size == 24
@@ -189,7 +198,11 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 81);
+    assert_eq!(rt.consts.len(), 87);
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_INPUT_DISPOSITION_MASK" && c.value == 0xff));
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(
         alias_names,
@@ -197,7 +210,11 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     );
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 17);
+    assert_eq!(rt.records.len(), 18);
+    assert!(rt.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvGestureSettings" && s.size == 24
+    )));
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NvTickOutcome" && s.size == 16
@@ -214,7 +231,8 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 54);
+    assert_eq!(rt.vtables[0].methods.len(), 55);
+    assert_eq!(rt.vtables[0].methods[54].name, "set_gesture_settings");
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

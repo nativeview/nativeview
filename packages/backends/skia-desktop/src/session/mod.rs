@@ -116,6 +116,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(crate) tick_hooks: nativeview_engine::FrameTickRegistry,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(crate) event_batch_scratch: EventBatchBuf,
+    /// The one raw pointer sample fed to the core pointer stage (`crate::pointer`).
+    pub(crate) raw_pointer_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`crate::app_dispatch`).
     pub(crate) close_request_batch: EventBatchBuf,
     /// Pre-dispatch key interceptors (`crate::key_routing`) and the consuming one's result.
@@ -266,6 +268,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             tick_wake_bridge,
             tick_hooks,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
+            raw_pointer_scratch: EventBatchBuf::with_capacity(1, 32),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),

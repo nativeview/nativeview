@@ -10,23 +10,57 @@ use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode};
 
 use super::PointerGeometry;
 
-/// The node whose box a pointer event's norm is relative to: the nearest enabled
-/// `capture_on_primary_down` ancestor-or-self of the target (the control that captures, or
-/// already captured, the drag: captured events target that owner, a capturing `PointerDown` may
-/// target a child such as a thumb), else the target itself.
-pub fn pointer_norm_owner(store: &NodeStore, target: NodeId) -> NodeId {
+/// The one capture-owner walk every host shares: the nearest `capture_on_primary_down`
+/// ancestor-or-self of `target`, or `None` when there is none or `target` lies in a disabled
+/// subtree (a disabled ancestor anywhere up to the root disables capture, as `:disabled`
+/// inherits). One `O(depth)` walk.
+pub fn capture_owner(store: &NodeStore, target: NodeId) -> Option<NodeId> {
+    let mut owner = None;
     let mut cur = target;
-    loop {
-        if store.try_row::<Interaction>(cur).is_some_and(|i| {
-            i.capture_mode() == PointerCaptureMode::OnPrimaryDown && !i.disabled()
-        }) {
-            return cur;
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        if let Some(i) = store.try_row::<Interaction>(cur) {
+            if i.disabled() {
+                return None;
+            }
+            if owner.is_none() && i.capture_mode() == PointerCaptureMode::OnPrimaryDown {
+                owner = Some(cur);
+            }
         }
         match store.parent(cur) {
             Some(p) if p != cur => cur = p,
-            _ => return target,
+            _ => break,
         }
     }
+    owner
+}
+
+/// The node whose box a pointer event's norm is relative to: the [`capture_owner`] of the target
+/// (the control that captures, or already captured, the drag: captured events target that owner,
+/// a capturing `PointerDown` may target a child such as a thumb), else the target itself.
+#[inline]
+pub fn pointer_norm_owner(store: &NodeStore, target: NodeId) -> NodeId {
+    capture_owner(store, target).unwrap_or(target)
+}
+
+/// `id` itself listens for `ev` on the `Interaction` table.
+#[inline]
+pub fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) -> bool {
+    store.try_row::<Interaction>(id).is_some_and(|i| i.listeners().contains(ev))
+}
+
+/// `start` or an ancestor listens for `ev` (a bubbling event reaches a listener).
+pub fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
+    let mut cur = start;
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        if has_direct_listener(store, cur, ev) {
+            return true;
+        }
+        match store.parent(cur) {
+            Some(p) if p != cur => cur = p,
+            _ => return false,
+        }
+    }
+    false
 }
 
 #[inline]

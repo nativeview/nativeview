@@ -1,10 +1,8 @@
-//! Pure pointer event encoding, ancestor-chain lookup, and disabled-subtree capture helpers
+//! Pure winit pointer encoding helpers (cursor icons, button codes / masks, modifier flags)
 //! shared by [`crate::pointer`].
 
-use nativeview_abi::{EventFlags, InteractionEvent, NodeId};
+use nativeview_abi::EventFlags;
 use nativeview_backend_skia::CursorKind;
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::{Interaction, PointerCaptureMode};
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
@@ -65,62 +63,3 @@ pub(crate) fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags)
     ) | extra)
         .with_pointer_button(button)
 }
-
-pub(crate) fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<NodeId> {
-    if nativeview_engine::focus_query::is_subtree_disabled(store, start) {
-        return None;
-    }
-    let mut cur = start;
-    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if let Some(inter) = store.try_row::<Interaction>(cur)
-            && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown
-        {
-            return Some(cur);
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    None
-}
-
-#[inline]
-pub(crate) fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) -> bool {
-    store
-        .try_row::<Interaction>(id)
-        .is_some_and(|i| i.listeners().contains(ev))
-}
-
-pub(crate) fn any_ancestor(
-    store: &NodeStore,
-    start: NodeId,
-    mut pred: impl FnMut(NodeId) -> bool,
-) -> bool {
-    let mut cur = start;
-    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if pred(cur) {
-            return true;
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    false
-}
-
-pub(crate) fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
-    any_ancestor(store, start, |cur| has_direct_listener(store, cur, ev))
-}
-
-pub(crate) fn is_node_within(store: &NodeStore, start: NodeId, ancestor: NodeId) -> bool {
-    any_ancestor(store, start, |cur| cur == ancestor)
-}
-

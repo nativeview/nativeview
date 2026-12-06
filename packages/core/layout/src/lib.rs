@@ -60,6 +60,9 @@ pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive::text::ResponsiveTextEnv;
 pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
+pub use scene::pointer::{
+    PointerHitTest, PointerOutcomeFlags, PointerProbe, PointerResolution,
+};
 pub use top::display::DisplayEnv;
 
 pub use nativeview_store::MAX_TREE_DEPTH;

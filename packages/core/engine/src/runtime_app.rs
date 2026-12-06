@@ -13,6 +13,7 @@ use nativeview_abi::{
 use nativeview_store::{ChangeSet, NodeStore};
 
 pub use crate::ext::frame::FrameTickHook;
+use crate::tracker::PointerCaptureRequest;
 use crate::HotPatchMsg;
 use crate::wake::WakeBridge;
 
@@ -55,6 +56,11 @@ pub trait RuntimeApp {
     fn take_unconsumed_key(&mut self) -> bool {
         false
     }
+
+    /// Drains the W3C pointer capture requests (`setPointerCapture` / `releasePointerCapture`)
+    /// listeners made during the last [`Self::dispatch_events`] into `sink`; the runtime applies
+    /// them as pending captures before each pointer's next sample.
+    fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(PointerCaptureRequest)) {}
 
     /// Borrows the app's authoritative `NodeStore` when running in zero-copy direct mode.
     fn direct_store(&self) -> Option<&NodeStore> {

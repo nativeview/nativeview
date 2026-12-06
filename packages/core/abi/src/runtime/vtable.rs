@@ -9,7 +9,7 @@ use nativeview_abi_macros::NvAbi;
 use super::{
     NvModuleHandle, NvRuntimeConfig, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
-    NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickOutcome,
+    NvGestureSettings, NvRuntimeWakeFn, NvSceneView, NvSurfaceMeasure, NvTickOutcome,
 };
 use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
@@ -320,7 +320,9 @@ pub struct NvRuntimeApi {
     /// Owner thread; dispatches `batch` through the surface's `InputInterceptor`s, attached app,
     /// static #0 `CloseRequestAction`, and dynamic `DefaultAction`s, writing whether app state
     /// changed (`0`/`1`) into `out_changed` (nullable) and the aggregate `NV_INPUT_DISPOSITION_*`
-    /// word into `out_disposition` (nullable).
+    /// value (`& NV_INPUT_DISPOSITION_MASK`) plus the raw-pointer `NV_POINTER_OUTCOME_*` bits
+    /// into `out_disposition` (nullable). `RAW_POINTER` samples are hit-tested, tracked and
+    /// resolved into targeted events by the core first.
     pub dispatch_events_ex: unsafe extern "C" fn(
         handle: NvRuntimeHandle,
         batch: NvEventBatch,
@@ -345,6 +347,12 @@ pub struct NvRuntimeApi {
         handle: NvRuntimeHandle,
         level: u8,
         out_report: *mut NvMemoryTrimReport,
+    ) -> i32,
+    /// Owner thread; installs the OS gesture settings (`0` fields keep the `GESTURE_POLICY`
+    /// defaults; NULL restores every default). Call once and again whenever the OS value changes.
+    pub set_gesture_settings: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        settings: *const NvGestureSettings,
     ) -> i32,
 }
 

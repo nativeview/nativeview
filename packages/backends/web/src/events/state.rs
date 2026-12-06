@@ -366,17 +366,15 @@ pub fn is_ancestor_disabled(store: &NodeStore, id: NodeId) -> bool {
 /// ancestor chain is disabled.
 pub fn find_capture_target_in_chain(
     st: &WebEventState,
-    chain: &[(NodeId, bool, bool)],
+    chain: impl Iterator<Item = (NodeId, bool, bool)> + Clone,
 ) -> Option<usize> {
     if chain
-        .iter()
-        .any(|&(id, dom_disabled, _)| dom_disabled || st.is_disabled(id))
+        .clone()
+        .any(|(id, dom_disabled, _)| dom_disabled || st.is_disabled(id))
     {
         return None;
     }
-    chain
-        .iter()
-        .position(|&(id, _, has_dom_capture)| st.has_capture_primary(id) || has_dom_capture)
+    chain.into_iter().position(|(id, _, has_dom_capture)| st.has_capture_primary(id) || has_dom_capture)
 }
 
 /// Resolves `(target_id, extra_flags)` for a `PointerDown` event:
@@ -386,7 +384,7 @@ pub fn find_capture_target_in_chain(
 ///   capture was just acquired.
 pub fn resolve_pointerdown_dispatch(
     st: &WebEventState,
-    chain_ids: &[NodeId],
+    mut chain_ids: impl Iterator<Item = NodeId> + Clone,
     active_cap: Option<NodeId>,
     newly_captured: bool,
     button: i16,
@@ -398,10 +396,8 @@ pub fn resolve_pointerdown_dispatch(
             .listens::<Interaction>(cap_id, InteractionEvent::PointerDown)
             .then_some((cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE));
     }
-    let &target_id = chain_ids.first()?;
-    let listens = chain_ids
-        .iter()
-        .any(|&id| st.listens::<Interaction>(id, InteractionEvent::PointerDown));
+    let target_id = chain_ids.clone().next()?;
+    let listens = chain_ids.any(|id| st.listens::<Interaction>(id, InteractionEvent::PointerDown));
     if !listens {
         return None;
     }
@@ -542,12 +538,24 @@ pub fn collect_ancestors(
     root: &web_sys::Element,
 ) -> Vec<(NodeId, web_sys::Element)> {
     let mut out = Vec::with_capacity(8);
+    collect_ancestors_into(start, root, &mut out);
+    out
+}
+
+/// [`collect_ancestors`] into a reused buffer (cleared first; left empty for a foreign mount).
+#[cfg(target_arch = "wasm32")]
+pub fn collect_ancestors_into(
+    start: &web_sys::Element,
+    root: &web_sys::Element,
+    out: &mut Vec<(NodeId, web_sys::Element)>,
+) {
+    out.clear();
     let mut cur = Some(start.clone());
     while let Some(el) = cur {
         let is_root = el.is_same_node(Some(root));
         if !is_root && el.has_attribute(crate::document_host::MOUNT_ROOT_ATTR) {
             out.clear();
-            return out;
+            return;
         }
         if let Some(id) = el
             .get_attribute("data-nv-id")
@@ -556,12 +564,11 @@ pub fn collect_ancestors(
             out.push((id, el.clone()));
         }
         if is_root {
-            return out;
+            return;
         }
         cur = el.parent_element();
     }
     out.clear();
-    out
 }
 
 #[cfg(target_arch = "wasm32")]

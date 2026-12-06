@@ -21,18 +21,18 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::{DesktopApp, DesktopHostError, DesktopSession};
 
-struct PointerAndFocusApp {
+pub(super) struct PointerAndFocusApp {
     store: NodeStore,
     encoder: WireEncoder,
     changes: ChangeSet,
     initialized: bool,
     frame_buf: Vec<u8>,
-    log: Vec<(NodeId, InteractionEvent, bool, bool)>,
+    pub(super) log: Vec<(NodeId, InteractionEvent, bool, bool)>,
     pointer_buttons_log: Vec<(NodeId, InteractionEvent, u8, u16)>,
 }
 
 impl PointerAndFocusApp {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         register_core_tables();
         Self {
             store: NodeStore::new(),

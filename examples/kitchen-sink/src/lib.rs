@@ -329,6 +329,13 @@ impl NvApp for KitchenSinkModule {
         self.app.surface_mut().take_unconsumed_key()
     }
 
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.app.drain_pointer_capture_requests(sink);
+    }
+
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         self.app.poll_work(waker)
     }

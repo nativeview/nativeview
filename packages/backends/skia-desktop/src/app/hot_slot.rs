@@ -10,6 +10,7 @@ use nativeview_abi::{
     NvSizeConstraints, NvStrSlice, NvValue, SurfaceId, SurfaceToken, ValidatedEvents,
 };
 use nativeview_engine::loader::HotAppInstance;
+use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{NvAppModule, WakeBridge};
 use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
 
@@ -234,6 +235,12 @@ impl DesktopApp for HotAppSlot {
         self.instance
             .as_mut()
             .is_some_and(HotAppInstance::take_unconsumed_key)
+    }
+
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        if let Some(inst) = self.instance.as_mut() {
+            inst.drain_pointer_capture_requests(sink);
+        }
     }
 
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {

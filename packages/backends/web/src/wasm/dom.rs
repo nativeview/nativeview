@@ -63,7 +63,6 @@ impl WebBackend {
             delegator.set_suspended(
                 suspended,
                 &self.event_state.borrow(),
-                &self.live_elements,
                 self.renderer.registry(),
             );
         }
@@ -110,12 +109,7 @@ impl WebBackend {
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
         if let Some(ref mut delegator) = self.delegated_events {
-            let invalidated = delegator.prune_pointer_state(store, &self.event_state.borrow());
-            if let Some((pid, cap_id)) = invalidated
-                && let Some(cap_el) = self.live_elements.get(&cap_id)
-            {
-                let _ = cap_el.release_pointer_capture(pid);
-            }
+            delegator.prune_pointer_state(store);
         }
         let mut core_muts = 0u32;
         self.renderer

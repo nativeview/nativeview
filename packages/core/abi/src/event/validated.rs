@@ -49,6 +49,15 @@ pub enum EventValidationError {
     InvalidTargetLocalNorm {
         index: usize,
     },
+    /// Pointer `payload[3]` type / reserved bits, non-finite position, a targeted or non-raw-kind
+    /// `RAW_POINTER` sample, or pointer flags on a non-pointer event.
+    InvalidPointer {
+        index: usize,
+    },
+    /// Malformed `POINTER_EXT` record (length, range, finiteness, or clashing byte framing).
+    InvalidPointerExt {
+        index: usize,
+    },
     DragPayloadTooLarge {
         index: usize,
         len: usize,
@@ -165,6 +174,7 @@ pub(super) fn validate_one_event(
     {
         return Err(EventValidationError::InvalidTargetLocalNorm { index });
     }
+    super::pointer::validate_pointer_event(index, &ev, slice)?;
     if has_utf8 && core::str::from_utf8(slice).is_err() {
         return Err(EventValidationError::InvalidUtf8 { index });
     }

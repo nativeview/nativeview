@@ -3,7 +3,7 @@
 use crate::id::{EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
 
 use super::{
-    EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NvEvent, ScrollEvent,
+    pointer_word3, EventBatchBuf, EventValidationError, InteractionEvent, LayoutEvent, NvEvent, ScrollEvent,
     NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
 };
 
@@ -69,7 +69,7 @@ impl EventBatchBuf {
     }
 
     #[inline]
-    pub fn push_long_press(
+    pub fn push_context_menu(
         &mut self,
         surface: SurfaceId,
         node: NodeId,
@@ -82,7 +82,7 @@ impl EventBatchBuf {
             surface,
             node,
             timestamp,
-            InteractionEvent::LongPress,
+            InteractionEvent::ContextMenu,
             EventFlags::EMPTY,
             [x.to_bits(), y.to_bits(), 0, 0, 0, 0],
             &[],
@@ -243,7 +243,7 @@ impl EventBatchBuf {
     }
 
     /// Pushes a pointer event with the standardized 6-word payload
-    /// `[x.to_bits(), y.to_bits(), pointer_id, buttons | ((pointer_type as u32) << 16), 0, 0]`.
+    /// `[x.to_bits(), y.to_bits(), pointer_id, pointer_word3(buttons, pointer_type, false), 0, 0]`.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_pointer_ex(
@@ -259,22 +259,15 @@ impl EventBatchBuf {
         pointer_type: u8,
         flags: EventFlags,
     ) {
-        let packed = u32::from(buttons) | (u32::from(pointer_type) << 16);
-        self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
-            event,
-            EventFlags(flags.0 & !EventFlags::TARGET_LOCAL_NORM.0),
-            [x.to_bits(), y.to_bits(), pointer_id, packed, 0, 0],
-            &[],
+        self.push_pointer_ex_norm(
+            surface, node, timestamp, event, x, y, pointer_id, buttons, pointer_type, false, flags, None,
         );
     }
 
-    /// Pushes a pointer event carrying target-local normalized `norm = Some((norm_x, norm_y))` in
-    /// `payload[4..6]` (guarded by [`EventFlags::TARGET_LOCAL_NORM`]); `None` or non-finite
-    /// coordinates degrade to [`Self::push_pointer_ex`] so `InvalidTargetLocalNorm` never fires.
+    /// Pushes a pointer event carrying W3C `isPrimary` (`primary`) and target-local normalized
+    /// `norm = Some((norm_x, norm_y))` in `payload[4..6]` (guarded by
+    /// [`EventFlags::TARGET_LOCAL_NORM`]); `None` or non-finite coordinates omit the norm so
+    /// `InvalidTargetLocalNorm` never fires.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_pointer_ex_norm(
@@ -288,43 +281,13 @@ impl EventBatchBuf {
         pointer_id: u32,
         buttons: u16,
         pointer_type: u8,
+        primary: bool,
         flags: EventFlags,
         norm: Option<(f32, f32)>,
     ) {
-        let Some((norm_x, norm_y)) = norm.filter(|(nx, ny)| nx.is_finite() && ny.is_finite())
-        else {
-            self.push_pointer_ex(
-                surface,
-                node,
-                timestamp,
-                event,
-                x,
-                y,
-                pointer_id,
-                buttons,
-                pointer_type,
-                flags,
-            );
-            return;
-        };
-        let packed = u32::from(buttons) | (u32::from(pointer_type) << 16);
-        self.push_event(
-            NV_TABLE_INTERACTION,
-            surface,
-            node,
-            timestamp,
-            event,
-            flags.union(EventFlags::TARGET_LOCAL_NORM),
-            [
-                x.to_bits(),
-                y.to_bits(),
-                pointer_id,
-                packed,
-                norm_x.to_bits(),
-                norm_y.to_bits(),
-            ],
-            &[],
-        );
+        let word3 = pointer_word3(buttons, pointer_type, primary);
+        let ev = NvEvent::pointer(surface, node, timestamp, event, x, y, pointer_id, word3, flags, norm);
+        let _ = self.try_push_raw(ev, &[]);
     }
 
     #[allow(clippy::too_many_arguments)]

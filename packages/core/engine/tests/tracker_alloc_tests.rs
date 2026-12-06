@@ -3,8 +3,13 @@
 //! and `:focus-visible` modality tests for [`InteractionTracker`].
 
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, TimestampUs};
+use nativeview_engine::tracker::{PointerKey, PointerType, MAX_ACTIVE_POINTERS};
 use nativeview_engine::InteractionTracker;
+
+const M: PointerKey = PointerKey::new(PointerType::Mouse, 1);
+const AT: [f32; 2] = [0.0, 0.0];
+const TS: TimestampUs = TimestampUs(1);
 use nativeview_tables::interaction::{FocusModality, InteractionState};
 
 use nativeview_test_support::count_allocs;
@@ -35,7 +40,7 @@ fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {
     let mut t = InteractionTracker::new();
 
     // 1. Hovering label_a activates :hover on the entire leaf-to-root ancestor chain.
-    let dirty = t.pointer_move_with(Some(label_a), parent_of);
+    let dirty = t.pointer_move_with(M, Some(label_a), parent_of);
     assert_eq!(dirty, &[root, card, btn_a, label_a]);
     assert_eq!(t.hovered_chain(), &[label_a, btn_a, card, root]);
     assert_eq!(t.entered(), &[root, card, btn_a, label_a]); // top-down
@@ -46,7 +51,7 @@ fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {
 
     // 2. Moving from label_a -> btn_b exits [label_a, btn_a] bottom-up and enters [btn_b] top-down;
     //    shared ancestors card & root stay continuously hovered.
-    let dirty = t.pointer_move_with(Some(btn_b), parent_of);
+    let dirty = t.pointer_move_with(M, Some(btn_b), parent_of);
     assert_eq!(dirty, &[btn_a, label_a, btn_b]);
     assert_eq!(t.exited(), &[label_a, btn_a]); // bottom-up
     assert_eq!(t.entered(), &[btn_b]); // top-down
@@ -56,25 +61,25 @@ fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {
 
     // 3. Down on label_a, drag to btn_a (still inside btn_a): label_a loses :active, btn_a keeps :active,
     //    releasing on btn_a clicks btn_a (deepest common non-disabled ancestor).
-    let _ = t.pointer_down_with(Some(label_a), parent_of);
+    let _ = t.pointer_down_with(M, AT, TS, Some(label_a), parent_of);
     assert_eq!(t.active_chain(), &[label_a, btn_a, card, root]);
-    let _ = t.pointer_move_with(Some(btn_a), parent_of);
+    let _ = t.pointer_move_with(M, Some(btn_a), parent_of);
     assert_eq!(t.active_chain(), &[btn_a, card, root]);
-    let (clicked, _) = t.pointer_up_with(Some(btn_a), parent_of);
-    assert_eq!(clicked, Some(btn_a));
+    let end = t.pointer_up_with(M, Some(btn_a), parent_of);
+    assert_eq!(end.clicked, Some(btn_a));
     assert!(t.active_chain().is_empty());
 
     // 4. Pointer capture survives drag-off AND pointer_leave; pointer_cancel clears capture & active.
-    let _ = t.pointer_down_with(Some(btn_a), parent_of);
-    t.set_capture(1, btn_a);
-    assert_eq!(t.captured(), Some((1, btn_a)));
-    let _ = t.pointer_move_with(None, parent_of);
-    assert_eq!(t.captured(), Some((1, btn_a)));
+    let _ = t.pointer_down_with(M, AT, TS, Some(btn_a), parent_of);
+    t.pointers_mut().capture_now(M, btn_a, true).unwrap();
+    assert_eq!(t.captured(), Some((M, btn_a)));
+    let _ = t.pointer_move_with(M, None, parent_of);
+    assert_eq!(t.captured(), Some((M, btn_a)));
     assert_eq!(t.active_chain(), &[btn_a, card, root]);
     let _ = t.pointer_leave_slice();
-    assert_eq!(t.captured(), Some((1, btn_a)), "capture must survive pointer_leave");
+    assert_eq!(t.captured(), Some((M, btn_a)), "capture must survive pointer_leave");
     assert_eq!(t.active_chain(), &[btn_a, card, root]);
-    let _ = t.pointer_cancel_slice();
+    let _ = t.pointer_cancel_all();
     assert_eq!(t.captured(), None);
     assert!(t.active_chain().is_empty());
     assert!(t.hovered_chain().is_empty());
@@ -100,14 +105,14 @@ fn interaction_tracker_ancestor_chains_capture_and_zero_alloc_steady_state() {
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..200 {
-            let _ = t.pointer_move_with(Some(label_a), parent_of);
-            let _ = t.pointer_down_with(Some(label_a), parent_of);
-            t.set_capture(1, btn_a);
-            let _ = t.pointer_move_with(Some(btn_b), parent_of);
+            let _ = t.pointer_move_with(M, Some(label_a), parent_of);
+            let _ = t.pointer_down_with(M, AT, TS, Some(label_a), parent_of);
+            t.pointers_mut().capture_now(M, btn_a, true).unwrap();
+            let _ = t.pointer_move_with(M, Some(btn_b), parent_of);
             let _ = t.pointer_leave_slice();
-            let _ = t.pointer_cancel_slice();
-            let _ = t.pointer_down_with(Some(btn_a), parent_of);
-            let _ = t.pointer_up_with(Some(btn_a), parent_of);
+            let _ = t.pointer_cancel_all();
+            let _ = t.pointer_down_with(M, AT, TS, Some(btn_a), parent_of);
+            let _ = t.pointer_up_with(M, Some(btn_a), parent_of);
             let _ = t.set_focus(Some(btn_a), FocusModality::Keyboard);
             let _ = t.set_focus(Some(btn_b), FocusModality::Pointer);
             let _ = t.set_focus(None, FocusModality::Pointer);
@@ -134,11 +139,11 @@ fn interaction_tracker_breaks_cyclic_parent_chains_without_duplicates() {
     };
 
     let mut t = InteractionTracker::new();
-    let dirty = t.pointer_move_with(Some(a), cyclic_parent);
+    let dirty = t.pointer_move_with(M, Some(a), cyclic_parent);
     assert_eq!(dirty, &[a, b]);
     assert_eq!(t.entered(), &[b, a]);
     assert_eq!(t.hovered_chain(), &[a, b]);
-    let _ = t.pointer_down_with(Some(a), cyclic_parent);
+    let _ = t.pointer_down_with(M, AT, TS, Some(a), cyclic_parent);
     assert_eq!(t.active_chain(), &[a, b]);
 }
 
@@ -164,16 +169,17 @@ fn interaction_tracker_prune_disconnected_performs_zero_heap_allocations() {
     let mut t = InteractionTracker::new();
     // Warm all internal chains & scratch buffers across two populate/prune cycles.
     for _ in 0..2 {
-        let _ = t.pointer_move_with(Some(label), parent_of);
-        let _ = t.pointer_down_with(Some(label), parent_of);
+        let _ = t.pointer_move_with(M, Some(label), parent_of);
+        let _ = t.pointer_down_with(M, AT, TS, Some(label), parent_of);
         let _ = t.set_drag_over_with(Some(label), parent_of);
-        t.set_capture(1, btn);
+        t.pointers_mut().capture_now(M, btn, true).unwrap();
         assert!(t.prune_disconnected(|id| id == root || id == card));
         assert_eq!(t.hovered_chain(), &[card, root]);
         assert_eq!(t.active_chain(), &[card, root]);
         assert_eq!(t.drag_over_chain(), &[card, root]);
         assert_eq!(t.captured(), None);
         assert!(!t.prune_disconnected(|id| id == root || id == card));
+        let _ = t.pointer_up_with(M, Some(label), parent_of);
     }
 
     let (probe_box, probe_allocs) = count_allocs(|| std::hint::black_box(Box::new(0xBEEFu64)));
@@ -183,14 +189,15 @@ fn interaction_tracker_prune_disconnected_performs_zero_heap_allocations() {
     let (pruned_runs, allocs) = count_allocs(|| {
         let mut pruned = 0usize;
         for _ in 0..200 {
-            let _ = t.pointer_move_with(Some(label), parent_of);
-            let _ = t.pointer_down_with(Some(label), parent_of);
+            let _ = t.pointer_move_with(M, Some(label), parent_of);
+            let _ = t.pointer_down_with(M, AT, TS, Some(label), parent_of);
             let _ = t.set_drag_over_with(Some(label), parent_of);
-            t.set_capture(1, btn);
+            t.pointers_mut().capture_now(M, btn, true).unwrap();
             if t.prune_disconnected(|id| id == root || id == card) {
                 pruned += 1;
             }
             assert!(!t.prune_disconnected(|id| id == root || id == card));
+            let _ = t.pointer_up_with(M, Some(label), parent_of);
         }
         pruned
     });
@@ -199,4 +206,39 @@ fn interaction_tracker_prune_disconnected_performs_zero_heap_allocations() {
         allocs, 0,
         "InteractionTracker::prune_disconnected must perform 0 heap allocations, saw {allocs}"
     );
+}
+
+#[test]
+fn ten_pointer_down_move_capture_up_cancel_and_overflow_allocate_nothing() {
+    let root = NodeId::new(1, 0);
+    let leaves: Vec<NodeId> = (0..MAX_ACTIVE_POINTERS as u32).map(|i| NodeId::new(10 + i, 0)).collect();
+    let parent_of = |id: NodeId| (id != root).then_some(root);
+    let touch = |i: usize| PointerKey::new(PointerType::Touch, i as u32);
+    let mut t = InteractionTracker::new();
+    let cycle = |t: &mut InteractionTracker| {
+        for (i, &n) in leaves.iter().enumerate() {
+            assert!(t.pointer_down_with(touch(i), AT, TS, Some(n), parent_of).is_ok());
+            t.pointers_mut().capture_now(touch(i), n, false).unwrap();
+        }
+        assert!(t.pointer_down_with(touch(99), AT, TS, Some(root), parent_of).is_err());
+        for (i, &n) in leaves.iter().enumerate() {
+            let _ = t.pointer_move_with(touch(i), Some(n), parent_of);
+            t.pointers_mut().set_capture(touch(i), root).unwrap();
+            let _ = t.pointers_mut().process_pending_capture(touch(i));
+        }
+        for (i, &n) in leaves.iter().enumerate().take(leaves.len() / 2) {
+            let _ = t.pointer_up_with(touch(i), Some(n), parent_of);
+        }
+        for i in leaves.len() / 2..leaves.len() {
+            let _ = t.pointer_cancel(touch(i));
+        }
+        assert!(t.pointers().is_empty());
+    };
+    cycle(&mut t);
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..100 {
+            cycle(&mut t);
+        }
+    });
+    assert_eq!(allocs, 0, "10-pointer down/move/capture/up/cancel + overflow allocated {allocs} times");
 }

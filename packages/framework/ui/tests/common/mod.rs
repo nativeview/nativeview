@@ -612,6 +612,7 @@ impl UiHarness {
             1,
             buttons,
             NV_POINTER_TYPE_MOUSE,
+            true,
             flags,
             Some((norm_x, norm_y)),
         );

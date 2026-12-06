@@ -6,6 +6,9 @@
 //! (`for<'a> InputInterceptor<RuntimeInputCtx<'a>>` / `for<'a> DefaultAction<RuntimeInputCtx<'a>>`).
 //!
 //! Dispatch funnel order ([INV:close-request-single-path]):
+//! 0. Pointer resolution: untargeted `RAW_POINTER` samples become the targeted W3C pointer stream
+//!    (`LaidOutScene::resolve_pointer`: top-layer press, hit-test / capture, `PointerTable`,
+//!    synthesized enter / leave / capture / `Press`); headless surfaces drop them.
 //! 1. Pointer norm annotation (zero copy unless a pointer event lacks `TARGET_LOCAL_NORM`).
 //! 2. Pre-dispatch [`InputInterceptor`] chain in `(priority DESC, id ASC)` order; skipped in one
 //!    branch when empty or when no event in the batch matches [`InputChain::kinds_mask`], and
@@ -14,8 +17,10 @@
 //!    default actions) + dynamic [`DefaultAction`] chain #1..N in `(priority DESC, id ASC)` order.
 //! 4. One non-recursive synthetic follow-up dispatch for events pushed into
 //!    [`RuntimeInputCtx::synthetic_out`].
+//! 5. The app's W3C pointer capture requests become pending captures.
 
 mod dispatch;
+mod pointer;
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
@@ -89,6 +94,9 @@ pub struct InputDispatchOutcome {
     pub scene_dirty: bool,
     /// Aggregate input disposition across interceptors, app, `#0` close request, and default actions.
     pub disposition: Disposition,
+    /// What the pointer-resolution stage did with the batch's raw pointer samples
+    /// (`NV_POINTER_OUTCOME_*`, bits 8.. of the `dispatch_events_ex` disposition word).
+    pub pointer: nativeview_layout::PointerOutcomeFlags,
 }
 
 impl InputDispatchOutcome {

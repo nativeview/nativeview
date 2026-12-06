@@ -1,8 +1,10 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
 //! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
-use nativeview_abi::NodeId;
-use nativeview_layout::{LaidOutScene, StoreLayoutEngine};
+use nativeview_abi::{EventBatchBuf, NodeId, ValidatedEvent};
+use nativeview_layout::{
+    LaidOutScene, PointerHitTest, PointerProbe, PointerResolution, ResolvedOverlay, StoreLayoutEngine,
+};
 use nativeview_store::NodeStore;
 
 use nativeview_engine::InteractionTracker;
@@ -75,6 +77,25 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 }
 
+/// The paint-accurate geometry (live animated transforms, the painted stacking plan) the core
+/// pointer stage resolves against.
+impl<L: StoreLayoutEngine> PointerHitTest for SkiaBackend<L> {
+    #[inline]
+    fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_interaction(store, x, y).or_else(|| self.hit_test(store, x, y))
+    }
+
+    #[inline]
+    fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_any(store, x, y)
+    }
+
+    #[inline]
+    fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool {
+        self.overlay_contains_point(store, ro, x, y)
+    }
+}
+
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn interaction_tracker(&self) -> &InteractionTracker {
@@ -97,16 +118,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]
     pub fn captured_node(&self) -> Option<NodeId> {
         self.layout_tree.interaction_tracker().captured_node()
-    }
-
-    #[inline]
-    pub fn set_pointer_capture(&mut self, pointer_id: u32, node: NodeId) {
-        self.layout_tree.interaction_tracker_mut().set_capture(pointer_id, node);
-    }
-
-    #[inline]
-    pub fn release_pointer_capture(&mut self, pointer_id: u32) -> Option<NodeId> {
-        self.layout_tree.interaction_tracker_mut().release_capture(pointer_id)
     }
 
     fn apply_interaction_change(&mut self, store: &NodeStore, relayout: bool) -> bool {
@@ -153,11 +164,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.apply_interaction_change(store, relayout)
     }
 
-    pub fn pointer_cancel(&mut self, store: &NodeStore) -> bool {
-        let relayout = self.layout_tree.scene_mut().pointer_cancel_in_store(store).relayout;
-        self.apply_interaction_change(store, relayout)
-    }
-
     pub fn pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
         let hit = self.hit_test_interaction(store, x, y);
         let relayout = self.layout_tree.scene_mut().pointer_down_in_store(store, hit).relayout;
@@ -171,8 +177,31 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         (clicked, self.apply_interaction_change(store, relayout))
     }
 
-    pub fn pointer_up(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
-        self.pointer_up_clicked(store, x, y).1
+    /// Resolves raw pointer sample `ev` through the core pointer stage
+    /// ([`nativeview_layout::LaidOutScene::apply_pointer`]) against this backend's paint-accurate
+    /// hit test, appending the targeted events to `out` and syncing pseudo-state repaints.
+    pub fn resolve_pointer(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        let probe = PointerProbe::new(self.layout_tree.scene(), store, ev, &*self, out)?;
+        let r = self.layout_tree.scene_mut().apply_pointer(store, ev, &probe, out);
+        if r.changed {
+            let _ = self.apply_interaction_change(store, r.relayout);
+        }
+        Some(r)
+    }
+
+    /// Applies an app's W3C capture request as the pointer's pending capture.
+    #[inline]
+    pub fn request_pointer_capture(
+        &mut self,
+        store: &NodeStore,
+        req: nativeview_engine::tracker::PointerCaptureRequest,
+    ) -> Result<(), nativeview_engine::tracker::CaptureError> {
+        self.layout_tree.scene_mut().request_pointer_capture(store, req)
     }
 
     pub fn set_interaction_focus(&mut self, store: &NodeStore, node_id: Option<NodeId>, modality: FocusModality) -> bool {

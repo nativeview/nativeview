@@ -479,12 +479,21 @@ impl WebBackend {
     pub(crate) fn sync_dom_listeners(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mut delegator) = self.delegated_events {
-            delegator.sync_listeners(
-                &self.event_state.borrow(),
-                &self.live_elements,
-                self.renderer.registry(),
-            );
+            delegator.sync_listeners(&self.event_state.borrow(), self.renderer.registry());
         }
+    }
+
+    /// Applies an app `EventCx::set/release_pointer_capture` request (drained with
+    /// `RuntimeApp::drain_pointer_capture_requests` right after each dispatch) as a DOM pointer
+    /// capture: `gotpointercapture` / `lostpointercapture` then deliver `GotPointerCapture` /
+    /// `LostPointerCapture`. No-op off `wasm32` or before mount.
+    pub fn request_pointer_capture(&mut self, req: nativeview_engine::tracker::PointerCaptureRequest) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(delegator) = self.delegated_events.as_ref() {
+            delegator.request_pointer_capture(&self.event_state.borrow(), self.live_elements.get(&req.node), req);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = req;
     }
 }
 

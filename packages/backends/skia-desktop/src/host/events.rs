@@ -317,6 +317,30 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     self.host_services.request_frame_wake();
                 }
             }
+            WindowEvent::Touch(touch) => {
+                self.flush_pending_input(window_id, true);
+                let Some(sw) = self.windows.get_mut(&window_id) else {
+                    return;
+                };
+                let scale = sw.session.viewport().scale_factor.max(0.001);
+                let phase = match touch.phase {
+                    winit::event::TouchPhase::Started => crate::pointer::TouchPhase::Started,
+                    winit::event::TouchPhase::Moved => crate::pointer::TouchPhase::Moved,
+                    winit::event::TouchPhase::Ended => crate::pointer::TouchPhase::Ended,
+                    winit::event::TouchPhase::Cancelled => crate::pointer::TouchPhase::Cancelled,
+                };
+                let pressure = touch.force.map(|f| f.normalized() as f32);
+                let (x, y) = (touch.location.x as f32 / scale, touch.location.y as f32 / scale);
+                match sw.session.handle_touch_logical(phase, touch.id, x, y, pressure) {
+                    Ok(true) => {
+                        sw.sync_cursor_state();
+                        sw.sync_a11y_state(false);
+                        sw.request_redraw();
+                    }
+                    Ok(false) => {}
+                    Err(err) => eprintln!("[nativeview-backend-skia-desktop] touch error: {err}"),
+                }
+            }
             WindowEvent::ModifiersChanged(new_mods) => {
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     sw.modifiers = new_mods.state();

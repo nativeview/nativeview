@@ -1,9 +1,7 @@
 //! Zero-allocation 4-stage input dispatch funnel on [`RuntimeInner`].
 
 use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
-use nativeview_engine::ext::input::{
-    annotate_pointer_norms, needs_pointer_norms, DefaultAction, Disposition,
-};
+use nativeview_engine::ext::input::{DefaultAction, Disposition};
 use nativeview_layout::{CloseRequestAction, DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
 
@@ -39,20 +37,18 @@ impl RuntimeInner {
         if self.app.is_none() {
             return InputDispatchOutcome::default();
         }
-        if self.state.scene.is_none() || !needs_pointer_norms(events) {
-            return self.dispatch_normed_events_with_outcome(surface_id, events);
-        }
-        let mut scratch = std::mem::take(&mut self.state.pointer_norm_scratch);
-        scratch.clear();
-        scratch.extend_from_validated(events);
-        {
-            let (store, _, state) = self.split_store_and_state();
-            if let Some(scene) = state.scene.as_ref() {
-                annotate_pointer_norms(store, &mut scratch, &scene.pointer_geometry(store));
+        let prepared = self.prepare_pointer_batch(events);
+        let mut outcome = match prepared.batch {
+            None => self.dispatch_normed_events_with_outcome(surface_id, events),
+            Some(batch) => {
+                let outcome = self.dispatch_normed_events_with_outcome(surface_id, batch.as_validated());
+                self.recycle_pointer_batch(batch);
+                outcome
             }
-        }
-        let outcome = self.dispatch_normed_events_with_outcome(surface_id, scratch.as_validated());
-        self.state.pointer_norm_scratch = scratch;
+        };
+        self.apply_pointer_capture_requests();
+        outcome.pointer = prepared.outcome;
+        outcome.scene_dirty |= prepared.scene_dirty;
         outcome
     }
 
@@ -173,6 +169,7 @@ impl RuntimeInner {
             dirty,
             scene_dirty,
             disposition,
+            pointer: nativeview_layout::PointerOutcomeFlags::empty(),
         }
     }
 

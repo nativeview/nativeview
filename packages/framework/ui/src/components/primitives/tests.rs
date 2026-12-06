@@ -211,6 +211,7 @@ fn chart_view_selects_via_table_event_and_native_pointer_hit_test() {
         1,
         1,
         NV_POINTER_TYPE_MOUSE,
+        true,
         EventFlags::EMPTY,
         Some((nx, ny)),
     );

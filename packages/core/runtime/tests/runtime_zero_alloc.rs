@@ -492,6 +492,12 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn take_unconsumed_key(&mut self) -> bool {
             self.inner.take_unconsumed_key()
         }
+        fn drain_pointer_capture_requests(
+            &mut self,
+            sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+        ) {
+            self.inner.drain_pointer_capture_requests(sink);
+        }
         fn direct_store(&self) -> Option<&NodeStore> {
             self.inner.direct_store()
         }

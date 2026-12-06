@@ -288,6 +288,20 @@ unsafe extern "C" fn rt_tick_ex(
     })
 }
 
+unsafe extern "C" fn rt_set_gesture_settings(
+    handle: NvRuntimeHandle,
+    settings: *const nativeview_abi::runtime::NvGestureSettings,
+) -> i32 {
+    with_runtime("nv_runtime::set_gesture_settings", handle, |rt| {
+        if !settings.is_null() && !settings.is_aligned() {
+            return Err(RuntimeError::InvalidArg("misaligned settings"));
+        }
+        // SAFETY: `settings` is null or an aligned, readable `NvGestureSettings` per the contract.
+        let value = (!settings.is_null()).then(|| unsafe { settings.read() });
+        rt.set_gesture_settings(value)
+    })
+}
+
 unsafe extern "C" fn rt_notify_memory_pressure(
     handle: NvRuntimeHandle,
     level: u8,
@@ -341,7 +355,7 @@ unsafe extern "C" fn rt_dispatch_events_ex(
         // SAFETY: Both out pointers are null or valid caller out slots.
         unsafe {
             write_opt(out_changed, u32::from(outcome.any_changed()));
-            write_opt(out_disposition, crate::input::disposition_to_abi(outcome.disposition));
+            write_opt(out_disposition, crate::input::disposition_to_abi(outcome.disposition) | outcome.pointer.bits());
         }
         Ok(())
     })
@@ -580,6 +594,7 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     dispatch_events_ex: rt_dispatch_events_ex,
     tick_ex: rt_tick_ex,
     notify_memory_pressure: rt_notify_memory_pressure,
+    set_gesture_settings: rt_set_gesture_settings,
 };
 
 /// Single exported C ABI entry point for `libnv_runtime`.

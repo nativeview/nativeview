@@ -22,7 +22,7 @@ use crate::events::{
     WebEventState,
 };
 use crate::key_events::{parse_dom_node_id, WebKeyDown, WebKeyHooks};
-use crate::pointer_dom::ActivePointerCapture;
+use crate::pointer_dom::{PointerCaptures, SharedCaptures};
 use crate::table_system::{WebTableRegistry, WebTableSystem};
 
 pub(crate) use crate::events::EventSinks;
@@ -178,7 +178,8 @@ pub(crate) struct RootEventDelegator {
     synced_registry_rev: u32,
     plugin_listeners: HashMap<TableSlot, Vec<DomListenerGuard>>,
     programmatic_scroll_guard: Rc<RefCell<nativeview_abi::hash::HashMap<NodeId, (i32, i32)>>>,
-    active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
+    /// One browser pointer capture per `pointerId`.
+    captures: SharedCaptures,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
     /// `click` delegate plus the `mousedown` keep-focus guard (`data-nv-keep-focus` press
     /// targets are pressable, so both live exactly while any `Press` listener does).
@@ -188,8 +189,9 @@ pub(crate) struct RootEventDelegator {
     scroll: Option<DomListenerGuard>,
     /// Registration with the document's child-first `keydown` dispatcher.
     keydown: Option<crate::document_host::KeySurfaceRegistration>,
-    /// `pointerdown`, `pointerup`, `pointercancel`, `lostpointercapture`.
-    pointer_core: Option<[DomListenerGuard; 4]>,
+    /// `pointerdown`, `pointerup`, `pointercancel`, `got/lostpointercapture`, window
+    /// `scroll` / `resize` (capture-owner rect invalidation).
+    pointer_core: Option<[DomListenerGuard; 7]>,
     /// Lazy `pointermove` listener attached only while a `PointerMove` subscriber exists.
     pointer_move: Option<DomListenerGuard>,
     /// `pointerover` + `pointerout` synthesizing non-bubbling `PointerLeave`/`PointerEnter`.
@@ -226,7 +228,7 @@ impl RootEventDelegator {
             synced_registry_rev: u32::MAX,
             plugin_listeners: HashMap::default(),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
-            active_capture: Rc::new(RefCell::new(None)),
+            captures: Rc::new(RefCell::new(PointerCaptures::default())),
             entered_chain: Rc::new(RefCell::new(Vec::new())),
             click: None,
             focusin: None,
@@ -248,14 +250,13 @@ impl RootEventDelegator {
         &mut self,
         suspended: bool,
         st: &WebEventState,
-        live_elements: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
         registry: &WebTableRegistry,
     ) {
         if self.suspended == suspended {
             return;
         }
         self.suspended = suspended;
-        self.sync_listeners(st, live_elements, registry);
+        self.sync_listeners(st, registry);
     }
 
     #[inline]
@@ -269,41 +270,39 @@ impl RootEventDelegator {
     }
 
     pub(crate) fn clear_pointer_state(&mut self) {
-        *self.active_capture.borrow_mut() = None;
+        self.captures.borrow_mut().retain(|_| false, |_| {});
         self.entered_chain.borrow_mut().clear();
         self.drag_state.clear_all();
     }
 
-    /// Prunes removed or capture-ineligible nodes from `active_capture` and `entered_chain`.
-    /// Returns `(pointer_id, node_id)` if an active capture was invalidated so the caller can
-    /// release browser pointer capture before detaching the element.
-    pub(crate) fn prune_pointer_state(
-        &mut self,
-        store: &nativeview_store::NodeStore,
-        st: &WebEventState,
-    ) -> Option<(i32, NodeId)> {
+    /// Prunes removed or capture-ineligible nodes from the capture slots (releasing their browser
+    /// capture before the elements detach) and from `entered_chain`.
+    pub(crate) fn prune_pointer_state(&mut self, store: &nativeview_store::NodeStore) {
         self.entered_chain.borrow_mut().retain(|&id| store.is_connected(id));
         self.drag_state.prune_removed(store);
-        let mut cap = self.active_capture.borrow_mut();
-        let should_clear = cap.as_ref().is_some_and(|c| {
-            !store.is_connected(c.node_id)
-                || !st.has_capture_primary(c.node_id)
-                || crate::events::is_ancestor_disabled(store, c.node_id)
-        });
-        if should_clear && let Some(stale) = cap.take() {
-            return Some((stale.pointer_id, stale.node_id));
+        self.captures.borrow_mut().retain(
+            |c| store.is_connected(c.node_id) && !crate::events::is_ancestor_disabled(store, c.node_id),
+            |c| {
+                let _ = c.element.release_pointer_capture(c.pointer_id);
+            },
+        );
+    }
+
+    /// Applies an app `set/releasePointerCapture` request (`EventCx::set_pointer_capture`).
+    pub(crate) fn request_pointer_capture(
+        &self,
+        st: &WebEventState,
+        el: Option<&web_sys::Element>,
+        req: nativeview_engine::tracker::PointerCaptureRequest,
+    ) {
+        if self.pointer_core.is_some() {
+            crate::pointer_dom::apply_capture_request(&self.captures, &self.root, st, el, req);
         }
-        None
     }
 
     /// Synchronizes DOM listener attachment against the tracker's refcounts and the registered
     /// interceptors (`0 -> 1` attach, `1 -> 0` detach).
-    pub(crate) fn sync_listeners(
-        &mut self,
-        st: &WebEventState,
-        live_elements: &nativeview_abi::hash::HashMap<NodeId, web_sys::Element>,
-        registry: &WebTableRegistry,
-    ) {
+    pub(crate) fn sync_listeners(&mut self, st: &WebEventState, registry: &WebTableRegistry) {
         if self.synced_registry_rev != registry.revision() {
             let mut list = self.control_systems.borrow_mut();
             list.clear();
@@ -368,22 +367,23 @@ impl RootEventDelegator {
             );
         }
         if !want_pointer_core {
-            let active = self.active_capture.borrow_mut().take();
             self.pointer_core = None;
-            if let Some(c) = active {
-                let target = live_elements.get(&c.node_id).unwrap_or(&c.element);
-                let _ = target.release_pointer_capture(c.pointer_id);
-            }
+            self.captures.borrow_mut().retain(
+                |_| false,
+                |c| {
+                    let _ = c.element.release_pointer_capture(c.pointer_id);
+                },
+            );
         }
         sync_listener_slot!(
             self.pointer_core,
             want_pointer_core,
-            crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.active_capture)
+            crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.captures)
         );
         sync_listener_slot!(
             self.pointer_move,
             want_pointer_move,
-            crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.active_capture)
+            crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.captures)
         );
         if !want_pointer_hover {
             self.entered_chain.borrow_mut().clear();

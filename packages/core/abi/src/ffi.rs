@@ -14,7 +14,7 @@ use std::ffi::c_void;
 use nativeview_abi_macros::{NvAbi, ReprEnum};
 
 use crate::event::NvEventBatch;
-use crate::id::{FrameId, InterfaceId, SurfaceId};
+use crate::id::{FrameId, InterfaceId, NodeId, SurfaceId};
 use crate::value::{NvMapEntry, NvValueTag};
 
 /// Compile-time XXH64 schema fingerprint for NV's Core C ABI, derived directly from
@@ -91,6 +91,8 @@ pub const NV_IFACE_LAYOUT: InterfaceId = InterfaceId(2);
 pub const NV_IFACE_COMPONENT: InterfaceId = InterfaceId(3);
 pub const NV_IFACE_DEV: InterfaceId = InterfaceId(4);
 pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
+/// Optional pointer interface ([`NvPointerApi`]; `6` is `NV_IFACE_DIRECT_HOST`).
+pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
 
 /// Pointer of a borrowed slab published across the C ABI: NULL when empty (every zero-count slab
 /// is published as NULL, never as a dangling non-null pointer).
@@ -291,6 +293,36 @@ pub struct NvDevApi {
         unsafe extern "C" fn(handle: NvAppHandle, patch: NvBufferSlice) -> u32,
     pub snapshot_state: unsafe extern "C" fn(handle: NvAppHandle) -> NvBufferSlice,
     pub restore_state: unsafe extern "C" fn(handle: NvAppHandle, state: NvBufferSlice),
+}
+
+/// One W3C `setPointerCapture` (`capture = 1`) / `releasePointerCapture` (`capture = 0`) call
+/// of an app listener: pointer `(kind: NV_POINTER_TYPE_*, id)` to / from `node`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
+#[nativeview_abi(size = 12)]
+pub struct NvPointerCaptureRequest {
+    #[nativeview_abi(offset = 0)]
+    pub node: NodeId,
+    #[nativeview_abi(offset = 4)]
+    pub id: u32,
+    #[nativeview_abi(offset = 8)]
+    pub kind: u8,
+    #[nativeview_abi(offset = 9)]
+    pub capture: u8,
+    #[nativeview_abi(offset = 10)]
+    pub _pad: u16,
+}
+
+/// Optional pointer interface (`NV_IFACE_POINTER = 7`): carries app pointer-capture requests
+/// out of a `cdylib` app.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, NvAbi)]
+#[nativeview_abi(interface = NV_IFACE_POINTER)]
+pub struct NvPointerApi {
+    /// Moves up to `cap` capture requests of the last `dispatch_events` into `out` (oldest
+    /// first) and returns how many it wrote; the rest are dropped.
+    pub drain_capture_requests:
+        unsafe extern "C" fn(handle: NvAppHandle, out: *mut NvPointerCaptureRequest, cap: u32) -> u32,
 }
 
 #[cfg(test)]

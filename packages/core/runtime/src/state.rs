@@ -51,8 +51,11 @@ const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 pub(crate) struct SurfaceState {
     pub(crate) headless: bool,
     pub(crate) frame_id: FrameId,
-    /// Reused copy of a dispatched batch that needs `TARGET_LOCAL_NORM` annotation.
-    pub(crate) pointer_norm_scratch: nativeview_abi::EventBatchBuf,
+    /// Reused copy of a dispatched batch with its raw pointer samples resolved and its
+    /// `TARGET_LOCAL_NORM`s annotated.
+    pub(crate) pointer_scratch: nativeview_abi::EventBatchBuf,
+    /// Live OS gesture settings (`set_gesture_settings`, resolved against `GESTURE_POLICY`).
+    pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
     /// `NvSceneView::scene_epoch`: bumped by every scene reset.
     pub(crate) scene_epoch: u32,
     /// Cached engine name so `layout_engine_name()` never touches `&StoreLayoutEngine` cross-thread.

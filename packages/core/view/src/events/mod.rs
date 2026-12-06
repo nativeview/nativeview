@@ -1,6 +1,7 @@
 //! Uniform zero-alloc [`EventRegistry`], HRTB [`EventListener`], [`EventCx`], and borrowed
 //! [`DragPayloadView`].
 
+mod capture;
 mod dispatch;
 mod modifiers;
 
@@ -83,6 +84,7 @@ pub struct EventCx<'a, E> {
     default_prevented: bool,
     drag_scratch: &'a mut DragPayload,
     reentrant_buf: &'a mut EventBatchBuf,
+    capture_requests: &'a mut capture::CaptureRequests,
 }
 
 impl<'a, E> EventCx<'a, E> {
@@ -91,8 +93,7 @@ impl<'a, E> EventCx<'a, E> {
         event: E,
         target: NodeId,
         current_target: NodeId,
-        drag_scratch: &'a mut DragPayload,
-        reentrant_buf: &'a mut EventBatchBuf,
+        registry: &'a mut EventRegistry,
     ) -> Self {
         Self {
             event,
@@ -100,8 +101,9 @@ impl<'a, E> EventCx<'a, E> {
             current_target,
             propagation_stopped: false,
             default_prevented: false,
-            drag_scratch,
-            reentrant_buf,
+            drag_scratch: &mut registry.drag_scratch,
+            reentrant_buf: &mut registry.reentrant_buf,
+            capture_requests: &mut registry.capture_requests,
         }
     }
 
@@ -237,6 +239,7 @@ pub struct EventRegistry {
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,
     pub(crate) drain_buf: EventBatchBuf,
+    pub(crate) capture_requests: capture::CaptureRequests,
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
     pub(crate) unconsumed_key: bool,

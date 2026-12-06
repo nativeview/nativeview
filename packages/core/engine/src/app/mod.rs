@@ -126,6 +126,15 @@ pub trait NvApp: Sized + 'static {
         false
     }
 
+    /// Drains the W3C pointer capture requests listeners made during the last
+    /// [`Self::dispatch_events`] (see `crate::RuntimeApp::drain_pointer_capture_requests`;
+    /// `export_nv_app!` carries them over `NvPointerApi`).
+    fn drain_pointer_capture_requests(
+        &mut self,
+        _sink: &mut dyn FnMut(crate::tracker::PointerCaptureRequest),
+    ) {
+    }
+
     /// Polls the app's async tasks (timers, fetches) against `waker`, which a task woken later
     /// fires to request a frame. Returns `true` when work became ready and a render must follow.
     fn poll_work(&mut self, _waker: &core::task::Waker) -> bool {
@@ -217,9 +226,10 @@ macro_rules! export_nv_app {
                 NvComponentApi,
                 NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvEventBatch,
                 NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize,
-                NvLayoutApi, NvMapEntry, NvPropsRef, NvSizeConstraints, NvSurfaceApi,
-                SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV,
-                NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
+                NvLayoutApi, NvMapEntry, NvPointerApi, NvPointerCaptureRequest, NvPropsRef,
+                NvSizeConstraints, NvSurfaceApi, SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT,
+                NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+                NV_IFACE_POINTER, NV_IFACE_SURFACE,
             };
             use $crate::NvApp;
 
@@ -520,6 +530,26 @@ macro_rules! export_nv_app {
                 })
             }
 
+            unsafe extern "C" fn __nv_drain_capture_requests(
+                handle: NvAppHandle,
+                out: *mut NvPointerCaptureRequest,
+                cap: u32,
+            ) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind("NvPointerApi::drain_capture_requests", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
+                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    // SAFETY: The caller guarantees `out` is NULL or writable for `cap` records.
+                    unsafe { $crate::app::pointer::write_capture_requests(app, out, cap) }
+                })
+            }
+
+            static __NV_POINTER_API: NvPointerApi = NvPointerApi {
+                drain_capture_requests: __nv_drain_capture_requests,
+            };
+
             static __NV_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
                 create: __nv_create,
                 destroy: __nv_destroy,
@@ -567,6 +597,7 @@ macro_rules! export_nv_app {
                     NV_IFACE_DIRECT_HOST => {
                         &__NV_DIRECT_HOST_API as *const NvDirectHostApi as *const c_void
                     }
+                    NV_IFACE_POINTER => &__NV_POINTER_API as *const NvPointerApi as *const c_void,
                     _ => ::std::ptr::null(),
                 }
             }
@@ -575,6 +606,7 @@ macro_rules! export_nv_app {
 }
 
 pub mod module;
+pub mod pointer;
 
 #[cfg(test)]
 mod tests;

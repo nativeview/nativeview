@@ -30,7 +30,7 @@ fn nv_event_and_batch_layout_contracts() {
 
 #[test]
 fn event_enum_and_event_set_operations_and_bitor() {
-    assert_eq!(InteractionEvent::COUNT, 13);
+    assert_eq!(InteractionEvent::COUNT, 15);
     assert_eq!(ScrollEvent::COUNT, 1);
     assert_eq!(LayoutEvent::COUNT, 1);
 

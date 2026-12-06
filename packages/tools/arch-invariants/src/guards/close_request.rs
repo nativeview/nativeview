@@ -140,15 +140,21 @@ pub fn scan_close_request_forwarding(rel: &str, raw: &str, ast: &syn::File, out:
                                 .to_owned(),
                         ));
                     }
-                    if !fns().any(|f| f.sig.ident == "take_unconsumed_key") {
-                        self.out.push(Violation::new(
-                            self.rel,
-                            ln,
-                            line_at(self.raw, ln),
-                            "App wrapper forwards `dispatch_events` but not `take_unconsumed_key` \
-                             ([INV:close-request-single-path]); the trait default drops unconsumed key flags"
-                                .to_owned(),
-                        ));
+                    for (name, dropped) in [
+                        ("take_unconsumed_key", "unconsumed key flags"),
+                        ("drain_pointer_capture_requests", "app pointer-capture requests"),
+                    ] {
+                        if !fns().any(|f| f.sig.ident == name) {
+                            self.out.push(Violation::new(
+                                self.rel,
+                                ln,
+                                line_at(self.raw, ln),
+                                format!(
+                                    "App wrapper forwards `dispatch_events` but not `{name}` \
+                                     ([INV:close-request-single-path]); the trait default drops {dropped}"
+                                ),
+                            ));
+                        }
                     }
                 }
             }
@@ -414,10 +420,12 @@ mod tests {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.app.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.app.take_close_request() }
                 fn take_unconsumed_key(&mut self) -> bool { self.app.take_unconsumed_key() }
+                fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(PointerCaptureRequest)) { self.app.drain_pointer_capture_requests(s) }
             }
             impl NvApp for DroppingUnconsumedKey {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.surface.dispatch_events(e) }
                 fn take_close_request(&mut self) -> bool { self.surface.take_close_request() }
+                fn drain_pointer_capture_requests(&mut self, s: &mut dyn FnMut(PointerCaptureRequest)) { self.surface.drain_pointer_capture_requests(s) }
             }
             impl DesktopApp for Leaf {
                 fn dispatch_events(&mut self, e: ValidatedEvents<'_>) -> bool { self.count += e.len(); true }
@@ -429,7 +437,8 @@ mod tests {
         let ast = syn::parse_file(src).expect("parse");
         let mut out = Vec::new();
         scan_close_request_forwarding("fake.rs", src, &ast, &mut out);
-        assert_eq!(out.len(), 3, "{out:?}");
+        assert_eq!(out.len(), 4, "{out:?}");
+        assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("drain_pointer_capture_requests")), "{out:?}");
         assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_close_request")), "{out:?}");
         assert!(out.iter().any(|v| v.snippet.contains("Dropping") && v.reason.contains("take_unconsumed_key")), "{out:?}");
         assert!(out.iter().any(|v| v.snippet.contains("DroppingUnconsumedKey") && v.reason.contains("take_unconsumed_key")), "{out:?}");

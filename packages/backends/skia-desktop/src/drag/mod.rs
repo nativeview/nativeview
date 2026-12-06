@@ -22,8 +22,11 @@ pub(crate) mod os;
 #[cfg(test)]
 mod tests;
 
-/// Squared logical-pixel drag activation slop threshold (`4.0 px` Euclidean distance).
-const DRAG_SLOP_SQ: f32 = 16.0;
+/// Squared mouse drag activation slop (`GESTURE_POLICY::MOUSE_DRAG_SLOP_PX`, Euclidean).
+const DRAG_SLOP_SQ: f32 = {
+    let slop = nativeview_abi::runtime::MOUSE_DRAG_SLOP_PX as f32;
+    slop * slop
+};
 
 #[derive(Debug, Clone)]
 pub(crate) enum DragPhase {

@@ -2,7 +2,9 @@
 //! `:disabled`), pointer capture, and ancestor-inheriting [`CursorKind`] resolution shared across
 //! [`LaidOutScene`] consumers.
 
+use nativeview_abi::TimestampUs;
 use nativeview_engine::InteractionTracker;
+use nativeview_engine::tracker::PointerKey;
 use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
 use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
@@ -116,10 +118,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         false
     }
 
-    /// Marks `id` disabled or enabled in the [`InteractionTracker`], returning dirty `NodeId`s.
-    pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> Vec<NodeId> {
+    /// Marks `id` disabled or enabled in the [`InteractionTracker`] (dropping `:active`, focus
+    /// and every pointer capture on it), returning the dirty `NodeId`s.
+    pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.bump_interaction_epoch();
-        self.interaction.set_disabled(id, disabled)
+        self.interaction.set_disabled_slice(id, disabled)
     }
 
     /// Returns `true` when `id` participates in pointer hover/active/cursor hit-testing.
@@ -383,7 +386,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         CursorKind::Default
     }
 
-    /// Zero-alloc ancestor-chain pointer move against `store`.
+    /// Moves the mouse ([`PointerKey::MOUSE`]) to `target` directly, bypassing hit testing and
+    /// event synthesis (pseudo-state drivers: benches, inspectors). Hosts route samples through
+    /// [`Self::resolve_pointer`].
     #[inline]
     pub fn pointer_move_in_store(
         &mut self,
@@ -393,11 +398,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.bump_interaction_epoch();
         let _ = self
             .interaction
-            .pointer_move_with(target, |id| store.parent(id));
+            .pointer_move_with(PointerKey::MOUSE, target, |id| store.parent(id));
         self.interaction_change(store)
     }
 
-    /// Zero-alloc ancestor-chain pointer down against `store`.
+    /// Presses the mouse's primary button on `target` directly (see [`Self::pointer_move_in_store`]).
     #[inline]
     pub fn pointer_down_in_store(
         &mut self,
@@ -405,13 +410,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: Option<NodeId>,
     ) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
-        let _ = self
-            .interaction
-            .pointer_down_with(target, |id| store.parent(id));
+        let _ = self.interaction.pointer_down_with(
+            PointerKey::MOUSE,
+            [0.0, 0.0],
+            TimestampUs::ZERO,
+            target,
+            |id| store.parent(id),
+        );
         self.interaction_change(store)
     }
 
-    /// Zero-alloc ancestor-chain pointer up against `store`, returning `(clicked_node, dirty)`.
+    /// Releases the mouse over `target` directly, returning `(clicked_node, change)` (see
+    /// [`Self::pointer_move_in_store`]).
     #[inline]
     pub fn pointer_up_in_store(
         &mut self,
@@ -419,20 +429,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         target: Option<NodeId>,
     ) -> (Option<NodeId>, InteractionChange<'_>) {
         self.bump_interaction_epoch();
-        let (clicked, _) = self
+        let end = self
             .interaction
-            .pointer_up_with(target, |id| store.parent(id));
-        (clicked, self.interaction_change(store))
+            .pointer_up_with(PointerKey::MOUSE, target, |id| store.parent(id));
+        (end.clicked, self.interaction_change(store))
     }
 
-    /// Zero-alloc pointer leave (preserves active capture).
-    #[inline]
-    pub fn pointer_leave_slice(&mut self) -> &[NodeId] {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_leave_slice()
-    }
-
-    /// Zero-alloc pointer leave against `store`, syncing any affected inline paragraphs.
+    /// The pointer left the surface: clears `:hover` (an uncaptured press also drops `:active`).
     #[inline]
     pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
@@ -440,18 +443,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction_change(store)
     }
 
-    /// Zero-alloc pointer cancel (clears capture, active, and hover).
-    #[inline]
-    pub fn pointer_cancel_slice(&mut self) -> &[NodeId] {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_cancel_slice()
-    }
-
-    /// Zero-alloc pointer cancel against `store`, syncing any affected inline paragraphs.
+    /// Cancels every pointer (window blur): ends every pointer and its capture and clears
+    /// `:hover`, `:active` and `:drag-over`.
     #[inline]
     pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
-        let _ = self.interaction.pointer_cancel_slice();
+        let _ = self.interaction.pointer_cancel_all();
         self.interaction_change(store)
     }
 
@@ -475,18 +472,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.bump_interaction_epoch();
         let _ = self.interaction.clear_active_slice();
         self.interaction_change(store)
-    }
-
-    /// Zero-alloc focus update with explicit modality (`Pointer` vs `Keyboard`).
-    #[inline]
-    pub fn set_focus_slice(
-        &mut self,
-        node_id: Option<NodeId>,
-        modality: FocusModality,
-    ) -> &[NodeId] {
-        self.last_focus_transition = None;
-        self.bump_interaction_epoch();
-        self.interaction.set_focus(node_id, modality)
     }
 
     /// Zero-alloc focus update against `store`, syncing any affected inline paragraphs and
@@ -515,59 +500,5 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             *self.interaction.focus_anchor_mut() = anchor;
         }
         self.interaction_change(store)
-    }
-
-    #[inline]
-    pub fn interaction_move(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_move(target)
-    }
-
-    #[inline]
-    pub fn interaction_down(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_down(target)
-    }
-
-    #[inline]
-    pub fn interaction_up(&mut self, target: Option<NodeId>) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_up(target)
-    }
-
-    // Headless dispatch: layout already re-ran inside the scene when needed; there is no
-    // retained scene to resync, so only the dirty nodes are returned.
-    pub fn dispatch_pointer_move(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_move_in_store(store, hit).dirty.to_vec()
-    }
-
-    pub fn dispatch_pointer_leave(&mut self) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_leave()
-    }
-
-    pub fn dispatch_pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_down_in_store(store, hit).dirty.to_vec()
-    }
-
-    pub fn dispatch_pointer_up(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
-        let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_up_in_store(store, hit).1.dirty.to_vec()
-    }
-
-    pub fn dispatch_pointer_cancel(&mut self) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.pointer_cancel_slice().to_vec()
-    }
-
-    pub fn dispatch_focus(
-        &mut self,
-        node_id: Option<NodeId>,
-        modality: FocusModality,
-    ) -> Vec<NodeId> {
-        self.bump_interaction_epoch();
-        self.interaction.set_focus(node_id, modality).to_vec()
     }
 }

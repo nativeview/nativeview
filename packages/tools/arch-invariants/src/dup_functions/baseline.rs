@@ -32,7 +32,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/backends/skia/src/retained/replay/clips.rs", "ActiveClipStack::pop"), ("packages/backends/skia/src/retained/replay/mod.rs", "ReplayStack::pop")],
     &[("packages/backends/skia/src/retained/replay/clips.rs", "ActiveClipStack::push"), ("packages/backends/skia/src/retained/replay/mod.rs", "ReplayStack::push")],
     &[("packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSelectableTextOverlay.swift", "NvMacSelectableTextRepresentable::updateGeometry"), ("packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSelectableTextOverlay.swift", "NvUIKitSelectableTextRepresentable::updateGeometry")],
-    &[("packages/backends/web/src/events/drag.rs", "on_root"), ("packages/backends/web/src/events/pointer.rs", "on_root")],
     &[("packages/backends/web/src/ssr/mod.rs", "SsrDocumentOptions::with_style_nonce"), ("packages/backends/web/src/ssr/streaming.rs", "StreamingDocumentOptions::with_style_nonce")],
     &[("packages/core/abi-macros/src/abi/mod.rs", "HelperAttrs::doc"), ("packages/core/abi-macros/src/parse/attrs.rs", "Attrs::doc")],
     &[("packages/core/abi-macros/src/codec/mod.rs", "derive"), ("packages/core/abi-macros/src/event_enum.rs", "derive"), ("packages/core/abi-macros/src/table/mod.rs", "derive"), ("packages/core/abi-macros/src/word/mod.rs", "derive")],

@@ -9,7 +9,8 @@
 
 use crate::event::{
     DragDropEvent, InteractionEvent, LayoutEvent, NvEvent, NvEventBatch, RawEventBytes,
-    ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
+    ScrollEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS, POINTER_ABI_CONSTS,
+    NvPointerExt, NvPointerSample,
     EVENT_TABLE_ABI_CONSTS,
 };
 use crate::external_frame::{
@@ -19,7 +20,7 @@ use crate::external_frame::{
 };
 use crate::ffi::{
     NvBufferSlice, NvComponentApi, NvDevApi, NvGestureDisposition, NvIntrinsicSize,
-    NvLayoutApi, NvSizeConstraints, NvSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
+    NvLayoutApi, NvPointerApi, NvPointerCaptureRequest, NvSizeConstraints, NvSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
     FFI_ABI_CONSTS,
 };
 use crate::host::{
@@ -27,7 +28,7 @@ use crate::host::{
     HOST_ABI_CONSTS,
 };
 use crate::id::{
-    ArenaOffset, ByteLen, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
+    ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
 use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
@@ -305,6 +306,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
     DRAG_ABI_CONSTS,
+    POINTER_ABI_CONSTS,
     EXTERNAL_FRAME_ABI_CONSTS,
 ]);
 
@@ -317,6 +319,7 @@ const CORE_HANDLE_ALIASES_PRE: &[AbiAliasDescriptor] = &[
 const CORE_HANDLE_ALIASES_POST: &[AbiAliasDescriptor] = &[
     <TimestampUs as NvAliasSchema>::SCHEMA,
     <DurationUs as NvAliasSchema>::SCHEMA,
+    <DurationMs as NvAliasSchema>::SCHEMA,
     <EventId as NvAliasSchema>::SCHEMA,
     <EventFlags as NvAliasSchema>::SCHEMA,
     <ArenaOffset as NvAliasSchema>::SCHEMA,
@@ -369,6 +372,9 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<RawEventBytes as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvEvent as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvEventBatch as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvPointerExt as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvPointerSample as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvPointerCaptureRequest as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvSizeConstraints as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvIntrinsicSize as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvHostCallbacks as NvStructSchema>::SCHEMA),
@@ -390,6 +396,7 @@ const CORE_VTABLES: &[AbiVtableDescriptor] = &[
     <NvDevApi as NvVtableSchema>::SCHEMA,
     <NvHostApi as NvVtableSchema>::SCHEMA,
     <NvDirectHostApi as NvVtableSchema>::SCHEMA,
+    <NvPointerApi as NvVtableSchema>::SCHEMA,
 ];
 
 /// Returns the single-source-of-truth Core C ABI descriptor derived directly from the real

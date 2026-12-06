@@ -5,7 +5,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_engine::ext::input::PointerGeometry;
 use nativeview_store::{NodeId, NodeStore};
 
-use super::LaidOutScene;
+use crate::scene::LaidOutScene;
 use crate::StoreLayoutEngine;
 
 /// [`PointerGeometry`] over [`LaidOutScene::visual_rect_of`].

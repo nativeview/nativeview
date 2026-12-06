@@ -13,13 +13,34 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// dispatch dirtied app state. Zero steady-state allocations.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let app = &mut self.app;
-        self.replica
+        let handled = self
+            .replica
             .backend()
             .layout_tree()
             .scene()
             .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
                 DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
-            })
+            });
+        self.apply_pointer_capture_requests();
+        handled
+    }
+
+    /// The app's W3C `setPointerCapture` / `releasePointerCapture` calls become pending captures
+    /// (applied before each pointer's next sample; invalid ones are dropped).
+    fn apply_pointer_capture_requests(&mut self) {
+        use nativeview_engine::tracker::{PointerCaptureRequest, MAX_ACTIVE_POINTERS};
+        let mut reqs = [PointerCaptureRequest::default(); MAX_ACTIVE_POINTERS];
+        let mut n = 0;
+        self.app.drain_pointer_capture_requests(&mut |r| {
+            if n < reqs.len() {
+                reqs[n] = r;
+                n += 1;
+            }
+        });
+        let (store, backend) = self.replica.store_and_backend_mut();
+        for r in &reqs[..n] {
+            let _ = backend.request_pointer_capture(store, *r);
+        }
     }
 
     /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event

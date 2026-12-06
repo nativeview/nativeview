@@ -1,0 +1,69 @@
+//! winit touch through the core pointer stage: implicit capture per contact, a second finger
+//! never steals `:active` or the `Press`, cancel releases only its own contact, and window blur
+//! cancels every pointer.
+
+use nativeview_abi::{ColorRgba, InteractionEvent, NodeId, SurfaceId};
+use nativeview_backend_skia::InteractionState;
+use nativeview_engine::tracker::{PointerKey, PointerType};
+use nativeview_engine::Viewport;
+
+use super::focus_tests::PointerAndFocusApp;
+use super::TouchPhase::{Cancelled, Ended, Moved, Started};
+use crate::DesktopSession;
+
+fn session() -> DesktopSession<PointerAndFocusApp> {
+    let vp = Viewport { width: 300.0, height: 240.0, scale_factor: 1.0 };
+    let mut s = DesktopSession::new(PointerAndFocusApp::new(), SurfaceId::ROOT, vp, ColorRgba::BLACK, false);
+    s.render_and_rasterize().unwrap();
+    s
+}
+
+fn has(s: &DesktopSession<PointerAndFocusApp>, id: NodeId, ev: InteractionEvent) -> bool {
+    s.app().log.iter().any(|&(n, e, _, _)| n == id && e == ev)
+}
+
+#[test]
+fn touches_capture_implicitly_and_only_the_primary_presses() {
+    let mut s = session();
+    let (n10, n11) = (NodeId::new(10, 0), NodeId::new(11, 0));
+    let (r10, r11) = (s.layout_of(n10).unwrap(), s.layout_of(n11).unwrap());
+    let (x10, y10) = (r10.x + 20.0, r10.y + 15.0);
+    let (x11, y11) = (r11.x + 20.0, r11.y + 15.0);
+
+    s.handle_touch_logical(Started, 7, x10, y10, Some(0.4)).unwrap();
+    let tracker = s.backend().interaction_tracker();
+    assert_eq!(tracker.pointers().capture_of(PointerKey::new(PointerType::Touch, 7)), Some(n10));
+    assert!(s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
+    assert!(!s.backend().interaction_state(n10).contains(InteractionState::HOVER), "no sticky touch hover");
+
+    // A second finger on the slider: its own (declarative) capture, no :active steal.
+    s.handle_touch_logical(Started, 8, x11, y11, None).unwrap();
+    assert_eq!(s.backend().interaction_tracker().pointers().len(), 2);
+    assert!(s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
+    assert!(!s.backend().interaction_state(n11).contains(InteractionState::ACTIVE));
+    s.handle_touch_logical(Moved, 8, 280.0, 230.0, None).unwrap();
+    assert!(s.app().log.iter().any(|&(n, e, cap, bubbles)| n == n11 && e == InteractionEvent::PointerMove && cap && !bubbles));
+
+    // Cancelling finger 8 releases only its capture.
+    s.handle_touch_logical(Cancelled, 8, 280.0, 230.0, None).unwrap();
+    assert!(has(&s, n11, InteractionEvent::PointerCancel));
+    assert_eq!(s.backend().interaction_tracker().pointers().len(), 1);
+
+    s.app_mut().log.clear();
+    s.handle_touch_logical(Ended, 7, x10, y10, None).unwrap();
+    assert!(has(&s, n10, InteractionEvent::PointerUp));
+    assert!(has(&s, n10, InteractionEvent::Press));
+    assert!(s.backend().interaction_tracker().pointers().is_empty());
+}
+
+#[test]
+fn window_blur_cancels_every_touch() {
+    let mut s = session();
+    let n10 = NodeId::new(10, 0);
+    let r10 = s.layout_of(n10).unwrap();
+    s.handle_touch_logical(Started, 1, r10.x + 5.0, r10.y + 5.0, None).unwrap();
+    s.handle_touch_logical(Started, 2, r10.x + 50.0, r10.y + 5.0, None).unwrap();
+    s.handle_window_unfocus().unwrap();
+    assert!(s.backend().interaction_tracker().pointers().is_empty());
+    assert!(!s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
+}

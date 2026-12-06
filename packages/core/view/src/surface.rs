@@ -496,6 +496,16 @@ impl ReactiveSurface {
         self.events.take_unconsumed_key()
     }
 
+    /// Drains the W3C pointer capture requests listeners made during the last
+    /// [`Self::dispatch_events`].
+    #[inline]
+    pub fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
+    ) {
+        self.events.drain_pointer_capture_requests(sink);
+    }
+
     /// Pushes a laid-out [`LayoutRect`] directly to any [`crate::use_node_rect`] observers bound
     /// to `node`.
     #[inline]

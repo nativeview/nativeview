@@ -23,7 +23,10 @@ use nativeview_abi::{EventSet, InteractionEvent, NodeId, ValidatedEvent};
 use crate::LayoutRect;
 
 pub use chain::{InputChain, InputHookId, InputPriority};
-pub use pointer::{annotate_pointer_norms, local_norm, needs_pointer_norms, pointer_norm_owner};
+pub use pointer::{
+    annotate_pointer_norms, capture_owner, has_ancestor_listener, has_direct_listener, local_norm,
+    needs_pointer_norms, pointer_norm_owner,
+};
 
 /// What a hook did with an event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

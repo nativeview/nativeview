@@ -295,13 +295,7 @@ impl EventRegistry {
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
     ) -> (bool, bool, bool) {
-        let mut cx = EventCx::new(
-            ev,
-            target,
-            current_target,
-            &mut self.drag_scratch,
-            &mut self.reentrant_buf,
-        );
+        let mut cx = EventCx::new(ev, target, current_target, self);
         let mut ran_any = false;
         for (scope, handler) in matched {
             if !is_scope_alive(*scope) || is_scope_faulted(*scope) {

@@ -1361,7 +1361,7 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
         skia.pointer_move(&store, x, y);
     };
     let leave_both = |headless: &mut HeadlessBackend, skia: &mut SkiaBackend| {
-        let _ = headless.scene_mut().pointer_leave_slice();
+        let _ = headless.scene_mut().pointer_leave_in_store(&store);
         skia.pointer_leave(&store);
     };
 

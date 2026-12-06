@@ -4,14 +4,15 @@
 use nativeview_abi::{
     slab_ptr, DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice, NvComponentApi,
     NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvGetInterfaceFn, NvHostApi, NvHostCallbacks,
-    NvLayoutApi, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, SurfaceId,
-    ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
-    NV_IFACE_LAYOUT, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
+    NvLayoutApi, NvPointerApi, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure,
+    SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST,
+    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_engine::loader::StagedDylib;
 use std::sync::Arc;
 
+use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{AppWake, HotPatchMsg, NvApp, NvAppModule, WakeBridge};
 
 use crate::builder::RuntimeError;
@@ -68,6 +69,13 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
 
     fn take_unconsumed_key(&mut self) -> bool {
         self.app.take_unconsumed_key()
+    }
+
+    fn drain_pointer_capture_requests(
+        &mut self,
+        sink: &mut dyn FnMut(PointerCaptureRequest),
+    ) {
+        self.app.drain_pointer_capture_requests(sink);
     }
 
     fn poll_async_work(&mut self) -> bool {
@@ -139,6 +147,7 @@ pub struct CAbiAppAdapter {
     dev_api: Option<NvDevApi>,
     host_api: Option<NvHostApi>,
     direct_host_api: Option<NvDirectHostApi>,
+    pointer_api: Option<NvPointerApi>,
     patch_scratch: Vec<u8>,
     /// `NV_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
@@ -213,6 +222,8 @@ impl CAbiAppAdapter {
         // SAFETY: As above.
         let direct_host_api =
             unsafe { query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST) };
+        // SAFETY: As above.
+        let pointer_api = unsafe { query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER) };
 
         // SAFETY: `surface_api.create` returns a freshly allocated opaque app handle or null.
         let handle = unsafe { (surface_api.create)(surface_id) };
@@ -227,6 +238,7 @@ impl CAbiAppAdapter {
             dev_api,
             host_api,
             direct_host_api,
+            pointer_api,
             patch_scratch: Vec::new(),
             close_request: false,
             unconsumed_key: false,
@@ -290,6 +302,13 @@ impl RuntimeApp for CAbiAppAdapter {
 
     fn take_unconsumed_key(&mut self) -> bool {
         std::mem::take(&mut self.unconsumed_key)
+    }
+
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        if let Some(api) = self.pointer_api {
+            // SAFETY: `self.handle` is live and `api` was resolved from the same module.
+            unsafe { nativeview_engine::app::pointer::drain_capture_requests(api, self.handle, sink) };
+        }
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

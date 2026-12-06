@@ -4,6 +4,12 @@
 //!   resolved against the laid-out scene.
 //! - `input_dispatch/escape_close_request`: one unconsumed `Escape` routed to the topmost open
 //!   overlay as a target-only `close`.
+//! - `input_dispatch/raw_pointer_hover_64`: 64 untargeted `RAW_POINTER` mouse moves hit-tested,
+//!   tracked (`:hover`, enter / leave) and resolved by the core (stage 0).
+//! - `input_dispatch/raw_pointer_capture_drag_64`: a raw mouse down on a capturing node, 62 moves
+//!   routed to the capture owner and the up releasing it.
+//! - `input_dispatch/raw_pointer_10_touch_cycle`: 10 touches down → move → up through the
+//!   `PointerTable` (implicit / declarative capture, `isPrimary`).
 //!
 //! Every case asserts 0 heap allocations per warm dispatch.
 
@@ -20,7 +26,8 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nativeview_abi::{
         EventBatchBuf, EventFlags, EventSet, FocusMove, FrameId, InteractionEvent,
-        NV_POINTER_TYPE_MOUSE, SurfaceId, TimestampUs, ValidatedEvent, ValidatedEvents,
+        NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH, SurfaceId, TimestampUs, ValidatedEvent,
+        ValidatedEvents,
     };
     use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds};
     use nativeview_engine::{AppFrame, RuntimeApp, Viewport};
@@ -71,7 +78,7 @@ mod native {
         }
     }
 
-    fn keyframe() -> Vec<u8> {
+    fn keyframe(modal: bool) -> Vec<u8> {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let mut tx = store.tx();
@@ -82,9 +89,18 @@ mod native {
         tx.edit::<Interaction>(TRACK)
             .listeners(EventSet::one(InteractionEvent::PointerDown).with(InteractionEvent::PointerMove))
             .capture_mode(PointerCaptureMode::OnPrimaryDown);
-        tx.edit::<Overlay>(DIALOG)
-            .layer(OverlayLayer::Modal)
-            .options(OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE);
+        if modal {
+            tx.edit::<Overlay>(DIALOG)
+                .layer(OverlayLayer::Modal)
+                .options(OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE);
+        } else {
+            tx.edit::<Interaction>(DIALOG).listeners(
+                EventSet::one(InteractionEvent::PointerEnter)
+                    .with(InteractionEvent::PointerLeave)
+                    .with(InteractionEvent::PointerDown)
+                    .with(InteractionEvent::PointerUp),
+            );
+        }
         tx.set_children(TRACK, &[THUMB]);
         tx.set_children(NodeId::ROOT, &[TRACK, DIALOG]);
         tx.commit_into(&mut changes);
@@ -94,8 +110,12 @@ mod native {
     }
 
     fn runtime() -> SurfaceRuntime {
+        runtime_with(true)
+    }
+
+    fn runtime_with(modal: bool) -> SurfaceRuntime {
         register_core_tables();
-        let app = BenchApp { frame: Some(keyframe()), buf: Vec::new(), close_request: false };
+        let app = BenchApp { frame: Some(keyframe(modal)), buf: Vec::new(), close_request: false };
         let mut rt = RuntimeBuilder::new()
             .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
             .app(Box::new(app))
@@ -134,6 +154,50 @@ mod native {
             );
         }
         case(c, &mut rt, "pointer_moves_64", &moves);
+
+        // Rank 5 P5a: untargeted raw samples resolved by the core (no modal: the scene is live).
+        let mut rt_raw = runtime_with(false);
+        let raw = |buf: &mut EventBatchBuf, kind, ty, id, x: f32, y: f32, buttons| {
+            buf.push_pointer_raw(SurfaceId::ROOT, ts, kind, x, y, id, buttons, ty, EventFlags::EMPTY);
+        };
+        // TRACK spans y 0..40, DIALOG y 40..240: the hover path crosses between them.
+        let mut hover = EventBatchBuf::new();
+        for i in 0..64 {
+            raw(&mut hover, InteractionEvent::PointerMove, NV_POINTER_TYPE_MOUSE, 1, 10.0, (i % 16) as f32 * 6.0, 0);
+        }
+        case(c, &mut rt_raw, "raw_pointer_hover_64", &hover);
+
+        let mut drag = EventBatchBuf::new();
+        raw(&mut drag, InteractionEvent::PointerDown, NV_POINTER_TYPE_MOUSE, 1, 10.0, 10.0, 1);
+        for i in 0..62 {
+            raw(&mut drag, InteractionEvent::PointerMove, NV_POINTER_TYPE_MOUSE, 1, 10.0 + i as f32, 10.0 + i as f32, 1);
+        }
+        raw(&mut drag, InteractionEvent::PointerUp, NV_POINTER_TYPE_MOUSE, 1, 80.0, 80.0, 0);
+        let outcome = rt_raw.dispatch_events_with_outcome(drag.as_validated()).expect("drag pre-check");
+        assert!(
+            outcome.pointer.contains(nativeview_layout::PointerOutcomeFlags::CLAIMED),
+            "raw_pointer_capture_drag_64 must actually capture: {:?}",
+            outcome.pointer
+        );
+        case(c, &mut rt_raw, "raw_pointer_capture_drag_64", &drag);
+
+        let mut touches = EventBatchBuf::new();
+        for id in 0..10u32 {
+            raw(&mut touches, InteractionEvent::PointerDown, NV_POINTER_TYPE_TOUCH, id + 2, 10.0 + id as f32 * 20.0, 20.0 + (id % 2) as f32 * 60.0, 1);
+        }
+        for id in 0..10u32 {
+            raw(&mut touches, InteractionEvent::PointerMove, NV_POINTER_TYPE_TOUCH, id + 2, 15.0 + id as f32 * 20.0, 25.0 + (id % 2) as f32 * 60.0, 1);
+        }
+        for id in 0..10u32 {
+            raw(&mut touches, InteractionEvent::PointerUp, NV_POINTER_TYPE_TOUCH, id + 2, 15.0 + id as f32 * 20.0, 25.0 + (id % 2) as f32 * 60.0, 0);
+        }
+        let outcome = rt_raw.dispatch_events_with_outcome(touches.as_validated()).expect("touch pre-check");
+        assert!(
+            !outcome.pointer.contains(nativeview_layout::PointerOutcomeFlags::REFUSED),
+            "10 touches fit the PointerTable: {:?}",
+            outcome.pointer
+        );
+        case(c, &mut rt_raw, "raw_pointer_10_touch_cycle", &touches);
 
         let mut escape = EventBatchBuf::new();
         escape.push_key_down(SurfaceId::ROOT, NodeId::ROOT, ts, "Escape", "Escape", EventFlags::EMPTY, 27);

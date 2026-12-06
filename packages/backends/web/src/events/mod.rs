@@ -8,6 +8,7 @@ pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(test)] mod keys_tests;
 #[cfg(target_arch = "wasm32")] pub mod native;
 #[cfg(all(not(target_arch = "wasm32"), test))] pub(crate) mod native;
+#[cfg(any(target_arch = "wasm32", test))] pub(crate) mod capture_slots;
 #[cfg(target_arch = "wasm32")] pub(crate) mod pointer;
 pub mod replay;
 mod state;
