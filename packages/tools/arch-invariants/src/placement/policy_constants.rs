@@ -66,25 +66,11 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/modules/svg/windows/include/nv/svg/windows/adaptive_card.hpp",
-        name: "VIDEO_MAX_URI_BYTES",
+        path: "packages/backends/windows/NvWinHostWindowPointer.cpp",
+        name: "MOUSE_DRAG_SLOP_PX",
         count: 1,
         retired_by: None,
-        why: "Adaptive Cards 1.5 inline SVG data-URI byte budget (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
-    },
-    PolicyConstantException {
-        path: "packages/modules/widgets/android/src/main/java/io/github/nativeview/modules/widgets/WidgetPrimitiveLowering.java",
-        name: "FLYOUT_ANCHOR_GAP_PX",
-        count: 1,
-        retired_by: None,
-        why: "Android AppWidget quantized spacer bucket midpoint (6 dp between 4 dp and 8 dp XML layouts), unrelated to desktop flyout anchor gap",
-    },
-    PolicyConstantException {
-        path: "packages/modules/widgets/windows/include/nv/widgets/windows/detail/emitter_helpers.hpp",
-        name: "VIDEO_MAX_URI_BYTES",
-        count: 1,
-        retired_by: None,
-        why: "Windows Adaptive Cards 1.5 inline SVG data-URI cap on nv.image (8 KiB, docs/design/widgets.md §3.3), unrelated to video playback URI cap",
+        why: "reports the OS value through NvGestureSettings: half the Win32 SM_CXDRAG rectangle (centered on the press), not a copy of the policy default",
     },
 ];
 
