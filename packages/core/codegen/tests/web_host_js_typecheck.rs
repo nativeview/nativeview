@@ -103,7 +103,7 @@ fn stage_module(dir: &Path, cap: &str, module: &Path, files: &[(String, String)]
         .unwrap_or_else(|e| panic!("{cap}: web host without src/spec.rs: {e}"));
     let spec = parse_hybrid_rust_spec(&spec_src).unwrap_or_else(|e| panic!("{cap}: parse spec: {e}"));
     let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
-    for file in ts.files() {
+    for file in &ts.files {
         // Regression: surface-only signatures once rendered as `capabilities(surface: bigint, )`.
         assert!(!file.content.contains(", )"), "{cap}: dangling comma in generated TS signature");
     }
