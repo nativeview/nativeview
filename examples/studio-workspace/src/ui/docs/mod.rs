@@ -322,9 +322,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
 #[component]
 fn DocsFileActions() -> impl View {
     #[cfg(not(feature = "filesystem"))]
-    {
-        ()
-    }
+    {}
     #[cfg(feature = "filesystem")]
     {
         let store = use_studio();
