@@ -76,6 +76,7 @@ nativeview-backend-skia-desktop = { workspace = true, features = ["skia-vulkan"]
 [dev-dependencies]
 nativeview-app = { workspace = true }
 nativeview-canvas = { workspace = true }
+nativeview-host-conformance = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }

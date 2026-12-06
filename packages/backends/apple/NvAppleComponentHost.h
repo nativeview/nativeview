@@ -127,12 +127,17 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (BOOL)hasOpenModalOverlay;
 /// The overlay the runtime closes for an unconsumed `Escape` / `GoBack` (0: none).
 - (uint32_t)closeRequestTargetNodeId;
-/// Forwards a DOWN (`down`; `repeat` for auto-repeat) or UP of close-request key `key` (`Escape` /
-/// `GoBack`) as a plain key to the focused node, else the root, like any key: the runtime sends
-/// `close` for an unconsumed first DOWN ([INV:close-request-single-path]). Returns whether the
-/// event is consumed: decided on the press's first DOWN (an open overlay owns the close request)
-/// and kept for its repeats and UP. Other keys are not forwarded and never consumed.
-- (BOOL)forwardCloseKey:(NSString *)key down:(BOOL)down repeat:(BOOL)repeat;
+/// Forwards a key DOWN (`down`; `NV_EVENT_FLAG_MOD_REPEAT` in `flags` for auto-repeat) or UP to
+/// the focused node, else the root: W3C `key` / `code`, the platform `keyCode` and modifier
+/// `flags`. For a close-request key (`Escape` / `GoBack`) the runtime sends `close` on an
+/// unconsumed first DOWN ([INV:close-request-single-path]) and the result says whether the press
+/// is consumed: decided on its first DOWN (an open overlay owns the close request) and kept for
+/// its repeats and UP. Other keys are never consumed.
+- (BOOL)forwardKey:(NSString *)key
+              code:(nullable NSString *)code
+           keyCode:(uint32_t)keyCode
+             flags:(uint32_t)flags
+              down:(BOOL)down;
 /// One whole press of `key` (DOWN then UP), for platform actions without key events
 /// (`cancelOperation:`); returns whether it is consumed.
 - (BOOL)forwardCloseKeyPress:(NSString *)key;

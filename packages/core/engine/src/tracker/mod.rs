@@ -39,6 +39,9 @@ pub struct InteractionTracker {
     active_chain: Vec<NodeId>,
     /// The primary pointer whose press owns `active_chain`.
     active_key: Option<PointerKey>,
+    /// The press went down inside a disabled node or container: it activates nothing (HTML
+    /// disabled controls dispatch no click, not even to an enabled ancestor).
+    active_blocked: bool,
     /// Leaf-to-root `:drag-over` ancestor chain (zero recomposition on drag hover).
     drag_over_chain: Vec<NodeId>,
     /// Active pointers and their capture.

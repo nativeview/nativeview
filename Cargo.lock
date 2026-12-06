@@ -2801,6 +2801,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-golden",
  "nativeview-hash",
+ "nativeview-host-conformance",
  "nativeview-layout",
  "nativeview-layout-yoga",
  "nativeview-progress-schema",
@@ -3676,6 +3677,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-host-conformance"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+]
+
+[[package]]
 name = "nativeview-host-fixtures"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -4334,6 +4346,7 @@ dependencies = [
  "nativeview-filesystem",
  "nativeview-gauge-skia",
  "nativeview-haptics",
+ "nativeview-host-conformance",
  "nativeview-host-services",
  "nativeview-image-skia",
  "nativeview-inspector-skia",
@@ -5217,6 +5230,7 @@ dependencies = [
  "nativeview-filesystem",
  "nativeview-gauge",
  "nativeview-haptics",
+ "nativeview-host-conformance",
  "nativeview-image",
  "nativeview-layout",
  "nativeview-linking",

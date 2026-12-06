@@ -46,6 +46,9 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 /// Node of this view, for views the reconciler does not key by node (scroll document views).
 @property (nonatomic, assign) uint32_t nvNodeId;
 #endif
+/// The node takes keyboard focus (an enabled focusable, tab stop or press target): on macOS the
+/// view accepts first responder and joins the key-view loop, so its keys reach the runtime.
+@property (nonatomic, assign) BOOL nvFocusable;
 @end
 
 /// Shared iOS & macOS view hosting one runtime surface through `NvAppleComponentHost`.

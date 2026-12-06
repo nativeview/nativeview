@@ -1,6 +1,7 @@
 //! `nv codegen` — host ABI data, hybrid FFI specs, React Native import, and multi-target export.
 
 mod linking_contract;
+mod host_conformance;
 mod top_layer;
 
 use std::path::{Path, PathBuf};
@@ -370,6 +371,10 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_code
     files.extend(
         nativeview_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
+    );
+    files.extend(
+        nativeview_codegen::generate_host_conformance_files(&host_conformance::host_conformance_vectors())
+            .map_err(|e| format!("host conformance codegen failed: {e}"))?,
     );
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;

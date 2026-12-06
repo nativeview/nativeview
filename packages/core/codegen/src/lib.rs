@@ -74,6 +74,9 @@ pub use direct_specs::{
     discover_module_layouts_in, generate_direct_spec_host_files,
 };
 pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
+pub use abi::host_conformance::{
+    ConformanceCase, ConformanceCheck, HostConformanceVectors, generate_host_conformance_files,
+};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use targets::export_common::{
     export_lib_stem, ios_core_framework_name, nitro_ios_anchor_fn, rn_codegen_spec_name,

@@ -1,0 +1,140 @@
+// The GTK runner of the host conformance spec ([INV:host-conformance-single-source]): a
+// `ScriptedApp` replays each case's `NV02` frames into a presented `NvGtkHost`; the probe reads
+// widget geometry, `gtk_widget_pick`, the click-gesture path, GDK key handling, the widget's
+// accessible semantics and a GSK render of the whole surface.
+#include "gtk_test_helpers.hpp"
+#include "NvGtkComponent.hpp"
+#include "NvGtkInternal.hpp"
+
+#include <nv/host/testing/host_conformance.generated.hpp>
+
+#include <gdk/gdkkeysyms.h>
+
+namespace {
+
+using namespace nv::gtk;
+using namespace nv::gtk::test;
+namespace conf = nv::host::conformance;
+
+guint keyval_of(std::string_view key) {
+  if (key.size() == 1u) return gdk_unicode_to_keyval(static_cast<guint32>(static_cast<unsigned char>(key[0])));
+  if (key == "Enter") return GDK_KEY_Return;
+  std::string name(key.starts_with("Arrow") ? key.substr(5) : key);
+  return gdk_keyval_from_name(name.c_str());
+}
+
+/// Runs the main loop across a few frame-clock ticks, so a new frame's widgets are laid out
+/// (allocated) and painted before the probe reads them.
+void settle() {
+  for (int i = 0; i < 40; ++i) {
+    while (g_main_context_iteration(nullptr, FALSE)) {
+    }
+    g_usleep(2000);
+  }
+}
+
+class GtkProbe final : public conf::Probe {
+ public:
+  explicit GtkProbe(const conf::Case& c) : width_(c.width), height_(c.height) {}
+  ~GtkProbe() override {
+    if (window_ != nullptr) gtk_window_destroy(GTK_WINDOW(window_));
+    spin();
+  }
+
+  void deliver(std::span<const uint8_t> frame) override {
+    app_.serve(frame);
+    if (window_ == nullptr) {
+      NV_CHECK(host_.attach_interface(&ScriptedApp::get_interface));
+      window_ = present(host_, static_cast<int>(width_), static_cast<int>(height_));
+      host_.set_surface_size(width_, height_, 1.0f);
+    } else {
+      flush(host_);
+    }
+    settle();
+  }
+
+  std::optional<conf::Rect> frame(uint32_t node) override {
+    GtkWidget* w = host_.widget_for_node_id(node);
+    if (w == nullptr || !gtk_widget_is_visible(w)) return std::nullopt;
+    graphene_point_t in = GRAPHENE_POINT_INIT(0.0f, 0.0f), out{};
+    if (!gtk_widget_compute_point(w, host_.host_widget(), &in, &out)) return std::nullopt;
+    return conf::Rect{out.x, out.y, float(gtk_widget_get_width(w)), float(gtk_widget_get_height(w))};
+  }
+
+  uint32_t hit(float x, float y) override {
+    const GtkNodeView* v = gtk_internal::view_at_or_above(gtk_widget_pick(host_.host_widget(), x, y, GTK_PICK_DEFAULT));
+    return v != nullptr ? v->id : 0u;
+  }
+
+  // The native path: the host's capture gesture (top layer), then the nearest click gesture
+  // above the picked widget, releasing at the widget-local point.
+  void click(float x, float y) override {
+    (void)host_.press_top_layer(x, y);
+    GtkWidget* picked = gtk_widget_pick(host_.host_widget(), x, y, GTK_PICK_DEFAULT);
+    for (GtkNodeView* v = gtk_internal::view_at_or_above(picked); v != nullptr;
+         v = gtk_internal::view_at_or_above(gtk_widget_get_parent(v->widget))) {
+      if (v->click == nullptr) continue;
+      graphene_point_t in = GRAPHENE_POINT_INIT(x, y), local{};
+      (void)gtk_widget_compute_point(host_.host_widget(), v->widget, &in, &local);
+      (void)host_.simulate_press(v->id, local.x, local.y);
+      break;
+    }
+    settle();
+  }
+
+  void key(uint32_t node, std::string_view key) override {
+    NV_CHECK(host_.set_focused_node(node));
+    const guint kv = keyval_of(key);
+    (void)host_.handle_gdk_key(true, kv, 0u, GdkModifierType{});
+    (void)host_.handle_gdk_key(false, kv, 0u, GdkModifierType{});
+    spin();
+  }
+
+  std::vector<conf::Event> take_events() override { return app_.take_interaction_events<conf::Event>(); }
+
+  std::optional<conf::A11y> a11y(uint32_t node) override {
+    const auto sem = host_.accessibility_info_for_node_id(node);
+    if (!sem || sem->hidden) return std::nullopt;
+    for (uint32_t role = 0u; role < 256u; ++role) {
+      if (aria_role_to_gtk(static_cast<uint8_t>(role)) == sem->role && sem->role != GTK_ACCESSIBLE_ROLE_GENERIC) {
+        return conf::A11y{static_cast<uint8_t>(role), sem->label};
+      }
+    }
+    return conf::A11y{0xFFu, sem->label};
+  }
+
+  std::optional<uint32_t> pixel(float x, float y) override {
+    const int w = static_cast<int>(width_), h = static_cast<int>(height_);
+    GdkPaintable* paintable = gtk_widget_paintable_new(host_.host_widget());
+    GtkSnapshot* snap = gtk_snapshot_new();
+    gdk_paintable_snapshot(paintable, snap, w, h);
+    GskRenderNode* node = gtk_snapshot_free_to_node(snap);
+    g_object_unref(paintable);
+    if (node == nullptr) return std::nullopt;
+    cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t* cr = cairo_create(s);
+    gsk_render_node_draw(node, cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(s);
+    gsk_render_node_unref(node);
+    const auto* row = cairo_image_surface_get_data(s) + int(y) * cairo_image_surface_get_stride(s);
+    const uint32_t argb = *reinterpret_cast<const uint32_t*>(row + int(x) * 4);
+    cairo_surface_destroy(s);
+    const uint32_t a = argb >> 24u;
+    const auto un = [a](uint32_t c) { return a == 0u ? 0u : c * 255u / a; };
+    return un((argb >> 16u) & 0xFFu) << 24u | un((argb >> 8u) & 0xFFu) << 16u | un(argb & 0xFFu) << 8u | a;
+  }
+
+ private:
+  float width_, height_;
+  ScriptedApp app_;  // outlives the host's runtime surface
+  NvGtkHost host_;
+  GtkWidget* window_ = nullptr;
+};
+
+}  // namespace
+
+void nv_test_gtk_conformance() {
+  const conf::Report report = conf::run("gtk", [](const conf::Case& c) { return std::make_unique<GtkProbe>(c); });
+  NV_CHECK(report.print("gtk"));
+}

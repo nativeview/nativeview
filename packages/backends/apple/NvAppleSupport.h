@@ -69,6 +69,7 @@ struct NodeSemantics {
   std::string value;
   bool has_explicit_value{false};
   bool disabled{false};
+  bool focusable{false};
   bool hidden{false};
   bool modal{false};
 };

@@ -162,14 +162,17 @@ int main() {
     // `close`.
     NSString *const esc = @(nv::host::CLOSE_KEY_ESCAPE.data());
     NSString *const back = @(nv::host::CLOSE_KEY_GO_BACK.data());
-    CHECK(![host forwardCloseKey:esc down:YES repeat:NO] && ![host forwardCloseKey:esc down:NO repeat:NO]);
+    const auto key = [&](NSString *k, bool down, uint32_t flags = 0u) {
+      return [host forwardKey:k code:nil keyCode:0u flags:flags down:down ? YES : NO];
+    };
+    CHECK(!key(esc, true) && !key(esc, false));
     CHECK([host submitNv02Frame:overlay_scene(3u, kModal | NV_OVERLAY_FLAGS_CLOSE_ON_ESCAPE, NV_OVERLAY_LAYER_MODAL)]);
     CHECK(host.closeRequestTargetNodeId == kOverlay);
-    CHECK(![host forwardCloseKey:esc down:NO repeat:NO]);  // a lone UP: its DOWN went elsewhere
-    CHECK([host forwardCloseKey:esc down:YES repeat:NO] && [host forwardCloseKey:esc down:YES repeat:YES]);
-    CHECK([host forwardCloseKey:esc down:NO repeat:NO] && ![host forwardCloseKey:esc down:NO repeat:NO]);
+    CHECK(!key(esc, false));  // a lone UP: its DOWN went elsewhere
+    CHECK(key(esc, true) && key(esc, true, NV_EVENT_FLAG_MOD_REPEAT));
+    CHECK(key(esc, false) && !key(esc, false));
     CHECK([host forwardCloseKeyPress:back]);
-    CHECK(![host forwardCloseKey:@"Enter" down:YES repeat:NO]);
+    CHECK(!key(@"Enter", true) && !key(@"Enter", false));  // forwarded, never consumed
 
     // An alert modal (no light dismiss) still swallows outside presses.
     CHECK([host submitNv02Frame:overlay_scene(4u, kModal & ~NV_OVERLAY_FLAGS_LIGHT_DISMISS, NV_OVERLAY_LAYER_MODAL)]);

@@ -1,0 +1,17 @@
+[package]
+name = "nativeview-host-conformance"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Host conformance spec: NV02 scene cases, reference-computed observations, and the probe runner every host suite runs"
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-layout = { workspace = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+
+[lints]
+workspace = true

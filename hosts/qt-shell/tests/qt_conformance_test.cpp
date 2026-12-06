@@ -1,0 +1,132 @@
+// The Qt Widgets runner of the host conformance spec ([INV:host-conformance-single-source]): a
+// `ScriptedApp` replays each case's `NV02` frames into a shown `NvQtWidget`; the probe reads
+// widget geometry, `QWidget::childAt`, synthesized mouse / key events, the widget's
+// `QAccessibleInterface` and an offscreen `QWidget::render`.
+#include "qt_test_helpers.hpp"
+
+#include "NvQtSemantics.hpp"
+#include "NvQtWidget.hpp"
+
+#include <nv/host/testing/host_conformance.generated.hpp>
+
+#include <QAccessible>
+#include <QKeyEvent>
+
+#include <memory>
+
+namespace {
+
+using namespace nv::qt;
+using namespace nv::qt::test;
+namespace conf = nv::host::conformance;
+
+/// The Qt key and text of a W3C `KeyboardEvent.key` value.
+std::pair<Qt::Key, QString> qt_key(std::string_view key) {
+  if (key.size() == 1u) {
+    const QChar ch = QChar::fromLatin1(key[0]);
+    return {static_cast<Qt::Key>(ch.toUpper().unicode()), QString(ch)};
+  }
+  if (key == "Enter") return {Qt::Key_Return, QStringLiteral("\r")};
+  if (key == "Escape") return {Qt::Key_Escape, {}};
+  if (key == "Tab") return {Qt::Key_Tab, QStringLiteral("\t")};
+  if (key == "ArrowUp") return {Qt::Key_Up, {}};
+  if (key == "ArrowDown") return {Qt::Key_Down, {}};
+  if (key == "ArrowLeft") return {Qt::Key_Left, {}};
+  if (key == "ArrowRight") return {Qt::Key_Right, {}};
+  NV_CHECK(!"key outside the conformance key set");
+  return {Qt::Key_unknown, {}};
+}
+
+class QtProbe final : public conf::Probe {
+ public:
+  explicit QtProbe(const conf::Case& c)
+      : widget_(std::make_unique<NvQtWidget>(QtHostConfig{.surface_id = 1u, .width = c.width, .height = c.height})) {
+    widget_->resize(static_cast<int>(c.width), static_cast<int>(c.height));
+  }
+  ~QtProbe() override {
+    widget_.reset();
+    spin();
+  }
+
+  void deliver(std::span<const uint8_t> frame) override {
+    app_.serve(frame);
+    if (!attached_) {
+      NV_CHECK(widget_->host().attach_interface(&ScriptedApp::get_interface));
+      widget_->show();
+      attached_ = true;
+    } else {
+      flush(widget_->host());
+    }
+    spin();
+  }
+
+  std::optional<conf::Rect> frame(uint32_t node) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    if (w == nullptr || w == widget_.get() || !w->isVisibleTo(widget_.get())) return std::nullopt;
+    const QPoint at = w->mapTo(widget_.get(), QPoint(0, 0));
+    return conf::Rect{float(at.x()), float(at.y()), float(w->width()), float(w->height())};
+  }
+
+  uint32_t hit(float x, float y) override { return node_at(widget_->childAt(QPoint(int(x), int(y)))); }
+
+  // Real mouse events at the deepest widget under the point; unaccepted events propagate to
+  // the parents as on screen.
+  void click(float x, float y) override {
+    QWidget* target = widget_->childAt(QPoint(int(x), int(y)));
+    if (target == nullptr) target = widget_.get();
+    nv::qt::test::click(target, target->mapFrom(widget_.get(), QPointF(x, y)));
+    spin();
+  }
+
+  void key(uint32_t node, std::string_view key) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    NV_CHECK(w != nullptr);
+    w->setFocus(Qt::OtherFocusReason);
+    const auto [code, text] = qt_key(key);
+    QKeyEvent down(QEvent::KeyPress, code, Qt::NoModifier, text);
+    QKeyEvent up(QEvent::KeyRelease, code, Qt::NoModifier, text);
+    QApplication::sendEvent(w, &down);
+    QApplication::sendEvent(w, &up);
+    spin();
+  }
+
+  std::vector<conf::Event> take_events() override { return app_.take_interaction_events<conf::Event>(); }
+
+  // What assistive technology reads: the widget's `QAccessibleInterface`.
+  std::optional<conf::A11y> a11y(uint32_t node) override {
+    QWidget* w = widget_->nativeWidgetForNodeId(node);
+    if (w == nullptr || !w->isVisibleTo(widget_.get())) return std::nullopt;
+    QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(w);
+    if (iface == nullptr || iface->state().invisible) return std::nullopt;
+    const std::string label = iface->text(QAccessible::Name).toStdString();
+    const QAccessible::Role role = iface->role();
+    for (uint32_t aria = 0u; aria < 256u && role != QAccessible::Grouping; ++aria) {
+      if (qt_role(static_cast<uint8_t>(aria)) == role) return conf::A11y{static_cast<uint8_t>(aria), label};
+    }
+    return conf::A11y{0xFFu, label};
+  }
+
+  std::optional<uint32_t> pixel(float x, float y) override {
+    const QColor c = nv::qt::test::pixel(render(widget_.get()), int(x), int(y));
+    return uint32_t(c.red()) << 24u | uint32_t(c.green()) << 16u | uint32_t(c.blue()) << 8u | uint32_t(c.alpha());
+  }
+
+ private:
+  uint32_t node_at(const QWidget* w) const {
+    for (; w != nullptr && w != widget_.get(); w = w->parentWidget()) {
+      if (const uint32_t id = widget_->nodeIdForNativeWidget(w); id != 0u) return id;
+    }
+    return 0u;
+  }
+
+  ScriptedApp app_;  // outlives the host's runtime surface
+  std::unique_ptr<NvQtWidget> widget_;
+  bool attached_ = false;
+};
+
+}  // namespace
+
+void nv_test_qt_conformance() {
+  const conf::Report report = conf::run("qt", [](const conf::Case& c) { return std::make_unique<QtProbe>(c); });
+  NV_CHECK(report.print("qt"));
+}

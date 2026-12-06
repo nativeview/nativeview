@@ -399,6 +399,16 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     self.host_services.request_frame_wake();
                 }
             }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let Some(sw) = self.windows.get_mut(&window_id) else {
+                    return;
+                };
+                match sw.session.handle_keyboard_release(&event.logical_key, event.physical_key, sw.modifiers) {
+                    Ok(true) => sw.request_redraw(),
+                    Ok(false) => {}
+                    Err(err) => eprintln!("[nativeview-backend-skia-desktop] key up dispatch error: {err}"),
+                }
+            }
             WindowEvent::Ime(ime) => {
                 self.flush_pending_input(window_id, true);
                 let mut reschedule = false;

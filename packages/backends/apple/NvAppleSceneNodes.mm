@@ -108,6 +108,8 @@ NodeView node_view(const NodeData &n) {
     else if (*role != NV_ARIA_ROLE_BUTTON || v.kind == NodeKind::Container) a.role = role_for_aria(*role);
   }
   a.disabled = a.disabled || n.interaction.disabled;
+  a.focusable = !a.disabled && (n.interaction.focusable || v.interactive ||
+                                (n.interaction.tab_index.has_value() && *n.interaction.tab_index >= 0));
 
   if (n.a11y.present) {
     if (!n.a11y.label.empty()) {

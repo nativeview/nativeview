@@ -175,14 +175,16 @@ impl InteractionTracker {
                 self.active_chain.push(id);
             }
         }
+        self.active_blocked = self.active_chain.len() != chain.len();
         self.active_key = Some(key);
         let _ = self.finalize_dirty();
         Ok(true)
     }
 
     /// Ends `key` on release over `target` (zero-alloc steady state), releasing only its own
-    /// capture. A primary pointer clears `:active` and reports the click target; a hover-capable
-    /// primary moves `:hover` to `target`.
+    /// capture. A primary pointer clears `:active` and reports the click target (none when the
+    /// press or the release lies inside a disabled node or container); a hover-capable primary
+    /// moves `:hover` to `target`.
     pub fn pointer_up_with(
         &mut self,
         key: PointerKey,
@@ -200,7 +202,8 @@ impl InteractionTracker {
         self.build_chain(target, parent_of);
         self.snapshot_pointer_candidates();
         let owns_active = self.active_key == Some(key);
-        let clicked = owns_active
+        let released_in_disabled = self.next_chain_scratch.iter().any(|id| self.disabled.contains(id));
+        let clicked = (owns_active && !self.active_blocked && !released_in_disabled)
             .then(|| {
                 self.active_chain
                     .iter()

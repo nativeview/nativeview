@@ -24,6 +24,7 @@ toml = "1"
 nativeview-xtask = { path = "../xtask" }
 nativeview-test-support = { workspace = true }
 nativeview-golden = { workspace = true }
+nativeview-host-conformance = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-engine = { workspace = true }

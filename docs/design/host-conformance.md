@@ -116,6 +116,7 @@ Every deleted assertion maps to a case here; a row without a case keeps its test
 
 | Host | Old test (deleted or trimmed) | Case(s) | Notes |
 |---|---|---|---|
+| skia-shell | `src/window/tests.rs` `hit_test_click_dispatches_press_and_rerenders_pixels` (deleted) | `input/click_press`, `paint/solid_backgrounds` | click outside → nothing, click → `Press`, button pixel before and after the app's next frame; strengthened: repeated presses, a non-pressable box, the same checks on every host |
 
 ## 7. [INV:host-conformance-single-source]
 

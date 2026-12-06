@@ -93,13 +93,39 @@ impl<A: DesktopApp> DesktopSession<A> {
             flags |= EventFlags::IN_TEXT_INPUT;
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
-        self.write_key_down(&mut batch, key, code, flags);
+        self.write_key(&mut batch, false, key, code, flags);
         self.dispatch_key_down(batch)
     }
 
-    /// Writes one key down targeting the focused node's nearest key listener (or `ROOT`) into
-    /// `batch` (cleared first).
-    fn write_key_down(&self, batch: &mut EventBatchBuf, key: &str, code: &str, flags: EventFlags) {
+    /// Dispatches a `KeyUp` to the target a key down would take (the focused node's nearest key
+    /// listener, or `ROOT`), so apps see every press end like on the native hosts.
+    pub fn handle_keyup(&mut self, key: &str, code: &str, modifiers: ModifiersState) -> Result<bool, DesktopHostError> {
+        let flags = EventFlags::from_modifiers(
+            modifiers.super_key(),
+            modifiers.control_key(),
+            modifiers.shift_key(),
+            modifiers.alt_key(),
+            false,
+        );
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        self.write_key(&mut batch, true, key, code, flags);
+        self.dispatch_key_down(batch)
+    }
+
+    /// [`Self::handle_keyup`] for a `winit` key release.
+    pub fn handle_keyboard_release(
+        &mut self,
+        key: &Key,
+        physical: PhysicalKey,
+        modifiers: ModifiersState,
+    ) -> Result<bool, DesktopHostError> {
+        let key_str = winit_key_str(key).unwrap_or("");
+        self.handle_keyup(key_str, winit_physical_key_code(physical), modifiers)
+    }
+
+    /// Writes one key down (or `up`) targeting the focused node's nearest key listener (or
+    /// `ROOT`) into `batch` (cleared first).
+    fn write_key(&self, batch: &mut EventBatchBuf, up: bool, key: &str, code: &str, flags: EventFlags) {
         let node_id = match self.replica.backend().focused_node() {
             Some(focused) if self.replica.store().is_connected(focused) => {
                 find_keydown_target_from(self.replica.store(), focused)
@@ -107,10 +133,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             _ => ROOT_NODE_ID,
         };
         batch.clear();
-        batch.push_key_down(self.surface_id, node_id, TimestampUs(now_us()), key, code, flags, 0);
+        let ts = TimestampUs(now_us());
+        if up {
+            batch.push_key_up(self.surface_id, node_id, ts, key, code, flags, 0);
+        } else {
+            batch.push_key_down(self.surface_id, node_id, ts, key, code, flags, 0);
+        }
     }
 
-    /// Dispatches the key down [`Self::write_key_down`] wrote (none without a key or code) and
+    /// Dispatches the key event [`Self::write_key`] wrote (none without a key or code) and
     /// renders when it was handled; `batch` becomes the scratch batch again.
     fn dispatch_key_down(&mut self, batch: EventBatchBuf) -> Result<bool, DesktopHostError> {
         let handled = batch
@@ -249,7 +280,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         // One key down: the interceptors read it, and the app gets it when they pass it on and
         // no editable control is focused (one encode, one clock read, as without interceptors).
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
-        self.write_key_down(&mut batch, key_str, code, flags);
+        self.write_key(&mut batch, false, key_str, code, flags);
         let routed = batch.as_validated().get(0).and_then(|ev| self.intercept_key_down(&ev));
         if let Some(routed) = routed {
             self.event_batch_scratch = batch;

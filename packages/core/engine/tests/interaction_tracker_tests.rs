@@ -202,3 +202,30 @@ fn cancel_all_clears_every_pointer_hover_active_and_drag_over() {
     assert_eq!(t.exited(), &[a]);
     assert_eq!(t.drag_exited(), &[b]);
 }
+
+/// A press inside a disabled node or container activates nothing: not the node, and not its
+/// enabled ancestor (HTML disabled controls dispatch no click; host conformance
+/// `input/disabled_press`). Releasing into a disabled node cancels the press too.
+#[test]
+fn disabled_node_or_container_blocks_the_press_on_every_ancestor() {
+    let (root, group, button) = (NodeId::new(1, 0), NodeId::new(2, 0), NodeId::new(3, 0));
+    let parent = move |n: NodeId| match n.index() {
+        3 => Some(group),
+        2 => Some(root),
+        _ => None,
+    };
+    let press = |t: &mut InteractionTracker, at: NodeId, up: NodeId| {
+        t.pointer_down_with(MOUSE, [0.0, 0.0], TimestampUs(1), Some(at), parent).expect("primary");
+        t.pointer_up_with(MOUSE, Some(up), parent).clicked
+    };
+    let mut t = InteractionTracker::new();
+    assert_eq!(press(&mut t, button, button), Some(button));
+    let _ = t.set_disabled_slice(button, true);
+    assert_eq!(press(&mut t, button, button), None, "a disabled button presses no ancestor");
+    let _ = t.set_disabled_slice(button, false);
+    let _ = t.set_disabled_slice(group, true);
+    assert_eq!(press(&mut t, button, button), None, "a disabled container disables its content");
+    assert_eq!(press(&mut t, root, button), None, "releasing into a disabled container cancels");
+    let _ = t.set_disabled_slice(group, false);
+    assert_eq!(press(&mut t, button, button), Some(button));
+}

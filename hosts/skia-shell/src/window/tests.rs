@@ -161,41 +161,6 @@ impl DesktopApp for MockCounterApp {
 }
 
 #[test]
-fn hit_test_click_dispatches_press_and_rerenders_pixels() {
-    let viewport = Viewport {
-        width: 300.0,
-        height: 200.0,
-        scale_factor: 1.0,
-    };
-    let mut session = DesktopSession::new(
-        MockCounterApp::new(),
-        SurfaceId::ROOT,
-        viewport,
-        ColorRgba::BLACK,
-        false,
-    );
-    session.render_and_rasterize().unwrap();
-
-    let btn = session.layout_of(NodeId::new(4, 0)).expect("button layout");
-    let cx = btn.x + btn.width * 0.5;
-    let cy = btn.y + btn.height * 0.5;
-
-    assert_eq!(
-        session.pixel_buffer().get_rgb(cx as u32, cy as u32),
-        Some((37, 99, 235))
-    );
-    assert!(!session.handle_click_logical(280.0, 180.0).unwrap());
-    assert_eq!(session.app().count, 0);
-
-    assert!(session.handle_click_logical(cx, cy).unwrap());
-    assert_eq!(session.app().count, 1);
-    assert_eq!(
-        session.pixel_buffer().get_rgb(cx as u32, cy as u32),
-        Some((16, 185, 129))
-    );
-}
-
-#[test]
 fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
     let viewport = Viewport {
         width: 300.0,

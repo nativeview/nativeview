@@ -162,34 +162,41 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
   _settlingFocus = NO;
 }
 
-- (BOOL)forwardCloseKey:(NSString *)key down:(BOOL)down repeat:(BOOL)repeat {
+- (BOOL)forwardKey:(NSString *)key
+              code:(nullable NSString *)code
+           keyCode:(uint32_t)keyCode
+             flags:(uint32_t)flags
+              down:(BOOL)down {
   const char *utf8 = key.UTF8String;
-  if (utf8 == nullptr || !nv::host::is_close_request_key(utf8)) return NO;
+  if (utf8 == nullptr) return NO;
   const std::string_view k{utf8};
   bool consumed = false;
-  if (down) {
-    consumed = _closeKeyPress.down(k, repeat, [_reconciler topLayer].close_target());
-  } else {
-    // AppKit's field editor turns Escape into `cancelOperation:` (a whole DOWN + UP) before the
-    // real `keyUp:` arrives: that UP has no recorded DOWN and is dropped.
-    const nv::host::CloseKeyPress::Up up = _closeKeyPress.up(k);
-    if (!up.forward) return NO;
-    consumed = up.consumed;
+  if (nv::host::is_close_request_key(k)) {
+    if (down) {
+      consumed = _closeKeyPress.down(k, (flags & NV_EVENT_FLAG_MOD_REPEAT) != 0u, [_reconciler topLayer].close_target());
+    } else {
+      // AppKit's field editor turns Escape into `cancelOperation:` (a whole DOWN + UP) before the
+      // real `keyUp:` arrives: that UP has no recorded DOWN and is dropped.
+      const nv::host::CloseKeyPress::Up up = _closeKeyPress.up(k);
+      if (!up.forward) return NO;
+      consumed = up.consumed;
+    }
   }
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nv::host::kRootIndex;
+  const char *code_utf8 = code.UTF8String;
   _keyEvents.clear();  // reused: no per-key allocation
   if (_keyEvents.push_key(_surfaceId, target, nv::host::EventFactory::now_us(),
-                          down ? NV_INTERACTION_EVENT_KEY_DOWN : NV_INTERACTION_EVENT_KEY_UP, k, {},
-                          repeat ? NV_EVENT_FLAG_MOD_REPEAT : 0u)) {
+                          down ? NV_INTERACTION_EVENT_KEY_DOWN : NV_INTERACTION_EVENT_KEY_UP, k,
+                          code_utf8 != nullptr ? std::string_view{code_utf8} : std::string_view{}, flags, keyCode)) {
     [self _dispatchBatch:_keyEvents.batch()];
   }
   return consumed ? YES : NO;
 }
 
 - (BOOL)forwardCloseKeyPress:(NSString *)key {
-  const BOOL consumed = [self forwardCloseKey:key down:YES repeat:NO];
-  [self forwardCloseKey:key down:NO repeat:NO];
+  const BOOL consumed = [self forwardKey:key code:nil keyCode:0u flags:0u down:YES];
+  [self forwardKey:key code:nil keyCode:0u flags:0u down:NO];
   return consumed;
 }
 

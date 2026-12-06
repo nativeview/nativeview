@@ -23,8 +23,6 @@ bool operator==(const NodeSemantics& a, const NodeSemantics& b) noexcept {
          a.described_by == b.described_by && a.active_descendant == b.active_descendant;
 }
 
-namespace {
-
 QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
   if (!role.has_value()) return QAccessible::Grouping;
   switch (*role) {
@@ -80,6 +78,8 @@ QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
     default: return QAccessible::Grouping;  // `NONE` and future roles
   }
 }
+
+namespace {
 
 QString qstr(std::string_view s) { return scene_string(s); }
 

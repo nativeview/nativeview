@@ -56,6 +56,7 @@ nativeview-webview = { workspace = true }
 nativeview-widgets = { workspace = true }
 # end capability modules
 nativeview-backend-headless = { workspace = true }
+nativeview-host-conformance = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { workspace = true }

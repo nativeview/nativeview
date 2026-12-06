@@ -68,6 +68,9 @@ struct NodeSemantics {
 
 /// Posts the accessibility events (name / description / value / state) for `before` → `after`
 /// of `target` (only while accessibility is active).
+/// The `QAccessible::Role` of an ARIA role (`nullopt` / unknown: `Grouping`).
+[[nodiscard]] QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept;
+
 void notify_semantics_change(QAccessibleInterface* target, const NodeSemantics& before, const NodeSemantics& after);
 void notify_semantics_change(QObject* target, const NodeSemantics& before, const NodeSemantics& after);
 

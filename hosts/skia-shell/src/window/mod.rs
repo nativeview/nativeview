@@ -357,6 +357,7 @@ impl HostServiceProvider for SkiaHostServices {
 mod a11y_tests;
 mod app_scene_tests;
 mod camera_preview_tests;
+mod conformance_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
 mod host_reload_tests;

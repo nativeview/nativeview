@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Host Conformance Single Spec — Phase 1 ([design](./design/host-conformance.md), [INV:host-conformance-single-source])
+
+- **Spec crate** `nativeview-host-conformance`: 10 cross-platform cases (layout ×3, hit ×2, input ×3, a11y, paint) as production `NV02` frames + steps; frames / hits computed by the reference `LaidOutScene` + Taffy; `Probe` trait + `run(host, …)`; `SKIPS` / pending-runner ceilings (`SKIP_CEILING = 0`, `PENDING_RUNNER_CEILING = 6`).
+- **Codegen**: `nv codegen abi` renders `host_conformance.generated.hpp` (C++ probe + runner, `nv::host::conformance`) and `HostConformance.java` (gitignored).
+- **skia-shell runner live** (`conformance_tests.rs`); `tests.rs::hit_test_click_dispatches_press_and_rerenders_pixels` deleted (covered by `input/click_press`).
+- **Fixes found by the spec**: skia-desktop forwarded no `KeyUp`; the interaction tracker delivered `Press` to the enabled ancestor of a disabled node (now blocked on every ancestor); AppKit forwarded only `Escape` (now every key with W3C `key` / `code`, modifiers, `keyCode` via one `forwardKey:`); AppKit node views never took keyboard focus (`nvFocusable` → first responder / key-view loop; UIKit `canBecomeFocused`); AppKit headings exposed as `AXHeading`; Qt `qt_role` exported for probes.
+- **Written, not yet wired**: GTK, Qt Widgets and macOS runners (`*_conformance_test.*`); stay `Pending` in `hosts.rs`.
+- **Invariant**: `host_conformance_invariants` (runner runs the whole list, ratchets, migration map names real cases).
+
+---
+
 ## Warm `view_diff` Baselines & `ReactiveSurface` Hot-Patch Equivalence
 
 - `nv dev` Tier-1 differ no longer re-lexes and re-parses both versions of a file per save. `WatchCache` keeps the last accepted version as a warm `ViewSource` (lexed lazily, `view!` sites found without parsing, bodies parsed once per version on demand); a save lexes only the new text into recycled `ViewIndex` buffers and parses only `view!` bodies whose tokens changed (an unchanged body skips its nested subtree). `view_diff_bench`, 5,000-line file, text edit: **44,185 → 73 allocations, 14.2 MB → 246 KB, 4.8 → 1.2 ms** (warm, load ~130; cold one-shot `diff_view_source`: 161 allocs / 1.8 ms). No-op save: 1 allocation.

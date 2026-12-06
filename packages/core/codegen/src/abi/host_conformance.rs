@@ -1,0 +1,187 @@
+//! Host conformance cases ([INV:host-conformance-single-source]): the evaluated cases of
+//! `nativeview-host-conformance`, the probe interface and the runner loop, rendered for the C++
+//! (GTK, Qt, Windows, macOS) and Java (Android JVM) host suites. The caller (`nativeview-xtask`)
+//! evaluates the spec and passes plain data, so this crate stays layout-free.
+
+use askama::Template;
+
+use super::top_layer_vectors::F;
+use super::{CXX, JAVA, render_with_cap};
+use crate::error::CodegenError;
+use crate::schema::export::GeneratedFile;
+
+/// Every evaluated case plus the shared runner constants.
+#[derive(Debug, Clone, Default)]
+pub struct HostConformanceVectors {
+    pub cases: Vec<ConformanceCase>,
+    /// `(host id, case name, reason)`.
+    pub skips: Vec<(&'static str, &'static str, &'static str)>,
+    /// Host ids, in `Host::ALL` order.
+    pub hosts: Vec<&'static str>,
+    pub frame_tolerance: f32,
+    pub pixel_tolerance: u8,
+    /// `NvInteractionEvent` values the runners compare.
+    pub watched_events: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConformanceCase {
+    pub name: &'static str,
+    pub width: f32,
+    pub height: f32,
+    pub frames: Vec<Vec<u8>>,
+    pub checks: Vec<ConformanceCheck>,
+}
+
+/// One flattened check: `kind` names the variant; unused fields are zero / empty.
+#[derive(Debug, Clone, Default)]
+pub struct ConformanceCheck {
+    /// `frame`, `expect_frame`, `expect_absent`, `expect_hit`, `click`, `key`, `expect_events`,
+    /// `expect_a11y`, `expect_pixel`.
+    pub kind: &'static str,
+    pub node: u32,
+    pub x: f32,
+    pub y: f32,
+    /// `[x, y, width, height]` (`expect_frame`).
+    pub rect: [f32; 4],
+    /// Frame index (`frame`), `AriaRole` (`expect_a11y`) or `0xRRGGBBAA` (`expect_pixel`).
+    pub value: u32,
+    /// Key (`key`) or accessible name (`expect_a11y`).
+    pub text: &'static str,
+    /// `(node, NvInteractionEvent)` (`expect_events`).
+    pub events: Vec<(u32, u32)>,
+}
+
+const KINDS: &[&str] = &[
+    "frame",
+    "expect_frame",
+    "expect_absent",
+    "expect_hit",
+    "click",
+    "key",
+    "expect_events",
+    "expect_a11y",
+    "expect_pixel",
+];
+
+/// One check as the templates see it.
+pub struct CheckView<'a> {
+    pub c: &'a ConformanceCheck,
+    /// `ExpectFrame` (C++ enumerator) / `EXPECT_FRAME` (Java constant).
+    pub camel: String,
+    pub screaming: String,
+    pub x: F,
+    pub y: F,
+    pub rect: [F; 4],
+}
+
+impl CheckView<'_> {
+    /// `u32` as hex: a valid Java `int` literal even with the top bit set.
+    fn hex(v: u32) -> String {
+        format!("0x{v:08X}")
+    }
+    pub fn node_hex(&self) -> String {
+        Self::hex(self.c.node)
+    }
+    pub fn value_hex(&self) -> String {
+        Self::hex(self.c.value)
+    }
+    /// `node, event, ...` as Java `int` literals.
+    pub fn events_hex(&self) -> String {
+        self.c.events.iter().map(|&(n, e)| format!("{}, {e}, ", Self::hex(n))).collect()
+    }
+}
+
+pub struct CaseView<'a> {
+    pub c: &'a ConformanceCase,
+    pub width: F,
+    pub height: F,
+    pub checks: Vec<CheckView<'a>>,
+}
+
+macro_rules! conformance_templates {
+    ($($name:ident: $path:literal;)*) => {$(
+        #[derive(Template)]
+        #[template(path = $path, escape = "none")]
+        struct $name<'a> {
+            v: &'a HostConformanceVectors,
+            cases: &'a [CaseView<'a>],
+            kinds: &'a [(String, String)],
+            frame_tolerance: F,
+        }
+    )*};
+}
+
+conformance_templates! {
+    CxxConformance: "c/host_conformance.hpp";
+    JavaConformance: "java/HostConformance.java";
+}
+
+fn camel(snake: &str) -> String {
+    snake.split('_').map(|w| w[..1].to_ascii_uppercase() + &w[1..]).collect()
+}
+
+fn validate(v: &HostConformanceVectors) -> Result<(), CodegenError> {
+    let plain = |s: &str| s.bytes().all(|b| (b' '..=b'~').contains(&b) && !matches!(b, b'"' | b'\'' | b'\\' | b'$'));
+    let bad = |what: String| Err(CodegenError::validation(format!("host conformance: {what}")));
+    for c in &v.cases {
+        if !plain(c.name) {
+            return bad(format!("case name `{}` needs escaping", c.name));
+        }
+        for k in &c.checks {
+            if !KINDS.contains(&k.kind) || !plain(k.text) {
+                return bad(format!("case `{}`: malformed `{}` check", c.name, k.kind));
+            }
+            if k.kind == "frame" && k.value as usize >= c.frames.len() {
+                return bad(format!("case `{}` delivers missing frame {}", c.name, k.value));
+            }
+        }
+    }
+    for (host, case, reason) in &v.skips {
+        if !v.hosts.contains(host) || !v.cases.iter().any(|c| c.name == *case) || !plain(reason) {
+            return bad(format!("skip `{case}` on `{host}` names an unknown host or case, or needs escaping"));
+        }
+    }
+    Ok(())
+}
+
+/// The C++ and Java runner files.
+pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec<GeneratedFile>, CodegenError> {
+    validate(v)?;
+    let cases: Vec<CaseView<'_>> = v
+        .cases
+        .iter()
+        .map(|c| CaseView {
+            c,
+            width: F(c.width),
+            height: F(c.height),
+            checks: c
+                .checks
+                .iter()
+                .map(|k| CheckView {
+                    c: k,
+                    camel: camel(k.kind),
+                    screaming: k.kind.to_ascii_uppercase(),
+                    x: F(k.x),
+                    y: F(k.y),
+                    rect: k.rect.map(F),
+                })
+                .collect(),
+        })
+        .collect();
+    let kinds: Vec<(String, String)> = KINDS.iter().map(|k| (camel(k), k.to_ascii_uppercase())).collect();
+    let (cases, kinds, frame_tolerance) = (cases.as_slice(), kinds.as_slice(), F(v.frame_tolerance));
+    const CAP: usize = 256 * 1024;
+    Ok(vec![
+        render_with_cap(
+            &CxxConformance { v, cases, kinds, frame_tolerance },
+            format!("{CXX}/tests/support/nv/host/testing/host_conformance.generated.hpp"),
+            CAP,
+        )?,
+        render_with_cap(
+            &JavaConformance { v, cases, kinds, frame_tolerance },
+            format!("{JAVA}/test/java/io/github/nativeview/host/generated/HostConformance.java"),
+            CAP,
+        )?,
+    ])
+}

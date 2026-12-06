@@ -7,6 +7,7 @@
 //! this crate never depends on a table crate. Templates are checked by `rustc` at compile time.
 
 pub mod flat_op;
+pub mod host_conformance;
 pub mod java_host;
 pub mod jni_frame;
 pub mod layout;

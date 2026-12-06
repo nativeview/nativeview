@@ -1,4 +1,5 @@
 #import "NvAppleSupport.h"
+#import "NvAppleComponentViewBase.h"
 #import "NvAppleTextLayout.h"
 
 #import <CoreText/CoreText.h>
@@ -151,8 +152,10 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
 static NSAccessibilityRole appkit_role_for(A11yRole role) {
   switch (role) {
     case A11yRole::Button: return NSAccessibilityButtonRole;
-    case A11yRole::Text:
-    case A11yRole::Header: return NSAccessibilityStaticTextRole;
+    case A11yRole::Text: return NSAccessibilityStaticTextRole;
+    // AppKit defines no constant; `AXHeading` is the role WebKit exposes and VoiceOver's heading
+    // rotor reads.
+    case A11yRole::Header: return @"AXHeading";
     case A11yRole::TextBox: return NSAccessibilityTextFieldRole;
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
     case A11yRole::Image: return NSAccessibilityImageRole;
@@ -167,6 +170,7 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
 void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSemantics &sem) {
   (void)kind;
   if (view == nil) return;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusable = sem.focusable;
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
                          (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role);
   NSString *labelStr = nsstring_or_nil_from_utf8(sem.label);

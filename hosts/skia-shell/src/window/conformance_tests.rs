@@ -1,0 +1,137 @@
+//! The skia-shell runner of the host conformance spec ([INV:host-conformance-single-source]): a
+//! replay [`DesktopApp`] serves each case's `NV02` frames to a real [`DesktopSession`], and the
+//! probe observes it through the session's own layout, hit test, input path, AccessKit tree and
+//! CPU raster.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
+use nativeview_accessibility::{AccessKitTreeBridge, aria_role_to_accesskit};
+use nativeview_engine::Viewport;
+use nativeview_host_conformance::{CaseVector, Event, Host, Probe, Rect, cases, run};
+use nativeview_tables::tables::AriaRole;
+use winit::keyboard::ModifiersState;
+
+use super::{DesktopApp, DesktopHostError, DesktopSession, DesktopSessionTestExt};
+
+#[derive(Default)]
+struct Shared {
+    pending: Option<Vec<u8>>,
+    events: Vec<Event>,
+}
+
+/// Serves the frame the probe queued once, and records every interaction event.
+struct ReplayApp {
+    shared: Rc<RefCell<Shared>>,
+    current: Vec<u8>,
+}
+
+impl DesktopApp for ReplayApp {
+    fn generation(&self) -> u64 {
+        1
+    }
+
+    fn render(&mut self, _frame_id: FrameId) -> &[u8] {
+        self.current = self.shared.borrow_mut().pending.take().unwrap_or_default();
+        &self.current
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        let mut shared = self.shared.borrow_mut();
+        for ev in events.iter() {
+            if let Some(kind) = ev.interaction() {
+                shared.events.push((ev.node().raw(), kind as u32));
+            }
+        }
+        false
+    }
+
+    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
+        false
+    }
+
+    fn reload(&mut self, _path: &Path, _surface_id: SurfaceId) -> Result<u64, DesktopHostError> {
+        Ok(1)
+    }
+}
+
+struct SkiaProbe {
+    session: DesktopSession<ReplayApp>,
+    shared: Rc<RefCell<Shared>>,
+}
+
+impl SkiaProbe {
+    fn new(case: &CaseVector) -> Self {
+        let shared = Rc::new(RefCell::new(Shared::default()));
+        let app = ReplayApp { shared: Rc::clone(&shared), current: Vec::new() };
+        let (width, height) = case.viewport;
+        let viewport = Viewport { width, height, scale_factor: 1.0 };
+        let mut session = DesktopSession::new(app, SurfaceId::ROOT, viewport, ColorRgba::BLACK, false);
+        session.attach_shell_capabilities();
+        Self { session, shared }
+    }
+}
+
+fn node(raw: u32) -> NodeId {
+    NodeId::from_raw_or_null(raw)
+}
+
+impl Probe for SkiaProbe {
+    fn deliver(&mut self, frame: &[u8]) {
+        self.shared.borrow_mut().pending = Some(frame.to_vec());
+        self.session.render_and_rasterize().expect("replay frame applies");
+    }
+
+    fn frame(&mut self, raw: u32) -> Option<Rect> {
+        let id = node(raw);
+        let store = self.session.store();
+        let scene = self.session.backend().layout_tree().scene();
+        if !store.is_live(id) || !scene.is_displayed(store, id) {
+            return None;
+        }
+        let r = self.session.layout_of(id)?;
+        Some(Rect { x: r.x, y: r.y, width: r.width, height: r.height })
+    }
+
+    fn hit(&mut self, x: f32, y: f32) -> u32 {
+        let store = self.session.store();
+        let scene = self.session.backend().layout_tree().scene();
+        scene.hit_test_painted(store, x, y).map_or(0, |n| n.raw())
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        self.session.handle_click_logical(x, y).expect("click dispatches");
+    }
+
+    fn key(&mut self, raw: u32, key: &str) {
+        self.session.focus_node(Some(node(raw))).expect("focus dispatches");
+        self.session.handle_keydown(key, false, false, false, false).expect("key down dispatches");
+        self.session.handle_keyup(key, "", ModifiersState::empty()).expect("key up dispatches");
+    }
+
+    fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.shared.borrow_mut().events)
+    }
+
+    fn a11y(&mut self, raw: u32) -> Option<(u8, String)> {
+        let mut bridge = AccessKitTreeBridge::new();
+        bridge.activate();
+        let tree = self.session.build_a11y_full_tree(&mut bridge, "conformance");
+        let key = bridge.encode_store_node_id(node(raw));
+        let (_, n) = tree.nodes.into_iter().find(|(k, _)| *k == key)?;
+        let role = AriaRole::ALL.iter().find(|&&r| aria_role_to_accesskit(r) == n.role()).map_or(u8::MAX, |&r| r as u8);
+        Some((role, n.label().unwrap_or_default().to_owned()))
+    }
+
+    fn pixel(&mut self, x: f32, y: f32) -> Option<u32> {
+        let (r, g, b) = self.session.render_and_rasterize().ok()?.get_rgb(x as u32, y as u32)?;
+        Some(u32::from_be_bytes([r, g, b, 0xFF]))
+    }
+}
+
+#[test]
+fn skia_shell_runs_every_conformance_case() {
+    run(Host::SkiaShell, &cases(), SkiaProbe::new).assert_complete(Host::SkiaShell);
+}

@@ -26,6 +26,14 @@ static NSString *NvEscapeKey() {
   return YES;
 }
 
+- (BOOL)acceptsFirstResponder {
+  return self.nvFocusable;
+}
+
+- (BOOL)canBecomeKeyView {
+  return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor;
+}
+
 - (NSView *)hitTest:(NSPoint)point {
   NSView *superview = self.superview;
   if (self.hidden || superview == nil) return nil;
@@ -46,6 +54,11 @@ static NSString *NvEscapeKey() {
     if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
   }
   return inside ? self : nil;
+}
+
+/// Hardware-keyboard / tvOS focus engine (UIKit's counterpart of the key-view loop).
+- (BOOL)canBecomeFocused {
+  return self.nvFocusable;
 }
 #endif
 @end
@@ -118,28 +131,99 @@ static NSString *NvEscapeKey() {
   }
 }
 
-/// Escape: its DOWN, repeats and UP are forwarded to the runtime as plain keys to the focused node
-/// (the runtime closes the topmost escapable overlay); the press is consumed iff an open overlay
-/// owned the close request at its first DOWN, otherwise it keeps its AppKit meaning.
 static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
-- (void)keyDown:(NSEvent *)event {
-  if (event.keyCode == kEscapeKeyCode) {
-    if (![_nvHost forwardCloseKey:NvEscapeKey() down:YES repeat:event.ARepeat]) {
-      if (self.onUnconsumedEscape != nil) {
-        self.onUnconsumedEscape();
-      } else {
-        [super cancelOperation:self];
-      }
-    }
-    return;
+/// W3C `KeyboardEvent.code` of a macOS virtual key code (`kVK_*`, layout independent: the
+/// physical key of a US layout), `nil` outside the table.
+static NSString *NvW3cCode(unsigned short keyCode) {
+  static NSString *const kCodes[128] = {
+      @"KeyA", @"KeyS", @"KeyD", @"KeyF", @"KeyH", @"KeyG", @"KeyZ", @"KeyX", @"KeyC", @"KeyV",
+      @"IntlBackslash", @"KeyB", @"KeyQ", @"KeyW", @"KeyE", @"KeyR", @"KeyY", @"KeyT", @"Digit1",
+      @"Digit2", @"Digit3", @"Digit4", @"Digit6", @"Digit5", @"Equal", @"Digit9", @"Digit7",
+      @"Minus", @"Digit8", @"Digit0", @"BracketRight", @"KeyO", @"KeyU", @"BracketLeft", @"KeyI",
+      @"KeyP", @"Enter", @"KeyL", @"KeyJ", @"Quote", @"KeyK", @"Semicolon", @"Backslash", @"Comma",
+      @"Slash", @"KeyN", @"KeyM", @"Period", @"Tab", @"Space", @"Backquote", @"Backspace", nil,
+      @"Escape", @"MetaRight", @"MetaLeft", @"ShiftLeft", @"CapsLock", @"AltLeft", @"ControlLeft",
+      @"ShiftRight", @"AltRight", @"ControlRight", @"Fn", @"F17", @"NumpadDecimal", nil,
+      @"NumpadMultiply", nil, @"NumpadAdd", nil, @"NumLock", nil, nil, nil, @"NumpadDivide",
+      @"NumpadEnter", nil, @"NumpadSubtract", @"F18", @"F19", @"NumpadEqual", @"Numpad0",
+      @"Numpad1", @"Numpad2", @"Numpad3", @"Numpad4", @"Numpad5", @"Numpad6", @"Numpad7", @"F20",
+      @"Numpad8", @"Numpad9", @"IntlYen", @"IntlRo", @"NumpadComma", @"F5", @"F6", @"F7", @"F3",
+      @"F8", @"F9", @"Lang2", @"F11", @"Lang1", @"F13", @"F16", @"F14", nil, @"F10", @"ContextMenu",
+      @"F12", nil, @"F15", @"Help", @"Home", @"PageUp", @"Delete", @"F4", @"End", @"F2", @"PageDown",
+      @"F1", @"ArrowLeft", @"ArrowRight", @"ArrowDown", @"ArrowUp", nil};
+  return keyCode < 128u ? kCodes[keyCode] : nil;
+}
+
+/// W3C `KeyboardEvent.key` of `event`: the named key of a non-printing key, else the typed text
+/// (modifiers applied, like the browser), else `Unidentified`.
+static NSString *NvW3cKey(NSEvent *event) {
+  switch (event.keyCode) {
+    case 36u:
+    case 76u: return @"Enter";
+    case 48u: return @"Tab";
+    case 51u: return @"Backspace";
+    case kEscapeKeyCode: return NvEscapeKey();
+    case 117u: return @"Delete";
+    case 115u: return @"Home";
+    case 119u: return @"End";
+    case 116u: return @"PageUp";
+    case 121u: return @"PageDown";
+    case 123u: return @"ArrowLeft";
+    case 124u: return @"ArrowRight";
+    case 125u: return @"ArrowDown";
+    case 126u: return @"ArrowUp";
+    default: break;
   }
-  [super keyDown:event];
+  NSString *const code = NvW3cCode(event.keyCode);
+  if ([code hasPrefix:@"F"] && code.length <= 3u) return code;  // F1..F20
+  NSString *const text = event.characters;
+  // Control characters and AppKit's private-use function-key range are not text.
+  if (text.length == 0u || [text characterAtIndex:0] < 0x20u ||
+      ([text characterAtIndex:0] >= 0xF700u && [text characterAtIndex:0] <= 0xF8FFu)) {
+    return @"Unidentified";
+  }
+  return text;
+}
+
+static uint32_t NvKeyFlags(NSEvent *event) {
+  const NSEventModifierFlags m = event.modifierFlags;
+  uint32_t flags = 0u;
+  if ((m & NSEventModifierFlagCommand) != 0u) flags |= NV_EVENT_FLAG_MOD_META;
+  if ((m & NSEventModifierFlagControl) != 0u) flags |= NV_EVENT_FLAG_MOD_CTRL;
+  if ((m & NSEventModifierFlagShift) != 0u) flags |= NV_EVENT_FLAG_MOD_SHIFT;
+  if ((m & NSEventModifierFlagOption) != 0u) flags |= NV_EVENT_FLAG_MOD_ALT;
+  if (event.type == NSEventTypeKeyDown && event.ARepeat) flags |= NV_EVENT_FLAG_MOD_REPEAT;
+  return flags;
+}
+
+- (BOOL)_nvForwardKey:(NSEvent *)event down:(BOOL)down {
+  return [_nvHost forwardKey:NvW3cKey(event)
+                        code:NvW3cCode(event.keyCode)
+                     keyCode:event.keyCode
+                       flags:NvKeyFlags(event)
+                        down:down];
+}
+
+/// Every key reaching the surface (the focused node view or the root up the responder chain) is
+/// forwarded to the runtime as a plain key to the focused node, then keeps its AppKit meaning.
+/// Escape (the runtime closes the topmost escapable overlay) is consumed iff an open overlay owned
+/// the close request at its first DOWN; otherwise it cancels like AppKit's `cancelOperation:`.
+- (void)keyDown:(NSEvent *)event {
+  const BOOL consumed = [self _nvForwardKey:event down:YES];
+  if (event.keyCode != kEscapeKeyCode) {
+    [super keyDown:event];
+  } else if (!consumed) {
+    if (self.onUnconsumedEscape != nil) {
+      self.onUnconsumedEscape();
+    } else {
+      [super cancelOperation:self];
+    }
+  }
 }
 
 - (void)keyUp:(NSEvent *)event {
-  if (event.keyCode == kEscapeKeyCode && [_nvHost forwardCloseKey:NvEscapeKey() down:NO repeat:NO]) return;
-  [super keyUp:event];
+  if (![self _nvForwardKey:event down:NO] || event.keyCode != kEscapeKeyCode) [super keyUp:event];
 }
 
 /// `cancelOperation:` without an Escape key event (Cmd-. or a responder-chain action): one whole press.
@@ -191,7 +275,7 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
   if (@available(iOS 13.4, *)) {
     for (UIPress *press in presses) {
       if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
-        return [_nvHost forwardCloseKey:NvEscapeKey() down:down repeat:NO];
+        return [_nvHost forwardKey:NvEscapeKey() code:@"Escape" keyCode:0u flags:0u down:down];
       }
     }
   }

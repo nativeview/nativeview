@@ -55,6 +55,7 @@ members = [
     "packages/framework/docs",
     "packages/tools/cli",
     "packages/tools/xtask",
+    "packages/tools/host-conformance",
     "packages/tools/host-fixtures",
     "packages/tools/arch-invariants",
     "packages/tools/bench",
@@ -182,6 +183,7 @@ panic = "deny"
 nativeview = { version = "0.1.0-rc.1", path = "packages/nativeview" }
 nativeview-bench-schema = { path = "packages/tools/bench-schema" }
 nativeview-golden = { path = "packages/tools/golden" }
+nativeview-host-conformance = { path = "packages/tools/host-conformance" }
 nativeview-progress-schema = { path = "packages/tools/progress-schema" }
 nativeview-test-support = { path = "packages/tools/test-support" }
 nativeview-scaffold = { path = "packages/tools/scaffold" }

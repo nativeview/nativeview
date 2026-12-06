@@ -77,6 +77,21 @@ class ScriptedApp {
   std::vector<RecordedEvent> events;
   std::function<void(ScriptedApp&, const RecordedEvent&)> on_event;
   bool report_close_requests = true;
+  /// Queues a prebuilt `NV02` frame (e.g. a host conformance case's) served on the next render
+  /// instead of `w`'s ops.
+  void serve(std::span<const uint8_t> frame) { raw_.assign(frame.begin(), frame.end()); }
+
+  /// Drains the recorded interaction events as `(node, NvInteractionEvent)` pairs.
+  template <class Out>
+  [[nodiscard]] std::vector<Out> take_interaction_events() {
+    std::vector<Out> out;
+    for (const RecordedEvent& e : events) {
+      if (e.ev.table == NV_TABLE_INTERACTION) out.push_back(Out{e.ev.node, e.ev.event});
+    }
+    events.clear();
+    return out;
+  }
+
   uint32_t creates = 0u;
   uint32_t destroys = 0u;
   uint32_t renders = 0u;  // non-empty frames produced
@@ -148,6 +163,12 @@ class ScriptedApp {
   }
   static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
     ScriptedApp* self = app_of(h);
+    if (self != nullptr && !self->raw_.empty()) {
+      self->served_.swap(self->raw_);
+      self->raw_.clear();
+      ++self->renders;
+      return NvBufferSlice{self->served_.data(), self->served_.size()};
+    }
     if (self == nullptr || !self->w.pending()) return NvBufferSlice{nullptr, 0u};
     const std::span<const uint8_t> frame = self->w.finish(frame_id);
     ++self->renders;
@@ -173,7 +194,8 @@ class ScriptedApp {
       self->events.push_back(std::move(rec));
       if (self->on_event) self->on_event(*self, self->events.back());
     }
-    return (self->w.pending() ? NV_DISPATCH_RESULT_DIRTY : 0u) | (close_request ? NV_DISPATCH_RESULT_CLOSE_REQUEST : 0u);
+    const bool dirty = self->w.pending() || !self->raw_.empty();
+    return (dirty ? NV_DISPATCH_RESULT_DIRTY : 0u) | (close_request ? NV_DISPATCH_RESULT_CLOSE_REQUEST : 0u);
   }
 
  public:
@@ -189,6 +211,8 @@ class ScriptedApp {
  private:
 
   std::vector<Instance*> instances_;
+  std::vector<uint8_t> raw_;     // queued prebuilt frame
+  std::vector<uint8_t> served_;  // the last served one (alive until the next render)
 };
 
 }  // namespace nv::host::testing
