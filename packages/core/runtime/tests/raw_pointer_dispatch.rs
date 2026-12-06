@@ -185,6 +185,19 @@ fn app_capture_request_is_applied_before_the_next_sample() {
 }
 
 #[test]
+fn a_capture_requested_in_a_down_listener_routes_the_same_batchs_next_move() {
+    let (mut rt, log) = runtime(true);
+    let mut buf = EventBatchBuf::new();
+    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(1), Down, 50.0, 60.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    buf.push_pointer_raw(SurfaceId::ROOT, TimestampUs(2), Move, 50.0, 10.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
+    let o = rt.dispatch_events_with_outcome(buf.as_validated()).expect("dispatch").pointer;
+    assert!(o.contains(PointerOutcomeFlags::CAPTURED | PointerOutcomeFlags::CLAIMED), "{o:?}");
+    // W3C: the pending capture is processed before the pointer's next event, also within one
+    // host batch (the move over TRACK goes to PLAIN).
+    assert_eq!(take(&log), [(Down, PLAIN, 1, true, false), (Got, PLAIN, 1, true, false), (Move, PLAIN, 1, true, true)]);
+}
+
+#[test]
 fn second_touch_is_not_primary_and_gesture_settings_bound_the_table() {
     let (mut rt, log) = runtime(false);
     let _ = raw(&mut rt, Down, NV_POINTER_TYPE_TOUCH, 7, 50.0, 60.0);

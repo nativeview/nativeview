@@ -223,7 +223,8 @@ public final class EventRingWriter {
      * {@code try_push_pointer_raw_ext}) the core resolves against the laid-out scene: hit test, W3C
      * capture, {@code isPrimary}, {@code :hover} / {@code :active}. A non-null {@code ext} ({@code
      * [pressure, tangentialPressure, tiltX, tiltY, twist, width, height]}) adds the {@code NvPointerExt}
-     * record; ingress validates its ranges.
+     * record, written straight into the arena (no per-sample allocation) with every value clamped
+     * into the range ingress accepts (non-finite: 0), as the TS / Dart / Swift / C++ writers do.
      */
     public EventRingWriter pointerRaw(
             int interactionEvent, long timestampUs, float x, float y,
@@ -236,13 +237,30 @@ public final class EventRingWriter {
             return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base, p0, p1, pointerId, p3, 0, 0, 0, 0);
         }
         if (ext.length != 7) throw new IllegalArgumentException("NvPointerExt takes 7 floats, got " + ext.length);
-        final byte[] rec = new byte[NvAbi.POINTER_EXT_SIZE];
-        final ByteBuffer le = ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN);
-        for (final float v : ext) le.putFloat(v);
-        requireRoom(rec.length);
-        final int off = appendBytes(rec, rec.length);
+        final int len = NvAbi.POINTER_EXT_SIZE;
+        requireRoom(len);
+        final int off = arenaLen;
+        ensureArena(off + len);
+        for (int i = 0; i < 7; i++) {
+            final float v = ext[i];
+            final float fit = Float.isFinite(v) ? Math.min(EXT_MAX[i], Math.max(EXT_MIN[i], v)) : 0f;
+            putLeInt(arena, off + 4 * i, Float.floatToRawIntBits(fit));
+        }
+        putLeInt(arena, off + 28, 0); // coalesced_count
+        arenaLen = off + len;
         return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base | NvAbi.EVENT_FLAG_POINTER_EXT,
-                p0, p1, pointerId, p3, 0, 0, off, rec.length);
+                p0, p1, pointerId, p3, 0, 0, off, len);
+    }
+
+    /** W3C ranges of the {@code NvPointerExt} floats (pressure, tangential, tilt x / y, twist, width, height). */
+    private static final float[] EXT_MIN = {0f, -1f, -90f, -90f, 0f, 0f, 0f};
+    private static final float[] EXT_MAX = {1f, 1f, 90f, 90f, 359f, Float.MAX_VALUE, Float.MAX_VALUE};
+
+    private static void putLeInt(byte[] a, int at, int v) {
+        a[at] = (byte) v;
+        a[at + 1] = (byte) (v >>> 8);
+        a[at + 2] = (byte) (v >>> 16);
+        a[at + 3] = (byte) (v >>> 24);
     }
 
     /** {@code payload[3]}: {@code buttons | type << 16 | isPrimary << 24}. */

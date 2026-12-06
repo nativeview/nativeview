@@ -199,6 +199,10 @@ class NvCanvasController extends ChangeNotifier {
 
   double? _touchSlop;
 
+  /// The core `PointerTable` capacity in effect (the `maxPointers` this controller reported).
+  int get maxPointers => _maxPointers;
+  final int _maxPointers = NvGesturePolicy.maxActivePointers;
+
   /// Reports the gesture settings the core pointer stage uses: Flutter's device touch slop
   /// (`MediaQuery.gestureSettings`); Flutter exposes no OS value for the rest, so they are the
   /// shared `NvGesturePolicy` defaults. No-op when unchanged.
@@ -212,7 +216,7 @@ class NvCanvasController extends ChangeNotifier {
       longPressMs: NvGesturePolicy.longPressMs,
       doubleTapMs: NvGesturePolicy.doubleTapMs,
       minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(),
-      maxPointers: NvGesturePolicy.maxActivePointers,
+      maxPointers: _maxPointers,
     );
     _touchSlop = touchSlop;
   }

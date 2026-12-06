@@ -2,9 +2,7 @@
 //! `:disabled`), pointer capture, and ancestor-inheriting [`CursorKind`] resolution shared across
 //! [`LaidOutScene`] consumers.
 
-use nativeview_abi::TimestampUs;
 use nativeview_engine::InteractionTracker;
-use nativeview_engine::tracker::PointerKey;
 use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
 use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
@@ -386,70 +384,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         CursorKind::Default
     }
 
-    /// Moves the mouse ([`PointerKey::MOUSE`]) to `target` directly, bypassing hit testing and
-    /// event synthesis (pseudo-state drivers: benches, inspectors). Hosts route samples through
-    /// [`Self::resolve_pointer`].
-    #[inline]
-    pub fn pointer_move_in_store(
-        &mut self,
-        store: &NodeStore,
-        target: Option<NodeId>,
-    ) -> InteractionChange<'_> {
+    /// Unit-test driver: moves (`press`: also presses) the mouse onto `target` (`None`: leaves)
+    /// without geometry, then syncs the pseudo-state change like the resolver does.
+    #[cfg(test)]
+    pub(crate) fn hover_for_test(&mut self, store: &NodeStore, target: Option<NodeId>, press: bool) {
+        use nativeview_engine::tracker::PointerKey;
         self.bump_interaction_epoch();
-        let _ = self
-            .interaction
-            .pointer_move_with(PointerKey::MOUSE, target, |id| store.parent(id));
-        self.interaction_change(store)
-    }
-
-    /// Presses the mouse's primary button on `target` directly (see [`Self::pointer_move_in_store`]).
-    #[inline]
-    pub fn pointer_down_in_store(
-        &mut self,
-        store: &NodeStore,
-        target: Option<NodeId>,
-    ) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
-        let _ = self.interaction.pointer_down_with(
-            PointerKey::MOUSE,
-            [0.0, 0.0],
-            TimestampUs::ZERO,
-            target,
-            |id| store.parent(id),
-        );
-        self.interaction_change(store)
-    }
-
-    /// Releases the mouse over `target` directly, returning `(clicked_node, change)` (see
-    /// [`Self::pointer_move_in_store`]).
-    #[inline]
-    pub fn pointer_up_in_store(
-        &mut self,
-        store: &NodeStore,
-        target: Option<NodeId>,
-    ) -> (Option<NodeId>, InteractionChange<'_>) {
-        self.bump_interaction_epoch();
-        let end = self
-            .interaction
-            .pointer_up_with(PointerKey::MOUSE, target, |id| store.parent(id));
-        (end.clicked, self.interaction_change(store))
-    }
-
-    /// The pointer left the surface: clears `:hover` (an uncaptured press also drops `:active`).
-    #[inline]
-    pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
-        let _ = self.interaction.pointer_leave_slice();
-        self.interaction_change(store)
-    }
-
-    /// Cancels every pointer (window blur): ends every pointer and its capture and clears
-    /// `:hover`, `:active` and `:drag-over`.
-    #[inline]
-    pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
-        let _ = self.interaction.pointer_cancel_all();
-        self.interaction_change(store)
+        let _ = self.interaction.pointer_move_with(PointerKey::MOUSE, target, |id| store.parent(id));
+        let _ = self.sync_interaction_dirty(store);
+        if press {
+            let _ = self.interaction.pointer_down_with(PointerKey::MOUSE, [0.0; 2], nativeview_abi::TimestampUs::ZERO, target, |id| store.parent(id));
+            let _ = self.sync_interaction_dirty(store);
+        }
     }
 
     /// Zero-alloc `:drag-over` ancestor-chain update against `store`, syncing inline paragraphs.
@@ -463,14 +409,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self
             .interaction
             .set_drag_over_with(target, |id| store.parent(id));
-        self.interaction_change(store)
-    }
-
-    /// Zero-alloc `:active` press clear against `store` (used on drag activation).
-    #[inline]
-    pub fn clear_active_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
-        let _ = self.interaction.clear_active_slice();
         self.interaction_change(store)
     }
 

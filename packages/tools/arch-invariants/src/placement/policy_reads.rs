@@ -39,6 +39,10 @@ const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why:
 /// Today's gaps. May only shrink.
 pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[
     gap("packages/modules/linking/cxx/include/", "MAX_PENDING_URLS", Slice::S8, "PendingUrlQueue now delegates to Rust nv_linking_queue_*; C++ header only reads NV_MAX_URL_BYTES"),
+    gap("packages/backends/swiftui/Sources/", "LONG_PRESS_MS", Slice::P5b, "the SwiftUI canvas recognizes no long press until it sends raw samples to the core arena"),
+    gap("packages/backends/swiftui/Sources/", "DOUBLE_TAP_MS", Slice::P5b, "the SwiftUI canvas recognizes no double tap until it sends raw samples to the core arena"),
+    gap("packages/backends/swiftui/Sources/", "MIN_FLING_DP_S", Slice::P5b, "the SwiftUI canvas scroll drag has no fling until the core ScrollDrag recognizer drives it"),
+    gap("packages/backends/swiftui/Sources/", "MAX_ACTIVE_POINTERS", Slice::P5b, "the SwiftUI canvas tracks one press until it sends raw multi-pointer samples"),
 ];
 
 /// Stripped production sources under every consumer path of `policies`.

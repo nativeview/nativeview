@@ -3,7 +3,9 @@
 //! One [`PointerSlot`] per *active* pointer (a pressed mouse button, a pen or touch contact),
 //! keyed by `(kind, id)` so ids of different device kinds never collide. The table is a plain
 //! array of [`MAX_ACTIVE_POINTERS`] slots: lookups scan at most 10 keys, nothing allocates, and a
-//! contact beyond capacity is refused instead of spilling to the heap.
+//! contact beyond capacity is refused instead of spilling to the heap. Refused keys are remembered
+//! in a second fixed array so their later samples are dropped until they end (W3C: nothing
+//! follows a `pointercancel`).
 //!
 //! Capture follows W3C: [`PointerTable::set_capture`] / [`PointerTable::release_capture`] write a
 //! *pending* target that [`PointerTable::process_pending_capture`] applies before the pointer's
@@ -65,12 +67,79 @@ impl PointerKey {
 }
 
 /// An app's W3C `setPointerCapture` (`capture`) / `releasePointerCapture` call, collected during
-/// dispatch and applied by the runtime as the pointer's pending capture.
+/// dispatch and applied by the runtime as the pointer's pending capture. A release of
+/// `node = NULL` releases whichever node holds the pending capture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PointerCaptureRequest {
     pub key: PointerKey,
     pub node: NodeId,
     pub capture: bool,
+}
+
+/// The capture requests of one dispatch: the latest per pointer, in request order, inline and
+/// bounded by [`MAX_ACTIVE_POINTERS`] (only active pointers can be captured, so a request for an
+/// 11th distinct pointer evicts the oldest one, which no table slot could hold anyway).
+///
+/// The one buffer apps queue into and every applier (runtime, skia-desktop) drains through
+/// [`Self::collect`] before borrowing the scene.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PointerCaptureRequests {
+    reqs: [PointerCaptureRequest; MAX_ACTIVE_POINTERS],
+    len: u8,
+}
+
+impl PointerCaptureRequests {
+    /// Collects every request `drain` emits (e.g. `|sink| app.drain_pointer_capture_requests(sink)`).
+    pub fn collect(drain: impl FnOnce(&mut dyn FnMut(PointerCaptureRequest))) -> Self {
+        let mut out = Self::default();
+        drain(&mut |r| out.push(r));
+        out
+    }
+
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The queued requests, oldest first.
+    #[inline]
+    pub fn as_slice(&self) -> &[PointerCaptureRequest] {
+        &self.reqs[..self.len()]
+    }
+
+    /// The queued request of `key`.
+    #[inline]
+    pub fn get(&self, key: PointerKey) -> Option<PointerCaptureRequest> {
+        self.as_slice().iter().copied().find(|r| r.key == key)
+    }
+
+    /// Queues `r`, replacing `r.key`'s earlier request (evicting the oldest pointer's when full).
+    pub fn push(&mut self, r: PointerCaptureRequest) {
+        let len = self.len();
+        let drop_at = self.as_slice().iter().position(|q| q.key == r.key).or((len == MAX_ACTIVE_POINTERS).then_some(0));
+        let len = match drop_at {
+            Some(i) => {
+                self.reqs.copy_within(i + 1..len, i);
+                len - 1
+            }
+            None => len,
+        };
+        self.reqs[len] = r;
+        self.len = (len + 1) as u8;
+    }
+
+    /// Hands every queued request to `sink` (oldest first) and empties the queue.
+    pub fn drain(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        let n = core::mem::take(&mut self.len) as usize;
+        for &r in &self.reqs[..n] {
+            sink(r);
+        }
+    }
 }
 
 impl PointerCaptureRequest {
@@ -134,7 +203,8 @@ pub struct PointerSlot {
     pub primary: bool,
     /// A modal swallowed the press: the pointer's events are dropped until it ends.
     pub blocked: bool,
-    /// Pressed buttons at the latest sample.
+    /// The pressed pointer buttons the table tracks (bit `b`: pointer button `b`, `0` primary);
+    /// the slot lives while any is down.
     pub buttons: u16,
     /// Hit target of the down (the press target; `NULL` when nothing was hit).
     pub down_target: NodeId,
@@ -146,6 +216,9 @@ pub struct PointerSlot {
     pub pending_capture: NodeId,
     /// The capture is a claim (declarative or app-requested), not an implicit touch capture.
     pub claimed: bool,
+    /// A capture target pruned (disconnected / disabled) since the pointer's last sample: it is
+    /// owed a `LostPointerCapture` ([`PointerTable::take_lost`]).
+    pub lost: NodeId,
     pub down_xy: [f32; 2],
     pub last_xy: [f32; 2],
     pub down_ts: TimestampUs,
@@ -159,6 +232,18 @@ pub struct PointerTable {
     live: u16,
     /// Settings-imposed capacity (`<= MAX_ACTIVE_POINTERS`; `0` = full capacity).
     limit: u8,
+    /// Keys refused while the table was full (dropped until they end).
+    refused: [PointerKey; MAX_ACTIVE_POINTERS],
+    /// Bit `i` set: `refused[i]` is live.
+    refused_live: u16,
+    /// The refused entry a full refused set overwrites next (oldest first).
+    refused_evict: u8,
+}
+
+/// The pointer-button bit of `button` (buttons beyond 15 share the top bit).
+#[inline]
+pub const fn button_bit(button: u8) -> u16 {
+    1 << if button < 16 { button } else { 15 }
 }
 
 const _: () = assert!(MAX_ACTIVE_POINTERS <= u16::BITS as usize);
@@ -219,34 +304,47 @@ impl PointerTable {
         key.kind == PointerType::Mouse || !self.iter().any(|s| s.key.kind == key.kind)
     }
 
-    /// Activates `key` (no-op returning the slot when already active).
+    /// Presses `button` of `key` on `target`: activates `key`, or starts a new press on its live
+    /// slot (another button is held; capture and `blocked` stay). A full table refuses a new key
+    /// and remembers it ([`Self::is_refused`]). Callers end a slot whose `button` is already down
+    /// (a lost release) before pressing it again.
     pub fn begin(
         &mut self,
         key: PointerKey,
+        button: u8,
         at: [f32; 2],
         ts: TimestampUs,
         target: NodeId,
     ) -> Result<&mut PointerSlot, PointerOverflow> {
-        if let Some(i) = self.index_of(key) {
-            return Ok(&mut self.slots[i]);
-        }
-        if self.len() >= self.capacity() {
-            return Err(PointerOverflow);
-        }
-        let primary = self.would_be_primary(key);
-        let i = (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) == 0).ok_or(PointerOverflow)?;
-        self.live |= 1 << i;
-        self.slots[i] = PointerSlot {
-            key,
-            primary,
-            down_target: target,
-            last_target: target,
-            down_xy: at,
-            last_xy: at,
-            down_ts: ts,
-            ..PointerSlot::default()
+        let i = match self.index_of(key) {
+            Some(i) => i,
+            None => {
+                let free = (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) == 0);
+                let Some(i) = free.filter(|_| self.len() < self.capacity()) else {
+                    self.refuse(key);
+                    return Err(PointerOverflow);
+                };
+                let primary = self.would_be_primary(key);
+                self.live |= 1 << i;
+                self.slots[i] = PointerSlot { key, primary, ..PointerSlot::default() };
+                i
+            }
         };
-        Ok(&mut self.slots[i])
+        let slot = &mut self.slots[i];
+        slot.buttons |= button_bit(button);
+        slot.down_target = target;
+        slot.last_target = target;
+        slot.down_xy = at;
+        slot.last_xy = at;
+        slot.down_ts = ts;
+        Ok(slot)
+    }
+
+    /// Releases `button` of `key`, returning the buttons still held (`None`: not active).
+    pub fn release_button(&mut self, key: PointerKey, button: u8) -> Option<u16> {
+        let slot = self.get_mut(key)?;
+        slot.buttons &= !button_bit(button);
+        Some(slot.buttons)
     }
 
     /// Ends `key`, returning its final slot.
@@ -254,6 +352,43 @@ impl PointerTable {
         let i = self.index_of(key)?;
         self.live &= !(1 << i);
         Some(core::mem::take(&mut self.slots[i]))
+    }
+
+    /// Whether `key` was refused (table full) and has not ended since.
+    #[inline]
+    pub fn is_refused(&self, key: PointerKey) -> bool {
+        self.refused_index(key).is_some()
+    }
+
+    /// Forgets `key`'s refusal (its release or cancel ended it); returns whether it was refused.
+    pub fn end_refused(&mut self, key: PointerKey) -> bool {
+        let Some(i) = self.refused_index(key) else {
+            return false;
+        };
+        self.refused_live &= !(1 << i);
+        true
+    }
+
+    #[inline]
+    fn refused_index(&self, key: PointerKey) -> Option<usize> {
+        (0..MAX_ACTIVE_POINTERS).find(|&i| self.refused_live & (1 << i) != 0 && self.refused[i] == key)
+    }
+
+    /// Remembers refused `key`; a full refused set forgets its oldest entry.
+    fn refuse(&mut self, key: PointerKey) {
+        if self.is_refused(key) {
+            return;
+        }
+        let i = match (0..MAX_ACTIVE_POINTERS).find(|&i| self.refused_live & (1 << i) == 0) {
+            Some(i) => i,
+            None => {
+                let i = self.refused_evict as usize;
+                self.refused_evict = ((i + 1) % MAX_ACTIVE_POINTERS) as u8;
+                i
+            }
+        };
+        self.refused[i] = key;
+        self.refused_live |= 1 << i;
     }
 
     /// Captures `key` to `node` immediately (implicit / declarative capture at down).
@@ -313,31 +448,54 @@ impl PointerTable {
     }
 
     /// Drops capture (current and pending) on every slot where `drop(node)` holds; returns
-    /// whether anything changed.
+    /// whether anything changed. A dropped current capture is remembered as the slot's
+    /// [`PointerSlot::lost`].
     pub fn prune_captures(&mut self, mut drop: impl FnMut(NodeId) -> bool) -> bool {
         let mut changed = false;
         for i in 0..MAX_ACTIVE_POINTERS {
-            if self.live & (1 << i) == 0 {
-                continue;
-            }
-            let s = &mut self.slots[i];
-            if !s.capture.is_null() && drop(s.capture) {
-                s.capture = NodeId::NULL;
-                s.claimed = false;
-                changed = true;
-            }
-            if !s.pending_capture.is_null() && drop(s.pending_capture) {
-                s.pending_capture = NodeId::NULL;
-                changed = true;
+            if self.live & (1 << i) != 0 {
+                changed |= Self::prune_slot(&mut self.slots[i], &mut drop);
             }
         }
         changed
     }
 
-    /// Ends every slot.
+    /// [`Self::prune_captures`] for `key` only.
+    pub fn prune_capture_of(&mut self, key: PointerKey, mut drop: impl FnMut(NodeId) -> bool) -> bool {
+        self.get_mut(key).is_some_and(|s| Self::prune_slot(s, &mut drop))
+    }
+
+    fn prune_slot(s: &mut PointerSlot, drop: &mut impl FnMut(NodeId) -> bool) -> bool {
+        let mut changed = false;
+        if !s.capture.is_null() && drop(s.capture) {
+            if s.lost.is_null() {
+                s.lost = s.capture;
+            }
+            if s.pending_capture == s.capture {
+                s.pending_capture = NodeId::NULL;
+            }
+            s.capture = NodeId::NULL;
+            s.claimed = false;
+            changed = true;
+        }
+        if !s.pending_capture.is_null() && drop(s.pending_capture) {
+            s.pending_capture = NodeId::NULL;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Takes the pruned capture target `key` is owed a `LostPointerCapture` for.
+    pub fn take_lost(&mut self, key: PointerKey) -> Option<NodeId> {
+        let lost = core::mem::take(&mut self.get_mut(key)?.lost);
+        (!lost.is_null()).then_some(lost)
+    }
+
+    /// Ends every slot and refusal.
     #[inline]
     pub fn clear(&mut self) {
         self.live = 0;
+        self.refused_live = 0;
     }
 
     /// Keys of every live slot (copied out so callers can mutate while iterating).

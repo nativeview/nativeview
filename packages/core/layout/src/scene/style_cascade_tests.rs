@@ -115,7 +115,7 @@ fn stacking_style_box_equals_effective_box_for_every_cascade_input() {
         }
     };
     check(&scene);
-    let _ = scene.pointer_move_in_store(&store, Some(ids[4]));
+    scene.hover_for_test(&store, Some(ids[4]), false);
     check(&scene);
     let cascade = scene.style_cascade();
     assert_eq!(cascade.stacking_style(&store, ids[0]).display, Display::None, "show_on");

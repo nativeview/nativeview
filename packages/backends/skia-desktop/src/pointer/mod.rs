@@ -47,6 +47,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         events: &mut EventBatchBuf,
         kind: InteractionEvent,
         pointer: (u32, u8),
+        buttons: u16,
         x: f32,
         y: f32,
         flags: EventFlags,
@@ -55,9 +56,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut raw = std::mem::take(&mut self.raw_pointer_scratch);
         raw.clear();
         let ts = TimestampUs(now_us());
-        let pushed = raw.try_push_pointer_raw_ext(
-            self.surface_id, ts, kind, x, y, pointer.0, self.pointer_buttons, pointer.1, flags, ext, &[],
-        );
+        let pushed = raw.try_push_pointer_raw_ext(self.surface_id, ts, kind, x, y, pointer.0, buttons, pointer.1, flags, ext, &[]);
         let r = match (pushed, raw.as_validated().get(0)) {
             (Ok(()), Some(ev)) => {
                 let (store, backend) = self.replica.store_and_backend_mut();
@@ -69,8 +68,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         r
     }
 
+    /// Resolves one mouse sample (pointer id 1) through the core pointer stage.
     #[inline]
-    fn resolve_mouse(
+    pub(crate) fn resolve_mouse(
         &mut self,
         events: &mut EventBatchBuf,
         kind: InteractionEvent,
@@ -80,7 +80,59 @@ impl<A: DesktopApp> DesktopSession<A> {
         modifiers: ModifiersState,
     ) -> PointerResolution {
         let flags = pointer_flags(modifiers, button, EventFlags::EMPTY);
-        self.resolve_raw_pointer(events, kind, (1, NV_POINTER_TYPE_MOUSE), x, y, flags, None)
+        let buttons = self.pointer_buttons;
+        self.resolve_raw_pointer(events, kind, (1, NV_POINTER_TYPE_MOUSE), buttons, x, y, flags, None)
+    }
+
+    /// Moves pointer-modality focus to the primary press hit `r.painted` (cancelling the old
+    /// focus's composition, emitting `Blur` / `Focus`) and updates editable-control caret /
+    /// selection; returns whether anything visual changed.
+    fn apply_press_focus(&mut self, events: &mut EventBatchBuf, r: &PointerResolution, x: f32, y: f32) -> bool {
+        let mut visual_changed = false;
+        let ts = TimestampUs(now_us());
+        let prev_focus = self.replica.backend().focused_node();
+        // The press hit of the top-layer walk (deepest painted node) also decides press focus.
+        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), r.painted);
+        if let Some(old_id) = prev_focus
+            && prev_focus != next_focus
+        {
+            self.replica.backend().cancel_focused_composition(old_id, self.surface_id, ts, events);
+        }
+        if prev_focus != next_focus
+            || (next_focus.is_some()
+                && self.replica.backend().interaction_tracker().focus_modality() != FocusModality::Pointer)
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.set_focused_node_with_modality(store, next_focus, FocusModality::Pointer);
+            visual_changed = true;
+        }
+        let resolved_next = self.replica.backend().focused_node();
+        if resolved_next != prev_focus {
+            visual_changed = true;
+            if let Some(old_id) = prev_focus {
+                events.push_blur(self.surface_id, old_id, ts);
+            }
+            if let Some(new_id) = resolved_next {
+                let fv = self.replica.backend().interaction_state(new_id).contains(InteractionState::FOCUS_VISIBLE);
+                events.push_focus_with_flags(
+                    self.surface_id,
+                    new_id,
+                    ts,
+                    if fv { EventFlags::FOCUS_VISIBLE } else { EventFlags::EMPTY },
+                );
+            }
+        }
+        let sel_changed = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.handle_focused_pointer_down(store, next_focus, x, y)
+        };
+        if sel_changed {
+            if let Some(fid) = resolved_next {
+                self.mark_a11y_dirty(fid);
+            }
+            visual_changed = true;
+        }
+        visual_changed
     }
 
     /// Handles pointer button press at logical `(x, y)` through the core pointer stage, then
@@ -106,72 +158,19 @@ impl<A: DesktopApp> DesktopSession<A> {
             return Ok(false);
         }
 
-        let mut events = EventBatchBuf::with_capacity(6, 0);
-        let prev_focus = self.replica.backend().focused_node();
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerDown, x, y, button, modifiers);
-        if button != 0 {
-            return self.finalize_input_turn(&mut events, false);
-        }
         let mut visual_changed = r.changed;
-        let ts = TimestampUs(now_us());
-        // The press hit of the top-layer walk (deepest painted node) also decides press focus.
-        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), r.painted);
-
-        if let Some(old_id) = prev_focus
-            && prev_focus != next_focus
-        {
-            self.replica
-                .backend()
-                .cancel_focused_composition(old_id, self.surface_id, ts, &mut events);
-        }
-        if prev_focus != next_focus
-            || (next_focus.is_some()
-                && self.replica.backend().interaction_tracker().focus_modality()
-                    != FocusModality::Pointer)
-        {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.set_focused_node_with_modality(store, next_focus, FocusModality::Pointer);
-            visual_changed = true;
-        }
-        let resolved_next = self.replica.backend().focused_node();
-        if resolved_next != prev_focus {
-            visual_changed = true;
-            if let Some(old_id) = prev_focus {
-                events.push_blur(self.surface_id, old_id, ts);
-            }
-            if let Some(new_id) = resolved_next {
-                let fv = self
-                    .replica
-                    .backend()
-                    .interaction_state(new_id)
-                    .contains(InteractionState::FOCUS_VISIBLE);
-                events.push_focus_with_flags(
-                    self.surface_id,
-                    new_id,
-                    ts,
-                    if fv {
-                        EventFlags::FOCUS_VISIBLE
-                    } else {
-                        EventFlags::EMPTY
-                    },
-                );
+        if button == 0 {
+            visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
+            if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
+                self.maybe_begin_pending_drag(x, y);
             }
         }
-        let sel_changed = {
-            let (store, backend) = self.replica.store_and_backend_mut();
-            backend.handle_focused_pointer_down(store, next_focus, x, y)
-        };
-        if sel_changed {
-            if let Some(fid) = resolved_next {
-                self.mark_a11y_dirty(fid);
-            }
-            visual_changed = true;
-        }
-        if r.capture.is_none() && !self.replica.backend().is_dragging_selection() {
-            self.maybe_begin_pending_drag(x, y);
-        }
-
-        self.finalize_input_turn(&mut events, visual_changed)
+        let res = self.finalize_input_turn(&mut events, visual_changed);
+        self.event_batch_scratch = events;
+        res
     }
 
     /// Performs a complete primary click (`PointerDown` followed by `PointerUp` + `Press`).
@@ -252,6 +251,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             &mut events,
             InteractionEvent::PointerCancel,
             (NV_POINTER_ID_ALL, NV_POINTER_TYPE_MOUSE),
+            0,
             x,
             y,
             flags,
@@ -292,14 +292,19 @@ impl<A: DesktopApp> DesktopSession<A> {
                 return Ok(changed);
             }
         }
-        let mut events = EventBatchBuf::with_capacity(6, 0);
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
         let r = self.resolve_mouse(&mut events, InteractionEvent::PointerUp, x, y, button, modifiers);
-        self.finalize_input_turn(&mut events, r.changed)
+        let res = self.finalize_input_turn(&mut events, r.changed);
+        self.event_batch_scratch = events;
+        res
     }
 
     /// Routes one winit touch contact (`WindowEvent::Touch`) at logical `(x, y)` through the core
     /// pointer stage: implicit capture, multi-touch `PointerTable` slots, primary-only `:active`
-    /// and `Press`. `pressure` (`0..=1`, when the device reports force) travels as `NvPointerExt`.
+    /// and `Press`, and press focus on the primary contact's down. A contact reports W3C
+    /// `buttons = 1` while down. `pressure` (`0..=1`, when the device reports force) travels as
+    /// `NvPointerExt`. Zero allocations per sample (reused batches).
     pub fn handle_touch_logical(
         &mut self,
         phase: TouchPhase,
@@ -323,10 +328,18 @@ impl<A: DesktopApp> DesktopSession<A> {
         let ext = pressure
             .filter(|p| p.is_finite())
             .map(|p| NvPointerExt { pressure: p.clamp(0.0, 1.0), ..NvPointerExt::default() });
-        let mut events = EventBatchBuf::with_capacity(6, 0);
+        let buttons = u16::from(matches!(phase, TouchPhase::Started | TouchPhase::Moved));
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
         let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
-        let r = self.resolve_raw_pointer(&mut events, kind, (pid, NV_POINTER_TYPE_TOUCH), x, y, flags, ext);
-        self.finalize_input_turn(&mut events, r.changed)
+        let r = self.resolve_raw_pointer(&mut events, kind, (pid, NV_POINTER_TYPE_TOUCH), buttons, x, y, flags, ext);
+        let mut visual_changed = r.changed;
+        if kind == InteractionEvent::PointerDown && r.painted.is_some() {
+            visual_changed |= self.apply_press_focus(&mut events, &r, x, y);
+        }
+        let res = self.finalize_input_turn(&mut events, visual_changed);
+        self.event_batch_scratch = events;
+        res
     }
 
     /// Finishes any in-progress mouse drag selection and releases primary press state.

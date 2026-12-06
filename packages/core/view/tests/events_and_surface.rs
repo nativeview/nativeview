@@ -280,3 +280,70 @@ fn surface_poll_work_wait_for_work_state_snapshot_and_drop_cleanup_safety() {
     let node = restored.store().children(NodeId::ROOT)[0];
     assert_eq!(restored.store().row::<TextContent>(node).text(), "count=42");
 }
+
+/// W3C `hasPointerCapture` from the app side: implicit touch capture inside its `pointerdown`,
+/// inside `gotpointercapture`, sequential set / release semantics within one dispatch (a release
+/// of a node that does not hold the capture keeps an earlier set), and nothing after the release.
+#[test]
+fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_requests() {
+    use nativeview_abi::{pointer_word3, NvEvent, ValidatedEvent, NV_POINTER_TYPE_TOUCH};
+    use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
+
+    let seen = Rc::new(RefCell::new(Vec::<(InteractionEvent, bool, bool)>::new()));
+    let refs = Rc::new(RefCell::new(None::<(NodeRef, NodeRef)>));
+    let (s, r) = (Rc::clone(&seen), Rc::clone(&refs));
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let (leaf_ref, other_ref) = (use_node_ref(), use_node_ref());
+        *r.borrow_mut() = Some((leaf_ref, other_ref));
+        let log = |s: &Rc<RefCell<Vec<(InteractionEvent, bool, bool)>>>, kind| {
+            let s = Rc::clone(s);
+            move |cx: &mut EventCx<'_, ValidatedEvent<'_>>| {
+                let (leaf, other) = (leaf_ref.get().expect("leaf"), other_ref.get().expect("other"));
+                if kind == InteractionEvent::PointerMove && cx.event().flags().contains(EventFlags::CAPTURE) {
+                    assert!(cx.set_pointer_capture(other));
+                    assert!(cx.release_pointer_capture(leaf), "a pointer event accepts the call");
+                }
+                s.borrow_mut().push((kind, cx.has_pointer_capture(leaf), cx.has_pointer_capture(other)));
+            }
+        };
+        let mut leaf = Node::new().node_ref(leaf_ref);
+        for kind in [InteractionEvent::PointerDown, InteractionEvent::GotPointerCapture, InteractionEvent::PointerMove, InteractionEvent::PointerUp] {
+            leaf = leaf.on_pointer(kind, log(&s, kind));
+        }
+        Node::new().child(leaf).child(Node::new().node_ref(other_ref))
+    });
+    surface.reconcile(FrameId(1));
+    let (leaf_ref, other_ref) = (*refs.borrow()).expect("refs");
+    let (leaf, other) = surface.run_in_runtime(|| (leaf_ref.get().expect("leaf"), other_ref.get().expect("other")));
+    let push = |batch: &mut EventBatchBuf, kind, flags| {
+        let word3 = pointer_word3(1, NV_POINTER_TYPE_TOUCH, true);
+        let ev = NvEvent::pointer(SurfaceId::ROOT, leaf, TimestampUs(1), kind, 1.0, 1.0, 4, word3, flags, None);
+        batch.try_push_pointer(ev, None, &[]).expect("pointer event");
+    };
+    let captured = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
+    let mut batch = EventBatchBuf::new();
+    push(&mut batch, InteractionEvent::PointerDown, EventFlags::CAPTURE);
+    push(&mut batch, InteractionEvent::GotPointerCapture, EventFlags::EMPTY);
+    push(&mut batch, InteractionEvent::PointerMove, captured);
+    let _ = surface.dispatch_events(batch.as_validated());
+    let mut reqs = Vec::new();
+    surface.drain_pointer_capture_requests(&mut |r| reqs.push(r));
+    let key = PointerKey::new(PointerType::Touch, 4);
+    assert_eq!(reqs, [PointerCaptureRequest { key, node: other, capture: true }], "set(other) survives release(leaf)");
+
+    batch.clear();
+    push(&mut batch, InteractionEvent::PointerUp, captured);
+    push(&mut batch, InteractionEvent::PointerMove, EventFlags::EMPTY);
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(
+        *seen.borrow(),
+        vec![
+            (InteractionEvent::PointerDown, true, false),
+            (InteractionEvent::GotPointerCapture, true, false),
+            (InteractionEvent::PointerMove, false, true),
+            (InteractionEvent::PointerUp, true, false),
+            (InteractionEvent::PointerMove, false, false),
+        ],
+        "implicit capture holds in pointerdown, a captured sample names its target, a release ends it"
+    );
+}

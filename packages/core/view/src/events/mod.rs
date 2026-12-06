@@ -12,6 +12,7 @@ use nativeview_abi::{
     DragFileEntry, DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent,
     ValidatedEvent,
 };
+use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
 use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Transaction};
 use nativeview_tables::tables::Layout;
@@ -84,7 +85,8 @@ pub struct EventCx<'a, E> {
     default_prevented: bool,
     drag_scratch: &'a mut DragPayload,
     reentrant_buf: &'a mut EventBatchBuf,
-    capture_requests: &'a mut capture::CaptureRequests,
+    capture_requests: &'a mut PointerCaptureRequests,
+    captures: &'a mut capture::CaptureMirror,
 }
 
 impl<'a, E> EventCx<'a, E> {
@@ -104,6 +106,7 @@ impl<'a, E> EventCx<'a, E> {
             drag_scratch: &mut registry.drag_scratch,
             reentrant_buf: &mut registry.reentrant_buf,
             capture_requests: &mut registry.capture_requests,
+            captures: &mut registry.pointer_captures,
         }
     }
 
@@ -239,7 +242,9 @@ pub struct EventRegistry {
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,
     pub(crate) drain_buf: EventBatchBuf,
-    pub(crate) capture_requests: capture::CaptureRequests,
+    pub(crate) capture_requests: PointerCaptureRequests,
+    /// The app-side pending capture of every pointer (`EventCx::has_pointer_capture`).
+    pub(crate) pointer_captures: capture::CaptureMirror,
     pub(crate) dispatching: bool,
     pub(crate) close_request: bool,
     pub(crate) unconsumed_key: bool,

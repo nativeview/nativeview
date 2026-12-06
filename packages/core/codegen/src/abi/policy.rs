@@ -19,7 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use nativeview_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
+use nativeview_abi::policy::{CORE_POLICIES, Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
 
 use super::spell::{camel, pascal};
 use crate::direct_specs::{ModuleLayout, ModuleLeaf};
@@ -344,10 +344,33 @@ fn render_dart(p: &Policy) -> String {
     o
 }
 
-/// Every consumer-language file of every policy; module-homed policies are located through the
+/// Every consumer-language file of every module-homed policy in `policies`, located through the
 /// discovered [`ModuleLayout`]s (Direct-FFI `src/spec.rs` modules and `[package.metadata.nativeview]`
-/// table-only modules).
+/// table-only modules). Names are validated against [`CORE_POLICIES`] too; core-homed policies
+/// belong in that list (rendered by [`generate_core_policy_files`]), never here.
 pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> Result<Vec<GeneratedFile>, CodegenError> {
+    if let Some(p) = policies.iter().find(|p| p.home == PolicyHome::Core) {
+        return Err(CodegenError::validation(format!(
+            "nv_policy `{}` is core-homed: list it in `nativeview_abi::policy::CORE_POLICIES` (rendered by `generate_all_abi_files`)",
+            p.family
+        )));
+    }
+    let all: Vec<&Policy> = CORE_POLICIES.iter().chain(policies).copied().collect();
+    render_policy_files(&all, modules, |p| p.home != PolicyHome::Core)
+}
+
+/// Every consumer-language file of every [`CORE_POLICIES`] family.
+pub(crate) fn generate_core_policy_files() -> Result<Vec<GeneratedFile>, CodegenError> {
+    render_policy_files(CORE_POLICIES, &[], |_| true)
+}
+
+/// Validates `policies` together (unique families, no C macro collisions) and renders those
+/// `emit` selects.
+fn render_policy_files(
+    policies: &[&Policy],
+    modules: &[ModuleLayout],
+    emit: impl Fn(&Policy) -> bool,
+) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut out = Vec::new();
     // Global C macro names: the core ABI's, then every C-consuming policy's.
     let mut c_owners: BTreeMap<String, String> =
@@ -368,6 +391,9 @@ pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> 
             {
                 return Err(CodegenError::validation(format!("nv_policy `{}`: C macro `{name}` collides with {owner}", p.family)));
             }
+        }
+        if !emit(p) {
+            continue;
         }
         for lang in langs {
             let content = match lang {

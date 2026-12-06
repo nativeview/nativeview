@@ -435,6 +435,14 @@ public struct NvSceneCanvasView: View {
     }
 
     #if !os(tvOS)
+    /// Squared travel (pt²) before a press becomes a scroll drag: the shared `GESTURE_POLICY`
+    /// mouse slop on macOS, the touch slop elsewhere.
+    #if os(macOS)
+    private static let dragSlopSquared = CGFloat(NvGesturePolicy.mouseDragSlopPx * NvGesturePolicy.mouseDragSlopPx)
+    #else
+    private static let dragSlopSquared = CGFloat(NvGesturePolicy.touchSlopDp * NvGesturePolicy.touchSlopDp)
+    #endif
+
     private func sceneDragGesture() -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
@@ -442,7 +450,7 @@ public struct NvSceneCanvasView: View {
                 guard !pressSwallowed else { return }
                 let dx = value.location.x - value.startLocation.x
                 let dy = value.location.y - value.startLocation.y
-                if activeScroll == nil && dx * dx + dy * dy >= 16 {
+                if activeScroll == nil && dx * dx + dy * dy >= Self.dragSlopSquared {
                     activeScroll = store.scrollTarget(at: value.startLocation)
                     lastDrag = value.startLocation
                 }

@@ -28,7 +28,7 @@ pub(super) struct PointerAndFocusApp {
     initialized: bool,
     frame_buf: Vec<u8>,
     pub(super) log: Vec<(NodeId, InteractionEvent, bool, bool)>,
-    pointer_buttons_log: Vec<(NodeId, InteractionEvent, u8, u16)>,
+    pub(super) pointer_buttons_log: Vec<(NodeId, InteractionEvent, u8, u16)>,
 }
 
 impl PointerAndFocusApp {

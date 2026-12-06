@@ -248,11 +248,15 @@ fn inline_hover_toggle_causes_zero_relayout_and_single_chunk_repaint() {
         .expect("inline bounds");
 
     let stats_before = backend.scene().stats();
-    let changed = backend.pointer_move(
-        &store,
-        bounds.x + bounds.width * 0.5,
-        bounds.y + bounds.height * 0.5,
-    );
+    let changed = backend
+        .resolve_mouse(
+            &store,
+            nativeview_abi::InteractionEvent::PointerMove,
+            bounds.x + bounds.width * 0.5,
+            bounds.y + bounds.height * 0.5,
+            &mut nativeview_abi::EventBatchBuf::new(),
+        )
+        .changed;
     let stats_after = backend.scene().stats();
     assert!(changed, "entering inline hover link must repaint");
     assert_eq!(

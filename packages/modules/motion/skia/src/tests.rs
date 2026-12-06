@@ -52,7 +52,7 @@ fn hover_transition_interpolates_settles_and_snaps_under_reduced_motion() {
     let (btn, changes) = hover_button(&mut store, true);
     let mut skia = backend(&store, &changes, true);
 
-    assert!(skia.pointer_move(&store, 40.0, 20.0));
+    assert!(skia.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 40.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(skia.needs_next_frame());
     assert!(skia.advance_animations(&store, 0.1));
     let mid = skia.animated_style(&store, btn).expect("live");
@@ -62,7 +62,7 @@ fn hover_transition_interpolates_settles_and_snaps_under_reduced_motion() {
     assert_eq!(skia.animated_style(&store, btn).expect("live").background, ColorRgba::rgb(59, 130, 246));
 
     skia.set_reduce_animations(&store, true);
-    assert!(skia.pointer_leave(&store));
+    assert!(skia.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerLeave, 0.0, 0.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(!skia.needs_next_frame(), "reduced motion snaps instantly");
 }
 
@@ -117,13 +117,13 @@ fn without_the_hook_or_motion_table_nothing_animates() {
     let mut store = NodeStore::new();
     let (_, changes) = hover_button(&mut store, true);
     let mut bare = backend(&store, &changes, false);
-    assert!(bare.pointer_move(&store, 40.0, 20.0));
+    assert!(bare.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 40.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(!bare.needs_next_frame(), "core skia has no motion of its own");
 
     let mut store = NodeStore::new();
     let (_, changes) = hover_button(&mut store, false);
     let mut hooked = backend(&store, &changes, true);
-    assert!(hooked.pointer_move(&store, 40.0, 20.0));
+    assert!(hooked.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 40.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(!hooked.needs_next_frame(), "nodes without `Motion` snap");
 }
 
@@ -545,7 +545,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
 
     let mut skia = backend(&store, &changes, true);
     // Hover button and settle (0ms -> instant).
-    assert!(skia.pointer_move(&store, 40.0, 20.0));
+    assert!(skia.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 40.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(!skia.needs_next_frame());
     assert_eq!(
         skia.animated_style(&store, btn).unwrap().background,
@@ -604,7 +604,7 @@ fn in_place_redefine_state_rules_and_transitions_triggers_live_transition() {
     assert!((end.opacity - 0.4).abs() < 1e-3);
 
     // 2. Focus node (leave hover first) and redefine ONLY `StateRules` in-place -> live transition!
-    assert!(skia.pointer_leave(&store));
+    assert!(skia.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerLeave, 0.0, 0.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     let _ = skia.advance_animations(&store, 0.3);
     assert!(skia.set_interaction_focus(&store, Some(btn), FocusModality::Keyboard));
     let _ = skia.advance_animations(&store, 0.3);

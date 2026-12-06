@@ -161,6 +161,10 @@ impl EventRegistry {
                 }
             }
 
+            if ev.table() == NV_TABLE_INTERACTION {
+                self.pointer_captures.observe(store, &ev);
+            }
+
             let bubbles = event_bubbles(ev);
             let is_key_down = ev.table() == NV_TABLE_INTERACTION
                 && ev.interaction() == Some(InteractionEvent::KeyDown);
@@ -243,6 +247,9 @@ impl EventRegistry {
 
             if invoked {
                 any_handled = true;
+            }
+            if ev.table() == NV_TABLE_INTERACTION {
+                self.pointer_captures.observe_end(&ev);
             }
             if is_key_down {
                 let consumed = invoked && ((bubbles && propagation_stopped) || default_prevented);

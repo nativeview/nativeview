@@ -549,10 +549,12 @@ pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> 
     ])
 }
 
-/// Every generated host file: ABI, `tables`, and the golden XXH64 vectors.
+/// Every generated core host file: ABI, `tables`, the golden XXH64 vectors and every
+/// [`nativeview_abi::policy::CORE_POLICIES`] family.
 pub fn generate_all_abi_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut files = generate_abi_files()?;
     files.extend(generate_table_files(tables)?);
     files.extend(generate_hash_vector_files()?);
+    files.extend(policy::generate_core_policy_files()?);
     Ok(files)
 }

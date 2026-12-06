@@ -99,7 +99,9 @@ fn renders_core_java_with_table_accessor() {
         /// A size.
         pub const BYTES_CAP: usize = 7;
     }
-    let files = generate_policy_files(&[&CORE], &[]).expect("render");
+    let err = generate_policy_files(&[&CORE], &[]).expect_err("core-homed").to_string();
+    assert!(err.contains("CORE_POLICIES"), "{err}");
+    let files = render_policy_files(&[&CORE], &[], |_| true).expect("render");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].relative_path, "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvCoreThingPolicy.java");
     let java = &files[0].content;

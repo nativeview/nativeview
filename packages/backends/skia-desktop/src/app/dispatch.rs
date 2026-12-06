@@ -28,17 +28,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// The app's W3C `setPointerCapture` / `releasePointerCapture` calls become pending captures
     /// (applied before each pointer's next sample; invalid ones are dropped).
     fn apply_pointer_capture_requests(&mut self) {
-        use nativeview_engine::tracker::{PointerCaptureRequest, MAX_ACTIVE_POINTERS};
-        let mut reqs = [PointerCaptureRequest::default(); MAX_ACTIVE_POINTERS];
-        let mut n = 0;
-        self.app.drain_pointer_capture_requests(&mut |r| {
-            if n < reqs.len() {
-                reqs[n] = r;
-                n += 1;
-            }
-        });
+        let app = &mut self.app;
+        let reqs = nativeview_engine::tracker::PointerCaptureRequests::collect(|sink| app.drain_pointer_capture_requests(sink));
         let (store, backend) = self.replica.store_and_backend_mut();
-        for r in &reqs[..n] {
+        for r in reqs.as_slice() {
             let _ = backend.request_pointer_capture(store, *r);
         }
     }

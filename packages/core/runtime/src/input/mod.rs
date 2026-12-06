@@ -106,6 +106,19 @@ impl InputDispatchOutcome {
     pub const fn any_changed(self) -> bool {
         self.dirty || self.scene_dirty
     }
+
+    /// The outcome of two consecutive dispatches of one batch.
+    #[inline]
+    pub(crate) fn merge(self, next: Self) -> Self {
+        let mut pointer = self.pointer;
+        pointer.insert(next.pointer);
+        Self {
+            dirty: self.dirty | next.dirty,
+            scene_dirty: self.scene_dirty | next.scene_dirty,
+            disposition: merge_disposition(self.disposition, next.disposition),
+            pointer,
+        }
+    }
 }
 
 /// Applies `(target, modality)` to the scene via [`LaidOutScene::set_focus_in_store`] (or the

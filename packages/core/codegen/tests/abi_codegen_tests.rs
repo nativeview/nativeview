@@ -16,6 +16,58 @@ fn all_files() -> Vec<GeneratedFile> {
     generate_all_abi_files(CORE_TABLE_DESCS).expect("generate every host ABI file")
 }
 
+/// Every `generated/*.generated.*` file a core Dart / TypeScript host source imports or exports
+/// (`import 'generated/x.generated.dart'`, `export * from './generated/x.generated.ts'`) is one
+/// `generate_all_abi_files` writes, so host packages and the codegen tests that materialise them
+/// from that generator never reference a file only another generator (`nv codegen abi` module
+/// registries) produces.
+#[test]
+fn every_generated_file_core_host_sources_reference_is_generated_by_the_core_generator() {
+    use std::path::{Component, Path, PathBuf};
+    // Lexically resolves `..` / `.` (no filesystem access: generated files need not exist).
+    fn normalize(p: &Path) -> PathBuf {
+        std::path::absolute(p).expect("absolute path").components().fold(PathBuf::new(), |mut out, c| {
+            match c {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir => {}
+                c => out.push(c),
+            }
+            out
+        })
+    }
+    let generated: std::collections::BTreeSet<String> = all_files().into_iter().map(|f| f.relative_path).collect();
+    let root = common::workspace_root();
+    let base = normalize(&root);
+    let mut referenced = 0;
+    for (pkg, ext) in [("packages/core/host-dart/lib", "dart"), ("packages/core/host-ts/src", "ts")] {
+        let mut stack = vec![root.join(pkg)];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read host source dir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if path.file_name().is_some_and(|n| n != "generated") {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != ext) {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("read host source");
+                for spec in text.split(['\'', '"']).filter(|s| s.contains("generated/") && s.ends_with(&format!(".generated.{ext}"))) {
+                    let target = normalize(&path.parent().expect("source dir").join(spec));
+                    let rel = target.strip_prefix(&base).expect("inside the workspace").to_string_lossy().replace('\\', "/");
+                    assert!(generated.contains(&rel), "{} references `{rel}`, which `generate_all_abi_files` does not write", path.display());
+                    referenced += 1;
+                }
+            }
+        }
+    }
+    assert!(referenced > 10, "the scan found the host sources' generated references ({referenced})");
+}
+
 #[test]
 fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
     let first = all_files();
@@ -24,7 +76,7 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
         first, second,
         "ABI codegen must be byte-for-byte deterministic"
     );
-    assert_eq!(first.len(), 27);
+    assert_eq!(first.len(), 29);
     for f in &first {
         assert!(
             !f.content.contains('\r'),

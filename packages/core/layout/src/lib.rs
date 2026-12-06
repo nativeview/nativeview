@@ -61,7 +61,7 @@ pub use taffy_store::responsive::text::ResponsiveTextEnv;
 pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
 pub use scene::pointer::{
-    PointerHitTest, PointerOutcomeFlags, PointerProbe, PointerResolution,
+    with_mouse_sample, PointerHitTest, PointerOutcomeFlags, PointerProbe, PointerResolution,
 };
 pub use top::display::DisplayEnv;
 

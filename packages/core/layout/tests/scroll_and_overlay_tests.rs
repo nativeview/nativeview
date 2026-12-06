@@ -437,8 +437,7 @@ fn cursor_inherits_from_ancestors_and_converts_disabled_pointer_to_not_allowed()
     });
     scene.commit_frame(&store, &changes);
 
-    let hit = scene.hit_test_interaction(&store, 20.0, 10.0);
-    let _ = scene.pointer_move_in_store(&store, hit);
+    let _ = scene.resolve_mouse(&store, InteractionEvent::PointerMove, 20.0, 10.0, &mut nativeview_abi::EventBatchBuf::new());
     assert_eq!(scene.interaction_tracker().hovered(), Some(child_label));
     assert_eq!(
         scene.current_cursor(&store),

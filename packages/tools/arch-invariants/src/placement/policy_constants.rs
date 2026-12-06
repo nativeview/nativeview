@@ -1,12 +1,15 @@
 //! `[INV:host-policy-single-source]`, part (b): hand-copied policy constants in host languages.
 //!
 //! The manifest is every constant of the registered `nv_policy!` families (`nativeview_abi::policy`,
-//! registered in `nativeview_cli::policy_registry::POLICIES`, the list `nv codegen abi` renders), so
+//! registered in `nativeview_xtask::policy_registry::POLICIES`, the families `nv codegen abi` renders), so
 //! it never drifts from what hosts get generated. Over the comment- and string-stripped
 //! production code of every non-Rust host language, a line is flagged when:
 //!
-//! 1. **value**: it holds a distinctive manifest value (not in [`COMMON_VALUES`]) and an
-//!    identifier sharing a distinctive stem with that constant's name;
+//! 1. **value**: it holds a distinctive manifest value (not in [`COMMON_VALUES`]), or its square
+//!    (a squared-distance slop), and identifiers sharing every distinctive stem of that
+//!    constant's name, or at least 2 of them (one shared word such as the `pointer` of
+//!    `pointerLeave = 10` or the variable `s` never makes a copy of `MAX_ACTIVE_POINTERS` /
+//!    `MIN_FLING_DP_S`);
 //! 2. **definition**: the name declared left of `=` / `:` shares >= 2 stems with a manifest name,
 //!    among them every distinctive stem or at least 2, and the right side holds a literal other
 //!    than `0` / `1` (a copy, drifted or not);
@@ -63,13 +66,6 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/core/host-swift/Sources/NativeViewHost/EventTypes.swift",
-        name: "MAX_ACTIVE_POINTERS",
-        count: 1,
-        retired_by: None,
-        why: "`InteractionEventId.pointerLeave = 10` is the NvInteractionEvent wire discriminant, unrelated to the PointerTable capacity",
-    },
-    PolicyConstantException {
         path: "packages/modules/svg/windows/include/nv/svg/windows/adaptive_card.hpp",
         name: "VIDEO_MAX_URI_BYTES",
         count: 1,
@@ -103,10 +99,14 @@ fn stems(ident: &str) -> BTreeSet<String> {
     identifier_words(ident).iter().map(|w| stem(w)).collect()
 }
 
-/// The stems that identify a policy: not generic and longer than one letter (a unit suffix such as
-/// the `S` of `MIN_FLING_DP_S` would otherwise match every `s` / `S` variable).
+/// The stems that identify a policy: the non-generic ones.
 fn distinctive(stems: &BTreeSet<String>) -> BTreeSet<String> {
-    stems.iter().filter(|s| s.len() > 1 && !GENERIC_STEMS.contains(&s.as_str())).cloned().collect()
+    stems.iter().filter(|s| !GENERIC_STEMS.contains(&s.as_str())).cloned().collect()
+}
+
+/// Whether `ident_stems` cover every distinctive stem of a name, or at least 2 of them.
+fn covers_distinctive(ident_stems: &BTreeSet<String>, dist: &BTreeSet<String>) -> bool {
+    ident_stems.intersection(dist).count() >= dist.len().clamp(1, 2)
 }
 
 /// Identifiers and integer literals of a stripped code line.
@@ -246,8 +246,8 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
                     .map(|cl| {
                         let value_score = usize::from(
                             !COMMON_VALUES.contains(&v)
-                                && cl.ints.contains(&v)
-                                && !cl.stems.is_disjoint(dist),
+                                && (cl.ints.contains(&v) || v.checked_mul(v).is_some_and(|sq| cl.ints.contains(&sq)))
+                                && covers_distinctive(&cl.stems, dist),
                         );
                         let definition_score =
                             cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems)| {

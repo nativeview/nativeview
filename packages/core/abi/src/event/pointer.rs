@@ -317,9 +317,11 @@ impl EventBatchBuf {
     /// Pushes the core's targeted `kind` event resolved from raw sample `raw` for pointer
     /// `(pointer_id, pointer_type)`: `raw`'s position, buttons, modifiers, pointer button and
     /// extension record, with `target`, W3C `isPrimary` and `extra` flags (`CAPTURE`,
-    /// `NO_BUBBLE`). Norms are attached later by the shared norm stage.
+    /// `NO_BUBBLE`). Only a `PointerMove` keeps the coalesced samples (W3C
+    /// `getCoalescedEvents()` is empty for every other kind). Norms are attached later by the
+    /// shared norm stage. Fails only past the batch's `u32` limits.
     #[allow(clippy::too_many_arguments)]
-    pub fn push_resolved_pointer(
+    pub fn try_push_resolved_pointer(
         &mut self,
         raw: &ValidatedEvent<'_>,
         kind: InteractionEvent,
@@ -328,7 +330,7 @@ impl EventBatchBuf {
         pointer_type: u8,
         primary: bool,
         extra: EventFlags,
-    ) {
+    ) -> Result<(), EventValidationError> {
         let r = raw.raw();
         let mut payload = r.payload;
         payload[2] = pointer_id;
@@ -336,13 +338,16 @@ impl EventBatchBuf {
         payload[4] = 0;
         payload[5] = 0;
         let mut flags = r.flags.without_internal_framing().union(extra);
-        flags.0 &= !(EventFlags::RAW_POINTER.0 | EventFlags::TARGET_LOCAL_NORM.0);
-        let bytes = if flags.contains(EventFlags::POINTER_EXT) { raw.bytes() } else { &[] };
+        flags.0 &= !(EventFlags::RAW_POINTER.0 | EventFlags::TARGET_LOCAL_NORM.0 | EventFlags::POINTER_EXT.0);
         let ev = NvEvent::new(NV_TABLE_INTERACTION, raw.surface(), target, r.timestamp, kind.event_id())
             .with_payload(payload)
             .with_flags(flags);
-        let pushed = self.try_push_raw(ev, bytes);
-        debug_assert!(pushed.is_ok(), "resolved pointer event from a validated sample: {pushed:?}");
+        match raw.pointer_ext() {
+            Some(_) if kind == InteractionEvent::PointerMove => {
+                self.try_push_raw(ev.with_flags(flags.union(EventFlags::POINTER_EXT)), raw.bytes())
+            }
+            ext => self.try_push_pointer(ev, ext, &[]),
+        }
     }
 
     /// Pushes an untargeted raw pointer sample (`node = NULL`, [`EventFlags::RAW_POINTER`]) for
@@ -400,18 +405,19 @@ impl EventBatchBuf {
         let Some(mut rec) = ext else {
             return self.try_push_raw(ev, &[]);
         };
-        rec.coalesced_count = u32::try_from(coalesced.len()).unwrap_or(u32::MAX);
-        let mut bytes = [0u8; NV_POINTER_EXT_SIZE + NV_POINTER_MAX_COALESCED as usize * NV_POINTER_SAMPLE_SIZE];
-        let len = NV_POINTER_EXT_SIZE + coalesced.len() * NV_POINTER_SAMPLE_SIZE;
-        if len > bytes.len() {
+        if coalesced.len() > NV_POINTER_MAX_COALESCED as usize {
             return Err(EventValidationError::InvalidPointerExt { index: self.len() });
         }
-        bytes[..NV_POINTER_EXT_SIZE].copy_from_slice(&rec.to_le_bytes());
-        for (i, s) in coalesced.iter().enumerate() {
-            let off = NV_POINTER_EXT_SIZE + i * NV_POINTER_SAMPLE_SIZE;
-            bytes[off..off + NV_POINTER_SAMPLE_SIZE].copy_from_slice(&s.to_le_bytes());
-        }
-        self.try_push_raw(ev.with_flags(ev.flags.union(EventFlags::POINTER_EXT)), &bytes[..len])
+        rec.coalesced_count = coalesced.len() as u32;
+        let len = NV_POINTER_EXT_SIZE + coalesced.len() * NV_POINTER_SAMPLE_SIZE;
+        // Written straight into the arena (no staging buffer), validated there.
+        self.try_push_raw_in_place(ev.with_flags(ev.flags.union(EventFlags::POINTER_EXT)), len, |bytes| {
+            let (head, samples) = bytes.split_at_mut(NV_POINTER_EXT_SIZE);
+            head.copy_from_slice(&rec.to_le_bytes());
+            for (chunk, s) in samples.chunks_exact_mut(NV_POINTER_SAMPLE_SIZE).zip(coalesced) {
+                chunk.copy_from_slice(&s.to_le_bytes());
+            }
+        })
     }
 }
 

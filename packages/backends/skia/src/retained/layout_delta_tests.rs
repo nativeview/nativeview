@@ -82,7 +82,7 @@ fn hover_and_focus_box_patches_use_incremental_fast_path_on_500_cards() {
     let full_before = backend.scene().stats().layout_tree_syncs;
     let emitted_before = backend.scene().stats().chunks_emitted;
 
-    assert!(backend.pointer_move(&store, 10.0, 10.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 10.0, 10.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_eq!(backend.scene().stats().layout_incremental_paths, inc_before + 1);
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
     assert_eq!(
@@ -92,7 +92,7 @@ fn hover_and_focus_box_patches_use_incremental_fast_path_on_500_cards() {
     );
     assert_matches_full_resync(&mut backend, &store, "hover box patch enter");
 
-    assert!(backend.pointer_move(&store, 390.0, 13_990.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 390.0, 13_990.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_eq!(backend.scene().stats().layout_incremental_paths, inc_before + 2);
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
     assert_matches_full_resync(&mut backend, &store, "hover box patch leave");
@@ -181,7 +181,7 @@ fn hover_structural_transitions_fallback_without_arena_clear_and_match_oracle() 
         let emitted_before = backend.scene().stats().chunks_emitted;
         let full_before = backend.scene().stats().layout_tree_syncs;
 
-        assert!(backend.pointer_move(&store, 10.0, 10.0), "{name}: enter");
+        assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 10.0, 10.0, &mut nativeview_abi::EventBatchBuf::new()).changed, "{name}: enter");
         assert_eq!(
             backend.scene().stats().layout_tree_syncs,
             full_before + 1,
@@ -194,7 +194,7 @@ fn hover_structural_transitions_fallback_without_arena_clear_and_match_oracle() 
         );
         assert_matches_full_resync(&mut backend, &store, &format!("{name} enter"));
 
-        assert!(backend.pointer_move(&store, 310.0, 590.0), "{name}: leave");
+        assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 310.0, 590.0, &mut nativeview_abi::EventBatchBuf::new()).changed, "{name}: leave");
         assert_matches_full_resync(&mut backend, &store, &format!("{name} leave"));
     }
 }
@@ -336,12 +336,12 @@ fn inline_paragraph_hover_font_size_uses_incremental_fast_path_and_matches_oracl
 
     let inc_before = backend.scene().stats().layout_incremental_paths;
     let full_before = backend.scene().stats().layout_tree_syncs;
-    assert!(backend.pointer_move(&store, rect.x + 12.0, rect.y + 6.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, rect.x + 12.0, rect.y + 6.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_eq!(backend.scene().stats().layout_incremental_paths, inc_before + 1);
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
     assert_matches_full_resync(&mut backend, &store, "inline paragraph hover enter");
 
-    assert!(backend.pointer_move(&store, 310.0, 190.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 310.0, 190.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_eq!(backend.scene().stats().layout_incremental_paths, inc_before + 2);
     assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
     assert_matches_full_resync(&mut backend, &store, "inline paragraph hover leave");

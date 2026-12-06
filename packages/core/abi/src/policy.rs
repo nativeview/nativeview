@@ -9,6 +9,11 @@
 //!
 //! Zero runtime cost: descriptors are `const` items, materialised only where tools read them.
 
+/// Every [`PolicyHome::Core`] policy. `nativeview_codegen::generate_all_abi_files` renders them
+/// with the rest of the core host files, so a core host package never exports a generated policy
+/// file the core generator does not write; module-homed policies are registered by the tools.
+pub const CORE_POLICIES: &[&Policy] = &[&crate::runtime::GESTURE_POLICY];
+
 /// Where a policy's generated host files live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyHome {

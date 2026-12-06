@@ -4,7 +4,7 @@
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{EventBatchBuf, ValidatedEvents};
 use nativeview_engine::ext::input::{annotate_pointer_norms, needs_pointer_norms};
-use nativeview_engine::tracker::{PointerCaptureRequest, MAX_ACTIVE_POINTERS};
+use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_layout::PointerOutcomeFlags;
 
 use crate::builder::RuntimeError;
@@ -75,20 +75,13 @@ impl RuntimeInner {
         let Some(app) = self.app.as_mut() else {
             return;
         };
-        let mut reqs = [PointerCaptureRequest::default(); MAX_ACTIVE_POINTERS];
-        let mut n = 0;
-        app.drain_pointer_capture_requests(&mut |r| {
-            if n < reqs.len() {
-                reqs[n] = r;
-                n += 1;
-            }
-        });
-        if n == 0 {
+        let reqs = PointerCaptureRequests::collect(|sink| app.drain_pointer_capture_requests(sink));
+        if reqs.is_empty() {
             return;
         }
         let (store, _, state) = self.split_store_and_state();
         if let Some(scene) = state.scene.as_mut() {
-            for r in &reqs[..n] {
+            for r in reqs.as_slice() {
                 let _ = scene.request_pointer_capture(store, *r);
             }
         }

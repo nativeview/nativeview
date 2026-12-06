@@ -260,15 +260,16 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
 }
 
 final class _Gesture {
-  _Gesture(this.target, this.scroller, this.start, {this.primary = false, this.isPrimary = false, this.mouse = false});
+  _Gesture(this.target, this.scroller, this.start, this.kind, {this.primary = false, this.isPrimary = false});
 
   final int? target;
   final int? scroller;
   final Offset start;
+  final PointerDeviceKind kind;
 
-  /// W3C `isPrimary`: a mouse, or the first contact of a multi-touch / pen interaction.
+  /// W3C `isPrimary`: a mouse, or the first active contact of its device kind (touch, pen).
   final bool isPrimary;
-  final bool mouse;
+  bool get mouse => kind == PointerDeviceKind.mouse;
 
   /// Started as a primary press: only it ends in a `Press` (a click is button 0 only).
   final bool primary;
@@ -486,7 +487,7 @@ class RenderNvCanvas extends RenderBox {
         }
       case PointerPanZoomStartEvent(:final pointer):
         // Trackpad two-finger scroll (desktop): pan deltas scroll the container under the start.
-        _gestures[pointer] = _Gesture(null, c.scrollableAt(p), p)..dragging = true;
+        _gestures[pointer] = _Gesture(null, c.scrollableAt(p), p, PointerDeviceKind.trackpad)..dragging = true;
       case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta):
         if (_gestures[pointer]?.scroller case final scroller?) {
           c.scrollBy(scroller, -localPanDelta);
@@ -494,8 +495,9 @@ class RenderNvCanvas extends RenderBox {
       case PointerPanZoomEndEvent(:final pointer):
         _gestures.remove(pointer);
       case PointerDownEvent(:final pointer, :final buttons, :final kind):
-        // The core `PointerTable` bound: a contact beyond it is ignored, as the core refuses it.
-        if (_gestures.length >= NvGesturePolicy.maxActivePointers) {
+        // The core `PointerTable` bound in effect: a contact beyond it is ignored, as the core
+        // refuses it.
+        if (_gestures.length >= c.maxPointers) {
           return;
         }
         focusNode?.requestFocus();
@@ -506,9 +508,10 @@ class RenderNvCanvas extends RenderBox {
         // (focus, `pointerDown`) unless a modal stopped it, so a dismissing press is not swallowed.
         // An unknown hit (the runtime could not answer) skips the policy and press focus rather
         // than reading as "outside every overlay".
-        final mouse = kind == PointerDeviceKind.mouse;
-        final isPrimary = mouse || _gestures.isEmpty;
-        final primary = buttons == kPrimaryButton && _gestures.isEmpty;
+        // W3C `isPrimary` per device kind (the core `PointerTable` rule): a pen or a finger down
+        // while the mouse is held is still primary for its kind.
+        final isPrimary = kind == PointerDeviceKind.mouse || _gestures.values.every((g) => g.kind != kind);
+        final primary = buttons == kPrimaryButton && isPrimary;
         if (c.pressHit(p) case final pressHit?) {
           _dismissed.clear();
           final press = c.topLayerPress(p, pressHit, _dismiss);
@@ -523,7 +526,7 @@ class RenderNvCanvas extends RenderBox {
           }
         }
         final g = _gestures[pointer] =
-            _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary, isPrimary: isPrimary, mouse: mouse);
+            _Gesture(c.hitTest(p), c.scrollableAt(p), p, kind, primary: primary, isPrimary: isPrimary);
         if (g.target case final target?) {
           c.dispatch([_pointer(NvInteractionEvent.pointerDown, target, event, g, button: _button(buttons))]);
         }

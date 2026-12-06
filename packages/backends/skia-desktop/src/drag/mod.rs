@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    EventBatchBuf, EventFlags, NodeId, TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs,
 };
 use nativeview_backend_skia::{CursorKind, PaintLayer};
 use nativeview_store::NodeStore;
@@ -306,11 +306,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.drag.events_scratch = events;
                 return Ok(None);
             }
-            // Cancel `:active` press so `PointerUp` NEVER synthesizes a stray `Press`.
-            {
-                let (store, backend) = self.replica.store_and_backend_mut();
-                let _ = backend.clear_active_press(store);
-            }
+            // The drag takes over the press (W3C, as HTML drag-and-drop): the core ends the mouse
+            // slot with `PointerCancel` (+ `LostPointerCapture`), dropping its capture and
+            // `:active`, so the release never synthesizes a stray `Press`.
+            let _ = self.resolve_mouse(&mut events, InteractionEvent::PointerCancel, x, y, 0, modifiers);
             let session_id = self.drag.alloc_session_id();
             let (payload, payload_bytes, allowed_effects, ghost_label) =
                 build_internal_payload(self.replica.store(), source);

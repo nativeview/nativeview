@@ -10,7 +10,7 @@ use std::sync::{
     Arc,
 };
 
-use nativeview_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
+use nativeview_abi::{ColorRgba, EventBatchBuf, EventSet, InteractionEvent, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia::{
     FocusModality, InteractionState, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
@@ -1356,13 +1356,14 @@ fn p1_3_skia_retained_state_rules_visibility_overflow_position_and_display() {
     commit_both(&store, &changes, &mut headless, &mut skia);
 
     let hover_both = |headless: &mut HeadlessBackend, skia: &mut SkiaBackend, x: f32, y: f32| {
-        let hit = headless.hit_test_interaction(&store, x, y);
-        let _ = headless.scene_mut().pointer_move_in_store(&store, hit);
-        skia.pointer_move(&store, x, y);
+        let mut out = EventBatchBuf::new();
+        let _ = headless.scene_mut().resolve_mouse(&store, InteractionEvent::PointerMove, x, y, &mut out);
+        let _ = skia.resolve_mouse(&store, InteractionEvent::PointerMove, x, y, &mut out);
     };
     let leave_both = |headless: &mut HeadlessBackend, skia: &mut SkiaBackend| {
-        let _ = headless.scene_mut().pointer_leave_in_store(&store);
-        skia.pointer_leave(&store);
+        let mut out = EventBatchBuf::new();
+        let _ = headless.scene_mut().resolve_mouse(&store, InteractionEvent::PointerLeave, 0.0, 0.0, &mut out);
+        let _ = skia.resolve_mouse(&store, InteractionEvent::PointerLeave, 0.0, 0.0, &mut out);
     };
 
     // 1. Visibility :hover test.

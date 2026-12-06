@@ -109,6 +109,11 @@ fn secondary_pointers_never_steal_active_or_press() {
     // Mouse is primary even while touches are active; pens are primary per kind.
     let _ = down(&mut t, touch(1), a);
     assert_eq!(down(&mut t, MOUSE, b), Ok(true));
+    assert_eq!(t.active(), Some(a), "a mouse press never steals the touch press owning :active");
+    assert_eq!(t.active_key(), Some(touch(1)));
+    assert_eq!(t.hovered(), Some(b), "the mouse still moves :hover");
+    assert_eq!(t.pointer_up_with(MOUSE, Some(b), leaf).clicked, None, "and never presses");
+    let _ = down(&mut t, MOUSE, b);
     assert_eq!(down(&mut t, pen(3), b), Ok(true));
     assert_eq!(down(&mut t, pen(4), b), Ok(false));
     assert_eq!(t.pointers().len(), 4);
@@ -123,13 +128,23 @@ fn table_refuses_overflow_and_honours_settings_limit() {
     }
     assert_eq!(down(&mut t, touch(99), n), Err(PointerOverflow));
     assert!(t.pointers().get(touch(99)).is_none());
+    assert!(t.pointers().is_refused(touch(99)), "the refusal is remembered until the contact ends");
     assert_eq!(t.pointers().len(), MAX_ACTIVE_POINTERS);
-    // Ending one frees a slot; re-sending a live key is a no-op.
+    // More refusals than the refused set holds forget the oldest, never spill.
+    for id in 100..100 + MAX_ACTIVE_POINTERS as u32 {
+        assert_eq!(down(&mut t, touch(id), n), Err(PointerOverflow));
+    }
+    assert!(!t.pointers().is_refused(touch(99)), "the oldest refusal was forgotten");
+    assert!(t.pointers().is_refused(touch(100 + MAX_ACTIVE_POINTERS as u32 - 1)));
+    assert!(t.pointers_mut().end_refused(touch(100)));
+    assert!(!t.pointers_mut().end_refused(touch(100)));
+    // Ending one frees a slot; re-pressing a live key starts a new press on it.
     let _ = t.pointer_cancel(touch(3));
     assert!(down(&mut t, touch(99), n).is_ok());
     assert!(down(&mut t, touch(99), n).is_ok());
     assert_eq!(t.pointers().len(), MAX_ACTIVE_POINTERS);
     let _ = t.pointer_cancel_all();
+    assert!(!t.pointers().is_refused(touch(101)), "cancel-all forgets every refusal");
     t.pointers_mut().set_limit(2);
     assert!(down(&mut t, touch(1), n).is_ok() && down(&mut t, touch(2), n).is_ok());
     assert_eq!(down(&mut t, touch(3), n), Err(PointerOverflow));
@@ -201,4 +216,27 @@ fn cancel_all_clears_every_pointer_hover_active_and_drag_over() {
     assert_eq!((t.hovered(), t.active(), t.drag_over()), (None, None, None));
     assert_eq!(t.exited(), &[a]);
     assert_eq!(t.drag_exited(), &[b]);
+}
+
+#[test]
+fn capture_requests_keep_the_latest_per_pointer_in_order_and_evict_the_oldest() {
+    use nativeview_engine::tracker::{PointerCaptureRequest, PointerCaptureRequests};
+    let req = |id: u32, node: u32, capture| PointerCaptureRequest { key: touch(id), node: NodeId::new(node, 0), capture };
+    let mut q = PointerCaptureRequests::default();
+    q.push(req(1, 5, true));
+    q.push(req(2, 6, true));
+    q.push(req(1, 7, false));
+    assert_eq!(q.as_slice(), [req(2, 6, true), req(1, 7, false)], "the latest request per pointer, moved last");
+    assert_eq!(q.get(touch(1)), Some(req(1, 7, false)));
+    for id in 10..10 + MAX_ACTIVE_POINTERS as u32 {
+        q.push(req(id, id, true));
+    }
+    assert_eq!(q.len(), MAX_ACTIVE_POINTERS, "bounded");
+    assert_eq!(q.get(touch(2)), None, "the oldest pointer's request went first");
+    let mut drained = Vec::new();
+    q.drain(&mut |r| drained.push(r));
+    assert_eq!(drained.len(), MAX_ACTIVE_POINTERS);
+    assert!(q.is_empty());
+    let collected = PointerCaptureRequests::collect(|sink| drained.iter().copied().for_each(|r| sink(r)));
+    assert_eq!(collected.as_slice(), drained.as_slice());
 }

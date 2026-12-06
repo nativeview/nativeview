@@ -199,6 +199,9 @@ fn internal_drag_cancels_press_mutates_drag_over_pixels_and_drops() {
         .unwrap();
     session.handle_pointer_move_logical(cx + 12.0, cy + 12.0).unwrap();
     assert_eq!(session.active_cursor(), CursorKind::NotAllowed);
+    // The drag took over the press (W3C `pointercancel`): the core mouse slot ended with it.
+    assert!(session.backend().interaction_tracker().pointers().is_empty(), "the mouse slot must end at drag start");
+    assert_eq!(session.backend().interaction_tracker().active(), None);
 
     session.handle_pointer_move_logical(zx, zy).unwrap();
     assert_eq!(session.active_cursor(), CursorKind::Copy);

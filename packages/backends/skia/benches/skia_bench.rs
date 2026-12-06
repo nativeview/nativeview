@@ -245,10 +245,13 @@ mod native {
                 Viewport { width: 400.0, height: 12_000.0, scale_factor: 1.0 },
             );
             backend.commit(&store, &changes).expect("commit 500 nodes");
+            let mut out = nativeview_abi::EventBatchBuf::new();
             c.bench_function(name, |b| {
                 b.iter(|| {
-                    let enter = backend.pointer_move(&store, black_box(10.0), black_box(10.0));
-                    let leave = backend.pointer_move(&store, black_box(390.0), black_box(11_990.0));
+                    use nativeview_abi::InteractionEvent::PointerMove;
+                    out.clear();
+                    let enter = backend.resolve_mouse(&store, PointerMove, black_box(10.0), black_box(10.0), &mut out).changed;
+                    let leave = backend.resolve_mouse(&store, PointerMove, black_box(390.0), black_box(11_990.0), &mut out).changed;
                     black_box((enter, leave))
                 });
             });

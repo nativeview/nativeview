@@ -131,7 +131,10 @@ fn predicate_scene_and_focus_agree_on_the_topmost_modal() {
     };
     agree(&scene, second, second_btn);
 
-    let _ = scene.pointer_move_in_store(&store, Some(wrap));
+    // Hover `wrap` through its hoisted modal through the core pointer stage.
+    let r = scene.visual_rect_of(&store, second_btn).expect("second modal's button box");
+    let _ = scene.resolve_mouse(&store, InteractionEvent::PointerMove, r.x + r.width / 2.0, r.y + r.height / 2.0, &mut nativeview_abi::EventBatchBuf::new());
+    assert!(scene.interaction_tracker().hovered_chain().contains(&wrap));
     scene.commit_frame(&store, &ChangeSet::default());
     let predicate = topmost_open_modal(&store, &scene.style_cascade(), &mut Vec::new());
     assert_eq!(predicate, Some(first));

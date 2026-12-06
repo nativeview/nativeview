@@ -28,7 +28,8 @@ mod geometry;
 mod resolve;
 
 use nativeview_abi::{
-    is_raw_pointer_kind, EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs, ValidatedEvent,
+    is_raw_pointer_kind, pointer_word3, EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvEvent, SurfaceId,
+    TimestampUs, ValidatedEvent, ValidatedEvents, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::NodeStore;
@@ -82,6 +83,9 @@ pub struct PointerResolution {
     pub capture: Option<NodeId>,
     /// Primary button-0 `Down`: the deepest painted node (hosts reuse it for press focus).
     pub painted: Option<NodeId>,
+    /// A resolved event did not fit the output batch (past its `u32` limits): `out` is
+    /// incomplete.
+    pub truncated: bool,
 }
 
 /// The read-only half of resolution (see the module docs).
@@ -210,4 +214,31 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let probe = PointerProbe::new(self, store, ev, self, out)?;
         Some(self.apply_pointer(store, ev, &probe, out))
     }
+
+    /// [`Self::resolve_pointer`] of a [`with_mouse_sample`] sample.
+    pub fn resolve_mouse(
+        &mut self,
+        store: &NodeStore,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
+        with_mouse_sample(kind, x, y, |ev| self.resolve_pointer(store, ev, out)).unwrap_or_default()
+    }
+}
+
+/// Hands `f` the raw sample a host's `push_pointer_raw` carries for the mouse (pointer id 1, no
+/// modifiers) pressing / releasing its primary button (`Down` / `Up`), hovering (`Move`),
+/// leaving or cancelling at finite `(x, y)`, validated in place (no batch, zero allocations):
+/// test drivers, benches and headless tools resolve it through the same stage as every host.
+pub fn with_mouse_sample<R>(kind: InteractionEvent, x: f32, y: f32, f: impl FnOnce(&ValidatedEvent<'_>) -> R) -> R {
+    let buttons = u16::from(kind == InteractionEvent::PointerDown);
+    let word3 = pointer_word3(buttons, NV_POINTER_TYPE_MOUSE, false);
+    let ev = NvEvent::pointer(SurfaceId::ROOT, NodeId::NULL, TimestampUs::ZERO, kind, x, y, 1, word3, EventFlags::EMPTY, None);
+    let rec = [ev.with_flags(ev.flags.union(EventFlags::RAW_POINTER))];
+    #[expect(clippy::expect_used, reason = "a finite mouse sample of a raw pointer kind always validates")]
+    let batch = ValidatedEvents::validate(&rec, &[]).expect("valid raw mouse sample");
+    #[expect(clippy::expect_used, reason = "the batch holds the one sample")]
+    f(&batch.get(0).expect("one sample"))
 }

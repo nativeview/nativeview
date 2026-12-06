@@ -1,9 +1,6 @@
 //! Interactive pseudo-state tracking and cursor resolution forwarding to [`nativeview_layout::LaidOutScene`].
 
-use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvent,
-    NV_POINTER_TYPE_MOUSE,
-};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, ValidatedEvent};
 use nativeview_engine::InteractionTracker;
 use nativeview_layout::{PointerResolution, StoreLayoutEngine};
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
@@ -77,12 +74,6 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.interaction_tracker_mut()
     }
 
-    /// Moves the mouse's `:hover` to `target` directly (no hit test, no events).
-    #[inline]
-    pub fn hover_node(&mut self, store: &NodeStore, target: Option<NodeId>) -> &[NodeId] {
-        self.scene.pointer_move_in_store(store, target).dirty
-    }
-
     /// Resolves raw pointer sample `ev` through the core pointer stage
     /// ([`nativeview_layout::LaidOutScene::resolve_pointer`]), appending the targeted events to
     /// `out`.
@@ -105,11 +96,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         x: f32,
         y: f32,
     ) -> (PointerResolution, EventBatchBuf) {
-        let mut raw = EventBatchBuf::with_capacity(1, 0);
-        raw.push_pointer_raw(SurfaceId::ROOT, TimestampUs::ZERO, kind, x, y, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY);
         let mut out = EventBatchBuf::new();
-        let ev = raw.as_validated().get(0).expect("one raw sample");
-        let r = self.scene.resolve_pointer(store, &ev, &mut out).unwrap_or_default();
+        let r = self.scene.resolve_mouse(store, kind, x, y, &mut out);
         (r, out)
     }
 
