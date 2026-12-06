@@ -2,7 +2,7 @@
  *
  * Shared by `packages/modules/app-scene/windows/shell_core.c`,
  * `packages/modules/desktop-menu/windows/core.c`, and
- * `packages/backends/windows/NvWinHostWindow.cpp` so `DisplayInfo`, `TrayAnchorRect`,
+ * `packages/backends/windows/HostWindow.cpp` so `DisplayInfo`, `TrayAnchorRect`,
  * `compute_flyout_rect`, and `SetWindowPos` operate in ONE coherent, non-overlapping logical DIP
  * space across single-monitor HiDPI (125/150/200%) AND mixed-DPI multi-monitor layouts.
  *

@@ -1,4 +1,4 @@
-#import "NvAppleComponentHostInternal.h"
+#import "ComponentHostInternal.h"
 #import <nv/apple/top_layer.h>
 
 #include <nv/host/bound_table.hpp>

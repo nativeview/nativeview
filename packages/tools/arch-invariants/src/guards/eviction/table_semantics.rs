@@ -164,7 +164,7 @@ mod tests {
                 "pub const ALL_ACCESSIBILITY_ATTRS: [&str; 1] = [\"role\"];",
             ),
             (
-                "packages/backends/apple/NvAppleSceneNodes.mm",
+                "packages/backends/apple/SceneNodes.mm",
                 "case NV_ARIA_ROLE_TABLE: return A11yRole::Table;",
             ),
         ] {

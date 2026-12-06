@@ -9,7 +9,7 @@
 #include <string.h>
 
 #if !__has_feature(objc_arc)
-#error "text_core.m requires ARC (-fobjc-arc)"
+#error "text.m requires ARC (-fobjc-arc)"
 #endif
 
 _Static_assert(sizeof(NvAppleStrSlice) == sizeof(NvStrSlice), "NvAppleStrSlice size");

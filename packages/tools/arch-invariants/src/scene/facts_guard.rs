@@ -5,7 +5,7 @@
 //! hand-written host source), `NvSceneView`'s field set is pinned (a new slab pointer needs a
 //! reasoned row), and every hand-written host `SceneReader` validates
 //! the table through its generated resolver. The generated accessors themselves are checked
-//! against `nv codegen abi` in `tests/scene_facts_invariants.rs`.
+//! against `nv codegen abi` in `tests/scene_facts.rs`.
 
 use std::collections::BTreeSet;
 

@@ -2,7 +2,7 @@
 // shaping (`QTextLayout`, `QFontMetricsF`), font resolution, image decoding, and shadow blurs run
 // here, never in `updatePaintNode`: with the threaded render loop that runs on the render thread,
 // where Qt's font machinery is not safe to use. The render thread only uploads the images
-// (NvQtSGBuilder.cpp).
+// (SGBuilder.cpp).
 #include <nv/qt/quick_internal.hpp>
 
 #include <QFontMetricsF>

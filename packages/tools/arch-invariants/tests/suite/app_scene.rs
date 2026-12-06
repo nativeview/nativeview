@@ -114,7 +114,7 @@ fn multi_surface_shares_one_staged_dylib_module() {
         "skia-desktop HotAppSlot must instantiate surfaces from shared NvAppModule",
     );
     check.require_tokens(
-        "packages/backends/skia-desktop/src/host/window_host.rs",
+        "packages/backends/skia-desktop/src/host/window.rs",
         &["HotAppSlot::from_module("],
         "skia-desktop DesktopWindowHost must mount surfaces via HotAppSlot::from_module",
     );
@@ -335,7 +335,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "macos-shell must wire headless controller startup and Accessory/Adaptive residency",
     );
     check.require_tokens(
-        "packages/backends/windows/NvWinWindowManager.cpp",
+        "packages/backends/windows/WindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -353,7 +353,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "GTK app-scene leaf must hold GApplication while resident",
     );
     check.require_tokens(
-        "packages/backends/gtk/NvGtkWindowManager.cpp",
+        "packages/backends/gtk/WindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -366,7 +366,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "Qt app-scene leaf must toggle QApplication::setQuitOnLastWindowClosed for residency",
     );
     check.require_tokens(
-        "packages/backends/qt/NvQtWindowManager.cpp",
+        "packages/backends/qt/WindowManager.cpp",
         &["openHeadlessController("],
         "qt-shell must support headless controller surfaces",
     );

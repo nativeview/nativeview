@@ -44,7 +44,7 @@ pub(crate) fn format_xcframework_plan(
         plan.package, plan.toolchain
     ));
     out.push_str(
-        "Linkage: staticlib (zero dlopen) -> register nv_get_interface via NvStaticInterfaceTable (NvInterfaceResolver.swift)\n\n",
+        "Linkage: staticlib (zero dlopen) -> register nv_get_interface via NvStaticInterfaceTable (InterfaceResolver.swift)\n\n",
     );
 
     for (idx, step) in plan.cargo_steps.iter().enumerate() {

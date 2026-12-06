@@ -66,7 +66,7 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
-        path: "packages/backends/windows/NvWinHostWindowPointer.cpp",
+        path: "packages/backends/windows/HostWindowPointer.cpp",
         name: "MOUSE_DRAG_SLOP_PX",
         count: 1,
         retired_by: None,

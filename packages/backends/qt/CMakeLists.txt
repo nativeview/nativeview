@@ -7,18 +7,18 @@ nv_find_qt6()
 
 if(NOT TARGET nv_backend_qt)
   add_library(nv_backend_qt STATIC
-    NvQtHost.cpp
-    NvQtPaint.cpp
-    NvQtSemantics.cpp
-    NvQtShadow.cpp
-    NvQtText.cpp
+    Host.cpp
+    Paint.cpp
+    Semantics.cpp
+    Shadow.cpp
+    Text.cpp
     include/nv/qt/widget.hpp
-    NvQtWidget.cpp
-    NvQtCustomWidgets.cpp
-    NvQtWidgetReconciler.cpp
-    NvQtWidgetTopLayer.cpp
+    Widget.cpp
+    CustomWidgets.cpp
+    WidgetReconciler.cpp
+    WidgetTopLayer.cpp
     include/nv/qt/window_manager.hpp
-    NvQtWindowManager.cpp
+    WindowManager.cpp
   )
   add_library(nv::backend_qt ALIAS nv_backend_qt)
 
@@ -41,12 +41,12 @@ endif()
 if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nv_backend_qt_quick)
   add_library(nv_backend_qt_quick STATIC
     include/nv/qt/quick_item.hpp
-    NvQtQuickItem.cpp
-    NvQtQuickInput.cpp
-    NvQtQuickAccessible.cpp
-    NvQtQuickTopLayer.cpp
-    NvQtSGBuilder.cpp
-    NvQtQuickRaster.cpp
+    QuickItem.cpp
+    QuickInput.cpp
+    QuickAccessible.cpp
+    QuickTopLayer.cpp
+    SGBuilder.cpp
+    QuickRaster.cpp
   )
   add_library(nv::backend_qt_quick ALIAS nv_backend_qt_quick)
 

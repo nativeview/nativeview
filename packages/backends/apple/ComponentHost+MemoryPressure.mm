@@ -1,4 +1,4 @@
-#import "NvAppleComponentHostInternal.h"
+#import "ComponentHostInternal.h"
 
 /// OS memory pressure: forwards pressure / background notifications to registered component plugins.
 @implementation NvAppleComponentHost (MemoryPressure)

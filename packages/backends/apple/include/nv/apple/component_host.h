@@ -120,8 +120,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 
 @end
 
-/// Dev loop, pairing, and Frame-0 replay (`NvAppleComponentHost+Session.mm`).
-/// The top layer on the shared `TopLayerPolicy` (`NvAppleComponentHost+TopLayer.mm`).
+/// Dev loop, pairing, and Frame-0 replay (`ComponentHost+Session.mm`).
+/// The top layer on the shared `TopLayerPolicy` (`ComponentHost+TopLayer.mm`).
 @interface NvAppleComponentHost (TopLayer)
 /// A modal top-layer overlay is open (the content is inert).
 - (BOOL)hasOpenModalOverlay;

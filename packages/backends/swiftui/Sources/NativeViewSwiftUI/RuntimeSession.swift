@@ -134,7 +134,7 @@ public final class NvRuntimeSession {
         // thread, clearing returns `WRONG_THREAD` and `destroy` returns early without stopping
         // workers. `swapBox` releases each callback box ONLY when the runtime returned `OK`,
         // leaking any un-cleared box rather than freeing it under a live background worker
-        // (matching `NvAppleComponentHost.mm`).
+        // (matching `ComponentHost.mm`).
         _ = try? setIntrinsicSizeInvalidatedHandler(nil)
         _ = try? setWakeHandler(nil)
         _ = try? setParagraphMeasurer(nil)

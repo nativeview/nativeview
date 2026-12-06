@@ -1,6 +1,6 @@
 //! Test-only [`HeadlessMultiWindowHost`] sharing the exact [`WindowManager`] lifecycle,
 //! per-window session isolation, event routing, close veto, modal blocking, and cascading child
-//! cleanup semantics as [`super::window_host::DesktopWindowHost`] without requiring a display.
+//! cleanup semantics as [`super::DesktopWindowHost`] without requiring a display.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;

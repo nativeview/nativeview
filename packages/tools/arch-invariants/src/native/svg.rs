@@ -81,14 +81,14 @@ pub const DRIVERS: &[Required] = &[
 /// Real call sites: the reconciler binds / dispatches `nv.svg` rows and the paint pass calls the
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
-    Required { file: "packages/backends/apple/NvAppleSceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
+    Required { file: "packages/backends/apple/SceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
     Required { file: "packages/modules/svg/apple/Plugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
-        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSceneCanvasView.swift",
+        file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/SceneCanvasView.swift",
         tokens: &["comp.component.paint("],
     },
     Required {
@@ -117,7 +117,7 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/modules/svg/gtk/Core.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_cairo("],
     },
-    Required { file: "packages/backends/gtk/NvGtkReconciler.cpp", tokens: &["paint_node("] },
+    Required { file: "packages/backends/gtk/Reconciler.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NvGtkWindowManager", "register_component_plugins("] },
     Required {
         file: "packages/modules/svg/qt/Core.cpp",
@@ -125,16 +125,16 @@ pub const CALL_SITES: &[Required] = &[
     },
     Required { file: "packages/core/host-cxx/include/nv/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
     Required { file: "packages/backends/qt/include/nv/qt/component.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
-    Required { file: "packages/backends/qt/NvQtWidget.cpp", tokens: &["sync_tree("] },
-    Required { file: "packages/backends/qt/NvQtQuickItem.cpp", tokens: &["sync_tree("] },
-    Required { file: "packages/backends/qt/NvQtPaint.cpp", tokens: &["paint_node("] },
+    Required { file: "packages/backends/qt/Widget.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/QuickItem.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/Paint.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/qt-shell/main.cpp", tokens: &["NvQtWindowManager", "register_component_plugins("] },
     Required {
         file: "packages/modules/svg/windows/D2D.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
     },
     Required { file: "packages/backends/windows/include/nv/windows/visual_tree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
-    Required { file: "packages/backends/windows/NvWinD2DRenderer.cpp", tokens: &["paint_node("] },
+    Required { file: "packages/backends/windows/D2DRenderer.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/windows-shell/main.cpp", tokens: &["NvWinWindowManager", "register_component_plugins("] },
 ];
 

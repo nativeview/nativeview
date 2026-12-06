@@ -111,7 +111,7 @@ mod tests {
             ),
             ("packages/backends/web/src/lib.rs", "const KEY: &str = \"nv.link\";"),
             ("packages/backends/web/src/lib.rs", "use nativeview_linking::LinkValue;"),
-            ("packages/backends/gtk/NvGtkStyleA11y.cpp", "bool has_link = true;"),
+            ("packages/backends/gtk/StyleA11y.cpp", "bool has_link = true;"),
             ("packages/backends/gtk/a.cpp", "#include <nv/linking/nv_linking_tables.generated.h>"),
             ("packages/core/host-cxx/include/nv/host/a.hpp", "struct Link { int x; };"),
             (
@@ -144,7 +144,7 @@ mod tests {
                 "fn CVDisplayLinkRelease(link: CVDisplayLinkRef);\nconst CLS: &[u8] = b\"NvSkiaShellDisplayLinkTarget\\0\";",
             ),
             (
-                "packages/backends/apple/NvAppleSceneNodes.mm",
+                "packages/backends/apple/SceneNodes.mm",
                 "case NV_ARIA_ROLE_LINK: return A11yRole::Link;",
             ),
             (

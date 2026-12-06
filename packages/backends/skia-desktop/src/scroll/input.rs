@@ -9,7 +9,7 @@ use winit::keyboard::ModifiersState;
 use winit::window::WindowId;
 
 use crate::session::{now_us, DesktopSession};
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::{DesktopApp, DesktopHostError};
 
 /// Discriminant for coalescing consecutive wheel/trackpad events of the same kind/phase.

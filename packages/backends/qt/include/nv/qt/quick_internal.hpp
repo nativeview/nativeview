@@ -148,7 +148,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   /// Deepest visible record under an item-local point, in reverse paint order.
   [[nodiscard]] QuickNodeView* pick(QPointF item_pos);
 
-  // --- Input (NvQtQuickInput.cpp) -----------------------------------------------------------
+  // --- Input (QuickInput.cpp) -----------------------------------------------------------
   /// Forwards one OS sample to the core pointer stage as an untargeted raw sample; returns the
   /// `NV_POINTER_OUTCOME_*` bits.
   uint32_t pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type, uint8_t button,
@@ -169,7 +169,7 @@ class NvQtQuickItem::Impl final : public QtHost {
   }
   void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) override;
 
-  // --- Top layer (NvQtQuickTopLayer.cpp) ------------------------------------------------------
+  // --- Top layer (QuickTopLayer.cpp) ------------------------------------------------------
   /// Tab / Backtab: next focusable in tab order (positive `tab_index` first, then scene DFS),
   /// scoped to the runtime's `topmost_modal` fact plus the overlays above it; `true` when handled
   /// (a modal owns Tab even without focusables).
@@ -195,7 +195,7 @@ class NvQtQuickItem::Impl final : public QtHost {
     }
   };
 
-  // --- Accessibility (NvQtQuickAccessible.cpp) ------------------------------------------------
+  // --- Accessibility (QuickAccessible.cpp) ------------------------------------------------
   /// Registered accessible interface of node `id` (created on first use; ROOT = the item's).
   [[nodiscard]] QAccessibleInterface* a11y_node(uint32_t id);
   void a11y_node_destroyed(uint32_t id);
@@ -257,7 +257,7 @@ class NvQtQuickItem::Impl final : public QtHost {
 /// Installs (once) the factory exposing `NvQtQuickItem` and its nodes to accessibility.
 void install_quick_accessible_factory();
 
-// --- Scene graph (NvQtSGBuilder.cpp; render thread, GUI thread blocked) ----------------------
+// --- Scene graph (SGBuilder.cpp; render thread, GUI thread blocked) ----------------------
 
 /// Builds / updates the retained `QSGNode` tree from the records: deletes wrappers of destroyed
 /// records, updates dirty records (O(changed)), and relinks child lists whose order changed.

@@ -18,7 +18,7 @@ pub mod surface;
 pub mod text_exchange;
 
 pub use app::{adapters as app_adapters, hot_reload_client, hot_slot as hot_app_slot};
-pub use host::{bridge as host_bridge, core_services, multi_window, window_host};
+pub use host::{bridge as host_bridge, core_services, multi_window, window};
 pub use pointer::helpers::cursor_kind_to_winit;
 pub use surface::{physical_size, recovery};
 
@@ -69,7 +69,7 @@ pub use session::{
 };
 pub use surface::vsync::VsyncPacerFactory;
 pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
-pub use window_host::DesktopWindowHost;
+pub use window::DesktopWindowHost;
 
 pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
 

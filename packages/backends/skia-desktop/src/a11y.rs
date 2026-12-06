@@ -17,7 +17,7 @@ use winit::window::{Window, WindowId};
 use super::input::is_focusable;
 use super::multi_window::SurfaceWindow;
 use super::session::{now_us, DesktopSession, ShellSkiaBackend};
-use super::window_host::DesktopWindowHost;
+use super::window::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
 pub use nativeview_tables::a11y_action::{A11yAction, ResolvedA11yAction};

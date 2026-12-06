@@ -236,7 +236,7 @@ fn headless_controller_pumps_remote_frame_wakes_at_zero_visible_windows() {
     use nativeview_engine::Viewport;
     use std::path::Path;
     use super::session::DesktopSession;
-    use super::window_host::DesktopWindowHost;
+    use super::DesktopWindowHost;
     use super::{DesktopApp, DesktopHostError, DesktopPreviewOptions};
 
     struct CountingHeadlessApp {

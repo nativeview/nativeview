@@ -7,11 +7,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvDesktopToolkits.cmake"
 if(NOT TARGET nv_backend_windows)
   # Portable core (retained visual tree + runtime controller + window manager): builds on every OS.
   add_library(nv_backend_windows STATIC
-    NvWinVisualTree.cpp
-    NvWinHost.cpp
-    NvWinOverlay.cpp
-    NvWinFocus.cpp
-    NvWinWindowManager.cpp
+    VisualTree.cpp
+    Host.cpp
+    Overlay.cpp
+    Focus.cpp
+    WindowManager.cpp
   )
   add_library(nv::backend_windows ALIAS nv_backend_windows)
 
@@ -23,12 +23,12 @@ if(NOT TARGET nv_backend_windows)
   if(WIN32)
     # Win32 window, Direct2D / DirectWrite painting, generic native child-HWND + UIA hooks.
     target_sources(nv_backend_windows PRIVATE
-      NvWinHostWindow.cpp
-      NvWinHostWindowA11y.cpp
-      NvWinHostWindowMessages.cpp
-      NvWinHostWindowPointer.cpp
-      NvWinD2DRenderer.cpp
-      NvWinD2DShadow.cpp
+      HostWindow.cpp
+      HostWindowA11y.cpp
+      HostWindowMessages.cpp
+      HostWindowPointer.cpp
+      D2DRenderer.cpp
+      D2DShadow.cpp
     )
     target_compile_definitions(nv_backend_windows PUBLIC
       NOMINMAX

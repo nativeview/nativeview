@@ -13,7 +13,7 @@ use nativeview_abi::{
 use nativeview_accessibility::{AccessKitTreeBridge, ResolvedA11yAction as ModResolvedA11yAction};
 use nativeview_app_scene::{AppSceneBackend, HostAppScene, ResolvedStatusAnchor, ScreenRect};
 pub(crate) use nativeview_backend_skia_desktop::{
-    physical_size, window_host, write_pixel_buffer_png, write_pixel_buffer_ppm,
+    physical_size, write_pixel_buffer_png, write_pixel_buffer_ppm,
     write_pixel_buffer_screenshot, CoreHostServices, DesktopApp, DesktopHostBridge,
     DesktopHostError, DesktopHostEvent, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
     HostWakeEvent, HotAppSlot, HotReloadClient, LayoutEngineChoice, OffscreenMode,

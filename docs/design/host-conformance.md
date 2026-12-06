@@ -120,7 +120,7 @@ Every deleted assertion maps to a case here; a row without a case keeps its test
 
 ## 7. [INV:host-conformance-single-source]
 
-`packages/tools/arch-invariants/tests/suite/host_conformance_invariants.rs` (a module of the single `suite` test target, registered in `tests/suite/main.rs`):
+`packages/tools/arch-invariants/tests/suite/host_conformance.rs` (a module of the single `suite` test target, registered in `tests/suite/main.rs`):
 
 1. Every host in `nativeview_host_conformance::HOSTS` has exactly one runner file, which calls the generated runner with its own host id.
 2. No runner filters cases: it never indexes or names a case; skips exist only in `SKIPS`.

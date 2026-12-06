@@ -8,7 +8,7 @@ use winit::window::WindowId;
 use crate::hot_reload_client::{resolve_dylib_path, HotReloadClient};
 use crate::multi_window::{SurfaceWindow, WindowPresenter};
 use crate::session::DesktopSession;
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {

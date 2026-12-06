@@ -89,7 +89,7 @@ impl AppleTargetSpec {
     }
 }
 
-/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NativeViewSwiftUI/NvInterfaceResolver.swift`.
+/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NativeViewSwiftUI/InterfaceResolver.swift`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticLinkageSpec {
     pub crate_type: &'static str,

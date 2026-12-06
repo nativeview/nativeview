@@ -14,7 +14,7 @@ use crate::multi_window::{
     WindowPresenter,
 };
 use crate::session::OffscreenMode;
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
 /// Maximum hardware GPU recovery attempts allowed within [`RECOVERY_WINDOW`] before degrading to CPU.

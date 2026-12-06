@@ -20,7 +20,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
 use crate::multi_window::{HostWakeEvent, SurfaceWindow};
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
 /// Factory creating a custom [`VsyncPacer`] per spawned OS window.

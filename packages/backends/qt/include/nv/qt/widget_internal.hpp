@@ -48,7 +48,7 @@ inline constexpr const char* kNodeIdProperty = "nvNodeId";
 /// On a scroll view's content widget: its `QtNodeView*` (as `quintptr`).
 inline constexpr const char* kScrollOwnerProperty = "nvScrollOwner";
 
-// --- Hooks the node widgets call (NvQtWidgetReconciler.cpp) -----------------------------------
+// --- Hooks the node widgets call (WidgetReconciler.cpp) -----------------------------------
 void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos);
 void view_focus(QtNodeView* view, bool focused);
 /// Dispatches `KeyDown` / `KeyUp` from `view` (walking up to key-subscribed ancestors); may destroy `view`.
@@ -188,7 +188,7 @@ class NvQtWidget::Impl final : public QtHost {
   Impl(NvQtWidget* owner, QtHostConfig config);
   ~Impl() override;
 
-  /// `RetainedTree` adapter (NvQtWidgetReconciler.cpp / NvQtWidget.cpp).
+  /// `RetainedTree` adapter (WidgetReconciler.cpp / Widget.cpp).
   struct Adapter : QtBatchAdapterBase<Adapter, Impl, QtNodeView, QWidget*, QtWidgetSyncContext> {
     using Base = QtBatchAdapterBase<Adapter, Impl, QtNodeView, QWidget*, QtWidgetSyncContext>;
     using Base::Base;
@@ -221,7 +221,7 @@ class NvQtWidget::Impl final : public QtHost {
   void forward_native_hover(uint32_t node_id, NvInteractionEvent kind, QPointF pos) override;
   void forward_native_focus(uint32_t node_id, bool focused) override;
   void forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) override;
-  // Top layer (NvQtWidgetTopLayer.cpp).
+  // Top layer (WidgetTopLayer.cpp).
   class PressFilter;
   void install_top_layer();
   void teardown_top_layer();

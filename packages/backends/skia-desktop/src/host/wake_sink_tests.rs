@@ -13,7 +13,7 @@ use nativeview_store::{ChangeSet, Length, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{register_core_tables, Layout};
 
 use crate::host_bridge::{CoreHostServices, DesktopHostBridge};
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, LayoutEngineChoice,
     ShellSkiaBackend,

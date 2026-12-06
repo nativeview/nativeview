@@ -6,6 +6,6 @@ pub mod core_services;
 pub(crate) mod events;
 pub mod multi_window;
 pub(crate) mod pump;
-pub mod window_host;
+pub mod window;
 #[cfg(test)]
 mod wake_sink_tests;

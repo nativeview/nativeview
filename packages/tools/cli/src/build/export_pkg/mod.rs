@@ -3,8 +3,8 @@
 pub(crate) mod kit_runtime;
 pub(crate) mod manifests;
 pub(crate) mod native_libs;
-pub(crate) mod native_pkg;
-pub(crate) mod web_pkg;
+pub(crate) mod native;
+pub(crate) mod web;
 #[cfg(test)]
 mod tests;
 
@@ -398,12 +398,12 @@ pub(crate) fn format_export_plan(
     let ctx = ExportContext::resolve(app, manifest)?;
     let platforms = ExportPlatformSelection::parse(platforms_opt, env::consts::OS, plan.release)?;
     match plan.target {
-        BuildTarget::WebPkg => Ok(web_pkg::format_web_pkg_plan(app, sdk_root, &ctx, plan)),
+        BuildTarget::WebPkg => Ok(web::format_web_pkg_plan(app, sdk_root, &ctx, plan)),
         BuildTarget::RnPkg => {
-            Ok(native_pkg::format_rn_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
+            Ok(native::format_rn_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
         }
         BuildTarget::NitroUiPkg => {
-            Ok(native_pkg::format_nitro_ui_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
+            Ok(native::format_nitro_ui_pkg_plan(app, sdk_root, manifest, &ctx, plan, &platforms))
         }
         other => Err(format!("internal error: '{}' is not an export package target", other.as_str())),
     }
@@ -420,11 +420,11 @@ pub(crate) fn build_export_package(
     let ctx = ExportContext::resolve(app, manifest)?;
     let platforms = ExportPlatformSelection::parse(platforms_opt, env::consts::OS, plan.release)?;
     match plan.target {
-        BuildTarget::WebPkg => web_pkg::build_web_pkg(app, sdk_root, &ctx, &plan.out_dir, plan.release),
+        BuildTarget::WebPkg => web::build_web_pkg(app, sdk_root, &ctx, &plan.out_dir, plan.release),
         BuildTarget::RnPkg => {
-            native_pkg::build_rn_pkg(app, sdk_root, manifest, &ctx, &plan.out_dir, plan.release, &platforms)
+            native::build_rn_pkg(app, sdk_root, manifest, &ctx, &plan.out_dir, plan.release, &platforms)
         }
-        BuildTarget::NitroUiPkg => native_pkg::build_nitro_ui_pkg(
+        BuildTarget::NitroUiPkg => native::build_nitro_ui_pkg(
             app,
             sdk_root,
             manifest,

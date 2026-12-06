@@ -13,7 +13,7 @@
 // software adaptation seeds nodes added later from their parent's recorded state only
 // (docs/UPSTREAM.md). Only records marked dirty on the GUI thread are visited; textures are
 // re-uploaded only when the record's GUI-rasterized images (`QuickRaster`) changed: no text,
-// font, or blur work happens here (NvQtQuickRaster.cpp).
+// font, or blur work happens here (QuickRaster.cpp).
 //
 // Ownership: the root's index owns every `NodeSG` (none is owned by its scene-graph parent), so
 // a wrapper detached from the tree (its record orphaned, or its parent relinked) is never leaked

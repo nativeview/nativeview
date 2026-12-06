@@ -112,7 +112,7 @@ class D2DPaintCache {
   ID2D1SolidColorBrush* solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha = 1.0f);
   /// Paints node `n`'s outer box shadows around its border box `r` (or its `inset` ones into its
   /// padding box `r`) rounded by `radius` on `dc`, `rt`'s device context, through Direct2D effects
-  /// (`NvWinD2DShadow.cpp`).
+  /// (`D2DShadow.cpp`).
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
                      bool inset);
   /// Drops layouts and shadows of nodes `tree` no longer has.
@@ -240,7 +240,7 @@ class NvWinHostWindow {
   void on_paint();
   void sync_surface_size(float scale_override = 0.0f);
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
-  // Pointer input (NvWinHostWindowPointer.cpp): raw samples to the core pointer stage.
+  // Pointer input (HostWindowPointer.cpp): raw samples to the core pointer stage.
   LRESULT on_mouse(UINT msg, WPARAM wparam, LPARAM lparam);
   /// `WM_POINTER*` of a touch / pen contact; `false` for the mouse (handled as `WM_MOUSE*`).
   bool on_pointer(UINT msg, WPARAM wparam);

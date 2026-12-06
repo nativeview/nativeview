@@ -8,15 +8,15 @@ if(NOT TARGET nv_backend_gtk)
   nv_find_gtk4()
 
   add_library(nv_backend_gtk STATIC
-    NvGtkHost.cpp
-    NvGtkInput.cpp
-    NvGtkStyleA11y.cpp
-    NvGtkReconciler.cpp
-    NvGtkBindings.cpp
-    NvGtkDropTarget.cpp
-    NvGtkTopLayer.cpp
-    NvGtkText.cpp
-    NvGtkWindowManager.cpp
+    Host.cpp
+    Input.cpp
+    StyleA11y.cpp
+    Reconciler.cpp
+    Bindings.cpp
+    DropTarget.cpp
+    TopLayer.cpp
+    Text.cpp
+    WindowManager.cpp
   )
   add_library(nv::backend_gtk ALIAS nv_backend_gtk)
 

@@ -194,7 +194,7 @@ fn loc_ratchet_rejects_drift() {
 fn production_loc_excludes_tests_comments_and_generated() {
     let rust = RustFileKinds::default();
     for rel in [
-        "hosts/qt-shell/NvQtHost.cpp",
+        "hosts/qt-shell/Host.cpp",
         "hosts/qt-shell/NvQtHost.cxx",
         "hosts/qt-shell/a.inl",
         "hosts/swiftui-kit/Sources/NativeViewSwiftUI/X.swift",

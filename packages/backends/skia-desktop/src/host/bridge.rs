@@ -67,7 +67,7 @@ pub enum DesktopSurfaceRole {
     Other,
 }
 
-/// Module-free surface open specification consumed by [`crate::window_host::DesktopWindowHost`].
+/// Module-free surface open specification consumed by [`crate::window::DesktopWindowHost`].
 #[derive(Debug, Clone)]
 pub struct SurfaceOpenRequest {
     pub surface_key: String,

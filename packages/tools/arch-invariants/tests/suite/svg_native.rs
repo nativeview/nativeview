@@ -115,7 +115,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
         tokens: &["QPainterPath", "Qt::OddEvenFill"],
     }];
     let call_sites = &[Required {
-        file: "packages/backends/qt/NvQtPaint.cpp",
+        file: "packages/backends/qt/Paint.cpp",
         tokens: &["paint_svg("],
     }];
     let backend_dirs = vec!["qt".to_owned(), "skia".to_owned()];
@@ -124,7 +124,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     let ok = check_sources_with_tables(
         |f| match f {
             "packages/backends/qt/Core.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
-            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/Paint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,
@@ -141,7 +141,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     let bad = check_sources_with_tables(
         |f| match f {
             "packages/backends/qt/Core.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
-            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/Paint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,
@@ -159,7 +159,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     let both = check_sources_with_tables(
         |f| match f {
             "packages/backends/qt/Core.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
-            "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
+            "packages/backends/qt/Paint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
         renderers,

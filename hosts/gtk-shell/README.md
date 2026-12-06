@@ -12,14 +12,14 @@ Direct-FFI OS modules (`NvOsModules.cmake`).
     (`dirty_indices`); a source change (attach / load / reload / pair) runs one full pass.
   - Runtime wakes are always queued onto the GTK main loop (`g_idle_source_new`), never run inline.
   - A **Pango** measurer is installed as the runtime's text measurer.
-- **Widget mapping (`NvGtkReconciler.cpp`)**: the view tag is `WidgetKind | accessible role << 8`,
+- **Widget mapping (`Reconciler.cpp`)**: the view tag is `WidgetKind | accessible role << 8`,
   so a kind or role change recreates the widget.
   - views → `GtkFixed`; text → `GtkLabel`; images → `GtkPicture` (content-keyed texture LRU);
   - single-line inputs → `GtkEntry`, multiline → `GtkTextView` (controlled text via
     `nv::host::ControlledText`: app values win, user echoes are absorbed);
   - scroll nodes and `overflow: scroll` → `GtkScrolledWindow` + inner `GtkFixed`;
   - `nv.canvas` nodes → `GtkDrawingArea` painting the flat `nv.res.draw_list` with Cairo (`NvGtkMedia.cpp`).
-- **Style & accessibility (`NvGtkStyleA11y.cpp`)**: per-node CSS rules under host-scoped classes
+- **Style & accessibility (`StyleA11y.cpp`)**: per-node CSS rules under host-scoped classes
   (`.nv-host-<id>-node-<node_id>`) in one `GtkCssProvider`; ARIA roles / states / properties map
   to `GtkAccessible`.
 - **Input**: `GtkGestureClick` presses and link activation, text change / submit / focus / blur,

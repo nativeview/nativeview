@@ -214,7 +214,7 @@ mod tests {
                 "use skia_safe::Image;\nfn wrap(img: &Image, vk: ash_vk::Image) -> Option<Image> { None }",
             ),
             (
-                "packages/backends/apple/NvAppleSceneNodes.mm",
+                "packages/backends/apple/SceneNodes.mm",
                 "case NV_ARIA_ROLE_IMAGE: return A11yRole::Image;",
             ),
             (

@@ -13,7 +13,7 @@ use crate::host_bridge::DesktopCloseAction;
 use crate::multi_window::{SurfaceWindow, WindowPresenter};
 use crate::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use crate::pointer::mouse_button_code;
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {

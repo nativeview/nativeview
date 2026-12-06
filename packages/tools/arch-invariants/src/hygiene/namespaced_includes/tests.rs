@@ -76,8 +76,8 @@ fn relative_includes_into_another_module_are_flagged() {
 #[test]
 fn angle_includes_of_siblings_are_flagged() {
     // `<…>` never searches the includer's directory: it only works through an include dir.
-    assert_eq!(lines("packages/backends/qt/NvQtHost.cpp", "#include <internal.hpp>\n"), [1]);
-    assert_eq!(lines("packages/backends/qt/NvQtHost.cpp", "#include \"internal.hpp\"\n"), Vec::<usize>::new());
+    assert_eq!(lines("packages/backends/qt/Host.cpp", "#include <internal.hpp>\n"), [1]);
+    assert_eq!(lines("packages/backends/qt/Host.cpp", "#include \"internal.hpp\"\n"), Vec::<usize>::new());
 }
 
 #[test]

@@ -15,7 +15,7 @@ use crate::host_bridge::{
 };
 use crate::multi_window::{apply_window_state, HostWakeEvent, SurfaceWindow};
 use crate::session::DesktopSession;
-use crate::window_host::DesktopWindowHost;
+use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {

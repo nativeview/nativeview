@@ -1,4 +1,4 @@
-#import "NvAppleComponentHostInternal.h"
+#import "ComponentHostInternal.h"
 
 #include <nv/host/drag_events.hpp>
 

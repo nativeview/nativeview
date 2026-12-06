@@ -227,7 +227,7 @@ class NvGtkHost {
   [[nodiscard]] const std::string& active_css() const noexcept { return active_css_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 
-  /// `RetainedTree` adapter (NvGtkReconciler.cpp).
+  /// `RetainedTree` adapter (Reconciler.cpp).
   struct Adapter : host::ComponentBatchAdapterBase<Adapter, GtkNodeView*, GtkWidget*, GtkNativeSyncContext> {
     NvGtkHost* host = nullptr;
     explicit Adapter(NvGtkHost* h = nullptr) noexcept : host(h) {}
@@ -288,7 +288,7 @@ class NvGtkHost {
                             bool initial);
   [[nodiscard]] bool step_tab_focus(bool reverse);
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NvInteractionEvent kind) const noexcept;
-  // Top layer (NvGtkTopLayer.cpp).
+  // Top layer (TopLayer.cpp).
   void install_top_layer_press();
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);
