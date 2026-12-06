@@ -26,7 +26,6 @@ const FIXTURE_HOST_JS: &str = include_str!("fixtures/web_host_glue/fixture_host.
 const FIXTURE_EXTRA_JS: &str = include_str!("fixtures/web_host_glue/fixture_extra.js");
 const APP_SCENE_RS: &str = include_str!("fixtures/web_host_glue/app_scene.rs");
 const APP_SCENE_MJS: &str = include_str!("fixtures/web_host_glue/app_scene.mjs");
-const APP_SCENE_KEEP_HOST_JS: &str = include_str!("fixtures/web_host_glue/app_scene_keep_host.js");
 
 fn run(cmd: &mut Command, what: &str) {
     let out = cmd.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
@@ -74,7 +73,6 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
     std::fs::write(dir.join("src/lib.rs"), LIB_RS).expect("write lib.rs");
     std::fs::write(dir.join("src/app_scene.rs"), APP_SCENE_RS).expect("write app_scene.rs");
     std::fs::write(dir.join("app_scene.mjs"), APP_SCENE_MJS).expect("write app_scene.mjs");
-    std::fs::write(dir.join("app_scene_keep_host.js"), APP_SCENE_KEEP_HOST_JS).expect("write app_scene_keep_host.js");
     std::fs::create_dir_all(dir.join("fixture/src")).expect("create fixture crate");
     std::fs::write(
         dir.join("fixture/Cargo.toml"),

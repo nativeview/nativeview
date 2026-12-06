@@ -14,12 +14,6 @@ use wasm_bindgen::prelude::*;
 
 use crate::log;
 
-mod keep {
-    // A mock host of the real app-scene spec that keeps the spec it is given.
-    nativeview_app_scene::export_app_scene_web_host!(nativeview_app_scene::spec, "/app_scene_keep_host.js");
-    pub(super) use self::WebAppSceneHost as KeepHost;
-}
-
 thread_local! {
     static SCENE: RefCell<Option<Arc<WebAppScene>>> = const { RefCell::new(None) };
 }
@@ -138,15 +132,12 @@ pub fn scene_count() -> usize {
     scene().open_surface_count()
 }
 
-/// The host keeps the spec; Rust then zeroes and frees `initial_props`: the kept copy must be unchanged.
+/// The host keeps the spec it realizes; Rust then frees `initial_props` and churns the allocator:
+/// the kept copy must be unchanged.
 #[wasm_bindgen]
-pub fn app_scene_keep_then_overwrite() -> String {
-    use nativeview_app_scene::spec::AppSceneBackend as _;
-    let mut props = vec![1u8, 2, 3, 4];
-    let spec = SurfaceOpenSpec::primary("k", "K", 10.0, 10.0).with_initial_props(props.clone());
-    let opened = keep::KeepHost.open_surface(spec);
-    props.iter_mut().for_each(|b| *b = 0);
-    drop(props);
+pub fn scene_open_with_props() -> String {
+    let spec = SurfaceOpenSpec::primary("props", "Props", 10.0, 10.0).with_initial_props(vec![1u8, 2, 3, 4]);
+    let opened = scene().open_surface(spec).map(SurfaceId::raw);
     let _churn: Vec<Vec<u8>> = (0..64).map(|i| vec![0xAA; 1024 + i]).collect();
     format!("{opened:?}")
 }

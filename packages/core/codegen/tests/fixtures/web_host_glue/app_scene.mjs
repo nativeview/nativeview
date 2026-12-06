@@ -116,8 +116,10 @@ export async function runAppScene(m, ok) {
   ok(m.scene_bounds(settingsWin, 0, 0, 500.6, 300) === 'Ok(())' && win.size.join() === '501,300', 'window resizeTo');
   ok(m.scene_focus(settingsWin) === 'Ok(())' && state.focused === win, 'window focus');
   m.take_log();
+  win.closed = true;
   win.dispatch('beforeunload');
-  ok(log() === `scene ${settingsWin} Closed|scene ${pinned} Closed`, 'browser-closed window closes its anchored popover: ' + log());
+  const closedLog = log();
+  ok(closedLog === `scene ${pinned} Closed|scene ${settingsWin} Closed`, 'browser-closed window closes its anchored popover (cascade post-order): ' + closedLog);
   ok(!body().includes(pinnedEl) && m.scene_count() === 1, 'child popover removed from the DOM');
   win.dispatch('beforeunload');
   ok(log() === '', 'second beforeunload silent');
@@ -159,9 +161,14 @@ export async function runAppScene(m, ok) {
   await tick();
   ok(lateWin.closed, 'a window granted after close is closed at once');
 
-  ok(m.app_scene_keep_then_overwrite() === 'Ok(1)', 'keep host');
-  const kept = globalThis.__nvAppSceneKept;
-  ok(kept.initialProps instanceof Uint8Array && kept.initialProps.reduce((a, b) => a + b, 0) === 10, 'host-kept initial_props are a copy: ' + kept.initialProps);
+  // Spy on the host's surface record to read the spec it keeps.
+  const mapSet = Map.prototype.set;
+  let kept = null;
+  Map.prototype.set = function (k, v) { if (v?.spec) kept = v.spec; return mapSet.call(this, k, v); };
+  const withProps = m.scene_open_with_props();
+  Map.prototype.set = mapSet;
+  ok(/^Ok\(\d+\)$/.test(withProps), 'open with props: ' + withProps);
+  ok(kept?.initialProps instanceof Uint8Array && kept.initialProps.reduce((a, b) => a + b, 0) === 10, 'host-kept initial_props are a copy: ' + kept?.initialProps);
 
   // Bench (popover realized for the bounds legs).
   const bench = id(m.scene_open('popover', 'bench', 'Bench', primary, false, false));
