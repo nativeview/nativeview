@@ -62,6 +62,8 @@ pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
         }
     }
 
+    // The consumer is an ES module package, like a module's `js/` package over its `ts/` leaf.
+    std::fs::write(dir.join("package.json"), r#"{"type": "module"}"#).expect("write package.json");
     let hook = dir.join("resolve_host.mjs");
     std::fs::write(
         &hook,

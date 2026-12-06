@@ -66,7 +66,7 @@ pub const RENDERERS: &[Required] = &[
 pub const DRIVERS: &[Required] = &[
     Required {
         file: "packages/modules/svg/cxx/include/nv/svg/svg.hpp",
-        tokens: &["nv/generated/nv_svg_picture.generated.hpp", "stream_validated"],
+        tokens: &["nv/svg/nv_svg_picture.generated.hpp", "stream_validated"],
     },
     Required {
         file: "packages/modules/svg/cxx/include/nv/svg/paint_state.hpp",

@@ -1,6 +1,8 @@
 //! 53-bit JavaScript numeric-literal safety of generated Dart and TypeScript ABI / table /
 //! hash-vector files.
 
+mod common;
+
 use nativeview_codec::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint,
@@ -90,7 +92,7 @@ fn all_files() -> Vec<GeneratedFile> {
     let mut files =
         generate_all_abi_files(CORE_TABLE_DESCS).expect("generate every host ABI file");
     files.extend(
-        generate_flat_op_codec_files(&SAMPLE_FLAT_OP_STREAM)
+        generate_flat_op_codec_files(&SAMPLE_FLAT_OP_STREAM, common::FLAT_OP_MODULE)
             .expect("generate flat-op codec files"),
     );
     files
@@ -292,7 +294,7 @@ fn the_53_bit_scanner_catches_what_it_must() {
 /// exact only up to there), and no 64-bit read or `BigInt` truncation is emitted.
 #[test]
 fn dart_and_typescript_output_is_53_bit_safe() {
-    let mut scanned = 0;
+    let mut scanned = Vec::new();
     for f in all_files()
         .iter()
         .filter(|f| f.relative_path.ends_with(".dart") || f.relative_path.ends_with(".ts"))
@@ -317,7 +319,7 @@ fn dart_and_typescript_output_is_53_bit_safe() {
             "{}: literals not exact in JavaScript: {inexact:?}",
             f.relative_path
         );
-        scanned += 1;
+        scanned.push(f.relative_path.clone());
     }
-    assert_eq!(scanned, 12, "7 Dart + 5 TypeScript files");
+    assert_eq!(scanned.len(), 13, "8 Dart + 5 TypeScript files: {scanned:#?}");
 }

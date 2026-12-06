@@ -7,6 +7,7 @@
 //! - [`loc_ratchet`] guards `[INV:backend-prod-loc-ratchet]` and `[INV:host-prod-loc-ratchet]`
 //! - [`host_policy`], [`policy_constants`] and [`policy_reads`] guard
 //!   `[INV:host-policy-single-source]`
+//! - [`generated_outputs`] guards `[INV:core-generated-core-only]`
 //! - [`growth`] makes every table above shrink-only against `origin/main`
 //!
 //! Every check is a pure function over its inputs plus a `scan_*` that reads a directory tree, so
@@ -17,6 +18,7 @@
 pub mod backend_allowlist;
 pub mod backend_tree;
 pub mod capability_names;
+pub mod generated_outputs;
 pub mod growth;
 pub mod host_policy;
 pub mod live;

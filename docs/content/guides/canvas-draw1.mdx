@@ -61,7 +61,7 @@ pub fn record_sparkline(samples: &[f32]) -> DrawList {
 
 ## Native Host Renderer Mapping
 
-Every platform host decodes the exact same `nv.res.draw_list` word stream via Rust `DrawListView` or decoders generated from `DRAW_LIST_CODEC_DESC` (`nativeview-cli codegen abi`) for C++ (`packages/modules/canvas/cxx/include/nv/canvas/draw_list.hpp`), JVM (`io.github.nativeview.host.DrawList`), Swift (`NativeViewHost.NvDrawList`), Dart (`package:nativeview_canvas_dart/nativeview_canvas_dart.dart`), and TypeScript (`@nativeview/host/draw-list`):
+Every platform host decodes the exact same `nv.res.draw_list` word stream via Rust `DrawListView` or decoders generated from `DRAW_LIST_CODEC_DESC` (`cargo xtask codegen abi`) into the canvas module's own leaves for C++ (`<nv/canvas/nv_draw_list.generated.hpp>`, wrapped by `packages/modules/canvas/cxx/include/nv/canvas/draw_list.hpp`), JVM (`io.github.nativeview.modules.canvas.generated.NvDrawList`), Swift (`NativeViewCanvasApple.NvDrawList`), Dart (`package:nativeview_canvas_dart/nativeview_canvas_dart.dart`), and TypeScript (`@nativeview/canvas`):
 
 | Host Target | Native Graphics API | Implementation |
 | :--- | :--- | :--- |

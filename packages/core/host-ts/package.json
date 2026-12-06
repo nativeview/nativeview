@@ -24,11 +24,6 @@
       "@nativeview/source": "./src/codecs.ts",
       "types": "./dist/codecs.d.ts",
       "import": "./dist/codecs.js"
-    },
-    "./draw-list": {
-      "@nativeview/source": "./src/generated/nv_draw_list.generated.ts",
-      "types": "./dist/generated/nv_draw_list.generated.d.ts",
-      "import": "./dist/generated/nv_draw_list.generated.js"
     }
   },
   "files": [

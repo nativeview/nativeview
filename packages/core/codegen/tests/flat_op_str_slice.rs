@@ -203,8 +203,8 @@ fn write_vectors(dir: &Path) {
 
 #[test]
 fn str_slice_descriptor_validation_and_codegen_structure() {
-    let first = generate_flat_op_codec_files(&TEXT_STREAM).expect("generate text_scene codecs");
-    let second = generate_flat_op_codec_files(&TEXT_STREAM).expect("second deterministic pass");
+    let first = generate_flat_op_codec_files(&TEXT_STREAM, common::FLAT_OP_MODULE).expect("generate text_scene codecs");
+    let second = generate_flat_op_codec_files(&TEXT_STREAM, common::FLAT_OP_MODULE).expect("second deterministic pass");
     assert_eq!(first, second, "StrSlice flat-op codegen must be deterministic");
     assert_eq!(first.len(), 5);
 
@@ -218,7 +218,16 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     }
 
     assert!(cxx.content.contains("#include <string_view>"));
-    assert!(cxx.content.contains("#include \"nv_wire_c11.generated.h\""));
+    assert!(cxx.content.contains("#include <nv/generated/nv_wire_c11.generated.h>"));
+    for (f, path) in first.iter().zip([
+        "packages/modules/demo/cxx/include/nv/demo/nv_text_scene.generated.hpp",
+        "packages/modules/demo/apple/Sources/NativeViewDemoApple/NvTextScene.generated.swift",
+        "packages/modules/demo/android/src/main/java/io/github/nativeview/host/generated/NvTextScene.java",
+        "packages/modules/demo/dart/lib/src/nv_text_scene.generated.dart",
+        "packages/modules/demo/ts/nv_text_scene.generated.ts",
+    ]) {
+        assert_eq!(f.relative_path, path, "flat-op decoders land in the owning module's leaves");
+    }
     assert!(cxx.content.contains("std::string_view text{};"));
     assert!(cxx.content.contains("nv_c11_utf8_valid("));
     assert!(cxx.content.contains("InvalidUtf8,"));
@@ -243,7 +252,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(dart.content.contains("nonZeroPadding,"));
     assert!(dart.content.contains("void onDualText(String font, String body, int weight);"));
 
-    assert!(ts.content.contains("import { isValidUtf8, UTF8_DECODER } from '../utf8.ts';"));
+    assert!(ts.content.contains("import { isValidUtf8, Key64, UTF8_DECODER } from '@nativeview/host';"));
     assert!(ts.content.contains("InvalidUtf8: 'invalid_utf8',"));
     assert!(ts.content.contains("NonZeroPadding: 'non_zero_padding',"));
     assert!(ts.content.contains("onDualText(font: string, body: string, weight: number): void;"));
@@ -258,7 +267,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         fields: &[FlatOpFieldDesc { name: "s", ty: FlatOpFieldType::StrSlice { max_bytes: 0 } }],
     }];
     assert!(matches!(
-        generate_flat_op_codec_files(&bad_zero),
+        generate_flat_op_codec_files(&bad_zero, common::FLAT_OP_MODULE),
         Err(CodegenError::Validation(ref m)) if m.contains("max_bytes")
     ));
 
@@ -272,7 +281,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         }],
     }];
     assert!(matches!(
-        generate_flat_op_codec_files(&bad_huge),
+        generate_flat_op_codec_files(&bad_huge, common::FLAT_OP_MODULE),
         Err(CodegenError::Validation(ref m)) if m.contains("max_bytes")
     ));
 
@@ -281,7 +290,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         name: "title",
         ty: FlatOpFieldType::StrSlice { max_bytes: 64 },
     }];
-    assert!(generate_flat_op_codec_files(&bad_header).is_err());
+    assert!(generate_flat_op_codec_files(&bad_header, common::FLAT_OP_MODULE).is_err());
 
     let mut bad_pop = TEXT_STREAM;
     bad_pop.scope = Some(FlatOpScopeDesc {
@@ -290,7 +299,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         pop_opcode: 3,
         max_depth: 2,
     });
-    assert!(generate_flat_op_codec_files(&bad_pop).is_err());
+    assert!(generate_flat_op_codec_files(&bad_pop, common::FLAT_OP_MODULE).is_err());
 
     // Field named `count` on an op with Point2Slice must be rejected (collides with Start `count`).
     let mut bad_count = bad_zero;
@@ -310,14 +319,14 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         ],
     }];
     assert!(matches!(
-        generate_flat_op_codec_files(&bad_count),
+        generate_flat_op_codec_files(&bad_count, common::FLAT_OP_MODULE),
         Err(CodegenError::Validation(ref m)) if m.contains("`count`")
     ));
 }
 
 #[test]
 fn str_slice_runtime_parity_across_all_five_host_languages() {
-    let files = generate_flat_op_codec_files(&TEXT_STREAM).expect("generate");
+    let files = generate_flat_op_codec_files(&TEXT_STREAM, common::FLAT_OP_MODULE).expect("generate");
     let [cxx, swift, java, dart, ts] = &files[..] else {
         unreachable!();
     };

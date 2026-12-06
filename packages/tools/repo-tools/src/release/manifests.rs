@@ -16,6 +16,7 @@ pub const WAVE1_NPM_MANIFESTS: &[&str] = &[
     "packages/tools/cli-npm/package.json",
     "packages/modules/app-scene/js/package.json",
     "packages/modules/camera/js/package.json",
+    "packages/modules/canvas/js/package.json",
     "packages/modules/clipboard/js/package.json",
     "packages/modules/haptics/js/package.json",
     "packages/modules/linking/js/package.json",

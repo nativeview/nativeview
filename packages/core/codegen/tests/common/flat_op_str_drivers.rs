@@ -133,7 +133,7 @@ pub fn run_swift_driver(dir: &Path, vec_dir: &Path, swift_code: &str) {
     let host_src = workspace_root().join("packages/core/host-swift/Sources/NativeViewHost");
     let gen_file = sdir.join("NvTextScene.swift");
     let main_file = sdir.join("main.swift");
-    std::fs::write(&gen_file, swift_code).expect("write swift gen");
+    std::fs::write(&gen_file, super::swift_in_host_module(swift_code)).expect("write swift gen");
     std::fs::write(
         &main_file,
         r#"import Foundation
@@ -440,24 +440,12 @@ pub fn run_ts_driver(dir: &Path, vec_dir: &Path, ts_code: &str) {
     }
     let tdir = dir.join("ts_run");
     let hook = ts::prepare_offline_host_ts_pkg(&tdir);
-    let gen_path = tdir.join("host_ts_pkg/src/generated/nv_text_scene.generated.ts");
-    std::fs::write(&gen_path, ts_code).expect("write ts gen");
-    std::fs::write(
-        tdir.join("node_modules/@nativeview/host/src/generated/nv_text_scene.generated.ts"),
-        ts_code,
-    )
-    .expect("write ts gen mirror");
+    // Outside the host package, like a module's `ts/` leaf: it imports `@nativeview/host`.
+    std::fs::write(tdir.join("nv_text_scene.generated.ts"), ts_code).expect("write ts gen");
 
     // Strict `tsc --noEmit` over the generated TypeScript file and `@nativeview/host` runtime modules.
     let tsconfig = tdir.join("tsconfig.json");
-    std::fs::write(
-        &tsconfig,
-        ts::STRICT_TSCONFIG.replace(
-            "\"./*.ts\"",
-            "\"./host_ts_pkg/src/generated/nv_text_scene.generated.ts\"",
-        ),
-    )
-    .expect("write tsconfig.json");
+    std::fs::write(&tsconfig, ts::STRICT_TSCONFIG).expect("write tsconfig.json");
     ts::run_tsc_no_emit(&tsconfig);
 
     let driver = tdir.join("driver.ts");
@@ -471,7 +459,7 @@ import {
   NvTextSceneError,
   validateTextScene,
   type NvTextSceneSink,
-} from './host_ts_pkg/src/generated/nv_text_scene.generated.ts';
+} from './nv_text_scene.generated.ts';
 
 const base = process.argv[2]!;
 const load = (name: string): Uint8Array => new Uint8Array(fs.readFileSync(path.join(base, name)));

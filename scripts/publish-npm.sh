@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage, verify, and idempotently publish the 16 Wave 1 @nativeview/* npm packages
+# Stage, verify, and idempotently publish the 17 Wave 1 @nativeview/* npm packages
 # in strict dependency order via OIDC Trusted Publishing + Sigstore provenance.
 #
 # Usage:
@@ -295,7 +295,7 @@ build_pack_and_publish() {
   npm publish "$tgz_path" --provenance --access public --tag "$DIST_TAG" --registry "$REGISTRY_URL"
 }
 
-echo "Starting Wave 1 npm pipeline (16 @nativeview/* packages, version=${VERSION}, tag=${DIST_TAG}, dry_run=${DRY_RUN})"
+echo "Starting Wave 1 npm pipeline (17 @nativeview/* packages, version=${VERSION}, tag=${DIST_TAG}, dry_run=${DRY_RUN})"
 
 # Layer 0: @nativeview/host
 build_pack_and_publish "@nativeview/host" "${REPO_ROOT}/packages/core/host-ts" "js"
@@ -318,11 +318,12 @@ for spec in "${CLI_PLATFORM_SPECS[@]}"; do
   build_pack_and_publish "$pkg_name" "$stage_dir" "cli-bin"
 done
 
-# Layer 1b: @nativeview/web + 6 Wave 1 browser/WASM modules
+# Layer 1b: @nativeview/web + 7 Wave 1 browser/WASM modules
 LAYER1_JS_SPECS=(
   "@nativeview/web:${REPO_ROOT}/hosts/web-kit"
   "@nativeview/app-scene:${REPO_ROOT}/packages/modules/app-scene/js"
   "@nativeview/camera:${REPO_ROOT}/packages/modules/camera/js"
+  "@nativeview/canvas:${REPO_ROOT}/packages/modules/canvas/js"
   "@nativeview/clipboard:${REPO_ROOT}/packages/modules/clipboard/js"
   "@nativeview/haptics:${REPO_ROOT}/packages/modules/haptics/js"
   "@nativeview/linking:${REPO_ROOT}/packages/modules/linking/js"

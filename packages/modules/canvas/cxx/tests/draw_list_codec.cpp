@@ -6,7 +6,7 @@
 #include <limits>
 #include <vector>
 
-#include <nv/generated/nv_draw_list.generated.hpp>
+#include <nv/canvas/nv_draw_list.generated.hpp>
 #include <nv/host/xxh64.hpp>
 
 namespace {
@@ -269,9 +269,9 @@ int main() {
   test_golden_vectors();
   test_clip_balance_66_clips_2_restores();
   if (g_failures != 0) {
-    std::fprintf(stderr, "nv_host_draw_list_test: %d failure(s)\n", g_failures);
+    std::fprintf(stderr, "nv_canvas_draw_list_codec_test: %d failure(s)\n", g_failures);
     return 1;
   }
-  std::printf("nv_host_draw_list_test: ok\n");
+  std::printf("nv_canvas_draw_list_codec_test: ok\n");
   return 0;
 }

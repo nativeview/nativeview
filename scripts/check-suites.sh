@@ -393,6 +393,7 @@ suite_web_wasm_e2e() {
 native_modules() {
   echo assets/cxx
   echo camera/cxx
+  echo canvas/cxx
   echo charts/cxx
   echo image/cxx
   echo media-fit/cxx

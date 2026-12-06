@@ -2,6 +2,8 @@
 //! zeros included) with `NonPositiveFloat`, in headers, op fields, and slice coordinates, and emits
 //! no `NegativeFloat` check for it.
 
+mod common;
+
 use nativeview_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
 use nativeview_codegen::generate_flat_op_codec_files;
 
@@ -33,7 +35,7 @@ const STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
 
 #[test]
 fn positive_fields_reject_zero_and_negative_in_every_language() {
-    let files = generate_flat_op_codec_files(&STREAM).expect("generate");
+    let files = generate_flat_op_codec_files(&STREAM, common::FLAT_OP_MODULE).expect("generate");
     let all: String = files.iter().map(|f| f.content.as_str()).collect::<Vec<_>>().join("\n");
     for needle in [
         // C++

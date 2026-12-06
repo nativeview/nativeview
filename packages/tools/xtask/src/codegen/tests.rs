@@ -115,6 +115,13 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(tmp.join("packages/modules/charts/android/src/main/java/io/github/nativeview/modules/charts/generated/NvChartSpec.java").exists());
     assert!(tmp.join("packages/modules/charts/dart/lib/src/nv_charts_tables.generated.dart").exists());
     assert!(tmp.join("packages/modules/charts/ts/nv_charts_tables.generated.ts").exists());
+    // Flat-op codec decoders live in their module's TS and C++ leaves, never in a core host.
+    for (cap, snake) in [("canvas", "draw_list"), ("svg", "svg_picture"), ("charts", "chart_spec")] {
+        assert!(tmp.join(format!("packages/modules/{cap}/ts/nv_{snake}.generated.ts")).is_file());
+        assert!(tmp.join(format!("packages/modules/{cap}/cxx/include/nv/{cap}/nv_{snake}.generated.hpp")).is_file());
+        assert!(!tmp.join(format!("packages/core/host-ts/src/generated/nv_{snake}.generated.ts")).exists());
+        assert!(!tmp.join(format!("packages/core/host-cxx/include/nv/generated/nv_{snake}.generated.hpp")).exists());
+    }
     assert!(tmp.join("packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple/NvWidgetsTables.generated.swift").exists());
     assert!(tmp.join("packages/modules/camera/android/src/main/java/io/github/nativeview/camera/generated/NvCameraTables.java").exists());
     assert!(tmp.join("cxx/cmake/NvModuleCatalog.generated.cmake").exists());
@@ -152,6 +159,30 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     std::fs::write(&target_file, "// drifted\n").unwrap();
     let drift_err = run_codegen_abi(&tmp, true).unwrap_err();
     assert!(drift_err.contains("packages/core/host-ts/src/generated/nv_abi.generated.ts"));
+
+    // Leftovers of moved / renamed outputs in a directory codegen owns are drift under `--check`
+    // and removed on write; hand-written and non-generated files beside them stay.
+    let stale = [
+        "packages/core/host-ts/src/generated/nv_renamed_draw_list.generated.ts",
+        "packages/core/host-cxx/include/nv/generated/nv_draw_list.generated.hpp",
+        "packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvDrawList.java",
+    ];
+    for rel in stale {
+        std::fs::write(tmp.join(rel), "// stale\n").unwrap();
+    }
+    let kept = tmp.join("packages/core/host-ts/src/generated/notes.ts");
+    std::fs::write(&kept, "// hand-written\n").unwrap();
+    let stale_err = run_codegen_abi(&tmp, true).unwrap_err();
+    for rel in stale {
+        assert!(stale_err.contains(&format!("{rel} (stale")), "{rel} not reported: {stale_err}");
+        assert!(tmp.join(rel).is_file(), "--check never removes {rel}");
+    }
+    run_codegen_abi(&tmp, false).expect("regenerate and remove stale files");
+    for rel in stale {
+        assert!(!tmp.join(rel).exists(), "{rel} must be removed");
+    }
+    assert!(kept.is_file(), "non-generated files stay");
+    assert!(run_codegen_abi(&tmp, true).is_ok());
 
     // `codegen export` from `#[nativeview_hybrid_spec]` `.rs`: exports all 6 targets and refuses specs with no views.
     let view_spec_file = tmp.join("counter_card.rs");

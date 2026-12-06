@@ -1,0 +1,38 @@
+{
+  "name": "@nativeview/canvas",
+  "version": "0.1.0-rc.1",
+  "description": "NativeView Canvas TypeScript bindings: the generated `nv.canvas` table mirror and `nv.res.draw_list` flat-op validator / decoder, backed by @nativeview/host.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/modules/canvas/js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "./dist/js/index.js",
+  "types": "./dist/js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/js/index.d.ts",
+      "import": "./dist/js/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "dependencies": {
+    "@nativeview/host": "0.1.0-rc.1"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "node --import ../../../core/host-ts/test/resolve_source.mjs --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

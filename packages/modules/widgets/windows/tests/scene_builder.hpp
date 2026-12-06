@@ -14,12 +14,12 @@
 
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
-#include <nv/generated/nv_svg_picture.generated.hpp>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/scene_reader.hpp>
 #include <nv/host/table_word.h>
 #include <nv/progress/nv_progress_tables.generated.h>
+#include <nv/svg/nv_svg_picture.generated.hpp>
 #include <nv/svg/nv_svg_tables.generated.h>
 #include <nv/toggle/nv_toggle_tables.generated.h>
 #include <nv/widgets/nv_widgets_tables.generated.h>

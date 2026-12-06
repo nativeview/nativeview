@@ -91,8 +91,8 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
         ],
     };
 
-    let first = generate_flat_op_codec_files(&STREAM).expect("generate mini flat-op codecs");
-    let second = generate_flat_op_codec_files(&STREAM).expect("second deterministic pass");
+    let first = generate_flat_op_codec_files(&STREAM, common::FLAT_OP_MODULE).expect("generate mini flat-op codecs");
+    let second = generate_flat_op_codec_files(&STREAM, common::FLAT_OP_MODULE).expect("second deterministic pass");
     assert_eq!(first, second, "flat-op codegen must be deterministic");
     assert_eq!(first.len(), 5, "C++, Swift, Java, Dart, TS");
     assert!(
@@ -118,7 +118,7 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
     const DUP_OPS: [FlatOpDesc; 2] = [STREAM.ops[0], STREAM.ops[0]];
     let mut bad_dup = STREAM;
     bad_dup.ops = &DUP_OPS;
-    assert!(generate_flat_op_codec_files(&bad_dup).is_err());
+    assert!(generate_flat_op_codec_files(&bad_dup, common::FLAT_OP_MODULE).is_err());
 
     // Header fields: one-word scalars only, never shadowing the leading `op_count` word.
     let mut bad_header_slice = STREAM;
@@ -130,17 +130,17 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
             coord_constraint: FloatConstraint::Finite,
         },
     }];
-    assert!(generate_flat_op_codec_files(&bad_header_slice).is_err());
+    assert!(generate_flat_op_codec_files(&bad_header_slice, common::FLAT_OP_MODULE).is_err());
     let mut bad_header_name = STREAM;
     bad_header_name.header = &[FlatOpFieldDesc {
         name: "op_count",
         ty: FlatOpFieldType::U32,
     }];
-    assert!(generate_flat_op_codec_files(&bad_header_name).is_err());
+    assert!(generate_flat_op_codec_files(&bad_header_name, common::FLAT_OP_MODULE).is_err());
     let mut dup_header = STREAM;
     const DUP_HEADER: [FlatOpFieldDesc; 2] = [STREAM.header[0], STREAM.header[0]];
     dup_header.header = &DUP_HEADER;
-    assert!(generate_flat_op_codec_files(&dup_header).is_err());
+    assert!(generate_flat_op_codec_files(&dup_header, common::FLAT_OP_MODULE).is_err());
     assert!(
         first[0].content.contains("kHeaderSize = 16u")
             && first[0].content.contains("visitor.on_header(header)"),
@@ -162,7 +162,7 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
         pop_opcode: 1, // Dot has fields; pop op must have zero fields
         max_depth: 16,
     });
-    assert!(generate_flat_op_codec_files(&bad_scope_pop).is_err());
+    assert!(generate_flat_op_codec_files(&bad_scope_pop, common::FLAT_OP_MODULE).is_err());
 
     let mut bad_slice_pos = STREAM;
     bad_slice_pos.ops = &[FlatOpDesc {
@@ -184,7 +184,7 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
         ],
     }];
     bad_slice_pos.scope = None;
-    assert!(generate_flat_op_codec_files(&bad_slice_pos).is_err());
+    assert!(generate_flat_op_codec_files(&bad_slice_pos, common::FLAT_OP_MODULE).is_err());
 
     // Compile generated C++20 header strictly when clang++ is available.
     if common::tool_available("clang++") {
@@ -337,7 +337,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
         ],
     };
 
-    let files = generate_flat_op_codec_files(&EDGE_STREAM).expect("generate edge flat-op codecs");
+    let files = generate_flat_op_codec_files(&EDGE_STREAM, common::FLAT_OP_MODULE).expect("generate edge flat-op codecs");
     assert_eq!(files.len(), 5);
     let [cxx, swift, java, dart, ts] = &files[..] else {
         unreachable!();
@@ -393,7 +393,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     for &ops in BAD_OPCODES {
         let mut bad = EDGE_STREAM;
         bad.ops = ops;
-        let err = generate_flat_op_codec_files(&bad).expect_err("invalid opcode must fail");
+        let err = generate_flat_op_codec_files(&bad, common::FLAT_OP_MODULE).expect_err("invalid opcode must fail");
         assert!(
             matches!(err, CodegenError::Validation(ref m) if m.contains("opcode")),
             "unexpected error for opcode {}: {err:?}",
@@ -412,7 +412,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     for &ops in RESERVED_OP_CASES {
         let mut bad = EDGE_STREAM;
         bad.ops = ops;
-        let err = generate_flat_op_codec_files(&bad).expect_err("reserved op name must fail");
+        let err = generate_flat_op_codec_files(&bad, common::FLAT_OP_MODULE).expect_err("reserved op name must fail");
         assert!(
             matches!(err, CodegenError::Validation(ref m) if m.contains("reserved keyword")),
             "unexpected error for op `{}`: {err:?}",
@@ -422,7 +422,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
     let mut bad_stream = EDGE_STREAM;
     bad_stream.name = "Switch";
     assert!(matches!(
-        generate_flat_op_codec_files(&bad_stream),
+        generate_flat_op_codec_files(&bad_stream, common::FLAT_OP_MODULE),
         Err(CodegenError::Validation(ref m)) if m.contains("reserved keyword")
     ));
 
@@ -497,7 +497,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
             "public struct Key64: Sendable { public init(lo: UInt32, hi: UInt32) {} }\n",
         )
         .expect("write swift Key64 stub");
-        std::fs::write(&ssrc, &swift.content).expect("write swift");
+        std::fs::write(&ssrc, common::swift_in_host_module(&swift.content)).expect("write swift");
         let out = Command::new("swiftc")
             .args(["-typecheck", "-parse-as-library", "-swift-version", "6", "-warnings-as-errors"])
             .arg(&key_stub)
@@ -511,22 +511,12 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
         );
     }
 
-    if common::tool_available("tsc") {
+    {
         let tdir = dir.join("ts");
-        let tgen = tdir.join("generated");
-        std::fs::create_dir_all(&tgen).expect("ts gen dir");
-        std::fs::write(
-            tdir.join("key64.ts"),
-            "export class Key64 { constructor(_lo: number, _hi: number) {} }\n",
-        )
-        .expect("write ts key64 stub");
-        std::fs::write(tgen.join("nv_edge_ops.generated.ts"), &ts.content).expect("write ts");
+        common::ts::prepare_offline_host_ts_pkg(&tdir);
+        std::fs::write(tdir.join("nv_edge_ops.generated.ts"), &ts.content).expect("write ts");
         let tsconfig = tdir.join("tsconfig.json");
-        std::fs::write(
-            &tsconfig,
-            common::ts::STRICT_TSCONFIG.replace("\"./*.ts\"", "\"./**/*.ts\""),
-        )
-        .expect("write tsconfig");
+        std::fs::write(&tsconfig, common::ts::STRICT_TSCONFIG).expect("write tsconfig");
         common::ts::run_tsc_no_emit(&tsconfig);
     }
 

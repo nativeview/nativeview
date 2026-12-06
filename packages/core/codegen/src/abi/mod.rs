@@ -20,7 +20,7 @@ pub mod tables;
 pub mod top_layer_vectors;
 mod validate;
 
-pub use flat_op::{generate_flat_op_codec_files, generate_flat_op_codec_files_for_module};
+pub use flat_op::{FlatOpModule, generate_flat_op_codec_files};
 pub use shared_values::{
     generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,

@@ -16,7 +16,7 @@ This specification defines the complete, single-phase `v0.1.0` release architect
 |---|---|---|---|---|
 | 1 | **GitHub Releases** + **Homebrew Tap** | `github.com/nativeview/nativeview` + `nativeview/homebrew-tap` | 20 archives + 2 installers + `SHA256SUMS.txt` + formula | `GITHUB_TOKEN` + GitHub App + SLSA L3 (`actions/attest-build-provenance@v2`) |
 | 2 | **crates.io** | `nativeview`, `nativeview-*`, `nativeview-cli` (`nv`) | **66 crates** (14 topological layers) | OIDC Trusted Publishing (`rust-lang/crates-io-auth-action@v1`) |
-| 3 | **npm** | `@nativeview/*` | **16 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
+| 3 | **npm** | `@nativeview/*` | **17 packages** (4 kits/host + 6 CLI + 6 Web/WASM modules + `@nativeview/canvas`) | OIDC Trusted Publishing (npm CLI `>= 11.5.1`) + Sigstore Provenance |
 | 4 | **SwiftPM** | `github.com/nativeview/nativeview-swift` (tag `0.1.0`) | **33 library products** + 1 `.binaryTarget` (`NvRuntime`) | GitHub App push + SHA-256 pinned `.xcframework.zip` |
 | 5 | **Maven Central** | `io.github.nativeview:*` | **33 artifacts** (1 JAR + 32 AARs incl. runtime) | Sonatype Central Portal (`com.vanniktech.maven.publish`) + GPG signing |
 | 6 | **pub.dev** | `nativeview_*` | **29 packages** (5 topological layers) | Tag-triggered OIDC Automated Publishing (`nativeview.org` publisher) |
@@ -343,11 +343,11 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
    - Live TypeScript codegen (`packages/core/codegen/src/hybrid/typescript/`) emits **browser/WASM linear-memory TS (`<stem>_hybrid.generated.ts`) only** — zero Node-API `.node` prebuilds and zero JSI-Nitro module codegen exist today.
    - Wave 1 therefore publishes **only the 6 Direct-FFI modules with verified browser/WASM TS bindings**, exporting `"."` and `"./web"` over `@nativeview/host`. Node-API (`./node`), JSI-Nitro module bindings (`./nitro`), and web-less desktop/OS modules (`@nativeview/filesystem`, `@nativeview/secure-store`, `@nativeview/desktop-menu`) are explicitly deferred to Wave 2.
 
-### 6.2 Exact `v0.1.0` `@nativeview/*` Package Graph (16 Packages)
+### 6.2 Exact `v0.1.0` `@nativeview/*` Package Graph (17 Packages)
 
 | Group | Package | Source Path | Exports / Runtime Targets | Dependencies |
 |---|---|---|---|---|
-| **Core & Kits (4)** | `@nativeview/host` | `packages/core/host-ts` | `.`, `./codecs`, `./draw-list` (`dist/` ESM `.js` + `.d.ts` + materialized `dist/generated/`) | *(zero deps)* |
+| **Core & Kits (4)** | `@nativeview/host` | `packages/core/host-ts` | `.`, `./codecs` (`dist/` ESM `.js` + `.d.ts` + materialized core `dist/generated/`) | *(zero deps)* |
 | | `@nativeview/web` | `hosts/web-kit` | `.` (`dist/` ESM `.js` + `.d.ts`; browser runtime helpers + codecs) | `@nativeview/host` |
 | | `@nativeview/rn` | `hosts/rn-kit` | `.` (`dist/`) + `react-native.config.js` + `NativeViewReactNative.podspec` (iOS 16+, Ruby cache/fetch helper) + `android/build.gradle` (Maven AARs) | `@nativeview/host`; peers: `react >= 19`, `react-native >= 0.87` |
 | | `@nativeview/nitro-ui` | `hosts/nitro-ui-kit` | `.` (`dist/`) + `nitro.json` (`environment: "bare"`, `cxxNamespace: ["nv", "kit"]`, `NativeViewHost`) + `Package.swift` (Swift 6.0, `.binaryTarget` URL+SHA256) + `android/build.gradle` (`apply from:` Maven injection) | `@nativeview/host`; peers: `nitro-core >= 1.0.0-alpha.0`, `nitro-ui-renderer >= 0.3.0` |
@@ -363,12 +363,13 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 | | `@nativeview/haptics` | `packages/modules/haptics/js` *(new)* | `.`, `./web` (Direct-FFI `0x0016`) | `@nativeview/host` |
 | | `@nativeview/linking` | `packages/modules/linking/js` *(new)* | `.`, `./web` (Direct-FFI `0x0013`) | `@nativeview/host` |
 | | `@nativeview/system-env` | `packages/modules/system-env/js` *(new)* | `.`, `./web` (Direct-FFI `0x0014`) | `@nativeview/host` |
+| **Generated Module Decoders (1)** | `@nativeview/canvas` | `packages/modules/canvas/js` | `.` (codegen `nv_canvas_tables` + `nv_draw_list` flat-op validator / decoder, materialized `dist/ts/`) | `@nativeview/host` |
 
 ### 6.3 npm OIDC Trusted Publishing Workflow
 
 - Uses Node 22 + **npm CLI `>= 11.5.1`** with job-scoped `permissions: { contents: read, id-token: write }` — **zero `NPM_TOKEN` secrets** after initial bootstrap.
 - Publish order: (1) `@nativeview/host`, (2) 5 `@nativeview/cli-*` platform binaries + `@nativeview/web` + 6 `@nativeview/<module>` packages, (3) `@nativeview/cli`, `@nativeview/rn`, `@nativeview/nitro-ui` (after Stage 4b Maven Central readiness poll).
-- Each package checks `npm view "<pkg>@<ver>" version` before running `npm publish --access public` (automatic OIDC + Sigstore provenance). Enforce **"Require two-factor authentication and disallow tokens"** on all 16 packages post-bootstrap.
+- Each package checks `npm view "<pkg>@<ver>" version` before running `npm publish --access public` (automatic OIDC + Sigstore provenance). Enforce **"Require two-factor authentication and disallow tokens"** on all 17 packages post-bootstrap.
 
 ---
 

@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Module Flat-Op Codecs Leave the Core Hosts ([INV:core-generated-core-only])
+
+- **Placement**: `nativeview_codegen::generate_flat_op_codec_files(desc, FlatOpModule { cap_dir, swift_target, java_package })` is the one emitter; every language lands in the owning module (`cxx/include/nv/<stem>/nv_<snake>.generated.hpp`, `ts/nv_<snake>.generated.ts`, plus the existing Swift / Java / Dart leaves). The core-placing variant and its Swift `import_nv_host` switch are gone; module TS decoders import `@nativeview/host`, C++ ones `<nv/generated/nv_wire_c11.generated.h>`.
+- **Consumers**: `nv/canvas/draw_list.hpp`, `nv/svg/svg.hpp`, `nv/charts/chart_model.hpp` and the Windows widgets test builder include the module headers; the generated draw-list C++ test moved from `host-cxx` to `canvas/cxx` (`nv_canvas_draw_list_codec`; `canvas/cxx` joins the native-modules suite). `@nativeview/host/draw-list` is replaced by the new `@nativeview/canvas` npm package (`packages/modules/canvas/js`: canvas tables + draw-list decoder; 17 Wave 1 npm packages); its `node:test` suite runs from `suite_host_ts` through `packages/core/host-ts/test/resolve_source.mjs`.
+- **Leftovers**: `cargo xtask codegen abi` removes `*.generated.*` / `generated/*.java` files in the directories it writes that no generator produces any more (`--check` reports them as drift).
+- **Guard**: the module-owned outputs (tables, shared value sets, module C ABI, flat-op codecs) moved into `nativeview_xtask::module_codegen`; `nativeview-arch-invariants` asserts each lands under `packages/modules/<cap>/` and that no core host generated dir holds a file named like one.
+
+---
+
 ## Hybrid TS/WASM Bindings: Zero-Copy `DirectWasmHost` Calls (ADR-017)
 
 - **Runtime** (`@nativeview/host`): `DirectWasmHost` replaces `DirectWasmSinkTable` and `checkedWasmSlice`. It holds cached memory views (revalidated after `memory.grow`), a 64 KiB stack scratch for arguments (`mark` / `release`, spill beyond it, reentrancy-safe), allocation-free result frames decoded inside the `nv_direct` import, and the async completion table. `WireReader.reset` re-targets one reader at wasm memory.

@@ -167,15 +167,26 @@ EOF
   done
 }
 
-# node:test suites, then `tsc --noEmit` (PATH `tsc`, else TypeScript via npx).
-suite_host_ts() {
-  local pkg="$HOST_RT_ROOT/packages/core/host-ts"
-  node --test "$pkg"/test/*.test.ts
+host_runtime_tsc() {
   if command -v tsc >/dev/null 2>&1; then
-    tsc --noEmit -p "$pkg/tsconfig.json"
+    tsc --noEmit -p "$1"
   else
-    npx -y -p typescript@5.9 tsc --noEmit -p "$pkg/tsconfig.json"
+    npx -y -p typescript@5.9 tsc --noEmit -p "$1"
   fi
+}
+
+# node:test suites, then `tsc --noEmit` (PATH `tsc`, else TypeScript via npx), of `host-ts` and of
+# every module npm package with tests (`packages/modules/*/js/test`), whose `@nativeview/host`
+# resolves to the host-ts sources through `test/resolve_source.mjs`.
+suite_host_ts() {
+  local pkg="$HOST_RT_ROOT/packages/core/host-ts" mod
+  node --test "$pkg"/test/*.test.ts
+  host_runtime_tsc "$pkg/tsconfig.json"
+  for mod in "$HOST_RT_ROOT"/packages/modules/*/js; do
+    [ -d "$mod/test" ] || continue
+    node --import "$pkg/test/resolve_source.mjs" --test "$mod"/test/*.test.ts
+    host_runtime_tsc "$mod/tsconfig.json"
+  done
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

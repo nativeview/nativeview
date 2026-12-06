@@ -1,12 +1,12 @@
 // Canonical 4-byte-aligned `FlatResource` (`nv.res.draw_list`) canvas draw-list codec facade
-// over the generated zero-allocation decoder (`nv/generated/nv_draw_list.generated.hpp`).
+// over the generated zero-allocation decoder (`nv/canvas/nv_draw_list.generated.hpp`).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
-#include <nv/generated/nv_draw_list.generated.hpp>
+#include <nv/canvas/nv_draw_list.generated.hpp>
 
 namespace nv::canvas {
 

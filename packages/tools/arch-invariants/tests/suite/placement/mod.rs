@@ -3,6 +3,7 @@
 //! stop, through the same scanners (synthetic inputs, mutated tables, temp-dir fixture trees).
 
 mod fixture;
+mod generated;
 mod growth;
 mod lexer;
 

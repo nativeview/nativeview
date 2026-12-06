@@ -17,6 +17,20 @@ pub mod ts;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Module placement of the flat-op codecs the codegen tests render. The Java package keeps the
+/// decoders in `io.github.nativeview.host.generated`, beside the host sources the Java drivers compile.
+pub const FLAT_OP_MODULE: nativeview_codegen::FlatOpModule<'static> = nativeview_codegen::FlatOpModule {
+    cap_dir: "demo",
+    swift_target: Some("NativeViewDemoApple"),
+    java_package: Some("io.github.nativeview.host"),
+};
+
+/// A module Swift decoder, compiled into one module with the `NativeViewHost` sources it imports.
+pub fn swift_in_host_module(code: &str) -> String {
+    assert!(code.contains("\nimport NativeViewHost\n"), "module Swift decoders import NativeViewHost");
+    code.replacen("\nimport NativeViewHost\n", "\n", 1)
+}
+
 pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }

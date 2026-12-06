@@ -9,9 +9,9 @@
 #include <optional>
 #include <span>
 
-#include <nv/generated/nv_svg_picture.generated.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/xxh64.hpp>
+#include <nv/svg/nv_svg_picture.generated.hpp>
 
 #include "nv_svg_tables.generated.h"
 

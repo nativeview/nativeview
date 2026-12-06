@@ -94,6 +94,15 @@ fn write_or_check_generated(
             touched.push(full_path);
         }
     }
+    for stale in stale_generated_files(files, out_root) {
+        let rel = stale.strip_prefix(out_root).unwrap_or(&stale).display().to_string();
+        if check {
+            drifted.push(format!("{rel} (stale: no generator produces it any more)"));
+        } else {
+            std::fs::remove_file(&stale).map_err(|e| format!("remove stale {rel}: {e}"))?;
+            println!("Removed stale generated file {rel}");
+        }
+    }
 
     if !drifted.is_empty() {
         return Err(format!(
@@ -105,132 +114,28 @@ fn write_or_check_generated(
     Ok(touched)
 }
 
-// Auto-generated module table & flat-op codec registry from `packages/tools/cli/build.rs`.
-//
-// Compile-time vs `--out` overlay semantics:
-//   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values compiled into `nativeview-cli` from the
-//     checkout it was built in (`build.rs` scans `packages/modules/*/Cargo.toml` for
-//     `[package.metadata.nativeview.{tables,codecs}]`). `nv codegen abi --out <dir>` writes all compiled
-//     table/codec mirrors under `<dir>`.
-//   - Source-parsed inputs (`src/spec.rs` Direct-FFI specs and `Cargo.toml` CMake catalog metadata)
-//     overlay `<out>` on top of the checkout at runtime so scaffold probes work without rebuilding.
-include!(concat!(env!("OUT_DIR"), "/module_registry.generated.rs"));
-
-/// Cross-module shared value sets (e.g. `nativeview-media-fit`: `ImageFit`, `ImageSampling`) emitted
-/// once per owning module across C/C++, Swift, Java, Dart, and TypeScript.
-fn shared_value_set_files() -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
-    let mut out = Vec::with_capacity(REGISTERED_SHARED_VALUE_SETS.len() * 5);
-    for s in REGISTERED_SHARED_VALUE_SETS {
-        out.push(nativeview_codegen::generate_shared_value_sets_c(
-            s.stem,
-            s.sets,
-            format!(
-                "packages/modules/{}/cxx/include/nv/{}/nv_{}_values.generated.h",
-                s.cap_dir, s.stem, s.stem
-            ),
-        )?);
-        if let Some(swift_target) = s.swift_target {
-            out.push(nativeview_codegen::generate_shared_value_sets_swift(
-                s.sets,
-                format!(
-                    "packages/modules/{}/apple/Sources/{}/Nv{}Values.generated.swift",
-                    s.cap_dir, swift_target, s.pascal
-                ),
-            )?);
+/// Generated files (the `.gitignore` patterns `*.generated.*` and `**/generated/*.java`) in the
+/// directories `files` write into that none of `files` is: leftovers of a renamed or moved output
+/// (e.g. a module codec that once went to a core host). Every generated file in such a directory
+/// belongs to `nv codegen abi`, so it removes them (`--check` reports them as drift).
+fn stale_generated_files(files: &[nativeview_codegen::GeneratedFile], out_root: &Path) -> Vec<PathBuf> {
+    let expected: std::collections::BTreeSet<PathBuf> =
+        files.iter().map(|f| out_root.join(&f.relative_path)).collect();
+    let dirs: std::collections::BTreeSet<&Path> = expected.iter().filter_map(|p| p.parent()).collect();
+    let mut stale = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let java_package_dir = dir.file_name().is_some_and(|n| n == "generated");
+        for path in entries.flatten().map(|e| e.path()) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            let generated = name.contains(".generated.") || (java_package_dir && name.ends_with(".java"));
+            if generated && path.is_file() && !expected.contains(&path) {
+                stale.push(path);
+            }
         }
-        if let Some(java_pkg) = s.java_package {
-            let pkg_path = java_pkg.replace('.', "/");
-            out.push(nativeview_codegen::generate_shared_value_sets_java(
-                &format!("{java_pkg}.generated"),
-                &format!("Nv{}Values", s.pascal),
-                s.sets,
-                format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Values.java",
-                    s.cap_dir, s.pascal
-                ),
-            )?);
-        }
-        out.push(nativeview_codegen::generate_shared_value_sets_dart(
-            s.sets,
-            format!(
-                "packages/modules/{}/dart/lib/src/nv_{}_values.generated.dart",
-                s.cap_dir, s.stem
-            ),
-        )?);
-        out.push(nativeview_codegen::generate_shared_value_sets_ts(
-            s.sets,
-            format!(
-                "packages/modules/{}/ts/nv_{}_values.generated.ts",
-                s.cap_dir, s.stem
-            ),
-        )?);
     }
-    Ok(out)
-}
-
-/// Capability-module table mirrors (C++, Swift, Java, Dart, TypeScript) emitted into each module's
-/// own language leaves.
-fn module_table_files(
-    core_tables: &[&nativeview_store::TableDesc],
-    shared_sets: &[&'static nativeview_abi::table::ValueSetDesc],
-) -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
-    let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5);
-    for m in REGISTERED_MODULE_TABLES {
-        // C/C++ per-module table header.
-        out.push(nativeview_codegen::generate_module_table_header(
-            m.stem,
-            m.tables,
-            core_tables,
-            shared_sets,
-            format!("packages/modules/{}/cxx/include/nv/{}/nv_{}_tables.generated.h", m.cap_dir, m.stem, m.stem),
-        )?);
-        // Swift per-module table mirror (for modules with a Swift target linking `NativeViewHost`).
-        if let Some(swift_target) = m.swift_tables_target {
-            out.push(nativeview_codegen::generate_swift_module_table_file(
-                &format!("Nv{}Tables", m.pascal),
-                m.tables,
-                core_tables,
-                shared_sets,
-                format!(
-                    "packages/modules/{}/apple/Sources/{}/Nv{}Tables.generated.swift",
-                    m.cap_dir, swift_target, m.pascal
-                ),
-            )?);
-        }
-        // Java per-module table mirror (for modules with an Android/JVM leaf).
-        if let Some(java_pkg) = m.java_package {
-            let pkg_path = java_pkg.replace('.', "/");
-            out.push(nativeview_codegen::generate_java_module_table_file(
-                &format!("{java_pkg}.generated"),
-                &format!("Nv{}Tables", m.pascal),
-                m.tables,
-                core_tables,
-                shared_sets,
-                format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Tables.java",
-                    m.cap_dir, m.pascal
-                ),
-            )?);
-        }
-        // Dart per-module table mirror.
-        out.push(nativeview_codegen::generate_dart_module_table_file(
-            &format!("Nv{}Tables", m.pascal),
-            &format!("nv{}Tables", m.pascal),
-            m.tables,
-            core_tables,
-            shared_sets,
-            format!("packages/modules/{}/dart/lib/src/nv_{}_tables.generated.dart", m.cap_dir, m.stem),
-        )?);
-        // TypeScript per-module table mirror.
-        out.push(nativeview_codegen::generate_ts_module_table_file(
-            &format!("NV_{}_TABLES", m.stem.to_ascii_uppercase()),
-            m.tables,
-            core_tables,
-            shared_sets,
-            format!("packages/modules/{}/ts/nv_{}_tables.generated.ts", m.cap_dir, m.stem),
-        )?);
-    }
-    Ok(out)
+    stale.sort();
+    stale
 }
 
 /// Overlay root list for source-parsed discovery (`--out` Cargo workspace overlaid on checkout).
@@ -267,35 +172,6 @@ fn discovered_catalog(out_root: &Path) -> Result<nativeview_codegen::ModuleCatal
     let roots = discovery_roots(out_root, checkout.as_path());
     nativeview_codegen::discover_module_catalog_in(&roots)
         .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
-}
-
-/// Standalone C11/C++20 (and Java when `java_package` is set) module ABI files generated from
-/// `#[derive(NvAbi)]` descriptors declared under `[package.metadata.nativeview.c_abi_headers]`.
-fn module_c_abi_files() -> Result<Vec<nativeview_codegen::GeneratedFile>, nativeview_codegen::CodegenError> {
-    let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len() * 2);
-    for entry in REGISTERED_MODULE_C_ABI {
-        out.push(nativeview_codegen::generate_module_c_abi_header(
-            entry.desc,
-            entry.header_stem,
-            format!(
-                "packages/modules/{}/cxx/include/nv/{}/nv_{}_abi.generated.h",
-                entry.cap_dir, entry.mod_stem, entry.header_stem
-            ),
-        )?);
-        if let Some(java_pkg) = entry.java_package {
-            let pkg_path = java_pkg.replace('.', "/");
-            out.push(nativeview_codegen::generate_module_java_abi_file(
-                &format!("{java_pkg}.generated"),
-                &format!("Nv{}Abi", entry.header_pascal),
-                entry.desc,
-                format!(
-                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nv{}Abi.java",
-                    entry.cap_dir, entry.header_pascal
-                ),
-            )?);
-        }
-    }
-    Ok(out)
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
@@ -335,39 +211,11 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_code
     use nativeview_tables::tables::CORE_TABLE_DESCS;
     let mut files = nativeview_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
-    let all_shared_sets: Vec<&'static nativeview_abi::table::ValueSetDesc> = REGISTERED_SHARED_VALUE_SETS
-        .iter()
-        .flat_map(|s| s.sets.iter().copied())
-        .collect();
-    nativeview_codegen::validate_merged_shared_value_sets(CORE_TABLE_DESCS, &all_shared_sets)
-        .map_err(|e| format!("shared value-set validation failed: {e}"))?;
-    files.extend(
-        shared_value_set_files()
-            .map_err(|e| format!("shared value-set codegen failed: {e}"))?,
-    );
-    files.extend(
-        module_table_files(CORE_TABLE_DESCS, &all_shared_sets)
-            .map_err(|e| format!("module table codegen failed: {e}"))?,
-    );
-    files.extend(
-        module_c_abi_files()
-            .map_err(|e| format!("module C ABI codegen failed: {e}"))?,
-    );
+    files.extend(nativeview_xtask::module_codegen::module_generated_files()?);
     files.extend(
         nativeview_codegen::generate_java_host_files()
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
     );
-    for codec in REGISTERED_FLAT_OP_CODECS {
-        files.extend(
-            nativeview_codegen::generate_flat_op_codec_files_for_module(
-                codec.desc,
-                codec.cap_dir,
-                codec.swift_target,
-                codec.java_package,
-            )
-            .map_err(|e| format!("{} flat-op codec codegen failed: {e}", codec.label))?,
-        );
-    }
     files.extend(
         nativeview_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,

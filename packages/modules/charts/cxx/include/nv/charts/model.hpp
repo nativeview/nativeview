@@ -1,6 +1,6 @@
 // `nv.chart` for C++20 hosts: generated table binding (`ChartTable`), 14-slot `ChartPalette`,
 // and zero-copy `std::string_view` visitor & model wrappers over generated
-// `<nv/generated/nv_chart_spec.generated.hpp>` (zero hand-written binary decoders).
+// `<nv/charts/nv_chart_spec.generated.hpp>` (zero hand-written binary decoders).
 #pragma once
 
 #include <array>
@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-#include <nv/generated/nv_chart_spec.generated.hpp>
+#include <nv/charts/nv_chart_spec.generated.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/xxh64.h>
 #include <nv/host/xxh64.hpp>

@@ -1,10 +1,11 @@
-// Generated flat `u32`-word `nv.res.draw_list` codec (`nv_draw_list.generated.ts`):
+// Generated flat `u32`-word `nv.res.draw_list` codec (`../ts/nv_draw_list.generated.ts`, exported by
+// `@nativeview/canvas`):
 // golden word layout, all 8 opcodes, subarray non-zero `byteOffset`, strict validation
 // (including negative radius/width & non-4B lengths), and `MAX_CLIP_DEPTH = 64` balancing.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Key64 } from '../src/index.ts';
+import { Key64 } from '@nativeview/host';
 import {
   NV_DRAW_LIST_HEADER_SIZE,
   NV_DRAW_LIST_KIND,
@@ -16,7 +17,7 @@ import {
   decodeDrawList,
   validateDrawList,
   type NvDrawListSink,
-} from '../src/generated/nv_draw_list.generated.ts';
+} from '../index.ts';
 
 function f32Bits(v: number): number {
   const buf = new ArrayBuffer(4);

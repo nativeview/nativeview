@@ -10,7 +10,7 @@
 {%- if m.has_str_slice %}
 #include <string_view>
 
-#include "nv_wire_c11.generated.h"
+#include <nv/generated/nv_wire_c11.generated.h>
 {%- endif %}
 
 namespace nv::generated::{{ m.snake }} {

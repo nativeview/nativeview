@@ -33,7 +33,9 @@ leading BOM.
 
 ## Generated data & consumption
 
-`nv codegen abi` writes `src/generated/nv_abi.generated.ts` and `nv_tables.generated.ts` (exported from `@nativeview/host`), `src/generated/nv_draw_list.generated.ts` (exported from `@nativeview/host/draw-list`), and `test/hash_vectors.generated.ts` (all gitignored).
+`nv codegen abi` writes `src/generated/nv_abi.generated.ts`, `nv_tables.generated.ts`, and `scene_facts.generated.ts` (exported from `@nativeview/host`), and `test/hash_vectors.generated.ts` (all gitignored). `src/generated/` holds core outputs only: module table mirrors and flat-op decoders (e.g. `nv.res.draw_list`) go to their module's `packages/modules/<cap>/ts/` leaf and npm package (`@nativeview/canvas`) [INV:core-generated-core-only].
+
+In-repo module packages run their tests against this package's sources with `node --import packages/core/host-ts/test/resolve_source.mjs --test …`: the hook resolves `@nativeview/host[/<subpath>]` through the `@nativeview/source` export condition.
 
 Generated `<stem>_hybrid.generated.ts` clients and `<nv-*>.generated.js` Web Components import `'@nativeview/host'`. Because this package exports `./src/index.ts` directly (erasable TypeScript, no committed `dist/` build artifacts), browsers and apps consume generated files through a TS-aware bundler (Vite, esbuild, Rollup, webpack) or workspace package resolver; Node runs them directly with native type-stripping when resolved outside `node_modules/`.
 

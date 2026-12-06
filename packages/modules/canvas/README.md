@@ -6,8 +6,8 @@ Pure-spec capability crate defining the `Canvas` (`nv.canvas`) word table, the o
 
 - Exposes `Canvas` (`#[derive(NvTable)]`, 2 words: `draw_list: Res<DrawList>`, `generation: u32`) with zero cross-language ABI drift.
 - Provides object-safe `CanvasPainter`, zero-alloc `PolylinePoints<'a>`, `CanvasSink`, `GuardedPainter<S>`, `DirectCanvasRegistry`, `write_canvas`, single-pass flat-word `DrawList` (`Arc<[u32]>`, `DrawList::record`, `DrawList::record_into_words`, `DrawList::as_view`, zero-copy `FlatResource::write_words`), `DrawListView::replay`, and stack-buffered `paint_sparkline`.
-- Exports `DRAW_LIST_CODEC_DESC` (`nativeview_codec::FlatOpStreamDesc`) consumed by `nativeview-cli codegen abi` to generate C++, Swift, Java, Dart, and TypeScript decoders.
-- Leaf backend rasterizers live in `web/` and `skia/`; C++20 host bindings live in `cxx/`.
+- Exports `DRAW_LIST_CODEC_DESC` (`nativeview_codec::FlatOpStreamDesc`) consumed by `cargo xtask codegen abi` to generate C++ (`cxx/include/nv/canvas/nv_draw_list.generated.hpp`), Swift (`apple/`), Java (`android/`), Dart (`dart/`), and TypeScript (`ts/nv_draw_list.generated.ts`) decoders into this module's own leaves.
+- Leaf backend rasterizers live in `web/` and `skia/`; C++20 host bindings live in `cxx/`; the `@nativeview/canvas` npm package (`js/`) exports the TypeScript table mirror and draw-list decoder.
 
 ## Invariants
 
