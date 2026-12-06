@@ -218,7 +218,6 @@ mod suite {
     #[test]
     fn web_host_services_stamps_real_surface_token_filters_events_and_runs_generic_teardown() {
         use nativeview_abi::{SurfaceId, SurfaceToken};
-        use nativeview_camera::spec::CameraAsyncBackend;
         use nativeview_camera::{CameraSessionConfig, DirectCameraClient};
 
         let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(10), 7);
@@ -272,12 +271,9 @@ mod suite {
             DirectCameraClient::from_env(services_a.direct_env(), Arc::new(LocalAsyncTable::new()))
                 .expect("DirectCameraClient")
         };
+        // Direct-FFI async completions queue on the surface's drain; open through the slot backend.
         let open = |surface: SurfaceToken| {
-            let sid = Arc::new(std::sync::Mutex::new(None));
-            let slot = Arc::clone(&sid);
-            let _ = CameraAsyncBackend::open_session(&cam_client, surface, CameraSessionConfig::default(), Box::new(move |r| *slot.lock().unwrap() = Some(r)));
-            let opened = sid.lock().unwrap().take();
-            opened.expect("in-memory open completes inline").expect("open")
+            nativeview_camera::CameraBackend::open_session_for_surface(&**services_a.camera(), surface, CameraSessionConfig::default()).expect("open")
         };
         let (sid_a, sid_b) = (open(surf_a), open(surf_b));
         services_a.notify_surface_teardown();
