@@ -13,12 +13,12 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_camera::{
-    CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraErrorCode, CameraFormatInfo,
+    CameraAsyncBackend, CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraErrorCode, CameraFormatInfo,
     CameraInterruptionReason, CameraMirrorMode, CameraOrientationLock, CameraPermissionState,
     CameraPhotoQualityPrioritization, CameraPreviewTable, CameraResizeMode, CameraSessionConfig,
     CameraSessionState, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
     MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
-    box_camera_backend_host_ops, emit_camera_device_list_changed, emit_camera_error,
+    box_camera_host_ops, emit_camera_device_list_changed, emit_camera_error,
     emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed,
 };
@@ -142,7 +142,7 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
         CameraPermissionState::NotDetermined,
     );
 
-    let ops = box_camera_backend_host_ops(Arc::clone(&backend) as _);
+    let ops = box_camera_host_ops(Arc::clone(&backend));
     assert!(ops.register_global().is_ok());
 
     let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
@@ -694,86 +694,175 @@ struct ConfigurableCameraBackend {
 }
 
 impl CameraBackend for ConfigurableCameraBackend {
-    fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
+    fn capabilities(&self, _: SurfaceToken) -> Result<CameraCapabilities, NvModStatus> {
         Ok(CameraCapabilities {
             has_camera: self.has_camera,
             ..CameraCapabilities::default()
         })
     }
-    fn check_permission(&self, _: bool) -> Result<CameraPermissionState, ServiceError> {
+    fn check_permission(&self, _: SurfaceToken, _: bool) -> Result<CameraPermissionState, NvModStatus> {
         Ok(CameraPermissionState::NotDetermined)
     }
-    fn request_permission(&self, _: bool) -> Result<CameraPermissionState, ServiceError> {
-        Ok(CameraPermissionState::Denied)
-    }
-    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError> {
+    fn list_devices(&self, _: SurfaceToken) -> Result<Vec<CameraDeviceInfo>, NvModStatus> {
         Ok(Vec::new())
     }
-    fn list_formats(&self, _: &str) -> Result<Vec<CameraFormatInfo>, ServiceError> {
+    fn list_formats(&self, _: SurfaceToken, _: &str) -> Result<Vec<CameraFormatInfo>, NvModStatus> {
         Ok(Vec::new())
     }
-    fn open_session(&self, _: CameraSessionConfig) -> Result<u32, ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_active(&self, _: SurfaceToken, _: u32, _: bool) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn configure_session(&self, _: u32, _: CameraSessionConfig) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-    fn set_active(&self, _: u32, _: bool) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-    fn close_session(&self, _: u32) -> Result<(), ServiceError> {
+    fn close_session(&self, _: SurfaceToken, _: u32) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn set_zoom(&self, _: u32, _: f32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_zoom(&self, _: SurfaceToken, _: u32, _: f32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn set_torch(&self, _: u32, _: CameraTorchMode) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_torch(&self, _: SurfaceToken, _: u32, _: CameraTorchMode) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn focus_point(&self, _: u32, _: f32, _: f32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn focus_point(&self, _: SurfaceToken, _: u32, _: f32, _: f32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn set_exposure_bias(&self, _: u32, _: f32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_exposure_bias(&self, _: SurfaceToken, _: u32, _: f32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn ramp_zoom(&self, _: u32, _: f32, _: f32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn ramp_zoom(&self, _: SurfaceToken, _: u32, _: f32, _: f32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn cancel_zoom_ramp(&self, _: u32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn cancel_zoom_ramp(&self, _: SurfaceToken, _: u32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn set_manual_exposure(&self, _: u32, _: f32, _: u64) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_manual_exposure(&self, _: SurfaceToken, _: u32, _: f32, _: u64) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
     fn set_white_balance(
         &self,
+        _: SurfaceToken,
         _: u32,
         _: CameraWhiteBalanceMode,
         _: f32,
         _: f32,
-    ) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn set_3a_lock(&self, _: u32, _: bool, _: bool, _: bool) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_3a_lock(&self, _: SurfaceToken, _: u32, _: bool, _: bool, _: bool) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn take_photo(&self, _: u32, _: PhotoCaptureOptions) -> Result<CapturedPhoto, ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn pause_recording(&self, _: SurfaceToken, _: u32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn take_snapshot(&self, _: u32, _: SnapshotOptions) -> Result<CapturedPhoto, ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn resume_recording(&self, _: SurfaceToken, _: u32) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn start_recording(&self, _: u32, _: RecordingOptions) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn get_video_effects(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+    ) -> Result<nativeview_camera::CameraVideoEffectsState, NvModStatus> {
+        Ok(nativeview_camera::CameraVideoEffectsState::default())
     }
-    fn pause_recording(&self, _: u32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_video_effect_enabled(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: nativeview_camera::CameraVideoEffectKind,
+        _: bool,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn resume_recording(&self, _: u32) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_video_effect_intensity(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: nativeview_camera::CameraVideoEffectKind,
+        _: f32,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
     }
-    fn stop_recording(&self, _: u32) -> Result<RecordedVideo, ServiceError> {
-        Err(ServiceError::Unsupported)
+    fn set_background_replacement_url(&self, _: SurfaceToken, _: u32, _: &str) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+    fn perform_reaction(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: nativeview_camera::CameraReactionKind,
+    ) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+    fn show_system_video_effects_ui(&self, _: SurfaceToken) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+}
+
+impl CameraAsyncBackend for ConfigurableCameraBackend {
+    fn request_permission(
+        &self,
+        _: SurfaceToken,
+        _: bool,
+        on_done: Box<dyn FnOnce(Result<CameraPermissionState, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(CameraPermissionState::Denied));
+        None
+    }
+    fn open_session(
+        &self,
+        _: SurfaceToken,
+        _: CameraSessionConfig,
+        on_done: Box<dyn FnOnce(Result<u32, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+    fn configure_session(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: CameraSessionConfig,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+    fn take_photo(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: PhotoCaptureOptions,
+        on_done: Box<dyn FnOnce(Result<CapturedPhoto, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+    fn take_snapshot(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: SnapshotOptions,
+        on_done: Box<dyn FnOnce(Result<CapturedPhoto, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+    fn start_recording(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        _: RecordingOptions,
+        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
+    }
+    fn stop_recording(
+        &self,
+        _: SurfaceToken,
+        _: u32,
+        on_done: Box<dyn FnOnce(Result<RecordedVideo, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Err(NvModStatus::Unsupported));
+        None
     }
 }
 
@@ -781,7 +870,7 @@ impl CameraBackend for ConfigurableCameraBackend {
 fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_not() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let backend = Arc::new(ConfigurableCameraBackend { has_camera: false });
-    let ops = box_camera_backend_host_ops(backend as _);
+    let ops = box_camera_host_ops(backend);
     assert!(ops.register_global().is_ok());
 
     let (binding, _) = DirectSurfaceBinding::new(
@@ -830,7 +919,7 @@ fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_n
 
     // Web initial load: `has_camera == true` while async device enumeration still has 0 devices.
     let web_backend = Arc::new(ConfigurableCameraBackend { has_camera: true });
-    let web_ops = box_camera_backend_host_ops(web_backend as _);
+    let web_ops = box_camera_host_ops(web_backend);
     assert!(web_ops.register_global().is_ok());
     let (web_binding, _) = DirectSurfaceBinding::new(
         SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),

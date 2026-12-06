@@ -19,6 +19,7 @@ use crate::lifecycle::{
 };
 mod fixtures;
 mod session;
+mod spec_impl;
 
 use self::fixtures::{build_memory_photo, build_memory_snapshot, default_devices_and_formats};
 use self::session::{
@@ -26,7 +27,6 @@ use self::session::{
     MemoryCameraState,
 };
 use crate::negotiate::{clamp_exposure_bias, clamp_zoom};
-use crate::CameraBackend;
 
 pub use self::session::MemorySessionSnapshot;
 
@@ -135,8 +135,8 @@ impl MemoryCameraBackend {
     }
 }
 
-impl CameraBackend for MemoryCameraBackend {
-    fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
+impl MemoryCameraBackend {
+    pub fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
         Ok(self
             .state
             .lock()
@@ -144,7 +144,7 @@ impl CameraBackend for MemoryCameraBackend {
             .capabilities)
     }
 
-    fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, ServiceError> {
+    pub fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, ServiceError> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if include_audio && st.audio_permission != CameraPermissionState::Granted {
             return Ok(st.audio_permission);
@@ -152,7 +152,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(st.permission)
     }
 
-    fn request_permission(
+    pub fn request_permission(
         &self,
         include_audio: bool,
     ) -> Result<CameraPermissionState, ServiceError> {
@@ -169,7 +169,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(st.permission)
     }
 
-    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError> {
+    pub fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError> {
         Ok(self
             .state
             .lock()
@@ -178,7 +178,7 @@ impl CameraBackend for MemoryCameraBackend {
             .clone())
     }
 
-    fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, ServiceError> {
+    pub fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, ServiceError> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.formats
             .get(device_id)
@@ -186,11 +186,11 @@ impl CameraBackend for MemoryCameraBackend {
             .ok_or(ServiceError::NotFound)
     }
 
-    fn open_session(&self, config: CameraSessionConfig) -> Result<u32, ServiceError> {
+    pub fn open_session(&self, config: CameraSessionConfig) -> Result<u32, ServiceError> {
         self.open_session_for_surface(SurfaceToken::NULL, config)
     }
 
-    fn open_session_for_surface(
+    pub fn open_session_for_surface(
         &self,
         surface: SurfaceToken,
         config: CameraSessionConfig,
@@ -217,7 +217,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(id)
     }
 
-    fn configure_session(
+    pub fn configure_session(
         &self,
         session_id: u32,
         config: CameraSessionConfig,
@@ -236,7 +236,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn set_active(&self, session_id: u32, active: bool) -> Result<(), ServiceError> {
+    pub fn set_active(&self, session_id: u32, active: bool) -> Result<(), ServiceError> {
         let (owner_surface, next_state, sink) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
@@ -254,7 +254,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
+    pub fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
         let (owner_surface, sink) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let removed = st.sessions.remove(&session_id).ok_or(ServiceError::NotFound)?;
@@ -271,7 +271,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn on_surface_teardown(&self, surface: SurfaceToken) {
+    pub fn on_surface_teardown(&self, surface: SurfaceToken) {
         let surface = surface.canonicalize();
         if surface.is_null() {
             return;
@@ -300,7 +300,7 @@ impl CameraBackend for MemoryCameraBackend {
         }
     }
 
-    fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), ServiceError> {
+    pub fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), ServiceError> {
         if !zoom.is_finite() || zoom <= 0.0 {
             return Err(ServiceError::InvalidArg("zoom must be finite and > 0".into()));
         }
@@ -317,7 +317,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), ServiceError> {
+    pub fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let st = &mut *st;
         let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
@@ -333,7 +333,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), ServiceError> {
+    pub fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), ServiceError> {
         if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y)
         {
             return Err(ServiceError::InvalidArg("focus point out of [0, 1] range".into()));
@@ -344,7 +344,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), ServiceError> {
+    pub fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), ServiceError> {
         if !ev.is_finite() {
             return Err(ServiceError::InvalidArg("exposure bias must be finite".into()));
         }
@@ -360,7 +360,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), ServiceError> {
+    pub fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let st = &mut *st;
         let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
@@ -375,14 +375,14 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), ServiceError> {
+    pub fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
         sess.zoom_ramp_rate = None;
         Ok(())
     }
 
-    fn set_manual_exposure(
+    pub fn set_manual_exposure(
         &self,
         session_id: u32,
         iso: f32,
@@ -403,7 +403,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn set_white_balance(
+    pub fn set_white_balance(
         &self,
         session_id: u32,
         mode: CameraWhiteBalanceMode,
@@ -428,7 +428,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn set_3a_lock(
+    pub fn set_3a_lock(
         &self,
         session_id: u32,
         lock_af: bool,
@@ -450,7 +450,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn take_photo(
+    pub fn take_photo(
         &self,
         session_id: u32,
         opts: PhotoCaptureOptions,
@@ -490,7 +490,7 @@ impl CameraBackend for MemoryCameraBackend {
         ))
     }
 
-    fn take_snapshot(
+    pub fn take_snapshot(
         &self,
         session_id: u32,
         opts: SnapshotOptions,
@@ -512,7 +512,7 @@ impl CameraBackend for MemoryCameraBackend {
         build_memory_snapshot(opts, width, height, orientation_deg, is_mirrored, seq)
     }
 
-    fn start_recording(
+    pub fn start_recording(
         &self,
         session_id: u32,
         opts: RecordingOptions,
@@ -531,15 +531,15 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn pause_recording(&self, session_id: u32) -> Result<(), ServiceError> {
+    pub fn pause_recording(&self, session_id: u32) -> Result<(), ServiceError> {
         self.set_recording_paused(session_id, true)
     }
 
-    fn resume_recording(&self, session_id: u32) -> Result<(), ServiceError> {
+    pub fn resume_recording(&self, session_id: u32) -> Result<(), ServiceError> {
         self.set_recording_paused(session_id, false)
     }
 
-    fn stop_recording(&self, session_id: u32) -> Result<RecordedVideo, ServiceError> {
+    pub fn stop_recording(&self, session_id: u32) -> Result<RecordedVideo, ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
         let file_path = sess
@@ -557,12 +557,12 @@ impl CameraBackend for MemoryCameraBackend {
         })
     }
 
-    fn get_video_effects(&self, session_id: u32) -> Result<CameraVideoEffectsState, ServiceError> {
+    pub fn get_video_effects(&self, session_id: u32) -> Result<CameraVideoEffectsState, ServiceError> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         Ok(snapshot_memory_video_effects(&st, session_id)?.1)
     }
 
-    fn set_video_effect_enabled(
+    pub fn set_video_effect_enabled(
         &self,
         session_id: u32,
         effect: CameraVideoEffectKind,
@@ -581,7 +581,7 @@ impl CameraBackend for MemoryCameraBackend {
         })
     }
 
-    fn set_video_effect_intensity(
+    pub fn set_video_effect_intensity(
         &self,
         session_id: u32,
         effect: CameraVideoEffectKind,
@@ -603,14 +603,14 @@ impl CameraBackend for MemoryCameraBackend {
         })
     }
 
-    fn set_background_replacement_url(&self, session_id: u32, url: &str) -> Result<(), ServiceError> {
+    pub fn set_background_replacement_url(&self, session_id: u32, url: &str) -> Result<(), ServiceError> {
         self.mutate_video_effects(session_id, |fx| {
             fx.background_replacement_url = url.to_owned();
             Ok(())
         })
     }
 
-    fn perform_reaction(
+    pub fn perform_reaction(
         &self,
         session_id: u32,
         reaction: CameraReactionKind,
@@ -630,7 +630,7 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
-    fn show_system_video_effects_ui(&self) -> Result<(), ServiceError> {
+    pub fn show_system_video_effects_ui(&self) -> Result<(), ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.system_effects_ui_opens += 1;
         Ok(())

@@ -12,7 +12,6 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod backend;
 pub mod contract;
 pub mod spec;
 
@@ -44,7 +43,6 @@ pub use frame::{
     NV_FRAME_FLAG_MIRRORED, NV_VIDEO_FRAME_MAX_PLANES, NV_VIDEO_FRAME_SIZE,
     NV_VIDEO_FRAME_VERSION,
 };
-pub use backend::{box_camera_backend_host_ops, CameraBackend};
 pub use spec::{
     box_camera_host_ops, decode_camera_device_list_changed, decode_camera_error,
     decode_camera_interrupted, decode_camera_recording_progress,
@@ -52,12 +50,13 @@ pub use spec::{
     decode_camera_video_effects_changed, emit_camera_device_list_changed, emit_camera_error,
     emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, emit_camera_video_effects_changed,
-    register_camera_wire_bridge, CameraCapabilities, CameraConstraint, CameraConstraintKind,
-    CameraDeviceInfo, CameraDeviceListChangedEvent, CameraDimensions, CameraErrorCode,
-    CameraErrorEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent,
-    CameraInterruptionReason, CameraLensKind, CameraPermissionState,
-    CameraPhotoQualityPrioritization, CameraPixelFormatKind, CameraPosition, CameraReactionKind,
-    CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
+    register_camera_wire_bridge, CameraAsyncBackend, CameraBackend, CameraCapabilities,
+    CameraConstraint, CameraConstraintKind, CameraContract, CameraDeviceInfo,
+    CameraDeviceListChangedEvent, CameraDimensions, CameraErrorCode, CameraErrorEvent,
+    CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent, CameraInterruptionReason,
+    CameraLensKind, CameraPermissionState, CameraPhotoQualityPrioritization,
+    CameraPixelFormatKind, CameraPosition, CameraProvider, CameraReactionKind,
+    CameraRecordingProgressEvent, CameraService, CameraSessionConfig, CameraSessionState,
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
     CameraThermalStateChangedEvent, CameraTorchMode, CameraVideoEffectKind,
     CameraVideoEffectsChangedEvent, CameraVideoEffectsState, CameraWhiteBalanceMode, CapturedPhoto,
@@ -65,6 +64,10 @@ pub use spec::{
     RecordedVideo, RecordingOptions, SnapshotOptions, NV_MOD_CAMERA_SCHEMA_HASH,
     NV_MOD_CAMERA_SERVICE_ID,
 };
+
+impl nativeview_host_services::ServiceSlot for CameraService {
+    const SLOT: nativeview_host_services::ServiceSlotId = nativeview_host_services::SLOT_CAMERA;
+}
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
 #[cfg(all(feature = "native", target_os = "windows"))]

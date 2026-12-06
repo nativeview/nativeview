@@ -273,7 +273,7 @@ mod suite {
         };
         // Direct-FFI async completions queue on the surface's drain; open through the slot backend.
         let open = |surface: SurfaceToken| {
-            nativeview_camera::CameraBackend::open_session_for_surface(&**services_a.camera(), surface, CameraSessionConfig::default()).expect("open")
+            services_a.camera().open_session_for_surface(surface, CameraSessionConfig::default()).expect("open")
         };
         let (sid_a, sid_b) = (open(surf_a), open(surf_b));
         services_a.notify_surface_teardown();

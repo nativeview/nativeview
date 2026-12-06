@@ -9,7 +9,7 @@ use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvDirectEventSink, NvDirectHos
 use nativeview_app_scene::{AppSceneService, box_app_scene_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
-use nativeview_camera::CameraBackend;
+use nativeview_camera::CameraService;
 use nativeview_camera_web::{WebCamera, WebCameraEvents, subscribe_web_camera, web_camera, web_camera_host_ops};
 use nativeview_clipboard::ClipboardService;
 use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
@@ -89,7 +89,7 @@ impl WebHostServices {
         video.set_event_sink(sink);
         let slots = ServiceSlots::builder()
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
-            .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
+            .set_value(CameraService::new(Arc::clone(&camera)))
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .set_value(LinkingService::new(linking))

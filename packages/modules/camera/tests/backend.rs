@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_camera::{
-    box_camera_backend_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
+    box_camera_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
     clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
     emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, map_sensor_point_to_view, map_sensor_rect_to_view,
@@ -425,7 +425,7 @@ fn orientation_transform_and_coordinate_roundtrip_exhaustive_matrix() {
 #[test]
 fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
     let mem = Arc::new(MemoryCameraBackend::new());
-    let owned_ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let owned_ops = box_camera_host_ops(Arc::clone(&mem));
     let client = DirectCameraClient::from_owned_ops(&owned_ops, SurfaceToken::default())
         .expect("direct camera client");
 
@@ -675,7 +675,7 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
         CameraPermissionState::NotDetermined,
         CameraPermissionState::NotDetermined,
     );
-    let owned_ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let owned_ops = box_camera_host_ops(Arc::clone(&mem));
     let client = DirectCameraClient::from_owned_ops(&owned_ops, SurfaceToken::default())
         .expect("direct camera client");
 
@@ -1022,7 +1022,7 @@ fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface()
         emit_fn: Some(capture_emit),
     }));
 
-    let owned_ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let owned_ops = box_camera_host_ops(Arc::clone(&mem));
     let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(11), 1);
     let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(22), 2);
     let client_a = DirectCameraClient::from_owned_ops(&owned_ops, surf_a).expect("client a");
@@ -1271,7 +1271,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     }
 
     // Direct-FFI client roundtrip succeeds on active session.
-    let owned = nativeview_camera::box_camera_backend_host_ops(Arc::clone(&mem) as _);
+    let owned = nativeview_camera::box_camera_host_ops(Arc::clone(&mem));
     let client = nativeview_camera::DirectCameraClient::from_owned_ops(&owned, nativeview_abi::SurfaceToken::NULL)
         .expect("direct camera client");
     let direct_out = Arc::new(std::sync::Mutex::new(None));

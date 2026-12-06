@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
 use nativeview_camera::{
-    box_camera_backend_host_ops, CameraBackend, CameraPermissionState, CameraReactionKind,
+    box_camera_host_ops, CameraPermissionState, CameraReactionKind,
     MemoryCameraBackend, NvModCameraHostOps,
 };
 use nativeview_engine::{NvApp, WakeBridge};
@@ -24,7 +24,7 @@ struct RegisteredCamera(nativeview_abi::OwnedHostOps<NvModCameraHostOps>);
 
 impl RegisteredCamera {
     fn new(backend: Arc<MemoryCameraBackend>) -> Self {
-        let ops = box_camera_backend_host_ops(backend as _);
+        let ops = box_camera_host_ops(backend);
         assert!(ops.register_global().is_ok());
         Self(ops)
     }

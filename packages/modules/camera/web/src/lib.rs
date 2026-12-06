@@ -13,8 +13,6 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod preview;
-#[cfg(target_arch = "wasm32")]
-mod slots;
 
 pub use preview::CameraWebSystem;
 
@@ -54,14 +52,7 @@ pub fn web_camera() -> Arc<WebCamera> {
 
 /// Boxes [`WebCamera`] into the Direct-FFI `NvModCameraHostOps` table.
 pub fn web_camera_host_ops(camera: Arc<WebCamera>) -> OwnedHostOps<NvModCameraHostOps> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        nativeview_camera::box_camera_host_ops(camera)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        nativeview_camera::box_camera_backend_host_ops(camera)
-    }
+    nativeview_camera::box_camera_host_ops(camera)
 }
 
 /// Routes the camera's events to `sink` (those of `surface`, plus unscoped ones) until dropped.

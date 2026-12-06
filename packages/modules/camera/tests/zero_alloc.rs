@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use nativeview_abi::SurfaceToken;
 use nativeview_camera::{
-    box_camera_backend_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
+    box_camera_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
     negotiate_format, negotiate_format_with_sink, resolve_max_photo_dimensions,
     resolve_preview_transform, select_device, validate_and_clamp_manual_exposure,
     validate_and_clamp_white_balance, validate_and_clamp_zoom_ramp, CameraBackend,
@@ -270,7 +270,7 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
             max_photo_dimensions: None,
         })
         .unwrap();
-    let ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let ops = box_camera_host_ops(Arc::clone(&mem));
     let client = DirectCameraClient::from_owned_ops(&ops, SurfaceToken::default()).unwrap();
     let dev = mem.list_devices().unwrap().into_iter().next().unwrap();
     let thermal = ThermalDegradationPolicy::default();
