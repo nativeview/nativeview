@@ -12,6 +12,7 @@ pub mod island_attrs;
 pub mod legacy_prefix;
 pub mod publish_closure;
 pub mod purity;
+pub mod stutter_names;
 pub mod table_values;
 pub mod theme;
 pub mod zero_python;

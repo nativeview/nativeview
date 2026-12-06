@@ -288,6 +288,16 @@ fn no_flat_dir_clutter_in_rust_src_trees() {
     );
 }
 
+/// Enforces [INV:no-stutter-names].
+#[test]
+fn no_stutter_names_repo_wide() {
+    let idx = repo_index();
+    assert_no_violations(
+        "No file name repeats words of its directory path or owning package, a `nv_` prefix, a `test(s)` suffix below a tests directory, or a flat `include/` header ([INV:no-stutter-names])",
+        &hygiene::stutter_names::check_no_stutter_names(idx),
+    );
+}
+
 /// Enforces [INV:zero-legacy-prefix].
 #[test]
 fn zero_legacy_prefix_repo_wide() {
