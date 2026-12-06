@@ -1638,6 +1638,8 @@ class PublishersAndSmokeHelpersTest(unittest.TestCase):
             self.assertIn(f'"{pkg}"', layer2_tail)
 
         pub_text = PUBLISH_PUB.read_text(encoding="utf-8")
+        # CI must fail fast instead of blocking on an interactive login for a never-published package.
+        self.assertIn('[ "${GITHUB_ACTIONS:-}" = "true" ] && ! pub_package_exists "$pkg_name"', pub_text)
         self.assertNotIn('[ "$layer_num" -lt 4 ]', pub_text)
         self.assertIn('wait_for_pub_visibility "$pkg_name" "$VERSION"', pub_text)
 
