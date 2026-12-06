@@ -6,12 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
-    DirectHostRegistry, DirectOpsHeader, InterfaceId, NvDirectSurfaceTeardownFn, NvModStatus,
-    OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_ABI_VERSION,
-    NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+    DirectClientCore, DirectHostOps, DirectHostRegistry, DirectOpsHeader, HostServiceId,
+    InterfaceId, NvDirectSurfaceTeardownFn, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken,
+    NV_DIRECT_ABI_VERSION, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct SurfaceScopedTestOps {
     header: DirectOpsHeader,
     host_ctx: *mut c_void,
@@ -28,6 +29,24 @@ const _: () = {
     assert!(offset_of!(SurfaceScopedTestOps, host_ctx) == 24);
     assert!(offset_of!(SurfaceScopedTestOps, on_surface_teardown) == 24 + size_of::<*const c_void>());
 };
+
+// SAFETY: test ops table is immutable after creation; `host_ctx` is only dereferenced by `record_teardown`.
+unsafe impl Send for SurfaceScopedTestOps {}
+// SAFETY: see `Send` above.
+unsafe impl Sync for SurfaceScopedTestOps {}
+
+// SAFETY: `SurfaceScopedTestOps` starts with the 24-byte `DirectOpsHeader` layout.
+unsafe impl DirectHostOps for SurfaceScopedTestOps {
+    const SERVICE_ID: HostServiceId = HostServiceId(0x7001);
+    const SCHEMA_HASH: u64 = 0x11;
+    const EXPECTED_RESERVED: u32 = NV_DIRECT_OPS_FLAG_SURFACE_SCOPED;
+    fn host_ctx(&self) -> *mut c_void {
+        self.host_ctx
+    }
+    fn on_surface_teardown_fn(&self) -> Option<NvDirectSurfaceTeardownFn> {
+        self.on_surface_teardown
+    }
+}
 
 struct TeardownLog {
     tokens: Mutex<Vec<SurfaceToken>>,
@@ -194,4 +213,31 @@ fn register_rejects_unknown_reserved_flags_or_truncated_surface_scoped_struct() 
         )
     };
     assert_eq!(st2, NvModStatus::InvalidArg);
+}
+
+#[test]
+fn direct_client_surface_teardown_skips_null_and_delivers_real_token_once() {
+    let log = Arc::new(TeardownLog {
+        tokens: Mutex::new(Vec::new()),
+        reentered_registry: AtomicUsize::new(0),
+        registry: None,
+    });
+    // Service id and schema hash match `SurfaceScopedTestOps`'s `DirectHostOps` consts (0x7001 / 0x11).
+    let owned = make_scoped_owned(InterfaceId(0x7001), 0x11, Arc::clone(&log), Some(record_teardown));
+    let surface = SurfaceToken::new(SurfaceId::from_raw_or_null(7), 3);
+    let client = DirectClientCore::<SurfaceScopedTestOps, ()>::from_owned_ops(&owned, surface)
+        .expect("surface-scoped ops with matching header validate");
+    assert_eq!(client.surface(), surface);
+
+    // Null tokens never reach the host slot, including a non-canonical null (index 0, gen != 0).
+    client.on_surface_teardown(SurfaceToken::NULL);
+    client.on_surface_teardown(SurfaceToken {
+        surface_id: SurfaceId::NULL,
+        reload_gen: 5,
+    });
+    assert!(log.tokens.lock().unwrap().is_empty());
+
+    // A real token is delivered exactly once, already canonical.
+    client.on_surface_teardown(surface);
+    assert_eq!(*log.tokens.lock().unwrap(), vec![surface]);
 }

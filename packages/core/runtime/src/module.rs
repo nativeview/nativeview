@@ -334,8 +334,11 @@ impl RuntimeModule {
         // exclusive write guard + `WakeDeferGuard` BEFORE committing `st.current` or mutating any
         // surface. If any surface is `SceneBusy` or poisoned, every guard drops and zero Gen N
         // surfaces are mutated.
+        // Declared before `pending_teardown` so it drops after it on EVERY exit path, including an
+        // early `?` after the commit point: Gen N app handles must never outlive their `dlclose`.
+        let mut _retired_module = None;
         let mut pending_teardown = Vec::with_capacity(cores.len());
-        let _old_module = {
+        {
             let mut locked_indices = Vec::with_capacity(cores.len());
             let mut write_guards = Vec::with_capacity(cores.len());
             let mut wake_defers = Vec::with_capacity(cores.len());
@@ -350,11 +353,11 @@ impl RuntimeModule {
                 locked_indices.push(idx);
             }
 
-            let old_module = {
+            {
                 let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
                 st.total_staged_loads += new_module.staged_loads();
-                std::mem::replace(&mut st.current, new_module)
-            };
+                _retired_module = Some(std::mem::replace(&mut st.current, new_module));
+            }
 
             for (idx, wake_defer) in locked_indices.into_iter().zip(wake_defers) {
                 let Some(new_app) = apps[idx].take() else {
@@ -366,11 +369,10 @@ impl RuntimeModule {
                 pending_teardown.push((Arc::clone(&cores[idx]), swapped, wake_defer));
             }
             drop(write_guards);
-            old_module
-        };
+        }
 
         // Phase 6: tear down every Gen N app handle & direct binding strictly outside write locks
-        // and strictly BEFORE `_old_module` drops (`dlclose` with `dynamic-loader`) at scope end.
+        // and strictly BEFORE `_retired_module` drops (`dlclose` with `dynamic-loader`) at scope end.
         for (core, swapped, wake_defer) in pending_teardown {
             core.finish_swapped_app_teardown(swapped, wake_defer);
         }

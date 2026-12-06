@@ -33,11 +33,12 @@ export async function runVectorSectionSuite({ cdp, evalJs, waitForCondition, cli
   }
   // Mixed paints: the tint reaches the currentColor outline and 25 % body, never the red badge.
   const badges = report.mixed.map((paths) => paths.filter(([fill]) => fill === "rgb(239, 68, 68)").length);
-  const outlines = report.mixed.map((paths) => paths[0][1]);
+  // paths[0]: stroke-only clapper arc; paths[1]: bell body (25 % tint fill + tint outline).
+  const tintStrokes = report.mixed.map((paths) => paths[0][1]);
   const bodiesFollowTint = report.mixed.every(
     (paths) => paths[1][0] === paths[0][1] && Math.abs(paths[1][2] - 0.25) < 0.01
   );
-  if (`${badges}` !== "1,1,1" || new Set(outlines).size !== 3 || outlines.includes("rgb(239, 68, 68)") || !bodiesFollowTint) {
+  if (`${badges}` !== "1,1,1" || new Set(tintStrokes).size !== 3 || tintStrokes.includes("rgb(239, 68, 68)") || !bodiesFollowTint) {
     throw new Error(`Vector section: currentColor vs fixed paints wrong ${JSON.stringify(report.mixed)}`);
   }
   if (`${report.icon}` !== "24,24" || `${report.wide}` !== "168,56" || `${report.s64}` !== "64,64" || report.evenodd !== 1 || report.nonzero !== 0) {

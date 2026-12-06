@@ -5,7 +5,8 @@ use std::process::Command;
 
 use nativeview_codegen::generate_all_abi_files;
 
-/// The strict `tsconfig.json` compiler options of `host-ts`, over every `.ts` file in the directory.
+/// The strict `tsconfig.json` compiler options of `host-ts` (plus `customConditions`), over every
+/// `.ts` file in the directory.
 /// `customConditions` resolves `@nativeview/host` to its `src/` (the package's `@nativeview/source`
 /// export condition) instead of the unbuilt `dist/` its published `exports` name.
 pub const STRICT_TSCONFIG: &str = r#"{
