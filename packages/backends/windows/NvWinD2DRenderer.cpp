@@ -8,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <vector>
 
 namespace nv::win {
@@ -81,6 +82,7 @@ class Painter {
     if (p.axis_clip) rt_->PopAxisAlignedClip();
     pop_layer(p.clip);
     const Rect& r = f.rect;
+    if (f.visible && (dirty_ == nullptr || dirty_->intersects(r))) paint_scrollbar_thumbs(n, r);
     const float bw = n.visual.border_width;
     if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(r))) {
       const float half = 0.5f * bw;
@@ -160,6 +162,16 @@ class Painter {
   void pop_clip(Layer& layer, bool axis) {
     if (axis) rt_->PopAxisAlignedClip();
     pop_layer(layer);
+  }
+
+  /// Overlay scrollbar thumbs over the (already clipped) scroll content.
+  void paint_scrollbar_thumbs(const WinNodeVisual& n, const Rect& r) {
+    const host::ScrollbarThumbs t = tree_.scrollbar_thumbs(n, r);
+    if (!t.any()) return;
+    const uint32_t rgba = host::scrollbar_thumb_rgba();
+    for (const NvLayoutRect& thumb : {t.vertical, t.horizontal}) {
+      if (host::ScrollbarThumbs::present(thumb)) fill(Rect::of(thumb), 0.5f * std::min(thumb.width, thumb.height), rgba, 1.0f);
+    }
   }
 
   void fill(const Rect& r, float radius, uint32_t rgba, float alpha) {

@@ -303,6 +303,12 @@ const WinNodeVisual* NvWinVisualTree::hit_test(float x, float y) const {
   return hit.top;
 }
 
+host::ScrollbarThumbs NvWinVisualTree::scrollbar_thumbs(const WinNodeVisual& node, const Rect& rect) const {
+  if (!node.shows_scrollbars() || rect.empty()) return {};
+  const auto [cw, ch] = content_size(node);
+  return host::scrollbar_thumbs(rect.layout(), node.scroll_x, node.scroll_y, cw, ch);
+}
+
 std::pair<float, float> NvWinVisualTree::content_size(const WinNodeVisual& node) const {
   float w = node.local.width, h = node.local.height;
   for (const uint32_t id : node.children) {

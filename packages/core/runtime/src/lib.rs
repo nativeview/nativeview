@@ -23,6 +23,7 @@ mod publish;
 mod scene_fact_reader;
 mod scene_facts;
 mod state;
+pub mod scrollbar_c_api;
 pub mod surface;
 mod surface_core;
 mod tick;

@@ -1,7 +1,8 @@
 // Windows host model (portable): `nv.canvas` draw lists (resource bytes, generation-driven
 // redraws, table detach), scroll containers (wheel -> runtime `scroll_by` -> painted offset +
 // Scroll event, edge chaining, programmatic `requested_scroll_*`, scroll-shifted hit testing,
-// overflow views), paired thin-client lifecycle, and the headless window manager.
+// overflow views, overlay scrollbar thumbs and their drag), paired thin-client lifecycle, and the
+// headless window manager.
 #include "windows_test_helpers.hpp"
 
 #include "NvWinDirectModules.hpp"
@@ -208,6 +209,78 @@ void test_scroll_containers() {
   flush(host);
   NV_CHECK(approx(tree.content_size(node(host, kScroll)).second, 500.0, 0.5));
   NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 1000.0f) && approx(node(host, kScroll).scroll_y, 400.0, 0.5));
+}
+
+/// Overlay scrollbar thumbs: the shared `nv_scrollbar_*` geometry, thumb drag (clamped, Scroll
+/// events, no pointer events), track jump, `Scrollbars::Never`, and the container vanishing mid-drag.
+void test_scrollbar_thumbs() {
+  constexpr uint32_t kScroll = 2u, kTall = 3u, kPlain = 4u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kScroll);
+  w.attach(kScroll, NV_TABLE_SCROLL_DESC);
+  sized(w, kScroll, 200.0f, 100.0f);
+  events(w, kScroll, {NV_SCROLL_EVENT_SCROLL});
+  w.create(kTall);
+  sized(w, kTall, 200.0f, 400.0f);
+  events(w, kTall, {NV_INTERACTION_EVENT_PRESS});
+  const uint32_t scroll_kids[] = {kTall};
+  w.set_children(kScroll, scroll_kids);
+  w.create(kPlain);  // below the container: no bar
+  sized(w, kPlain, 200.0f, 50.0f);
+  const uint32_t kids[] = {kScroll, kPlain};
+  w.set_children(1u, kids);
+  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 200.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  const NvWinVisualTree& tree = host.visual_tree();
+  NV_CHECK(node(host, kScroll).shows_scrollbars() && !node(host, kTall).shows_scrollbars());
+  NV_CHECK(h::scrollbar_thumb_rgba() == h::rgba(148, 163, 184, 150));
+  // track = 100 - 2 * 3 = 94, thumb = 94 * 100 / 400 = 23.5 hugging the right edge; travel 70.5 -> 300.
+  h::ScrollbarThumbs t = tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll));
+  NV_CHECK(t.has_vertical() && !t.has_horizontal());
+  NV_CHECK(approx(t.vertical.x, 191.0, 0.01) && approx(t.vertical.y, 3.0, 0.01) &&
+            approx(t.vertical.width, 6.0, 0.01) && approx(t.vertical.height, 23.5, 0.01));
+
+  // Off the bar, or over a view without one: the press belongs to the pointer stage.
+  NV_CHECK(!host.scrollbar_press(100.0f, 10.0f) && !host.scrollbar_dragging());
+  NV_CHECK(!host.scrollbar_press(194.0f, 120.0f) && !host.scrollbar_drag(194.0f, 130.0f));
+  // A press on the thumb does not move it; dragging maps thumb travel onto the scroll range.
+  NV_CHECK(host.scrollbar_press(194.0f, 10.0f) && host.scrollbar_dragging());
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 0.0, 0.01) && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 0u);
+  NV_CHECK(host.scrollbar_drag(194.0f, 10.0f + 35.25f));
+  NV_CHECK(approx(node(host, kScroll).scroll_y, 150.0, 0.5) && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 1u);
+  NV_CHECK(approx(tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll)).vertical.y, 38.25, 0.5));
+  NV_CHECK(host.scrollbar_drag(0.0f, 500.0f) && approx(node(host, kScroll).scroll_y, 300.0, 0.5));  // clamped
+  NV_CHECK(host.scrollbar_drag(194.0f, -500.0f) && approx(node(host, kScroll).scroll_y, 0.0, 0.5));
+  NV_CHECK(host.scrollbar_release() && !host.scrollbar_release() && !host.scrollbar_drag(194.0f, 50.0f));
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kTall) == 0u);
+
+  // A track press centres the thumb on it (centre 14.75 -> 50: 35.25 of travel), then drags on.
+  NV_CHECK(host.scrollbar_press(194.0f, 50.0f) && approx(node(host, kScroll).scroll_y, 150.0, 0.5));
+  NV_CHECK(host.scrollbar_drag(194.0f, 50.0f - 35.25f) && approx(node(host, kScroll).scroll_y, 0.0, 0.5));
+  NV_CHECK(host.scrollbar_release());
+  NV_CHECK(host.dispatch_scroll(kScroll, 0.0f, 300.0f));
+  t = tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll));
+  NV_CHECK(approx(t.vertical.y, 3.0 + 70.5, 0.01));
+
+  // `Scrollbars::Never` hides the thumbs and their drag.
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_SCROLLBARS, NV_SCROLLBARS_NEVER);
+  flush(host);
+  NV_CHECK(!node(host, kScroll).shows_scrollbars());
+  NV_CHECK(!tree.scrollbar_thumbs(node(host, kScroll), abs_rect(host, kScroll)).any());
+  NV_CHECK(!host.scrollbar_press(194.0f, 80.0f));
+  w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_SCROLLBARS, NV_SCROLLBARS_AUTO);
+  flush(host);
+
+  // The container vanishing mid-drag ends the drag (the thumb sits at the end: 73.5..97).
+  NV_CHECK(host.scrollbar_press(194.0f, 80.0f) && host.scrollbar_dragging());
+  w.remove(kScroll);
+  const uint32_t only_plain[] = {kPlain};
+  w.set_children(1u, only_plain);
+  flush(host);
+  NV_CHECK(!host.scrollbar_drag(194.0f, 20.0f) && !host.scrollbar_dragging());
 }
 
 void test_paired_lifecycle() {
@@ -543,6 +616,7 @@ void test_window_manager() {
 void nv_test_win_canvas_scroll_and_windows() {
   test_canvas_nodes();
   test_scroll_containers();
+  test_scrollbar_thumbs();
   test_paired_lifecycle();
 #if defined(NV_RUNTIME_TEST_HAS_WIRE)
   test_paired_round_trip();

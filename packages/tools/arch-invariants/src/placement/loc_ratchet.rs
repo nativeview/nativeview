@@ -34,7 +34,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/swiftui", 5_423),
     ("packages/backends/web", 14_868),
     ("packages/backends/web-runtime", 4_483),
-    ("packages/backends/windows", 4_095),
+    ("packages/backends/windows", 4_195),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
@@ -49,7 +49,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 995),
     ("hosts/windows-shell", 678),
-    ("packages/core/host-cxx", 9_825),
+    ("packages/core/host-cxx", 9_864),
     ("packages/core/host-dart", 5_410),
     ("packages/core/host-java", 4_818),
     ("packages/core/host-services", 3_870),

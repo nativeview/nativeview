@@ -257,6 +257,40 @@ void test_scene_pixels() {
   NV_CHECK(s.pixel(30, 30) == 0xFFFF0000u && s.pixel(61, 30) == 0xFF0000FFu);
 }
 
+/// Overlay scrollbar thumbs paint over the scroll content (shared slate colour) and follow the
+/// offset; a container without overflow paints none.
+void test_scrollbar_thumb_pixels() {
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  for (const uint32_t id : {2u, 4u}) {  // 2 overflows (400pt content), 4 does not
+    w.create(id);
+    w.attach(id, NV_TABLE_SCROLL_DESC);
+    sized(w, id, 100.0f, 100.0f);
+    w.create(id + 1u);
+    sized(w, id + 1u, 100.0f, id == 2u ? 400.0f : 100.0f);
+    w.set(id + 1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+    const uint32_t content[] = {id + 1u};
+    w.set_children(id, content);
+  }
+  const uint32_t kids[] = {2u, 4u};
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_ROW);
+  w.set_children(1u, kids);
+  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 100.0f});
+  NvWinHost& host = *host_owner;
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  // Thumb at x 91..97, y 3..26.5 (track 94, thumb 23.5): slate over white keeps blue > red.
+  const auto thumb = [](uint32_t p) { return p != 0xFFFFFFFFu && (p & 0xFFu) > ((p >> 16u) & 0xFFu); };
+  Offscreen s(200u, 100u);
+  NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  NV_CHECK(thumb(s.pixel(94, 12)) && s.pixel(94, 60) == 0xFFFFFFFFu && s.pixel(50, 12) == 0xFFFFFFFFu);
+  NV_CHECK(s.pixel(194, 12) == 0xFFFFFFFFu);  // no overflow, no thumb
+  NV_CHECK(host.dispatch_scroll(2u, 0.0f, 300.0f));  // thumb now at y 73.5..97
+  NV_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  NV_CHECK(thumb(s.pixel(94, 85)) && s.pixel(94, 12) == 0xFFFFFFFFu);
+}
+
 /// Blurred shadows through the Direct2D effect graphs match the CSS Gaussian (sigma = blur / 2):
 /// the coverage of the blurred box is the product of two erf ramps per axis. Outer shadows never
 /// paint under their (transparent) box; inset shadows never paint outside theirs. A repaint from
@@ -602,6 +636,7 @@ void nv_test_win_direct2d() {
   test_canvas_scene_component_pixels();
 #endif
   test_scene_pixels();
+  test_scrollbar_thumb_pixels();
   test_shadow_effect_pixels();
 #if NV_MOD_IMAGE
   test_paint_cache_images();

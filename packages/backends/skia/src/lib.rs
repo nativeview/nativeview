@@ -107,7 +107,7 @@ pub(crate) const MAX_HIT_TEST_DEPTH: usize = 256;
 pub const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
 pub const FOCUS_SELECTION_COLOR: ColorRgba = ColorRgba::rgba(56, 189, 248, 88);
 pub const IME_PREEDIT_UNDERLINE_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
-pub const SCROLLBAR_THUMB_COLOR: ColorRgba = ColorRgba::rgba(148, 163, 184, 150);
+pub use nativeview_layout::SCROLLBAR_THUMB_COLOR;
 
 
 pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {

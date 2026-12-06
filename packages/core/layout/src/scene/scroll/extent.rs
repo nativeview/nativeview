@@ -1,6 +1,7 @@
 //! Scroll content extents: the union of a scroll container's in-flow box children (flattening
 //! `display: contents`) and its virtualized totals.
 
+use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Display, Scroll};
@@ -78,6 +79,8 @@ impl Extent {
 const SCROLLBAR_THICKNESS: f32 = 6.0;
 const SCROLLBAR_MARGIN: f32 = 3.0;
 const SCROLLBAR_MIN_THUMB: f32 = 20.0;
+/// Overlay scrollbar thumb colour every self-drawing backend (Skia, Windows D2D) paints.
+pub const SCROLLBAR_THUMB_COLOR: ColorRgba = ColorRgba::rgba(148, 163, 184, 150);
 
 #[inline]
 pub fn intersect_rects(a: LayoutRect, b: LayoutRect) -> Option<LayoutRect> {
@@ -102,6 +105,24 @@ pub fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool {
     x1 > clip.x && x0 < clip.x + clip.width && y1 > clip.y && y0 < clip.y + clip.height
 }
 
+/// Space the other axis's bar takes from a track when both axes overflow.
+#[inline]
+fn scrollbar_corner_gap(rect: LayoutRect, (cw, ch): (f32, f32)) -> f32 {
+    if ch > rect.height + 0.5 && cw > rect.width + 0.5 {
+        SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN
+    } else {
+        0.0
+    }
+}
+
+/// `(track, thumb)` lengths of one axis at rest (no overscroll).
+#[inline]
+fn scrollbar_track_and_thumb(view: f32, content: f32, corner_gap: f32) -> (f32, f32) {
+    let track = (view - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
+    let base = ((view / content) * track).clamp(SCROLLBAR_MIN_THUMB.min(track), track);
+    (track, base)
+}
+
 #[inline]
 fn scrollbar_thumb_axis(
     origin: f32,
@@ -111,8 +132,7 @@ fn scrollbar_thumb_axis(
     overscroll: f32,
     corner_gap: f32,
 ) -> (f32, f32) {
-    let track = (view - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-    let base = ((view / content) * track).clamp(SCROLLBAR_MIN_THUMB.min(track), track);
+    let (track, base) = scrollbar_track_and_thumb(view, content, corner_gap);
     if overscroll.abs() > 0.25 {
         let len = (base * (view / (view + overscroll.abs() * 1.5)))
             .clamp((SCROLLBAR_THICKNESS * 2.0).min(base), base);
@@ -125,48 +145,81 @@ fn scrollbar_thumb_axis(
 }
 
 /// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and
-/// yields each visible `(thumb_rect, corner_radius)` to `emit`.
+/// yields each visible `(thumb_rect, corner_radius)` to `emit` (vertical first).
 #[inline]
 pub fn for_each_scrollbar_thumb_geom(
+    rect: LayoutRect,
+    scroll: (f32, f32),
+    content: (f32, f32),
+    overscroll: (f32, f32),
+    mut emit: impl FnMut(LayoutRect, f32),
+) {
+    let (v, h) = scrollbar_thumbs(rect, scroll, content, overscroll);
+    for thumb in [v, h].into_iter().flatten() {
+        emit(thumb, SCROLLBAR_THICKNESS * 0.5);
+    }
+}
+
+/// `(vertical, horizontal)` overlay thumb rects of a `Scroll` container (`None` when that axis
+/// does not overflow or the container is too small for a bar); corner radius is half the
+/// thickness.
+#[inline]
+pub fn scrollbar_thumbs(
     rect: LayoutRect,
     (sx, sy): (f32, f32),
     (cw, ch): (f32, f32),
     (overscroll_x, overscroll_y): (f32, f32),
-    mut emit: impl FnMut(LayoutRect, f32),
-) {
+) -> (Option<LayoutRect>, Option<LayoutRect>) {
     let (has_v, has_h) = (ch > rect.height + 0.5, cw > rect.width + 0.5);
+    let (mut v, mut h) = (None, None);
     if !has_v && !has_h {
-        return;
+        return (v, h);
     }
-    let corner_gap = if has_v && has_h {
-        SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN
-    } else {
-        0.0
-    };
+    let corner_gap = scrollbar_corner_gap(rect, (cw, ch));
     let min_cross = SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0;
     let min_main = SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0;
     if has_v && rect.height > min_main && rect.width > min_cross {
         let (y, height) = scrollbar_thumb_axis(rect.y, rect.height, ch, sy, overscroll_y, corner_gap);
-        emit(
-            LayoutRect {
-                x: rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
-                y,
-                width: SCROLLBAR_THICKNESS,
-                height,
-            },
-            SCROLLBAR_THICKNESS * 0.5,
-        );
+        v = Some(LayoutRect {
+            x: rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
+            y,
+            width: SCROLLBAR_THICKNESS,
+            height,
+        });
     }
     if has_h && rect.width > min_main && rect.height > min_cross {
         let (x, width) = scrollbar_thumb_axis(rect.x, rect.width, cw, sx, overscroll_x, corner_gap);
-        emit(
-            LayoutRect {
-                x,
-                y: rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
-                width,
-                height: SCROLLBAR_THICKNESS,
-            },
-            SCROLLBAR_THICKNESS * 0.5,
-        );
+        h = Some(LayoutRect {
+            x,
+            y: rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN,
+            width,
+            height: SCROLLBAR_THICKNESS,
+        });
     }
+    (v, h)
+}
+
+/// Scroll offset along one axis after its thumb (from [`for_each_scrollbar_thumb_geom`]) was
+/// dragged `delta` px from a press made at offset `start`: thumb travel maps linearly onto the
+/// scroll range, clamped to `0..=content - view`. Returns `start` when the axis does not overflow.
+#[inline]
+pub fn scrollbar_thumb_drag_offset(
+    rect: LayoutRect,
+    content: (f32, f32),
+    vertical: bool,
+    start: f32,
+    delta: f32,
+) -> f32 {
+    let (view, extent) = if vertical {
+        (rect.height, content.1)
+    } else {
+        (rect.width, content.0)
+    };
+    let max = extent - view;
+    if max.is_nan() || max <= 0.5 || !start.is_finite() || !delta.is_finite() {
+        return start;
+    }
+    let (track, thumb) = scrollbar_track_and_thumb(view, extent, scrollbar_corner_gap(rect, content));
+    let travel = (track - thumb).max(1.0);
+    (start + delta * (max / travel)).clamp(0.0, max)
 }

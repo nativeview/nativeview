@@ -53,6 +53,7 @@ pub use scene::{
     top_layer_press, topmost_modal_index,
     classify_node_sc_with_parent_display, compute_scroll_content_size, default_px_per_line,
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, layout_snapshot_of,
+    scrollbar_thumb_drag_offset, scrollbar_thumbs, SCROLLBAR_THUMB_COLOR,
     normalize_shift_wheel, paragraph_content_insets, push_unique_node, resolve_node_sc_state,
     scroll_axes_allow, visual_snapshot_of,
 };

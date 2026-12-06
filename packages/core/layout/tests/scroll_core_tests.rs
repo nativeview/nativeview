@@ -571,3 +571,86 @@ fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subt
     assert!((scene.scroll_offset(scroller).1 - 330.0).abs() <= 1.0);
     let _ = item_a;
 }
+
+/// Overlay scrollbar thumb geometry and thumb-drag mapping shared by self-drawing backends (Skia,
+/// Windows D2D via `nv_scrollbar_*`).
+mod scrollbar_thumbs {
+    use nativeview_engine::LayoutRect;
+    use nativeview_layout::{for_each_scrollbar_thumb_geom, scrollbar_thumb_drag_offset};
+
+    fn rect(x: f32, y: f32, width: f32, height: f32) -> LayoutRect {
+        LayoutRect { x, y, width, height }
+    }
+
+    fn thumbs(r: LayoutRect, scroll: (f32, f32), content: (f32, f32)) -> Vec<(LayoutRect, f32)> {
+        let mut out = Vec::new();
+        for_each_scrollbar_thumb_geom(r, scroll, content, (0.0, 0.0), |t, rad| out.push((t, rad)));
+        out
+    }
+
+    fn close(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn no_overflow_has_no_thumb_and_drag_keeps_offset() {
+        let r = rect(0.0, 0.0, 100.0, 200.0);
+        assert!(thumbs(r, (0.0, 0.0), (100.0, 200.0)).is_empty());
+        assert!(thumbs(r, (0.0, 0.0), (100.4, 200.4)).is_empty()); // sub-half-pixel overflow
+        assert_eq!(scrollbar_thumb_drag_offset(r, (100.0, 200.0), true, 0.0, 50.0), 0.0);
+        assert_eq!(scrollbar_thumb_drag_offset(r, (100.0, 200.0), false, 0.0, 50.0), 0.0);
+    }
+
+    #[test]
+    fn vertical_thumb_tracks_offset_and_drag_inverts_it() {
+        let r = rect(0.0, 0.0, 100.0, 200.0);
+        let content = (100.0, 800.0);
+        // track = 200 - 2 * 3 = 194, thumb = 194 * 200 / 800 = 48.5, travel = 145.5, max = 600.
+        let top = thumbs(r, (0.0, 0.0), content);
+        assert_eq!(top.len(), 1);
+        let (t, rad) = top[0];
+        assert!(close(t.x, 91.0) && close(t.y, 3.0) && close(t.width, 6.0) && close(t.height, 48.5));
+        assert!(close(rad, 3.0));
+        let (end, _) = thumbs(r, (0.0, 600.0), content)[0];
+        assert!(close(end.y, 3.0 + 194.0 - 48.5));
+        // Dragging the thumb by its travel spans the whole range; halfway lands mid-range.
+        assert!(close(scrollbar_thumb_drag_offset(r, content, true, 0.0, 145.5), 600.0));
+        assert!(close(scrollbar_thumb_drag_offset(r, content, true, 0.0, 72.75), 300.0));
+        assert!(close(scrollbar_thumb_drag_offset(r, content, true, 300.0, -72.75), 0.0));
+        // Clamped at both ends; the horizontal axis does not overflow.
+        assert_eq!(scrollbar_thumb_drag_offset(r, content, true, 100.0, -1_000.0), 0.0);
+        assert_eq!(scrollbar_thumb_drag_offset(r, content, true, 100.0, 1_000.0), 600.0);
+        assert_eq!(scrollbar_thumb_drag_offset(r, content, false, 0.0, 40.0), 0.0);
+        // The thumb position at the dragged offset moved by exactly the pointer delta.
+        let dragged = scrollbar_thumb_drag_offset(r, content, true, 0.0, 30.0);
+        let (moved, _) = thumbs(r, (0.0, dragged), content)[0];
+        assert!(close(moved.y - top[0].0.y, 30.0));
+    }
+
+    #[test]
+    fn both_axes_reserve_the_corner_and_map_independently() {
+        let r = rect(10.0, 20.0, 100.0, 100.0);
+        let content = (400.0, 400.0);
+        // track = 100 - 6 - 9 (corner) = 85, thumb = max(85 / 4, 20) = 21.25, travel = 63.75.
+        let both = thumbs(r, (0.0, 0.0), content);
+        assert_eq!(both.len(), 2);
+        let (v, _) = both[0];
+        let (h, _) = both[1];
+        assert!(close(v.x, 101.0) && close(v.y, 23.0) && close(v.height, 21.25));
+        assert!(close(h.y, 111.0) && close(h.x, 13.0) && close(h.width, 21.25));
+        assert!(close(scrollbar_thumb_drag_offset(r, content, true, 0.0, 63.75), 300.0));
+        assert!(close(scrollbar_thumb_drag_offset(r, content, false, 0.0, 63.75), 300.0));
+    }
+
+    #[test]
+    fn min_thumb_length_and_non_finite_input() {
+        let r = rect(0.0, 0.0, 100.0, 200.0);
+        let content = (100.0, 10_000.0);
+        let (t, _) = thumbs(r, (0.0, 0.0), content)[0];
+        assert!(close(t.height, 20.0));
+        // travel = 194 - 20 = 174 maps onto 9800.
+        assert!(close(scrollbar_thumb_drag_offset(r, content, true, 0.0, 87.0), 4_900.0));
+        assert_eq!(scrollbar_thumb_drag_offset(r, content, true, 12.0, f32::NAN), 12.0);
+        assert!(scrollbar_thumb_drag_offset(r, content, true, f32::NAN, 1.0).is_nan());
+    }
+}

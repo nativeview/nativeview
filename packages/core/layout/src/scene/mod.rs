@@ -59,7 +59,8 @@ pub use scroll::engine::{
     default_px_per_line, normalize_shift_wheel,
 };
 pub use scroll::extent::{
-    compute_scroll_content_size, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
+    SCROLLBAR_THUMB_COLOR, compute_scroll_content_size, for_each_scrollbar_thumb_geom,
+    intersect_rects, intersects_clip, scrollbar_thumb_drag_offset, scrollbar_thumbs,
 };
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{

@@ -11,6 +11,7 @@
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/scrollbar.hpp>
 #include <nv/host/top_layer_scene.hpp>
 
 #include <algorithm>
@@ -34,6 +35,8 @@ struct Rect {
   [[nodiscard]] float right() const noexcept { return x + width; }
   [[nodiscard]] float bottom() const noexcept { return y + height; }
   [[nodiscard]] bool empty() const noexcept { return !(width > 0.0f && height > 0.0f); }
+  [[nodiscard]] NvLayoutRect layout() const noexcept { return NvLayoutRect{x, y, width, height}; }
+  [[nodiscard]] static Rect of(const NvLayoutRect& r) noexcept { return {r.x, r.y, r.width, r.height}; }
   [[nodiscard]] static Rect of(const NvOverlayItem& ov) noexcept { return {ov.x, ov.y, ov.width, ov.height}; }
   [[nodiscard]] bool contains(float px, float py) const noexcept {
     return !empty() && px >= x && px <= right() && py >= y && py <= bottom();
@@ -149,6 +152,11 @@ struct WinNodeVisual {
   [[nodiscard]] bool scrollable() const noexcept {
     return has_scroll || kind == host::NodeKind::Scroll || visual.overflow_x >= NV_OVERFLOW_SCROLL ||
            visual.overflow_y >= NV_OVERFLOW_SCROLL;
+  }
+  /// Paints overlay scrollbar thumbs: scroll containers (as the Skia backend) unless
+  /// `Scrollbars::Never`.
+  [[nodiscard]] bool shows_scrollbars() const noexcept {
+    return (has_scroll || kind == host::NodeKind::Scroll) && scroll.scrollbars != NV_SCROLLBARS_NEVER;
   }
   [[nodiscard]] bool clips() const noexcept {
     return scrollable() || visual.overflow_x != NV_OVERFLOW_VISIBLE || visual.overflow_y != NV_OVERFLOW_VISIBLE;
@@ -286,6 +294,9 @@ class NvWinVisualTree {
   }
   /// Scroll content extent: the union of the children's rects, at least the container's size.
   [[nodiscard]] std::pair<float, float> content_size(const WinNodeVisual& node) const;
+  /// Overlay scrollbar thumbs of `node` painted at `rect` (`nv_scrollbar_thumbs`; none unless it
+  /// `shows_scrollbars()` and overflows).
+  [[nodiscard]] host::ScrollbarThumbs scrollbar_thumbs(const WinNodeVisual& node, const Rect& rect) const;
   /// Shows a new scroll offset at once (the runtime republishes the same clamped value).
   void set_scroll_offset(uint32_t id, float x, float y);
 
