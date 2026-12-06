@@ -1,0 +1,19 @@
+{
+	"target": "main",
+	"mode": "push",
+	"remote": "origin",
+	"timeoutMinutes": 30,
+	"rules": [
+		{ "match": ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml"], "run": "scripts/test-affected.sh --files {files}" },
+		{ "match": ["**/*.rs", "**/Cargo.toml", "packages/tools/arch-invariants/**", "docs/architecture.md", "docs/BACKLOG.md"], "run": "cargo test --locked -p nativeview-arch-invariants" },
+		{ "match": ["**/*.rs", "sgconfig.yml", "lints/**"], "run": "ast-grep test && ast-grep scan" },
+		{ "match": ["packages/core/codegen/**", "**/spec/*.nv.rs"], "run": "cargo run --locked -p nativeview-xtask -- codegen abi --check" },
+		{ "match": ["scripts/**"], "run": "python3 -B -m unittest discover -s scripts/tests" }
+	],
+	"full": ["scripts/check-all.sh"],
+	"fullTimeoutMinutes": 300,
+	"verifier": {
+		"setup": "scripts/worktree-setup.sh",
+		"prepare": "cargo run --locked -p nativeview-xtask -- codegen abi"
+	}
+}

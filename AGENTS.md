@@ -24,14 +24,11 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 ## Workflow
 
 - **Design & verification**: Question premises and audit live code + existing generators before designing. Run multi-pass fresh-eyes adversarial review (`gemini-4-neon`) across perf, soundness, ergonomics, verification honesty, placement, and anti-reinvention. Enforce invariants mechanically in `packages/tools/arch-invariants` (tag `[INV:<id>]` in `docs/architecture.md` / `docs/BACKLOG.md`), guard 0-alloc hot paths with `nativeview_test_support::CountingAlloc`, and ship latency + allocation benchmarks for perf work. Never silence or work around invariant/lint failures — fix the root cause.
-- **Delegation & landing**: Delegate via T3 `delegate_task` with the lines from [docs/delegate-brief.md](docs/delegate-brief.md) (`isolation: "shared"` for one editor, `"worktree"` for parallel editors — delete promptly after landing; `samuel-pc` for Windows). Never restrict delegate paths — every delegate owns the full repo and fixes shared foundations when needed. Land committed, verified milestones directly onto `main` + `git push origin main` (no `integration` branch); keep `docs/BACKLOG.md`, `docs/progress.json`, and `docs/CHANGELOG.md` updated.
+- **Delegation & landing**: Delegate via T3 `delegate_task` with the lines from [docs/delegate-brief.md](docs/delegate-brief.md) (`isolation: "shared"` for one editor, `"worktree"` for parallel editors — delete promptly after landing; `samuel-pc` for Windows). Never restrict delegate paths — every delegate owns the full repo and fixes shared foundations when needed. Keep `docs/BACKLOG.md`, `docs/progress.json`, and `docs/CHANGELOG.md` updated.
+- **Landing** (user, 06.12.2026: no pre-merge gate): run `test_changed` (only the checks your change affects, rules in `.pi/land.json`), fix your failures, commit, then `land`: it rebases onto `origin/main` and pushes in seconds (no `integration` branch, never a manual push). Without the harness's tools: `node ~/.pi/agent/harness/current/extensions/land/cli.ts test-changed|land`. Never run `scripts/check-all.sh` or the workspace suite yourself and never wait for verification: the land verifier tests `main` after every landing (and the full gate nightly/idle) and sends a red to the thread that landed it. Fix red forward with a new commit, never revert.
 
-## Quick Verification
+## Verification
 
-```bash
-./scripts/check-all.sh --quick
-cargo xtask codegen abi --check
-cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
-```
+`test_changed` runs what your change affects (`scripts/test-affected.sh --files …`: owners, dependents and readers through nextest; arch invariants, ast-grep, ABI parity, script tests by path). `scripts/check-all.sh` (the full gate) belongs to the land verifier on `main`.
 
 For fast UI hot-reload (`cargo nv dev` / `nv dev wait`), see [docs/iteration-speed.md](docs/iteration-speed.md).

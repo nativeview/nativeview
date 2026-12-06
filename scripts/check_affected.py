@@ -2,6 +2,7 @@
 """Workspace packages a change affects, for `check-all.sh --quick` test selection.
 
 Usage: check_affected.py <repo-root> <base-tree-ish> <tree-ish>
+       check_affected.py <repo-root> --files <path>...   (the paths a change touched; scripts/test-affected.sh)
 
 Prints `ALL` when every package must be tested:
 - the diff is empty (the stage re-runs for another reason, e.g. a toolchain change);
@@ -155,9 +156,10 @@ def affected(files: list[str], ws: Workspace) -> list[str] | None:
 
 
 def main() -> int:
-    root, base, tree = sys.argv[1:4]
+    root = sys.argv[1]
+    files = sys.argv[3:] if sys.argv[2] == "--files" else changed_files(root, *sys.argv[2:4])
     ws = load_workspace(root)
-    result = affected(changed_files(root, base, tree), ws)
+    result = affected(files, ws)
     if result is None:
         print("ALL")
     else:

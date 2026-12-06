@@ -275,37 +275,14 @@ suite_rust_workspace() {
 # runs test binaries in parallel; the build stays workspace-wide, so no feature set differs from
 # Clippy's or the full gate's. Doctests (nextest skips them) of the same packages through rustdoc.
 quick_workspace_tests() {
-  local base tree affected
+  local base tree
   tree="${TREE_SNAPSHOT:-$(worktree_tree)}"
   base="$(stage_last_green_tree "Rust workspace" || git -C "$REPO_ROOT" merge-base "$DIFF_BASE" HEAD 2>/dev/null || true)"
   if [ -n "$base" ] && [ -n "$tree" ]; then
-    affected="$(NV_SNAPSHOT_OBJECTS="$SNAPSHOT_OBJECTS" python3 "$REPO_ROOT/scripts/check_affected.py" "$REPO_ROOT" "$base" "$tree")"
+    NV_SNAPSHOT_OBJECTS="$SNAPSHOT_OBJECTS" "$REPO_ROOT/scripts/test-affected.sh" --diff "$base" "$tree"
   else
-    affected=ALL
+    "$REPO_ROOT/scripts/test-affected.sh" --all
   fi
-  if [ "$affected" = ALL ]; then
-    echo "[quick] workspace tests: all packages"
-    cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
-    cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
-    return
-  fi
-  local filter="" doc_pkgs=() count=0 name doctests
-  while IFS="$(printf '\t')" read -r name doctests; do
-    [ -n "$name" ] && [ "$name" != nativeview-arch-invariants ] || continue
-    filter="${filter:+$filter | }package(=$name)"
-    count=$((count + 1))
-    [ "$doctests" != 1 ] || doc_pkgs+=(-p "$name")
-  done <<EOF
-$affected
-EOF
-  if [ "$count" -eq 0 ]; then
-    echo "[quick] workspace tests: no package affected since ${base:0:12}"
-    return 0
-  fi
-  printf '[quick] workspace tests: %d affected packages since %s\n' "$count" "${base:0:12}"
-  cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
-  # `--doc` on a package without a doctest-capable lib target is an error, not a no-op.
-  [ "${#doc_pkgs[@]}" -eq 0 ] || cargo test --locked --doc "${doc_pkgs[@]}"
 }
 
 # Criterion runs (bench profile). Clippy `--all-targets` type-checks every bench in --quick.
