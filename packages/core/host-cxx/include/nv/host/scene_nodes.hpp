@@ -71,7 +71,33 @@ struct VisualStyle {
   uint8_t visibility = NV_VISIBILITY_INHERIT;
   uint32_t box_shadows = 0u;      // `ResourceId` (`nv.res.box_shadows`), 0 = none
   uint32_t background_fill = 0u;  // `ResourceId` (gradient fills), 0 = none
+  uint32_t outline_color = 0u;
+  float outline_width = 0.0f;
+  float outline_offset = 0.0f;
 };
+
+/// Resolved centerline stroke geometry for a layout-neutral CSS `outline` around `(x, y, w, h)`.
+struct OutlineShape {
+  float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f, radius = 0.0f, stroke_width = 0.0f;
+  [[nodiscard]] bool empty() const noexcept {
+    return !(width > 0.0f) || !(height > 0.0f) || !(stroke_width > 0.0f);
+  }
+};
+
+/// Computes the centerline stroke rect + corner radius for a CSS `outline` + `outline-offset`
+/// around border box `(x, y, w, h)` with `border_radius`. Matches Skia/Web for positive, zero,
+/// and negative offsets; returns an empty shape when invisible or collapsed.
+[[nodiscard]] inline OutlineShape outline_stroke_shape(float x, float y, float w, float h, float border_radius,
+                                                       float outline_width, float outline_offset) noexcept {
+  if (!(w > 0.0f) || !(h > 0.0f) || !std::isfinite(outline_width) || !(outline_width > 0.0f)) return {};
+  const float off = finite_or(outline_offset, 0.0f);
+  const float mid = off + 0.5f * outline_width;
+  const float sw = w + 2.0f * mid, sh = h + 2.0f * mid;
+  if (!(sw > 0.0f) || !(sh > 0.0f)) return {};
+  const float br = std::clamp(extent(border_radius), 0.0f, 0.5f * std::min(w, h));
+  const float sr = br > 0.0f ? std::clamp(br + mid, 0.0f, 0.5f * std::min(sw, sh)) : 0.0f;
+  return OutlineShape{x - mid, y - mid, sw, sh, sr, outline_width};
+}
 
 struct ScrollData {
   uint32_t events = 0u;  // `NV_SCROLL_EVENT_SET_*` bits
@@ -367,7 +393,10 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          n.display_none ? static_cast<uint8_t>(NV_VISIBILITY_HIDDEN)
                                         : static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_VISIBILITY)),
                          v.bits(NV_TABLE_VISUAL_BOX_SHADOWS),
-                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL)};
+                         v.bits(NV_TABLE_VISUAL_BACKGROUND_FILL),
+                         v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR),
+                         extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
+                         finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f)};
   if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX);
     n.interaction = InteractionData{r.events(NV_TABLE_INTERACTION_EVENTS_WORD),

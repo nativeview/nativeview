@@ -213,6 +213,28 @@ pub trait StylePatchExt: Sized {
         self
     }
     #[inline]
+    fn outline(mut self, w: f32, c: ColorRgba) -> Self {
+        self.row_patch_mut()
+            .set(Visual::OUTLINE_WIDTH, sanitize(w).max(0.0))
+            .set(Visual::OUTLINE_COLOR, Rgba::from(c));
+        self
+    }
+    #[inline]
+    fn outline_width(mut self, w: f32) -> Self {
+        self.row_patch_mut().set(Visual::OUTLINE_WIDTH, sanitize(w).max(0.0));
+        self
+    }
+    #[inline]
+    fn outline_color(mut self, c: ColorRgba) -> Self {
+        self.row_patch_mut().set(Visual::OUTLINE_COLOR, Rgba::from(c));
+        self
+    }
+    #[inline]
+    fn outline_offset(mut self, offset: f32) -> Self {
+        self.row_patch_mut().set(Visual::OUTLINE_OFFSET, sanitize(offset));
+        self
+    }
+    #[inline]
     fn radius(mut self, r: f32) -> Self {
         self.row_patch_mut().set(Visual::BORDER_RADIUS, sanitize(r).max(0.0));
         self

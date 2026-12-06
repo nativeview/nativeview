@@ -44,12 +44,12 @@ pub use scroll::{
     OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
 };
 pub use visual::{
-    FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
-    ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
-    TextDecoration, Transform, TransformMut, TransformRef, Typography, TypographyMut,
-    TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace,
-    WordBreak, is_translucent_opacity, resolve_inherited_font, resolve_inherited_font_explicit,
-    resolve_inherited_font_or_override,
+    FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, OverflowWrap,
+    Responsive, ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut,
+    TextContentRef, TextDecoration, Transform, TransformMut, TransformRef, Typography,
+    TypographyMut, TypographyRef, UserSelect, VerticalAlign, Visibility, Visual, VisualMut,
+    VisualRef, WhiteSpace, WordBreak, is_translucent_opacity, outline_outset_extent,
+    resolve_inherited_font, resolve_inherited_font_explicit, resolve_inherited_font_or_override,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

@@ -24,7 +24,7 @@ use nativeview_tables::StylePatchExt;
 use crate::ext::{STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 use crate::mask::{
     OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
-    S_OPACITY, S_TEXT_COLOR, S_Z_INDEX,
+    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 use crate::TypedStyle;
 
@@ -204,6 +204,35 @@ impl TypedStyle {
         self.style.border_color = color;
         self.style_mask |= S_BORDER_COLOR;
         self.clear_extension_color_channels(STYLE_COLOR_BORDER);
+        self
+    }
+
+    #[inline]
+    pub fn outline(mut self, width: f32, color: ColorRgba) -> Self {
+        self.style.outline_width = Self::sanitize(width).max(0.0);
+        self.style.outline_color = color;
+        self.style_mask |= S_OUTLINE_WIDTH | S_OUTLINE_COLOR;
+        self
+    }
+
+    #[inline]
+    pub fn outline_width(mut self, width: f32) -> Self {
+        self.style.outline_width = Self::sanitize(width).max(0.0);
+        self.style_mask |= S_OUTLINE_WIDTH;
+        self
+    }
+
+    #[inline]
+    pub fn outline_color(mut self, color: ColorRgba) -> Self {
+        self.style.outline_color = color;
+        self.style_mask |= S_OUTLINE_COLOR;
+        self
+    }
+
+    #[inline]
+    pub fn outline_offset(mut self, offset: f32) -> Self {
+        self.style.outline_offset = Self::sanitize(offset);
+        self.style_mask |= S_OUTLINE_OFFSET;
         self
     }
 

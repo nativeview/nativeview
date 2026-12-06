@@ -14,7 +14,8 @@ use nativeview_store::{
     HasEvents, Length, NodeId, NvTable, Rgba, TableKey, Transaction, ValidatedEvent,
 };
 use nativeview_style::{
-    TypedStyle, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_Z_INDEX,
+    TypedStyle, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
+    S_OUTLINE_WIDTH, S_Z_INDEX,
 };
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
@@ -268,6 +269,33 @@ macro_rules! impl_element_builders {
                 self.core.override_mask.mark_style(S_BORDER_RADIUS);
                 self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
                     tx.edit::<Visual>(n).border_radius(v);
+                }));
+                self
+            }
+
+            #[inline]
+            pub fn outline_color<M>(mut self, value: impl IntoProp<ColorRgba, M>) -> Self {
+                self.core.override_mask.mark_style(S_OUTLINE_COLOR);
+                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                    tx.edit::<Visual>(n).outline_color(color_to_rgba(v));
+                }));
+                self
+            }
+
+            #[inline]
+            pub fn outline_width<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
+                self.core.override_mask.mark_style(S_OUTLINE_WIDTH);
+                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                    tx.edit::<Visual>(n).outline_width(if v.is_finite() { v.max(0.0) } else { 0.0 });
+                }));
+                self
+            }
+
+            #[inline]
+            pub fn outline_offset<M>(mut self, value: impl IntoProp<f32, M>) -> Self {
+                self.core.override_mask.mark_style(S_OUTLINE_OFFSET);
+                self.core.modifiers.push(FastScalarMod(value.into_prop(), |tx, n, v| {
+                    tx.edit::<Visual>(n).outline_offset(if v.is_finite() { v } else { 0.0 });
                 }));
                 self
             }

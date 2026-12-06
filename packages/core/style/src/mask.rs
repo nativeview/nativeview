@@ -320,9 +320,19 @@ pub const S_OPACITY: u16 = 1 << 4;
 pub const S_Z_INDEX: u16 = 1 << 5;
 pub const S_TEXT_COLOR: u16 = 1 << 6;
 pub const S_FONT_SIZE: u16 = 1 << 7;
+pub const S_OUTLINE_COLOR: u16 = 1 << 8;
+pub const S_OUTLINE_WIDTH: u16 = 1 << 9;
+pub const S_OUTLINE_OFFSET: u16 = 1 << 10;
 
-pub const S_VISUAL_BITS: u16 =
-    S_BG | S_BORDER_COLOR | S_BORDER_WIDTH | S_BORDER_RADIUS | S_OPACITY | S_Z_INDEX;
+pub const S_VISUAL_BITS: u16 = S_BG
+    | S_BORDER_COLOR
+    | S_BORDER_WIDTH
+    | S_BORDER_RADIUS
+    | S_OUTLINE_COLOR
+    | S_OUTLINE_WIDTH
+    | S_OUTLINE_OFFSET
+    | S_OPACITY
+    | S_Z_INDEX;
 pub const S_TYPO_BITS: u16 = S_TEXT_COLOR | S_FONT_SIZE;
 
 // LayoutExt field presence bits (`LayoutExtMask`).

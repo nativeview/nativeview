@@ -88,6 +88,97 @@ pub struct Visual {
     /// Gradient fills (solid fills use `background`).
     #[effect(paint)]
     pub background_fill: Res<BackgroundFillRes>,
+    /// Layout-neutral outline color (never affects layout sizing).
+    #[effect(paint)]
+    pub outline_color: Rgba,
+    /// Layout-neutral outline stroke thickness in logical pixels (never affects layout sizing).
+    #[effect(paint)]
+    pub outline_width: f32,
+    /// Distance between border box edge and outline inner edge (positive = outward, negative = inward).
+    #[effect(paint)]
+    pub outline_offset: f32,
+}
+
+/// Outward paint/damage expansion beyond a node's border box caused by an outline.
+/// Returns `0.0` when `width` is non-positive/non-finite or when a negative `offset` keeps the
+/// entire outline inside the border box (`offset + width <= 0`).
+#[inline]
+pub const fn outline_outset_extent(width: f32, offset: f32) -> f32 {
+    if !width.is_finite() || width <= 0.0 {
+        return 0.0;
+    }
+    let off = if offset.is_finite() { offset } else { 0.0 };
+    let extent = off + width;
+    if extent > 0.0 { extent } else { 0.0 }
+}
+
+/// Resolved outer box + corner radius for painting a CSS-accurate layout-neutral outline around a
+/// border box `(x, y, width, height)` with corner radius `border_radius`.
+///
+/// The outline fills the ring between `outer` (radius `outer_radius`) and `outer.inset(stroke_width)`
+/// (radius `(outer_radius - stroke_width).max(0.0)`), matching CSS `outline` + `outline-offset`
+/// for positive, zero, and negative offsets. Returns `None` when the outline is invisible or
+/// collapses to an empty box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutlineOuterBox {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub outer_radius: f32,
+    pub stroke_width: f32,
+}
+
+impl OutlineOuterBox {
+    #[inline]
+    pub fn compute(
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        border_radius: f32,
+        outline_width: f32,
+        outline_offset: f32,
+    ) -> Option<Self> {
+        if !x.is_finite()
+            || !y.is_finite()
+            || !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || height <= 0.0
+            || !outline_width.is_finite()
+            || outline_width <= 0.0
+        {
+            return None;
+        }
+        let off = if outline_offset.is_finite() { outline_offset } else { 0.0 };
+        let outset = off + outline_width;
+        let ox = x - outset;
+        let oy = y - outset;
+        let ow = width + 2.0 * outset;
+        let oh = height + 2.0 * outset;
+        if !ow.is_finite() || !oh.is_finite() || ow <= 0.0 || oh <= 0.0 {
+            return None;
+        }
+        let br = if border_radius.is_finite() && border_radius > 0.0 {
+            border_radius.min(width * 0.5).min(height * 0.5)
+        } else {
+            0.0
+        };
+        let outer_radius = if br > 0.0 {
+            (br + outset).max(0.0).min(ow * 0.5).min(oh * 0.5)
+        } else {
+            0.0
+        };
+        Some(Self {
+            x: ox,
+            y: oy,
+            width: ow,
+            height: oh,
+            outer_radius,
+            stroke_width: outline_width,
+        })
+    }
 }
 
 #[repr(u8)]

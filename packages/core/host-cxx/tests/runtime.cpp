@@ -312,7 +312,14 @@ void test_read_node_seals_floats() {
   parent.letter_spacing = 0.5f;
   parent.line_height = LengthValue{NV_LENGTH_POINTS, 22.0f};
   const NodeData n = read_node(guard->reader(), t, 2u, inherit_text_style(parent, t, guard->reader(), 2u));
-  CHECK(n.visual.opacity == 1.0f && n.visual.border_width == 0.0f && n.visual.border_radius == 0.0f);
+  CHECK(n.visual.opacity == 1.0f && n.visual.border_width == 0.0f && n.visual.border_radius == 0.0f &&
+        n.visual.outline_width == 0.0f && n.visual.outline_offset == 0.0f && n.visual.outline_color == 0u);
+  const OutlineShape os = outline_stroke_shape(10.0f, 20.0f, 100.0f, 40.0f, 8.0f, 2.0f, 2.0f);
+  CHECK(!os.empty() && os.x == 7.0f && os.y == 17.0f && os.width == 106.0f && os.height == 46.0f && os.radius == 11.0f);
+  CHECK(outline_stroke_shape(0.0f, 0.0f, 100.0f, 40.0f, 0.0f, 2.0f, 2.0f).radius == 0.0f);
+  const OutlineShape neg = outline_stroke_shape(10.0f, 20.0f, 100.0f, 40.0f, 8.0f, 2.0f, -2.0f);
+  CHECK(!neg.empty() && neg.x == 11.0f && neg.y == 21.0f && neg.width == 98.0f && neg.height == 38.0f && neg.radius == 7.0f);
+  CHECK(outline_stroke_shape(0.0f, 0.0f, 10.0f, 10.0f, 4.0f, 2.0f, -8.0f).empty());
   CHECK(n.text_style.font_size == 18.0f && n.text_style.letter_spacing == 0.5f);
   CHECK(n.text_style.line_height == parent.line_height);
   CHECK(n.text_style == n.text_style);

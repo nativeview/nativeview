@@ -432,6 +432,9 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_color: ColorRgba::rgb(100, 100, 100),
         border_width: 1.0,
         border_radius: 4.0,
+        outline_color: ColorRgba::rgb(0, 100, 200),
+        outline_width: 0.0,
+        outline_offset: -2.0,
         opacity: 0.2,
         font_size: 14.0,
         z_index: Some(nativeview_abi::ZIndex(1)),
@@ -442,6 +445,9 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_color: ColorRgba::rgb(200, 200, 200),
         border_width: 3.0,
         border_radius: 12.0,
+        outline_color: ColorRgba::rgb(100, 200, 250),
+        outline_width: 4.0,
+        outline_offset: 2.0,
         opacity: 1.0,
         font_size: 18.0,
         z_index: Some(nativeview_abi::ZIndex(5)),
@@ -451,6 +457,9 @@ fn premultiplied_color_and_style_props_interpolation() {
     assert!((half.border_radius - 8.0).abs() < 1e-5);
     assert!((half.opacity - 0.6).abs() < 1e-5);
     assert!((half.border_width - 2.0).abs() < 1e-5);
+    assert!((half.outline_width - 2.0).abs() < 1e-5);
+    assert!(half.outline_offset.abs() < 1e-5);
+    assert_eq!(half.outline_color, ColorRgba::rgb(50, 150, 225));
     assert_eq!(half.z_index, Some(nativeview_abi::ZIndex(5)));
 
     let mut partial = from;

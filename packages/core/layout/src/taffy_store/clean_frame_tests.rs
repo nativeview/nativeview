@@ -276,6 +276,19 @@ fn layout_affecting_visual_fields_reopen_the_pass() {
     f.assert_reopened(ran, boxed, before, "Visual::border_width");
     assert_eq!(f.rect(boxed).2, 614.0);
 
+    // Layout-neutral outline edits must NEVER reopen layout or change any node rect.
+    let pass = f.layout.layout_gen;
+    let before = f.rect(boxed);
+    let ran = f.commit(|tx| {
+        tx.edit::<Visual>(boxed)
+            .outline_width(4.0)
+            .outline_color(nativeview_store::Rgba::rgb(59, 130, 246))
+            .outline_offset(3.0);
+    });
+    assert!(!ran, "Visual::outline_* must never trigger layout");
+    assert_eq!(f.layout.layout_gen, pass);
+    assert_eq!(f.rect(boxed), before);
+
     // Scroll containers have a zero automatic minimum size: `boxed` shrinks into the row.
     let before = f.rect(boxed);
     let ran = f.commit(|tx| {

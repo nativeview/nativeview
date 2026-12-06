@@ -21,6 +21,9 @@ pub struct VisualSnapshot {
     pub border_color: ColorRgba,
     pub border_width: f32,
     pub border_radius: f32,
+    pub outline_color: ColorRgba,
+    pub outline_width: f32,
+    pub outline_offset: f32,
     pub opacity: f32,
     pub font_size: f32,
     pub z_index: Option<ZIndex>,
@@ -46,6 +49,9 @@ impl Default for VisualSnapshot {
             border_color: ColorRgba::TRANSPARENT,
             border_width: 0.0,
             border_radius: 0.0,
+            outline_color: ColorRgba::TRANSPARENT,
+            outline_width: 0.0,
+            outline_offset: 0.0,
             opacity: 1.0,
             font_size: 16.0,
             z_index: None,
@@ -116,6 +122,15 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::BORDER_RADIUS) {
             style.border_radius = Visual::BORDER_RADIUS.get(v_words);
+        }
+        if prop_written(v_mask, Visual::OUTLINE_WIDTH) {
+            style.outline_width = Visual::OUTLINE_WIDTH.get(v_words);
+        }
+        if prop_written(v_mask, Visual::OUTLINE_COLOR) {
+            style.outline_color = ColorRgba::from(Visual::OUTLINE_COLOR.get(v_words));
+        }
+        if prop_written(v_mask, Visual::OUTLINE_OFFSET) {
+            style.outline_offset = Visual::OUTLINE_OFFSET.get(v_words);
         }
         if prop_written(v_mask, Visual::OPACITY) {
             style.opacity = Visual::OPACITY.get(v_words);

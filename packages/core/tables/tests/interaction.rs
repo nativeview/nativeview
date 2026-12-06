@@ -226,3 +226,40 @@ fn unified_row_patch_resolves_cascade_priority_compounds_and_large_rule_lists() 
     let patch = cascaded(view(&flat(&many)), InteractionState::HOVER);
     assert_eq!(patch.get_prop(Visual::BACKGROUND), Some(Rgba::rgb(19, 19, 19)));
 }
+
+#[test]
+fn outline_state_rules_cascade_with_positive_and_negative_offsets() {
+    use nativeview_tables::snapshots::{apply_patch_to_visual, VisualSnapshot};
+
+    let rules = [
+        StateStyleRule::new(
+            InteractionState::FOCUS,
+            RowPatch::new()
+                .outline(2.0, ColorRgba::rgb(59, 130, 246))
+                .outline_offset(-2.0),
+        ),
+        StateStyleRule::new(
+            InteractionState::FOCUS_VISIBLE,
+            RowPatch::new()
+                .outline_width(3.0)
+                .outline_color(ColorRgba::rgb(37, 99, 235))
+                .outline_offset(2.0),
+        ),
+    ];
+    let rules_words = flat(&rules);
+    let rv = view(&rules_words);
+
+    let mut snap = VisualSnapshot::default();
+    let f = cascaded(rv, InteractionState::FOCUS);
+    apply_patch_to_visual(&f, &mut snap);
+    assert_eq!(snap.outline_width, 2.0);
+    assert_eq!(snap.outline_color, ColorRgba::rgb(59, 130, 246));
+    assert_eq!(snap.outline_offset, -2.0);
+
+    let mut fv_snap = VisualSnapshot::default();
+    let fv = cascaded(rv, InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
+    apply_patch_to_visual(&fv, &mut fv_snap);
+    assert_eq!(fv_snap.outline_width, 3.0);
+    assert_eq!(fv_snap.outline_color, ColorRgba::rgb(37, 99, 235));
+    assert_eq!(fv_snap.outline_offset, 2.0);
+}
