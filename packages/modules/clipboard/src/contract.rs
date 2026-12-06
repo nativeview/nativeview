@@ -10,7 +10,26 @@
 //!   where inspecting clipboard contents would trigger a system paste privacy prompt and the OS
 //!   metadata check (`hasStrings` / `primaryClipDescription`) is used instead.
 
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
+
+use crate::spec::ClipboardWebContract;
+
+/// The shared contract run by the browser leaf before each JS call
+/// (`export_clipboard_web_host!(.., contract = ClipboardContract)`), so the web leaf validates
+/// exactly like every native leaf.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClipboardContract;
+
+impl ClipboardWebContract for ClipboardContract {
+    fn pre_write_text<'a>(text: &'a str) -> Result<(&'a str,), NvModStatus> {
+        validate_clipboard_text(text).map(|t| (t,)).map_err(NvModStatus::from)
+    }
+
+    fn pre_write_text_async<'a>(text: &'a str) -> Result<(&'a str,), NvModStatus> {
+        validate_clipboard_text(text).map(|t| (t,)).map_err(NvModStatus::from)
+    }
+}
 
 /// Validates plain-text clipboard input before writing to an OS or shadow clipboard.
 ///

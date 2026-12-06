@@ -3,7 +3,14 @@
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "glue_fixture")]
 pub mod spec {
-    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true)]
+    /// Rust-built configuration handed to the probe host (`web_config`).
+    #[nv_hybrid_struct]
+    pub struct ProbeConfig {
+        pub name: String,
+        pub scale: u32,
+    }
+
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true, web_config = "ProbeConfig")]
     pub trait ProbeSpec {
         fn keep_bytes(&self, data: &[u8]) -> Result<(), NvModStatus>;
         fn kept_sum(&self) -> Result<u32, NvModStatus>;
@@ -12,6 +19,7 @@ pub mod spec {
         fn label(&self) -> Result<String, NvModStatus>;
         fn maybe(&self) -> Result<Option<u32>, NvModStatus>;
         fn flag(&self) -> Result<bool, NvModStatus>;
+        fn config_scale(&self) -> Result<u32, NvModStatus>;
         #[event]
         fn changed(&self, level: u32);
     }

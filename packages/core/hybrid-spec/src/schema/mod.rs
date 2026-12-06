@@ -434,6 +434,8 @@ pub struct HybridModuleSpec {
     pub emit_wire: bool,
     pub stateless: bool,
     pub surface_scoped: bool,
+    /// Spec struct handed to a browser host as `create<Pascal>Host`'s third argument (ADR-018).
+    pub web_config: Option<String>,
     pub methods: Vec<HybridMethodSpec>,
     pub events: Vec<HybridEventSpec>,
     pub doc: Option<String>,
@@ -455,6 +457,7 @@ impl Default for HybridModuleSpec {
             emit_wire: true,
             stateless: false,
             surface_scoped: false,
+            web_config: None,
             methods: Vec::new(),
             events: Vec::new(),
             doc: None,

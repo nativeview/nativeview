@@ -14,7 +14,11 @@ use std::sync::Arc;
 use nativeview_abi::OwnedHostOps;
 use nativeview_clipboard::NvModClipboardHostOps;
 
-nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, "/js/host.js");
+nativeview_clipboard::export_clipboard_web_host!(
+    nativeview_clipboard::spec,
+    "/js/host.js",
+    contract = nativeview_clipboard::ClipboardContract
+);
 
 /// The browser clipboard backend of this target.
 #[cfg(target_arch = "wasm32")]
@@ -22,6 +26,21 @@ pub type WebClipboard = WebClipboardHost;
 /// The browser clipboard backend of this target.
 #[cfg(not(target_arch = "wasm32"))]
 pub type WebClipboard = nativeview_clipboard::MemoryClipboard;
+
+/// The page's clipboard backend. On `wasm32` the JS host is created now (not on first use): its DOM
+/// `copy` / `cut` / `paste` listeners must track the clipboard from the start. A host whose
+/// factory failed reports that status on every call.
+pub fn web_clipboard() -> Arc<WebClipboard> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = WebClipboardHost::ensure();
+        Arc::new(WebClipboardHost)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        Arc::new(WebClipboard::default())
+    }
+}
 
 /// Boxes [`WebClipboard`] into the Direct-FFI `NvModClipboardHostOps` table.
 pub fn web_clipboard_host_ops(clipboard: Arc<WebClipboard>) -> OwnedHostOps<NvModClipboardHostOps> {

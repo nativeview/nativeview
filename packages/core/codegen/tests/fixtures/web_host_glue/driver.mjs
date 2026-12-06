@@ -52,6 +52,8 @@ console.log(m.take_log().join('\n'));
 // ---- review hardening ----
 ok(m.probe_keep_then_overwrite() === 'Ok(10)', 'host-kept bytes are a copy: ' + m.probe_keep_then_overwrite());
 ok(m.probe_volume(0.1) === 'Ok(0.1)', 'f32 0.1 round-trips: ' + m.probe_volume(0.1));
+ok(m.probe_volume(5) === 'Ok(1.0)', 'the Rust contract transforms arguments before JS: ' + m.probe_volume(5));
+ok(m.probe_config_scale() === 'Ok(3)', 'web_config reaches the factory: ' + m.probe_config_scale());
 ok(m.probe_returns() === 'Ok(7)|Ok("ok")|Ok(None)|Ok(true)', 'well-typed returns: ' + m.probe_returns());
 const probe = globalThis.__nvProbe;
 probe.ret = { count: 300, label: 42, maybe: '1', flag: Promise.resolve(true) };

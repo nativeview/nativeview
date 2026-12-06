@@ -39,6 +39,21 @@ const MOD_STATUS_COMPLETE: [UncoveredModStatus] extends [never] ? true : never =
 void MOD_STATUS_COMPLETE;
 export type ModStatus = (typeof ModStatus)[keyof typeof ModStatus];
 
+/** An `Error` carrying the `ModStatus` a web host failed with. */
+export type HostError = Error & { readonly code: ModStatus };
+
+/**
+ * The runtime `create<Cap>Host(events, rt)` receives (built by `nativeview-hybrid-web`): every
+ * `ModStatus`, `fail(code, message)`, and `fromDomError(err, fallback)` mapping DOM exception
+ * names (`NotAllowedError` / `SecurityError` / `PermissionDeniedError` -> `PermissionDenied`,
+ * `NotFoundError` / `DevicesNotFoundError` -> `NotFound`, `OverconstrainedError` / `TypeError` ->
+ * `InvalidArg`, `NotSupportedError` -> `Unsupported`, `AbortError` -> `Cancelled`, else `fallback`).
+ */
+export type HybridHostRuntime = Readonly<typeof ModStatus> & {
+  fail(code: ModStatus, message: string): HostError;
+  fromDomError(err: unknown, fallback: ModStatus): HostError;
+};
+
 export function isValidModStatus(raw: number): raw is ModStatus {
   return Number.isInteger(raw) && raw >= ModStatus.Codec && raw <= ModStatus.OkNone;
 }

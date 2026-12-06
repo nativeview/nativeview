@@ -8,21 +8,44 @@ use wasm_bindgen::{JsCast, JsValue};
 
 const CODEC: NvModStatus = NvModStatus::Codec;
 
+#[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
+const DOM_STATUS = {
+  NotAllowedError: 'PermissionDenied', SecurityError: 'PermissionDenied', PermissionDeniedError: 'PermissionDenied',
+  NotFoundError: 'NotFound', DevicesNotFoundError: 'NotFound',
+  OverconstrainedError: 'InvalidArg', TypeError: 'InvalidArg',
+  NotSupportedError: 'Unsupported', AbortError: 'Cancelled',
+};
+export function nv_host_runtime(status) {
+  const fail = (code, message) => Object.assign(new Error(message), { code });
+  const fromDomError = (err, fallback) => {
+    const isObj = err !== null && typeof err === 'object';
+    const name = isObj && 'name' in err ? String(err.name) : '';
+    const message = isObj && 'message' in err ? String(err.message) : String(err);
+    const key = DOM_STATUS[name];
+    return fail(key === undefined ? fallback : status[key], name ? name + ': ' + message : message);
+  };
+  return Object.freeze({ ...status, fail, fromDomError });
+}
+")]
+extern "C" {
+    fn nv_host_runtime(status: &JsValue) -> JsValue;
+}
+
 thread_local! {
-    static STATUS: JsValue = {
-        let obj = Object::new();
-        for status in NvModStatus::ALL {
-            let _ = Reflect::set(&obj, &JsValue::from_str(&format!("{status:?}")), &JsValue::from(status.as_i32()));
+    static RUNTIME: JsValue = {
+        let status = Object::new();
+        for s in NvModStatus::ALL {
+            let _ = Reflect::set(&status, &JsValue::from_str(&format!("{s:?}")), &JsValue::from(s.as_i32()));
         }
-        Object::freeze(&obj);
-        obj.into()
+        nv_host_runtime(&status.into())
     };
 }
 
-/// The frozen `{ Ok: 0, ..., Codec: -11 }` object handed to `create<Cap>Host(events, status)`, built
-/// from [`NvModStatus::ALL`] (the JS host never spells a status number).
-pub fn status_object() -> JsValue {
-    STATUS.with(Clone::clone)
+/// The frozen runtime handed to `create<Cap>Host(events, rt)` (`HybridHostRuntime`): every
+/// `ModStatus` from [`NvModStatus::ALL`] (so JS never spells a number), `fail(code, message)`, and
+/// `fromDomError(err, fallback)` mapping DOM exception names to statuses in one place.
+pub fn host_runtime() -> JsValue {
+    RUNTIME.with(Clone::clone)
 }
 
 /// The `NvModStatus` a JS host threw: its numeric `code` when that is a negative status, else

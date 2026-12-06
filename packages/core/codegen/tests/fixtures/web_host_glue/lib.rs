@@ -5,9 +5,35 @@ use nativeview_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend};
 use nativeview_system_env::spec::{SystemEnvBackend, decode_system_env_theme_changed};
 use wasm_bindgen::prelude::*;
 
-nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, "/clipboard_host.js");
+nativeview_clipboard::export_clipboard_web_host!(
+    nativeview_clipboard::spec,
+    "/clipboard_host.js",
+    contract = nativeview_clipboard::ClipboardContract
+);
 nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, "/system_env_host.js");
-glue_fixture::export_probe_web_host!(glue_fixture::spec, "/fixture_host.js");
+glue_fixture::export_probe_web_host!(
+    glue_fixture::spec,
+    "/fixture_host.js",
+    files = ["/fixture_extra.js"],
+    contract = crate::ProbeContract,
+    config = glue_fixture::ProbeConfig { name: "cfg".to_owned(), scale: 3 }
+);
+
+/// Transforming contract: clamps the volume before the JS host sees it.
+pub struct ProbeContract;
+impl glue_fixture::ProbeWebContract for ProbeContract {
+    fn pre_volume<'a>(_surface: nativeview_abi::SurfaceToken, v: f32) -> Result<(f32,), NvModStatus> {
+        Ok((v.clamp(0.0, 1.0),))
+    }
+}
+
+thread_local! {
+    static SUBSCRIPTIONS: std::cell::RefCell<Vec<nativeview_hybrid_web::EventSubscription>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn recording_sink() -> NvDirectEventSink {
+    NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }
+}
 glue_fixture::export_faulty_web_host!(glue_fixture::spec, "/fixture_host.js");
 glue_fixture::export_batcher_web_host!(glue_fixture::spec, "/fixture_host.js");
 
@@ -77,7 +103,9 @@ unsafe extern "C" fn record(
 
 #[wasm_bindgen]
 pub fn env_install() {
-    WebSystemEnvHost::install(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }).expect("install system-env host");
+    WebSystemEnvHost::install().expect("install system-env host");
+    let sub = WebSystemEnvHost::subscribe(recording_sink(), nativeview_abi::SurfaceToken::NULL).expect("subscribe");
+    SUBSCRIPTIONS.with(|s| s.borrow_mut().push(sub));
 }
 
 #[wasm_bindgen]
@@ -143,7 +171,9 @@ fn surface() -> nativeview_abi::SurfaceToken {
 pub fn probe_keep_then_overwrite() -> String {
     use glue_fixture::ProbeBackend;
     let mut buf = vec![1u8, 2, 3, 4];
-    let host = WebProbeHost::install(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }).expect("install probe host");
+    let host = WebProbeHost::install().expect("install probe host");
+    let sub = WebProbeHost::subscribe(recording_sink(), nativeview_abi::SurfaceToken::NULL).expect("subscribe");
+    SUBSCRIPTIONS.with(|s| s.borrow_mut().push(sub));
     host.keep_bytes(surface(), &buf).expect("keep_bytes");
     buf.iter_mut().for_each(|b| *b = 0);
     drop(buf);
@@ -154,6 +184,11 @@ pub fn probe_keep_then_overwrite() -> String {
 #[wasm_bindgen]
 pub fn probe_volume(v: f32) -> String {
     format!("{:?}", glue_fixture::ProbeBackend::volume(&WebProbeHost, surface(), v))
+}
+
+#[wasm_bindgen]
+pub fn probe_config_scale() -> String {
+    format!("{:?}", glue_fixture::ProbeBackend::config_scale(&WebProbeHost, surface()))
 }
 
 #[wasm_bindgen]

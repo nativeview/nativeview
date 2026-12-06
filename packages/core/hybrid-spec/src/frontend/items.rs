@@ -428,6 +428,13 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 ));
             }
             let c_name = args.string("c_name")?;
+            let web_config = args.string("web_config")?;
+            if web_config.is_some() && implementation != HybridImpl::Host {
+                return Err(error_at(
+                    attrs::span(marker),
+                    "`web_config` names the struct handed to a browser host and is only valid on `impl = \"host\"` modules",
+                ));
+            }
             TraitSpec::Module(HybridModuleSpec {
                 name,
                 trait_name,
@@ -436,6 +443,7 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 emit_wire,
                 stateless,
                 surface_scoped,
+                web_config,
                 methods,
                 events,
                 doc,

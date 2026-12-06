@@ -12,7 +12,7 @@ use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectC
 use nativeview_camera::{CameraBackend, box_camera_host_ops};
 use nativeview_camera_web::WebCamera;
 use nativeview_clipboard::ClipboardBackend;
-use nativeview_clipboard_web::{WebClipboard, web_clipboard_host_ops};
+use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
 use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
 use nativeview_haptics::{HapticsBackend, box_haptics_host_ops};
@@ -50,7 +50,7 @@ impl WebHostServices {
         Self::new_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()))
     }
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), Arc::new(WebClipboard::default()), Arc::new(WebSystemEnv::new()))
+        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), web_clipboard(), Arc::new(WebSystemEnv::new()))
     }
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)

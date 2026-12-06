@@ -70,7 +70,13 @@ pub(super) fn emit_struct_converters(out: &mut CodeWriter, name: &str, spec: &Hy
     js.push_str(&format!("export function nv_mk_{s}({}) {{ return {{ {} }}; }}\n", args.join(", "), props.join(", ")));
     let mk: Vec<(String, String)> =
         st.fields.iter().map(|f| mk_param(&f.ty, &rust_ident(&f.name), spec)).collect();
-    let mk_params: Vec<String> = mk.iter().enumerate().map(|(i, (t, _))| format!("a{i}: {t}")).collect();
+    // Bytes are copied into a fresh `Uint8Array` (the default `&[u8]` import is a live view of wasm
+    // memory, which a host keeping the struct would read after Rust freed it).
+    let mk_params: Vec<String> = mk
+        .iter()
+        .enumerate()
+        .map(|(i, (t, _))| if t == "&[u8]" { format!("#[wasm_bindgen(slice = copy)] a{i}: {t}") } else { format!("a{i}: {t}") })
+        .collect();
     externs.push(format!("fn nv_mk_{s}({}) -> JsValue;", mk_params.join(", ")));
 
     let mut slots = 0usize;

@@ -15,7 +15,7 @@ pub mod native;
 
 use std::sync::{Arc, Mutex};
 
-pub use contract::{has_non_empty_text, validate_clipboard_text};
+pub use contract::{has_non_empty_text, validate_clipboard_text, ClipboardContract};
 pub use spec::{
     box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NvModClipboardHostOps,
     NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,

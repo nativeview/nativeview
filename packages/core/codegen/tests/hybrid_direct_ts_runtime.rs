@@ -368,7 +368,13 @@ const createClip: CreateClipboardHost = (events, _status) => {
   return clipHost;
 };
 const createDialog: CreateFileDialogHost = (_events: undefined, _status) => dialogHost;
-assert(createDialog(undefined, _nv.ModStatus).pickFolder(null, 1) === null, 'host interface callable');
+const rt: _nv.HybridHostRuntime = {
+  ..._nv.ModStatus,
+  fail: (code, message) => Object.assign(new Error(message), { code }),
+  fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
+};
+assert(createDialog(undefined, rt).pickFolder(null, 1) === null, 'host interface callable');
+assert(rt.fail(rt.NotFound, 'x').code === _nv.ModStatus.NotFound, 'runtime fail returns the error');
 assert(typeof createTheme === 'function' && typeof createClip === 'function', 'factories typed');
 assert(DialogError.Cancelled === -100 && MotionPreference.Full === 0, 'enums exported');
 

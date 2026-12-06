@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web Host Bindings: Fan-Out Events, Rust Contracts, Extra Modules, Config, Host Runtime (ADR-018)
+
+- **Bytes stay copies** (B1): host extern blocks and struct constructors use `wasm-bindgen`'s `slice = copy` for `&[u8]`, which also drops the extra `Uint8Array::from` crossing. Fixture: bytes a host keeps survive Rust overwriting them.
+- **Events** (B2, adapted from the system-env migration's patch): `nativeview_hybrid_web::EventSinks` is a static, allocation-free fan-out in subscription order that tolerates subscribing or unsubscribing during delivery, with surface routing. `Web<Pascal>Host::subscribe(sink, surface) -> EventSubscription` (RAII) replaces `install(sink)`. The JS events object holds no sink.
+- **Host lifecycle** (M1): `ensure()` creates the page's host if absent and never replaces it; `install()` replaces it. Clipboard's web host is ensured eagerly (`nativeview_clipboard_web::web_clipboard()`), so its DOM listeners run from the start.
+- **Contracts** (M4): `export_*_web_host!(.., contract = T)` runs the generated `<Pascal>WebContract` `pre_<method>` hooks (validate or transform, identity by default) before each JS call. Clipboard's NUL check now runs from `ClipboardContract` in Rust, and its JS copy is gone.
+- **Runtime** (M3): `create<Pascal>Host(events, rt)` gets `HybridHostRuntime`: every `ModStatus`, `fail`, and `fromDomError` with the DOM-name mapping in one place. Clipboard uses it.
+- **Camera asks**: `files = [..]` ships extra host modules beside `host.js`; `web_config = "Struct"` + `config = expr` passes a Rust-built spec struct, typed in TS, as the factory's third argument.
+- **Other**: `Option<&str>` None is `null` (M2); the glue test's target dir is keyed by `xxh64(workspace root)` (M6); the `.pi/land.json` web-host rule covers specs, web leaves, host-ts, hybrid-macros and the fixtures (m9).
+
+---
+
 ## Haptics Web Leaf on Generated Host Bindings (ADR-018)
 
 - `nativeview-haptics-web` is `export_haptics_web_host!` over the `// @ts-check` `web/js/host.js` (frozen `navigator.vibrate` patterns; missing / refusing / throwing Vibration API -> `Unsupported`, unknown discriminant -> `InvalidArg`). `WebHaptics` is `WebHapticsHost` on `wasm32`, the shared `MemoryHaptics` elsewhere; the generated `HapticsBackend` is also the `ServiceSlots` trait, so no bridge or `web_haptics_host_ops`. Deleted: the `inline_js` glue, the Rust pattern tables, the `wasm-bindgen` dependency; `PENDING_MIGRATION` drops haptics.

@@ -94,9 +94,10 @@ pub(crate) fn emit_ts_web_host_interface(
         format!("Hybrid{pascal}Events")
     };
     writeln!(out, "/** The `create{pascal}Host` export of a `{pascal}` web host module. */");
+    let config = m.web_config.as_ref().map_or_else(String::new, |c| format!(", config: {c}"));
     writeln!(
         out,
-        "export type Create{pascal}Host = (events: {events_ty}, status: typeof _nv.ModStatus) => Hybrid{pascal}Host;"
+        "export type Create{pascal}Host = (events: {events_ty}, rt: _nv.HybridHostRuntime{config}) => Hybrid{pascal}Host;"
     );
     writeln!(out);
 }

@@ -1,13 +1,16 @@
 // Mock hosts of the `glue_fixture` spec, driven by `driver.mjs` through `globalThis.__nvProbe`.
-export function createProbeHost(events, status) {
-  const state = { kept: null, ret: {}, events, status };
+import { DEFAULT_COUNT } from './fixture_extra.js';
+
+export function createProbeHost(events, status, config) {
+  const state = { kept: null, ret: {}, events, status, config };
   globalThis.__nvProbe = state;
   const pick = (k, fallback) => (k in state.ret ? state.ret[k] : fallback);
   return {
     keepBytes: (_surface, data) => { state.kept = data; },
     keptSum: () => state.kept.reduce((a, b) => a + b, 0),
     volume: (_surface, v) => v,
-    count: () => pick('count', 7),
+    count: () => pick('count', DEFAULT_COUNT),
+    configScale: () => config.scale,
     label: () => pick('label', 'ok'),
     maybe: () => pick('maybe', null),
     flag: () => pick('flag', true),

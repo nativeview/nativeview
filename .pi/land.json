@@ -22,7 +22,13 @@
     },
     { "match": ["lints/ast-grep/**", "sgconfig.yml"], "run": ["ast-grep test", "ast-grep scan"] },
     {
-      "match": ["packages/modules/*/web/js/**", "packages/core/codegen/src/targets/typescript/**", "packages/core/hybrid-spec/src/rust_emit/direct/host/**", "packages/framework/hybrid-web/**"],
+      "match": [
+        "packages/modules/*/web/js/**", "packages/modules/*/web/src/**", "packages/modules/*/src/spec.rs",
+        "packages/core/codegen/src/targets/typescript/**", "packages/core/hybrid-spec/src/rust_emit/direct/host/**",
+        "packages/core/hybrid-macros/**", "packages/core/host-ts/src/**", "packages/framework/hybrid-web/**",
+        "packages/core/codegen/tests/fixtures/web_host_glue/**", "packages/core/codegen/tests/hybrid_web_host_glue.rs",
+        "packages/core/codegen/tests/web_host_js_typecheck.rs"
+      ],
       "run": ["cargo test --locked -p nativeview-codegen --test web_host_js_typecheck --test hybrid_web_host_glue"]
     },
     {

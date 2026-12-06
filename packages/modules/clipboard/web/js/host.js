@@ -2,7 +2,8 @@
 /**
  * Browser implementation of the `Clipboard` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_clipboard::export_clipboard_web_host!` wasm-bindgen glue. Type-checked
- * against the generated `HybridClipboardHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * against the generated `CreateClipboardHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
+ * Argument validation (NUL bytes) runs in Rust (`ClipboardContract`) before every call.
  *
  * A shadow buffer mirrors the system clipboard: synchronous reads answer from it (browsers only
  * read the clipboard asynchronously, behind a permission), and DOM `copy` / `cut` / `paste`
@@ -10,26 +11,13 @@
  */
 
 /** @typedef {import('../ts/clipboard_hybrid.generated.ts').HybridClipboardHost} HybridClipboardHost */
-/** @typedef {typeof import('@nativeview/host').ModStatus} ModStatusTable */
-
-/**
- * @param {number} code
- * @param {string} message
- */
-function fail(code, message) {
-  return Object.assign(new Error(message), { code });
-}
-
-/** @param {unknown} err */
-function errorName(err) {
-  return err !== null && typeof err === 'object' && 'name' in err ? String(err.name) : '';
-}
+/** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
 /** @implements {HybridClipboardHost} */
 class WebClipboardHost {
-  /** @param {ModStatusTable} status */
-  constructor(status) {
-    this.status = status;
+  /** @param {HybridHostRuntime} rt */
+  constructor(rt) {
+    this.rt = rt;
     /** @type {string | null} */
     this.shadow = null;
     /** @param {Event} e */
@@ -53,46 +41,41 @@ class WebClipboardHost {
 
   /** @param {ClipboardEvent} e */
   onCopyOrCut(e) {
-    const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-    if (data) {
-      this.shadow = data;
-      return;
-    }
-    const el = typeof document !== 'undefined' ? document.activeElement : null;
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      const start = el.selectionStart ?? 0;
-      const end = el.selectionEnd ?? 0;
-      if (end > start) {
-        this.shadow = el.value.slice(start, end);
+    try {
+      const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      if (data) {
+        this.shadow = data;
         return;
       }
+      const el = typeof document !== 'undefined' ? document.activeElement : null;
+      if (el !== null && 'value' in el && typeof el.value === 'string' && 'selectionStart' in el && 'selectionEnd' in el) {
+        const start = Number(el.selectionStart ?? 0);
+        const end = Number(el.selectionEnd ?? 0);
+        if (end > start) {
+          this.shadow = el.value.slice(start, end);
+          return;
+        }
+      }
+      const sel = typeof window.getSelection === 'function' ? String(window.getSelection() ?? '') : '';
+      if (sel) this.shadow = sel;
+    } catch {
+      // A listener must never throw into the page's copy / cut dispatch.
     }
-    const sel = typeof window.getSelection === 'function' ? String(window.getSelection() ?? '') : '';
-    if (sel) this.shadow = sel;
   }
 
   /** @param {ClipboardEvent} e */
   onPaste(e) {
-    const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-    if (data) this.shadow = data;
-  }
-
-  /** @param {string} text */
-  validate(text) {
-    if (text.includes('\0')) throw fail(this.status.InvalidArg, 'clipboard text must not contain NUL bytes');
+    try {
+      const data = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      if (data) this.shadow = data;
+    } catch {
+      // A listener must never throw into the page's paste dispatch.
+    }
   }
 
   /** @returns {Clipboard | null} */
   api() {
     return typeof navigator !== 'undefined' && navigator.clipboard ? navigator.clipboard : null;
-  }
-
-  /** @param {unknown} err */
-  writeError(err) {
-    const name = errorName(err);
-    return name === 'NotAllowedError' || name === 'SecurityError'
-      ? fail(this.status.PermissionDenied, name)
-      : fail(this.status.IoError, name || 'clipboard write failed');
   }
 
   readText() {
@@ -101,7 +84,6 @@ class WebClipboardHost {
 
   /** @param {string} text */
   writeText(text) {
-    this.validate(text);
     this.shadow = text;
     this.api()?.writeText(text).catch(() => {});
   }
@@ -120,14 +102,13 @@ class WebClipboardHost {
     const api = this.api();
     if (api === null || typeof api.readText !== 'function') return this.shadow;
     try {
-      const text = String(await api.readText());
+      const text = String((await api.readText()) ?? '');
       this.shadow = text;
       return text;
     } catch (err) {
-      const name = errorName(err);
-      if (name === 'NotAllowedError' || name === 'SecurityError') throw fail(this.status.PermissionDenied, name);
-      if (this.shadow !== null) return this.shadow;
-      throw fail(this.status.Unsupported, name || 'clipboard read failed');
+      const e = this.rt.fromDomError(err, this.rt.Unsupported);
+      if (e.code === this.rt.PermissionDenied || this.shadow === null) throw e;
+      return this.shadow;
     }
   }
 
@@ -136,7 +117,6 @@ class WebClipboardHost {
    * @param {number} _requestId
    */
   async writeTextAsync(text, _requestId) {
-    this.validate(text);
     const api = this.api();
     if (api === null || typeof api.writeText !== 'function') {
       this.shadow = text;
@@ -146,10 +126,10 @@ class WebClipboardHost {
       await api.writeText(text);
       this.shadow = text;
     } catch (err) {
-      throw this.writeError(err);
+      throw this.rt.fromDomError(err, this.rt.IoError);
     }
   }
 }
 
 /** @type {import('../ts/clipboard_hybrid.generated.ts').CreateClipboardHost} */
-export const createClipboardHost = (_events, status) => new WebClipboardHost(status);
+export const createClipboardHost = (_events, rt) => new WebClipboardHost(rt);

@@ -45,6 +45,7 @@ pub(super) mod keys {
         "wire",
         "stateless",
         "surface_scoped",
+        "web_config",
         "interface_id",
         "c_name",
     ];
