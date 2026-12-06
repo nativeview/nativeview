@@ -2,18 +2,17 @@
 
 use std::hint::black_box;
 
-use nativeview_abi::{SurfaceId, TimestampUs};
+use nativeview_abi::SurfaceId;
 use nativeview_interop::{
-    EnvironmentOverrides, FrameworkKind, GestureCapabilities, InteropError, InteropRuntime,
-    PointerPhase, PointerSample, SurfaceDescriptor, SurfaceEnvironment, SurfaceOrchestrator,
-    ThemeContext,
+    EnvironmentOverrides, FrameworkKind, InteropError, InteropRuntime, SurfaceDescriptor,
+    SurfaceEnvironment, SurfaceOrchestrator, ThemeContext,
 };
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
 
 #[test]
-fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_steady_state() {
+fn surface_orchestrator_lookups_and_reparent_zero_alloc_steady_state() {
     let mut runtime = InteropRuntime::new();
     let mut ids = Vec::with_capacity(8);
     let root = runtime
@@ -29,36 +28,6 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
         parent = child;
     }
     let leaf = *ids.last().unwrap();
-
-    for (i, &sid) in ids.iter().enumerate() {
-        let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
-        if i > 2 {
-            caps.scroll_edges.at_bottom = true;
-        }
-        runtime.gestures.set_capabilities(sid, caps);
-    }
-
-    // Warm one full Down -> Move (delta_y > 0 with at_top == false so leaf claims) -> Up cycle.
-    for (phase, dy, ts) in [
-        (PointerPhase::Down, 0.0, 100),
-        (PointerPhase::Move, 30.0, 200),
-        (PointerPhase::Up, 0.0, 300),
-    ] {
-        let _ = runtime
-            .arbitrate_pointer(
-                leaf,
-                PointerSample {
-                    pointer_id: 1,
-                    phase,
-                    x: 20.0,
-                    y: 100.0 + dy,
-                    delta_x: 0.0,
-                    delta_y: dy,
-                    timestamp_us: TimestampUs(ts),
-                },
-            )
-            .unwrap();
-    }
 
     let mut chain_buf = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
 
@@ -87,63 +56,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
         "SurfaceOrchestrator hot reads must perform 0 heap allocations (saw {read_allocs})"
     );
 
-    // 2. InteropRuntime::arbitrate_pointer on the 8-deep leaf must claim `leaf` with 0 allocations.
-    let (winner, arb_allocs) = count_allocs(|| {
-        let mut last = None;
-        for step in 0..100u64 {
-            let down = runtime
-                .arbitrate_pointer(
-                    black_box(leaf),
-                    black_box(PointerSample {
-                        pointer_id: 1,
-                        phase: PointerPhase::Down,
-                        x: 10.0,
-                        y: 10.0,
-                        delta_x: 0.0,
-                        delta_y: 0.0,
-                        timestamp_us: TimestampUs(step * 1000 + 1),
-                    }),
-                )
-                .unwrap();
-            let mv = runtime
-                .arbitrate_pointer(
-                    black_box(leaf),
-                    black_box(PointerSample {
-                        pointer_id: 1,
-                        phase: PointerPhase::Move,
-                        x: 10.0,
-                        y: 40.0,
-                        delta_x: 0.0,
-                        delta_y: 30.0,
-                        timestamp_us: TimestampUs(step * 1000 + 2),
-                    }),
-                )
-                .unwrap();
-            let up = runtime
-                .arbitrate_pointer(
-                    black_box(leaf),
-                    black_box(PointerSample {
-                        pointer_id: 1,
-                        phase: PointerPhase::Up,
-                        x: 10.0,
-                        y: 40.0,
-                        delta_x: 0.0,
-                        delta_y: 0.0,
-                        timestamp_us: TimestampUs(step * 1000 + 3),
-                    }),
-                )
-                .unwrap();
-            last = mv.winner.or(down.winner).or(up.winner);
-        }
-        last
-    });
-    assert_eq!(winner, Some(leaf));
-    assert_eq!(
-        arb_allocs, 0,
-        "InteropRuntime::arbitrate_pointer on 8-deep leaf must perform 0 heap allocations (saw {arb_allocs})"
-    );
-
-    // 3. Cycle-rejection path in `reparent` must walk ancestors with 0 heap allocations.
+    // 2. Cycle-rejection path in `reparent` must walk ancestors with 0 heap allocations.
     let (reparent_res, reparent_allocs) = count_allocs(|| {
         runtime.reparent_surface(black_box(root), Some(black_box(leaf)))
     });
@@ -167,116 +80,35 @@ fn inline_ancestor_cap_boundary_zero_alloc_at_32_and_heap_fallback_above_32() {
     let root = runtime
         .register_root(FrameworkKind::Flutter, "D0", SurfaceEnvironment::default())
         .unwrap();
-    runtime
-        .gestures
-        .set_capabilities(root, GestureCapabilities::vertical_scroll(FrameworkKind::Nv));
-
     let mut cur = root;
     let mut at_cap = root;
     for depth in 1..(cap + 3) {
         cur = runtime
             .register_child(cur, FrameworkKind::Nv, format!("D{depth}"))
             .unwrap();
-        runtime
-            .gestures
-            .set_capabilities(cur, GestureCapabilities::vertical_scroll(FrameworkKind::Nv));
         if depth == cap - 1 {
             at_cap = cur;
         }
     }
     let beyond_cap = cur;
 
-    // Warm pointer state at depth == INLINE_ANCESTOR_CAP (32).
-    let _ = runtime
-        .arbitrate_pointer(
-            at_cap,
-            PointerSample {
-                pointer_id: 7,
-                phase: PointerPhase::Down,
-                x: 5.0,
-                y: 5.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(1),
-            },
-        )
-        .unwrap();
-    let _ = runtime
-        .arbitrate_pointer(
-            at_cap,
-            PointerSample {
-                pointer_id: 7,
-                phase: PointerPhase::Up,
-                x: 5.0,
-                y: 5.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(2),
-            },
-        )
-        .unwrap();
-
-    // At depth == cap (32): ancestor_chain_into fits inline AND arbitrate_pointer does 0 allocs.
+    // At depth == cap (32): ancestor_chain_into fits inline with 0 allocations.
     let mut buf = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
-    let ((len, move_winner), cap_allocs) = count_allocs(|| {
-        let len = runtime
+    let (len, cap_allocs) = count_allocs(|| {
+        runtime
             .surfaces()
             .ancestor_chain_into(black_box(at_cap), &mut buf)
             .unwrap()
-            .unwrap();
-        let _ = runtime
-            .arbitrate_pointer(
-                black_box(at_cap),
-                black_box(PointerSample {
-                    pointer_id: 7,
-                    phase: PointerPhase::Down,
-                    x: 5.0,
-                    y: 5.0,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
-                    timestamp_us: TimestampUs(10),
-                }),
-            )
-            .unwrap();
-        let mv = runtime
-            .arbitrate_pointer(
-                black_box(at_cap),
-                black_box(PointerSample {
-                    pointer_id: 7,
-                    phase: PointerPhase::Move,
-                    x: 5.0,
-                    y: 35.0,
-                    delta_x: 0.0,
-                    delta_y: 30.0,
-                    timestamp_us: TimestampUs(20),
-                }),
-            )
-            .unwrap();
-        let _ = runtime
-            .arbitrate_pointer(
-                black_box(at_cap),
-                black_box(PointerSample {
-                    pointer_id: 7,
-                    phase: PointerPhase::Up,
-                    x: 5.0,
-                    y: 35.0,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
-                    timestamp_us: TimestampUs(30),
-                }),
-            )
-            .unwrap();
-        (len, mv.winner)
+            .unwrap()
     });
     assert_eq!(len, cap);
-    assert_eq!(move_winner, Some(at_cap));
     assert_eq!(
         cap_allocs, 0,
         "depth == INLINE_ANCESTOR_CAP ({cap}) must stay zero-alloc (saw {cap_allocs})"
     );
 
-    // At depth > cap (35): ancestor_chain_into signals overflow (`Ok(None)`) and arbitrate_pointer
-    // falls back cleanly to heap `ancestor_chain`.
+    // At depth > cap (35): ancestor_chain_into signals overflow (`Ok(None)`); the heap
+    // `ancestor_chain` still answers.
     assert_eq!(
         runtime
             .surfaces()
@@ -288,35 +120,6 @@ fn inline_ancestor_cap_boundary_zero_alloc_at_32_and_heap_fallback_above_32() {
         runtime.surfaces().ancestor_chain(beyond_cap).unwrap().len(),
         cap + 3
     );
-    let _ = runtime
-        .arbitrate_pointer(
-            beyond_cap,
-            PointerSample {
-                pointer_id: 8,
-                phase: PointerPhase::Down,
-                x: 5.0,
-                y: 5.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(40),
-            },
-        )
-        .unwrap();
-    let mv_deep = runtime
-        .arbitrate_pointer(
-            beyond_cap,
-            PointerSample {
-                pointer_id: 8,
-                phase: PointerPhase::Move,
-                x: 5.0,
-                y: 35.0,
-                delta_x: 0.0,
-                delta_y: 30.0,
-                timestamp_us: TimestampUs(50),
-            },
-        )
-        .unwrap();
-    assert_eq!(mv_deep.winner, Some(beyond_cap));
 }
 
 #[test]

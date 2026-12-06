@@ -78,7 +78,7 @@ pub use traits::{
 };
 pub use ui::StudioWorkspaceApp;
 pub use ui::islands::{
-    GestureSimMode, IslandCardState, IslandHostKind, IslandSandboxRuntime, IslandsSnapshot,
+    IslandCardState, IslandHostKind, IslandSandboxRuntime, IslandsSnapshot,
     TOPIC_WORKSPACE_SYNC,
 };
 pub use ui::palette::{

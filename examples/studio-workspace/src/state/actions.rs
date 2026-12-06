@@ -4,9 +4,7 @@
 use nativeview_interop::traits::SizeClass;
 
 use crate::routes::StudioRoute;
-use crate::ui::islands::{
-    GestureSimMode, IslandSandboxRuntime, format_disposition, format_lifecycle,
-};
+use crate::ui::islands::{IslandSandboxRuntime, format_lifecycle};
 use crate::ui::palette::{PaletteHostEffect, execute_palette_action, filter_palette_items};
 
 use super::WorkspaceState;
@@ -535,7 +533,7 @@ impl WorkspaceState {
         self.execute_palette_selected_with_effect().0
     }
 
-    // ---- Multi-Host <Island> Sandbox (real nativeview_interop orchestrator, bus, arbitrator) ----
+    // ---- Multi-Host <Island> Sandbox (real nativeview_interop orchestrator, bus) ----
 
     pub fn toggle_island_lifecycle(&mut self, slug: &str) {
         let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
@@ -596,20 +594,6 @@ impl WorkspaceState {
                 let rx = rt.delivery_count_for(card.surface_id) as u32;
                 card.received_messages = card.received_messages.saturating_add(rx);
             }
-        });
-    }
-
-    pub fn simulate_island_gesture(&mut self, mode: GestureSimMode) {
-        let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
-        let decision = rt.simulate_gesture(mode);
-        let disp_str = format_disposition(decision.innermost_disposition);
-        let reason_str = format!("{:?}", decision.reason);
-        let label = format!("Gesture -> {disp_str}");
-        self.commit_action(label, |s| {
-            s.islands.last_gesture_disposition = disp_str.into();
-            s.islands.last_gesture_winner = decision.winner;
-            s.islands.last_gesture_reason = reason_str;
-            s.islands.last_gesture_cancelled_count = decision.cancelled_surfaces.len();
         });
     }
 }

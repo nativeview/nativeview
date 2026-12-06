@@ -2,7 +2,7 @@
 //!
 //! Enables embedding NV components natively inside any UI framework (React Native Fabric,
 //! Flutter, SwiftUI/UIKit, Jetpack Compose, Web DOM) with unified surface lifecycle,
-//! layout negotiation, gesture arbitration, typed native views, and shared binary channels.
+//! layout negotiation, typed native views, and shared binary channels.
 
 #![cfg_attr(all(doctest, feature = "channel"), doc = include_str!("../README.md"))]
 
@@ -11,8 +11,6 @@ pub mod channel;
 #[cfg(feature = "crdt")]
 pub mod crdt;
 pub mod error;
-#[cfg(feature = "gesture")]
-pub mod gesture;
 #[cfg(feature = "layout")]
 pub mod layout;
 #[cfg(feature = "plugin-host")]
@@ -32,11 +30,6 @@ pub use channel::{
     TOPIC_LOCALE, TOPIC_NAVIGATION, TOPIC_THEME,
 };
 pub use error::InteropError;
-#[cfg(feature = "gesture")]
-pub use gesture::{
-    ArbitrationDecision, ArbitrationReason, GestureArbitrator, GestureCapabilities,
-    GestureDisposition, PointerPhase, PointerSample, ScrollAxes, ScrollEdgeState,
-};
 #[cfg(feature = "layout")]
 pub use layout::{
     BaselineMetrics, IntrinsicSize, LayoutNegotiator, LayoutProposal, LayoutResult,
@@ -80,7 +73,7 @@ pub use traits::{
 pub use nativeview_abi::SurfaceId;
 
 /// Unified facade coordinating [`SurfaceOrchestrator`] and any enabled interop subsystems
-/// so teardown and arbitration stay strictly synchronized with zero leaked subscriptions or locks.
+/// so teardown stays strictly synchronized with zero leaked subscriptions or locks.
 ///
 /// `surfaces` and `plugins` are kept private so every destructive teardown goes exclusively
 /// through [`Self::destroy_surface_cascade`] or [`Self::unload_plugin`].
@@ -88,8 +81,6 @@ pub struct InteropRuntime {
     surfaces: SurfaceOrchestrator,
     #[cfg(feature = "layout")]
     pub layout: LayoutNegotiator,
-    #[cfg(feature = "gesture")]
-    pub gestures: GestureArbitrator,
     #[cfg(feature = "channel")]
     pub channels: NvChannelBus,
     #[cfg(feature = "window")]
@@ -110,8 +101,6 @@ impl InteropRuntime {
             surfaces: SurfaceOrchestrator::new(),
             #[cfg(feature = "layout")]
             layout: LayoutNegotiator::new(),
-            #[cfg(feature = "gesture")]
-            gestures: GestureArbitrator::new(),
             #[cfg(feature = "channel")]
             channels: NvChannelBus::new(),
             #[cfg(feature = "window")]
@@ -320,7 +309,7 @@ impl InteropRuntime {
     }
 
     /// Unloads a plugin and cascades teardown of its surface (and any reparented child surfaces,
-    /// gesture capabilities, layout caches, channel subscriptions, windows, and child plugins).
+    /// layout caches, channel subscriptions, windows, and child plugins).
     #[cfg(feature = "plugin-host")]
     pub fn unload_plugin(&mut self, plugin_id: PluginId) -> Result<PluginMetadata, PluginError> {
         let meta = self.plugins.take_for_unload(plugin_id)?;
@@ -331,27 +320,6 @@ impl InteropRuntime {
             meta.surface_id
         );
         Ok(meta)
-    }
-
-    /// Arbitrates a pointer event starting at `innermost_surface` by resolving its live
-    /// ancestor chain directly from [`SurfaceOrchestrator`].
-    #[cfg(feature = "gesture")]
-    pub fn arbitrate_pointer(
-        &mut self,
-        innermost_surface: SurfaceId,
-        sample: PointerSample,
-    ) -> Result<ArbitrationDecision, InteropError> {
-        let mut stack_chain = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
-        match self
-            .surfaces
-            .ancestor_chain_into(innermost_surface, &mut stack_chain)?
-        {
-            Some(len) => Ok(self.gestures.arbitrate(&stack_chain[..len], sample)),
-            None => {
-                let chain = self.surfaces.ancestor_chain(innermost_surface)?;
-                Ok(self.gestures.arbitrate(&chain, sample))
-            }
-        }
     }
 
     /// Negotiates layout for `surface_id` using its inherited display scale factor,
@@ -378,7 +346,7 @@ impl InteropRuntime {
     }
 
     /// Destroys `surface_id` and its entire subtree in bottom-up order, automatically cleaning up
-    /// gesture capabilities/locks, cached layouts, channel subscriptions, managed windows, and
+    /// cached layouts, channel subscriptions, managed windows, and
     /// mounted plugins BEFORE firing user teardown hooks (so even a panicking hook leaves every
     /// subsystem 100% consistent and every subsequent teardown hook still runs).
     pub fn destroy_surface_cascade(
@@ -387,15 +355,12 @@ impl InteropRuntime {
     ) -> Result<Vec<TeardownRecord>, InteropError> {
         let (torn_down, pending_hooks) = self.surfaces.destroy_surface_parts(surface_id)?;
         #[cfg(any(
-            feature = "gesture",
             feature = "layout",
             feature = "channel",
             feature = "window",
             feature = "plugin-host",
         ))]
         for rec in &torn_down {
-            #[cfg(feature = "gesture")]
-            self.gestures.unregister_surface(rec.surface_id);
             #[cfg(feature = "layout")]
             self.layout.invalidate_surface(rec.surface_id);
             #[cfg(feature = "channel")]

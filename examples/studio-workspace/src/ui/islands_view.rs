@@ -1,14 +1,13 @@
-//! `ActiveView::Islands` view built on shared `nativeview-ui` components (`Card`, `Button`, `Badge`,
-//! `Separator`), separated from `islands.rs` runtime logic. Subscribes to the `islands` domain.
+//! `ActiveView::Islands` view built on shared `nativeview-ui` components (`Card`, `Button`,
+//! `Badge`), separated from `islands.rs` runtime logic. Subscribes to the `islands` domain.
 
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
 use nativeview_ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
 };
 use nativeview_view::{For, View, component, view};
 
-use super::islands::GestureSimMode;
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
 use crate::ui::style::{
@@ -19,26 +18,6 @@ use crate::ui::style::{
 #[component]
 pub(crate) fn IslandsView() -> impl View {
     let store = use_studio();
-
-    let gesture_btn = |mode: GestureSimMode, tid: &'static str, lbl: &'static str| {
-        view! {
-            Button(
-                variant: ButtonVariant::Secondary,
-                size: ButtonSize::Sm,
-                test_id: tid,
-                nv_style: move || {
-                    let s = use_studio_style();
-                    let active = store
-                        .islands
-                        .with(|i| i.snapshot.last_gesture_disposition == mode.label());
-                    s.compact_control(flex_dims(24.0), 2, s.m.pill_radius, Some(active))
-                },
-                on_press: move |()| store.update(|st| st.simulate_island_gesture(mode)),
-            ) {
-                {lbl}
-            }
-        }
-    };
 
     (
         view! {
@@ -57,11 +36,10 @@ pub(crate) fn IslandsView() -> impl View {
                         store.islands.with(|i| {
                             let snap = &i.snapshot;
                             format!(
-                                "Surfaces: {} | Bus: {} tx ({} deliv) | Gesture: {}",
+                                "Surfaces: {} | Bus: {} tx ({} deliv)",
                                 snap.active_surface_count,
                                 snap.bus_broadcast_count,
                                 snap.bus_total_deliveries,
-                                snap.last_gesture_disposition
                             )
                         })
                     },
@@ -70,25 +48,6 @@ pub(crate) fn IslandsView() -> impl View {
                 Text(
                     move || store.islands.with(|i| i.snapshot.last_bus_summary.clone()),
                     style: move || text_style(use_studio_style().t.text.secondary, 10.0),
-                )
-                Separator()
-                Text(
-                    move || {
-                        store.islands.with(|i| {
-                            let snap = &i.snapshot;
-                            let winner = snap
-                                .last_gesture_winner
-                                .map_or_else(|| "None".to_owned(), |id| format!("Surface #{id}"));
-                            format!(
-                                "{} | winner: {winner} | cancelled: {} | {}",
-                                snap.last_gesture_disposition,
-                                snap.last_gesture_cancelled_count,
-                                snap.last_gesture_reason
-                            )
-                        })
-                    },
-                    test_id: "islands-gesture-readout",
-                    style: move || text_style(use_studio_style().t.text.tertiary, 10.0),
                 )
             }
         },
@@ -128,27 +87,6 @@ pub(crate) fn IslandsView() -> impl View {
                 ) {
                     "Bus: Sync Bin"
                 }
-            }
-        },
-        view! {
-            Node(
-                style: move || {
-                    let s = use_studio_style();
-                    TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_shrink(0.0)
-                        .flex_row()
-                        .gap(5.0)
-                        .outline(s.row())
-                },
-            ) {
-                {gesture_btn(GestureSimMode::Claim, "island-gesture-claim", "Claim")}
-                {gesture_btn(
-                    GestureSimMode::PassThrough,
-                    "island-gesture-passthrough",
-                    "PassThrough",
-                )}
-                {gesture_btn(GestureSimMode::DeferToParent, "island-gesture-defer", "Defer")}
             }
         },
         view! {

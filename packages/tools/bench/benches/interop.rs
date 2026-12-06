@@ -3,15 +3,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use nativeview_abi::TimestampUs;
 use nativeview_interop::crdt::{
     NvCrdtDelta, CrdtRecord, CrdtValue, HlcClock, LwwRegister, OpId, OrSet, PeerId, PnCounter,
     RgaList, VersionVector,
 };
 use nativeview_interop::{
-    ChannelPayload, FrameworkKind, GestureCapabilities, InteropRuntime, IntrinsicSize,
-    LayoutProposal, MeasurableSurface, NvChannelBus, PayloadEncoding, PointerPhase, PointerSample,
-    ScrollEdgeState, SizeConstraints, SurfaceEnvironment, SurfaceId,
+    ChannelPayload, FrameworkKind, InteropRuntime, IntrinsicSize, LayoutProposal,
+    MeasurableSurface, NvChannelBus, PayloadEncoding, SizeConstraints, SurfaceEnvironment,
+    SurfaceId,
 };
 
 struct BenchTextSurface {
@@ -68,105 +67,6 @@ fn bench_channel_bus(c: &mut Criterion) {
             });
         });
     }
-
-    group.finish();
-}
-
-fn bench_gesture_arbitration(c: &mut Criterion) {
-    let mut group = c.benchmark_group("interop/gesture_arbitration");
-
-    let mut runtime = InteropRuntime::new();
-    let outer = runtime
-        .register_root(FrameworkKind::Flutter, "OuterList", SurfaceEnvironment::default())
-        .expect("register outer surface");
-    let middle = runtime
-        .register_child(outer, FrameworkKind::Nv, "MiddleCarousel")
-        .expect("register middle surface");
-    let inner = runtime
-        .register_child(middle, FrameworkKind::ReactNativeFabric, "InnerFeed")
-        .expect("register inner surface");
-
-    runtime
-        .gestures
-        .set_capabilities(outer, GestureCapabilities::vertical_scroll(FrameworkKind::Flutter));
-    runtime
-        .gestures
-        .set_capabilities(middle, GestureCapabilities::horizontal_scroll(FrameworkKind::Nv));
-    runtime.gestures.set_capabilities(
-        inner,
-        GestureCapabilities::vertical_scroll(FrameworkKind::ReactNativeFabric),
-    );
-
-    let chain = runtime
-        .surfaces()
-        .ancestor_chain(inner)
-        .expect("resolve ancestor chain");
-
-    group.bench_function("nested_scroll_sequence", |b| {
-        let mut ptr_id = 1u32;
-        b.iter(|| {
-            ptr_id = ptr_id.wrapping_add(1);
-            runtime
-                .gestures
-                .update_scroll_edges(inner, ScrollEdgeState::default());
-            let d1 = runtime.gestures.arbitrate(
-                &chain,
-                PointerSample {
-                    pointer_id: ptr_id,
-                    phase: PointerPhase::Down,
-                    x: 100.0,
-                    y: 200.0,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
-                    timestamp_us: TimestampUs(1_000),
-                },
-            );
-            let d2 = runtime.gestures.arbitrate(
-                &chain,
-                PointerSample {
-                    pointer_id: ptr_id,
-                    phase: PointerPhase::Move,
-                    x: 100.0,
-                    y: 165.0,
-                    delta_x: 0.0,
-                    delta_y: -35.0,
-                    timestamp_us: TimestampUs(2_000),
-                },
-            );
-            runtime.gestures.update_scroll_edges(
-                inner,
-                ScrollEdgeState {
-                    at_bottom: true,
-                    ..Default::default()
-                },
-            );
-            let d3 = runtime.gestures.arbitrate(
-                &chain,
-                PointerSample {
-                    pointer_id: ptr_id,
-                    phase: PointerPhase::Move,
-                    x: 100.0,
-                    y: 130.0,
-                    delta_x: 0.0,
-                    delta_y: -35.0,
-                    timestamp_us: TimestampUs(3_000),
-                },
-            );
-            let d4 = runtime.gestures.arbitrate(
-                &chain,
-                PointerSample {
-                    pointer_id: ptr_id,
-                    phase: PointerPhase::Up,
-                    x: 100.0,
-                    y: 130.0,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
-                    timestamp_us: TimestampUs(4_000),
-                },
-            );
-            black_box((d1.winner, d2.winner, d3.winner, d4.reason))
-        });
-    });
 
     group.finish();
 }
@@ -343,7 +243,6 @@ fn bench_crdt_delta_merge(c: &mut Criterion) {
 criterion_group!(
     interop_benches,
     bench_channel_bus,
-    bench_gesture_arbitration,
     bench_intrinsic_layout_negotiation,
     bench_crdt_delta_encode,
     bench_crdt_delta_merge

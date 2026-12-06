@@ -16,7 +16,6 @@ default = [
     "traits",
     "window",
     "plugin-host",
-    "gesture",
     "channel",
     "layout",
     "reconcile",
@@ -25,7 +24,6 @@ crdt = []
 traits = []
 window = []
 plugin-host = ["nativeview-engine/dynamic-loader"]
-gesture = []
 channel = []
 layout = []
 reconcile = []
@@ -49,7 +47,7 @@ criterion = { workspace = true }
 [[bench]]
 name = "interop_bench"
 harness = false
-required-features = ["gesture", "channel"]
+required-features = ["channel"]
 
 [[bench]]
 name = "flyout_bench"
@@ -78,7 +76,6 @@ required-features = ["window"]
 
 [[test]]
 name = "zero_alloc"
-required-features = ["gesture"]
 
 [[test]]
 name = "reactive_traits"

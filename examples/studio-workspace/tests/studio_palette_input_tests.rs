@@ -541,7 +541,7 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
 }
 
 #[test]
-fn islands_multi_host_sandbox_orchestrator_bus_and_gesture_arbitration() {
+fn islands_multi_host_sandbox_orchestrator_and_bus() {
     let mut h = MultiBackendHarness::new(960.0, 640.0);
 
     h.press("nav-islands");
@@ -577,21 +577,8 @@ fn islands_multi_host_sandbox_orchestrator_bus_and_gesture_arbitration() {
     assert!(h.ascii().contains("Bus: 2 tx (8 deliv)"));
     assert!(h.ascii().contains("Bus rx: 2"));
 
-    h.press("island-gesture-claim");
-    assert!(h.ascii().contains("ScrollAxisClaimed"));
-    assert!(h.ascii().contains("Gesture -> Claim"));
-
-    h.press("island-gesture-passthrough");
-    assert!(h.ascii().contains("OrthogonalAxisPassThrough"));
-    assert!(h.ascii().contains("Gesture -> PassThrough"));
-
-    h.press("island-gesture-defer");
-    assert!(h.ascii().contains("ScrollBoundaryDeferredToParent"));
-    assert!(h.ascii().contains("cancelled: 1"));
-    assert!(h.ascii().contains("Gesture -> DeferToParent"));
-
     h.press("tt-undo");
-    assert!(h.ascii().contains("OrthogonalAxisPassThrough"));
+    assert!(h.ascii().contains("Bus: 1 tx (4 deliv)"));
 
     let mut h640 = MultiBackendHarness::new(640.0, 420.0);
     h640.press("nav-islands");

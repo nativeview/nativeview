@@ -1,12 +1,12 @@
 # `nativeview-interop`
 
-Universal framework-compatibility orchestration layer (`packages/core/interop`, **Core Interop layer**) providing typed channels, gesture arbitration, intrinsic layout negotiation, multi-window sync, plugin hosting, and local-first CRDT reconciliation.
+Universal framework-compatibility orchestration layer (`packages/core/interop`, **Core Interop layer**) providing typed channels, intrinsic layout negotiation, multi-window sync, plugin hosting, and local-first CRDT reconciliation.
 
 ## Key Public API
 
 - `InteropRuntime`, `InteropError`, `surface`, `window`
 - `channel::{NvChannelBus, ChannelId, ChannelMessage, CHANNEL_ID_NAVIGATION, CHANNEL_ID_THEME}`
-- `gesture::{GestureArbitrator, ArbitrationDecision}`, `layout::{LayoutNegotiator, SizeConstraints}`, `plugin_host::NvPluginHost`, `crdt`
+- `layout::{LayoutNegotiator, SizeConstraints}`, `plugin_host::NvPluginHost`, `crdt`
 
 ```rust
 use nativeview_interop::{ChannelId, NvChannelBus};

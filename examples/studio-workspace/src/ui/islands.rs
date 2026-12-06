@@ -1,17 +1,16 @@
 //! Live Multi-Surface Orchestration Sandbox view (`ActiveView::Islands`).
 //!
-//! Backed directly by `nativeview_interop::{SurfaceOrchestrator, NvChannelBus, GestureArbitrator}`
-//! showcasing surface lifecycle transitions, binary `NvChannelBus` broadcasts, and
-//! cross-surface `GestureArbitrator` claim / pass-through / defer-to-parent simulation.
+//! Backed directly by `nativeview_interop::{SurfaceOrchestrator, NvChannelBus}` showcasing
+//! surface lifecycle transitions and binary `NvChannelBus` broadcasts. Pointer input inside the
+//! islands goes through the core pointer stage (`RAW_POINTER` resolution, W3C capture).
 
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::SurfaceId;
 use nativeview_interop::{
-    ArbitrationDecision, ArbitrationReason, ChannelPayload, ColorScheme, ContrastLevel,
-    FrameworkKind, GestureArbitrator, GestureCapabilities, GestureDisposition, InteropError,
-    LifecycleState, NvChannelBus, PointerPhase, PointerSample, ScrollEdgeState, SurfaceDescriptor,
-    SurfaceEnvironment, SurfaceOrchestrator, TOPIC_THEME, ThemeContext,
+    ChannelPayload, ColorScheme, ContrastLevel, FrameworkKind, InteropError, LifecycleState,
+    NvChannelBus, SurfaceDescriptor, SurfaceEnvironment, SurfaceOrchestrator, TOPIC_THEME,
+    ThemeContext,
 };
 use serde::{Deserialize, Serialize};
 
@@ -57,23 +56,6 @@ impl IslandHostKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum GestureSimMode {
-    Claim,
-    PassThrough,
-    DeferToParent,
-}
-
-impl GestureSimMode {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Claim => "Claim",
-            Self::PassThrough => "PassThrough",
-            Self::DeferToParent => "DeferToParent",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IslandCardState {
     pub slug: String,
@@ -95,10 +77,6 @@ pub struct IslandsSnapshot {
     pub bus_broadcast_count: u32,
     pub bus_total_deliveries: u32,
     pub last_bus_summary: String,
-    pub last_gesture_disposition: String,
-    pub last_gesture_winner: Option<SurfaceId>,
-    pub last_gesture_reason: String,
-    pub last_gesture_cancelled_count: usize,
 }
 
 impl Default for IslandsSnapshot {
@@ -109,12 +87,10 @@ impl Default for IslandsSnapshot {
 
 type DeliveryLogEntry = (SurfaceId, String, u64, usize);
 
-/// Multi-surface orchestration runtime coordinating `SurfaceOrchestrator`,
-/// `NvChannelBus`, and `GestureArbitrator`.
+/// Multi-surface orchestration runtime coordinating `SurfaceOrchestrator` and `NvChannelBus`.
 pub struct IslandSandboxRuntime {
     pub orchestrator: SurfaceOrchestrator,
     pub bus: NvChannelBus,
-    pub arbitrator: GestureArbitrator,
     pub root_id: SurfaceId,
     pub rail_id: SurfaceId,
     pub islands: Vec<(IslandHostKind, SurfaceId, &'static str)>,
@@ -128,14 +104,13 @@ const fn accent_rgba(accent: AccentTheme) -> u32 {
 }
 
 impl IslandSandboxRuntime {
-    /// Boots the orchestrator, bus and arbitrator, registering the root, rail and island surfaces.
+    /// Boots the orchestrator and bus, registering the root, rail and island surfaces.
     ///
     /// # Errors
     /// Propagates any orchestrator / bus registration failure.
     pub fn new() -> Result<Self, InteropError> {
         let mut orchestrator = SurfaceOrchestrator::new();
         let mut bus = NvChannelBus::new();
-        let mut arbitrator = GestureArbitrator::new();
         let delivery_log = Arc::new(Mutex::new(Vec::<DeliveryLogEntry>::new()));
 
         let root_env = SurfaceEnvironment {
@@ -157,62 +132,39 @@ impl IslandSandboxRuntime {
             "AetherIslandHorizontalRail",
         )?;
 
-        arbitrator.set_capabilities(
-            root_id,
-            GestureCapabilities::vertical_scroll(FrameworkKind::Nv),
-        );
-        arbitrator.set_capabilities(
-            rail_id,
-            GestureCapabilities::horizontal_scroll(FrameworkKind::Nv),
-        );
-
-        let specs: Vec<(
-            IslandHostKind,
-            FrameworkKind,
-            &str,
-            &'static str,
-            GestureCapabilities,
-        )> = vec![
+        let specs: [(IslandHostKind, FrameworkKind, &str, &'static str); 4] = [
             (
                 IslandHostKind::ReactNative,
                 FrameworkKind::ReactNativeFabric,
                 "RNLiveMapView",
                 "LazyOnVisible",
-                GestureCapabilities::vertical_scroll(FrameworkKind::ReactNativeFabric),
             ),
             (
                 IslandHostKind::Flutter,
                 FrameworkKind::Flutter,
                 "RevenueSparkChart",
                 "LazyOnVisible",
-                GestureCapabilities::horizontal_scroll(FrameworkKind::Flutter),
             ),
             (
                 IslandHostKind::SwiftUI,
                 FrameworkKind::SwiftUI,
                 "ApplePayCheckoutCard",
                 "OnFirstInteraction",
-                GestureCapabilities {
-                    framework: FrameworkKind::SwiftUI,
-                    ..GestureCapabilities::default()
-                },
             ),
             (
                 IslandHostKind::JetpackCompose,
                 FrameworkKind::JetpackCompose,
                 "MediaPlayerSheet",
                 "EagerOnCreate",
-                GestureCapabilities::vertical_scroll(FrameworkKind::JetpackCompose),
             ),
         ];
 
         let _ = bus.ensure_channel(TOPIC_WORKSPACE_SYNC);
 
         let mut islands = Vec::with_capacity(specs.len());
-        for (host, framework, name, policy, caps) in specs {
+        for (host, framework, name, policy) in specs {
             let sid = orchestrator
                 .register_surface(SurfaceDescriptor::new(framework, name).with_parent(rail_id))?;
-            arbitrator.set_capabilities(sid, caps);
 
             for topic in [TOPIC_THEME, TOPIC_WORKSPACE_SYNC] {
                 let log_ref = Arc::clone(&delivery_log);
@@ -239,7 +191,6 @@ impl IslandSandboxRuntime {
         Ok(Self {
             orchestrator,
             bus,
-            arbitrator,
             root_id,
             rail_id,
             islands,
@@ -249,12 +200,11 @@ impl IslandSandboxRuntime {
 
     /// [`Self::new`], or where it cannot boot a runtime with no registered surfaces anchored at
     /// `root_id` / `rail_id`: every lookup misses, so toggles are no-ops, broadcasts reach nobody,
-    /// gestures find no surface, and the snapshot lists no cards.
+    /// and the snapshot lists no cards.
     fn boot(root_id: SurfaceId, rail_id: SurfaceId) -> Self {
         Self::new().unwrap_or_else(|_| Self {
             orchestrator: SurfaceOrchestrator::new(),
             bus: NvChannelBus::new(),
-            arbitrator: GestureArbitrator::new(),
             root_id,
             rail_id,
             islands: Vec::new(),
@@ -273,7 +223,6 @@ impl IslandSandboxRuntime {
                 if target == LifecycleState::Destroyed {
                     let _ = rt.orchestrator.destroy_surface(sid);
                     rt.bus.unsubscribe_surface(sid);
-                    rt.arbitrator.unregister_surface(sid);
                 } else if rt
                     .orchestrator
                     .get(sid)
@@ -291,10 +240,6 @@ impl IslandSandboxRuntime {
             .iter()
             .find(|(h, _, _)| h.slug() == slug)
             .map(|(_, sid, _)| *sid)
-    }
-
-    pub fn rn_surface_id(&self) -> Option<SurfaceId> {
-        self.surface_id_for_slug(IslandHostKind::ReactNative.slug())
     }
 
     pub fn initial_snapshot(&self) -> IslandsSnapshot {
@@ -333,10 +278,6 @@ impl IslandSandboxRuntime {
             bus_broadcast_count: 0,
             bus_total_deliveries: 0,
             last_bus_summary: format!("Bus idle ({live_islands} islands subscribed)"),
-            last_gesture_disposition: "Idle".into(),
-            last_gesture_winner: None,
-            last_gesture_reason: "Tap Claim / PassThrough / Defer".into(),
-            last_gesture_cancelled_count: 0,
         }
     }
 
@@ -388,88 +329,6 @@ impl IslandSandboxRuntime {
             .unwrap_or(0)
     }
 
-    /// Runs a real pointer arbitration sequence (`Down -> Move -> Up`) on the React Native
-    /// island ancestor chain `[rn_island, horizontal_rail, root_nv]` via `GestureArbitrator`.
-    pub fn simulate_gesture(&mut self, mode: GestureSimMode) -> ArbitrationDecision {
-        // No React Native island (detached runtime) or destroyed island => `NoEligibleSurface`.
-        let Some(rn_id) = self.rn_surface_id() else {
-            return ArbitrationDecision {
-                innermost_disposition: GestureDisposition::PassThrough,
-                winner: None,
-                cancelled_surfaces: Vec::new(),
-                reason: ArbitrationReason::NoEligibleSurface,
-            };
-        };
-        let Ok(chain) = self.orchestrator.ancestor_chain(rn_id) else {
-            return ArbitrationDecision {
-                innermost_disposition: GestureDisposition::PassThrough,
-                winner: None,
-                cancelled_surfaces: Vec::new(),
-                reason: ArbitrationReason::NoEligibleSurface,
-            };
-        };
-
-        let edges = match mode {
-            GestureSimMode::DeferToParent => ScrollEdgeState {
-                at_bottom: true,
-                ..Default::default()
-            },
-            GestureSimMode::Claim | GestureSimMode::PassThrough => ScrollEdgeState::default(),
-        };
-        self.arbitrator.update_scroll_edges(rn_id, edges);
-
-        let pointer_id = match mode {
-            GestureSimMode::Claim => 101,
-            GestureSimMode::PassThrough => 102,
-            GestureSimMode::DeferToParent => 103,
-        };
-        let (dx, dy) = match mode {
-            GestureSimMode::Claim | GestureSimMode::DeferToParent => (0.0, -32.0),
-            GestureSimMode::PassThrough => (-42.0, 2.0),
-        };
-
-        let _down = self.arbitrator.arbitrate(
-            &chain,
-            PointerSample {
-                pointer_id,
-                phase: PointerPhase::Down,
-                x: 120.0,
-                y: 220.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: nativeview_abi::TimestampUs(1_000),
-            },
-        );
-
-        let decision = self.arbitrator.arbitrate(
-            &chain,
-            PointerSample {
-                pointer_id,
-                phase: PointerPhase::Move,
-                x: 120.0 + dx,
-                y: 220.0 + dy,
-                delta_x: dx,
-                delta_y: dy,
-                timestamp_us: nativeview_abi::TimestampUs(2_000),
-            },
-        );
-
-        let _up = self.arbitrator.arbitrate(
-            &chain,
-            PointerSample {
-                pointer_id,
-                phase: PointerPhase::Up,
-                x: 120.0 + dx,
-                y: 220.0 + dy,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: nativeview_abi::TimestampUs(3_000),
-            },
-        );
-
-        decision
-    }
-
     pub fn delivery_count_for(&self, sid: SurfaceId) -> usize {
         self.delivery_log
             .lock()
@@ -493,14 +352,6 @@ fn parse_lifecycle(raw: &str) -> LifecycleState {
         "Paused" => LifecycleState::Paused,
         "Destroyed" => LifecycleState::Destroyed,
         _ => LifecycleState::Mounted,
-    }
-}
-
-pub fn format_disposition(d: GestureDisposition) -> &'static str {
-    match d {
-        GestureDisposition::Claim => "Claim",
-        GestureDisposition::PassThrough => "PassThrough",
-        GestureDisposition::DeferToParent => "DeferToParent",
     }
 }
 
@@ -530,17 +381,5 @@ mod tests {
         assert_eq!(flutter_card.lifecycle, "Destroyed");
         assert_eq!(flutter_card.component_name, "RevenueSparkChart");
         assert!(rt.toggle_island_lifecycle("rn").is_none());
-
-        for mode in [
-            GestureSimMode::Claim,
-            GestureSimMode::PassThrough,
-            GestureSimMode::DeferToParent,
-        ] {
-            let decision = rt.simulate_gesture(mode);
-            assert_eq!(decision.innermost_disposition, GestureDisposition::PassThrough);
-            assert_eq!(decision.winner, None);
-            assert!(decision.cancelled_surfaces.is_empty());
-            assert_eq!(decision.reason, ArbitrationReason::NoEligibleSurface);
-        }
     }
 }

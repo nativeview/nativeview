@@ -48,7 +48,6 @@ All numbers below are real measured medians from `benchmarks/baseline.json` reco
 | `backend_skia/display_list_1000_nodes` / `rasterize_1000_nodes_393x852` | **961.7 µs** / **982.0 µs** | Full 1,000-node frame |
 | `backend_web/incremental_dom_patch_10_nodes` | **1.22 µs** | Keyed DOM mutation batch |
 | `backend_web/render_html_100_rows` / `500_rows` | **12.45 µs** / **65.05 µs** | Semantic HTML5 SSR |
-| `interop/gesture_arbitration/nested_scroll_sequence` | **64.51 ns** | Zero-alloc ancestor chain arbitration |
 | `interop/channel_bus/publish_subscribers/1` / `8` / `64` | **47.5 ns** / **66.7 ns** / **385.8 ns** | `NvChannelBus` binary fan-out |
 | **Studio WASM bundle size (`wasm-release` + `wasm-opt -Oz`)** | **285.8 KiB gzipped** | `hosts/web-shell/build.sh` |
 | **Frame-0 `NV02` boot + live Taffy layout (1,000 nodes)** | **< 2 ms** | Cold replica + page-cached `frame0.nv02` read, O(1) allocs |

@@ -63,8 +63,8 @@ impl Default for SurfaceOrchestrator {
 }
 
 impl SurfaceOrchestrator {
-    /// Stack buffer capacity used by [`Self::ancestor_chain_into`] and `GestureArbitrator`'s
-    /// inline surface chain for zero-allocation pointer arbitration across realistic nesting depths.
+    /// Stack buffer capacity used by [`Self::ancestor_chain_into`] for zero-allocation ancestor
+    /// walks across realistic nesting depths.
     pub const INLINE_ANCESTOR_CAP: usize = 32;
 
     pub fn new() -> Self {

@@ -1,6 +1,6 @@
 ---
 title: "Universal Interop & Islands"
-description: "SurfaceOrchestrator, LayoutNegotiator, GestureArbitrator, NvChannelBus, panic-isolated NvPluginHost, and opt-in foreign framework Island RenderHandoff."
+description: "SurfaceOrchestrator, LayoutNegotiator, NvChannelBus, panic-isolated NvPluginHost, and opt-in foreign framework Island RenderHandoff."
 order: 2
 ---
 
@@ -14,7 +14,6 @@ order: 2
 pub struct InteropRuntime {
     surfaces: SurfaceOrchestrator, // accessed via `surfaces()` & lifecycle/env/cascade methods
     pub layout: LayoutNegotiator,
-    pub gestures: GestureArbitrator,
     pub channels: NvChannelBus,
     pub windows: WindowManager,
     plugins: NvPluginHost,        // accessed via `plugins()`, `plugin_mut()`, & register/unload methods
@@ -23,7 +22,7 @@ pub struct InteropRuntime {
 
 ### 1. `SurfaceOrchestrator`
 
-Tracks the full parent/child tree of nested surfaces across heterogeneous `FrameworkKind`s (NV, React Native, Flutter, SwiftUI, Compose, Web), manages `LifecycleState` transitions, propagates `SurfaceEnvironment` (`ColorScheme`, `ThemeContext`, `SafeAreaInsets`, `scale_factor`) with subtree `EnvironmentOverrides`, and performs atomic bottom-up cascading teardown (`destroy_surface_cascade`) so gesture locks, cached layouts, and channel subscriptions never leak.
+Tracks the full parent/child tree of nested surfaces across heterogeneous `FrameworkKind`s (NV, React Native, Flutter, SwiftUI, Compose, Web), manages `LifecycleState` transitions, propagates `SurfaceEnvironment` (`ColorScheme`, `ThemeContext`, `SafeAreaInsets`, `scale_factor`) with subtree `EnvironmentOverrides`, and performs atomic bottom-up cascading teardown (`destroy_surface_cascade`) so cached layouts and channel subscriptions never leak.
 
 ### 2. `LayoutNegotiator`
 
@@ -32,15 +31,11 @@ Negotiates intrinsic sizing (`SizeConstraints` → `LayoutResult` + `BaselineMet
 - **Cached hit:** **30.13 ns** (`rust::interop/intrinsic_layout/cached_hit`)
 - **Uncached measure & snap:** **72.69 ns** (`rust::interop/intrinsic_layout/uncached_measure_and_snap`)
 
-### 3. `GestureArbitrator`
+Pointer ownership across surfaces is not an interop concern: every host feeds raw pointer samples
+into the core pointer stage (multi-pointer `PointerTable`, W3C pointer capture), see
+`docs/design/pluggable-engines.md` §7.
 
-Resolves nested scroll and pointer ownership across mixed-framework ancestor chains (`SurfaceOrchestrator::ancestor_chain`) with zero heap allocations using inline `SurfaceChain` and `FastU32Map`:
-
-- Tracks `GestureCapabilities`, `ScrollAxes`, and `ScrollEdgeState` (so an inner Flutter or RN list at its top/bottom scroll boundary cleanly hands off overscroll to an outer NV `ScrollView`).
-- Evaluates `PointerSample` (`PointerPhase`) into `ArbitrationDecision` (`GestureDisposition::Claim | PassThrough | DeferToParent` + `ArbitrationReason`).
-- **Measured nested scroll sequence:** **64.51 ns** (`rust::interop/gesture_arbitration/nested_scroll_sequence`).
-
-### 4. `NvChannelBus`
+### 3. `NvChannelBus`
 
 Binary pub/sub and retained shared-state bus connecting Rust surfaces and native hosts (`ChannelId`, `ChannelMessage`, `ChannelPayload`, `PayloadEncoding::{Binary, Text}`). Built-in retained channels:
 

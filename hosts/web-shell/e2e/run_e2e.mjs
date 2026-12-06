@@ -1037,17 +1037,7 @@ async function main() {
       "Islands NvChannelBus theme broadcast recorded",
       () => (document.querySelector('[data-testid="islands-summary"]')?.innerText || "").includes("Bus: 1 tx")
     );
-    await clickElement(
-      cdp,
-      `document.querySelector('[data-testid="island-gesture-claim"]')`,
-      "island-gesture-claim"
-    );
-    await waitForCondition(
-      cdp,
-      "Islands GestureArbitrator Claim recorded",
-      () => (document.querySelector('[data-testid="islands-gesture-readout"]')?.innerText || "").includes("Claim | winner:")
-    );
-    console.log("    PASS Islands view (NvChannelBus broadcast + GestureArbitrator Claim)");
+    console.log("    PASS Islands view (NvChannelBus broadcast)");
 
     // 1h. 100k Stream view jump #50k and #99,999
     await clickElement(cdp, `document.querySelector('[data-testid="nav-stream"]')`, "nav-stream");

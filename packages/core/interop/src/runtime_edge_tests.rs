@@ -1,8 +1,5 @@
 use std::collections::BTreeMap;
 
-#[cfg(any(feature = "gesture", feature = "channel"))]
-use nativeview_abi::TimestampUs;
-
 use super::*;
 
 #[cfg(feature = "layout")]
@@ -107,116 +104,6 @@ fn intrinsic_layout_negotiation_clamping_caching_and_invalidation() {
         .negotiate_layout(surf_id, &text, constrained)
         .unwrap();
     assert_eq!(runtime.layout.cache_misses(), misses_before + 2);
-}
-
-#[cfg(feature = "gesture")]
-#[test]
-fn gesture_edge_cases_slop_local_overscroll_multitouch_and_teardown() {
-    let mut runtime = InteropRuntime::new();
-    let outer = runtime
-        .surfaces
-        .register_root(FrameworkKind::SwiftUI, "Outer", SurfaceEnvironment::default())
-        .unwrap();
-    let inner = runtime
-        .surfaces
-        .register_child(outer, FrameworkKind::Nv, "Inner")
-        .unwrap();
-
-    let mut inner_caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
-    inner_caps.nested_scroll_enabled = false;
-    inner_caps.scroll_edges.at_top = true;
-    runtime
-        .gestures
-        .set_capabilities(outer, GestureCapabilities::vertical_scroll(FrameworkKind::SwiftUI));
-    runtime.gestures.set_capabilities(inner, inner_caps);
-
-    // Down + tiny move below 8px touch slop stays within touch slop.
-    runtime
-        .arbitrate_pointer(
-            inner,
-            PointerSample {
-                pointer_id: 10,
-                phase: PointerPhase::Down,
-                x: 50.0,
-                y: 50.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(100),
-            },
-        )
-        .unwrap();
-    let tiny = runtime
-        .arbitrate_pointer(
-            inner,
-            PointerSample {
-                pointer_id: 10,
-                phase: PointerPhase::Move,
-                x: 50.0,
-                y: 53.0,
-                delta_x: 0.0,
-                delta_y: 3.0,
-                timestamp_us: TimestampUs(200),
-            },
-        )
-        .unwrap();
-    assert_eq!(tiny.reason, ArbitrationReason::WithinTouchSlop);
-
-    // Dragging down at top edge with nested_scroll_enabled=false consumes locally (overscroll bounce).
-    let local_bounce = runtime
-        .arbitrate_pointer(
-            inner,
-            PointerSample {
-                pointer_id: 10,
-                phase: PointerPhase::Move,
-                x: 50.0,
-                y: 80.0,
-                delta_x: 0.0,
-                delta_y: 27.0,
-                timestamp_us: TimestampUs(300),
-            },
-        )
-        .unwrap();
-    assert_eq!(local_bounce.innermost_disposition, GestureDisposition::Claim);
-    assert_eq!(local_bounce.winner, Some(inner));
-    assert_eq!(
-        local_bounce.reason,
-        ArbitrationReason::ScrollBoundaryConsumedLocally
-    );
-
-    // Second simultaneous pointer tracks independently.
-    runtime
-        .arbitrate_pointer(
-            outer,
-            PointerSample {
-                pointer_id: 11,
-                phase: PointerPhase::Down,
-                x: 10.0,
-                y: 10.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(350),
-            },
-        )
-        .unwrap();
-    assert_eq!(runtime.gestures.active_pointer_count(), 2);
-
-    // Destroying inner surface mid-gesture removes its gesture state cleanly.
-    runtime.destroy_surface_cascade(inner).unwrap();
-    let end_outer = runtime
-        .arbitrate_pointer(
-            outer,
-            PointerSample {
-                pointer_id: 11,
-                phase: PointerPhase::Up,
-                x: 10.0,
-                y: 10.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
-                timestamp_us: TimestampUs(400),
-            },
-        )
-        .unwrap();
-    assert_eq!(end_outer.reason, ArbitrationReason::PointerEnded);
 }
 
 #[cfg(feature = "layout")]
@@ -409,22 +296,6 @@ fn surface_orchestrator_and_runtime_reject_stale_and_null_handles_on_every_metho
         );
         assert_eq!(
             runtime.destroy_surface_cascade(stale),
-            Err(InteropError::SurfaceNotFound(stale))
-        );
-        #[cfg(feature = "gesture")]
-        assert_eq!(
-            runtime.arbitrate_pointer(
-                stale,
-                PointerSample {
-                    pointer_id: 1,
-                    phase: PointerPhase::Down,
-                    x: 1.0,
-                    y: 1.0,
-                    delta_x: 0.0,
-                    delta_y: 0.0,
-                    timestamp_us: TimestampUs(10),
-                }
-            ),
             Err(InteropError::SurfaceNotFound(stale))
         );
         #[cfg(feature = "layout")]

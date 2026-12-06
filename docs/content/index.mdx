@@ -28,7 +28,6 @@ Measured on Apple Silicon (`arm64`, `Darwin`, 20 cores) from `benchmarks/baselin
 | `nv_get_interface` lookup / render slice | **0.98 ns / 1.33 ns** | Panic-safe `extern "C"` dispatch |
 | `EventRing` decode (256 events) | **5.10 µs** | Direct typed-memory ring, zero JSON |
 | `NvValueRef` nested field read | **17.09 ns** | Zero-copy borrow from C++ bump arena |
-| `GestureArbitrator` nested scroll | **64.51 ns** | Inline `SurfaceChain` + `FastU32Map` |
 | `CommandBuffer` encode / streaming decode (1,000 nodes) | **21.17 µs / 18.05 µs** | ~4.7 GiB/s zero-alloc `CommandRef` |
 | `view!` Tier-1 hot-patch diff (5,000-line file) | **~4.7 ms** | `nv dev` classify + binary `RowPatch` lowering |
 | Web HTML5 SSR (100 / 500 rows) | **12.45 µs / 65.05 µs** | Studio WASM bundle: **285.8 KiB gzipped** |

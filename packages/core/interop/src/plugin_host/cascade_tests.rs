@@ -39,28 +39,6 @@ fn unload_plugin_cascades_subsystems_and_child_plugins() {
     let child_sid = runtime.plugins().get(child_pid).unwrap().surface_id();
 
     runtime.reparent_surface(child_sid, Some(parent_sid)).unwrap();
-    #[cfg(feature = "gesture")]
-    {
-        runtime.gestures.set_capabilities(
-            parent_sid,
-            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nv),
-        );
-        runtime.gestures.set_capabilities(
-            child_sid,
-            crate::GestureCapabilities::vertical_scroll(crate::FrameworkKind::Nv),
-        );
-        let down = crate::PointerSample {
-            pointer_id: 7,
-            phase: crate::PointerPhase::Down,
-            x: 10.0,
-            y: 10.0,
-            delta_x: 0.0,
-            delta_y: 0.0,
-            timestamp_us: nativeview_abi::TimestampUs(100),
-        };
-        let _ = runtime.arbitrate_pointer(child_sid, down).unwrap();
-        assert_eq!(runtime.gestures.active_pointer_count(), 1);
-    }
     #[cfg(feature = "channel")]
     {
         let _ = runtime
@@ -80,12 +58,6 @@ fn unload_plugin_cascades_subsystems_and_child_plugins() {
     assert_eq!(runtime.surfaces().active_count(), 0);
     assert!(runtime.plugins().find_by_surface(parent_sid).is_none());
     assert!(runtime.plugins().find_by_surface(child_sid).is_none());
-    #[cfg(feature = "gesture")]
-    {
-        assert_eq!(runtime.gestures.active_pointer_count(), 0);
-        assert!(!runtime.gestures.has_surface_state(parent_sid));
-        assert!(!runtime.gestures.has_surface_state(child_sid));
-    }
     #[cfg(feature = "channel")]
     assert_eq!(runtime.channels.subscriber_count("plugin.topic"), 0);
 }
@@ -225,7 +197,7 @@ fn destroy_surface_cascade_survives_panicking_leaf_hook_and_propagates_destroyed
     assert_eq!(runtime.surfaces().active_count(), 0);
 
     // Subtree `propagate_lifecycle(parent, Destroyed)` tears down post-order (child before parent)
-    // and detaches plugins, channels, and gestures across the entire subtree.
+    // and detaches plugins and channels across the entire subtree.
     let prop_parent = runtime
         .register_plugin_in_process(
             "prop-parent-plugin",

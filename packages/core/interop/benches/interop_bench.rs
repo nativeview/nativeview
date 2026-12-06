@@ -1,5 +1,5 @@
-//! Criterion micro-benchmarks for `nativeview-interop`: cross-framework `GestureArbitrator`
-//! nested-scroll arbitration, `SurfaceOrchestrator` lookup/churn, and `NvChannelBus` dispatch.
+//! Criterion micro-benchmarks for `nativeview-interop`: `SurfaceOrchestrator` lookup/churn and
+//! `NvChannelBus` dispatch.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -11,69 +11,10 @@ mod native {
     use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
-    use nativeview_abi::{SurfaceId, TimestampUs};
+    use nativeview_abi::SurfaceId;
     use nativeview_interop::{
-        ChannelPayload, FrameworkKind, GestureArbitrator, GestureCapabilities, InteropRuntime,
-        NvChannelBus, PointerPhase, PointerSample, SurfaceEnvironment, SurfaceOrchestrator,
+        ChannelPayload, FrameworkKind, NvChannelBus, SurfaceEnvironment, SurfaceOrchestrator,
     };
-
-    fn bench_gesture_arbitrator(c: &mut Criterion) {
-        let mut arb = GestureArbitrator::new();
-        let chain = [
-            SurfaceId::new(1, 0),
-            SurfaceId::new(2, 0),
-            SurfaceId::new(3, 0),
-            SurfaceId::new(4, 0),
-            SurfaceId::new(5, 0),
-            SurfaceId::new(6, 0),
-            SurfaceId::new(7, 0),
-            SurfaceId::new(8, 0),
-        ];
-        for &sid in &chain {
-            let mut caps = GestureCapabilities::vertical_scroll(FrameworkKind::Nv);
-            if sid.index_u32() < 6 {
-                caps.scroll_edges.at_bottom = true;
-            }
-            arb.set_capabilities(sid, caps);
-        }
-
-        let down_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Down,
-            x: 20.0,
-            y: 100.0,
-            delta_x: 0.0,
-            delta_y: 0.0,
-            timestamp_us: TimestampUs(1_000),
-        };
-        let move_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Move,
-            x: 20.0,
-            y: 50.0,
-            delta_x: 0.0,
-            delta_y: -50.0,
-            timestamp_us: TimestampUs(2_000),
-        };
-        let up_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Up,
-            x: 20.0,
-            y: 50.0,
-            delta_x: 0.0,
-            delta_y: 0.0,
-            timestamp_us: TimestampUs(3_000),
-        };
-
-        c.bench_function("interop_gesture_arbitrate_8_deep_scroll_cycle", |b| {
-            b.iter(|| {
-                let down = arb.arbitrate(black_box(&chain), black_box(down_s));
-                let mv = arb.arbitrate(black_box(&chain), black_box(move_s));
-                let up = arb.arbitrate(black_box(&chain), black_box(up_s));
-                black_box((down.winner, mv.winner, up.winner))
-            });
-        });
-    }
 
     fn bench_surface_orchestrator(c: &mut Criterion) {
         let mut orch = SurfaceOrchestrator::new();
@@ -135,63 +76,6 @@ mod native {
             });
             group.finish();
         }
-
-        let mut runtime = InteropRuntime::new();
-        let root = runtime
-            .register_root(FrameworkKind::Flutter, "Root", SurfaceEnvironment::default())
-            .expect("register bench root");
-        let mut cur = root;
-        for depth in 1..8 {
-            cur = runtime
-                .register_child(cur, FrameworkKind::Nv, format!("D{depth}"))
-                .expect("register bench child");
-            runtime.gestures.set_capabilities(
-                cur,
-                GestureCapabilities::vertical_scroll(FrameworkKind::Nv),
-            );
-        }
-        let leaf = cur;
-        let down_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Down,
-            x: 10.0,
-            y: 10.0,
-            delta_x: 0.0,
-            delta_y: 0.0,
-            timestamp_us: TimestampUs(100),
-        };
-        let move_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Move,
-            x: 10.0,
-            y: 40.0,
-            delta_x: 0.0,
-            delta_y: 30.0,
-            timestamp_us: TimestampUs(150),
-        };
-        let up_s = PointerSample {
-            pointer_id: 1,
-            phase: PointerPhase::Up,
-            x: 10.0,
-            y: 40.0,
-            delta_x: 0.0,
-            delta_y: 0.0,
-            timestamp_us: TimestampUs(200),
-        };
-        c.bench_function("interop_runtime_arbitrate_pointer_8_deep_scroll_cycle", |b| {
-            b.iter(|| {
-                let d = runtime
-                    .arbitrate_pointer(black_box(leaf), black_box(down_s))
-                    .expect("arbitrate pointer down");
-                let m = runtime
-                    .arbitrate_pointer(black_box(leaf), black_box(move_s))
-                    .expect("arbitrate pointer move");
-                let u = runtime
-                    .arbitrate_pointer(black_box(leaf), black_box(up_s))
-                    .expect("arbitrate pointer up");
-                black_box((d.winner, m.winner, u.winner))
-            });
-        });
     }
 
     fn bench_channel_bus(c: &mut Criterion) {
@@ -217,7 +101,6 @@ mod native {
 
     criterion_group!(
         benches,
-        bench_gesture_arbitrator,
         bench_surface_orchestrator,
         bench_channel_bus
     );

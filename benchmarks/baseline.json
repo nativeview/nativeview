@@ -397,16 +397,6 @@
       "ops_per_sec": 14994077.339,
       "tolerance_pct": 15.0
     },
-    "rust::interop/gesture_arbitration/nested_scroll_sequence": {
-      "name": "interop/gesture_arbitration/nested_scroll_sequence",
-      "group": "interop/gesture_arbitration",
-      "unit": "ns",
-      "direction": "lower_is_better",
-      "value": 64.51,
-      "median": 64.51,
-      "ops_per_sec": 15501472.64,
-      "tolerance_pct": 15.0
-    },
     "rust::interop/intrinsic_layout/cached_hit": {
       "name": "interop/intrinsic_layout/cached_hit",
       "group": "interop/intrinsic_layout",

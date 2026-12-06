@@ -172,16 +172,6 @@ pub(super) fn encode_islands(w: &mut BinWriter, isl: &IslandsSnapshot) {
     w.push_u32(isl.bus_broadcast_count);
     w.push_u32(isl.bus_total_deliveries);
     w.push_str(&isl.last_bus_summary);
-    w.push_str(&isl.last_gesture_disposition);
-    match isl.last_gesture_winner {
-        Some(sid) => {
-            w.push_u8(1);
-            w.push_u32(sid.raw());
-        }
-        None => w.push_u8(0),
-    }
-    w.push_str(&isl.last_gesture_reason);
-    w.push_u32(isl.last_gesture_cancelled_count as u32);
 }
 
 pub(super) fn decode_islands(r: &mut BinReader<'_>) -> Option<IslandsSnapshot> {
@@ -206,14 +196,6 @@ pub(super) fn decode_islands(r: &mut BinReader<'_>) -> Option<IslandsSnapshot> {
     let bus_broadcast_count = r.read_u32()?;
     let bus_total_deliveries = r.read_u32()?;
     let last_bus_summary = r.read_str()?;
-    let last_gesture_disposition = r.read_str()?;
-    let last_gesture_winner = match r.read_u8()? {
-        0 => None,
-        1 => Some(SurfaceId::from_raw_or_null(r.read_u32()?)),
-        _ => return None,
-    };
-    let last_gesture_reason = r.read_str()?;
-    let last_gesture_cancelled_count = r.read_u32()? as usize;
     Some(IslandsSnapshot {
         root_surface_id,
         rail_surface_id,
@@ -222,10 +204,6 @@ pub(super) fn decode_islands(r: &mut BinReader<'_>) -> Option<IslandsSnapshot> {
         bus_broadcast_count,
         bus_total_deliveries,
         last_bus_summary,
-        last_gesture_disposition,
-        last_gesture_winner,
-        last_gesture_reason,
-        last_gesture_cancelled_count,
     })
 }
 

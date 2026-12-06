@@ -165,7 +165,6 @@ pub const HOT_PATH_KEYS: &[(&str, &str)] = &[
     ("get_iface", "rust::abi/nv_get_interface/lookup_interface"),
     ("cxx:dirty", "cxx::scene_read_dirty_10_of_1000"),
     ("Value FFI", "rust::abi/value/value_direct_ffi_read"),
-    ("Gesture", "rust::interop/gesture_arbitration/nested_scroll_sequence"),
     ("View diff", "rust::reactive_view/incremental_state_update_diff"),
     ("DOM p10", "rust::backend_web/incremental_dom_patch_10_nodes"),
     ("cxx:1k", "cxx::scene_read_all_1000"),
