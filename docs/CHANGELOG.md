@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Windows Branch Merge: Widgets Board Polish + Overlay Scrollbar Thumbs (unverified, see BACKLOG)
+
+- **`t3/widgets-windows-verify`**: `f2d314a62` (MSVC `/W4 /WX` constexpr scene facts, toggle C4305, date-text C4244, `synchronization.lib`, `*.java` LF) was already on `main`. `05af63418` ported as `85dadd4bb` onto `packages/modules/widgets/example`: GUI-subsystem COM server without console window, native `Action.Execute` buttons with `positive` / `destructive` style, `ON_ACCENT` → `default` foreground, `emphasis` checked toggles with a green checkmark, no double chrome on `container_relative_shape` roots, SpaceAround / SpaceEvenly / Center column distribution, VCLibs + WindowsAppRuntime 1.8 manifest dependencies.
+- **`t3/windows-msvc-fixes`** `7f06a29d9` (ScrollView support for the deleted fabric-bridge layout): clipping, scroll-shifted hit testing / paint, offset persistence + clamping, wheel / horizontal wheel and Yoga overflow scroll were already on `main`. Ported as `e94aeea86`: overlay scrollbar thumbs (both axes) and thumb / track dragging on the Windows backend, with geometry, drag mapping and colour single-sourced in `nativeview-layout` (`scrollbar_thumbs`, `scrollbar_thumb_drag_offset`, `SCROLLBAR_THUMB_COLOR`, shared with Skia) and exported as the `nv_scrollbar_*` C ABI (`nv/host/scrollbar.hpp`).
+- Nothing built or run; checks listed under "Verify on `samuel-pc`" in [BACKLOG.md](./BACKLOG.md).
+
+---
+
 ## Rank 5 P5a Review Fixes: W3C Pointer Stream Soundness, Single-Generator Core Policies
 
 - **Codegen**: `NvGestureSettings` is re-exported at the `nativeview-abi` root; the Dart runtime vtable check derives its slot count from `size_of::<NvRuntimeApi>()`; a parity test checks that every `generated/*.generated.*` file the core Dart / TS host sources reference is written by `generate_all_abi_files` (core-homed policy generation itself landed in `4405f497f`, the web-shell gesture-simulator test fix in `99c9fda76`).
