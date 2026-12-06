@@ -1,21 +1,22 @@
 #!/usr/bin/env bash
-# The workspace tests a change affects (scripts/check_affected.py: the owners of the changed files,
-# their reverse dependencies and the packages reading them; `ALL` selects every package) through
-# nextest, which runs test binaries in parallel, then the doctests of those packages through rustdoc.
-# The build stays workspace-wide, so no feature set differs from Clippy's or the full gate's.
+# The workspace tests a change affects (`nv-repo affected`, packages/tools/repo-tools/src/dev/affected.rs:
+# the owners of the changed files, their reverse dependencies and the packages reading them; `ALL`
+# selects every package) through nextest, which runs test binaries in parallel, then the doctests of
+# those packages through rustdoc. The build stays workspace-wide, so no feature set differs from
+# Clippy's or the full gate's.
 #
 #   scripts/test-affected.sh --files <path>...       the paths a change touched (.pi/land.json: the
 #                                                     harness's `test_changed` and its verifier)
-#   scripts/test-affected.sh --diff <base> <tree>    what differs between two tree-ishes (check-all --quick)
-#   scripts/test-affected.sh --all                   every package (no base to compare with)
+#   scripts/test-affected.sh --all                   every package
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-usage() { echo "usage: scripts/test-affected.sh --files <path>... | --diff <base> <tree> | --all" >&2; exit 2; }
+# shellcheck source=scripts/lib/repo-tool.sh
+source "$root/scripts/lib/repo-tool.sh"
+usage() { echo "usage: scripts/test-affected.sh --files <path>... | --all" >&2; exit 2; }
 case "${1:-}" in
-  --files) [ "$#" -gt 1 ] || usage; since="the given paths"; affected="$(python3 scripts/check_affected.py "$root" "$@")" ;;
-  --diff) [ "$#" -eq 3 ] || usage; since="the change since ${2:0:12}"; affected="$(python3 scripts/check_affected.py "$root" "$2" "$3")" ;;
-  --all) affected=ALL ;;
+  --files) [ "$#" -gt 1 ] || usage; shift; since="the given paths"; affected="$(repo_tool affected "$@")" ;;
+  --all) [ "$#" -eq 1 ] || usage; affected=ALL ;;
   *) usage ;;
 esac
 # The cdylibs the native-host tests load: their leaves have `test = false`, only a build links them.

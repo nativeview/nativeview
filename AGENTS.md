@@ -29,6 +29,6 @@ Keep this file lean. Detailed specs, ADRs, and `[INV:<id>]` definitions live in 
 
 ## Verification
 
-`test_changed` runs what your change affects (`scripts/test-affected.sh --files …`: owners, dependents and readers through nextest; arch invariants, ast-grep, ABI parity, script tests by path). `scripts/check-all.sh` (the full gate) belongs to the land verifier on `main`.
+`test_changed` runs what your change affects (`scripts/test-affected.sh --files …`: owners, dependents and readers through nextest; arch invariants, ast-grep, ABI parity, platform suites via `scripts/check-all.sh --only <id>`, script tests by path). `scripts/check-all.sh` (the full gate) belongs to the land verifier on `main`.
 
 For fast UI hot-reload (`cargo nv dev` / `nv dev wait`), see [docs/iteration-speed.md](docs/iteration-speed.md).

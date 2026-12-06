@@ -46,6 +46,11 @@ enum Cmd {
     Wasm(Wasm),
     /// Live `wasmtime serve` E2E of a WASI P2 component.
     Wasip2E2e { component: PathBuf },
+    /// The workspace packages a change to FILES affects: `ALL`, or `<package>\t<doctests 0|1>` lines.
+    Affected {
+        #[arg(required = true)]
+        files: Vec<String>,
+    },
     /// Exit 0 when an exclusive non-blocking flock(2) on the inherited descriptor FD succeeds.
     LockFd { fd: i32 },
 }
@@ -303,6 +308,10 @@ fn run(cmd: Cmd) -> Res<()> {
         Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
         Cmd::LockFd { fd } => check(dev::lock_fd(fd)),
+        Cmd::Affected { files } => {
+            print!("{}", dev::affected::report(&nativeview_repo_tools::util::repo_root()?, &files)?);
+            Ok(())
+        }
         Cmd::Json(Json::Get { pointer }) => {
             let v: serde_json::Value = serde_json::from_str(&stdin()?).or_else(|e| fail(format!("invalid JSON: {e}")))?;
             let value = match v.pointer(&pointer) {

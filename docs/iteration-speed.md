@@ -83,11 +83,11 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 
 1. `land` (agents with the harness tool; otherwise `node ~/.pi/agent/harness/current/extensions/land/cli.ts land`) rebases onto `origin/main` and pushes (`.pi/land.json`: `mode: push`). Seconds, no tests.
 2. `test_changed` (or `cli.ts test-changed`; `--dry-run` lists the commands) runs the commands the `.pi/land.json` rules map your changed paths to (committed, staged, unstaged and untracked since the merge base). Fix failures forward with a new commit and land it; never revert, never run the whole suite.
-3. CI (`.github/workflows/ci.yml`) runs the full suite on every push to `main`: the safety net for what the rules leave out (reverse dependencies' tests, doctests, other platforms).
+3. The full suite runs on `main` only: the land verifier (after each landing, the full gate nightly / when idle; it sends a red to the thread that landed it) and CI (`.github/workflows/ci.yml`, every push). It covers what the rules leave out (other platforms' suites for shared inputs, the scaffold roundtrip for unrelated changes).
 
 | Changed paths | `test_changed` runs |
 | :--- | :--- |
-| Rust sources / manifests | `scripts/test-crates.sh {files}`: Clippy `-D warnings` + nextest for each file's owning package (nearest `Cargo.toml` with a `[package]`) |
+| Rust sources / manifests | `scripts/test-affected.sh --files {files}`: nextest + doctests over the owning packages, their reverse dependencies and the packages reading the files (`nv-repo affected`; a manifest change or an unowned, unread file selects every package) |
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
 | `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
@@ -97,7 +97,7 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 | platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `android`, `flutter`, `wasm`, `web-e2e`, …) |
 | `*.sh`, `scripts/**`, `.github/**` | `bash -n {files}`, the `nativeview-repo-tools` script tests |
 | `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
-| `Cargo.lock`, root `Cargo.toml`, `.cargo/**`, `clippy.toml` (`everything`) | workspace Clippy + `cargo nextest run --workspace` (+ `cargo deny check`) |
+| `Cargo.lock`, root `Cargo.toml`, `.cargo/**`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package; + `cargo deny check`) |
 
 A suite gaining an input outside its globs needs a rule update; `packages/tools/repo-tools/tests/check_scripts.rs` checks that every `--only` id of a rule exists and every script it names is present.
 

@@ -1,5 +1,6 @@
 //! `scripts/check-all.sh` selection (`--only`, `SUITE_IDS`), its background lane and `kill_tree`
-//! (scripts/check-select.sh), `scripts/test-crates.sh` and the `.pi/land.json` rules that call them.
+//! (scripts/check-select.sh), `nv-repo affected` + `scripts/test-affected.sh` and the
+//! `.pi/land.json` rules that call them.
 
 #![cfg(unix)]
 
@@ -142,48 +143,55 @@ fn land_rules_only_name_known_suites_and_existing_scripts() {
     assert_eq!(config["full"][0], "./scripts/check-all.sh");
 }
 
-/// `scripts/test-crates.sh FILES` with a fake `cargo` that prints its arguments.
-fn test_crates(files: &[&str]) -> Run {
+/// `scripts/test-affected.sh ARGS` with a fake `cargo` that prints its arguments (and forwards
+/// `cargo metadata`, which `nv-repo affected` reads, to the cargo running this test: `$CARGO`, not
+/// the first `cargo` on PATH, which may be a wrapper's shim that would find the fake again).
+fn test_affected(args: &[&str]) -> Run {
+    let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     let bin = tmp();
-    put(bin.path(), "cargo", "#!/bin/sh\necho \"cargo $*\"\n");
-    for tool in ["cargo", "cargo-nextest"] {
-        let p = bin.path().join(tool);
-        if tool == "cargo-nextest" {
-            put(bin.path(), tool, "#!/bin/sh\n");
-        }
-        Command::new("chmod").arg("+x").arg(&p).status().expect("chmod");
-    }
+    put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n"));
+    Command::new("chmod").arg("+x").arg(bin.path().join("cargo")).status().expect("chmod");
     let mut cmd = Command::new("bash");
-    cmd.arg(repo_root().join("scripts/test-crates.sh"))
-        .args(files)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()));
+    cmd.arg(repo_root().join("scripts/test-affected.sh"))
+        .args(args)
+        .env("NV_REPO_TOOL", common::NV_REPO)
+        .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
     run_cmd(cmd, None)
 }
 
 #[test]
-fn test_crates_resolves_the_nearest_package_of_every_file() {
+fn affected_lists_owners_dependents_and_readers_of_the_real_workspace() {
     let root = repo_root();
-    let abs = root.join("packages/core/engine/src/lib.rs");
-    let out = test_crates(&[
-        "packages/modules/svg/src/lib.rs",
-        "packages/modules/svg/skia/src/lib.rs",
-        "packages/modules/svg/Cargo.toml",
-        abs.to_str().expect("utf-8 path"),
-        "Cargo.toml",
-        "docs/architecture.md",
-    ]);
-    assert_eq!(out.code, 0, "{}", out.all());
-    let p = "-p nativeview-svg -p nativeview-svg-skia -p nativeview-engine";
-    assert!(out.stdout.contains("test-crates: nativeview-svg nativeview-svg-skia nativeview-engine\n"), "{}", out.stdout);
-    assert!(out.stdout.contains(&format!("cargo clippy --locked {p} --all-targets -- -D warnings")), "{}", out.stdout);
-    assert!(out.stdout.contains(&format!("cargo nextest run --locked {p} --no-fail-fast")), "{}", out.stdout);
+    let svg = root.join("packages/modules/svg/skia/src/lib.rs");
+    let out = common::nv_repo(&["affected", svg.to_str().expect("utf-8"), "docs/never/read.md"], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout, "ALL\n", "a file no package owns or reads selects everything");
+    let out = common::nv_repo(&["affected", svg.to_str().expect("utf-8")], None);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let names: BTreeSet<&str> = out.stdout.lines().filter_map(|l| l.split('\t').next()).collect();
+    assert!(names.contains("nativeview-svg-skia"), "{}", out.stdout);
+    assert!(names.contains("nativeview-arch-invariants"), "computed-path readers are always selected: {}", out.stdout);
+    assert!(!names.contains("nativeview-abi"), "dependencies of the owner are not affected: {}", out.stdout);
+    assert!(out.stdout.lines().all(|l| l.ends_with("\t0") || l.ends_with("\t1")), "{}", out.stdout);
+    assert_eq!(common::nv_repo(&["affected", "Cargo.lock"], None).stdout, "ALL\n");
+    assert_ne!(common::nv_repo(&["affected"], None).code, 0, "at least one file is required");
 }
 
 #[test]
-fn test_crates_without_an_owned_file_runs_nothing() {
-    let out = test_crates(&["Cargo.toml", "docs/a b.md", "Path/Does/Not/Exist.rs"]);
+fn test_affected_runs_nextest_and_doctests_for_the_affected_packages() {
+    let out = test_affected(&["--files", "packages/modules/svg/skia/src/lib.rs", "packages/modules/svg/skia/deleted.rs"]);
     assert_eq!(out.code, 0, "{}", out.all());
-    assert_eq!(out.stdout, "test-crates: no workspace package owns the given files\n");
+    assert!(out.stdout.contains("cargo build --locked -p nativeview-example-kitchen-sink"), "{}", out.stdout);
+    assert!(out.stdout.contains("affected packages by the given paths"), "{}", out.stdout);
+    let nextest = out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).expect("nextest line");
+    assert!(nextest.contains("package(=nativeview-svg-skia)"), "{nextest}");
+    assert!(!nextest.contains("package(=nativeview-arch-invariants)"), "arch invariants run in their own rule: {nextest}");
+    let all = test_affected(&["--files", "Cargo.lock"]);
+    assert!(all.stdout.contains("workspace tests: all packages"), "{}", all.all());
+    assert!(all.stdout.contains("cargo nextest run --locked --workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
+    for bad in [&["--files"][..], &["--diff", "a", "b"], &["--all", "x"], &[]] {
+        assert_eq!(test_affected(bad).code, 2, "{bad:?}");
+    }
 }
 
 #[test]

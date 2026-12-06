@@ -402,11 +402,7 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
 
 **Audit fixes in W4:**
 - `packages/packs/standard-swift/Package.swift` currently path-depends on three L1 modules (`webview`, `video`, `canvas`). W4 removes those 3 L1 modules from `NativeViewStandardSwift` for Wave 1 while keeping M5/M6 extracted `media-fit`, `image`, and `text-input` products.
-<<<<<<< HEAD
-- `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/internal.h` currently falls back to `#include "../../../..."` when `<nv/camera/nv_camera_policy.generated.h>` is not on the include path. `scripts/stage-swift-mirror.py` stages `nv/camera/nv_camera_policy.generated.h` inside `CameraHybridAbi`, and W4 removes the relative fallback include in `internal.h`.
-=======
-- `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_internal.h` currently falls back to `#include "../../../..."` when `<nv/camera/nv_camera_policy.generated.h>` is not on the include path. `cargo repo release swift-mirror` stages `nv/camera/nv_camera_policy.generated.h` inside `CameraHybridAbi`, and W4 removes the relative fallback include in `nv_camera_apple_internal.h`.
->>>>>>> f854e4411 (feat(repo-tools): port release tooling from Python to the `nv-repo` Rust tool)
+- `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/internal.h` currently falls back to `#include "../../../..."` when `<nv/camera/nv_camera_policy.generated.h>` is not on the include path. `cargo repo release swift-mirror` stages `nv/camera/nv_camera_policy.generated.h` inside `CameraHybridAbi`, and W4 removes the relative fallback include in `internal.h`.
 - `NativeViewWidgetsProviderApple` uses iOS 17 / macOS 14 WidgetKit APIs; W4 adds `@available(iOS 17, macOS 14, *)` guards so the unified mirror's `platforms: [.iOS(.v16), .macOS(.v13)]` compiles cleanly without raising the package floor.
 
 | Layer | Product Name | Monorepo Source | Notes |
@@ -711,11 +707,7 @@ flowchart LR
   - `scripts/build-xcframework.sh`: compiles `libnv_runtime.a` via `cargo rustc --locked --release -p nativeview-runtime --target <triple> --crate-type staticlib` for `aarch64-apple-ios`, `aarch64-apple-ios-sim` + `x86_64-apple-ios` (lipo universal), and `aarch64-apple-darwin` + `x86_64-apple-darwin` (lipo universal), packages static slices only (zero conflicting `CNvAbi` modulemap inside `.xcframework`), zips `NvRuntime.xcframework.zip`, and outputs SHA-256.
   - `packages/packs/standard-swift/Package.swift` & `Sources/`: trim L1 `webview`, `video`, `canvas` from Wave 1 `NativeViewStandardSwift` while retaining M5/M6 `media-fit`, `image`, and `text-input`.
   - **Source-side Apple fixes required right after flag-day:**
-<<<<<<< HEAD
-    1. `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/internal.h`: remove the `#include "../../../..."` relative fallback and include `<nv/camera/nv_camera_policy.generated.h>` unconditionally (staged by `CameraHybridAbi` in `stage-swift-mirror.py`).
-=======
-    1. `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_internal.h`: remove the `#include "../../../..."` relative fallback and include `<nv/camera/nv_camera_policy.generated.h>` unconditionally (staged by `CameraHybridAbi` in `cargo repo release swift-mirror`).
->>>>>>> f854e4411 (feat(repo-tools): port release tooling from Python to the `nv-repo` Rust tool)
+    1. `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/internal.h`: remove the `#include "../../../..."` relative fallback and include `<nv/camera/nv_camera_policy.generated.h>` unconditionally (staged by `CameraHybridAbi` in `cargo repo release swift-mirror`).
     2. `packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple/*.swift`: add `@available(iOS 17, macOS 14, *)` guards on iOS 17 / macOS 14 WidgetKit APIs so the unified SwiftPM mirror builds cleanly under `platforms: [.iOS(.v16), .macOS(.v13)]`.
   - `cargo repo release swift-mirror` (`packages/tools/repo-tools/src/release/swift_mirror/`): generates the unified root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`, 33 library products + 1 `.binaryTarget`), places all 5 materialized ABI headers + single `module.modulemap` in `Sources/CNvAbi/include/`, fails loudly if any required Wave 1 target or dependency is missing, and copies Wave 1 Apple/SwiftUI/module sources + materialized `*.generated.{swift,h}` into a clean staging directory.
   - `build-logic/` *(new)* & `gradle/publish-settings.gradle.kts` *(new)*: unified Gradle multi-project publish root applying `com.vanniktech.maven.publish` (`0.35.0`, Gradle 8.13 `-c` compatible) with `publishToMavenCentral(automaticRelease = true)` and `signAllPublications()`.

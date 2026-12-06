@@ -1,6 +1,7 @@
 //! Developer-loop helpers: worktree target seeding, wasm post-processing, the WASI P2 serve E2E
 //! and the gate's build-root lock.
 
+pub mod affected;
 #[cfg(unix)]
 pub mod seed;
 pub mod wasip2_e2e;
