@@ -17,6 +17,14 @@ public final class WireCodec {
     public static final int DEFAULT_MAX_ITEMS = 65_536;
     public static final int DEFAULT_MAX_DEPTH = 64;
 
+    /** Stores {@code v} little-endian at {@code buf[at..at + 4]}: the one u32 store of every Java codec. */
+    public static void putU32(byte[] buf, int at, int v) {
+        buf[at] = (byte) v;
+        buf[at + 1] = (byte) (v >>> 8);
+        buf[at + 2] = (byte) (v >>> 16);
+        buf[at + 3] = (byte) (v >>> 24);
+    }
+
     /** Signed status codes of Direct-First Hybrid FFI (Rust {@code NvModStatus}, {@code #[repr(i32)]}). */
     public enum ModStatus {
         OK(0),
@@ -127,10 +135,7 @@ public final class WireCodec {
             if (offset < 0 || offset > len - 4) {
                 throw new DirectException(ModStatus.CODEC.code, "patchU32 offset out of bounds");
             }
-            buf[offset] = (byte) v;
-            buf[offset + 1] = (byte) (v >>> 8);
-            buf[offset + 2] = (byte) (v >>> 16);
-            buf[offset + 3] = (byte) (v >>> 24);
+            WireCodec.putU32(buf, offset, v);
         }
 
         private void ensure(int extra) {
@@ -167,10 +172,8 @@ public final class WireCodec {
 
         public void putU32(int v) {
             ensure(4);
-            buf[len++] = (byte) v;
-            buf[len++] = (byte) (v >>> 8);
-            buf[len++] = (byte) (v >>> 16);
-            buf[len++] = (byte) (v >>> 24);
+            WireCodec.putU32(buf, len, v);
+            len += 4;
         }
 
         public void putI32(int v) {

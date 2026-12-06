@@ -36,9 +36,9 @@ public final class WidgetWireCodec {
      */
     public static int requestCodeFor(int widgetId, int family, int nodeIdx, long actionId) {
         final byte[] buf = new byte[20];
-        putLe32(buf, 0, widgetId);
-        putLe32(buf, 4, family);
-        putLe32(buf, 8, nodeIdx);
+        WireCodec.putU32(buf, 0, widgetId);
+        WireCodec.putU32(buf, 4, family);
+        WireCodec.putU32(buf, 8, nodeIdx);
         putLe64(buf, 12, actionId);
         final long h = Xxh64.hash(buf, 0, buf.length, 0x9E37_79B9_7F4A_7C15L);
         return (int) (h ^ (h >>> 32));
@@ -89,7 +89,7 @@ public final class WidgetWireCodec {
         }
         final int total = 4 + ((bytes.length + 3) & ~3);
         final byte[] out = new byte[total];
-        putLe32(out, 0, bytes.length);
+        WireCodec.putU32(out, 0, bytes.length);
         System.arraycopy(bytes, 0, out, 4, bytes.length);
         return out;
     }
@@ -336,15 +336,8 @@ public final class WidgetWireCodec {
         return count;
     }
 
-    private static void putLe32(byte[] out, int off, int v) {
-        out[off] = (byte) v;
-        out[off + 1] = (byte) (v >>> 8);
-        out[off + 2] = (byte) (v >>> 16);
-        out[off + 3] = (byte) (v >>> 24);
-    }
-
     private static void putLe64(byte[] out, int off, long v) {
-        putLe32(out, off, (int) v);
-        putLe32(out, off + 4, (int) (v >>> 32));
+        WireCodec.putU32(out, off, (int) v);
+        WireCodec.putU32(out, off + 4, (int) (v >>> 32));
     }
 }

@@ -56,7 +56,7 @@ public final class BinWriter {
 
     public void u32(int v) {
         ensure(4);
-        putLe32(len, v);
+        WireCodec.putU32(buf, len, v);
         len += 4;
     }
 
@@ -149,7 +149,7 @@ public final class BinWriter {
                 && (buf[pos - 1] == BinTag.ARRAY.code() || buf[pos - 1] == BinTag.MAP.code())
                 && Xxh64.read32(buf, pos) == 0;
         if (!valid) throw new BinCodecException(BinCodecException.Kind.INVALID_MARK, "mark 0x" + Long.toHexString(mark) + " of " + len);
-        putLe32(pos, len - pos - 4);
+        WireCodec.putU32(buf, pos, len - pos - 4);
     }
 
     private long begin(BinTag tag, int count) {
@@ -158,13 +158,6 @@ public final class BinWriter {
         u32(0);
         u32(count);
         return mark;
-    }
-
-    private void putLe32(int at, int v) {
-        buf[at] = (byte) v;
-        buf[at + 1] = (byte) (v >>> 8);
-        buf[at + 2] = (byte) (v >>> 16);
-        buf[at + 3] = (byte) (v >>> 24);
     }
 
     /** Room for {@code header + payload} more bytes, computed without {@code int} overflow. */

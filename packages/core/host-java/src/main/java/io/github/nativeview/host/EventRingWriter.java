@@ -244,9 +244,9 @@ public final class EventRingWriter {
         for (int i = 0; i < 7; i++) {
             final float v = ext[i];
             final float fit = Float.isFinite(v) ? Math.min(EXT_MAX[i], Math.max(EXT_MIN[i], v)) : 0f;
-            putLeInt(arena, off + 4 * i, Float.floatToRawIntBits(fit));
+            WireCodec.putU32(arena, off + 4 * i, Float.floatToRawIntBits(fit));
         }
-        putLeInt(arena, off + 28, 0); // coalesced_count
+        WireCodec.putU32(arena, off + 28, 0); // coalesced_count
         arenaLen = off + len;
         return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base | NvAbi.EVENT_FLAG_POINTER_EXT,
                 p0, p1, pointerId, p3, 0, 0, off, len);
@@ -255,13 +255,6 @@ public final class EventRingWriter {
     /** W3C ranges of the {@code NvPointerExt} floats (pressure, tangential, tilt x / y, twist, width, height). */
     private static final float[] EXT_MIN = {0f, -1f, -90f, -90f, 0f, 0f, 0f};
     private static final float[] EXT_MAX = {1f, 1f, 90f, 90f, 359f, Float.MAX_VALUE, Float.MAX_VALUE};
-
-    private static void putLeInt(byte[] a, int at, int v) {
-        a[at] = (byte) v;
-        a[at + 1] = (byte) (v >>> 8);
-        a[at + 2] = (byte) (v >>> 16);
-        a[at + 3] = (byte) (v >>> 24);
-    }
 
     /** {@code payload[3]}: {@code buttons | type << 16 | isPrimary << 24}. */
     static int pointerWord3(int buttons, int pointerType, boolean isPrimary) {
