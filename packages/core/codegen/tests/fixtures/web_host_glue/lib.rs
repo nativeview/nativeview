@@ -111,7 +111,7 @@ pub fn inline_has_loop(n: u32) -> u32 {
     (0..n).filter(|_| nv_inline_has()).count() as u32
 }
 
-/// `n` generated-glue `get_theme` calls: a 7-field struct built by `Reflect` reads.
+/// `n` generated-glue `get_theme` calls: a 7-field struct read by one generated `nv_rd_` call.
 #[wasm_bindgen]
 pub fn glue_theme_loop(n: u32) -> u32 {
     (0..n).filter(|_| WebSystemEnvHost.get_theme().is_ok()).count() as u32

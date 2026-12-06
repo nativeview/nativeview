@@ -9,4 +9,5 @@
   the method's error type; `status_object` is the frozen `ModStatus` table handed to the host.
 - `settle` / `cancel` / `next_request_id`: the one async token table and completion closure of
   every module.
-- `marshal`: validated conversions for structs (plain JS objects), arrays, options and numbers.
+- `marshal`: validated conversions for arrays, options, numbers and the `f64` slots generated
+  per-struct `nv_rd_<struct>` readers fill (structs never cross field by field via `Reflect`).

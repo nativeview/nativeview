@@ -62,8 +62,8 @@ const perCall = (f) => {
 const rows = [
   ['has_text: generated glue', perCall(m.glue_has_loop)],
   ['has_text: hand-written inline_js', perCall(m.inline_has_loop)],
-  ['7-field struct: generated (Reflect)', perCall(m.glue_theme_loop)],
-  ['7-field struct: flattened into a slice', perCall(m.flat_theme_loop)],
+  ['7-field struct: generated (nv_rd_ reader)', perCall(m.glue_theme_loop)],
+  ['7-field struct: hand-flattened slice', perCall(m.flat_theme_loop)],
 ];
 for (const [k, v] of rows) console.log(`BENCH ${k}: ${v.toFixed(1)} ns/call`);
 console.log(process.exitCode ? 'E2E_FAIL' : 'E2E_OK');

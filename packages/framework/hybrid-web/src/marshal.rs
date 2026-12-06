@@ -91,6 +91,8 @@ pub fn bytes_to_js(b: &[u8]) -> JsValue {
 /// A JS number (or `bigint` for 64-bit integers) that is exactly representable as `T`.
 pub trait JsNumber: Sized {
     fn from_js(v: &JsValue) -> Result<Self, NvModStatus>;
+    /// `f` when exactly representable (64-bit integers never cross as numbers).
+    fn from_f64(f: f64) -> Result<Self, NvModStatus>;
     fn to_js(self) -> JsValue;
 }
 
@@ -98,7 +100,9 @@ macro_rules! js_number_via_f64 {
     ($($t:ty),*) => {$(
         impl JsNumber for $t {
             fn from_js(v: &JsValue) -> Result<Self, NvModStatus> {
-                let f = v.as_f64().ok_or(CODEC)?;
+                Self::from_f64(v.as_f64().ok_or(CODEC)?)
+            }
+            fn from_f64(f: f64) -> Result<Self, NvModStatus> {
                 let n = f as $t;
                 if (n as f64) == f || (f.is_nan() && (n as f64).is_nan()) { Ok(n) } else { Err(CODEC) }
             }
@@ -117,6 +121,9 @@ macro_rules! js_number_via_bigint {
                 let b = v.dyn_ref::<BigInt>().ok_or(CODEC)?;
                 <$t>::try_from(b.clone()).map_err(|_| CODEC)
             }
+            fn from_f64(_: f64) -> Result<Self, NvModStatus> {
+                Err(CODEC)
+            }
             fn to_js(self) -> JsValue {
                 BigInt::from(self).into()
             }
@@ -127,6 +134,16 @@ js_number_via_bigint!(u64, i64);
 
 pub fn number_from_js<T: JsNumber>(v: &JsValue) -> Result<T, NvModStatus> {
     T::from_js(v)
+}
+
+/// A numeric struct slot written by a generated `nv_rd_<struct>` reader.
+pub fn number_from_f64<T: JsNumber>(f: f64) -> Result<T, NvModStatus> {
+    T::from_f64(f)
+}
+
+/// A bool struct slot (`1` / `0`; the reader flags anything else).
+pub fn bool_from_f64(f: f64) -> Result<bool, NvModStatus> {
+    Ok(f == 1.0)
 }
 
 pub fn number_to_js<T: JsNumber>(n: T) -> JsValue {

@@ -19,8 +19,8 @@ use crate::writer::CodeWriter;
 
 use super::super::super::type_map::rust_owned_type_with_prefix;
 
-const MARSHAL: &str = "::nativeview_hybrid_web::marshal";
-const STATUS: &str = "nativeview_abi::NvModStatus";
+pub(super) const MARSHAL: &str = "::nativeview_hybrid_web::marshal";
+pub(super) const STATUS: &str = "nativeview_abi::NvModStatus";
 
 /// How one value crosses the `wasm-bindgen` boundary.
 enum Carrier {
@@ -104,7 +104,7 @@ fn collect_structs(ty: &HybridType, spec: &HybridFileSpec, out: &mut Vec<String>
 }
 
 /// Expression of type `Result<T, NvModStatus>` reading `ty` from the `&JsValue` expression `v`.
-fn from_js(ty: &HybridType, v: &str, spec: &HybridFileSpec) -> String {
+pub(super) fn from_js(ty: &HybridType, v: &str, spec: &HybridFileSpec) -> String {
     match ty {
         HybridType::Void => format!("{{ let _ = {v}; ::core::result::Result::Ok(()) }}"),
         HybridType::Bool => format!("{MARSHAL}::bool_from_js({v})"),
@@ -133,7 +133,7 @@ fn from_js(ty: &HybridType, v: &str, spec: &HybridFileSpec) -> String {
 }
 
 /// `JsValue` expression for `ty` from the reference expression `v` (`&T`).
-fn to_js(ty: &HybridType, v: &str, spec: &HybridFileSpec) -> String {
+pub(super) fn to_js(ty: &HybridType, v: &str, spec: &HybridFileSpec) -> String {
     match ty {
         HybridType::Void => "::wasm_bindgen::JsValue::UNDEFINED".to_owned(),
         HybridType::Bool => format!("::wasm_bindgen::JsValue::from_bool(*{v})"),
@@ -337,29 +337,4 @@ pub(super) fn module_structs(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Vec
         }
     }
     out
-}
-
-/// `(from_js body fields, to_js statements)` of struct `name`.
-pub(super) fn struct_converters(name: &str, spec: &HybridFileSpec) -> (Vec<String>, Vec<String>) {
-    let Some(s) = spec.find_struct(name) else { return (Vec::new(), Vec::new()) };
-    let from = s
-        .fields
-        .iter()
-        .map(|f| {
-            let get = format!("&{MARSHAL}::get(v, \"{}\")?", to_camel_case(&f.name));
-            format!("{}: {}?", rust_ident(&f.name), from_js(&f.ty, &get, spec))
-        })
-        .collect();
-    let to = s
-        .fields
-        .iter()
-        .map(|f| {
-            format!(
-                "{MARSHAL}::set(&o, \"{}\", {});",
-                to_camel_case(&f.name),
-                to_js(&f.ty, &format!("&v.{}", rust_ident(&f.name)), spec)
-            )
-        })
-        .collect();
-    (from, to)
 }

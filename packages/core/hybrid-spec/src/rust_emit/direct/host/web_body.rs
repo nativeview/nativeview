@@ -2,12 +2,11 @@
 //! the thread-local host instance, struct converters, the events object, and the backend impls
 //! on `Web<Pascal>Host`.
 
-use crate::naming::to_snake_case;
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
 use super::super::super::type_map::rust_owned_type_with_prefix;
-use super::web::{async_result, event_parts, method_sig, module_structs, struct_converters, sync_return};
+use super::web::{async_result, event_parts, method_sig, module_structs, sync_return};
 
 const I: &str = "        ";
 
@@ -69,19 +68,7 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     writeln!(out, "{I}        }})");
     writeln!(out, "{I}    }}");
     for name in module_structs(m, spec) {
-        let (from, to) = struct_converters(&name, spec);
-        let s = to_snake_case(&name);
-        writeln!(out);
-        writeln!(out, "{I}    pub fn from_js_{s}(v: &JsValue) -> ::core::result::Result<$($spec)::+::{name}, nativeview_abi::NvModStatus> {{");
-        writeln!(out, "{I}        ::core::result::Result::Ok($($spec)::+::{name} {{ {} }})", from.join(", "));
-        writeln!(out, "{I}    }}");
-        writeln!(out, "{I}    pub fn to_js_{s}(v: &$($spec)::+::{name}) -> JsValue {{");
-        writeln!(out, "{I}        let o = ::nativeview_hybrid_web::marshal::object();");
-        for stmt in to {
-            writeln!(out, "{I}        {stmt}");
-        }
-        writeln!(out, "{I}        o");
-        writeln!(out, "{I}    }}");
+        super::web_struct::emit_struct_converters(out, &name, spec);
     }
     emit_events(out, m, spec, pascal);
     writeln!(out);
