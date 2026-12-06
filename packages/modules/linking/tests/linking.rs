@@ -4,31 +4,13 @@ use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
 use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nativeview_linking::{
-    box_linking_backend_host_ops, decode_linking_event, validate_linking_url, DirectLinkingClient,
-    LinkingBackend, LinkingEvent, MemoryLinking, NativeLinking, EVENT_URL_RECEIVED,
-    MAX_PENDING_URLS, METHOD_CAN_OPEN_URL, METHOD_OPEN_URL, METHOD_TAKE_PENDING_URL,
-    NV_MOD_LINKING_SERVICE_ID,
+    box_linking_host_ops, decode_linking_event, DirectLinkingClient, LinkingBackend, LinkingEvent,
+    LinkingService, MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, MAX_PENDING_URLS,
+    METHOD_CAN_OPEN_URL, METHOD_OPEN_URL, METHOD_TAKE_PENDING_URL, NV_MOD_LINKING_SERVICE_ID,
 };
 
-struct GenAdapter(Arc<MemoryLinking>);
-
-impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
-        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
-        self.0.open_url(url).map_err(NvModStatus::from)
-    }
-    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
-        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
-        self.0.can_open_url(url).map_err(NvModStatus::from)
-    }
-    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.take_pending_url().map_err(NvModStatus::from)
-    }
-}
-
-struct DirectWireLoopback(GenAdapter);
+struct DirectWireLoopback(Arc<MemoryLinking>);
 
 impl ByteTransport for DirectWireLoopback {
     fn call_sync(
@@ -41,7 +23,7 @@ impl ByteTransport for DirectWireLoopback {
         if service_id != NV_MOD_LINKING_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_linking_wire(&self.0, method_id, req, on_reply)
+        dispatch_linking_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -61,14 +43,14 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
 
     // ServiceSlots single-binary dispatch.
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn LinkingBackend>(link_mem.clone())
+        .set_value(LinkingService::new(link_mem.clone()))
         .build();
-    let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
+    let handle = slots.get::<LinkingService>().expect("linking slot");
     assert!(handle.can_open_url("https://nv.dev").unwrap());
     assert!(!handle.can_open_url("customscheme://x").unwrap());
     handle.open_url("  https://nv.dev/docs\n").unwrap();
     assert_eq!(link_mem.opened_urls(), vec!["https://nv.dev/docs".to_string()]);
-    assert!(matches!(handle.open_url("not a valid url"), Err(ServiceError::InvalidArg(_))));
+    assert_eq!(handle.open_url("not a valid url"), Err(NvModStatus::InvalidArg));
 
     // Payload-free `url_received` wake-up decoding.
     let push = |service_id: u32, payload: Vec<u8>| HostPushEvent {
@@ -84,10 +66,10 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
     assert_eq!(decode_linking_event(&push(0xDEAD_BEEF, Vec::new())).unwrap(), None);
 
     // Direct C-ABI host ops and the wire ByteTransport drain the same queue, each entry once.
-    let owned_ops = box_linking_backend_host_ops(link_mem.clone());
+    let owned_ops = handle.host_ops();
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireLinkingClient::new(DirectWireLoopback(GenAdapter(link_mem.clone())));
+    let wire = WireLinkingClient::new(DirectWireLoopback(link_mem.clone()));
     assert!(direct.can_open_url("https://nv.dev").unwrap());
     assert_eq!(direct.open_url("bad url"), Err(NvModStatus::InvalidArg));
     assert!(wire.can_open_url("https://nv.dev").unwrap());
@@ -116,7 +98,7 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         (total - MAX_PENDING_URLS..total).map(|i| format!("nv://burst/{i}")).collect();
     assert_eq!(drained, expected);
 
-    let adapter = GenAdapter(link_mem);
+    let adapter = link_mem;
     let mut seed: u64 = 0x114B_1460_5EED_0004;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -128,7 +110,7 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
         for method in [METHOD_OPEN_URL, METHOD_CAN_OPEN_URL, METHOD_TAKE_PENDING_URL, 99] {
-            let _ = dispatch_linking_wire(&adapter, method, &buf, |_| {});
+            let _ = dispatch_linking_wire(&*adapter, method, &buf, |_| {});
         }
     }
 }
@@ -137,10 +119,10 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
 fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
     let native = Arc::new(NativeLinking::new());
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn LinkingBackend>(native.clone())
+        .set_value(LinkingService::new(native.clone()))
         .build();
-    let handle = slots.get::<dyn LinkingBackend>().expect("linking slot");
-    let owned_ops = box_linking_backend_host_ops(native);
+    let handle = slots.get::<LinkingService>().expect("linking slot");
+    let owned_ops = box_linking_host_ops(native);
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
 
@@ -155,15 +137,14 @@ fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
         "https://bad\nurl",
         "https://bad\0url",
     ] {
-        assert!(
-            matches!(handle.open_url(invalid), Err(ServiceError::InvalidArg(_))),
+        assert_eq!(
+            handle.open_url(invalid),
+            Err(NvModStatus::InvalidArg),
             "ServiceSlots NativeLinking::open_url must reject {invalid:?}"
         );
-        assert!(
-            matches!(
-                handle.can_open_url(invalid),
-                Err(ServiceError::InvalidArg(_))
-            ),
+        assert_eq!(
+            handle.can_open_url(invalid),
+            Err(NvModStatus::InvalidArg),
             "ServiceSlots NativeLinking::can_open_url must reject {invalid:?}"
         );
         assert_eq!(
@@ -224,7 +205,7 @@ fn linking_is_not_surface_scoped_and_preserves_pending_urls_across_teardown() {
     use nativeview_abi::SurfaceId;
 
     let mem = Arc::new(MemoryLinking::new());
-    let owned_ops = box_linking_backend_host_ops(Arc::clone(&mem));
+    let owned_ops = box_linking_host_ops(Arc::clone(&mem));
     assert_eq!(
         owned_ops.ops().reserved,
         0,

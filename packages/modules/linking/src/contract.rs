@@ -17,7 +17,10 @@
 use std::collections::VecDeque;
 
 use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
+
+use crate::spec::LinkingContract;
 
 nativeview_abi::nv_policy! {
     /// Incoming deep-link queue and validation caps (`nativeview_linking::contract`).
@@ -104,6 +107,36 @@ pub fn validate_external_link_url(raw: &str) -> Result<&str, ServiceError> {
 #[inline]
 pub fn is_safe_external_link_url(raw: &str) -> bool {
     validate_external_link_url(raw).is_ok()
+}
+
+/// Linking's spec contract (`contract = "crate::LinkingRules"`): every `open_url` / `can_open_url`
+/// trims and validates its URL once in Rust, and `take_pending_url` skips malformed entries and
+/// returns trimmed URLs, across every platform leaf and every in-process caller.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LinkingRules;
+
+impl LinkingContract for LinkingRules {
+    #[inline]
+    fn open_url(url: &str, mut next: impl FnMut(&str) -> Result<(), NvModStatus>) -> Result<(), NvModStatus> {
+        next(validate_linking_url(url)?)
+    }
+
+    #[inline]
+    fn can_open_url(url: &str, mut next: impl FnMut(&str) -> Result<bool, NvModStatus>) -> Result<bool, NvModStatus> {
+        next(validate_linking_url(url)?)
+    }
+
+    #[inline]
+    fn take_pending_url(mut next: impl FnMut() -> Result<Option<String>, NvModStatus>) -> Result<Option<String>, NvModStatus> {
+        loop {
+            let Some(raw) = next()? else {
+                return Ok(None);
+            };
+            if let Ok(url) = validate_linking_url(&raw) {
+                return Ok(Some(if url.len() == raw.len() { raw } else { url.to_owned() }));
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

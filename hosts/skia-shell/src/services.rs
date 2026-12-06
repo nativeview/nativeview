@@ -36,7 +36,7 @@ use nativeview_image_skia::ImageSkiaSystem;
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nativeview_layout::DynLayoutEngine;
-use nativeview_linking::{box_linking_backend_host_ops, LinkingBackend, NativeLinking};
+use nativeview_linking::{LinkingService, NativeLinking};
 use nativeview_motion_skia::MotionDriver;
 use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
@@ -125,7 +125,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     if let Some(s) = slots.get::<ClipboardService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn FilesystemBackend>() { guards.push(register_guard(box_filesystem_backend_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn SecureStoreBackend>() { guards.push(register_guard(box_secure_store_backend_host_ops(b))); }
-    if let Some(b) = slots.get_arc::<dyn LinkingBackend>() { guards.push(register_guard(box_linking_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn SystemEnvBackend>() { guards.push(register_guard(box_system_env_backend_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn HapticsBackend>() { guards.push(register_guard(box_haptics_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn DesktopMenuBackend>() { guards.push(register_guard(box_desktop_menu_backend_host_ops(b))); }
@@ -219,7 +219,7 @@ impl SkiaHostServices {
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<dyn FilesystemBackend>(native_fs)
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
-            .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)
+            .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
             .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)

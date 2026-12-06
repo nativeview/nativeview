@@ -73,9 +73,9 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
     if let Some(linking) = initial
         .host_services
         .slots()
-        .get_arc::<dyn nativeview_ui::LinkingBackend>()
+        .get::<nativeview_ui::LinkingService>()
     {
-        nativeview_ui::provide_linking_backend(linking);
+        nativeview_ui::provide_linking_backend(linking.clone());
     }
 
     if let Some(store) = use_trait_store() {

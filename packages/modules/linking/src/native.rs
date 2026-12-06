@@ -4,13 +4,10 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{NvDirectEventSink, SurfaceToken};
+use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceError;
 
-use crate::{
-    emit_linking_url_received, validate_linking_url, LinkingBackend, PendingUrlQueue,
-    BROADCAST_SURFACE,
-};
+use crate::{emit_linking_url_received, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
 
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
@@ -135,15 +132,15 @@ impl NativeLinking {
 }
 
 impl LinkingBackend for NativeLinking {
-    fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        platform::open_url(validate_linking_url(url)?)
+    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
+        platform::open_url(url).map_err(NvModStatus::from)
     }
 
-    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        platform::can_open_url(validate_linking_url(url)?)
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
+        platform::can_open_url(url).map_err(NvModStatus::from)
     }
 
-    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
         Ok(self
             .inner
             .pending

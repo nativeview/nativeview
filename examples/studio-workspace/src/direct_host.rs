@@ -19,7 +19,7 @@ use nativeview_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, Notif
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{
-    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
+    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingService, MAX_PENDING_URLS,
     NV_MOD_LINKING_SERVICE_ID, validate_linking_url,
 };
 use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope, try_use_context};
@@ -215,7 +215,7 @@ pub fn open_external_url(
     url: &str,
 ) -> Result<(), ServiceError> {
     let clean = validate_safe_external_url(url)?;
-    direct_or_slots!(host, slots, DirectLinkingClient => LinkingBackend, |b| b.open_url(clean))
+    direct_or_slots!(host, slots, DirectLinkingClient => value LinkingService, |b| b.open_url(clean))
 }
 
 /// Atomically pops the oldest queued deep-link URL from Direct-FFI or `ServiceSlots`.
@@ -223,7 +223,7 @@ pub fn take_pending_url(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<String>, ServiceError> {
-    direct_or_slots!(host, slots, DirectLinkingClient => LinkingBackend, |b| b.take_pending_url())
+    direct_or_slots!(host, slots, DirectLinkingClient => value LinkingService, |b| b.take_pending_url())
 }
 
 /// Drains the host's deep-link queue in FIFO order, bounded to [`MAX_PENDING_URLS`] (one queue's

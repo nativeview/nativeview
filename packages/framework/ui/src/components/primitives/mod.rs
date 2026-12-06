@@ -23,7 +23,7 @@ use nativeview_image::ImageValue;
 pub use nativeview_image::{ImageFit, ImageSampling, ImageSrc};
 use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nativeview_linking::DirectLinkingClient;
-pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend};
+pub use nativeview_linking::{LinkRel, LinkValue, LinkTarget, LinkingBackend, LinkingService};
 use nativeview_reactive::{
     provide_context, try_use_context, Callback, LocalSignal, Memo, ReadSignal,
 };
@@ -65,17 +65,17 @@ pub fn link_href_modifier(href: impl Into<String>) -> AnyModifier {
     link_modifier(href, LinkTarget::Default, LinkRel::EMPTY)
 }
 
-/// Provides a [`LinkingBackend`] into the current reactive scope for [`Link`] and
+/// Provides a [`LinkingService`] into the current reactive scope for [`Link`] and
 /// [`open_external_url`].
 #[inline]
-pub fn provide_linking_backend(backend: Arc<dyn LinkingBackend>) {
-    provide_context(backend);
+pub fn provide_linking_backend(service: LinkingService) {
+    provide_context(service);
 }
 
 /// Opens a safe external hyperlink (`http://`, `https://`, `mailto:`, `tel:`) via the registered
 /// `nativeview-linking` backend:
 ///
-/// 1. Reactive context `Arc<dyn LinkingBackend>` (via [`provide_linking_backend`]),
+/// 1. Reactive context [`LinkingService`] (via [`provide_linking_backend`]),
 /// 2. Bound `DirectHostHandle` (`DirectLinkingClient::from_env`),
 /// 3. Process-global `DirectLinkingClient::from_global` (e.g. `skia-shell` / `web-shell`).
 ///
@@ -85,8 +85,8 @@ pub fn open_external_url(url: &str) -> bool {
     let Ok(url) = nativeview_linking::validate_external_link_url(url) else {
         return false;
     };
-    if let Some(backend) = try_use_context::<Arc<dyn LinkingBackend>>() {
-        return backend.open_url(url).is_ok();
+    if let Some(service) = try_use_context::<LinkingService>() {
+        return service.open_url(url).is_ok();
     }
     if let Some(handle) = nativeview_app::try_use_direct_host()
         && let Some(env) = handle.peek_env()

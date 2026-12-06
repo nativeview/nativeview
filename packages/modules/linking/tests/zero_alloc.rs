@@ -6,11 +6,10 @@ use std::sync::Arc;
 
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nativeview_linking::{
-    box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
+    box_linking_host_ops, DirectLinkingClient, LinkingBackend, LinkingService,
 };
 
 use nativeview_test_support::count_allocs;
@@ -19,35 +18,20 @@ nativeview_test_support::install_counting_allocator!();
 struct NoAllocLinking;
 
 impl LinkingBackend for NoAllocLinking {
-    fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        validate_linking_url(url).map(drop)
+    fn open_url(&self, _url: &str) -> Result<(), NvModStatus> {
+        Ok(())
     }
 
-    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        validate_linking_url(url)?;
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
         Ok(url.starts_with("https:"))
     }
 
-    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
         Ok(None)
     }
 }
 
-struct GenAdapter(Arc<NoAllocLinking>);
-
-impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
-        self.0.open_url(url).map_err(NvModStatus::from)
-    }
-    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
-        self.0.can_open_url(url).map_err(NvModStatus::from)
-    }
-    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.take_pending_url().map_err(NvModStatus::from)
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocLinking>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -57,7 +41,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_linking_wire(&self.0, method_id, req, on_reply)
+        dispatch_linking_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -81,16 +65,16 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let backend = Arc::new(NoAllocLinking);
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn LinkingBackend>(backend.clone())
+        .set_value(LinkingService::new(backend.clone()))
         .build();
-    let owned_ops = box_linking_backend_host_ops(backend.clone());
+    let owned_ops = box_linking_host_ops(backend.clone());
     let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireLinkingClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireLinkingClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn LinkingBackend>().unwrap();
+            let svc = slots.get::<LinkingService>().unwrap();
             assert!(svc.can_open_url(black_box("https://nv.dev/docs")).unwrap());
             svc.open_url(black_box("https://nv.dev/docs")).unwrap();
             assert_eq!(svc.take_pending_url().unwrap(), None);

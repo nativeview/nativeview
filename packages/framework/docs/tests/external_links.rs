@@ -12,7 +12,7 @@ use nativeview_docs::{
     DocsSiteConfig, DocsViewport, PlaygroundRegistry,
 };
 use nativeview_host_services::ServiceSlots;
-use nativeview_linking::{Link as LinkTable, LinkingBackend, MemoryLinking};
+use nativeview_linking::{Link as LinkTable, LinkingService, MemoryLinking};
 use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::Interaction;
@@ -55,7 +55,7 @@ Visit [Example Docs](https://example.com/inline) or <https://example.com/auto>.
 
     let linking = Arc::new(MemoryLinking::new());
     let slots = ServiceSlots::builder()
-        .set::<dyn LinkingBackend>(Arc::clone(&linking) as _)
+        .set_value(LinkingService::new(Arc::clone(&linking)))
         .build();
     let config = DocsSiteConfig::new("Test Docs")
         .with_github_repo("https://github.com/example/repo")

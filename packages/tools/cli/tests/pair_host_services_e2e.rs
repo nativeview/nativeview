@@ -26,7 +26,7 @@ use nativeview_clipboard::spec::{
 };
 use nativeview_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
-use nativeview_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
+use nativeview_linking::{box_linking_host_ops, DirectLinkingClient, MemoryLinking};
 use nv_runtime::{
     nv_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
     RuntimeBuilder, WakeBridge,
@@ -157,7 +157,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     assert!(device_env_ops.register_global().is_ok());
 
     let device_linking = Arc::new(MemoryLinking::new());
-    let device_linking_ops = box_linking_backend_host_ops(device_linking);
+    let device_linking_ops = box_linking_host_ops(device_linking);
     assert!(device_linking_ops.register_global().is_ok());
 
     // 2. Start dev-machine `NvWireServer` + `PairByteTransport` + `PairHostRegistration`.

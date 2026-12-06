@@ -14,11 +14,10 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nativeview_abi::{NvModStatus, SurfaceToken};
-    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
-    use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
     use nativeview_linking::{
-        box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
+        box_linking_host_ops, DirectLinkingClient, LinkingBackend, LinkingService,
     };
 
     #[derive(Default)]
@@ -28,45 +27,23 @@ mod native {
 
     impl LinkingBackend for BenchLinking {
         #[inline(never)]
-        fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-            validate_linking_url(url)?;
+        fn open_url(&self, _url: &str) -> Result<(), NvModStatus> {
             self.opened.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-            validate_linking_url(url)?;
+        fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
             Ok(url.starts_with("https:") || url.starts_with("http:"))
         }
 
-
         #[inline(never)]
-        fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+        fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
             Ok(None)
         }
     }
 
-    struct GenAdapter(Arc<BenchLinking>);
-
-    impl GeneratedLinkingBackend for GenAdapter {
-        #[inline]
-        fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
-            validate_linking_url(url).map_err(NvModStatus::from)?;
-            self.0.open_url(url).map_err(NvModStatus::from)
-        }
-        #[inline]
-        fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
-            validate_linking_url(url).map_err(NvModStatus::from)?;
-            self.0.can_open_url(url).map_err(NvModStatus::from)
-        }
-        #[inline]
-        fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
-            self.0.take_pending_url().map_err(NvModStatus::from)
-        }
-    }
-
-    struct FencedWireTransport(GenAdapter);
+    struct FencedWireTransport(Arc<BenchLinking>);
 
     impl ByteTransport for FencedWireTransport {
         #[inline(never)]
@@ -78,7 +55,7 @@ mod native {
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
             let _ = black_box(service_id);
-            dispatch_linking_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+            dispatch_linking_wire(&*self.0, black_box(method_id), black_box(req), |reply| {
                 on_reply(black_box(reply));
             })
         }
@@ -97,13 +74,13 @@ mod native {
     fn bench_linking(c: &mut Criterion) {
         let backend = Arc::new(BenchLinking::default());
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn LinkingBackend>(backend.clone())
+            .set_value(LinkingService::new(backend.clone()))
             .build();
-        let cached = slots.get::<dyn LinkingBackend>().expect("slot");
-        let owned_ops = box_linking_backend_host_ops(backend.clone());
+        let cached = slots.get::<LinkingService>().expect("slot");
+        let owned_ops = box_linking_host_ops(backend.clone());
         let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireLinkingClient::new(FencedWireTransport(GenAdapter(backend.clone())));
+        let wire = WireLinkingClient::new(FencedWireTransport(backend.clone()));
 
         let mut g = c.benchmark_group("linking_can_open_url");
         g.bench_function("service_slots_cached", |b| {
@@ -117,7 +94,7 @@ mod native {
         });
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn LinkingBackend>().expect("slot");
+                let svc = slots.get::<LinkingService>().expect("slot");
                 black_box(
                     svc.can_open_url(black_box("https://nv.dev/docs"))
                         .expect("can_open_url"),
@@ -154,7 +131,7 @@ mod native {
         });
         g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn LinkingBackend>().expect("slot");
+                let svc = slots.get::<LinkingService>().expect("slot");
                 svc.open_url(black_box("https://nv.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use common::UiHarness;
 use nativeview_abi::{InteractionEvent, TextRunFlags, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS};
-use nativeview_linking::{Link as LinkTable, LinkRel, LinkTarget, LinkingBackend, MemoryLinking};
+use nativeview_linking::{Link as LinkTable, LinkRel, LinkTarget, LinkingService, MemoryLinking};
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::CursorKind;
@@ -89,7 +89,7 @@ fn link_explicit_onpress_fires_and_overrides_default_external_open() {
     #[component]
     fn App() -> impl View {
         let b = BACKEND.lock().unwrap().clone().unwrap();
-        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        provide_linking_backend(LinkingService::new(b));
         view! {
             ThemeProvider(theme: Theme::default()) {
                 Link(
@@ -124,7 +124,7 @@ fn link_native_default_onpress_opens_safe_external_urls_and_ignores_unsafe_or_mi
     #[component]
     fn WithBackendApp() -> impl View {
         let b = BACKEND.lock().unwrap().clone().unwrap();
-        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        provide_linking_backend(LinkingService::new(b));
         view! {
             ThemeProvider(theme: Theme::default()) {
                 Link(test_id: "ext-https", href: "https://nv.dev/guide") { "Guide" }
@@ -182,7 +182,7 @@ fn link_rerender_updates_href_target_rel_and_press_subscription() {
     #[component]
     fn App() -> impl View {
         let b = BACKEND.lock().unwrap().clone().unwrap();
-        provide_linking_backend(b as Arc<dyn LinkingBackend>);
+        provide_linking_backend(LinkingService::new(b));
         let step = Signal::new(0u8);
         let advance = Node::new()
             .test_id("advance")

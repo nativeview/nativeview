@@ -39,13 +39,11 @@ pub fn host_services_delivered_theme(surface_id: u32) -> Vec<u32> {
 /// `NvModStatus` code of an error; `undefined` without an active host or for an unknown `op`.
 #[wasm_bindgen]
 pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
-    use nativeview_linking::LinkingBackend;
-    let status = |e: nativeview_host_services::ServiceError| {
-        JsValue::from(nativeview_abi::NvModStatus::from(e).as_i32())
-    };
+    use nativeview_linking::LinkingService;
+    let status = |s: nativeview_abi::NvModStatus| JsValue::from(s.as_i32());
     with_active_host_guard(surface_id, |g| {
         let services = g.backend().services();
-        let Some(linking) = services.service_slots().get::<dyn LinkingBackend>() else {
+        let Some(linking) = services.service_slots().get::<LinkingService>() else {
             return JsValue::UNDEFINED;
         };
         match op {

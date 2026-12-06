@@ -90,6 +90,7 @@ pub use primitives::{
     external_link_modifier, link_href_modifier, link_modifier, open_external_url,
     provide_linking_backend, ChartSelection, ChartView, DateText, DateTextMode, Gauge, GaugeStyle,
     Image, ImageFit, ImageSampling, ImageSrc, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend,
+    LinkingService,
     Progress,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};

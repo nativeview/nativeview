@@ -14,21 +14,22 @@ pub mod table;
 #[cfg(feature = "native")]
 pub mod native;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 pub use contract::{
-    is_safe_external_link_url, validate_external_link_url, validate_linking_url, PendingUrlQueue,
-    BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
+    is_safe_external_link_url, validate_external_link_url, validate_linking_url, LinkingRules,
+    PendingUrlQueue, BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
 };
 pub use spec::{
-    box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NvModLinkingHostOps,
+    box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, LinkingBackend,
+    LinkingContract, LinkingProvider, LinkingService, NvModLinkingHostOps,
     NV_MOD_LINKING_SCHEMA_HASH, NV_MOD_LINKING_SERVICE_ID,
 };
 pub use table::{
     register_link_drag_contributor, Link, LinkDragContributor, LinkMut, LinkRef, LinkRel, LinkValue,
     LinkTarget,
 };
-use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::{
     HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
 };
@@ -64,49 +65,8 @@ pub fn decode_linking_event(push: &HostPushEvent) -> Result<Option<LinkingEvent>
     Ok(Some(LinkingEvent::UrlReceived))
 }
 
-/// Direct typed in-process backend for external URL launching and deep links.
-///
-/// Rust leaves are single-surface: they enqueue broadcast entries only, so
-/// [`Self::take_pending_url`] needs no surface token. The generated thunk receives the caller's
-/// surface and drops it; an opt-in host-only surface backend would add it without touching the
-/// forwarding Direct/Wire clients.
-pub trait LinkingBackend: Send + Sync {
-    fn open_url(&self, url: &str) -> Result<(), ServiceError>;
-    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError>;
-    /// Atomically pops the oldest queued deep link.
-    fn take_pending_url(&self) -> Result<Option<String>, ServiceError>;
-}
-
-impl ServiceSlot for dyn LinkingBackend {
+impl ServiceSlot for LinkingService {
     const SLOT: ServiceSlotId = SLOT_LINKING;
-}
-
-struct OwnedBackendAdapter<B: LinkingBackend + ?Sized>(Arc<B>);
-
-impl<B: LinkingBackend + ?Sized> spec::LinkingBackend for OwnedBackendAdapter<B> {
-    #[inline]
-    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
-        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
-        self.0.open_url(url).map_err(NvModStatus::from)
-    }
-
-    #[inline]
-    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
-        let url = validate_linking_url(url).map_err(NvModStatus::from)?;
-        self.0.can_open_url(url).map_err(NvModStatus::from)
-    }
-
-    #[inline]
-    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.take_pending_url().map_err(NvModStatus::from)
-    }
-}
-
-/// Boxes any [`LinkingBackend`] into a Direct-First C-ABI [`NvModLinkingHostOps`] table.
-pub fn box_linking_backend_host_ops<B: LinkingBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NvModLinkingHostOps> {
-    box_linking_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
 struct MemoryLinkingState {
@@ -171,22 +131,20 @@ impl MemoryLinking {
 }
 
 impl LinkingBackend for MemoryLinking {
-    fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        let url = validate_linking_url(url)?;
+    fn open_url(&self, url: &str) -> Result<(), NvModStatus> {
         let mut st = self.lock();
         if !Self::supports(&st, url) {
-            return Err(ServiceError::Unsupported);
+            return Err(NvModStatus::Unsupported);
         }
         st.opened_urls.push(url.to_owned());
         Ok(())
     }
 
-    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {
-        let url = validate_linking_url(url)?;
+    fn can_open_url(&self, url: &str) -> Result<bool, NvModStatus> {
         Ok(Self::supports(&self.lock(), url))
     }
 
-    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+    fn take_pending_url(&self) -> Result<Option<String>, NvModStatus> {
         Ok(self.lock().pending.take(BROADCAST_SURFACE))
     }
 }

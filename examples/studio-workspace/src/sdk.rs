@@ -14,7 +14,7 @@ use nativeview_host_services::{
     FfiHostServices, HostChannelEvent, HostEvent, HostServiceProvider, InvokeResult,
     MemoryHostServices, ServiceError, ServiceSlots, TypedEventBus,
 };
-use nativeview_linking::{LinkingBackend, MemoryLinking};
+use nativeview_linking::{LinkingService, MemoryLinking};
 use nativeview_system_env::{
     ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge,
     SystemEnvEvent, ThemeSnapshot,
@@ -65,7 +65,7 @@ fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
         .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
             env.theme, env.locale,
         )))
-        .set::<dyn LinkingBackend>(Arc::new(MemoryLinking::new()))
+        .set_value(LinkingService::new(Arc::new(MemoryLinking::new())))
         .set::<dyn HapticsBackend>(Arc::new(MemoryHaptics::new()))
         .build()
 }

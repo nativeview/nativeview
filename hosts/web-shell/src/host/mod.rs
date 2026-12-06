@@ -21,7 +21,7 @@ use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, Ho
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-use nativeview_linking::LinkingBackend;
+use nativeview_linking::LinkingService;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
 use nativeview_system_env::SystemEnvBackend;
 use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
@@ -92,7 +92,7 @@ impl WebHostServices {
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
-            .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
+            .set_value(LinkingService::new(linking))
             .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
             .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)

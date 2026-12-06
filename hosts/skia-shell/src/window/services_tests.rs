@@ -34,7 +34,7 @@ use nativeview_interop::{
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
-use nativeview_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
+use nativeview_linking::{DirectLinkingClient, LinkingService, MemoryLinking};
 use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
 use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
 use nativeview_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
@@ -92,7 +92,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
         .set::<dyn FilesystemBackend>(fs)
         .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
-        .set::<dyn LinkingBackend>(Arc::clone(&linking) as _)
+        .set_value(LinkingService::new(Arc::clone(&linking)))
         .set::<dyn SystemEnvBackend>(sys_env)
         .set::<dyn HapticsBackend>(Arc::clone(&haptics) as _)
         .set::<dyn DesktopMenuBackend>(Arc::clone(&desktop_menu) as _)

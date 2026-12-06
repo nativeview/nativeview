@@ -61,7 +61,7 @@ pub use components::{
     ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField, FormHiddenField,
     FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, IconButton, Image,
     ImageFit, ImageSampling, ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags,
-    KeyboardInsets, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend, ListOption, PressAction,
+    KeyboardInsets, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend, LinkingService, ListOption, PressAction,
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
     TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,

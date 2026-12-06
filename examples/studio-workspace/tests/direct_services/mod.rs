@@ -44,7 +44,7 @@ pub use nativeview_haptics::{
 pub use nativeview_host_services::{ServiceError, ServiceSlots};
 pub use nativeview_interop::traits::ColorScheme;
 pub use nativeview_linking::{
-    box_linking_backend_host_ops, LinkingBackend, MemoryLinking,
+    box_linking_host_ops, LinkingBackend, MemoryLinking,
     NvModLinkingHostOps, EVENT_URL_RECEIVED, MAX_PENDING_URLS, NV_MOD_LINKING_SCHEMA_HASH,
     NV_MOD_LINKING_SERVICE_ID,
 };
@@ -339,7 +339,7 @@ impl FullMockDirectEnv {
             clip_ops: box_clipboard_host_ops(Arc::clone(&clip)),
             env_ops: box_system_env_backend_host_ops(Arc::clone(&env)),
             menu_ops: box_desktop_menu_backend_host_ops(Arc::clone(&menu)),
-            linking_ops: box_linking_backend_host_ops(Arc::clone(&linking)),
+            linking_ops: box_linking_host_ops(Arc::clone(&linking)),
             haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
             fs_ops: box_filesystem_host_ops(Arc::clone(&fs)),
             secure_ops: box_secure_store_backend_host_ops(Arc::clone(&secure)),
