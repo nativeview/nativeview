@@ -87,7 +87,8 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 
 | Changed paths | `test_changed` runs |
 | :--- | :--- |
-| Rust sources / manifests | `scripts/test-affected.sh --files {files}`: nextest + doctests over the owning packages, their reverse dependencies and the packages reading the files (`nv-repo affected`; a manifest change or an unowned, unread file selects every package) |
+| Rust sources / manifests | `scripts/test-affected.sh --files {files}`: nextest + doctests over the owning packages, what depends on them through normal / build edges (dev-dependents: their tests only) and the packages reading the files (`nv-repo affected`; an unowned, unread file such as `rust-toolchain.toml` selects every package) |
+| `Cargo.lock`, any `Cargo.toml` | + `scripts/cargo-affected.sh … -- check` and `-- clippy` over the same selection. `nv-repo affected` compares the Cargo files with the merge base (`--base` / `$LAND_BASE`): changed lock packages and what reaches them; a member manifest changed only in `dev-dependencies` / test targets selects that member alone; a root `[patch]` / `[profile]` / `workspace.lints` / `workspace.package` change, or no known base (the verifier), selects every package |
 | `packages/core/**` Rust | + `cargo check --workspace --all-targets` (dependents still compile) |
 | any source tree (`packages`, `hosts`, `examples`, `cxx`, `lints`, `scripts`, …) | arch invariants via nextest (minus the scaffold roundtrip) |
 | `packages/core/{abi,codegen,tables}`, `spec.rs`, xtask | `cargo xtask codegen abi` + `--check`, host-cxx / host-ts runtimes (`abi`: release clamp + 32-bit layouts) |
@@ -97,7 +98,7 @@ There is no pre-land gate. Commit, then land and test only what you changed:
 | platform leaves (`*/apple`, `*/windows`, `hosts/qt-shell`, `packages/backends/compose`, …) | that platform suite (`--only swiftui,macos,ios`, `windows`, `qt`, `android`, `flutter`, `wasm`, `web-e2e`, …) |
 | `*.sh`, `scripts/**`, `.github/**` | `bash -n {files}`, the `nativeview-repo-tools` script tests |
 | `docs/content/**` | `cargo xtask docs-site check`; other docs: nothing |
-| `Cargo.lock`, root `Cargo.toml`, `.cargo/**`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package; + `cargo deny check`) |
+| `.cargo/**`, `rust-toolchain.toml`, `clippy.toml` (`everything`) | workspace Clippy (the Rust rule tests every package); `Cargo.lock` / `deny.toml`: `cargo deny check` |
 
 A suite gaining an input outside its globs needs a rule update; `packages/tools/repo-tools/tests/check_scripts.rs` checks that every `--only` id of a rule exists and every script it names is present.
 
