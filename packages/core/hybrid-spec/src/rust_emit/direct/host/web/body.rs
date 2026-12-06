@@ -119,7 +119,7 @@ fn emit_events(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec
         return;
     }
     let (surface_param, target) = if m.surface_scoped {
-        (", surface: u64", "nativeview_abi::SurfaceToken::from_u64(surface)")
+        (", surface: JsValue", "nativeview_abi::SurfaceToken::from_u64(surface)")
     } else {
         ("", "nativeview_abi::SurfaceToken::NULL")
     };
@@ -136,6 +136,9 @@ fn emit_events(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec
         writeln!(out, "{I}        /// Returns the `NvModStatus` of the emit (`0` when delivered).");
         writeln!(out, "{I}        #[wasm_bindgen(js_name = {js_name})]");
         writeln!(out, "{I}        pub fn {rust_name}(&self{surface_param}{}) -> i32 {{", params.iter().map(|p| format!(", {p}")).collect::<String>());
+        if m.surface_scoped {
+            writeln!(out, "{I}            let surface = match ::nativeview_hybrid_web::marshal::number_from_js::<u64>(&surface) {{ ::core::result::Result::Ok(_s) => _s, ::core::result::Result::Err(_s) => return _s.as_i32() }};");
+        }
         let args: String = convs.iter().map(|c| format!(", {c}")).collect();
         writeln!(out, "{I}            {emit}(SINKS.sink(), {target}{args}).as_i32()");
         writeln!(out, "{I}        }}");
@@ -174,9 +177,10 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     }
     writeln!(out, "{I}    }}");
     writeln!(out);
+    let svc = crate::model::direct_model::mod_service_id_const(&m.name);
     let surf_teardown = |out: &mut CodeWriter| {
         writeln!(out, "{I}        fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{");
-        writeln!(out, "{I}            ::nativeview_hybrid_web::cancel_owner(surface.to_u64());");
+        writeln!(out, "{I}            ::nativeview_hybrid_web::cancel_owner(($($spec)::+::{svc}.0, surface.to_u64()));");
         writeln!(out, "{I}            let _ = with(|h| h.js_on_surface_teardown(surface.to_u64()));");
         writeln!(out, "{I}        }}");
     };
@@ -205,7 +209,11 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     if asyncs.is_empty() {
         return;
     }
-    let owner = if m.surface_scoped { "surface.to_u64()" } else { "0" };
+    let owner = if m.surface_scoped {
+        format!("($($spec)::+::{svc}.0, surface.to_u64())")
+    } else {
+        format!("($($spec)::+::{svc}.0, 0)")
+    };
     writeln!(out, "{I}    impl $($spec)::+::{pascal}AsyncBackend for {host} {{");
     for method in &asyncs {
         let sig = method_sig(m, method, spec);
@@ -233,7 +241,7 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
         writeln!(out, "{I}        }}");
     }
     writeln!(out, "{I}        fn cancel(&self, request_id: u64) {{");
-    writeln!(out, "{I}            if ::nativeview_hybrid_web::cancel(request_id) {{ let _ = with(|h| h.js_cancel(request_id as f64)); }}");
+    writeln!(out, "{I}            if ::nativeview_hybrid_web::cancel($($spec)::+::{svc}.0, request_id) {{ let _ = with(|h| h.js_cancel(request_id as f64)); }}");
     writeln!(out, "{I}        }}");
     if m.surface_scoped && sync.is_empty() {
         surf_teardown(out);

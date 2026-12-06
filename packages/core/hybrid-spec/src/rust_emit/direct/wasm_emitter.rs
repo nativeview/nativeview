@@ -122,7 +122,7 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
         );
         writeln!(
             out,
-            "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};",
+            "                let ::core::result::Result::Ok(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};",
             err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()")
         );
     }

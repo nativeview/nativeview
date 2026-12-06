@@ -325,7 +325,7 @@ fn emit_direct_rust_export_fn(
     writeln!(out, "            let _nv_caught = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
     if !m.stateless {
         writeln!(out, "                if _nv_handle.is_null() {{ {} }}", err_ret("nativeview_abi::NvModStatus::NullHandle.as_i32()"));
-        writeln!(out, "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};", err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()"));
+        writeln!(out, "                let ::core::result::Result::Ok(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};", err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()"));
     }
     if method.is_async {
         writeln!(out, "                let ::core::option::Option::Some(_nv_done_fn) = _nv_on_done else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
@@ -393,8 +393,8 @@ fn emit_direct_rust_export_fn(
         writeln!(out, "            let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
         if !m.stateless {
             writeln!(out, "                if _nv_handle.is_null() {{ return; }}");
-            writeln!(out, "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ return; }};");
-            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(&mut *_nv_guard, _nv_request_id);", rust_ident(&method.name));
+            writeln!(out, "                // A cancel from inside a call on this handle runs when that call ends.");
+            writeln!(out, "                unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::cancel_or_defer(_nv_handle, _nv_request_id, |_nv_i, _nv_id| <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_i, _nv_id)) }};", rust_ident(&method.name));
         } else {
             writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_request_id);", rust_ident(&method.name));
         }

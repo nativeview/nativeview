@@ -19,14 +19,14 @@ fn warm_round_trip_allocates_only_the_capturing_completion() {
     let mut table: TokenTable<u64, ()> = TokenTable::default();
     // Warm-up: the first insert sizes the map.
     let id = table.next_id();
-    table.insert(id, 0, Box::new(|_| {}));
+    table.insert(id, (0, 0), Box::new(|_| {}));
     table.take(id).expect("pending")(Ok(0));
 
     // A non-capturing completion is a zero-sized box: the round trip allocates nothing.
     let ((), allocs) = count_allocs(|| {
         for _ in 0..ROUNDS {
             let id = table.next_id();
-            table.insert(id, 0, Box::new(|r| {
+            table.insert(id, (0, 0), Box::new(|r| {
                 black_box(r.ok());
             }));
             table.take(black_box(id)).expect("pending")(Ok(id));
@@ -41,7 +41,7 @@ fn warm_round_trip_allocates_only_the_capturing_completion() {
         for _ in 0..ROUNDS {
             let id = table.next_id();
             let s = Rc::clone(&seen);
-            table.insert(id, 0, Box::new(move |r| s.set(s.get() + r.unwrap_or(0))));
+            table.insert(id, (0, 0), Box::new(move |r| s.set(s.get() + r.unwrap_or(0))));
             table.take(id).expect("pending")(Ok(1));
         }
     });

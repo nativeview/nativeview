@@ -96,15 +96,15 @@ pub(super) fn emit_struct_converters(out: &mut CodeWriter, name: &str, spec: &Hy
             slots += 1;
         } else {
             js.push_str(&format!("export function nv_get_{s}_{ident}(o) {{ return o.{camel}; }}\n"));
-            externs.push(format!("fn nv_get_{s}_{ident}(o: &JsValue) -> JsValue;"));
-            fields.push(format!("{ident}: {}?", from_js(&f.ty, &format!("&nv_get_{s}_{ident}(v)"), spec)));
+            externs.push(format!("#[wasm_bindgen(catch)] fn nv_get_{s}_{ident}(o: &JsValue) -> ::core::result::Result<JsValue, JsValue>;"));
+            fields.push(format!("{ident}: {}?", from_js(&f.ty, &format!("&nv_get_{s}_{ident}(v).map_err(|_| {STATUS}::Codec)?"), spec)));
         }
     }
     js.push_str(&format!(
         "export function nv_rd_{s}(o, n) {{ if (o === null || typeof o !== 'object') {{ n[{slots}] = 1; return; }} let bad = 0, v; {} n[{slots}] = bad; }}\n",
         reads.join(" ")
     ));
-    externs.push(format!("fn nv_rd_{s}(o: &JsValue, n: &mut [f64]);"));
+    externs.push(format!("#[wasm_bindgen(catch)] fn nv_rd_{s}(o: &JsValue, n: &mut [f64]) -> ::core::result::Result<(), JsValue>;"));
 
     writeln!(out);
     writeln!(out, "{I}    #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, inline_js = \"{}\")]", js.replace('\\', "\\\\").replace('"', "\\\""));
@@ -114,8 +114,10 @@ pub(super) fn emit_struct_converters(out: &mut CodeWriter, name: &str, spec: &Hy
     }
     writeln!(out, "{I}    }}");
     writeln!(out, "{I}    pub fn from_js_{s}(v: &JsValue) -> ::core::result::Result<$($spec)::+::{name}, {STATUS}> {{");
+    writeln!(out, "{I}        // Fails closed: the type-error slot starts set and the reader clears it last.");
     writeln!(out, "{I}        let mut _n = [0f64; {}];", slots + 1);
-    writeln!(out, "{I}        nv_rd_{s}(v, &mut _n);");
+    writeln!(out, "{I}        _n[{slots}] = 1.0;");
+    writeln!(out, "{I}        nv_rd_{s}(v, &mut _n).map_err(|_| {STATUS}::Codec)?;");
     writeln!(out, "{I}        if _n[{slots}] != 0.0 {{ return ::core::result::Result::Err({STATUS}::Codec); }}");
     writeln!(out, "{I}        ::core::result::Result::Ok($($spec)::+::{name} {{ {} }})", fields.join(", "));
     writeln!(out, "{I}    }}");

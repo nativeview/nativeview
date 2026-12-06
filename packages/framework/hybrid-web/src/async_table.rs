@@ -6,7 +6,7 @@ use nativeview_abi::NvModStatus;
 use wasm_bindgen::prelude::*;
 
 use crate::marshal::error;
-use crate::table::TokenTable;
+use crate::table::{Owner, TokenTable};
 
 #[wasm_bindgen(inline_js = "
 export function nv_hybrid_web_settle(value, token, done) {
@@ -40,7 +40,7 @@ pub fn next_request_id() -> u64 {
 /// call is pending (for [`cancel`]), `None` when `done` already ran.
 pub fn settle(
     request_id: u64,
-    owner: u64,
+    owner: Owner,
     started: Result<JsValue, JsValue>,
     done: impl FnOnce(Result<JsValue, JsValue>) + 'static,
 ) -> Option<u64> {
@@ -57,10 +57,10 @@ pub fn settle(
     }
 }
 
-/// Completes a pending request with a `Cancelled` error (its JS promise later settles into
-/// nothing). Returns whether it was pending.
-pub fn cancel(request_id: u64) -> bool {
-    let done = PENDING.with(|p| p.borrow_mut().take(request_id));
+/// Completes `service`'s pending request with a `Cancelled` error (its JS promise later settles
+/// into nothing). Returns whether it was pending.
+pub fn cancel(service: u32, request_id: u64) -> bool {
+    let done = PENDING.with(|p| p.borrow_mut().take_for(service, request_id));
     match done {
         Some(done) => {
             done(Err(error(NvModStatus::Cancelled, "cancelled")));
@@ -70,8 +70,8 @@ pub fn cancel(request_id: u64) -> bool {
     }
 }
 
-/// Completes every request of `owner` (a surface token) with `Cancelled`; returns how many.
-pub fn cancel_owner(owner: u64) -> usize {
+/// Completes every request of `owner` (a module's surface) with `Cancelled`; returns how many.
+pub fn cancel_owner(owner: Owner) -> usize {
     let done = PENDING.with(|p| p.borrow_mut().take_owner(owner));
     let n = done.len();
     for d in done {

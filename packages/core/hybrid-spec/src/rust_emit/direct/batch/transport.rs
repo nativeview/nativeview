@@ -295,7 +295,7 @@ fn emit_export_batch_body(out: &mut CodeWriter, batch: &DirectBatchSpec<'_>, pas
     let call_prefix = if m.stateless {
         format!("<$impl_ty as $crate::{pascal}Hybrid>::execute_batch(_nv_cmds")
     } else {
-        writeln!(out, "                let ::core::option::Option::Some(mut _nv_inst) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
+        writeln!(out, "                let ::core::result::Result::Ok(mut _nv_inst) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
         format!("<$impl_ty as $crate::{pascal}Hybrid>::execute_batch(&mut *_nv_inst, _nv_cmds")
     };
     if batch.has_replies {
