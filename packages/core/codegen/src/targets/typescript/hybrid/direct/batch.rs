@@ -195,7 +195,8 @@ pub(crate) fn emit_ts_wasm_submit_batch_export(out: &mut CodeWriter, batch: &Dir
     writeln!(out, "  {c_fn}({}): number;", params.join(", "));
 }
 
-/// Emits `submitBatch(batch: <Pascal>Batch)` on `<Pascal>DirectWasmClient`.
+/// Emits `submitBatch(batch: <Pascal>Batch)` on `<Pascal>DirectWasmClient`: the commands and the
+/// `out_failed_op` slot live in `DirectWasmHost` scratch, replies arrive through a result frame.
 pub(crate) fn emit_ts_direct_wasm_submit_batch(
     out: &mut CodeWriter,
     imports: &mut TsImports,
@@ -210,6 +211,7 @@ pub(crate) fn emit_ts_direct_wasm_submit_batch(
     } else {
         "void"
     };
+    let uses_frame = batch.has_replies || batch.uses_err_sink();
 
     writeln!(out, "  submitBatch(batch: {pascal}Batch): {ret_ty} {{");
     if !m.stateless {
@@ -226,74 +228,37 @@ pub(crate) fn emit_ts_direct_wasm_submit_batch(
         writeln!(out, "      return;");
     }
     writeln!(out, "    }}");
-    // Patch F.3: single linear-memory allocation `[out_failed_op: u32 (0..4), cmds (4..4+len)]`.
-    writeln!(out, "    const _totalLen = 4 + _cmds.byteLength;");
-    writeln!(out, "    const _basePtr = this.wasm.nv_hybrid_alloc(_totalLen) >>> 0;");
-    writeln!(
-        out,
-        "    if (_basePtr === 0) throw new _nv.BatchError(_nv.ModStatus.InternalError, null, 'WASM allocation failed');"
-    );
+    writeln!(out, "    const _h = this.host;");
+    writeln!(out, "    const _m = _h.mark();");
+    if uses_frame {
+        writeln!(out, "    const _f = _h.enter(_nv.WasmOut.Bytes, null);");
+    }
     writeln!(out, "    try {{");
-    writeln!(
-        out,
-        "      new DataView(this.wasm.memory.buffer, _basePtr, 4).setUint32(0, _nv.NV_DIRECT_BATCH_NO_OP_INDEX, true);"
-    );
-    writeln!(
-        out,
-        "      new Uint8Array(this.wasm.memory.buffer, _basePtr + 4, _cmds.byteLength).set(_cmds);"
-    );
+    writeln!(out, "      const _failedPtr = _h.claim(4);");
+    writeln!(out, "      _h.dataView().setUint32(_failedPtr, _nv.NV_DIRECT_BATCH_NO_OP_INDEX, true);");
+    writeln!(out, "      const _cmdsPtr = _h.bytes(_cmds);");
 
     let mut args = Vec::new();
     if !m.stateless {
         args.push("this.handle".to_owned());
     }
-    args.push("_basePtr + 4".to_owned());
+    args.push("_cmdsPtr".to_owned());
     args.push("_cmds.byteLength".to_owned());
-    args.push("_basePtr".to_owned());
-
+    args.push("_failedPtr".to_owned());
     if batch.has_replies {
-        writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0); let _okCbId = 0;");
-        args.push("_okCbId".to_owned());
+        args.push("_nv.okSink(_f)".to_owned());
     }
     if batch.uses_err_sink() {
-        writeln!(out, "      let _errCalled = false; let _errViolated = false; let _errBytes = new Uint8Array(0); let _errCbId = 0;");
-        args.push("_errCbId".to_owned());
+        args.push("_nv.errSink(_f)".to_owned());
     }
-    if batch.has_replies || batch.uses_err_sink() {
-        writeln!(out, "      let _st: number;");
-        writeln!(out, "      try {{");
-        if batch.has_replies {
-            writeln!(out, "        _okCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_okCalled) {{ _okViolated = true; return; }} _okCalled = true; try {{ _okBytes = _nv.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _okViolated = true; }} }});");
-        }
-        if batch.uses_err_sink() {
-            writeln!(out, "        _errCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_errCalled) {{ _errViolated = true; return; }} _errCalled = true; try {{ _errBytes = _nv.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _errViolated = true; }} }});");
-        }
-        writeln!(out, "        _st = this.wasm.{c_fn}({}) | 0;", args.join(", "));
-        writeln!(out, "      }} finally {{");
-        if batch.has_replies {
-            writeln!(out, "        if (_okCbId !== 0) this.sinks.removeSyncSink(_okCbId);");
-        }
-        if batch.uses_err_sink() {
-            writeln!(out, "        if (_errCbId !== 0) this.sinks.removeSyncSink(_errCbId);");
-        }
-        writeln!(out, "      }}");
-    } else {
-        writeln!(out, "      const _st = this.wasm.{c_fn}({}) | 0;", args.join(", "));
-    }
-    // Patch F.3: re-acquire DataView AFTER the WASM call in case `memory.grow()` detached prior views.
-    writeln!(
-        out,
-        "      const _failedOp = new DataView(this.wasm.memory.buffer, _basePtr, 4).getUint32(0, true);"
-    );
-    if batch.has_replies {
-        writeln!(out, "      if (_okViolated) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'batch reply sink violation');");
-    }
-    if batch.uses_err_sink() {
-        writeln!(out, "      if (_errViolated) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'batch err sink violation');");
+    writeln!(out, "      const _st = this.wasm.{c_fn}({}) | 0;", args.join(", "));
+    writeln!(out, "      const _failedOp = _h.dataView().getUint32(_failedPtr, true);");
+    if uses_frame {
+        writeln!(out, "      if (_h.faulted(_f)) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'batch sink violation');");
     }
     writeln!(out, "      if (_st < 0) {{");
     if batch.has_replies {
-        writeln!(out, "        if (_okCalled) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'on_ok called on batch error');");
+        writeln!(out, "        if (_h.okCalled(_f)) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'on_ok called on batch error');");
     }
     writeln!(
         out,
@@ -303,28 +268,27 @@ pub(crate) fn emit_ts_direct_wasm_submit_batch(
     writeln!(out, "          throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'out-of-range failedOp from peer');");
     writeln!(out, "        }}");
     if batch.uses_err_sink() {
-        writeln!(out, "        let _detail = `direct batch failed (${{_st}})`;");
-        writeln!(out, "        if (_errCalled) {{");
-        writeln!(out, "          try {{ _detail = _nv.decodeUtf8Strict(_errBytes); }} catch {{ throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'invalid UTF-8 in batch error'); }}");
-        writeln!(out, "        }}");
-        writeln!(out, "        throw new _nv.BatchError(_st, _opIdx, _detail);");
+        writeln!(out, "        throw new _nv.BatchError(_st, _opIdx, _h.errText(_f) ?? `direct batch failed (${{_st}})`);");
     } else {
         writeln!(out, "        throw new _nv.BatchError(_st, _opIdx, `direct batch failed (${{_st}})`);");
     }
     writeln!(out, "      }}");
     if batch.uses_err_sink() {
-        writeln!(out, "      if (_errCalled) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'on_err called on batch ok');");
+        writeln!(out, "      if (_h.errCalled(_f)) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'on_err called on batch ok');");
     }
     writeln!(
         out,
         "      if (_st !== _nv.ModStatus.Ok) throw new _nv.BatchError(_nv.ModStatus.Codec, null, `unexpected batch status (${{_st}})`);"
     );
     if batch.has_replies {
-        writeln!(out, "      if (!_okCalled) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'Ok without batch reply sink call');");
-        writeln!(out, "      return _nv.BatchReplyTable.parse(_okBytes, batch.batchGen, batch.expectedReplies);");
+        writeln!(out, "      if (!_h.okCalled(_f)) throw new _nv.BatchError(_nv.ModStatus.Codec, null, 'Ok without batch reply sink call');");
+        writeln!(out, "      return _nv.BatchReplyTable.parse(_h.ok(_f) as Uint8Array, batch.batchGen, batch.expectedReplies);");
     }
     writeln!(out, "    }} finally {{");
-    writeln!(out, "      this.wasm.nv_hybrid_free(_basePtr, _totalLen);");
+    if uses_frame {
+        writeln!(out, "      _h.leave(_f);");
+    }
+    writeln!(out, "      _h.release(_m);");
     writeln!(out, "    }}");
     writeln!(out, "  }}");
     writeln!(out);

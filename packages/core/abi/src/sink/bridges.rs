@@ -28,7 +28,7 @@ mod wasm {
     ///
     /// # Safety
     /// `ptr` must be valid for `len` bytes when `len > 0`; `user_ctx` must carry the integer
-    /// callback handle registered in the host's `DirectWasmSinkTable`.
+    /// callback handle registered in the host's `DirectWasmHost`.
     pub unsafe extern "C" fn wasm_bytes_sink_trampoline(
         user_ctx: *mut c_void,
         ptr: *const u8,
@@ -45,7 +45,7 @@ mod wasm {
     ///
     /// # Safety
     /// `ptr` must be valid for `len` bytes when `len > 0`; `user_ctx` must carry the integer
-    /// callback handle registered in the host's `DirectWasmSinkTable`.
+    /// callback handle registered in the host's `DirectWasmHost`.
     pub unsafe extern "C" fn wasm_async_done_trampoline(
         user_ctx: *mut c_void,
         request_id: u64,
@@ -94,7 +94,7 @@ pub use wasm::{
 };
 
 /// Exports `nv_hybrid_alloc` and `nv_hybrid_free` on `wasm32` `cdylib` crates so JS/TS hosts
-/// (`DirectWasmClient`) can allocate and release linear-memory argument/out buffers.
+/// (`DirectWasmHost` scratch and spills) can allocate and release linear-memory argument/out buffers.
 #[macro_export]
 macro_rules! export_wasm_direct_alloc {
     () => {

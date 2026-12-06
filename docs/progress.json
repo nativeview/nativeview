@@ -107,7 +107,7 @@
         "id": "host-ts",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static TypeScript host runtime package: XXH64, canonical SceneReader, NvBinValue, WireCodec, Phase 5 #[batchable] runtime with WASM memory.grow() safety, and Node test suite.",
+        "summary": "Static TypeScript host runtime package: XXH64, canonical SceneReader, NvBinValue, WireCodec, DirectWasmHost (zero-copy JS -> Rust wasm calls: cached memory views, stack argument scratch, in-import result frames; ADR-017), Phase 5 #[batchable] runtime with WASM memory.grow() safety, and Node test suite.",
         "gaps": [
           "TypeScript wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnv_runtime publisher exists."
         ]

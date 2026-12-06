@@ -4,11 +4,11 @@
 //!
 //! - Compiles real Rust `MathImpl` + `CounterImpl` using `export_direct_*_direct!` +
 //!   `nativeview_abi::export_wasm_direct_alloc!()` into a genuine `.wasm` binary and instantiates it with
-//!   `DirectWasmSinkTable.imports()` in Node (zero JS mocks!)
+//!   `DirectWasmHost.imports()` in Node (zero JS mocks!)
 //! - Verifies `DirectMathDirectWasmClient` (including `async fn computeAsync`, `computeAsyncCancel`,
 //!   `echoTheme` POD struct, `parseNonEmpty` `Option<String>` + `Result<_, String>`, BOM preservation)
 //!   and `DirectCounterDirectWasmClient` (including `setTheme(Option<ThemeSnapshot>)`, idempotent dispose)
-//! - Verifies `DirectWasmSinkTable.liveCount === 0`, OOM (`alloc === 0`) rejection, 53-bit `checkedUsize`
+//! - Verifies `DirectWasmHost.liveCount === 0`, OOM (`alloc === 0`) rejection, 53-bit `checkedUsize`
 //!   overflow rejection, lone-surrogate UTF-8 rejection, and `Option<String>` `on_text_changed` event
 //!   wire parity (`[0]`, `[1]`, `[1, raw...]`) alongside `DirectByteTransport` + `DirectEventBus`.
 
@@ -42,6 +42,11 @@ nativeview_abi::export_wasm_direct_alloc!();
 
 static LAST_CANCELLED: AtomicU64 = AtomicU64::new(0);
 
+#[link(wasm_import_module = "nv_test")]
+unsafe extern "C" {
+    fn reenter(value: i32);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_test_last_cancelled() -> u64 {
     LAST_CANCELLED.load(Ordering::SeqCst)
@@ -53,6 +58,16 @@ impl DirectMathHybrid for MathImpl {
         a + b
     }
     fn format_label(prefix: &str, value: i32) -> String {
+        match prefix {
+            // `memory.grow` while the call runs: every cached JS view detaches mid-call.
+            "grow" => {
+                core::arch::wasm32::memory_grow(0, 16);
+            }
+            // Re-enters JS, which calls back into this module while the outer call's scratch
+            // claims and result frame are still open.
+            "reenter" => unsafe { reenter(value) },
+            _ => {}
+        }
         format!("{prefix}:{value}")
     }
     fn xor_bytes(data: &[u8], key: u8) -> Vec<u8> {
@@ -160,11 +175,23 @@ function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
 }
 
-// 1. Instantiate REAL compiled wasm32-unknown-unknown Rust binary via DirectWasmSinkTable.
-const sinks = new _nv.DirectWasmSinkTable();
-const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
-const exports = instance.exports as unknown as DirectMathDirectWasmExports &
-  DirectCounterDirectWasmExports & { nv_test_last_cancelled(): bigint };
+// 1. Instantiate REAL compiled wasm32-unknown-unknown Rust binary via DirectWasmHost.
+const sinks = new _nv.DirectWasmHost();
+let reenterHook = (_v: number): void => {};
+const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), {
+  ...sinks.imports(),
+  nv_test: { reenter: (v: number): void => reenterHook(v) },
+});
+type AllExports = DirectMathDirectWasmExports & DirectCounterDirectWasmExports & { nv_test_last_cancelled(): bigint };
+const rawExports = instance.exports as unknown as AllExports;
+let allocCount = 0;
+const exports: AllExports = {
+  ...rawExports,
+  nv_hybrid_alloc: (n: number): number => {
+    allocCount += 1;
+    return rawExports.nv_hybrid_alloc(n);
+  },
+};
 
 const math = new DirectMathDirectWasmClient(exports, sinks);
 assert(math.add(100n, -58n) === 42n, 'wasm add');
@@ -229,12 +256,59 @@ try { counter.increment(1); } catch (e) { disposedCaught = e instanceof _nv.Dire
 assert(disposedCaught, 'disposed counter throws NullHandle');
 assert(sinks.liveCount === 0, `expected 0 live sinks, got ${sinks.liveCount}`);
 
+// 1b. DirectWasmHost: scratch arguments, in-import result frames, cached views.
+const allocsBefore = allocCount;
+for (let i = 0; i < 100; i += 1) {
+  assert(math.formatLabel('k', i) === `k:${i}`, 'scratch formatLabel');
+  assert(math.xorBytes(new Uint8Array([1, 2, 3]), 1)[2] === 2, 'scratch xorBytes');
+  assert(math.checkedDiv(10n, 2n) === 5n, 'scratch out slot');
+  assert(math.parseNonEmpty('x') === 'x' && math.echoTheme(snap).fontScale === 1.5, 'scratch frames');
+}
+assert(allocCount === allocsBefore, `scratch path must not call nv_hybrid_alloc (got ${allocCount - allocsBefore})`);
+assert(math.formatLabel('', 0) === ':0', 'empty string arg');
+assert(math.xorBytes(new Uint8Array(0), 1).byteLength === 0, 'empty bytes arg and result');
+const asciiNearScratch = 'a'.repeat(_nv.WASM_SCRATCH_BYTES - 64);
+assert(math.formatLabel(asciiNearScratch, 1) === `${asciiNearScratch}:1`, 'ascii fits scratch via encodeInto');
+assert(allocCount === allocsBefore, 'ascii within scratch must not spill');
+const bigUtf8 = 'é🚀'.repeat(20_000);
+assert(math.formatLabel(bigUtf8, 2) === `${bigUtf8}:2`, 'string larger than scratch spills');
+assert(allocCount === allocsBefore + 1, `one spill allocation expected, got ${allocCount - allocsBefore}`);
+const bigBytes = new Uint8Array(_nv.WASM_SCRATCH_BYTES * 2).fill(3);
+assert(math.xorBytes(bigBytes, 1)[bigBytes.length - 1] === 2, 'bytes larger than scratch spill');
+let loneCaught = false;
+try { math.formatLabel('a\uDC00b', 1); } catch (e) { loneCaught = e instanceof _nv.BinCodecError; }
+assert(loneCaught, 'lone surrogate argument must be rejected');
+assert(math.parseNonEmpty('after-error') === 'after-error', 'scratch and frames recover after a throw');
+const borrowedPtr = rawExports.nv_hybrid_alloc(4);
+const borrowed = new Uint8Array(exports.memory.buffer, borrowedPtr, 4);
+borrowed.set([1, 2, 3, 4]);
+const allocsBorrowed = allocCount;
+const xb = math.xorBytes(borrowed, 0xff);
+assert(xb[0] === 0xfe && xb[3] === 0xfb, 'borrowed wasm-memory bytes argument');
+assert(allocCount === allocsBorrowed, 'borrowed input must not allocate');
+rawExports.nv_hybrid_free(borrowedPtr, 4);
+const pagesBefore = exports.memory.buffer.byteLength;
+assert(math.formatLabel('grow', 5) === 'grow:5', 'result decoded after memory.grow mid-call');
+assert(exports.memory.buffer.byteLength > pagesBefore, 'memory grew');
+assert(math.checkedDiv(84n, 2n) === 42n && math.echoTheme(snap).accentRgba === 0x11223344, 'views refreshed after grow');
+const nested: unknown[] = [];
+reenterHook = (v: number): void => {
+  nested.push(math.formatLabel('inner', v), math.checkedDiv(9n, 3n), math.parseNonEmpty(null), math.xorBytes(new Uint8Array([7]), 7)[0]);
+  try { math.parseNonEmpty('bad'); } catch (e) { nested.push(e instanceof _nv.DirectError ? e.message : 'wrong'); }
+};
+assert(math.formatLabel('reenter', 7) === 'reenter:7', 'outer result intact after nested calls');
+assert(
+  nested.length === 5 && nested[0] === 'inner:7' && nested[1] === 3n && nested[2] === null && nested[3] === 0 && nested[4] === 'bad input',
+  `nested calls inside an open frame: ${String(nested)}`,
+);
+assert(sinks.liveCount === 0, `expected 0 open frames after nesting, got ${sinks.liveCount}`);
+
 // 2. Hardening checks: OOM alloc === 0, 53-bit checkedUsize, lone surrogate rejection, Option<String> event parity.
 const oomExports: DirectMathDirectWasmExports = {
   ...exports,
   nv_hybrid_alloc: () => 0,
 };
-const oomMath = new DirectMathDirectWasmClient(oomExports, sinks);
+const oomMath = new DirectMathDirectWasmClient(oomExports, new _nv.DirectWasmHost());
 let oomCaught = false;
 try { oomMath.formatLabel('oom', 1); } catch (e) { oomCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InternalError; }
 assert(oomCaught, 'OOM alloc === 0 must throw DirectError(InternalError)');
@@ -489,7 +563,7 @@ function assert(cond: boolean, msg: string): void {
   if (!cond) throw new Error(`assertion failed: ${msg}`);
 }
 
-const sinks = new _nv.DirectWasmSinkTable();
+const sinks = new _nv.DirectWasmHost();
 const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
 const exports = instance.exports as unknown as UsizeEdgeDirectWasmExports;
 

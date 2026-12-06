@@ -89,6 +89,17 @@ impl Rustc {
     /// rlib + dependency dirs.
     #[allow(dead_code)]
     pub fn locate_wasm32() -> Option<Self> {
+        Self::locate_wasm32_profile(false)
+    }
+
+    /// [`Self::locate_wasm32`] with an optimized (`--release`) `nativeview-abi`, for benchmarks.
+    #[allow(dead_code)]
+    pub fn locate_wasm32_release() -> Option<Self> {
+        Self::locate_wasm32_profile(true)
+    }
+
+    #[allow(dead_code)]
+    fn locate_wasm32_profile(release: bool) -> Option<Self> {
         let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let workspace_root = manifest_dir
             .parent()
@@ -108,18 +119,20 @@ impl Rustc {
                 "--target-dir",
             ])
             .arg(&wasm_target_dir)
+            .args(release.then_some("--release"))
             .output()
             .expect("run cargo build -p nativeview-abi --target wasm32-unknown-unknown");
         if !output.status.success() {
             return None;
         }
-        let wasm_profile = wasm_target_dir.join("wasm32-unknown-unknown").join("debug");
+        let profile = if release { "release" } else { "debug" };
+        let wasm_profile = wasm_target_dir.join("wasm32-unknown-unknown").join(profile);
         let (nv_abi_rlib, mut dep_dirs) = locate_nv_abi_in_profile(&wasm_profile);
-        let host_deps = wasm_target_dir.join("debug").join("deps");
+        let host_deps = wasm_target_dir.join(profile).join("deps");
         if host_deps.is_dir() {
             dep_dirs.push(host_deps);
         }
-        let host_build = wasm_target_dir.join("debug").join("build");
+        let host_build = wasm_target_dir.join(profile).join("build");
         for pkg_entry in std::fs::read_dir(&host_build).into_iter().flatten().flatten() {
             for hash_entry in std::fs::read_dir(pkg_entry.path()).into_iter().flatten().flatten() {
                 let out_dir = hash_entry.path().join("out");

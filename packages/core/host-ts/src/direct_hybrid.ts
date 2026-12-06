@@ -1,6 +1,7 @@
 /**
  * Direct-First Hybrid FFI TypeScript/WASM runtime prelude (`ModStatus`, `DirectError`,
- * `DirectWasmSinkTable`, `DirectByteTransport`, `DirectEventBus`, and strict codec/slice helpers).
+ * `DirectByteTransport`, `DirectEventBus`, batch support, and strict codec helpers). The
+ * per-instance wasm client runtime is `DirectWasmHost` (`direct_wasm_host.ts`).
  */
 import {
   NV_DIRECT_BATCH_HEADER_SIZE,
@@ -78,18 +79,6 @@ export function decodeBoolAbi(raw: number): boolean {
   throw new DirectError(ModStatus.Codec, `invalid ABI bool byte ${raw}`);
 }
 
-export function checkedWasmSlice(memory: WebAssembly.Memory, rawPtr: number, rawLen: number): Uint8Array<ArrayBuffer> {
-  const ptr = rawPtr >>> 0;
-  const len = rawLen >>> 0;
-  if (len === 0) {
-    return new Uint8Array(0);
-  }
-  if (ptr === 0 || ptr + len > memory.buffer.byteLength) {
-    throw new DirectError(ModStatus.Codec, `invalid WASM slice ptr=${ptr} len=${len}`);
-  }
-  return new Uint8Array(memory.buffer, ptr, len).slice();
-}
-
 export class DirectError extends Error {
   readonly code: number;
 
@@ -103,80 +92,6 @@ export class DirectError extends Error {
     if (!expected.equals(actual)) {
       throw new DirectError(ModStatus.SchemaMismatch, `expected ${expected}, got ${actual}`);
     }
-  }
-}
-
-export type WasmSyncSinkFn = (ptr: number, len: number) => void;
-export type WasmAsyncDoneFn = (requestId: bigint, status: number, ptr: number, len: number) => void;
-
-/**
- * Callback table bridging real `wasm32` `"nv_direct"` imported trampolines (`nv_wasm_bytes_sink`
- * and `nv_wasm_async_done`) to generated `<Pascal>DirectWasmClient` calls via integer `u32` IDs.
- */
-export class DirectWasmSinkTable {
-  private nextId = 1;
-  private readonly syncSinks = new Map<number, WasmSyncSinkFn>();
-  private readonly asyncSinks = new Map<number, WasmAsyncDoneFn>();
-
-  get liveCount(): number {
-    return this.syncSinks.size + this.asyncSinks.size;
-  }
-
-  private allocId(): number {
-    for (let i = 0; i < 65536; i += 1) {
-      const id = this.nextId;
-      this.nextId = id >= 0x7fff_ffff ? 1 : id + 1;
-      if (!this.syncSinks.has(id) && !this.asyncSinks.has(id)) {
-        return id;
-      }
-    }
-    throw new DirectError(ModStatus.InternalError, 'DirectWasmSinkTable exhausted');
-  }
-
-  imports(): {
-    nv_direct: {
-      nv_wasm_bytes_sink: (cbId: number, ptr: number, len: number) => void;
-      nv_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number) => void;
-    };
-  } {
-    return {
-      nv_direct: {
-        nv_wasm_bytes_sink: (cbId: number, ptr: number, len: number): void => {
-          const fn = this.syncSinks.get(cbId >>> 0);
-          if (fn !== void 0) {
-            fn(ptr >>> 0, len >>> 0);
-          }
-        },
-        nv_wasm_async_done: (cbId: number, requestId: bigint, status: number, ptr: number, len: number): void => {
-          const id = cbId >>> 0;
-          const fn = this.asyncSinks.get(id);
-          if (fn !== void 0) {
-            this.asyncSinks.delete(id);
-            fn(requestId, status | 0, ptr >>> 0, len >>> 0);
-          }
-        },
-      },
-    };
-  }
-
-  registerSyncSink(fn: WasmSyncSinkFn): number {
-    const id = this.allocId();
-    this.syncSinks.set(id, fn);
-    return id;
-  }
-
-  removeSyncSink(id: number): void {
-    this.syncSinks.delete(id >>> 0);
-  }
-
-  registerAsyncSink(fn: WasmAsyncDoneFn): number {
-    const id = this.allocId();
-    this.asyncSinks.set(id, fn);
-    return id;
-  }
-
-  removeAsyncSink(id: number): void {
-    this.asyncSinks.delete(id >>> 0);
   }
 }
 

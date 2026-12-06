@@ -5,6 +5,7 @@
  */
 export * from './codecs.ts';
 export * from './direct_hybrid.ts';
+export * from './direct_wasm_host.ts';
 export * from './event_batch.ts';
 export * from './generated/nv_abi.generated.ts';
 export * from './generated/nv_tables.generated.ts';

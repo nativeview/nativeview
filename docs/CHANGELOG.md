@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Hybrid TS/WASM Bindings: Zero-Copy `DirectWasmHost` Calls (ADR-017)
+
+- **Runtime** (`@nativeview/host`): `DirectWasmHost` replaces `DirectWasmSinkTable` and `checkedWasmSlice`. It holds cached memory views (revalidated after `memory.grow`), a 64 KiB stack scratch for arguments (`mark` / `release`, spill beyond it, reentrancy-safe), allocation-free result frames decoded inside the `nv_direct` import, and the async completion table. `WireReader.reset` re-targets one reader at wasm memory.
+- **Codegen** (`targets/typescript/hybrid/direct/wasm_client.rs`): scalar-only methods make one typed export call; strings go through `encodeInto` into scratch; bytes are borrowed when they already view wasm memory; fallible scalars use a scratch slot; wire results use module-level decoders. Async methods release scratch when the start call returns. `submitBatch` uses scratch + a frame.
+- **Measured** (`hybrid_ts_wasm_bench`, ns / JS B / `nv_hybrid_alloc` per call): fallible bool 857 / 464 / 1 → 29 / 0 / 0, struct echo 1139 / 1633 / 1 → 243 / 168 / 0, 16 B string in 933 / 160 / 1 → 127 / 104 / 0, 64 KiB ASCII string in 15.3 µs / 66 KB → 7.0 µs / 144 B, `Option<String>` None out 94 → 22 ns, 64 KiB ASCII string out 16.8 → 6.9 µs. Large non-ASCII strings are at parity (V8 encode / decode bound), with 148 KB → 456 B JS allocation.
+- **Guards**: [INV:hybrid-wasm-zero-copy-calls] (`arch-invariants` scans every generated `DirectWasmClient` body); `direct_wasm_client_calls_stay_within_allocation_budget` (0 `nv_hybrid_alloc` and bounded JS bytes per call on real wasm); runtime tests for `memory.grow` mid-call, reentrant nested calls, lone surrogates, empty values, spills and borrowed input.
+
+---
+
 ## Zero Python + Land / `test_changed` Instead of the Quick Gate ([INV:zero-python])
 
 - **Rust repository tool** `packages/tools/repo-tools` (`nv-repo`, `cargo repo`): release tooling (version parity / bump, Homebrew, SwiftPM mirror, SDK staging, npm / pub / crates helpers), worktree target seeding, wasm function sorting, the WASI P2 `wasmtime serve` E2E and the build-root `flock`; `release.yml` builds it once and shares it (`.github/actions/repo-tools`), `jq` replaces inline JSON parsing. `cargo nv serve` replaces `python3 -m http.server`.

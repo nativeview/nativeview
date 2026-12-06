@@ -2,3 +2,4 @@ pub(crate) mod batch;
 pub(crate) mod codec;
 pub(crate) mod emitter;
 pub(crate) mod host;
+pub(crate) mod wasm_client;

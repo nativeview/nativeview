@@ -3,7 +3,7 @@
 //! (`#[batchable]` command-buffer codegen):
 //! - Live TS -> real WASM32 `BatchKvDirectWasmClient.submitBatch`: empty batch, mixed void/value replies,
 //!   `GROW_MEM` & `GROW_THEN_FAIL` `memory.grow()` mid-call stress tests proving Patch F.3 post-call
-//!   `DataView` never detaches, `wrongBatch`, `resetBatch` reuse, `DirectWasmSinkTable.liveCount === 0`,
+//!   `DataView` never detaches, `wrongBatch`, `resetBatch` reuse, `DirectWasmHost.liveCount === 0`,
 //!   and OOM (`alloc === 0`) handling.
 //! - Live TS `HostWireDispatcher` <-> `WireClient` (`DesktopMenu` + `NoteVault`): strict 4-step Patch D.2
 //!   lifecycle (`beginBatch` throw, mid-batch throw -> `endBatch(false)` + exact `opIndex`, `endBatch(true)`
@@ -127,7 +127,7 @@ function expectBatchErr(
 }
 
 // 1. Live TS -> real WASM32 BatchKvDirectWasmClient.submitBatch
-const sinks = new _nv.DirectWasmSinkTable();
+const sinks = new _nv.DirectWasmHost();
 const { instance } = await WebAssembly.instantiate(WASM_BYTES.slice(), sinks.imports());
 const exports = instance.exports as unknown as BatchKvDirectWasmExports;
 const kv = new BatchKvDirectWasmClient(exports, sinks);
@@ -189,18 +189,12 @@ const oomExports: BatchKvDirectWasmExports = {
   ...exports,
   nv_hybrid_alloc: () => 0,
 };
-const kvOom = new BatchKvDirectWasmClient(
-  { ...exports, nv_hybrid_alloc: exports.nv_hybrid_alloc },
-  sinks,
-);
-(kvOom as unknown as { wasm: BatchKvDirectWasmExports }).wasm = oomExports;
+const kvOom = new BatchKvDirectWasmClient(oomExports, new _nv.DirectWasmHost());
 b.resetBatch();
 b.incCounter(1n);
-expectBatchErr(
-  () => kvOom.submitBatch(b),
-  (e) => e.code === _nv.ModStatus.InternalError && e.opIndex === null,
-  'OOM alloc==0',
-);
+let oomCaught = false;
+try { kvOom.submitBatch(b); } catch (e) { oomCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InternalError; }
+assert(oomCaught, 'OOM alloc==0 must throw DirectError(InternalError)');
 kv.dispose();
 expectBatchErr(
   () => kv.submitBatch(b),

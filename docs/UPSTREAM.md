@@ -43,6 +43,20 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Cause**: the native runtime resolves its `java.nio` classes lazily on first use; concurrent first use off the main thread makes `FindClass` fail fatally. No upstream Robolectric issue found; the same abort is reported downstream (e.g. ivanDsky/PuzzleBox#1325, biskyt/MyTVPlayer#60).
 - **Mitigation**: tests inject `ManualExecutor` (`packages/backends/android/src/testFixtures/kotlin/io/github/nativeview/android/`) into `NvBitmapCache`, which runs decodes on the test's main thread at fixed points. That also makes the tests deterministic. Any future Robolectric test that decodes on real worker threads must first decode one image on the main thread.
 
+### `TextDecoder` / `TextEncoder` and wasm memory (Chrome, Firefox, Node 26)
+
+- **`TextDecoder.decode` rejects `SharedArrayBuffer` views**
+  - **Observed**: The Encoding Standard takes `AllowSharedBufferSource`, but Chrome still throws `TypeError: The provided ArrayBufferView value must not be shared` ([whatwg/encoding#172](https://github.com/whatwg/encoding/issues/172)), and Firefox's `AllowSharedBufferSource` WebIDL support is [bug 1696216](https://bugzilla.mozilla.org/show_bug.cgi?id=1696216). Node accepts shared views.
+  - **Mitigation**: `DirectWasmHost` (`packages/core/host-ts/src/direct_wasm_host.ts`) detects shared memory at `attach` and copies with `slice()` before decoding. Non-shared memory decodes in place.
+- **Non-ASCII `encodeInto` / `decode` are slow in V8**
+  - **Observed** (Node 26.1): roughly 2–9 ns per UTF-16 unit for non-ASCII text, against ~0.1 ns for ASCII; `String.prototype.isWellFormed` costs ~1 ns per non-ASCII unit. A hand-written JS encoder loop is not faster beyond ~64 units.
+  - **Mitigation**: none needed; large non-ASCII strings are bound by this, not by the binding (`hybrid_ts_wasm_bench`).
+
+### WebAssembly JS String Builtins (`builtins: ['js-string']`)
+
+- **Status**: Chrome 130+, Firefox 134+, Node 24+; Safari 26.2+ ([WebKit, Safari 26.6 notes](https://webkit.org/blog/18178/webkit-features-for-safari-26-6/)). On Safari 26.2–26.5, `compileStreaming` / `instantiateStreaming` reject the builtins option (WebKit bug 308136); use `new WebAssembly.Module`. Feature-tracking pages still list Safari as unsupported.
+- **Use**: none yet (ADR-017: no generated path forwards a JS string through Rust). An engine without the builtins needs a polyfill import object.
+
 ### Rust `std` on `wasm32-unknown-unknown`
 
 - **`std::time::Instant::now()` panics at runtime**

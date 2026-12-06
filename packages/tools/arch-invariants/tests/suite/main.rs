@@ -16,6 +16,7 @@ mod extension_point_invariants;
 mod handle_hygiene;
 mod host_runtime_and_service_invariants;
 mod host_runtimes;
+mod hybrid_wasm_client_invariants;
 mod hygiene_invariants;
 mod linking_android_packaging;
 mod os_unification_invariants;

@@ -188,18 +188,33 @@ export class WireWriter {
 }
 
 export class WireReader {
-  private readonly bytes: Uint8Array;
-  private readonly view: DataView;
+  private bytes: Uint8Array;
+  private view: DataView;
   private pos = 0;
+  private end: number;
   private depth = 0;
 
   constructor(bytes: Uint8Array) {
     this.bytes = bytes;
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.end = bytes.byteLength;
+  }
+
+  /**
+   * Re-targets this reader at `[start, end)` of `bytes` (with `view` over the same range origin),
+   * so one reader decodes in place from cached wasm-memory views without allocating.
+   */
+  reset(bytes: Uint8Array, view: DataView, start: number, end: number): this {
+    this.bytes = bytes;
+    this.view = view;
+    this.pos = start;
+    this.end = end;
+    this.depth = 0;
+    return this;
   }
 
   get remaining(): number {
-    return this.bytes.byteLength - this.pos;
+    return this.end - this.pos;
   }
 
   enterDepth(): void {
@@ -216,13 +231,13 @@ export class WireReader {
   }
 
   requireEnd(): void {
-    if (this.pos !== this.bytes.byteLength) {
+    if (this.pos !== this.end) {
       throw new WireCodecError('trailingBytes', `${this.remaining}`);
     }
   }
 
   private ensure(n: number): void {
-    if (n < 0 || n > this.bytes.byteLength - this.pos) {
+    if (n < 0 || n > this.end - this.pos) {
       throw new WireCodecError('truncated', `needed ${n}, remaining ${this.remaining}`);
     }
   }
