@@ -214,8 +214,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         ev: &ValidatedEvent<'_>,
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
+        self.resolve_pointer_with_extra(store, ev, nativeview_abi::EventSet::EMPTY, out)
+    }
+
+    /// [`Self::resolve_pointer`] also emitting any interaction kinds in `extra_emit` (such as
+    /// those watched by pre-dispatch runtime `InputInterceptor`s).
+    pub fn resolve_pointer_with_extra(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        extra_emit: nativeview_abi::EventSet<InteractionEvent>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
         let probe = PointerProbe::new(self, store, ev, self, out)?;
-        Some(self.apply_pointer(store, ev, &probe, out))
+        Some(self.apply_pointer_with_extra(store, ev, &probe, extra_emit, out))
     }
 
     /// [`Self::resolve_pointer`] of a [`with_mouse_sample`] sample.

@@ -4,8 +4,8 @@
 use core::cell::Cell;
 
 use nativeview_abi::{
-    pointer_word3, EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvEvent, SurfaceId, TimestampUs,
-    ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
+    pointer_word3, EventBatchBuf, EventFlags, EventSet, InteractionEvent, NodeId, NvEvent,
+    SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
 use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerSlot, PointerType};
@@ -28,6 +28,9 @@ pub(super) struct Emit<'s, 'e> {
     pub(super) at: [f32; 2],
     pub(super) key: PointerKey,
     pub(super) primary: bool,
+    /// Extra interaction kinds requested by pre-dispatch interceptors (emitted even without a
+    /// node-level `Interaction.listeners` bit).
+    pub(super) extra_emit: EventSet<InteractionEvent>,
     /// An event did not fit the output batch (its `u32` limits).
     pub(super) truncated: &'s Cell<bool>,
 }
@@ -38,18 +41,31 @@ impl<'s, 'e> Emit<'s, 'e> {
         ev: &'s ValidatedEvent<'e>,
         key: PointerKey,
         primary: bool,
+        extra_emit: EventSet<InteractionEvent>,
         truncated: &'s Cell<bool>,
     ) -> Self {
-        Self { store, ev: Some(ev), surface: ev.surface(), timestamp: ev.timestamp(), at: [ev.x(), ev.y()], key, primary, truncated }
+        Self {
+            store,
+            ev: Some(ev),
+            surface: ev.surface(),
+            timestamp: ev.timestamp(),
+            at: [ev.x(), ev.y()],
+            key,
+            primary,
+            extra_emit,
+            truncated,
+        }
     }
 
-    /// Pushes `kind` to `target` when `target` (`NO_BUBBLE`: itself) or an ancestor listens.
+    /// Pushes `kind` to `target` when `target` (`NO_BUBBLE`: itself) or an ancestor listens, or
+    /// when `extra_emit` requests `kind` (e.g. a runtime pre-dispatch `InputInterceptor`).
     pub(super) fn push(&self, out: &mut EventBatchBuf, kind: InteractionEvent, target: NodeId, extra: EventFlags) {
-        let listens = if extra.contains(EventFlags::NO_BUBBLE) {
-            has_direct_listener(self.store, target, kind)
-        } else {
-            has_ancestor_listener(self.store, target, kind)
-        };
+        let listens = self.extra_emit.contains(kind)
+            || if extra.contains(EventFlags::NO_BUBBLE) {
+                has_direct_listener(self.store, target, kind)
+            } else {
+                has_ancestor_listener(self.store, target, kind)
+            };
         if !listens {
             return;
         }
@@ -88,12 +104,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
+        self.apply_pointer_with_extra(store, ev, p, EventSet::EMPTY, out)
+    }
+
+    /// [`Self::apply_pointer`] emitting any additional interaction kinds in `extra_emit` (such as
+    /// those watched by pre-dispatch runtime `InputInterceptor`s).
+    pub fn apply_pointer_with_extra(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        p: &PointerProbe,
+        extra_emit: EventSet<InteractionEvent>,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
         let mut r = PointerResolution { painted: p.painted, ..PointerResolution::default() };
         let truncated = Cell::new(false);
         if self.gestures.get(p.key).is_some_and(|a| a.taken_over()) {
             if p.phase != InteractionEvent::PointerDown {
                 let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);
-                self.drive_taken_over(store, &Emit::sample(store, ev, p.key, primary, &truncated), out, p, &mut r);
+                self.drive_taken_over(store, &Emit::sample(store, ev, p.key, primary, extra_emit, &truncated), out, p, &mut r);
                 r.truncated = truncated.get();
                 return r;
             }
@@ -101,7 +130,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.cancel_arenas(store, p.key, p.timestamp);
             let _ = self.interaction.pointers_mut().end(p.key);
         }
-        let em = Emit::sample(store, ev, p.key, true, &truncated);
+        let em = Emit::sample(store, ev, p.key, true, extra_emit, &truncated);
         if self.apply_sample(store, &em, out, p, &mut r) {
             self.sync_tracker(store, &mut r);
         }

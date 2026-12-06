@@ -580,6 +580,24 @@ impl ReactiveSurface {
     ) -> Result<(), SnapshotError> {
         self.runtime.stage_hot_reload(base, archived, policy)
     }
+
+    /// Registers a pre-dispatch [`crate::events::ViewInputInterceptor`] (X1) on this surface.
+    #[inline]
+    pub fn add_input_interceptor_with_priority(
+        &mut self,
+        kinds: nativeview_engine::ext::input::InputKinds,
+        priority: nativeview_engine::ext::input::InputPriority,
+        interceptor: Box<crate::events::ViewInputInterceptor>,
+    ) -> nativeview_engine::ext::input::InputHookId {
+        self.events
+            .add_input_interceptor_with_priority(kinds, priority, interceptor)
+    }
+
+    /// Removes a previously registered [`crate::events::ViewInputInterceptor`] from this surface.
+    #[inline]
+    pub fn remove_input_interceptor(&mut self, id: nativeview_engine::ext::input::InputHookId) -> bool {
+        self.events.remove_input_interceptor(id)
+    }
 }
 
 impl Drop for ReactiveSurface {

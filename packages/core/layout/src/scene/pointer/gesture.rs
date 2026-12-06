@@ -73,7 +73,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 _ => continue,
             };
             let timestamp = TimestampUs(now_ms.saturating_mul(1_000));
-            let em = Emit { store, ev: None, surface, timestamp, at, key, primary, truncated: &truncated };
+            let em = Emit { store, ev: None, surface, timestamp, at, key, primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
             self.apply_arena_decision(store, &em, out, d, &mut r);
         }
         r.truncated = truncated.get();
@@ -94,7 +94,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut r = PointerResolution::default();
         let truncated = Cell::new(false);
         if let Some(s) = self.interaction.pointers().get(key).copied() {
-            let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, truncated: &truncated };
+            let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
             self.cancel_for_takeover(store, &em, out, &mut r);
         }
         r.truncated = truncated.get();

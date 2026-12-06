@@ -9,15 +9,26 @@ publish = false
 [features]
 default = ["spec"]
 spec = []
-# Opt-in native OS haptics core (AppKit/UIKit) and Rust FFI wrapper (`NativeHaptics`). Leave
-# disabled on pure-spec clients and dynamically loaded app dylibs so only the host process links
-# the OS core.
+# Opt-in native OS haptics core (AppKit/UIKit/Windows) and Rust FFI wrapper (`NativeHaptics`).
+# Leave disabled on pure-spec clients and dynamically loaded app dylibs so only the host process
+# links the OS core.
 native = []
+# Opt-in `SurfaceRuntime` X1 `InputInterceptor` adapter (`HapticPressInterceptor`, `install_haptics_runtime`).
+runtime = ["dep:nativeview-runtime"]
+# Opt-in `nativeview-view` node builder extension (`NodeHapticExt`, `haptic_modifier`) and
+# automatic once-per-`ReactiveSurface` Direct-FFI pre-dispatch interceptor.
+view = ["dep:nativeview-view", "dep:nativeview-app"]
 
 [dependencies]
 nativeview-abi = { workspace = true }
+nativeview-app = { workspace = true, optional = true }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
 nativeview-host-services = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
+nativeview-runtime = { version = "0.1.0-rc.1", path = "../../core/runtime", default-features = false, optional = true }
+nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
 
 [build-dependencies]
 nativeview-module-build = { workspace = true }
@@ -30,8 +41,11 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-haptics = { workspace = true, features = ["native"] }
+nativeview-haptics = { workspace = true, features = ["native", "runtime", "view"] }
+nativeview-layout = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros"] }
 
 [lints]
 workspace = true

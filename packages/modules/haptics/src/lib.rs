@@ -9,18 +9,31 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod policy;
+pub mod press;
 pub mod spec;
+pub mod table;
 #[cfg(feature = "native")]
 pub mod native;
+#[cfg(feature = "view")]
+pub mod view_ext;
 
 use std::sync::Mutex;
 
+pub use press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS};
+#[cfg(feature = "runtime")]
+pub use press::{install_haptics_runtime, HapticPressInterceptor};
 pub use spec::{
     box_haptics_host_ops, default_execute_haptics_batch, DirectHapticsClient, HapticStyle,
     HapticsBackend, HapticsBatch, HapticsBatchIter, HapticsBatchOpRef, ImpactStyle,
     InteractionHaptic, NotificationHaptic, NvModHapticsHostOps, NV_MOD_HAPTICS_SCHEMA_HASH,
     NV_MOD_HAPTICS_SERVICE_ID,
 };
+pub use table::{
+    node_haptic_for, node_haptic_packed, pack_haptic_trigger, unpack_haptic_trigger, Haptic,
+    HapticMut, HapticRef, HapticTrigger, HapticValue, PressHaptic, PressPhase,
+};
+#[cfg(feature = "view")]
+pub use view_ext::{haptic_modifier, press_haptic_modifier, HapticModifier, NodeHapticExt};
 use nativeview_abi::{BatchError, NvModStatus};
 use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
 

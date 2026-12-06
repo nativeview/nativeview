@@ -13,13 +13,19 @@ mod native {
 
     use criterion::{criterion_group, BenchmarkId, Criterion};
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nativeview_abi::{NvModStatus, SurfaceToken};
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, InteractionEvent, NodeId, NvModStatus, SurfaceId, SurfaceToken,
+        TimestampUs, NV_POINTER_TYPE_TOUCH,
+    };
     use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
     use nativeview_haptics::{
-        box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
-        ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic,
+        box_haptics_host_ops, dispatch_haptic_event, pack_haptic_trigger, DirectHapticsClient,
+        Haptic, HapticStyle, HapticTrigger, HapticsBackend, HapticsBatch, ImpactStyle,
+        InteractionHaptic, MemoryHaptics, NotificationHaptic, PressHaptic,
     };
     use nativeview_host_services::ServiceSlotsBuilder;
+    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_tables::tables::Interaction;
 
     #[derive(Default)]
     struct BenchHaptics {
@@ -241,6 +247,67 @@ mod native {
             });
         });
         gb.finish();
+
+        // Declarative press -> host op latency (sparse `nv.haptic` probe + disabled check + host op).
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let btn = tx.create();
+        tx.edit::<Interaction>(btn).listeners(InteractionEvent::Press.into());
+        tx.edit::<Haptic>(btn).packed(pack_haptic_trigger(
+            0,
+            HapticTrigger::PressActivate,
+            Some(PressHaptic::Selection),
+        ));
+        tx.set_children(NodeId::ROOT, &[btn]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        let mut press_batch = EventBatchBuf::with_capacity(1, 0);
+        press_batch.push_press(SurfaceId::ROOT, btn, TimestampUs(1), 1.0, 1.0);
+        let press_ev = press_batch.as_validated().iter().next().expect("press");
+        let mut down_batch = EventBatchBuf::with_capacity(1, 0);
+        down_batch.push_pointer_ex(
+            SurfaceId::ROOT,
+            btn,
+            TimestampUs(1),
+            InteractionEvent::PointerDown,
+            1.0,
+            1.0,
+            1,
+            1,
+            NV_POINTER_TYPE_TOUCH,
+            EventFlags::EMPTY,
+        );
+        let down_ev = down_batch.as_validated().iter().next().expect("down");
+
+        let mut gp = c.benchmark_group("haptics_press_interceptor");
+        gp.bench_function("press_to_backend", |b| {
+            b.iter(|| {
+                black_box(dispatch_haptic_event(
+                    black_box(&store),
+                    black_box(&press_ev),
+                    backend.as_ref(),
+                ));
+            });
+        });
+        gp.bench_function("press_to_direct_c_abi", |b| {
+            b.iter(|| {
+                black_box(dispatch_haptic_event(
+                    black_box(&store),
+                    black_box(&press_ev),
+                    &direct,
+                ));
+            });
+        });
+        gp.bench_function("pointer_down_prepare_direct_c_abi", |b| {
+            b.iter(|| {
+                black_box(dispatch_haptic_event(
+                    black_box(&store),
+                    black_box(&down_ev),
+                    &direct,
+                ));
+            });
+        });
+        gp.finish();
     }
 
     criterion_group!(benches, bench_haptics);

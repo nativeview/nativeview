@@ -270,6 +270,20 @@ impl<'a> MountCx<'a> {
         let _ = self.style_overrides.remove(node);
     }
 
+    /// Ensures a keyed pre-dispatch [`crate::events::ViewInputInterceptor`] (X1) is registered
+    /// once on this surface's [`EventRegistry`]. Subsequent calls with the same `key` are O(1)
+    /// no-ops without invoking `make`.
+    #[inline]
+    pub fn ensure_input_interceptor(
+        &mut self,
+        key: u64,
+        kinds: nativeview_engine::ext::input::InputKinds,
+        priority: nativeview_engine::ext::input::InputPriority,
+        make: impl FnOnce() -> Box<crate::events::ViewInputInterceptor>,
+    ) -> bool {
+        self.events.ensure_input_interceptor(key, kinds, priority, make)
+    }
+
     /// Registers `node` under hot-patch anchor `key` (zero-cost inline no-op when
     /// `not(feature = "hot-reload")`). Preserves the innermost anchor if `node` is already bound.
     #[inline]

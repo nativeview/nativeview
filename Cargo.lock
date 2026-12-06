@@ -3647,11 +3647,19 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-app",
+ "nativeview-engine",
  "nativeview-haptics",
  "nativeview-host-services",
  "nativeview-hybrid-macros",
+ "nativeview-layout",
  "nativeview-module-build",
+ "nativeview-reactive",
+ "nativeview-runtime",
+ "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
+ "nativeview-view",
 ]
 
 [[package]]

@@ -34,7 +34,7 @@ pub use control::{
 };
 pub use events::{
     CustomEventModifier, DragPayloadView, EventCx, EventListener, EventRegistry, ListenerToken,
-    RawEventModifier, TypedEventModifier,
+    RawEventModifier, TypedEventModifier, ViewInputCtx, ViewInputInterceptor,
 };
 pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
 pub use nativeview_reactive::with_component_mount;

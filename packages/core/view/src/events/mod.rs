@@ -12,9 +12,12 @@ use nativeview_abi::{
     DragFileEntry, DragPayload, EventBatchBuf, EventEnum, EventId, EventSet, LayoutEvent,
     ValidatedEvent,
 };
+use nativeview_engine::ext::input::{
+    InputChain, InputHookId, InputInterceptor, InputKinds, InputPriority,
+};
 use nativeview_engine::tracker::PointerCaptureRequests;
 use nativeview_reactive::ScopeId;
-use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NvTable, TableKey, Transaction};
+use nativeview_store::{HasEvents, NodeId, NodeSlotTable, NodeStore, NvTable, TableKey, Transaction};
 use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
@@ -23,6 +26,28 @@ pub use modifiers::{CustomEventModifier, RawEventModifier, TypedEventModifier};
 /// Uniform HRTB event listener signature receiving `&mut EventCx<'_, ValidatedEvent<'_>>` with
 /// zero per-event wrapper allocations.
 pub type EventListener = Rc<dyn for<'a, 'b> Fn(&mut EventCx<'a, ValidatedEvent<'b>>)>;
+
+/// Per-dispatch context passed to pre-dispatch [`ViewInputInterceptor`]s on [`EventRegistry`].
+pub struct ViewInputCtx<'a> {
+    store: &'a NodeStore,
+}
+
+impl<'a> ViewInputCtx<'a> {
+    #[inline]
+    pub(crate) fn new(store: &'a NodeStore) -> Self {
+        Self { store }
+    }
+
+    /// Borrows the surface's live [`NodeStore`].
+    #[inline]
+    pub fn store(&self) -> &NodeStore {
+        self.store
+    }
+}
+
+/// Boxed pre-dispatch [`InputInterceptor`] (X1) installed on [`EventRegistry`] /
+/// [`crate::ReactiveSurface`].
+pub type ViewInputInterceptor = dyn for<'a> InputInterceptor<ViewInputCtx<'a>>;
 
 /// Opaque handle uniquely identifying one registered listener for O(1) removal on scope disposal.
 #[repr(transparent)]
@@ -238,6 +263,8 @@ impl NodeListeners {
 pub struct EventRegistry {
     pub(crate) nodes: NodeSlotTable<NodeListeners>,
     pub(crate) global_key_targets: Vec<NodeId>,
+    pub(crate) interceptors: InputChain<ViewInputInterceptor>,
+    interceptor_keys: SmallVec<[u64; 4]>,
     next_token: u64,
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,
@@ -255,6 +282,38 @@ impl EventRegistry {
     #[inline]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Registers a pre-dispatch [`ViewInputInterceptor`] (X1) for `kinds` at `priority`.
+    pub fn add_input_interceptor_with_priority(
+        &mut self,
+        kinds: InputKinds,
+        priority: InputPriority,
+        interceptor: Box<ViewInputInterceptor>,
+    ) -> InputHookId {
+        self.interceptors.push_with_priority(kinds, priority, interceptor)
+    }
+
+    /// Registers a keyed pre-dispatch [`ViewInputInterceptor`] once per [`EventRegistry`].
+    /// Subsequent calls with the same `key` are O(1) no-ops without invoking `make`.
+    pub fn ensure_input_interceptor(
+        &mut self,
+        key: u64,
+        kinds: InputKinds,
+        priority: InputPriority,
+        make: impl FnOnce() -> Box<ViewInputInterceptor>,
+    ) -> bool {
+        if self.interceptor_keys.contains(&key) {
+            return false;
+        }
+        self.interceptor_keys.push(key);
+        self.interceptors.push_with_priority(kinds, priority, make());
+        true
+    }
+
+    /// Removes a previously registered [`ViewInputInterceptor`].
+    pub fn remove_input_interceptor(&mut self, id: InputHookId) -> bool {
+        self.interceptors.remove(id).is_some()
     }
 
     fn alloc_token(&mut self) -> ListenerToken {

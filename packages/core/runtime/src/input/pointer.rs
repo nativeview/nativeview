@@ -42,11 +42,12 @@ impl RuntimeInner {
         out.clear();
         let (store, _, state) = self.split_store_and_state();
         if raw {
+            let extra_emit = state.input_interceptors.kinds_mask();
             for ev in events.iter() {
                 if !ev.is_raw_pointer() {
                     out.push_validated(ev);
                 } else if let Some(scene) = state.scene.as_mut()
-                    && let Some(r) = scene.resolve_pointer(store, &ev, &mut out)
+                    && let Some(r) = scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
                 {
                     prepared.outcome.insert(r.outcome);
                     prepared.scene_dirty |= r.changed || r.scrolled;
