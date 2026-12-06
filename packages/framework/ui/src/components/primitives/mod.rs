@@ -5,6 +5,7 @@
 //! `nv.progress`, `nv.date_text`, `nv.chart`) directly into `NodeStore` and composes caller
 //! [`ModifierList`]s via `.with(with)` with zero extra wrapper nodes.
 
+pub mod attributed_text;
 pub mod indicators;
 
 use std::borrow::Cow;
@@ -37,6 +38,9 @@ use nativeview_view::{
     ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View,
 };
 
+pub use self::attributed_text::{
+    AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
+};
 pub use self::indicators::{DateText, DateTextMode, Gauge, GaugeStyle, Progress};
 use crate::components::interactive::InteractionProps;
 use crate::theme::use_theme;

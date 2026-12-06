@@ -163,6 +163,10 @@ required-features = ["virtual-list"]
 name = "wave_s1_native_web_form"
 required-features = ["overlays", "motion", "web-html"]
 
+[[test]]
+name = "wave3_primitives"
+required-features = ["overlays", "web-html"]
+
 [[bench]]
 name = "virtual_list"
 harness = false

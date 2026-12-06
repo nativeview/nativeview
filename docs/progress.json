@@ -489,7 +489,7 @@
         "id": "ui",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Unified OKLCH Theme (4 polarities, WCAG role contrast invariants), direct TypedStyle, and accessible controls (Button, Input, Checkbox, Switch, RadioGroup, Slider/RangeSlider, Select, Combobox, DatePicker/DateRangePicker, Tooltip, Popover, DropdownMenu, Dialog, Modal, Sheet, BottomSheet, SplitPane, Tabs, Toast, VirtualList, Form) with declarative pseudo-states, verified live in Skia DesktopSession and Chrome CDP desktop/mobile E2E.",
+        "summary": "Unified OKLCH Theme (4 polarities, WCAG role contrast invariants), direct TypedStyle, and accessible controls (Button, Input, Checkbox, Switch, RadioGroup, Slider/RangeSlider, Select, Combobox, DatePicker/DateRangePicker, Tooltip, Popover, HoverCard, DropdownMenu, Dialog, Modal, Sheet, BottomSheet, SplitPane, Collapsible, Disclosure, Navbar, Toolbar, Tabs, Toast, VirtualList, Form, AttributedText/TextSpan/DiffSpan) with declarative pseudo-states, verified live in Skia DesktopSession and Chrome CDP desktop/mobile E2E.",
         "gaps": [
           "Focus rings currently use a border-width exemption until a layout-neutral outline style primitive lands.",
           "Tabs still uses render-order registration rather than a data-driven order like RadioGroup."

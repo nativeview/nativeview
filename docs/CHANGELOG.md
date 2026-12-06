@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Generic UI Primitives Slice (`packages/framework/ui`: `Navbar`, `Toolbar`, `Collapsible`, `HoverCard`, `AttributedText`)
+
+- **`Navbar`, `Toolbar`, `ToolbarGroup` (`components/layout/navbar.rs`)**: navigation landmark (`AriaRole::Navigation`) with `leading` / center / `trailing` slots, reactive `elevated` and `bordered` chrome, plus composite `Toolbar` (`roving_focus_group`, `Orientation::{Horizontal, Vertical}`, `ToolbarVariant::{Surface, Subtle, Transparent}`, `compact`, `wrap`) and `ToolbarGroup`.
+- **`Collapsible` (`components/layout/collapsible.rs`)**: feature-independent accessible collapsible container accepting arbitrary custom `trigger` views, controlled/uncontrolled state (`use_controlled_signal`), lazy or `keep_mounted` panels, `aria-expanded` / `aria-controls`, `disabled` gating, and `Enter` / `Space` toggling.
+- **`HoverCard` (`components/overlays/hover_card.rs`, `feature = "overlays"`)**: anchored rich overlay card (`OverlayLayer::Popover`, `compute_overlay_position`) wrapping an arbitrary `trigger` view with configurable open/close delays, hover-grace bridge over interactive card content (`TooltipDelayState`), optional `open_on_click`, keyboard focus, and `Escape` dismissal.
+- **`AttributedText`, `TextSpan`, `DiffSpan` (`components/primitives/attributed_text.rs`)**: multi-run inline attributed paragraphs backed by the engine's native `NvParagraphSpan` inline formatting context (`TextContent` root + inline runs), with semantic tones, bold/italic/underline/strikethrough/monospace/highlight, `SpanIndicator::{Auto, Subtle, Underline, None}`, declarative `:hover`/`:active` `StateRules`, `on_hover` / `on_press` + keyboard activation, and theme-aware `DiffSpanKind::{Inserted, Deleted, Unchanged}` redline runs.
+- **Verification**: headless + SSR integration suite (`tests/wave3_primitives.rs`), `--no-default-features` check, clippy `-D warnings`, and `wasm32` check.
+
+---
+
 ## Generic Hierarchical Graph Layout Module (`packages/modules/graph-layout`)
 
 - **Pure-Rust domain-agnostic engine (`nativeview-graph-layout`)**: zero OS/platform dependencies (`nativeview-hash` only, `wasm32`-clean), flat SoA `Graph` input with typed `#[repr(transparent)]` handles (`NodeIndex`, `EdgeIndex`, `EdgeKind`), and cycle-safe `Forest` hierarchy resolution.

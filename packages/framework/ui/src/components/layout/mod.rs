@@ -1,9 +1,11 @@
 //! Layout primitives: [`Stack`], [`Row`], [`ScaledRow`], [`Col`], [`ZStack`], [`Spacer`],
 //! [`Separator`], and [`Card`].
 
+pub mod collapsible;
 #[cfg(feature = "motion")]
 pub mod disclosure;
 pub mod keyboard_avoiding;
+pub mod navbar;
 pub mod split_pane;
 pub mod split_pane_state;
 pub mod tabs;

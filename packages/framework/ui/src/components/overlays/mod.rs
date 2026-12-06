@@ -5,6 +5,7 @@ pub mod bottom_sheet;
 pub mod bottom_sheet_state;
 pub mod dialog;
 pub mod dropdown;
+pub mod hover_card;
 pub(crate) mod close;
 pub mod sheet;
 
@@ -24,6 +25,7 @@ use nativeview_view::{
 };
 
 pub use self::dialog::{Dialog, Modal};
+pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};

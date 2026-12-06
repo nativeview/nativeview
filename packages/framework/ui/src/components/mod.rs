@@ -29,14 +29,13 @@ pub use date::{
     picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
 };
 #[cfg(feature = "overlays")]
-pub use overlays::{bottom_sheet, bottom_sheet_state, dropdown, sheet};
-#[cfg(feature = "overlays")]
+pub use overlays::{bottom_sheet, bottom_sheet_state, dropdown, hover_card, sheet};
 pub use feedback::{error_boundary, tooltip};
 #[cfg(feature = "overlays")]
 pub use feedback::{toast, tooltip_state};
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
-pub use layout::{keyboard_avoiding, split_pane, split_pane_state, tabs};
+pub use layout::{collapsible, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
 
 pub use actions::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ControlAction, IconButton, PressAction,
@@ -60,6 +59,8 @@ pub use date_picker::{
 };
 #[cfg(feature = "motion")]
 pub use disclosure::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
+pub use collapsible::Collapsible;
+pub use navbar::{Navbar, Toolbar, ToolbarGroup, ToolbarVariant};
 pub use drag_drop::{Draggable, DropZone};
 #[cfg(feature = "overlays")]
 pub use dropdown::{DropdownMenu, MenuItem};
@@ -85,13 +86,15 @@ pub use keyboard_avoiding::{
 pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stack, ZStack};
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
-pub use overlays::{Dialog, Modal, Popover, Tooltip};
+pub use overlays::{
+    Dialog, HoverCard, Modal, Popover, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+};
 pub use primitives::{
     external_link_modifier, link_href_modifier, link_modifier, open_external_url,
-    provide_linking_backend, ChartSelection, ChartView, DateText, DateTextMode, Gauge, GaugeStyle,
-    Image, ImageFit, ImageSampling, ImageSrc, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend,
-    LinkingService,
-    Progress,
+    provide_linking_backend, AttributedText, ChartSelection, ChartView, DateText, DateTextMode,
+    DiffSpan, DiffSpanKind, Gauge, GaugeStyle, Image, ImageFit, ImageSampling, ImageSrc, Link,
+    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, Progress, SpanIndicator,
+    TextSpan, TextSpanTone,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]
