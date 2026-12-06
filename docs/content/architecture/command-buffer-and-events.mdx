@@ -48,7 +48,7 @@ Every host input event (`NvEvent`, `#[repr(C)]`, locked at exactly **64 bytes** 
 
 | Table / Domain | Event Kinds | Payload Fields |
 | :--- | :--- | :--- |
-| `Interaction` | `Press`, `LongPress`, `PointerDown`, `PointerMove`, `PointerUp`, `PointerCancel`, `PointerEnter`, `PointerLeave`, `Wheel`, `KeyDown`, `KeyUp`, `Focus`, `Blur` | Local/viewport coordinates, pointer ID/buttons, wheel deltas, W3C key + physical code + modifiers |
+| `Interaction` | `Press`, `ContextMenu`, `PointerDown`, `PointerMove`, `PointerUp`, `PointerCancel`, `PointerEnter`, `PointerLeave`, `Wheel`, `KeyDown`, `KeyUp`, `Focus`, `Blur` | Local/viewport coordinates, pointer ID/buttons, wheel deltas, W3C key + physical code + modifiers |
 | `Scroll` | `Scroll` | `x`, `y`, `content_width`, `content_height` |
 | `TextInput` | `TextChange`, `Submit`, `CompositionStart`, `CompositionUpdate`, `CompositionEnd`, `SelectionChange` | UTF-8 text span in shared `EventRing` blob + selection/composition offsets |
 | `Layout` / `Custom` | `Layout`, `Custom` | `x`, `y`, `width`, `height` or custom event name + binary payload slice |

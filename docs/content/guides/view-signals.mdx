@@ -36,7 +36,7 @@ pub fn Counter() -> impl View {
 
 Styling flows only through `TypedStyle` (`style:`) and typed modifiers (`AriaProps`, `DragProps`, `ScrollProps`, `table_effect`); inline CSS strings are rejected by the architecture invariants. Events are typed per table with zero per-event allocation:
 
-- `on_press`, `on_long_press`, `on_pointer`, `on_key`, `on_focus`, `on_blur`, `on_scroll`, `on_layout`
+- `on_press`, `on_context_menu`, `on_pointer`, `on_key`, `on_focus`, `on_blur`, `on_scroll`, `on_layout`
 - `on_drag(DragDropEvent::DragStart | DragEnter | Drop | ...)` with `ecx.decode_drag_payload()` for MIME data and dropped files
 - every handler receives `EventCx` with `stop_propagation()` and `prevent_default()`; bubbling walks a stack-allocated ancestor path
 

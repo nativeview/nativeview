@@ -21,7 +21,10 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
 - [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the remaining 5-tier zero-overhead pluggability roadmap (Ranks 1–4 landed: `nativeview-physics` + `ScrollPhysicsEngine` + `packages/modules/scroll-physics`; unified `FocusTraversalPolicy` + `SpatialFocusPolicy` + `focus_traverse`; `SurfaceRuntime` `InputChain` + `dispatch_events_ex` + `shortcuts`/`tv` runtime adapters; unified `FrameTickRegistry` + `FrameWaker` + `tick_ex` + pluggable `VsyncPacer` & all-platform host pacing; unified `MemoryPressureHub` + `notify_memory_pressure` + `AssetSource` / `ResourceDecoder` / `AsyncResourceState` / `ResourceWorkerPool`):
-  - **Rank 5**: Multi-pointer capture (`[Option<(u32, NodeId)>; 4]`) + composable `GestureArena` / `GestureRecognizer` above `InteractionTracker`.
+  - **Rank 5** (P5a landed: `PointerTable` + W3C capture, core-routed `RAW_POINTER` samples, `NvGestureSettings` / `GESTURE_POLICY`, `GestureArbitrator` deleted; spec §7):
+    - **P5b**: arena `CoreRecognizer{Tap, CapturePan, ScrollDrag, ContextMenu}` + scroll handoff; move the scene hosts (Flutter, SwiftUI canvas, Win32, Qt Quick, Android charts) onto raw samples and delete their tracker / slop copies (`NvWinHost.cpp` hover/press, `NvQtQuickInput.cpp`, Flutter `_gestures`, `NvSceneCanvasView.swift` press, `ChartCanvasView.java` slop) and their `top_layer_press` ports (the raw-pointer resolver already runs the top-layer press in core: [INV:top-layer-policy-conformance] vectors go with the last port). Until then `:hover` / `:active` are inert on those hosts.
+    - **P5c**: native-widget hosts (AppKit / UIKit / GTK / Qt Widgets / Android views), `on_pan`, `on_context_menu` consumers.
+    - TS / Swift ingress validators lack `NvPointerExt` validation parity with Rust (Dart / C++ / Java encode only).
   - **Rank 6**: Wire `LeafMeasureHook`, `DragPayloadContributor`, `LeafHitTestHook`, and multi-extension `TypedStyle::extension`.
   - **Rank 7**: `FontSource` / `TextMeasurer` baseline+caret extension + Skia-free `nativeview-compositor` (`CompositorScene` + `ReplaySink`).
 
@@ -62,12 +65,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nativeview_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnv_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
-
-- [ ] **Proposal: the runtime answers the top-layer press in one call (removes the Java / Dart / TS / C++ / Swift press ports)**
-  - Today every scene host ports `nativeview_layout::top_layer_press` (pinned by the `codegen abi` vectors, [INV:top-layer-policy-conformance]) and, so a press between frames still works, copies the overlay items plus a `nodeCapacity` parent-link snapshot per frame while an overlay is open (Java / Dart / TS: grow-only scratch, but still an O(slots) copy per frame).
-  - Proposal: a runtime slot `press_top_layer(handle, x, y, out_press, out_dismissed, cap)` that hit-tests (deepest painted node), runs the reference over the live scene and returns `{outcome, modal_barrier}` plus the dismissed ids; hosts send the closes (or the runtime enqueues them) and stop at `modal_barrier`.
-  - Gains: one implementation instead of six, no tree capture, no vectors to keep in sync, the hit contract enforced by construction. Costs: one owner-thread FFI round trip per pointer DOWN (the runtime hit test is already one), the press can no longer be decided while the scene is acquired (`inFrame`: hosts must defer it like `send`), and native-toolkit hosts (AppKit / UIKit / GTK / Qt / Win32), which hit-test their own widgets, would have to switch to the runtime's painted hit or keep a port.
-  - Decide with a prototype on Android + Flutter (DOWN latency, inFrame deferral) before deleting any port.
 
 - [ ] **TV, Watch & Spatial Platform Backends — On-Device TV & Android TV Host Follow-Ups (`f08be669` landed)**
   - Engine (`nativeview-tv`), backend key interceptor, `nativeview-tv-web` controller, Kitchen Sink `?tv=1` / `#nv-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, and Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad_e2e.mjs`) are landed; remaining: physical on-device Tizen/webOS hardware validation and Android TV host forwarding of Back (consumed by the Activity).
