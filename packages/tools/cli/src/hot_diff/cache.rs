@@ -1,10 +1,12 @@
-//! Cached diff baselines: the last accepted source of every watched `.rs` file plus web asset
-//! content hashes, classified atomically per save batch through [`crate::view_diff`].
+//! Cached diff baselines: the last accepted (warm, lazily lexed) version of every watched `.rs`
+//! file plus web asset content hashes, classified atomically per save batch through
+//! [`crate::view_diff`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use nativeview_abi::xxh64;
+use crate::view_diff::{ViewDiffOutcome, ViewIndex, ViewSource};
 
 pub use super::workspace::workspace_relative_path;
 use super::workspace::workspace_relative_path_in;
@@ -102,26 +104,15 @@ pub struct ClassifiedFilePatch {
     pub messages: Vec<nativeview_engine::HotPatchMsg>,
 }
 
-/// Classification of one saved `.rs` file against its cached baseline.
-pub enum FileDiff {
-    /// Comment/whitespace-only or semantically identical save.
-    NoOp,
-    /// Tier-1 hot-patch messages plus formatted log lines for watch output.
-    Tier1 {
-        logs: Vec<String>,
-        messages: Vec<nativeview_engine::HotPatchMsg>,
-    },
-    /// Structural/logic edit requiring a Tier-2 rebuild.
-    Tier2(String),
-}
-
 /// Baselines of every watched `.rs` file, content hashes of watched non-`.rs` web assets, and
 /// per-path hashes of the last attempted build so failed Tier-2 builds and repeated `ForceScan`
 /// calls don't loop on unchanged files.
 #[derive(Debug, Default)]
 pub struct WatchCache {
     workspace_root: Option<PathBuf>,
-    files: HashMap<PathBuf, String>,
+    files: HashMap<PathBuf, ViewSource>,
+    /// Index buffers of the last replaced baseline, recycled to index the next save.
+    spare_index: ViewIndex,
     asset_hashes: HashMap<PathBuf, u64>,
     last_attempted_hashes: HashMap<PathBuf, Option<u64>>,
 }
@@ -179,7 +170,7 @@ impl WatchCache {
         for (key, src) in snap.rs_files {
             let hash = xxh64(src.as_bytes(), 0);
             self.last_attempted_hashes.insert(key.clone(), Some(hash));
-            self.files.insert(key, src);
+            self.files.insert(key, ViewSource::new(src));
         }
         for (key, hash) in snap.asset_hashes {
             self.last_attempted_hashes.insert(key.clone(), Some(hash));
@@ -212,7 +203,7 @@ impl WatchCache {
                 let key = normalize_cache_key(&path);
                 let hash = xxh64(src.as_bytes(), 0);
                 self.last_attempted_hashes.insert(key.clone(), Some(hash));
-                self.files.insert(key, src);
+                self.files.insert(key, ViewSource::new(src));
             }
         });
     }
@@ -223,7 +214,7 @@ impl WatchCache {
         let key = normalize_cache_key(path.as_ref());
         let hash = xxh64(source.as_bytes(), 0);
         self.last_attempted_hashes.insert(key.clone(), Some(hash));
-        self.files.insert(key, source);
+        self.files.insert(key, ViewSource::new(source));
     }
 
     /// Returns the cached baseline source for `path`, if present.
@@ -231,7 +222,7 @@ impl WatchCache {
     pub fn cached_source(&self, path: &Path) -> Option<&str> {
         self.files
             .get(&normalize_cache_key(path))
-            .map(String::as_str)
+            .map(ViewSource::src)
     }
 
     /// Number of `.rs` files currently cached.
@@ -253,7 +244,7 @@ impl WatchCache {
             return Some(asset_hash) != disk_hash;
         }
         match (self.files.get(key), disk_bytes) {
-            (Some(src), Some(bytes)) => src.as_bytes() != bytes,
+            (Some(src), Some(bytes)) => src.src().as_bytes() != bytes,
             (Some(_), None) => true,
             (None, Some(_)) => true,
             (None, None) => false,
@@ -332,10 +323,10 @@ impl WatchCache {
         changed
     }
 
-    /// Atomic two-phase batch classification through [`crate::view_diff::classify_for_watch`]:
-    /// classifies every path WITHOUT mutating any baseline first, and only commits updated
-    /// baselines when every file resolves as [`FileDiff::NoOp`] or [`FileDiff::Tier1`]. A
-    /// [`FileDiff::Tier2`] keeps every old baseline so broken intermediate syntax never poisons it.
+    /// Atomic two-phase batch classification through [`ViewSource::diff`]: classifies every path
+    /// WITHOUT mutating any baseline first, and only commits the new versions (already lexed, with
+    /// their parsed `view!` bodies) as baselines when every file is a no-op or Tier-1 patch. A
+    /// Tier-2 edit keeps every old baseline so broken intermediate syntax never poisons it.
     pub fn classify_batch(
         &mut self,
         paths: &[PathBuf],
@@ -343,7 +334,8 @@ impl WatchCache {
     ) -> Result<Vec<ClassifiedFilePatch>, String> {
         struct Staged {
             key: PathBuf,
-            new_src: String,
+            hash: u64,
+            new: ViewSource,
             patch: Option<(Vec<String>, Vec<nativeview_engine::HotPatchMsg>)>,
         }
         let mut staged: Vec<Staged> = Vec::with_capacity(paths.len());
@@ -359,29 +351,38 @@ impl WatchCache {
             }
             let new_src = std::fs::read_to_string(&key)
                 .map_err(|err| format!("could not read {}: {err}", path.display()))?;
-            let Some(old_src) = self.files.get(&key) else {
+            let Some(old) = self.files.get(&key) else {
                 return Err(format!("new uncached Rust file: {}", path.display()));
             };
+            let hash = xxh64(new_src.as_bytes(), 0);
             let rel_file = workspace_relative_path_in(&key, self.workspace_root.as_deref());
-            let patch = match crate::view_diff::classify_for_watch(
-                &rel_file, old_src, &new_src, generation,
-            ) {
-                FileDiff::NoOp => None,
-                FileDiff::Tier1 { logs, messages } => Some((logs, messages)),
-                FileDiff::Tier2(reason) => return Err(reason),
+            let new = ViewSource::lexed(new_src, std::mem::take(&mut self.spare_index));
+            let patch = match old.diff(&rel_file, &new, generation) {
+                ViewDiffOutcome::NoOp => None,
+                ViewDiffOutcome::Tier1Patch { patch, messages } => {
+                    Some((patch.log_lines(), messages))
+                }
+                ViewDiffOutcome::NeedsRebuild { reason } => return Err(reason),
             };
             staged.push(Staged {
                 key,
-                new_src,
+                hash,
+                new,
                 patch,
             });
         }
 
         let mut patches = Vec::new();
         for item in staged {
-            let hash = xxh64(item.new_src.as_bytes(), 0);
-            self.last_attempted_hashes.insert(item.key.clone(), Some(hash));
-            self.files.insert(item.key.clone(), item.new_src);
+            self.last_attempted_hashes
+                .insert(item.key.clone(), Some(item.hash));
+            if let Some(index) = self
+                .files
+                .insert(item.key.clone(), item.new)
+                .and_then(ViewSource::into_index)
+            {
+                self.spare_index = index;
+            }
             if let Some((logs, messages)) = item.patch {
                 patches.push(ClassifiedFilePatch {
                     path: item.key,

@@ -1,21 +1,21 @@
 //! Whole-file `view!` AST and outer-Rust token differ powered strictly by `nativeview-view-syntax`.
 
 use nativeview_view_syntax::{
-    ByteSpan, ElementNode, IfCond, Lex, ParsedViewCall, StringAnalysis, ViewArg, ViewBlock,
-    ViewNode, scan_lex_views, workspace_rel_file,
+    ByteSpan, ElementNode, IfCond, Lex, StringAnalysis, ViewArg, ViewBlock, ViewNode, ViewSite,
+    workspace_rel_file,
 };
 
 use super::ViewDiffOutcome;
 use super::patch::{TypedViewPatch, ViewAnchorTarget, ViewTextChange};
 use super::props::diff_direct_root_args;
+use super::source::ViewSource;
 use super::tokens::{
-    compute_call_nesting, lex_streams_equal, match_tokens_skipping_spans, single_string_token,
-    token_range_for_span,
+    compute_site_nesting, match_tokens_skipping_spans, single_string_token, token_range_for_span,
+    token_ranges_equal,
 };
 
-/// Diffs `old_src` against `new_src` for a `.rs` file at `rel_file` containing `view! { ... }`
-/// blocks and classifies the edit as [`ViewDiffOutcome::NoOp`], [`ViewDiffOutcome::Tier1Patch`],
-/// or [`ViewDiffOutcome::NeedsRebuild`].
+/// Cold one-shot diff of two source texts. The watch loop diffs against a warm [`ViewSource`]
+/// baseline instead, which skips lexing and parsing the old version.
 pub fn diff_view_source(
     rel_file: &str,
     old_src: &str,
@@ -25,171 +25,148 @@ pub fn diff_view_source(
     if old_src == new_src {
         return ViewDiffOutcome::NoOp;
     }
+    ViewSource::new(old_src.to_owned()).diff(
+        rel_file,
+        &ViewSource::new(new_src.to_owned()),
+        generation,
+    )
+}
 
-    let old_lex = match Lex::tokenize(old_src) {
-        Ok(lex) => lex,
-        Err(err) => {
-            return ViewDiffOutcome::NeedsRebuild {
-                reason: format!("baseline lex error: {err:?}"),
-            };
-        }
-    };
-    let new_lex = match Lex::tokenize(new_src) {
-        Ok(lex) => lex,
-        Err(err) => {
-            return ViewDiffOutcome::NeedsRebuild {
-                reason: format!("syntax error: {err:?}"),
-            };
-        }
-    };
+fn rebuild(reason: impl Into<String>) -> ViewDiffOutcome {
+    ViewDiffOutcome::NeedsRebuild {
+        reason: reason.into(),
+    }
+}
 
-    if lex_streams_equal(&old_lex, &new_lex) {
+/// Classifies `old -> new` for the `.rs` file at `rel_file` as [`ViewDiffOutcome::NoOp`],
+/// [`ViewDiffOutcome::Tier1Patch`], or [`ViewDiffOutcome::NeedsRebuild`].
+///
+/// Only `view!` bodies whose tokens changed are parsed; an unchanged body proves every nested
+/// `view!` inside it unchanged too, so its whole subtree is skipped.
+pub(super) fn diff_sources(
+    rel_file: &str,
+    old: &ViewSource,
+    new: &ViewSource,
+    generation: u64,
+) -> ViewDiffOutcome {
+    if old.src() == new.src() {
+        return ViewDiffOutcome::NoOp;
+    }
+    let old_index = match old.index() {
+        Ok(index) => index,
+        Err(err) => return rebuild(format!("baseline lex error: {err:?}")),
+    };
+    let new_index = match new.index() {
+        Ok(index) => index,
+        Err(err) => return rebuild(format!("syntax error: {err:?}")),
+    };
+    let (old_lex, new_lex) = (old_index.lex(old), new_index.lex(new));
+    if token_ranges_equal(&old_lex, 0..old_lex.len(), &new_lex, 0..new_lex.len()) {
         return ViewDiffOutcome::NoOp;
     }
 
-    let norm_rel = workspace_rel_file(rel_file, "");
-    let old_calls = scan_lex_views(&old_lex, &norm_rel);
-    let new_calls = scan_lex_views(&new_lex, &norm_rel);
-    diff_scanned_views(&old_lex, &new_lex, &old_calls, &new_calls, generation)
-}
-
-/// Diffs already-tokenized and already-scanned `view!` invocations (zero redundant lexing/parsing).
-pub(super) fn diff_scanned_views(
-    old_lex: &Lex<'_>,
-    new_lex: &Lex<'_>,
-    old_calls: &[ParsedViewCall],
-    new_calls: &[ParsedViewCall],
-    generation: u64,
-) -> ViewDiffOutcome {
-    if old_calls.len() != new_calls.len() {
-        return ViewDiffOutcome::NeedsRebuild {
-            reason: format!(
-                "view! invocation count changed ({} -> {})",
-                old_calls.len(),
-                new_calls.len()
-            ),
-        };
+    let (old_sites, new_sites) = (&old_index.sites[..], &new_index.sites[..]);
+    if old_sites.is_empty() && new_sites.is_empty() {
+        return rebuild(format!("Rust code changed in {rel_file} (no view! invocation)"));
     }
-    if old_calls.is_empty() {
-        return ViewDiffOutcome::NeedsRebuild {
-            reason: "non-view! Rust code changed".to_owned(),
-        };
+    if old_sites.len() != new_sites.len() {
+        return rebuild(format!(
+            "view! invocation count changed ({} -> {})",
+            old_sites.len(),
+            new_sites.len()
+        ));
     }
-
-    let (old_parents, old_children) = compute_call_nesting(old_calls);
-    let (new_parents, new_children) = compute_call_nesting(new_calls);
+    let (old_parents, old_children) = compute_site_nesting(old_sites);
+    let (new_parents, new_children) = compute_site_nesting(new_sites);
     if old_parents != new_parents {
-        return ViewDiffOutcome::NeedsRebuild {
-            reason: "nested view! structure changed".to_owned(),
-        };
+        return rebuild("nested view! structure changed");
     }
 
-    // Verify every Rust token outside top-level `view! { ... }` body spans matches 1:1.
-    let old_top_bodies: Vec<ByteSpan> = old_calls
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| old_parents[*i].is_none())
-        .map(|(_, c)| c.body_span)
-        .collect();
-    let new_top_bodies: Vec<ByteSpan> = new_calls
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| new_parents[*i].is_none())
-        .map(|(_, c)| c.body_span)
-        .collect();
-
+    // Every Rust token outside top-level `view!` bodies must match 1:1.
+    let top_bodies = |sites: &[ViewSite]| -> Vec<ByteSpan> {
+        let mut spans = Vec::with_capacity(sites.len());
+        spans.extend(
+            sites
+                .iter()
+                .zip(&old_parents)
+                .filter(|(_, parent)| parent.is_none())
+                .map(|(site, _)| site.body_span),
+        );
+        spans
+    };
     if let Err(reason) = match_tokens_skipping_spans(
-        old_lex,
+        &old_lex,
         0..old_lex.len(),
-        &old_top_bodies,
-        new_lex,
+        &top_bodies(old_sites),
+        &new_lex,
         0..new_lex.len(),
-        &new_top_bodies,
+        &top_bodies(new_sites),
     ) {
-        return ViewDiffOutcome::NeedsRebuild { reason };
+        return rebuild(reason);
     }
 
-    // Track every call nested inside an unparsed (`Err`) ancestor so no nested `view!` inside an
-    // unparsed outer `view!` can ever emit a Tier-1 patch (the ancestor compares its entire raw
-    // body token stream without skipping nested spans).
-    let mut under_err_ancestor = vec![false; old_calls.len()];
-    for idx in 0..old_calls.len() {
-        if let Some(parent) = old_parents[idx]
-            && (under_err_ancestor[parent]
-                || old_calls[parent].body.is_err()
-                || new_calls[parent].body.is_err())
-        {
-            under_err_ancestor[idx] = true;
-        }
-    }
-
+    let norm_rel = workspace_rel_file(rel_file, "");
     let mut ctx = DiffCtx {
         old_lex,
         new_lex,
-        old_calls,
-        new_calls,
+        old_sites,
+        new_sites,
         old_children: &old_children,
         new_children: &new_children,
         patch: TypedViewPatch::default(),
     };
-
-    for call_idx in 0..old_calls.len() {
-        if old_calls[call_idx].ordinal != new_calls[call_idx].ordinal {
-            return ViewDiffOutcome::NeedsRebuild {
-                reason: "view! ordinal alignment changed".to_owned(),
-            };
-        }
-        if under_err_ancestor[call_idx] {
+    let mut idx = 0;
+    while idx < old_sites.len() {
+        let (o, n) = (old_sites[idx], new_sites[idx]);
+        if token_ranges_equal(&old_lex, o.open + 1..o.close, &new_lex, n.open + 1..n.close) {
+            idx = subtree_end(old_sites, idx);
             continue;
         }
-        match (&old_calls[call_idx].body, &new_calls[call_idx].body) {
+        // A changed nested body implies a changed ancestor body, which parsed (an unparsed one
+        // returns below), so nested sites under unparsed ancestors are never reached.
+        match (
+            old_index.body(idx, &old_lex, &norm_rel),
+            new_index.body(idx, &new_lex, &norm_rel),
+        ) {
             (Ok(old_root), Ok(new_root)) => {
-                if let Err(reason) = diff_block(&mut ctx, call_idx, old_root, new_root) {
-                    return ViewDiffOutcome::NeedsRebuild { reason };
+                if let Err(reason) = diff_block(&mut ctx, idx, old_root, new_root) {
+                    return rebuild(reason);
                 }
             }
-            (Err(_), Err(_)) => {
-                let old_range = token_range_for_span(old_lex, old_calls[call_idx].body_span);
-                let new_range = token_range_for_span(new_lex, new_calls[call_idx].body_span);
-                if match_tokens_skipping_spans(old_lex, old_range, &[], new_lex, new_range, &[])
-                    .is_err()
-                {
-                    return ViewDiffOutcome::NeedsRebuild {
-                        reason: "unparsed view! block changed".to_owned(),
-                    };
-                }
-            }
-            (Err(err), Ok(_)) => {
-                return ViewDiffOutcome::NeedsRebuild {
-                    reason: format!("baseline view! parse error: {err}"),
-                };
-            }
-            (Ok(_), Err(err)) => {
-                return ViewDiffOutcome::NeedsRebuild {
-                    reason: format!("view! parse error: {err}"),
-                };
-            }
+            (Err(_), Err(_)) => return rebuild("unparsed view! block changed"),
+            (Err(err), Ok(_)) => return rebuild(format!("baseline view! parse error: {err}")),
+            (Ok(_), Err(err)) => return rebuild(format!("view! parse error: {err}")),
         }
+        idx += 1;
     }
 
     if ctx.patch.is_empty() {
         return ViewDiffOutcome::NoOp;
     }
-
     match ctx.patch.to_template_patches(generation) {
         Ok(messages) => ViewDiffOutcome::Tier1Patch {
             patch: ctx.patch,
             messages,
         },
-        Err(reason) => ViewDiffOutcome::NeedsRebuild { reason },
+        Err(reason) => rebuild(reason),
     }
 }
 
+/// Index of the first site after `idx`'s nested subtree (sites are in pre-order).
+fn subtree_end(sites: &[ViewSite], idx: usize) -> usize {
+    let end = sites[idx].macro_span.end;
+    idx + 1
+        + sites[idx + 1..]
+            .iter()
+            .take_while(|site| site.macro_span.start < end)
+            .count()
+}
+
 pub(super) struct DiffCtx<'a> {
-    old_lex: &'a Lex<'a>,
-    new_lex: &'a Lex<'a>,
-    old_calls: &'a [ParsedViewCall],
-    new_calls: &'a [ParsedViewCall],
+    old_lex: Lex<'a>,
+    new_lex: Lex<'a>,
+    old_sites: &'a [ViewSite],
+    new_sites: &'a [ViewSite],
     old_children: &'a [Vec<usize>],
     new_children: &'a [Vec<usize>],
     pub(super) patch: TypedViewPatch,
@@ -198,7 +175,7 @@ pub(super) struct DiffCtx<'a> {
 impl<'a> DiffCtx<'a> {
     #[inline]
     pub(super) fn ordinal(&self, call_idx: usize) -> u32 {
-        self.old_calls[call_idx].ordinal
+        self.old_sites[call_idx].ordinal
     }
 
     #[inline]
@@ -238,34 +215,28 @@ impl<'a> DiffCtx<'a> {
         old_span: ByteSpan,
         new_span: ByteSpan,
     ) -> bool {
-        let old_range = token_range_for_span(self.old_lex, old_span);
-        let new_range = token_range_for_span(self.new_lex, new_span);
-
-        let old_skip: Vec<ByteSpan> = self.old_children[call_idx]
-            .iter()
-            .filter_map(|&child| {
-                let m = self.old_calls[child].macro_span;
-                (m.start >= old_span.start && m.end <= old_span.end)
-                    .then_some(self.old_calls[child].body_span)
-            })
-            .collect();
-        let new_skip: Vec<ByteSpan> = self.new_children[call_idx]
-            .iter()
-            .filter_map(|&child| {
-                let m = self.new_calls[child].macro_span;
-                (m.start >= new_span.start && m.end <= new_span.end)
-                    .then_some(self.new_calls[child].body_span)
-            })
-            .collect();
+        let old_range = token_range_for_span(&self.old_lex, old_span);
+        let new_range = token_range_for_span(&self.new_lex, new_span);
+        let nested_bodies = |sites: &[ViewSite], children: &[usize], span: ByteSpan| {
+            children
+                .iter()
+                .filter_map(|&child| {
+                    let m = sites[child].macro_span;
+                    (m.start >= span.start && m.end <= span.end).then_some(sites[child].body_span)
+                })
+                .collect::<Vec<ByteSpan>>()
+        };
+        let old_skip = nested_bodies(self.old_sites, &self.old_children[call_idx], old_span);
+        let new_skip = nested_bodies(self.new_sites, &self.new_children[call_idx], new_span);
 
         if old_skip.len() != new_skip.len() {
             return false;
         }
         match_tokens_skipping_spans(
-            self.old_lex,
+            &self.old_lex,
             old_range,
             &old_skip,
-            self.new_lex,
+            &self.new_lex,
             new_range,
             &new_skip,
         )

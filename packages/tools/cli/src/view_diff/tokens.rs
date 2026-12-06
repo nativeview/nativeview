@@ -1,75 +1,14 @@
-//! Shared token-stream comparison, macro pre-scan, and `ParsedViewCall` nesting helpers for
-//! `view_diff`.
+//! Shared token-stream comparison and `view!` site nesting helpers for `view_diff`.
 
-use nativeview_view_syntax::{is_macro_rules_at, ByteSpan, Lex, ParsedViewCall, Tok};
+use std::ops::Range;
 
-/// Zero-allocation byte scan checking whether `view` (as a standalone identifier, not preceded by
-/// `.`) followed by `!` and `{`, `(`, or `[` appears anywhere in `src`. Rejects `obj.view! { }`
-/// immediately without lexing.
-pub(super) fn may_contain_view_macro(src: &str) -> bool {
-    let bytes = src.as_bytes();
-    let len = bytes.len();
-    let mut i = 0usize;
-    while i + 5 <= len {
-        let Some(rel) = src[i..].find("view") else {
-            return false;
-        };
-        let pos = i + rel;
-        let prev_ok = pos == 0
-            || (!(bytes[pos - 1].is_ascii_alphanumeric() || bytes[pos - 1] == b'_')
-                && bytes[pos - 1] != b'.');
-        let after_view = pos + 4;
-        let next_ok = after_view < len
-            && !(bytes[after_view].is_ascii_alphanumeric() || bytes[after_view] == b'_');
-        if prev_ok && next_ok {
-            let mut j = skip_ascii_ws(bytes, after_view);
-            if j < len && bytes[j] == b'!' {
-                j = skip_ascii_ws(bytes, j + 1);
-                if j < len && matches!(bytes[j], b'{' | b'(' | b'[') {
-                    return true;
-                }
-            }
-        }
-        i = after_view;
-    }
-    false
-}
+use nativeview_view_syntax::{ByteSpan, Lex, Tok, ViewSite};
 
-/// Returns `true` iff `lex` contains at least one `view! { ... }` / `view!(...)` / `view![...]`
-/// invocation outside `macro_rules!` definitions, comments, string literals, and `.view!` method
-/// positions (matching `nativeview_view_syntax::scanner::is_view_macro_at`).
-pub(super) fn lex_has_view_macro(lex: &Lex<'_>) -> bool {
-    let end = lex.len();
-    let mut pos = 0usize;
-    while pos + 2 < end {
-        if let Some(after) = is_macro_rules_at(lex, pos, end) {
-            pos = after;
-            continue;
-        }
-        if lex.is_ident(pos, "view")
-            && lex.is_punct(pos + 1, b'!')
-            && matches!(lex.punct_byte(pos + 2), Some(b'{' | b'(' | b'['))
-            && lex.close(pos + 2) < end
-            && !(pos > 0 && lex.is_punct(pos - 1, b'.'))
-        {
-            return true;
-        }
-        pos += 1;
-    }
-    false
-}
-
-#[inline]
-fn skip_ascii_ws(bytes: &[u8], mut idx: usize) -> usize {
-    while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
-        idx += 1;
-    }
-    idx
-}
-
-pub(super) fn lex_streams_equal(a: &Lex<'_>, b: &Lex<'_>) -> bool {
-    a.len() == b.len()
-        && (0..a.len()).all(|i| a.kind(i) == b.kind(i) && a.text(i) == b.text(i))
+/// `true` iff `a[ra]` and `b[rb]` hold the same token kinds and texts (comments and whitespace
+/// never reach the token stream).
+pub(super) fn token_ranges_equal(a: &Lex<'_>, ra: Range<usize>, b: &Lex<'_>, rb: Range<usize>) -> bool {
+    ra.len() == rb.len()
+        && ra.zip(rb).all(|(i, j)| a.kind(i) == b.kind(j) && a.text(i) == b.text(j))
 }
 
 pub(super) fn token_range_for_span(lex: &Lex<'_>, span: ByteSpan) -> std::ops::Range<usize> {
@@ -78,8 +17,8 @@ pub(super) fn token_range_for_span(lex: &Lex<'_>, span: ByteSpan) -> std::ops::R
     start..end.max(start)
 }
 
-pub(super) fn single_string_token<'a>(lex: &'a Lex<'a>, span: ByteSpan) -> Option<(&'a str, bool)> {
-    let range = token_range_for_span(lex, span);
+pub(super) fn single_string_token<'a>(lex: Lex<'a>, span: ByteSpan) -> Option<(&'a str, bool)> {
+    let range = token_range_for_span(&lex, span);
     if range.len() != 1 {
         return None;
     }
@@ -90,8 +29,8 @@ pub(super) fn single_string_token<'a>(lex: &'a Lex<'a>, span: ByteSpan) -> Optio
     }
 }
 
-/// Computes parent and direct-child nesting indices for pre-order `ParsedViewCall`s.
-pub(super) fn compute_call_nesting(calls: &[ParsedViewCall]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) {
+/// Computes parent and direct-child nesting indices for pre-order `view!` sites.
+pub(super) fn compute_site_nesting(calls: &[ViewSite]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) {
     let mut parents = vec![None; calls.len()];
     let mut children = vec![Vec::new(); calls.len()];
     let mut stack: Vec<usize> = Vec::new();

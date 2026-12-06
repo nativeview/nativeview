@@ -38,8 +38,8 @@ pub(super) fn extract_static_test_id(
     None
 }
 
-/// Diffs arguments on a direct-root patchable element (`Node`, `LeafNode`, `Text`, `Pressable`,
-/// `ScrollView`, `Column`, `Row`).
+/// Diffs arguments on a direct-root patchable element (`Node`, `LeafNode`, `Text`; see
+/// `nativeview_view_syntax::DIRECT_ROOT_PATCHABLE_TAGS`).
 pub(super) fn diff_direct_root_args(
     ctx: &mut DiffCtx<'_>,
     call_idx: usize,

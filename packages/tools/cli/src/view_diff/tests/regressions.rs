@@ -12,7 +12,7 @@ use nativeview_view_syntax::compute_anchor_key;
 use crate::hot_diff::WatchCache;
 use crate::hot_diff::cache::workspace_relative_path;
 
-use super::super::{ViewDiffOutcome, diff_view_source, has_view_macro};
+use super::super::{ViewDiffOutcome, diff_view_source};
 use super::{expect_tier1, expect_tier2};
 
 #[test]
@@ -21,7 +21,7 @@ fn finding1_attrs_match_arm_attrs_leading_colon_and_generics_require_tier2() {
 fn ui(mode: u8) -> impl View {
     view! {
         #[cfg(feature = "a")]
-        Column(gap: 8.0) {
+        Node(gap: 8.0) {
             match mode {
                 #[cfg(feature = "a")]
                 0 => { "Zero" }
@@ -46,22 +46,22 @@ fn ui(mode: u8) -> impl View {
             .contains("match` arm attribute changed")
     );
 
-    let colon_base = "fn ui() -> impl View { view! { Column(gap: 8.0) } }";
-    let colon_edit = "fn ui() -> impl View { view! { ::Column(gap: 8.0) } }";
+    let colon_base = "fn ui() -> impl View { view! { Node(gap: 8.0) } }";
+    let colon_edit = "fn ui() -> impl View { view! { ::Node(gap: 8.0) } }";
     assert!(
         expect_tier2(diff_view_source("src/ui.rs", colon_base, colon_edit, 1))
             .contains("element tag changed")
     );
 
-    let gen_base = "fn ui() -> impl View { view! { Column::<A>(gap: 8.0) } }";
-    let gen_changed = "fn ui() -> impl View { view! { Column::<B>(gap: 8.0) } }";
+    let gen_base = "fn ui() -> impl View { view! { Node::<A>(gap: 8.0) } }";
+    let gen_changed = "fn ui() -> impl View { view! { Node::<B>(gap: 8.0) } }";
     assert!(
         expect_tier2(diff_view_source("src/ui.rs", gen_base, gen_changed, 1))
             .contains("element generics changed")
     );
 
-    // Generic `Column::<A>` is NOT direct-root patchable -> editing its prop is Tier-2.
-    let gen_prop_edit = "fn ui() -> impl View { view! { Column::<A>(gap: 16.0) } }";
+    // Generic `Node::<A>` is NOT direct-root patchable -> editing its prop is Tier-2.
+    let gen_prop_edit = "fn ui() -> impl View { view! { Node::<A>(gap: 16.0) } }";
     assert!(
         expect_tier2(diff_view_source("src/ui.rs", gen_base, gen_prop_edit, 1))
             .contains("composite component")
@@ -73,7 +73,7 @@ fn finding2_cfg_attributed_view_args_require_tier2_on_edit() {
     let base = r#"
 fn ui() -> impl View {
     view! {
-        Column(
+        Node(
             #[cfg(target_os = "ios")]
             padding: 12.0,
             #[cfg(debug_assertions)]
@@ -110,9 +110,9 @@ fn finding3_unmounted_keyed_anchor_sharing_test_id_never_corrupts_live_node() {
     let base = r#"
 fn panel(show: bool) -> impl View {
     view! {
-        Column {
+        Node {
             if show {
-                Column(test_id: "shared-id", padding: 8.0) {
+                Node(test_id: "shared-id", padding: 8.0) {
                     Text("Hidden branch", test_id: "shared-text")
                 }
             }
@@ -194,50 +194,50 @@ fn finding4_shadowed_direct_props_style_precedence_and_unknown_props_fail_closed
     let cases = [
         // Direct prop shadowed by `style:` chain setting the same slot.
         (
-            "Column(style: Style::col().padding(8.0), padding: 12.0)",
-            "Column(style: Style::col().padding(8.0), padding: 20.0)",
+            "Node(style: Style::col().padding(8.0), padding: 12.0)",
+            "Node(style: Style::col().padding(8.0), padding: 20.0)",
         ),
         // Direct prop alongside non-chain `style:` expression.
         (
-            "Column(style: card_style, padding: 12.0)",
-            "Column(style: card_style, padding: 20.0)",
+            "Node(style: card_style, padding: 12.0)",
+            "Node(style: card_style, padding: 20.0)",
         ),
         // Direct prop alongside `.merge(...)` style chain.
         (
-            "Column(style: Style::col().merge(extra), padding: 12.0)",
-            "Column(style: Style::col().merge(extra), padding: 20.0)",
+            "Node(style: Style::col().merge(extra), padding: 12.0)",
+            "Node(style: Style::col().merge(extra), padding: 20.0)",
         ),
         // Multiple `style:` / `nv_style:` arguments when either changes.
         (
-            "Column(style: Style::col().padding(8.0), nv_style: Style::new().gap(4.0))",
-            "Column(style: Style::col().padding(16.0), nv_style: Style::new().gap(4.0))",
+            "Node(style: Style::col().padding(8.0), nv_style: Style::new().gap(4.0))",
+            "Node(style: Style::col().padding(16.0), nv_style: Style::new().gap(4.0))",
         ),
         // Bidirectional `layout_ext` gap overlap (`row_gap` before `gap`).
         (
-            "Column(row_gap: 4.0, gap: 8.0)",
-            "Column(row_gap: 4.0, gap: 16.0)",
+            "Node(row_gap: 4.0, gap: 8.0)",
+            "Node(row_gap: 4.0, gap: 16.0)",
         ),
         // Bidirectional `layout_ext` inline padding/margin overlaps.
         (
-            "Column(padding_inline_start: 4.0, padding_x: 8.0)",
-            "Column(padding_inline_start: 4.0, padding_x: 16.0)",
+            "Node(padding_inline_start: 4.0, padding_x: 8.0)",
+            "Node(padding_inline_start: 4.0, padding_x: 16.0)",
         ),
         (
-            "Column(margin_inline_end: 4.0, margin_x: 8.0)",
-            "Column(margin_inline_end: 4.0, margin_x: 16.0)",
+            "Node(margin_inline_end: 4.0, margin_x: 8.0)",
+            "Node(margin_inline_end: 4.0, margin_x: 16.0)",
         ),
         // Known shorthand props shadowing earlier direct props.
         (
-            "Column(border_width: 1.0, border: (2.0, Rgba::BLACK))",
-            "Column(border_width: 3.0, border: (2.0, Rgba::BLACK))",
+            "Node(border_width: 1.0, border: (2.0, Rgba::BLACK))",
+            "Node(border_width: 3.0, border: (2.0, Rgba::BLACK))",
         ),
         (
-            "Column(padding: 8.0, padding_insets: insets)",
-            "Column(padding: 16.0, padding_insets: insets)",
+            "Node(padding: 8.0, padding_insets: insets)",
+            "Node(padding: 16.0, padding_insets: insets)",
         ),
         (
-            "Column(bg: Rgba::WHITE, surface: card_surface)",
-            "Column(bg: Rgba::BLACK, surface: card_surface)",
+            "Node(bg: Rgba::WHITE, surface: card_surface)",
+            "Node(bg: Rgba::BLACK, surface: card_surface)",
         ),
         (
             "Text(\"Hi\", color: Rgba::WHITE, text_style: heading)",
@@ -245,8 +245,8 @@ fn finding4_shadowed_direct_props_style_precedence_and_unknown_props_fail_closed
         ),
         // Unknown non-identity/non-event direct prop fails closed as `prop_bits::ALL`.
         (
-            "Column(mystery_shorthand: foo, padding: 8.0)",
-            "Column(mystery_shorthand: foo, padding: 16.0)",
+            "Node(mystery_shorthand: foo, padding: 8.0)",
+            "Node(mystery_shorthand: foo, padding: 16.0)",
         ),
     ];
 
@@ -258,7 +258,7 @@ fn finding4_shadowed_direct_props_style_precedence_and_unknown_props_fail_closed
     }
 
     // Disjoint `style:` + direct prop + identity/event props still Tier-1 patch cleanly.
-    let ok_old = "fn ui() -> impl View { view! { Column(test_id: \"c\", on_press: move |_| {}, style: Style::col().padding(8.0), gap: 4.0) } }";
+    let ok_old = "fn ui() -> impl View { view! { Node(test_id: \"c\", on_press: move |_| {}, style: Style::col().padding(8.0), gap: 4.0) } }";
     let ok_new = ok_old.replace("gap: 4.0", "gap: 12.0");
     let msgs = expect_tier1(diff_view_source("src/ui.rs", ok_old, &ok_new, 2));
     assert_eq!(msgs.len(), 1);
@@ -334,12 +334,13 @@ fn finding5_workspace_relative_path_parses_toml_tables_and_respects_exclude_and_
 
 #[test]
 fn finding6_view_macro_supports_parens_brackets_and_rejects_dot_view() {
-    assert!(has_view_macro("fn a() { view!(Text(\"hi\")); }"));
-    assert!(has_view_macro("fn a() { view![Text(\"hi\")]; }"));
-    assert!(has_view_macro("fn a() { view! { Text(\"hi\") }; }"));
-    assert!(!has_view_macro("fn a() { obj.view! { Text(\"hi\") }; }"));
-    assert!(!has_view_macro("fn a() { obj . view!(Text(\"hi\")); }"));
-    assert!(!has_view_macro("macro_rules! m { () => { view! { Text(\"hi\") } }; }"));
+    let view_count = |src: &str| nativeview_view_syntax::scan_file_views(src, "src/a.rs").unwrap().len();
+    assert_eq!(view_count("fn a() { view!(Text(\"hi\")); }"), 1);
+    assert_eq!(view_count("fn a() { view![Text(\"hi\")]; }"), 1);
+    assert_eq!(view_count("fn a() { view! { Text(\"hi\") }; }"), 1);
+    assert_eq!(view_count("fn a() { obj.view! { Text(\"hi\") }; }"), 0);
+    assert_eq!(view_count("fn a() { obj . view!(Text(\"hi\")); }"), 0);
+    assert_eq!(view_count("macro_rules! m { () => { view! { Text(\"hi\") } }; }"), 0);
 
     let paren_old = "fn a() -> impl View { view!(Text(\"Old\")) }";
     let paren_new = "fn a() -> impl View { view!(Text(\"New\")) }";
@@ -405,7 +406,7 @@ fn finding10_empty_static_text_updates_roundtrip_through_hot_patch_index() {
     let base = r#"
 fn ui() -> impl View {
     view! {
-        Column {
+        Node {
             ""
             Text("")
         }
@@ -479,7 +480,7 @@ fn ui() -> impl View {
 
 #[test]
 fn finding11_test_id_with_braces_unescapes_for_logs_without_setting_target_test_id() {
-    let base = "fn ui() -> impl View { view! { Column(test_id: \"card-{0}\", gap: 4.0) } }";
+    let base = "fn ui() -> impl View { view! { Node(test_id: \"card-{0}\", gap: 4.0) } }";
     let edited = base.replace("gap: 4.0", "gap: 12.0");
     let ViewDiffOutcome::Tier1Patch { patch, messages } =
         diff_view_source("src/id.rs", base, &edited, 1)
@@ -513,7 +514,7 @@ fn finding12_deduplicates_batch_paths_and_preserves_view_tier2_reason() {
     let base = r#"
 fn v() -> impl View {
     view! {
-        Column(gap: 8.0) {
+        Node(gap: 8.0) {
             Button(label: "Save")
         }
     }

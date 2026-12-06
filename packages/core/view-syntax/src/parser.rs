@@ -3,13 +3,14 @@
 use crate::anchor::AnchorKey;
 use crate::ast::{ElementNode, ExprNode, ExprSpan, TextLitNode, ViewArg, ViewBlock, ViewNode};
 use crate::interp::analyze_string_literal;
-use crate::lexer::{ByteSpan, Lex, Tok};
+use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::scanner::{is_control_keyword, skip_closure_return_type, token_expects_operand};
 use crate::SyntaxError;
 
 /// Parses the contents of one `view! { ... }` macro body (without surrounding braces).
 pub fn parse_view_body(src: &str) -> Result<ViewBlock, SyntaxError> {
-    let lex = Lex::tokenize(src).map_err(SyntaxError::from)?;
+    let tables = LexTables::tokenize(src).map_err(SyntaxError::from)?;
+    let lex = tables.lex(src);
     parse_block_tokens(&lex, 0, lex.len(), ByteSpan::new(0, src.len()))
 }
 

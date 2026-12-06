@@ -10,7 +10,7 @@
 use nativeview_view_syntax::{
     analyze_string_literal, compute_anchor_key, is_direct_root_patchable, parse_view_body,
     parse_view_with_anchors, scan_file_views, scan_lex_views, unescape_rust_string,
-    workspace_rel_file, AnchorKey, IfCond, InterpClassification, InterpSlotKind, Lex, LineCol,
+    workspace_rel_file, AnchorKey, IfCond, InterpClassification, InterpSlotKind, LexTables, LineCol,
     StringAnalysis, Tok, ViewArg, ViewNode,
 };
 
@@ -33,13 +33,16 @@ fn anchor_key_hashing_is_deterministic_normalized_and_non_zero() {
 
 #[test]
 fn tier1_direct_root_patchable_allowlist_classifies_primitives_vs_composites() {
-    for prim in ["Node", "LeafNode", "Text", "Pressable", "ScrollView", "Column", "Row"] {
+    for prim in ["Node", "LeafNode", "Text"] {
         assert!(
             is_direct_root_patchable(prim),
             "{prim} must be Tier-1 direct-root patchable"
         );
     }
-    for comp in ["Button", "Card", "Dialog", "Input", "Badge", "Tabs", "Modal"] {
+    for comp in [
+        "Button", "Card", "Dialog", "Input", "Badge", "Tabs", "Modal", "Row", "Col", "Column",
+        "Pressable", "ScrollView",
+    ] {
         assert!(
             !is_direct_root_patchable(comp),
             "{comp} is a composite component and must fall back to Tier-2"
@@ -48,11 +51,11 @@ fn tier1_direct_root_patchable_allowlist_classifies_primitives_vs_composites() {
 
     let block = parse_view_with_anchors(
         r#"
-            Column(style: s) {
+            Node(style: s) {
                 "bare literal"
                 Text("Count: {count}")
                 Button(label: "Save", on_press: move |_| save())
-                ui::Column(style: s) { "qualified" }
+                ui::Node(style: s) { "qualified" }
             }
         "#,
         "src/app.rs",
@@ -61,7 +64,7 @@ fn tier1_direct_root_patchable_allowlist_classifies_primitives_vs_composites() {
     .expect("valid view!");
 
     let ViewNode::Element(col) = &block.children[0] else {
-        panic!("expected Column");
+        panic!("expected Node");
     };
     assert!(col.is_direct_root_patchable());
     let kids = &col.children.as_ref().expect("children").children;
@@ -70,7 +73,7 @@ fn tier1_direct_root_patchable_allowlist_classifies_primitives_vs_composites() {
     assert!(!kids[2].is_direct_root_patchable(), "Button is Tier-2 composite");
     assert!(
         !kids[3].is_direct_root_patchable(),
-        "path-qualified ui::Column must not be treated as unqualified primitive"
+        "path-qualified ui::Node must not be treated as unqualified primitive"
     );
 }
 
@@ -521,7 +524,8 @@ fn b() { view!(Text(\"Parens\")) }
 fn c() { view![123] }
 fn d() { view![Text(\"Brackets\")] }
 ";
-    let lex = Lex::tokenize(src).expect("lex");
+    let tables = LexTables::tokenize(src).expect("lex");
+    let lex = tables.lex(src);
     let calls = scan_lex_views(&lex, "src/lib.rs");
     assert_eq!(calls.len(), 4, "macro_rules! definitions must be skipped");
 
@@ -666,7 +670,8 @@ fn interp_handles_char_literals_raw_strings_and_crlf_normalization() {
 #[test]
 fn lexer_handles_hex_e_signs_long_unicode_char_bom_and_non_ascii_ident_continuation() {
     let src = "\u{FEFF}let café = 0x1e-1 + 0xFE+1 + 1e-5 + '\\u{0000_0000_0001}';";
-    let lex = Lex::tokenize(src).expect("lex edge cases");
+    let tables = LexTables::tokenize(src).expect("lex edge cases");
+    let lex = tables.lex(src);
     let texts: Vec<(Tok, &str)> = (0..lex.len()).map(|i| (lex.kind(i), lex.text(i))).collect();
     assert_eq!(
         texts,

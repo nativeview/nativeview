@@ -1,7 +1,7 @@
 //! String literal unescaping and interpolation analyzer distinguishing static literals,
 //! reactive interpolations, and local eager formatting.
 
-use crate::lexer::Lex;
+use crate::lexer::{Lex, LexTables};
 use crate::SyntaxError;
 
 /// Syntactic shape of one `{...}` interpolation expression inside a `view!` string literal.
@@ -35,10 +35,10 @@ pub struct InterpSlot {
 /// `.try_get()`, `.read()`, `.try_read()`, `.borrow()`, `.len()`, `.is_empty()`, `.generation()`,
 /// `.with(`, or `.with_view(`) on token sequences, ignoring string/char literals and comments.
 pub fn expr_has_reactive_read_call(expr: &str) -> bool {
-    let Ok(lex) = Lex::tokenize(expr) else {
+    let Ok(tables) = LexTables::tokenize(expr) else {
         return false;
     };
-    lex_has_reactive_read_call(&lex)
+    lex_has_reactive_read_call(&tables.lex(expr))
 }
 
 impl InterpSlot {
@@ -168,7 +168,8 @@ impl InterpolatedString {
         let mut saw_slot = false;
         for slot in self.slots() {
             saw_slot = true;
-            if let Ok(lex) = Lex::tokenize(&slot.expr) {
+            if let Ok(tables) = LexTables::tokenize(&slot.expr) {
+                let lex = tables.lex(&slot.expr);
                 if lex_has_reactive_read_call(&lex) {
                     return InterpClassification::Reactive;
                 }

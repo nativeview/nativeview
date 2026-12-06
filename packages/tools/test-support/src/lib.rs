@@ -4,6 +4,7 @@
 
 pub mod alloc;
 pub mod loader_common;
+pub mod view_fixtures;
 pub mod web_fixtures;
 
 pub use alloc::{

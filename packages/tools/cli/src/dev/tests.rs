@@ -159,7 +159,7 @@ fn watch_classifier_forwards_one_message_per_changed_element_for_typed_edits() {
     let dir = std::env::temp_dir().join(format!("nv-dev-watch-typed-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let file = dir.join("ui.rs");
-    let base = "fn ui() -> impl View {\n    view! {\n        Column {\n            Node(test_id: \"a\", padding: 8.0)\n            Node(test_id: \"b\", opacity: 0.5)\n        }\n    }\n}\n";
+    let base = "fn ui() -> impl View {\n    view! {\n        Node {\n            Node(test_id: \"a\", padding: 8.0)\n            Node(test_id: \"b\", opacity: 0.5)\n        }\n    }\n}\n";
     std::fs::write(&file, base).expect("write temp rs");
     let mut cache = hot_diff::WatchCache::new();
     cache.seed_dir(&dir);
@@ -539,7 +539,7 @@ fn watch_classifier_dispatches_view_macro_files_with_anchor_key_and_empty_node_p
     )
     .expect("write Cargo.toml");
     let file = src.join("ui.rs");
-    let base = "fn ui() -> impl View {\n    view! { Column(padding: 8.0) { \"Hello\" } }\n}\n";
+    let base = "fn ui() -> impl View {\n    view! { Node(padding: 8.0) { \"Hello\" } }\n}\n";
     std::fs::write(&file, base).expect("write ui.rs");
 
     let mut cache = hot_diff::WatchCache::new();

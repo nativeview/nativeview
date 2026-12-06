@@ -30,9 +30,9 @@ pub use interp::{
     unescape_rust_string, InterpClassification, InterpPart, InterpSlot, InterpSlotKind,
     InterpolatedString, StringAnalysis,
 };
-pub use lexer::{ByteSpan, Lex, LexError, LineCol, Tok, Token};
+pub use lexer::{ByteSpan, Lex, LexError, LexTables, LineCol, Tok, Token};
 pub use parser::parse_view_body;
-pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_views};
+pub use scanner::{is_macro_rules_at, scan_file_views, scan_lex_view_sites, scan_lex_views, ViewSite};
 pub use workspace::{
     canonicalize_preserving_missing, find_crate_root, find_workspace_root,
     resolve_workspace_rel_file,

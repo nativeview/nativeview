@@ -85,8 +85,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Post-Dioxus-removal (M5) follow-ups**
   - Re-record `benchmarks/baseline.json` with `cargo xtask bench record` so the `reactive_view/*` suite (`initial_frame_render`, `incremental_state_update_diff`, `tier1_hot_patch_apply`) replaces the deleted `dioxus/*` metrics; the docs-site hot-path chart reads `rust::reactive_view/incremental_state_update_diff`.
-  - `view_diff` re-lexes and re-scans both sources per save (`view_diff_bench`: ~44k allocs / 14 MB, ~4.7 ms on a 5,000-line file): cache the baseline `Lex` + scanned `view!` calls in `WatchCache` (the deleted `rsx_diff` kept a warm baseline) and add hard allocation budgets.
-  - Port the deleted `xtask` `rsx_diff_surface_tests` end-to-end check (lowered Tier-1 messages leave the store identical to a fresh render) to a `view!` `ReactiveSurface`.
   - `nativeview-codegen` `import_rn` now emits only framework-neutral props/event codecs: add typed `view!` component bindings for imported Fabric components.
 
 - [ ] **Tier-1 Core Controls Follow-Ups (Slice C landed)**

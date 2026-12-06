@@ -1,17 +1,21 @@
 //! Tier-1 `view!` hot-reload differ benchmarks (`nativeview-cli` `view_diff`): Criterion latency
 //! plus `CountingAlloc` allocation reporting per diff on the real studio `ui/chrome.rs` and a
-//! synthetic 5,000-line `view!` file.
+//! synthetic 5,000-line `view!` file, for both paths:
+//! - `cold`: [`diff_view_source`] lexes and indexes both texts (one-shot tools and tests).
+//! - `warm`: the `nv dev` watch loop's steady state, diffing the new text against a cached
+//!   [`ViewSource`] baseline and indexing it in recycled [`ViewIndex`] buffers.
 //!
-//! Guards (the bench aborts otherwise): every scenario classifies as expected and every
-//! 5k-line median stays `< 10 ms`.
+//! Guards (the bench aborts otherwise): every scenario classifies as expected, every cold 5k-line
+//! median stays `< 10 ms`, and every warm 5k-line median `< 2 ms`.
 
 use std::hint::black_box;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nativeview_cli::view_diff::{ViewDiffOutcome, diff_view_source};
+use nativeview_cli::view_diff::{ViewDiffOutcome, ViewIndex, ViewSource, diff_view_source};
 use nativeview_test_support::measure_process_allocs;
+use nativeview_test_support::view_fixtures::{replace_last, synthetic_view_source};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -35,24 +39,6 @@ fn classify(outcome: &ViewDiffOutcome) -> Expect {
         ViewDiffOutcome::Tier1Patch { .. } => Expect::Tier1,
         ViewDiffOutcome::NeedsRebuild { .. } => Expect::Tier2,
     }
-}
-
-/// A `fn` per 10 lines, each a `view!` panel with typed style, text, and a press handler.
-fn synthetic_view_source(lines: usize) -> String {
-    let mut out = String::with_capacity(lines * 48);
-    for i in 0..lines / 10 {
-        out.push_str(&format!(
-            "fn panel_{i}(count: Signal<i32>) -> impl View {{\n    view! {{\n        Column(style: TypedStyle::col().padding(8.0).gap(4.0).bg(ColorRgba::rgb(15, 23, 42))) {{\n            Text(\"Panel {i}\")\n            Node(test_id: \"panel-{i}\", opacity: 0.5)\n            Pressable(on_press: move |_| count.set(count.get() * 2)) {{\n                \"Press {i}\"\n            }}\n        }}\n    }}\n}}\n"
-        ));
-    }
-    out
-}
-
-fn replace_last(src: &str, from: &str, to: &str) -> String {
-    let at = src
-        .rfind(from)
-        .expect("replace_last pattern present in source");
-    format!("{}{to}{}", &src[..at], &src[at + from.len()..])
 }
 
 fn scenarios() -> Vec<Scenario> {
@@ -116,6 +102,32 @@ fn diff(s: &Scenario) -> ViewDiffOutcome {
     )
 }
 
+/// Warm watch-loop state of one scenario: the cached baseline plus recycled index buffers.
+struct Warm {
+    base: ViewSource,
+    spare: ViewIndex,
+}
+
+impl Warm {
+    fn new(s: &Scenario) -> Self {
+        let mut warm = Self {
+            base: ViewSource::lexed(s.old.clone(), ViewIndex::default()),
+            spare: ViewIndex::default(),
+        };
+        // Sizes the recycled tables and parses the baseline's edited body once.
+        warm.save(s);
+        warm
+    }
+
+    /// One save: copy the new text (the watch loop reads it from disk), lex, diff, recycle.
+    fn save(&mut self, s: &Scenario) -> ViewDiffOutcome {
+        let new = ViewSource::lexed(black_box(s.new.clone()), std::mem::take(&mut self.spare));
+        let outcome = self.base.diff(black_box("src/bench.rs"), &new, black_box(1));
+        self.spare = new.into_index().unwrap_or_default();
+        outcome
+    }
+}
+
 fn median(mut run: impl FnMut() -> Duration) -> Duration {
     let mut samples: Vec<Duration> = (0..30).map(|_| run()).collect();
     samples.sort_unstable();
@@ -134,32 +146,41 @@ fn verify_and_report(scenarios: &[Scenario]) {
     );
 
     println!(
-        "{:<34} {:>6} {:>10} {:>12} {:>10}",
-        "scenario", "class", "allocs", "bytes", "median"
+        "{:<34} {:>5} {:>6} {:>10} {:>12} {:>10}",
+        "scenario", "path", "class", "allocs", "bytes", "median"
     );
-    for s in scenarios {
-        let (outcome, used) = measure_process_allocs(|| diff(s));
-        assert_eq!(classify(&outcome), s.expect, "{}: {outcome:?}", s.name);
-        let med = median(|| {
-            let t = Instant::now();
-            black_box(diff(s));
-            t.elapsed()
-        });
+    let row = |s: &Scenario, path: &str, outcome: ViewDiffOutcome, used: nativeview_test_support::AllocStats, med: Duration, limit: Duration| {
+        assert_eq!(classify(&outcome), s.expect, "{} ({path}): {outcome:?}", s.name);
         println!(
-            "{:<34} {:>6} {:>10} {:>12} {:>10.1?}",
+            "{:<34} {:>5} {:>6} {:>10} {:>12} {:>10.1?}",
             s.name,
+            path,
             format!("{:?}", s.expect),
             used.allocs,
             used.bytes,
             med
         );
         if s.name.starts_with("synthetic_5k") {
-            assert!(
-                med < Duration::from_millis(10),
-                "{}: median {med:?} >= 10 ms",
-                s.name
-            );
+            assert!(med < limit, "{} ({path}): median {med:?} >= {limit:?}", s.name);
         }
+    };
+    for s in scenarios {
+        let (outcome, used) = measure_process_allocs(|| diff(s));
+        let med = median(|| {
+            let t = Instant::now();
+            black_box(diff(s));
+            t.elapsed()
+        });
+        row(s, "cold", outcome, used, med, Duration::from_millis(10));
+
+        let mut warm = Warm::new(s);
+        let (outcome, used) = measure_process_allocs(|| warm.save(s));
+        let med = median(|| {
+            let t = Instant::now();
+            black_box(warm.save(s));
+            t.elapsed()
+        });
+        row(s, "warm", outcome, used, med, Duration::from_millis(2));
     }
 }
 
@@ -168,7 +189,11 @@ fn bench_view_diff(c: &mut Criterion) {
     verify_and_report(&scenarios);
     let mut group = c.benchmark_group("view_diff");
     for s in &scenarios {
-        group.bench_function(s.name, |b| b.iter(|| black_box(diff(s))));
+        group.bench_function(format!("cold/{}", s.name), |b| b.iter(|| black_box(diff(s))));
+        let mut warm = Warm::new(s);
+        group.bench_function(format!("warm/{}", s.name), |b| {
+            b.iter(|| black_box(warm.save(s)))
+        });
     }
     group.finish();
 }

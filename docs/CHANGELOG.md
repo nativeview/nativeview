@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Warm `view_diff` Baselines & `ReactiveSurface` Hot-Patch Equivalence
+
+- `nv dev` Tier-1 differ no longer re-lexes and re-parses both versions of a file per save. `WatchCache` keeps the last accepted version as a warm `ViewSource` (lexed lazily, `view!` sites found without parsing, bodies parsed once per version on demand); a save lexes only the new text into recycled `ViewIndex` buffers and parses only `view!` bodies whose tokens changed (an unchanged body skips its nested subtree). `view_diff_bench`, 5,000-line file, text edit: **44,185 → 73 allocations, 14.2 MB → 246 KB, 4.8 → 1.2 ms** (warm, load ~130; cold one-shot `diff_view_source`: 161 allocs / 1.8 ms). No-op save: 1 allocation.
+- `nativeview-view-syntax`: `LexTables` (owned, reusable token/line tables; `tokenize_into` allocates nothing once sized) + borrowed `Copy` `Lex` view; `ViewSite` / `scan_lex_view_sites` scan `view!` invocations without parsing. Removed the test-only `has_view_macro` pre-scan and the `FileDiff` / `classify_for_watch` indirection.
+- Tier-1 allowlist fixed to what `view!` lowers straight to `NodeStore` rows: `Node`, `LeafNode`, `Text` (was also `Pressable`, `ScrollView`, `Column`, `Row` — none are `nativeview-view` primitives; `Row` is a themed `nativeview-ui` component whose props a row patch would bypass). Their edits now rebuild.
+- `CountingAlloc` budgets (`packages/tools/cli/tests/view_diff_alloc.rs`): Tier-1 save ≤ 96 allocs and identical counts at 2k vs 9k lines, no-op save ≤ 1, recycled lexing 0.
+- Ported the deleted Dioxus-era surface check to `view!`: `packages/tools/cli/tests/hot_reload_equivalence.rs` applies each `view_diff` patch (text literal, attribute, `TypedStyle`, combined, nested `#[component]`, signal-bound node) to a live `ReactiveSurface` and asserts the full `NV02` keyframe equals a fresh render of the edited source with no remount (signal writes still propagate afterwards); child add/remove, tag, interpolation, control-flow, outer-logic and component-call edits must classify as rebuilds and really change the scene; comment-only edits are no-ops.
+
+---
+
 ## Islands: One Vocabulary, One Row-Driven Trigger Controller
 
 - **Bug**: LiveDemo regions (`data-nv-island` / `data-nv-hydrate`) were never activated: the only reader, the DOM-scan `ProgressiveIslandHost`, was attached by web-shell's `index.html` only (no web-shell app has a region) and never by the docs site. A one-shot scan would also miss regions created by client-side navigation. App-embed islands stamped a second vocabulary (`data-nv-island-host` / `data-nv-trigger`) that nothing read.

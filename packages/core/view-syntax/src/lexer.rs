@@ -62,25 +62,64 @@ pub enum LexError {
     UnclosedDelimiter { offset: usize, open: char },
 }
 
-/// Tokenized Rust source slice with precomputed line-start table and O(1) delimiter matching.
-#[derive(Debug)]
-pub struct Lex<'a> {
-    pub src: &'a str,
-    pub tokens: Vec<Token>,
+/// Owned token and line-start tables of one lexed source, detached from the source borrow so
+/// callers can cache a lexed file (the `nv dev` baseline) and re-lex into the same buffers.
+#[derive(Debug, Clone, Default)]
+pub struct LexTables {
+    tokens: Vec<Token>,
     line_starts: Vec<usize>,
+    /// Delimiter stack scratch reused across [`Self::tokenize_into`] calls.
+    stack: Vec<(u8, usize, usize)>,
+    src_len: usize,
 }
 
-impl<'a> Lex<'a> {
-    pub fn tokenize(src: &'a str) -> Result<Self, LexError> {
+impl LexTables {
+    /// Lexes `src` into fresh tables.
+    pub fn tokenize(src: &str) -> Result<Self, LexError> {
+        let mut tables = Self::default();
+        tables.tokenize_into(src)?;
+        Ok(tables)
+    }
+
+    /// Borrowed [`Lex`] view of these tables over the `src` they were lexed from.
+    #[inline]
+    pub fn lex<'a>(&'a self, src: &'a str) -> Lex<'a> {
+        debug_assert_eq!(src.len(), self.src_len, "LexTables paired with a different source");
+        Lex {
+            src,
+            tokens: &self.tokens,
+            line_starts: &self.line_starts,
+        }
+    }
+
+    /// Lexes `src`, reusing this table's buffers (zero allocations once capacity suffices).
+    /// The tables are empty after an error.
+    pub fn tokenize_into(&mut self, src: &str) -> Result<(), LexError> {
+        let result = self.fill(src);
+        if result.is_err() {
+            self.tokens.clear();
+            self.line_starts.clear();
+            self.src_len = 0;
+        }
+        result
+    }
+
+    fn fill(&mut self, src: &str) -> Result<(), LexError> {
+        self.src_len = src.len();
         let bytes = src.as_bytes();
-        let mut line_starts = vec![0usize];
+        let line_starts = &mut self.line_starts;
+        line_starts.clear();
+        line_starts.push(0);
         for (i, &b) in bytes.iter().enumerate() {
             if b == b'\n' {
                 line_starts.push(i + 1);
             }
         }
-        let mut tokens = Vec::with_capacity(src.len() / 5);
-        let mut stack: Vec<(u8, usize, usize)> = Vec::new();
+        let tokens = &mut self.tokens;
+        tokens.clear();
+        tokens.reserve(src.len() / 5);
+        let stack = &mut self.stack;
+        stack.clear();
         // Skip optional leading UTF-8 BOM (`\u{FEFF}`).
         let mut pos = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
             3
@@ -125,7 +164,7 @@ impl<'a> Lex<'a> {
                 }
             }
             // Raw strings: `r#"..."#`, `br#"..."#`, `cr#"..."#`.
-            if let Some((end, is_plain)) = Self::try_raw_string(bytes, pos)? {
+            if let Some((end, is_plain)) = Lex::try_raw_string(bytes, pos)? {
                 tokens.push(Token {
                     kind: if is_plain { Tok::RawStr } else { Tok::OtherLit },
                     start: pos,
@@ -137,7 +176,7 @@ impl<'a> Lex<'a> {
             }
             // Byte/C normal strings: `b"..."`, `c"..."`.
             if (b == b'b' || b == b'c') && pos + 1 < len && bytes[pos + 1] == b'"' {
-                let end = Self::scan_double_quoted(bytes, pos + 1)?;
+                let end = Lex::scan_double_quoted(bytes, pos + 1)?;
                 tokens.push(Token {
                     kind: Tok::OtherLit,
                     start: pos,
@@ -149,7 +188,7 @@ impl<'a> Lex<'a> {
             }
             // Byte char literal `b'x'`.
             if b == b'b' && pos + 1 < len && bytes[pos + 1] == b'\'' {
-                let end = Self::try_char_literal(bytes, pos + 1)
+                let end = Lex::try_char_literal(bytes, pos + 1)
                     .ok_or(LexError::UnterminatedChar { offset: pos })?;
                 tokens.push(Token {
                     kind: Tok::OtherLit,
@@ -162,7 +201,7 @@ impl<'a> Lex<'a> {
             }
             // Normal string literal.
             if b == b'"' {
-                let end = Self::scan_double_quoted(bytes, pos)?;
+                let end = Lex::scan_double_quoted(bytes, pos)?;
                 tokens.push(Token {
                     kind: Tok::Str,
                     start: pos,
@@ -174,7 +213,7 @@ impl<'a> Lex<'a> {
             }
             // Char literal vs lifetime.
             if b == b'\'' {
-                if let Some(end) = Self::try_char_literal(bytes, pos) {
+                if let Some(end) = Lex::try_char_literal(bytes, pos) {
                     tokens.push(Token {
                         kind: Tok::OtherLit,
                         start: pos,
@@ -184,7 +223,7 @@ impl<'a> Lex<'a> {
                     pos = end;
                 } else {
                     let start = pos;
-                    pos = Self::scan_ident_tail(src, pos + 1);
+                    pos = Lex::scan_ident_tail(src, pos + 1);
                     tokens.push(Token {
                         kind: Tok::OtherLit,
                         start,
@@ -198,7 +237,7 @@ impl<'a> Lex<'a> {
             if b == b'r'
                 && pos + 2 < len
                 && bytes[pos + 1] == b'#'
-                && (Self::ident_head(bytes[pos + 2])
+                && (Lex::ident_head(bytes[pos + 2])
                     || (bytes[pos + 2] >= 0x80
                         && src[pos + 2..]
                             .chars()
@@ -206,7 +245,7 @@ impl<'a> Lex<'a> {
                             .is_some_and(|c| c.is_alphabetic() || c == '_')))
             {
                 let start = pos;
-                pos = Self::scan_ident_tail(src, pos + 2);
+                pos = Lex::scan_ident_tail(src, pos + 2);
                 tokens.push(Token {
                     kind: Tok::Ident,
                     start,
@@ -216,9 +255,9 @@ impl<'a> Lex<'a> {
                 continue;
             }
             // Identifier (ASCII or Unicode) and non-ASCII whitespace.
-            if Self::ident_head(b) {
+            if Lex::ident_head(b) {
                 let start = pos;
-                pos = Self::scan_ident_tail(src, pos + 1);
+                pos = Lex::scan_ident_tail(src, pos + 1);
                 tokens.push(Token {
                     kind: Tok::Ident,
                     start,
@@ -237,7 +276,7 @@ impl<'a> Lex<'a> {
                     continue;
                 }
                 if ch.is_alphabetic() || ch == '_' {
-                    pos = Self::scan_ident_tail(src, pos + ch.len_utf8());
+                    pos = Lex::scan_ident_tail(src, pos + ch.len_utf8());
                     tokens.push(Token {
                         kind: Tok::Ident,
                         start,
@@ -325,13 +364,20 @@ impl<'a> Lex<'a> {
                 open: char::from(open_ch),
             });
         }
-        Ok(Self {
-            src,
-            tokens,
-            line_starts,
-        })
+        Ok(())
     }
+}
 
+/// Borrowed view of a tokenized Rust source with precomputed line-start table and O(1)
+/// delimiter matching (see [`LexTables`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Lex<'a> {
+    pub src: &'a str,
+    pub tokens: &'a [Token],
+    line_starts: &'a [usize],
+}
+
+impl<'a> Lex<'a> {
     #[inline]
     pub fn len(&self) -> usize {
         self.tokens.len()

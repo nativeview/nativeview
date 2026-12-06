@@ -2,7 +2,7 @@
 
 use crate::anchor::{compute_anchor_key, is_direct_root_patchable, AnchorKey};
 use crate::interp::{analyze_string_literal, StringAnalysis};
-use crate::lexer::{ByteSpan, Lex, LineCol, Tok};
+use crate::lexer::{ByteSpan, LexTables, LineCol, Tok};
 use crate::SyntaxError;
 
 /// Raw Rust expression/pattern slice inside `view!` source.
@@ -65,8 +65,8 @@ impl ViewNode {
         }
     }
 
-    /// Returns `true` iff this node is Tier-1 direct-root patchable (`Node`, `LeafNode`, `Text`,
-    /// `Pressable`, `ScrollView`, `Column`, `Row`, or bare string literal).
+    /// Returns `true` iff this node is Tier-1 direct-root patchable (`Node`, `LeafNode`, `Text`, or
+    /// bare string literal).
     pub fn is_direct_root_patchable(&self) -> bool {
         match self {
             Self::Element(el) => el.is_direct_root_patchable(),
@@ -135,9 +135,10 @@ impl ViewArg {
     /// analyzes it into [`StringAnalysis`]; returns `Ok(None)` for non-literal expressions.
     pub fn analyze_string_literal(&self) -> Result<Option<StringAnalysis>, SyntaxError> {
         let val = self.value();
-        let Ok(lex) = Lex::tokenize(&val.raw) else {
+        let Ok(tables) = LexTables::tokenize(&val.raw) else {
             return Ok(None);
         };
+        let lex = tables.lex(&val.raw);
         if lex.len() != 1 || !lex.is_string_lit(0) {
             return Ok(None);
         }

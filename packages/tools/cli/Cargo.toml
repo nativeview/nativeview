@@ -45,7 +45,10 @@ nativeview-system-env = { workspace = true }
 [dev-dependencies]
 nativeview-backend-headless = { workspace = true }
 nativeview-hot-reload = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-test-support = { workspace = true }
+nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
 
 [lints]
 workspace = true

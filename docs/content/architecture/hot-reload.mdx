@@ -67,8 +67,8 @@ Paired native hosts (`iOS`, `macOS`, `SwiftUI`, `Android`, `Windows`, `GTK`, `Qt
 
 When you save a Rust file while `cargo nv dev` is running:
 
-1. `packages/tools/cli/src/view_diff/` (on the shared `hot_diff` lexer/evaluator) scans the previous and new `view! { ... }` blocks and classifies the edit.
-2. If only static text literals, `style: TypedStyle::...` literal builder arguments, or standalone numeric layout props changed (measured at `~4.7 ms` for a 5,000-line file), `nv dev` skips `cargo build` completely and broadcasts `HotPatchMsg::TemplatePatch` with exact `template_key`, structural `node_path`, optional `target_test_id`, binary `row_patch_words`, and `text_replacements`.
+1. `packages/tools/cli/src/view_diff/` (on the shared `hot_diff` lexer/evaluator) diffs the new text against the file's warm cached baseline: it lexes only the new version and parses only `view! { ... }` blocks whose tokens changed, then classifies the edit.
+2. If only static text literals, `style: TypedStyle::...` literal builder arguments, or standalone numeric layout props of `Node` / `LeafNode` / `Text` changed (measured at `~1.2 ms` and 73 allocations for a 5,000-line file), `nv dev` skips `cargo build` completely and broadcasts `HotPatchMsg::TemplatePatch` with exact `template_key`, structural `node_path`, optional `target_test_id`, binary `row_patch_words`, and `text_replacements`.
 3. `ReactiveSurface::apply_hot_patch_now` (via `NvDevApi::apply_hot_patch`) validates `RowPatchView::from_words` and applies packed word updates directly onto the live `NodeStore` in **< 2 µs** with **zero** steady-state heap allocations and emits a minimal incremental `NV02` delta frame.
 4. All signals, scroll positions, focused `TextInput`s, and navigation stacks remain untouched.
 

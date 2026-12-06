@@ -65,27 +65,16 @@ fn paths_prefix_match(path: &str, root: &str) -> bool {
         && pb[1..] == rb[1..]
 }
 
-/// Exact Tier-1 direct-root patchable tag allowlist.
+/// Exact Tier-1 direct-root patchable tag allowlist: the `nativeview-view` primitives `view!`
+/// lowers straight to `NodeStore` rows, so a literal prop edit maps 1:1 onto a row patch.
 ///
-/// Composite components (`Button`, `Card`, `Dialog`, etc.) are intentionally excluded and fall back
-/// cleanly to Tier-2 reload.
-pub const DIRECT_ROOT_PATCHABLE_TAGS: &[&str] = &[
-    "Node",
-    "LeafNode",
-    "Text",
-    "Pressable",
-    "ScrollView",
-    "Column",
-    "Row",
-];
+/// Every other tag is a component (`Row`, `Col`, `Button`, `Card`, `Dialog`, ...) whose props it
+/// may transform before they reach the store; edits to them fall back to a Tier-2 rebuild.
+pub const DIRECT_ROOT_PATCHABLE_TAGS: &[&str] = &["Node", "LeafNode", "Text"];
 
-/// Returns `true` iff an unqualified element tag is directly patchable at Tier-1 via `AnchoredView`.
-///
-/// Composite components (`Button`, `Card`, `Dialog`, etc.) return `false` (-> Tier-2).
+/// Returns `true` iff an unqualified element tag is directly patchable at Tier-1 via `AnchoredView`
+/// (see [`DIRECT_ROOT_PATCHABLE_TAGS`]).
 #[inline]
 pub fn is_direct_root_patchable(tag: &str) -> bool {
-    matches!(
-        tag,
-        "Node" | "LeafNode" | "Text" | "Pressable" | "ScrollView" | "Column" | "Row"
-    )
+    DIRECT_ROOT_PATCHABLE_TAGS.contains(&tag)
 }

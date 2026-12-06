@@ -1,25 +1,65 @@
 //! Full-file `view!` scanner and Rust expression-boundary helpers shared by the parser.
 
-use crate::ast::{assign_anchors, ParsedViewCall};
-use crate::lexer::{ByteSpan, Lex, Tok};
+use crate::ast::{assign_anchors, ParsedViewCall, ViewBlock};
+use crate::lexer::{ByteSpan, Lex, LexTables, Tok};
 use crate::parser::parse_block_tokens;
 use crate::SyntaxError;
+
+/// Location of one `view!` invocation in a [`Lex`], found without parsing its body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewSite {
+    /// 0-based file-order (pre-order) ordinal; equals the site's index in the scan output.
+    pub ordinal: u32,
+    /// Token index of the opening delimiter (`{`, `(`, `[`).
+    pub open: usize,
+    /// Token index of the matching closing delimiter.
+    pub close: usize,
+    /// Byte span from `view` identifier through the closing delimiter.
+    pub macro_span: ByteSpan,
+    /// Byte span of the inner body tokens between the delimiters.
+    pub body_span: ByteSpan,
+}
+
+impl ViewSite {
+    /// Parses this site's body and assigns its deterministic `AnchorKey`s for `rel_file`.
+    pub fn parse(&self, lex: &Lex<'_>, rel_file: &str) -> Result<ViewBlock, SyntaxError> {
+        let mut root = parse_block_tokens(lex, self.open + 1, self.close, self.body_span)?;
+        assign_anchors(&mut root, rel_file, self.ordinal);
+        Ok(root)
+    }
+}
 
 /// Scans an entire `.rs` source file for every `view! { ... }` / `view!(...)` / `view![...]`
 /// invocation (skipping `macro_rules!` definitions, including nested invocations inside
 /// expressions/closures), isolates per-call parse errors into [`ParsedViewCall::body`], and
 /// assigns deterministic file-order ordinals, 1-based `LineCol` spans, and `AnchorKey`s.
 pub fn scan_file_views(src: &str, rel_file: &str) -> Result<Vec<ParsedViewCall>, SyntaxError> {
-    let lex = Lex::tokenize(src).map_err(SyntaxError::from)?;
-    Ok(scan_lex_views(&lex, rel_file))
+    let tables = LexTables::tokenize(src).map_err(SyntaxError::from)?;
+    Ok(scan_lex_views(&tables.lex(src), rel_file))
 }
 
-/// Scans an already-tokenized [`Lex`] for every `view!` invocation.
+/// Scans an already-tokenized [`Lex`] for every `view!` invocation and parses each body.
 pub fn scan_lex_views(lex: &Lex<'_>, rel_file: &str) -> Vec<ParsedViewCall> {
-    let mut calls = Vec::new();
-    let mut next_ordinal = 0u32;
-    scan_range(lex, 0, lex.len(), rel_file, &mut next_ordinal, &mut calls);
-    calls
+    let mut sites = Vec::new();
+    scan_lex_view_sites(lex, &mut sites);
+    sites
+        .iter()
+        .map(|site| ParsedViewCall {
+            ordinal: site.ordinal,
+            macro_span: site.macro_span,
+            macro_start: lex.line_col(site.macro_span.start),
+            macro_end: lex.line_col(site.macro_span.end),
+            body_span: site.body_span,
+            body: site.parse(lex, rel_file),
+        })
+        .collect()
+}
+
+/// Replaces `out` with every `view!` invocation site of `lex` in pre-order (outer before nested),
+/// without parsing any body.
+pub fn scan_lex_view_sites(lex: &Lex<'_>, out: &mut Vec<ViewSite>) {
+    out.clear();
+    scan_range(lex, 0, lex.len(), out);
 }
 
 /// If `lex` starts a `macro_rules! <name> { ... }` definition at `pos`, returns the token index
@@ -48,14 +88,7 @@ fn is_view_macro_at(lex: &Lex<'_>, pos: usize, end: usize) -> bool {
         && !(pos > 0 && lex.is_punct(pos - 1, b'.'))
 }
 
-fn scan_range(
-    lex: &Lex<'_>,
-    start: usize,
-    end: usize,
-    rel_file: &str,
-    next_ordinal: &mut u32,
-    out: &mut Vec<ParsedViewCall>,
-) {
+fn scan_range(lex: &Lex<'_>, start: usize, end: usize, out: &mut Vec<ViewSite>) {
     let mut pos = start;
     while pos + 2 < end {
         if let Some(after_macro_def) = is_macro_rules_at(lex, pos, end) {
@@ -65,27 +98,15 @@ fn scan_range(
         if is_view_macro_at(lex, pos, end) {
             let open = pos + 2;
             let close = lex.close(open);
-            let ordinal = *next_ordinal;
-            *next_ordinal += 1;
-
-            let macro_span = ByteSpan::new(lex.tokens[pos].start, lex.tokens[close].end);
-            let macro_start = lex.line_col(macro_span.start);
-            let macro_end = lex.line_col(macro_span.end);
-            let body_span = ByteSpan::new(lex.tokens[open].end, lex.tokens[close].start);
-            let body = parse_block_tokens(lex, open + 1, close, body_span).map(|mut root| {
-                assign_anchors(&mut root, rel_file, ordinal);
-                root
-            });
-            out.push(ParsedViewCall {
-                ordinal,
-                macro_span,
-                macro_start,
-                macro_end,
-                body_span,
-                body,
+            out.push(ViewSite {
+                ordinal: out.len() as u32,
+                open,
+                close,
+                macro_span: ByteSpan::new(lex.tokens[pos].start, lex.tokens[close].end),
+                body_span: ByteSpan::new(lex.tokens[open].end, lex.tokens[close].start),
             });
             // Recursively discover nested `view!` invocations inside expressions/args.
-            scan_range(lex, open + 1, close, rel_file, next_ordinal, out);
+            scan_range(lex, open + 1, close, out);
             pos = close + 1;
             continue;
         }

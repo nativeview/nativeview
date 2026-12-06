@@ -9,7 +9,7 @@ use nativeview_view_syntax::compute_anchor_key;
 
 use crate::hot_diff::WatchCache;
 
-use super::super::{diff_view_source, has_view_macro};
+use super::super::diff_view_source;
 use super::expect_tier1;
 
 #[test]
@@ -19,7 +19,7 @@ fn header() -> impl View {
     // view! { "ignored comment" }
     let _lit = "view! { \"ignored string\" }";
     view! {
-        Row(gap: 4.0) {
+        Node(gap: 4.0) {
             "Header"
         }
     }
@@ -85,10 +85,10 @@ fn end_to_end_roundtrip_applies_view_diff_patches_into_hot_patch_index_and_node_
     let base = r#"
 fn app(items: &[&str]) -> impl View {
     view! {
-        Column(style: TypedStyle::col().padding(8.0).bg(Rgba::rgb(10, 20, 30))) {
+        Node(style: TypedStyle::col().padding(8.0).bg(Rgba::rgb(10, 20, 30))) {
             Text("Hello", color: Rgba::rgb(200, 200, 200), font_size: 16.0)
             for item in items {
-                Row(gap: 6.0) {
+                Node(gap: 6.0) {
                     "Item badge"
                 }
             }
@@ -218,10 +218,8 @@ fn watch_cache_batches_view_and_plain_rust_files_atomically() {
     let view_file = src_dir.join("view_ui.rs");
     let logic_file = src_dir.join("logic.rs");
 
-    let view_base = "fn ui() -> impl View {\n    view! { Column(gap: 8.0) { \"Alpha\" } }\n}\n";
+    let view_base = "fn ui() -> impl View {\n    view! { Node(gap: 8.0) { \"Alpha\" } }\n}\n";
     let logic_base = "fn helper() -> u32 {\n    4\n}\n";
-    assert!(has_view_macro(view_base));
-    assert!(!has_view_macro(logic_base));
 
     std::fs::write(&view_file, view_base).expect("write view_ui.rs");
     std::fs::write(&logic_file, logic_base).expect("write logic.rs");
@@ -306,7 +304,7 @@ fn embed_card_canary_ui_parses_and_emits_tier1_patch() {
     let base = std::fs::read_to_string(&canary_path)
         .unwrap_or_else(|e| panic!("failed to read {}: {e}", canary_path.display()));
     let base = base.as_str();
-    assert!(has_view_macro(base), "embed-card/src/ui.rs must use view!");
+    assert!(base.contains("view! {"), "embed-card/src/ui.rs must use view!");
 
     let edited = base
         .replace("\"+1 Increment\"", "\"+1 Boost\"")

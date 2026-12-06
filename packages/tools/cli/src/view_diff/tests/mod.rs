@@ -33,7 +33,7 @@ fn direct_root_static_text_edits_emit_anchor_key_with_empty_node_path() {
     let base = r#"
 fn panel() -> impl View {
     view! {
-        Column(style: TypedStyle::col().gap(8.0)) {
+        Node(style: TypedStyle::col().gap(8.0)) {
             "Welcome"
             Text("Subtitle")
             Text(text: "Footer")
@@ -97,7 +97,7 @@ fn direct_root_static_style_color_layout_and_typography_edits_emit_row_patch() {
     let base = r#"
 fn card() -> impl View {
     view! {
-        Column(
+        Node(
             test_id: "root-col",
             style: Style::col()
                 .padding(12.0)
@@ -117,12 +117,12 @@ fn card() -> impl View {
                 font_weight: 500,
                 text_align: TextAlign::Left,
             )
-            Pressable(cursor: CursorKind::Default, width: 120.0, spacing: 4.0) {
-                Row(flex_direction: FlexDirection::Row) {
+            Node(cursor: CursorKind::Default, width: 120.0, spacing: 4.0) {
+                Node(flex_direction: FlexDirection::Row) {
                     LeafNode(opacity: 0.5)
                 }
             }
-            ScrollView(padding_horizontal: 10.0) {
+            Node(padding_horizontal: 10.0) {
                 Node(width: Length::points(200.0))
             }
         }
@@ -194,7 +194,7 @@ fn card() -> impl View {
     assert_eq!(tv.get_prop(Typography::FONT_WEIGHT), Some(700));
     assert_eq!(tv.get_prop(Typography::TEXT_ALIGN), Some(TextAlign::Center));
 
-    // Root Column [0]
+    // Root Node [0]
     let HotPatchMsg::TemplatePatch {
         target_test_id,
         row_patch_words,
@@ -207,7 +207,7 @@ fn card() -> impl View {
         target_test_id.is_none(),
         "keyed AnchorKey patches must not set target_test_id fallback"
     );
-    let cv = RowPatchView::from_words(row_patch_words).expect("valid Column RowPatch");
+    let cv = RowPatchView::from_words(row_patch_words).expect("valid [0] RowPatch");
     assert_eq!(cv.get_prop(Layout::PADDING_TOP), Some(Length::points(20.0)));
     assert_eq!(cv.get_prop(Layout::ROW_GAP), Some(Length::points(16.0)));
     assert_eq!(cv.get_prop(Layout::COLUMN_GAP), Some(Length::points(16.0)));
@@ -227,11 +227,11 @@ fn card() -> impl View {
     assert_eq!(cv.get_prop(Visual::OVERFLOW_X), Some(Overflow::Auto));
     assert_eq!(cv.get_prop(Visual::OVERFLOW_Y), Some(Overflow::Auto));
 
-    // Pressable [0, 1], Row [0, 1, 0], LeafNode [0, 1, 0, 0]
+    // Node [0, 1], Node [0, 1, 0], LeafNode [0, 1, 0, 0]
     let HotPatchMsg::TemplatePatch { row_patch_words, .. } = find_msg(&[0, 1]) else {
         unreachable!();
     };
-    let pv = RowPatchView::from_words(row_patch_words).expect("valid Pressable RowPatch");
+    let pv = RowPatchView::from_words(row_patch_words).expect("valid [0, 1] RowPatch");
     assert_eq!(pv.get_prop(Interaction::CURSOR), Some(CursorKind::Pointer));
     assert_eq!(pv.get_prop(Layout::WIDTH), Some(Length::points(180.0)));
     assert_eq!(pv.get_prop(Layout::ROW_GAP), Some(Length::points(12.0)));
@@ -239,7 +239,7 @@ fn card() -> impl View {
     let HotPatchMsg::TemplatePatch { row_patch_words, .. } = find_msg(&[0, 1, 0]) else {
         unreachable!();
     };
-    let rv = RowPatchView::from_words(row_patch_words).expect("valid Row RowPatch");
+    let rv = RowPatchView::from_words(row_patch_words).expect("valid [0, 1, 0] RowPatch");
     assert_eq!(
         rv.get_prop(Layout::FLEX_DIRECTION),
         Some(FlexDirection::RowReverse)
@@ -271,7 +271,7 @@ fn composite_components_and_qualified_paths_fall_back_to_tier2() {
     let base = r#"
 fn form() -> impl View {
     view! {
-        Column {
+        Node {
             Button(label: "Save", on_press: move |_| save())
             Card(padding: 12.0, style: Style::col().bg(Rgba::rgb(10, 10, 10))) {
                 Text("Inside card")
@@ -279,10 +279,18 @@ fn form() -> impl View {
             ui::Column(style: Style::col().gap(4.0)) {
                 "Qualified"
             }
+            Row(gap: 6.0) {
+                "Layout component"
+            }
         }
     }
 }
 "#;
+
+    // `Row` / `Col` are `nativeview-ui` components, not `view!` primitives: a literal prop edit
+    // cannot be lowered to a row patch of their root node.
+    let edit_row_prop = base.replace("gap: 6.0", "gap: 9.0");
+    assert!(expect_tier2(diff_view_source("src/form.rs", base, &edit_row_prop, 1)).contains("Row"));
 
     let edit_button = base.replace("\"Save\"", "\"Submit\"");
     assert!(expect_tier2(diff_view_source("src/form.rs", base, &edit_button, 1)).contains("Button"));
@@ -308,7 +316,7 @@ fn rust_logic_structural_control_flow_and_dynamic_edits_fall_back_to_tier2() {
 fn screen(count: Signal<i32>, ready: bool) -> impl View {
     let step = 1;
     view! {
-        Column(gap: 8.0) {
+        Node(gap: 8.0) {
             Text("Static")
             Text("Count: {count}"),
             { badge(step) }
