@@ -1,7 +1,7 @@
 /**
  * Live Chrome CDP E2E suite: Windows Forced Colors (`Emulation.setEmulatedMedia({ features:
  * [{ name: 'forced-colors', value: 'active' }] })`) WITHOUT `prefers-contrast: more`.
- * - Proves `WebSystemEnv` detects `(forced-colors: active)` and flips cached `ContrastLevel::High`.
+ * - Proves the system-env web host detects `(forced-colors: active)` and delivers `ContrastLevel::High`.
  * - Proves Ghost button, Switch thumb (`borderWidth >= 2px`), Input (normal & `aria-invalid="true"`
  *   dashed `2px`), Checkbox, Dialog, Tooltip, Tabs, and the open Dropdown menu + menuitems keep
  *   visible borders/outlines, `:focus-visible` renders a `>= 2px solid` outline, disabled controls
@@ -150,7 +150,7 @@ export async function runForcedColorsBehavioralSuite({
   });
 
   try {
-    // Wait for `matchMedia('(forced-colors: active)')` to update `WebSystemEnv` to ContrastLevel::High.
+    // Wait for `matchMedia('(forced-colors: active)')` to deliver ContrastLevel::High to the app.
     await waitForCondition(
       cdp,
       "matchMedia(forced-colors: active) active in page",
@@ -158,13 +158,13 @@ export async function runForcedColorsBehavioralSuite({
     );
     const hasContrastProbe = await evalJs(
       cdp,
-      `typeof window.__nvWasmMod?.host_services_cached_contrast_high === 'function'`
+      `typeof window.__nvWasmMod?.host_services_delivered_theme === 'function'`
     );
     if (hasContrastProbe) {
       await waitForCondition(
         cdp,
-        "WebSystemEnv cached contrast flipped to High on forced-colors:active alone",
-        () => window.__nvWasmMod.host_services_cached_contrast_high(1) === true
+        "surface 1 delivered contrast High on forced-colors:active alone",
+        () => window.__nvWasmMod.host_services_delivered_theme(1)[2] === 1
       );
     }
 

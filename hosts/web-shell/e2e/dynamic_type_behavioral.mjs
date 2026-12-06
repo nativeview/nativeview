@@ -588,7 +588,7 @@ export async function runDynamicTypeBehavioralSuite({
     await cdp.send("Page.setFontSizes", { fontSizes: { standard: 32 } });
     await waitForCondition(
       cdp,
-      "WebThemeWatcher ResizeObserver probe detected browser 32px standard font (200%) despite html { font-size: 62.5% }",
+      "system-env host ResizeObserver probe detected browser 32px standard font (200%) despite html { font-size: 62.5% }",
       () => (document.querySelector('[data-testid="ks-text-scale-readout"]')?.textContent || "").includes("200%"),
       8000
     );
@@ -611,7 +611,7 @@ export async function runDynamicTypeBehavioralSuite({
     await evalJs(cdp, `document.getElementById('nv-dt-625')?.remove();`);
     await waitForCondition(
       cdp,
-      "WebThemeWatcher restored 100% after Page.setFontSizes(16)",
+      "system-env host restored 100% after Page.setFontSizes(16)",
       () => (document.querySelector('[data-testid="ks-text-scale-readout"]')?.textContent || "").includes("100%"),
       8000
     );

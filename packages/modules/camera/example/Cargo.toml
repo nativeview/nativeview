@@ -15,6 +15,7 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 web = [
     "dep:nativeview-camera-web",
     "dep:nativeview-system-env-web",
+    "dep:nativeview-hybrid-web",
     "dep:nativeview-backend-web",
     "dep:wasm-bindgen",
     "dep:web-sys",
@@ -35,6 +36,7 @@ nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-camera-web = { path = "../web", optional = true }
 nativeview-system-env-web = { path = "../../system-env/web", optional = true }
+nativeview-hybrid-web = { path = "../../../framework/hybrid-web", optional = true }
 nativeview-backend-web = { path = "../../../backends/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Performance", "Window"], optional = true }

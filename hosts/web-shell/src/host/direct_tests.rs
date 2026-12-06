@@ -8,8 +8,8 @@ mod suite {
     use nativeview_abi::{LocalAsyncTable, NvHostEventBatchBuilder, NvModStatus};
     use nativeview_clipboard_web::WebClipboard;
     use nativeview_host_services::{HostServiceProvider, InvokeResult, ServiceError};
-    use nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID;
-    use nativeview_system_env_web::{LocaleSnapshot, ThemeSnapshot, WebSystemEnv};
+    use nativeview_system_env::{LocaleSnapshot, ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nativeview_system_env_web::WebSystemEnv;
 
     use crate::host_services::WebHostServices;
 
@@ -226,7 +226,7 @@ mod suite {
         let services_a = WebHostServices::headless_for_surface(
             surf_a,
             Arc::new(WebClipboard::default()),
-            Arc::new(WebSystemEnv::new()),
+            Arc::new(WebSystemEnv::default()),
         );
         assert_eq!(services_a.direct_env().surface, surf_a);
         assert!(!services_a.direct_env().surface.is_null());

@@ -1,4 +1,4 @@
-//! Dev/E2E-only (`dev-probes`) host-services and DPR watcher probe exports.
+//! Dev/E2E-only (`dev-probes`) host-services and canvas DPR watcher probe exports.
 
 use wasm_bindgen::prelude::*;
 
@@ -11,41 +11,26 @@ fn with_active_host_guard<R>(
 }
 
 /// Returns live host-service Rust & JS closure/listener slab counts for E2E leak verification:
-/// `[pending_tasks, wake_trampolines, js_pending_microtasks, hybrid_web_pending,
-///   sysenv_rust_watchers, sysenv_js_watchers]` (`hybrid_web_pending`: async calls of generated
-///   web host bindings, ADR-018, still awaiting their JS promise).
+/// `[pending_tasks, wake_trampolines, js_pending_microtasks, hybrid_web_pending]`
+/// (`hybrid_web_pending`: async calls of generated web host bindings, ADR-018, still awaiting
+/// their JS promise).
 #[wasm_bindgen]
 pub fn host_services_slab_counts() -> Vec<u32> {
     let (tasks, trampolines, js_tasks) = nativeview_backend_web_runtime::debug_drain_counts();
-    let sysenv = nativeview_system_env_web::WebThemeWatcher::debug_slab_counts();
-    vec![
-        tasks as u32,
-        trampolines as u32,
-        js_tasks as u32,
-        nativeview_hybrid_web::pending_count() as u32,
-        sysenv.rust_watchers as u32,
-        sysenv.js_watchers as u32,
-    ]
+    vec![tasks as u32, trampolines as u32, js_tasks as u32, nativeview_hybrid_web::pending_count() as u32]
 }
 
-/// Returns the cached `scale_factor_x100` held by `WebSystemEnv` (only updated when the live
-/// re-arming `(resolution: <dpr>dppx)` listener fires), proving live DPR watcher reactivity.
+/// `[delivered, scale_factor_x100, contrast_high]` of the system-env `theme_changed` events
+/// delivered to surface `surface_id`'s session (`delivered` counts them; the rest describe the
+/// last one, `0` before any), or `[]` without a mounted host on that surface.
 #[wasm_bindgen]
-pub fn host_services_cached_dpr_x100(surface_id: u32) -> u16 {
+pub fn host_services_delivered_theme(surface_id: u32) -> Vec<u32> {
     with_active_host_guard(surface_id, |g| {
-        g.backend().services().system_env().current_theme().scale_factor_x100
+        let (n, last) = g.backend().delivered_theme();
+        let (scale, high) = last.map_or((0, 0), |t| (u32::from(t.scale_factor_x100), u32::from(t.contrast == nativeview_abi::ContrastLevel::High)));
+        vec![n, scale, high]
     })
-    .unwrap_or(0)
-}
-
-/// Returns whether `WebSystemEnv`'s cached theme currently reports `ContrastLevel::High`
-/// (true when either `(prefers-contrast: more)` or `(forced-colors: active)` matched).
-#[wasm_bindgen]
-pub fn host_services_cached_contrast_high(surface_id: u32) -> bool {
-    with_active_host_guard(surface_id, |g| {
-        g.backend().services().system_env().current_theme().contrast == nativeview_abi::ContrastLevel::High
-    })
-    .unwrap_or(false)
+    .unwrap_or_default()
 }
 
 /// Calls the active host's `ServiceSlots` linking backend (the generated web host behind the
@@ -73,13 +58,6 @@ pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
         }
     })
     .unwrap_or(JsValue::UNDEFINED)
-}
-
-/// Returns how many times the live re-arming `matchMedia("(resolution: <dpr>dppx)")` change
-/// listener (excluding `resize` fallbacks) has fired.
-#[wasm_bindgen]
-pub fn host_services_dpr_mql_fires() -> u32 {
-    nativeview_system_env_web::WebThemeWatcher::debug_dpr_mql_fire_count()
 }
 
 /// Returns `[tracked_canvases, armed_systems, js_watchers, mql_fires]` from `CanvasWebSystem`.

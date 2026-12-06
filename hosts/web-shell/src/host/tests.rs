@@ -1,5 +1,5 @@
 //! End-to-end Direct-First (`NV_IFACE_DIRECT_HOST = 6`) and lean `NV_IFACE_HOST = 5` tests for
-//! `hosts/web-shell`: `WebHostServices`, `WebThemeWatcher` retained Direct-FFI events reaching
+//! `hosts/web-shell`: `WebHostServices`, system-env retained Direct-FFI events reaching
 //! Studio & KitchenSink, Direct-FFI `DirectClipboardClient`/`DirectLinkingClient`/
 //! `DirectHapticsClient`, async `Pending` cancellation on unbind, and `WebAppSession` drop-order
 //! safety.
@@ -11,7 +11,7 @@ mod suite {
 
     use nativeview_abi::{
         ColorScheme, HostServiceId, LocalAsyncTable, NvHostCallbacks, NvHostEventBatchBuilder,
-        NvHostStatus, NvModStatus, NV_DIRECT_EVENT_FLAG_RETAINED,
+        NvHostStatus, NvModStatus, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
     };
     use nativeview_backend_web::WebBackend;
     use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
@@ -29,12 +29,22 @@ mod suite {
     use nativeview_linking::DirectLinkingClient;
     use nativeview_studio_workspace_app::StudioWorkspaceModule;
     use nativeview_system_env::{
-        RawThemeSnapshot, SystemEnvThemeChangedEvent, NV_MOD_SYSTEM_ENV_SERVICE_ID,
+        emit_system_env_locale_changed, emit_system_env_theme_changed, parse_locale_tag,
+        LocaleSnapshot, RawThemeSnapshot, SystemEnvEvent, SystemEnvThemeChangedEvent, ThemeSnapshot,
+        EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
     };
-    use nativeview_system_env_web::{
-        locale_from_browser_fields, theme_from_media_flags, LocaleSnapshot, ThemeSnapshot,
-        WebSystemEnv, EVENT_THEME_CHANGED,
-    };
+    use nativeview_system_env_web::WebSystemEnv;
+
+    /// A browser theme snapshot (what the web host's `getTheme` reports).
+    fn theme(dark: bool, high_contrast: bool, scale_factor_x100: u16, font_scale_x1000: u16) -> ThemeSnapshot {
+        ThemeSnapshot {
+            color_scheme: Some(if dark { ColorScheme::Dark } else { ColorScheme::Light }),
+            contrast: if high_contrast { nativeview_abi::ContrastLevel::High } else { nativeview_abi::ContrastLevel::Standard },
+            scale_factor_x100,
+            font_scale_x1000,
+            ..ThemeSnapshot::default()
+        }
+    }
 
     use crate::host_services::WebHostServices;
     use crate::session::{WebAppSession, WebAppSessionExt, DEFAULT_SURFACE_ID};
@@ -45,13 +55,13 @@ mod suite {
     #[test]
     fn web_host_services_binds_studio_delivers_direct_theme_events_and_drops_safely() {
         let clip = Arc::new(WebClipboard::default());
-        let initial_light = theme_from_media_flags(false, false, false, false, 2.0, 1.0);
+        let initial_light = theme(false, false, 200, 1000);
         let env = Arc::new(WebSystemEnv::with_initial(
             initial_light,
             LocaleSnapshot::default(),
         ));
         let web_host = WebHostServices::headless(clip, env);
-        let watcher = web_host.install_theme_watcher();
+        let sink = web_host.direct_event_sink();
 
         let vp = Viewport {
             width: 1280.0,
@@ -68,9 +78,9 @@ mod suite {
             "binding WebHostServices must sync initial browser Light theme into Studio"
         );
 
-        // Trigger a live browser matchMedia theme transition -> Direct-FFI retained event.
-        let dark = theme_from_media_flags(true, true, true, false, 2.0, 1.5);
-        watcher.notify_theme_change(dark);
+        // A live browser matchMedia theme transition, as the web host emits it: retained event.
+        let dark = ThemeSnapshot { reduced_motion: true, ..theme(true, true, 200, 1500) };
+        assert_eq!(emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(dark)), NvModStatus::Ok);
         let timing = session
             .drain_direct_host_events(&web_host)
             .expect("drain direct theme event ok");
@@ -85,8 +95,8 @@ mod suite {
         );
 
         // Live locale push (EVENT_LOCALE_CHANGED) re-renders Studio with updated locale tag.
-        let de_locale = locale_from_browser_fields("de-DE", Some("Europe/Berlin"), true);
-        watcher.notify_locale_change(de_locale);
+        let de_locale = parse_locale_tag("de-DE", Some("Europe/Berlin".to_owned()), true);
+        assert_eq!(emit_system_env_locale_changed(sink, SurfaceToken::NULL, de_locale), NvModStatus::Ok);
         assert!(
             session
                 .drain_direct_host_events(&web_host)
@@ -128,7 +138,6 @@ mod suite {
         );
 
         // Dropping session unbinds Studio before releasing WebHostServices.
-        drop(watcher);
         drop(session);
         assert_eq!(Arc::strong_count(&web_host), 1);
     }
@@ -315,11 +324,6 @@ mod suite {
         );
         assert!(dropped.load(Ordering::SeqCst));
 
-        // Verify ColorScheme sanity from theme_from_media_flags.
-        assert_eq!(
-            theme_from_media_flags(true, false, false, false, 1.0, 1.0).color_scheme,
-            Some(ColorScheme::Dark)
-        );
     }
 
     #[test]
@@ -335,14 +339,10 @@ mod suite {
         assert!(studio.host_services().is_ffi_bound());
 
         let dark_ev = SystemEnvThemeChangedEvent {
-            snapshot: RawThemeSnapshot::from(theme_from_media_flags(
-                true, false, false, false, 2.0, 1.5,
-            )),
+            snapshot: RawThemeSnapshot::from(theme(true, false, 200, 1500)),
         };
         let light_ev = SystemEnvThemeChangedEvent {
-            snapshot: RawThemeSnapshot::from(theme_from_media_flags(
-                false, false, false, false, 2.0, 1.0,
-            )),
+            snapshot: RawThemeSnapshot::from(theme(false, false, 200, 1000)),
         };
         let dark = nativeview_abi::codec::try_write_fixed::<12>(|w| {
             nativeview_abi::codec::NvEncode::encode(&dark_ev, w)
@@ -444,7 +444,7 @@ mod suite {
 
         // dispatch_system_env_events + drain_system_env_events leaves typed_event_bus empty.
         let _ = studio.host_services().dispatch_system_env_events(&[
-            nativeview_system_env_web::SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
+            SystemEnvEvent::ThemeChanged(ThemeSnapshot::default()),
         ]);
         let _ = studio.host_services().drain_system_env_events();
         assert_eq!(studio_bus.queued_len(), 0);

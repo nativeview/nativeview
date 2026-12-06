@@ -22,7 +22,7 @@ use wasm_bindgen::prelude::*;
 use crate::app_sessions::WebAppSessionExt;
 #[cfg(feature = "web-host-services")]
 use crate::host_services::{WebHostServices, wasm_drain::{SurfaceHostGuard, install_web_host_drain}};
-use crate::wasm_appearance::{HostThemeOverride, dispatch_appearance, subscribe_host_theme_channel};
+use crate::wasm_appearance::{HostThemeOverride, dispatch_appearance, live_theme, subscribe_host_theme_channel};
 #[cfg(not(feature = "web-host-services"))]
 use crate::wasm_appearance::install_standalone_theme_watcher;
 
@@ -184,7 +184,7 @@ where
     #[cfg(feature = "web-host-services")]
     let system_env = std::sync::Arc::clone(web_host.system_env());
     #[cfg(not(feature = "web-host-services"))]
-    let system_env = std::sync::Arc::new(nativeview_system_env_web::WebSystemEnv::new());
+    let system_env = std::sync::Arc::new(nativeview_system_env_web::WebSystemEnv::default());
     #[cfg(feature = "web-host-services")]
     let host_guard_slot: Rc<RefCell<Option<SurfaceHostGuard>>> = Rc::default();
     #[cfg(feature = "app-kitchen-sink")]
@@ -218,7 +218,7 @@ where
         }
         #[cfg(not(feature = "web-host-services"))]
         let _ = should_hydrate;
-        dispatch_appearance(guard, env_boot.current_theme());
+        dispatch_appearance(guard, live_theme(&env_boot));
         Ok(())
     });
 
@@ -231,7 +231,7 @@ where
             guards.push(Box::new(sub));
         }
         #[cfg(not(feature = "web-host-services"))]
-        guards.push(Box::new(install_standalone_theme_watcher(system_env, Rc::downgrade(session), Rc::clone(&host_theme_override))));
+        guards.push(Box::new(install_standalone_theme_watcher(Rc::downgrade(session), Rc::clone(&host_theme_override))));
         #[cfg(feature = "web-host-services")]
         if let Some(g) = host_guard_slot.borrow_mut().take() { guards.push(Box::new(g)); }
         #[cfg(feature = "app-kitchen-sink")]

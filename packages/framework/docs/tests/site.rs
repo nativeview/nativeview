@@ -870,7 +870,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         "expected docs-toc-title (token typography) at 200% (24px), got {toc_200}"
     );
 
-    // Browser / OS returns to 100% via TypedEventBus ONLY (simulating WebThemeWatcher):
+    // Browser / OS returns to 100% via TypedEventBus ONLY (simulating the web system-env host):
     // BOTH docs views AND nativeview-ui controls MUST drop cleanly back to 100% (zero split-brain).
     let snap_100 = ThemeSnapshot {
         font_scale_x1000: 1000,

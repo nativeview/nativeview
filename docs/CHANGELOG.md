@@ -12,6 +12,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## System-Env Web Leaf on Generated Host Bindings (ADR-018) — every `impl = "host"` web leaf migrated
+
+- **System-env**: `nativeview-system-env-web` is `export_system_env_web_host!` over the `// @ts-check` `web/js/host.js` (`matchMedia` flags, re-armed `(resolution: <dpr>dppx)` + `resize` fallback, `ResizeObserver` font probe incl. Safari `-apple-system-body`, `Intl.Locale` text direction, `languagechange`; `dispose()` removes all of it; probe nodes live with the host instead of per `get_theme`). Deleted: `wasm.rs` (`inline_js`, `ReentrantSlotSlab`, deferred reaping), `WebThemeWatcher`, the Rust theme / locale caches and builders, the slab / DPR-fire / cached-theme probes. `observe(callback)` gives typed `SystemEnvEvent`s over a subscription (standalone shell, docs site).
+- **web-shell**: each `WebHostServices` subscribes its direct sink eagerly; the host-theme override merges over the live `get_theme`; `host_services_delivered_theme(surface)` reports what a session was delivered. The E2E DPR section checks fan-out to two surfaces, the MQL-only re-arm, stale-query detachment and delivery after the other surface unmounts.
+- **Tests**: `web/js/host.test.mjs` (8 fake-browser tests: clamps, Safari Dynamic Type, locale normalization / RTL, DPR re-arm, stale queries, `resize` font polling, `dispose()` cleanup, no `window`).
+- `PENDING_MIGRATION` ([INV:web-host-generated-bindings]) is empty: every `impl = "host"` web leaf with browser glue is generated.
+
+---
+
 ## Camera Web Leaf on the Generated Host Binding (ADR-018)
 
 - `nativeview-camera-web` is `export_camera_web_host!` over `web/js/host.js` (+ `session.js`, `capture.js`, `controls.js`, `previews.js`): one `// @ts-check` browser host owns sessions per owning surface, permissions, device enumeration, `getUserMedia` open / in-place reconfigure, `ImageCapture` / canvas stills, `MediaRecorder`, `applyConstraints` controls and the zoom ramp, and emits every camera event. The Rust contract and camera policy (finite / in-range controls, photo quality, photo bound, zoom-ramp rate bounds, default snapshot quality) run in Rust as `WebCameraContract` (`pre_<method>` hooks); the preview DOM names reach the host as the generated `CameraWebConfig`; the extra modules ship through `files = [..]`. `WebCamera` is `WebCameraHost` on `wasm32` and the shared `MemoryCameraBackend` elsewhere (`web_camera`, `web_camera_host_ops`, `subscribe_web_camera`).

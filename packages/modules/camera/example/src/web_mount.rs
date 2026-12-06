@@ -19,8 +19,8 @@ use nativeview_camera_web::{
     WebCameraEvents,
 };
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
-use nativeview_system_env::{NvModSystemEnvHostOps, box_system_env_backend_host_ops};
-use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use nativeview_system_env::NvModSystemEnvHostOps;
+use nativeview_system_env_web::{WebSystemEnv, WebSystemEnvHost, web_system_env_host_ops};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
@@ -252,7 +252,7 @@ struct CameraWebSession {
     backend: WebBackend,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
-    theme_watcher: Option<WebThemeWatcher>,
+    theme_watcher: Option<nativeview_hybrid_web::EventSubscription>,
     raw_runtime: *mut CameraWebRuntime,
 }
 
@@ -368,12 +368,12 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
     backend.set_viewport(SurfaceId::ROOT, measure_viewport(&window));
 
     let camera = web_camera();
-    let system_env = Arc::new(WebSystemEnv::new());
+    let system_env = Arc::new(WebSystemEnv::default());
     let raw_runtime = Box::into_raw(Box::new(CameraWebRuntime {
         camera: Arc::clone(&camera),
         camera_events: RefCell::new(None),
         camera_ops: web_camera_host_ops(Arc::clone(&camera)),
-        system_env_ops: box_system_env_backend_host_ops(Arc::clone(&system_env)),
+        system_env_ops: web_system_env_host_ops(Arc::clone(&system_env)),
         async_slots: RefCell::new(HashMap::new()),
         completions: RefCell::new(VecDeque::new()),
         events: RefCell::new(VecDeque::new()),
@@ -389,7 +389,7 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
     // SAFETY: `raw_runtime` was just allocated and stays alive until the session frees it.
     *unsafe { &*raw_runtime }.camera_events.borrow_mut() =
         subscribe_web_camera(&camera, event_sink, DEMO_SURFACE).ok();
-    let theme_watcher = WebThemeWatcher::install(Arc::clone(&system_env), event_sink);
+    let theme_watcher = WebSystemEnvHost::subscribe(event_sink, SurfaceToken::NULL).ok();
 
     let env = NvDirectHostEnv {
         abi_version: NV_DIRECT_ABI_VERSION,
@@ -429,7 +429,7 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         backend,
         window: window.clone(),
         resize_cb: None,
-        theme_watcher: Some(theme_watcher),
+        theme_watcher,
         raw_runtime,
     }));
 

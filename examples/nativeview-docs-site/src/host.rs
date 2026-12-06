@@ -104,18 +104,13 @@ impl ClipboardBackend for DirectOrMemoryClipboard {
 #[cfg(target_arch = "wasm32")]
 type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
-enum ThemeBackend {
-    Memory(Arc<MemorySystemEnv>),
-    #[cfg(target_arch = "wasm32")]
-    Web(Arc<nativeview_system_env_web::WebSystemEnv>),
-}
-
 /// A docs host: publish appearance changes with [`Self::publish_theme`], read the user's mode
 /// with [`Self::theme_mode`], inspect or drive live mounted docs state via [`Self::state_handle`],
 /// and mount (or remount) surfaces with [`Self::mount`]. Remounts keep the user's mode because
 /// every surface shares the host's [`ThemeModeCell`].
 pub struct DocsHost {
-    theme_backend: ThemeBackend,
+    /// The in-memory appearance [`Self::publish_theme`] updates (`None` on the live browser host).
+    memory_env: Option<Arc<MemorySystemEnv>>,
     #[cfg(not(target_arch = "wasm32"))]
     direct_clipboard: Option<Arc<DirectOrMemoryClipboard>>,
     services: DocsHostServices,
@@ -124,7 +119,7 @@ pub struct DocsHost {
     cached_search_index: Mutex<Option<Arc<SearchIndex>>>,
     default_dark: bool,
     #[cfg(target_arch = "wasm32")]
-    _theme_watcher: Option<nativeview_system_env_web::WebThemeWatcher>,
+    _theme_watcher: Option<nativeview_system_env_web::SystemEnvObservation>,
     #[cfg(target_arch = "wasm32")]
     on_theme_change: ThemeChangeSlot,
 }
@@ -139,7 +134,7 @@ impl DocsHost {
             .build();
         let services = DocsHostServices::from_slots(slots);
         Self {
-            theme_backend: ThemeBackend::Memory(system_env),
+            memory_env: Some(system_env),
             #[cfg(not(target_arch = "wasm32"))]
             direct_clipboard: None,
             services,
@@ -186,7 +181,7 @@ impl DocsHost {
                 .build();
             let services = DocsHostServices::from_slots(slots);
             Self {
-                theme_backend: ThemeBackend::Memory(system_env),
+                memory_env: Some(system_env),
                 direct_clipboard: Some(clipboard),
                 services,
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
@@ -210,12 +205,12 @@ impl DocsHost {
         }
     }
 
-    /// A browser `wasm32` host backed by `ServiceSlots`, `WebClipboard`, `WebSystemEnv`,
-    /// and a live [`nativeview_system_env_web::WebThemeWatcher`] forwarding `matchMedia` theme/contrast
-    /// updates directly onto the `TypedEventBus` with zero byte serialization.
+    /// A browser `wasm32` host backed by `ServiceSlots`, `WebClipboard`, `WebSystemEnv`, and a
+    /// [`nativeview_system_env_web::observe`] subscription forwarding live theme / contrast
+    /// changes onto the `TypedEventBus`.
     #[cfg(target_arch = "wasm32")]
     pub fn web(mode: ThemeMode, default_dark: bool) -> Self {
-        let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::new());
+        let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::default());
         let typed_events = Arc::new(TypedEventBus::new());
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(nativeview_clipboard_web::web_clipboard())
@@ -226,9 +221,7 @@ impl DocsHost {
         let on_theme_change: ThemeChangeSlot = Arc::new(Mutex::new(None));
         let events_weak = Arc::downgrade(&typed_events);
         let notify_slot = Arc::clone(&on_theme_change);
-        let watcher = nativeview_system_env_web::WebThemeWatcher::install_observer(
-            Arc::clone(&web_env),
-            Arc::new(move |ev| {
+        let watcher = nativeview_system_env_web::observe(move |ev| {
                 if let SystemEnvEvent::ThemeChanged(snapshot) = ev {
                     if let Some(bus) = events_weak.upgrade() {
                         SystemEnvBridge::publish_theme(&bus, snapshot);
@@ -241,21 +234,21 @@ impl DocsHost {
                         cb();
                     }
                 }
-            }),
-        );
+            })
+            .ok();
         Self {
-            theme_backend: ThemeBackend::Web(web_env),
+            memory_env: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
             cached_search_index: Mutex::new(None),
             default_dark,
-            _theme_watcher: Some(watcher),
+            _theme_watcher: watcher,
             on_theme_change,
         }
     }
 
-    /// Registers a repaint callback invoked whenever `WebThemeWatcher` publishes a live OS theme
+    /// Registers a repaint callback invoked whenever the browser host reports a live OS theme
     /// or contrast change on `wasm32`.
     #[cfg(target_arch = "wasm32")]
     pub fn set_on_theme_change(&self, cb: impl Fn() + Send + Sync + 'static) {
@@ -267,10 +260,8 @@ impl DocsHost {
 
     /// Publishes a host appearance change to every mounted surface (no rebuild).
     pub fn publish_theme(&self, theme: ThemeSnapshot) {
-        match &self.theme_backend {
-            ThemeBackend::Memory(env) => env.set_theme(theme),
-            #[cfg(target_arch = "wasm32")]
-            ThemeBackend::Web(env) => env.set_theme(theme),
+        if let Some(env) = &self.memory_env {
+            env.set_theme(theme);
         }
         SystemEnvBridge::publish_theme(self.services.typed_events(), theme);
     }

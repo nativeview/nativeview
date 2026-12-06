@@ -4750,9 +4750,9 @@ dependencies = [
  "criterion",
  "nativeview-abi",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-system-env",
  "nativeview-test-support",
- "wasm-bindgen",
 ]
 
 [[package]]

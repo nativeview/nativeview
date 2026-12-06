@@ -1,7 +1,7 @@
 //! Browser `wasm32` zero-flicker SSR hydration entrypoint for `nativeview-docs-site`.
 //!
 //! Hydrates SSR-rendered HTML in-place via `WebBackend::hydrate_into`, wires real browser host
-//! services (`WebClipboard`, `WebSystemEnv`, `WebThemeWatcher` via `HostServiceRegistry`),
+//! services (`WebClipboard`, `WebSystemEnv` and its live theme events via `HostServiceRegistry`),
 //! integrates client-side SPA routing, asynchronously fetches binary `search.nv-idx`, drives
 //! deterministic ToC scroll + passive rAF scroll-spy, and resets timed `"✓ Copied"` feedback.
 
@@ -438,7 +438,7 @@ pub fn hydrate_docs_app(
     }));
     session.borrow_mut().self_weak = Rc::downgrade(&session);
 
-    // Wire WebThemeWatcher repaint callback through a thread-local Weak session slot (zero unsafe).
+    // Wire the live-theme repaint callback through a thread-local Weak session slot (zero unsafe).
     REPAINT_SESSION.with(|slot| *slot.borrow_mut() = Rc::downgrade(&session));
     host.set_on_theme_change(|| {
         REPAINT_SESSION.with(|slot| schedule_session_repaint(slot.borrow().clone()));

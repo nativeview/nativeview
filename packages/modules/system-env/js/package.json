@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/system-env",
   "version": "0.1.0-rc.1",
-  "description": "NativeView System Environment browser/WASM Direct-FFI (0x0014) TypeScript bindings backed by @nativeview/host.",
+  "description": "NativeView System Environment (0x0014) browser host: generated host-implementer types (HybridSystemEnvHost, CreateSystemEnvHost) and the checked createSystemEnvHost implementation, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,6 +22,10 @@
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
     }
   },
   "files": [

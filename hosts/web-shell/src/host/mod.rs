@@ -23,8 +23,8 @@ use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, Ho
 mod tests;
 use nativeview_linking::LinkingBackend;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
-use nativeview_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
-use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use nativeview_system_env::SystemEnvBackend;
+use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
 use nativeview_video::{VideoBackend, box_video_host_ops};
 use nativeview_video_web::WebVideo;
 use nativeview_webview::{WebViewBackend, box_web_view_host_ops};
@@ -41,6 +41,9 @@ pub struct WebHostServices {
     _camera_events: Option<WebCameraEvents>,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
+    /// This surface's share of the one browser system-env host's theme / locale events.
+    #[cfg(target_arch = "wasm32")]
+    _system_env_events: Option<nativeview_hybrid_web::EventSubscription>,
     webview: Arc<WebWebView>,
     video: Arc<WebVideo>,
     pending_inspector: Mutex<Option<Option<u8>>>,
@@ -52,7 +55,7 @@ impl WebHostServices {
         Self::new_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()))
     }
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebAppScene::new()), web_clipboard(), Arc::new(WebSystemEnv::new()))
+        Self::with_components(surface, Arc::new(WebAppScene::new()), web_clipboard(), Arc::new(WebSystemEnv::default()))
     }
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
@@ -71,7 +74,7 @@ impl WebHostServices {
             Box::new(box_app_scene_backend_host_ops(Arc::clone(&app_scene))),
             Box::new(web_camera_host_ops(Arc::clone(&camera))),
             Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
-            Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
+            Box::new(web_system_env_host_ops(Arc::clone(&system_env))),
             Box::new(web_linking_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
@@ -98,9 +101,14 @@ impl WebHostServices {
             .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)
             .set::<dyn VideoBackend>(Arc::clone(&video) as Arc<dyn VideoBackend>)
             .build();
+        // Eager: the host's media-query / DPR / font / language watchers run from now on.
+        #[cfg(target_arch = "wasm32")]
+        let _system_env_events = nativeview_system_env_web::WebSystemEnvHost::subscribe(direct.event_sink(), surface).ok();
         Arc::new(Self {
-            registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, _camera_events: camera_events, clipboard,
-            system_env, webview, video, pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
+            registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, _camera_events: camera_events, clipboard, system_env,
+            #[cfg(target_arch = "wasm32")]
+            _system_env_events,
+            webview, video, pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
         })
     }
 
@@ -120,7 +128,6 @@ impl WebHostServices {
     pub fn webview(&self) -> &Arc<WebWebView> { &self.webview }
     pub fn video(&self) -> &Arc<WebVideo> { &self.video }
     pub fn completion_sink(&self) -> &CompletionSink { self.registry.completion_sink() }
-    pub fn install_theme_watcher(&self) -> WebThemeWatcher { WebThemeWatcher::install(Arc::clone(&self.system_env), self.direct.event_sink()) }
     pub fn cancel_pending(&self) -> usize { self.direct.cancel_pending() + self.registry.cancel_pending() }
     pub fn notify_surface_teardown(&self) { self.direct.notify_surface_teardown(); }
     #[cfg(target_arch = "wasm32")]
@@ -190,7 +197,6 @@ pub(crate) mod wasm_drain {
 
     use nativeview_abi::{NvHostEventBatchBuilder, SurfaceId};
     use nativeview_backend_web_runtime::{WebAppSession, WebDirectCompletion, WebDirectEvent, WebHostDrainBackend, WebHostDrainGuard};
-    use nativeview_system_env_web::WebThemeWatcher;
 
     use super::WebHostServices;
     use crate::wasm_appearance::{HostThemeOverride, apply_host_theme_override_to_events};
@@ -198,13 +204,22 @@ pub(crate) mod wasm_drain {
 
     pub(crate) struct WebShellDrainBackend {
         services: Arc<WebHostServices>,
-        _theme_watcher: WebThemeWatcher,
         theme_override: HostThemeOverride,
+        /// `(theme_changed events delivered, the last one)` to this surface's session.
+        #[cfg(feature = "dev-probes")]
+        delivered_theme: std::cell::Cell<(u32, Option<nativeview_system_env::ThemeSnapshot>)>,
     }
 
     #[cfg(feature = "dev-probes")]
     impl WebShellDrainBackend {
         pub(crate) fn services(&self) -> &Arc<WebHostServices> { &self.services }
+        pub(crate) fn delivered_theme(&self) -> (u32, Option<nativeview_system_env::ThemeSnapshot>) { self.delivered_theme.get() }
+        fn record_delivered_theme(&self, evs: &[WebDirectEvent]) {
+            for ev in evs.iter().filter(|ev| ev.service_id == nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID && ev.event_id == nativeview_system_env::EVENT_THEME_CHANGED) {
+                let (n, _) = self.delivered_theme.get();
+                self.delivered_theme.set((n + 1, nativeview_system_env::ThemeSnapshot::from_repr_c_bytes(&ev.payload).ok()));
+            }
+        }
     }
 
     impl WebHostDrainBackend for WebShellDrainBackend {
@@ -220,7 +235,9 @@ pub(crate) mod wasm_drain {
                 let _ = session.dispatch_host_events(batch_builder.as_bytes());
             }
             if self.services.drain_direct_into(completions, events) > 0 {
-                apply_host_theme_override_to_events(&self.services, &self.theme_override, events);
+                apply_host_theme_override_to_events(&self.theme_override, events);
+                #[cfg(feature = "dev-probes")]
+                self.record_delivered_theme(events);
                 let _ = session.dispatch_direct_items(completions, events);
             }
             self.services.completion_sink().queued_count() > 0 || self.services.direct_state().has_queued()
@@ -262,9 +279,13 @@ pub(crate) mod wasm_drain {
     }
 
     pub(crate) fn install_web_host_drain(surface_id: SurfaceId, services: Arc<WebHostServices>, session: Weak<RefCell<WebAppSession>>, theme_override: HostThemeOverride) -> SurfaceHostGuard {
-        let theme_watcher = services.install_theme_watcher();
         let guard = Rc::new(WebHostDrainGuard::install(
-            Rc::new(WebShellDrainBackend { services, _theme_watcher: theme_watcher, theme_override }),
+            Rc::new(WebShellDrainBackend {
+                services,
+                theme_override,
+                #[cfg(feature = "dev-probes")]
+                delivered_theme: std::cell::Cell::new((0, None)),
+            }),
             session,
         ));
         ACTIVE_HOST_GUARDS.with(|m| { m.borrow_mut().insert(surface_id, Rc::downgrade(&guard)); });

@@ -13,6 +13,7 @@
   "include": [
     "index.ts",
     "web.ts",
-    "../web/ts/system_env_hybrid.generated.ts"
+    "../web/ts/system_env_hybrid.generated.ts",
+    "../web/js/host.js"
   ]
 }

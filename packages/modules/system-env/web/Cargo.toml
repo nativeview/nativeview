@@ -3,7 +3,7 @@ name = "nativeview-system-env-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web SystemEnv provider (NV_MOD_SYSTEM_ENV_SERVICE_ID) with matchMedia/Intl queries and live WebThemeWatcher push events"
+description = "Browser SystemEnv provider (NV_MOD_SYSTEM_ENV_SERVICE_ID): generated web host binding over a matchMedia / devicePixelRatio / Intl JS host with live theme and locale events"
 publish = false
 
 [dependencies]
@@ -12,7 +12,7 @@ nativeview-host-services = { workspace = true }
 nativeview-system-env = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
+nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

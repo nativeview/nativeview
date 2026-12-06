@@ -2393,23 +2393,19 @@ async function main() {
           document.body.appendChild(el);
         }
         const beforeShells = mod.active_shell_count();
-        let peakWatchers = 0;
         for (let i = 0; i < 5; i++) {
           const ctrl = mod.start_studio_workspace_app_on_surface(90 + i, 'nv-host-cycle-mount', null);
-          const mid = Array.from(mod.host_services_slab_counts());
-          peakWatchers = Math.max(peakWatchers, mid[4]);
           ctrl.unmount();
           ctrl.free();
         }
         el.remove();
         const afterShells = mod.active_shell_count();
         const afterSlabs = Array.from(mod.host_services_slab_counts());
-        return { beforeShells, afterShells, peakWatchers, afterSlabs };
+        return { beforeShells, afterShells, afterSlabs };
       })()`
     );
     if (
       cycleResult.afterShells !== cycleResult.beforeShells ||
-      cycleResult.peakWatchers < baselineSlabs[4] + 1 ||
       JSON.stringify(cycleResult.afterSlabs) !== JSON.stringify(baselineSlabs)
     ) {
       throw new Error(
@@ -2476,18 +2472,23 @@ async function main() {
       () => (document.getElementById("app")?.innerText || "").includes("Dark |")
     );
 
-    // Live DPR matchMedia re-arming test WITHOUT any `resize` event:
-    // Wraps `window.matchMedia` to capture each `(resolution: <dpr>dppx)` MediaQueryList created
-    // by `WebThemeWatcher`, then dispatches real `MediaQueryListEvent('change')` across 1x -> 2x -> 3x
-    // while overriding `window.devicePixelRatio`. Proves:
-    //   1. `onDprMqlChange` fires with zero `resize` events (`dpr_mql_fires` increments +2),
-    //   2. `armDpr()` creates a fresh `(resolution: 2dppx)` then `(resolution: 3dppx)` query,
-    //   3. old MQL listeners are detached on re-arm (re-firing stale MQL does NOT increment),
-    //   4. unmount detaches the final MQL listener and leaves zero leaked slab entries.
+    // Live DPR re-arming in the one system-env web host shared by two mounted surfaces (1 and 97).
+    // Wraps `window.matchMedia` to capture each `(resolution: <dpr>dppx)` query the host arms,
+    // overrides `window.devicePixelRatio`, and reads what each surface's session was delivered
+    // (`host_services_delivered_theme`: [count, scale_factor_x100, contrast_high]). Proves:
+    //   1. a `resize` at a new DPR re-arms `(resolution: 2dppx)` and both surfaces get 200,
+    //   2. a real `MediaQueryListEvent('change')` on it alone (no `resize`) re-arms
+    //      `(resolution: 3dppx)` and both surfaces get 300,
+    //   3. the stale 2dppx query is detached (re-firing it delivers nothing),
+    //   4. after surface 97 unmounts it has no host while surface 1 keeps receiving, and no
+    //      host-service slab leaks.
     const dprMqlResult = await evalJs(
       cdp,
       `(async () => {
         const mod = window.__nvWasmMod;
+        const tick = () => new Promise((r) => setTimeout(r, 0));
+        const delivered = (s) => Array.from(mod.host_services_delivered_theme(s));
+        const dprQueries = () => captured.filter((c) => c.query.includes('dppx'));
         const origMatchMedia = window.matchMedia.bind(window);
         const origDprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
         const captured = [];
@@ -2511,39 +2512,43 @@ async function main() {
           el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
           document.body.appendChild(el);
 
-          const startFires = mod.host_services_dpr_mql_fires();
           const ctrl = mod.start_studio_workspace_app_on_surface(97, 'nv-host-dpr-mql', null);
-          const dpr0 = mod.host_services_cached_dpr_x100(97);
-          const q0 = captured[0]?.query || null;
+          await tick();
+          const start1 = delivered(1);
+          const start97 = delivered(97);
 
-          // 1x -> 2x via MediaQueryListEvent('change') with ZERO resize event.
+          // 1x -> 2x: the `resize` fallback (Blink fires no MQL change for emulated DPR) re-arms.
           setDpr(2);
-          captured[0].mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q0 }));
-          const fires1 = mod.host_services_dpr_mql_fires() - startFires;
-          const dpr1 = mod.host_services_cached_dpr_x100(97);
-          const q1 = captured[1]?.query || null;
+          window.dispatchEvent(new Event('resize'));
+          await tick();
+          const q1 = dprQueries().at(-1)?.query || null;
+          const mql1 = dprQueries().at(-1)?.mql;
+          const at2 = [delivered(1), delivered(97)];
 
-          // Stale mql0 must already be detached by armDpr().
-          captured[0].mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q0 }));
-          const firesAfterStale = mod.host_services_dpr_mql_fires() - startFires;
-
-          // 2x -> 3x via re-armed mql1 with ZERO resize event.
+          // 2x -> 3x via MediaQueryListEvent('change') on the re-armed query with ZERO resize.
           setDpr(3);
-          captured[1].mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q1 }));
-          const fires2 = mod.host_services_dpr_mql_fires() - startFires;
-          const dpr2 = mod.host_services_cached_dpr_x100(97);
-          const q2 = captured[2]?.query || null;
+          mql1.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q1 }));
+          await tick();
+          const q2 = dprQueries().at(-1)?.query || null;
+          const mql2 = dprQueries().at(-1)?.mql;
+          const at3 = [delivered(1), delivered(97)];
+
+          // The stale 2dppx query must already be detached by the re-arm.
+          mql1.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q1 }));
+          await tick();
+          const afterStale = [delivered(1), delivered(97)];
 
           ctrl.unmount();
           ctrl.free();
           el.remove();
 
-          // Post-unmount dispatch on mql2 must be detached (no fire, no error).
-          captured[2].mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q2 }));
-          const firesAfterUnmount = mod.host_services_dpr_mql_fires() - startFires;
-          await Promise.resolve();
+          // Surface 1 still receives through the shared host; surface 97 has no host any more.
+          setDpr(1);
+          mql2.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: q2 }));
+          await tick();
+          const afterUnmount = [delivered(1), delivered(97)];
           const afterSlabs = Array.from(mod.host_services_slab_counts());
-          return { dpr0, q0, fires1, dpr1, q1, firesAfterStale, fires2, dpr2, q2, firesAfterUnmount, afterSlabs };
+          return { start1, start97, q1, at2, q2, at3, afterStale, afterUnmount, afterSlabs };
         } finally {
           window.matchMedia = origMatchMedia;
           if (origDprDesc) {
@@ -2554,24 +2559,27 @@ async function main() {
         }
       })()`
     );
-    if (
-      dprMqlResult.dpr0 !== 100 ||
-      dprMqlResult.q0 !== "(resolution: 1dppx)" ||
-      dprMqlResult.fires1 !== 1 ||
-      dprMqlResult.dpr1 !== 200 ||
-      dprMqlResult.q1 !== "(resolution: 2dppx)" ||
-      dprMqlResult.firesAfterStale !== 1 ||
-      dprMqlResult.fires2 !== 2 ||
-      dprMqlResult.dpr2 !== 300 ||
-      dprMqlResult.q2 !== "(resolution: 3dppx)" ||
-      dprMqlResult.firesAfterUnmount !== 2 ||
-      JSON.stringify(dprMqlResult.afterSlabs) !== JSON.stringify(baselineSlabs)
-    ) {
-      throw new Error(
-        `DPR matchMedia re-arming / stale-listener detachment failed: baseline=${JSON.stringify(
-          baselineSlabs
-        )}, got=${JSON.stringify(dprMqlResult)}`
-      );
+    {
+      const r = dprMqlResult;
+      const n1 = r.start1[0];
+      const n97 = r.start97[0];
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      const ok =
+        r.start97.length === 3 &&
+        r.q1 === "(resolution: 2dppx)" &&
+        same(r.at2, [[n1 + 1, 200, 0], [n97 + 1, 200, 0]]) &&
+        r.q2 === "(resolution: 3dppx)" &&
+        same(r.at3, [[n1 + 2, 300, 0], [n97 + 2, 300, 0]]) &&
+        same(r.afterStale, r.at3) &&
+        same(r.afterUnmount, [[n1 + 3, 100, 0], []]) &&
+        same(r.afterSlabs, baselineSlabs);
+      if (!ok) {
+        throw new Error(
+          `DPR re-arming / stale-listener detachment / two-surface fan-out failed: baseline=${JSON.stringify(
+            baselineSlabs
+          )}, got=${JSON.stringify(r)}`
+        );
+      }
     }
 
     // Also verify real CDP Emulation.setDeviceMetricsOverride exercises the live `resize` DPR
@@ -2579,8 +2587,8 @@ async function main() {
     // deviceScaleFactor changes between identical-size overrides).
     await waitForCondition(
       cdp,
-      "WebSystemEnv cached scale_factor_x100 starts at 100 on 1x DPR",
-      () => window.__nvWasmMod.host_services_cached_dpr_x100(1) === 100
+      "surface 1 was last delivered scale_factor_x100 100 on 1x DPR",
+      () => window.__nvWasmMod.host_services_delivered_theme(1)[1] === 100
     );
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
@@ -2590,8 +2598,8 @@ async function main() {
     });
     await waitForCondition(
       cdp,
-      "WebSystemEnv cached scale_factor_x100 updated to 200 on CDP DPR change (1x -> 2x)",
-      () => window.__nvWasmMod.host_services_cached_dpr_x100(1) === 200
+      "surface 1 delivered scale_factor_x100 200 on CDP DPR change (1x -> 2x)",
+      () => window.__nvWasmMod.host_services_delivered_theme(1)[1] === 200
     );
     await cdp.send("Emulation.clearDeviceMetricsOverride");
 
@@ -2613,13 +2621,13 @@ async function main() {
       "    PASS Host Services live prefers-color-scheme, DPR re-arm, and languagechange E2E via wasm_drain"
     );
 
-    // 7d-ii. Live `(forced-colors: active)` alone -> WebSystemEnv ContrastLevel::High + live
+    // 7d-ii. Live `(forced-colors: active)` alone -> delivered ContrastLevel::High + live
     //        Studio Metrics `<canvas>` 1.5x -> 2.0x DPR rescale & zero-leak watcher unmount.
     await cdp.send("Emulation.setEmulatedMedia", { features: [] });
     await waitForCondition(
       cdp,
-      "WebSystemEnv cached contrast starts Standard when forced-colors is inactive",
-      () => window.__nvWasmMod.host_services_cached_contrast_high(1) === false
+      "surface 1 delivered contrast Standard when forced-colors is inactive",
+      () => window.__nvWasmMod.host_services_delivered_theme(1)[2] === 0
     );
     await cdp.send("Emulation.setEmulatedMedia", {
       features: [{ name: "forced-colors", value: "active" }],
@@ -2627,17 +2635,17 @@ async function main() {
     try {
       await waitForCondition(
         cdp,
-        "WebSystemEnv cached contrast flipped to High on forced-colors:active alone (no prefers-contrast)",
-        () => window.__nvWasmMod.host_services_cached_contrast_high(1) === true
+        "surface 1 delivered contrast High on forced-colors:active alone (no prefers-contrast)",
+        () => window.__nvWasmMod.host_services_delivered_theme(1)[2] === 1
       );
-      console.log("    PASS WebSystemEnv (forced-colors: active) alone -> ContrastLevel::High via live matchMedia");
+      console.log("    PASS (forced-colors: active) alone -> ContrastLevel::High delivered via live matchMedia");
     } finally {
       await cdp.send("Emulation.setEmulatedMedia", { features: [] });
     }
     await waitForCondition(
       cdp,
-      "WebSystemEnv cached contrast restored to Standard after clearing forced-colors",
-      () => window.__nvWasmMod.host_services_cached_contrast_high(1) === false
+      "surface 1 delivered contrast Standard after clearing forced-colors",
+      () => window.__nvWasmMod.host_services_delivered_theme(1)[2] === 0
     );
 
     await runLinkingWebSuite({ cdp, evalJs, waitForCondition });
