@@ -1,15 +1,16 @@
 # Declarative press haptics (`haptic(...)` on pressables)
 
-**Design doc, proposal only. Nothing is implemented yet.** It covers option B (declare the haptic on the node) plus option C (a native switch for toggles on iOS web). The call-based `HapticsSpec` stays. Option A (scripted `label.click()` for iOS 17.4–26.4) is rejected (§7).
+**Approved design doc (in implementation).** Records the approved architecture and all user decisions (§11). It covers option B (declare the haptic on the node) plus option C1 (automatic toggle haptics on `Switch` via the hidden switch overlay on iOS web; C2 visible native switch is rejected). The call-based `HapticsSpec` stays and gains `interaction` (`ToggleOn` / `ToggleOff` / `LongPress`) and `prepare`. Option A (scripted `label.click()` for iOS 17.4–26.4) is rejected (§7).
 
 ## 0. TL;DR
 
 - **Problem.** iOS Safari has no `navigator.vibrate`. Its only haptic is the tick of `<input type="checkbox" switch>` (Safari 17.4+). Since iOS 26.5 ([WebKit bug 309082](https://bugs.webkit.org/show_bug.cgi?id=309082)), a scripted click on a label reaches the switch as untrusted, and untrusted clicks play no tick. Only the user's own tap on a label wired to the switch still ticks. So on current iOS a haptic must be attached to the tap target *before* the tap. Our call-based `HapticsSpec::impact()` comes too late: it runs after the click has been dispatched to Rust.
-- **Proposal.**
-  - Pressables declare `haptic(PressHaptic::Selection)`. The haptics module stores it in its own sparse table `nv.haptic`.
-  - **Native platforms and Android web:** a runtime `InputInterceptor` (X1, already shipped with 3 consumers) owned by the haptics module sees the `Press` and calls the existing `HapticsBackend` host ops. Every native host gets the feature through the haptics hosts it already has, with zero new per-host code.
-  - **iOS web:** the haptics web leaf renders a transparent `<label>` with a hidden switch inside the pressable element, so the finger itself toggles it. This is the same mechanism as [ios-haptics v3](https://github.com/tijnjh/ios-haptics).
-- **New machinery: one.** A generic "plugin decoration child" capability on `WebTableSystem`, with 2 consumers: this overlay and the toggle native switch of §5. No new scene fact, no new Direct-FFI surface, no host-language code for B.
+- **Design.**
+  - Pressables declare `haptic(PressHaptic::Selection)`, opt-in press-in `haptic_on(PressPhase::Down, ...)`, or trigger-specific `haptic_for(HapticTrigger::..., ...)`. The haptics module stores all four trigger slots (`press`, `press_down`, `long_press`, `snap`) packed into a single 4-byte `u32` word in its sparse table `nv.haptic` (0 bytes for non-haptic nodes).
+  - **Every native platform and Android/Chromium web:** a pre-dispatch `InputInterceptor` (X1) owned by `nativeview-haptics` observes `PointerDown`, `Press`, and `ContextMenu`, calls `HapticsSpec::prepare` on `PointerDown` (or fires immediately when `PressPhase::Down` is set), fires the activation style on `Press` (all pointer/input types: touch, pen, mouse, keyboard, AT), and fires `LongPress` on `ContextMenu`.
+  - **iOS web:** `HapticWebSystem` lazily attaches a transparent `<label>` with a hidden `<input type="checkbox" switch>` as a plugin decoration child **only** on eligible nodes declaring an activation haptic (`PressPhase::Activate`) and **only** on iOS-switch-capable engines, recycling detached overlays through a bounded DOM pool with a single shared JS listener (0 per-node Wasm closures).
+  - **Windows:** `packages/modules/haptics/windows/` implements `Windows.Devices.Haptics.SimpleHapticsController` (haptic pens and touchpads: `Click`, `Press`, `Release`, `Success`, `Error` waveforms) via the WinRT COM ABI, returning `Unsupported` honestly when no controller is present.
+- **New backend machinery: one.** A generic "plugin decoration child" capability (`WebTableCaps::DECORATION` + `WebSystemCommitCtx::{set_decoration, clear_decoration}`) on `WebTableSystem`, with ≥ 2 consumers (`HapticWebSystem` and `ToggleWebSystem` / toggle overlay), justified in `BACKEND_SUBMODULES`. No new scene fact, no new `NvRuntimeApi` surface.
 
 ## 1. Platform facts
 
@@ -30,102 +31,98 @@ Pulsar's web SDK ([docs](https://docs.swmansion.com/pulsar/sdk/web/)) shows the 
 
 ```rust
 view! {
-    Button { on_press: move |_| save(), haptic: PressHaptic::Impact(ImpactStyle::Light), "Save" }
-    Row    { on_press: move |_| select(i), haptic: PressHaptic::Selection, … }
+    Node(on_press: move |_| save(), haptic: PressHaptic::Impact(ImpactStyle::Light)) { "Save" }
+    Node(on_press: move |_| select(i), haptic: PressHaptic::Selection) { … }
+    Node(on_press: move |_| drum(), haptic_on: (PressPhase::Down, PressHaptic::Impact(ImpactStyle::Rigid))) { "Pad" }
+    Node(on_context_menu: move |_| menu(), haptic: PressHaptic::LongPress) { "Hold" }
 }
 ```
 
-- **Styles.** `PressHaptic = Selection | Impact(ImpactStyle) | Notification(NotificationHaptic)`, reusing the spec's enums, so each platform has exactly one mapping per style: the host-op mapping that already exists (§4). Whether to add `ToggleOn` / `ToggleOff` (Android API 34 constants) is open question 2.
-- **Phase: activation (`InteractionEvent::Press`).** Press is emitted when the core `Tap` recognizer wins the gesture arena: pointer up within slop, or keyboard / assistive activation. Reasons:
-  - Firing on activation matches iOS web, where the switch toggles on `click`, so every platform fires in the same phase.
-  - It matches Apple's guidance to play feedback when the action happens.
-  - It never ticks on a touch that turns into a scroll.
-  - A pointer-down phase ("press-in") is out of scope. Native could do it, but iOS web cannot (open question 3).
-- **Only pointer-originated presses (touch, pen) fire.** Keyboard, VoiceOver / TalkBack activation and mouse presses don't: a mouse click on a desktop with a Force Touch trackpad already clicks physically, and iOS buttons play no tick on VoiceOver activation either. `Press` carries no pointer type today. The interceptor therefore records the `pointer_type` of the primary `PointerDown` it saw for that node, which it also sees as X1. A keyboard or AT `Press` has no preceding `PointerDown`.
-- **Disabled.** A disabled subtree (`LaidOutScene::is_subtree_disabled`) receives no `Press`, so there is no haptic. On iOS web the overlay's switch gets `disabled`, so a tap on a disabled control plays no tick either. The web leaf watches `Interaction`.
-- **Long press** is delivered as `ContextMenu` after `long_press_ms` and never as `Press`, so a press-haptic doesn't fire. A separate `haptic_long_press` (iOS context-menu feel) would be its own modifier later. On iOS web it is impossible, because a long press on a label produces no click.
-- **Drag, scroll, pointer cancel.** When the `ScrollDrag` / `CapturePan` recognizer wins, `Tap` never emits `Press`, so there is no haptic. iOS web agrees: a tap that turns into a scroll produces no `click`.
-- **Without `on_press`, `haptic` is inert**, because the web click listener only resolves `Press` listeners (`sinks.find(.. Press)`). A debug assertion in the modifier reports it.
-- **Modifier spelling.** `haptic` is an extension method on the node builder (`NodeHapticExt`, in `nativeview-haptics`, because core never depends on modules). `view!` named arguments lower to builder methods; that an extension trait in scope resolves is to be verified in slice S1.
+- **Styles.** `PressHaptic = Selection | Impact(ImpactStyle) | Notification(NotificationHaptic) | ToggleOn | ToggleOff | LongPress`, backed by `HapticsSpec`'s `impact`, `notification`, `selection`, `interaction(InteractionHaptic::{ToggleOn, ToggleOff, LongPress})`, and `prepare(HapticStyle)` host ops so every platform keeps one single-sourced mapping per style (§4).
+- **Trigger model & phases.** `nv.haptic` stores four independent trigger slots packed into one `u32` word (`HapticTrigger::{PressActivate, PressDown, LongPress, Snap}`), matching the CSS event-trigger model so scroll-snap haptics can land later without a schema change:
+  - **Default activation phase (`PressPhase::Activate` → `InteractionEvent::Press`):** `haptic(style)` writes the activation slot (except `PressHaptic::LongPress`, which routes automatically to the `long_press` slot so it fires on long-press recognition, never on `Press`). Activation fires on all platforms including iOS web, matches Apple's guidance, and never ticks on a touch that turns into a scroll.
+  - **Opt-in press-in phase (`PressPhase::Down` → `InteractionEvent::PointerDown`):** `haptic_on(PressPhase::Down, style)` writes the `press_down` slot for tactile press-in feedback (drum pads, tactile keys, drag handles) on native platforms and Android/Chromium web. **iOS web degradation:** Safari's `<input type="checkbox" switch>` only ticks on trusted `click` (pointer-up activation), never on `pointerdown`. A `PressPhase::Down`-only declaration therefore degrades to **none** (silent, no overlay) on iOS web rather than firing at the wrong moment on release. Authors wanting cross-platform feedback use the default `PressPhase::Activate`, or attach both phases.
+  - **Long press (`HapticTrigger::LongPress` → `InteractionEvent::ContextMenu`):** `haptic(PressHaptic::LongPress)` (or `haptic_for(HapticTrigger::LongPress, style)`) fires on long-press recognition (`ContextMenu`), never on `Press`. On iOS web it is silent because a long press on a label produces no `click`.
+  - **Scroll-snap (`HapticTrigger::Snap`):** reserved in the 4-byte `nv.haptic` row layout now (`haptic_for(HapticTrigger::Snap, style)`). Firing on snap events stays in `BACKLOG.md` until core scroll-snap machinery lands.
+- **All input modalities fire (no pointer-type gating).** Touch, pen, mouse, keyboard, and assistive-technology activations all fire a declared haptic wherever the platform can play one. On macOS, Force Touch trackpads play through `NSHapticFeedbackManager.defaultPerformer` on mouse/trackpad clicks as well. **iOS web caveat:** keyboard and VoiceOver activation target the owner element without a trusted tap on the hidden `<label>`, so iOS web only ticks on pointer taps (documented in §4).
+- **Prepare on pointer-down (`HapticsSpec::prepare`).** On `PointerDown` over a non-disabled node declaring an activation or long-press haptic (when no `PressPhase::Down` haptic fires immediately), the interceptor calls `HapticsSpec::prepare(style)` (swallowing `Unsupported`). On iOS this wakes the cached singleton `UIFeedbackGenerator` for that style before finger-up, cutting first-tap cold-start latency. Generators are always cached process-wide (one per style, never per node).
+- **Disabled.** A disabled subtree (`is_subtree_disabled`) never fires in the interceptor (neither `PointerDown`, `Press`, nor `ContextMenu`). On iOS web the overlay's `<input>` mirrors `disabled`, so a tap on a disabled control plays no tick either.
+- **Drag, scroll, pointer cancel.** When `ScrollDrag` / `CapturePan` wins the gesture arena, `Tap` never emits `Press`, so no activation haptic fires. iOS web agrees: a touch that turns into a scroll produces no `click`.
+- **Modifier spelling.** `NodeHapticExt` (in `nativeview-haptics`, feature `view`, since core never depends on modules) adds `.haptic(style)`, `.haptic_on(phase, style)`, and `.haptic_for(trigger, style)` on `Node` and `LeafNode`, plus `haptic_modifier(...)` for `ModifierList` (used by `nativeview-ui::Switch`). `view!` named arguments lower directly to builder method calls, resolving `NodeHapticExt` whenever the trait is in scope.
 
 ## 3. Data and placement
 
 | Piece | Where | Why ([backend-slimming](./backend-slimming.md) §3.2 / §4) |
 |---|---|---|
-| `#[derive(NvTable)] #[nv_table(name = "nv.haptic", storage = "sparse")] struct Haptic { kind: PressHapticKind (u8), style: u8 }` | `packages/modules/haptics/src/table.rs` | Module-owned like `nv.link` (linking) and `nv.text_input`; sparse, so 0 bytes for nodes without it. `PressHaptic` packs into the two `u8`s, so the `Haptic` row is the store form and there is no hand-written owned mirror ([INV:generated-table-values]). |
-| `HapticPressInterceptor: InputInterceptor<RuntimeInputCtx>` with kind mask `PRESS \| POINTER_DOWN`; always `PassThrough` | `packages/modules/haptics/src/press.rs`, registered through the runtime builder (`input_interceptor_with_priority`) | X1 already exists with ≥ 2 consumers (`ShortcutsRuntimeInterceptor`, skia-desktop key routing, web keys), so no new extension point is needed. It runs pre-dispatch, so the haptic fires even when the app handler panics or is slow. Steady state: 1 sparse-row probe plus 1 host-op call, 0 allocations (guarded with `CountingAlloc`). |
-| Host call | the interceptor owns the module's `Arc<dyn HapticsBackend>` (single binary) or a `DirectHapticsClient` (Direct-FFI app dylib) | The existing `HapticsSpec` host ops; no new ABI. Every platform's style mapping stays single-sourced in its haptics host (§4). |
-| iOS web overlay | `HapticWebSystem: WebTableSystem` in `packages/modules/haptics/web` | A module web leaf behind the existing plugin extension point. It is rendering code in Rust (`web_sys`), not `wasm-bindgen` glue, so [INV:web-host-generated-bindings] holds. |
-| Plugin decoration child | `WebTableCaps::DECORATION` + `WebSystemCommitCtx::{set_decoration, clear_decoration}` in `packages/backends/web/src/table/` | **The only backend change.** A plugin-owned last child without `data-nv-id`, which live child reconciliation and hydration skip. It is `ExtensionInfra` in `BACKEND_SUBMODULES` with 2 consumers (haptic overlay, toggle native switch §5), justified in a `Placement-Growth:` trailer if the table grows. |
+| `#[derive(NvTable)] #[nv_table(name = "nv.haptic", storage = "sparse", flags = "publish", priority = 50)] struct Haptic { #[effect(paint)] packed: u32 }` | `packages/modules/haptics/src/table.rs` | Module-owned like `nv.link` and `nv.toggle`; sparse, so 0 bytes for nodes without it. All 4 triggers (`press`, `press_down`, `long_press`, `snap`) pack as 4 `u8` style codes (`0 = unset`, `1..=12 = HapticStyle`) into one 32-bit word (4 bytes per haptic node). |
+| `HapticPressInterceptor` (X1 `InputInterceptor`) with mask `PRESS \| POINTER_DOWN \| CONTEXT_MENU`; always `PassThrough` | `packages/modules/haptics/src/press.rs`, installed via `install_haptics_runtime` (`SurfaceRuntime`) and automatically once per `ReactiveSurface` when `NodeHapticExt` mounts | X1 already exists with ≥ 2 consumers (`ShortcutsRuntimeInterceptor`, `TvRuntimeInput`, skia-desktop key routing, web keys). Runs pre-dispatch, so the haptic fires even if the app handler panics or blocks. Steady state: 1 sparse-row probe + 1 host-op call, 0 allocations (guarded with `CountingAlloc`). |
+| Host call | `Arc<dyn HapticsBackend>` (single binary / runtime) or cached `DirectHapticsClient` (Direct-FFI `cdylib` app & `ReactiveSurface`) | Reuses `HapticsSpec` host ops (`impact`, `notification`, `selection`, `interaction`, `prepare`). Every platform's style mapping stays single-sourced in its haptics host (§4). |
+| Single-sourced Android web PWM patterns | `packages/modules/haptics/src/policy.rs` (`nv_policy!`) → generated `web/js/nv_haptics_policy.generated.js` | Eliminates hand-copied vibration timing tables in `host.js` ([INV:host-policy-single-source]). |
+| iOS web overlay | `HapticWebSystem: WebTableSystem` in `packages/modules/haptics/web` | Module web leaf behind `WebTableSystem`. Uses `web_sys` DOM rendering only; browser vibration calls still go strictly through `export_haptics_web_host!` + `web/js/host.js` ([INV:web-host-generated-bindings]). |
+| Plugin decoration child | `WebTableCaps::DECORATION` + `WebSystemCommitCtx::{set_decoration, clear_decoration}` in `packages/backends/web/src/table/` | **The only backend change.** A plugin-owned trailing child marked `data-nv-decoration` without `data-nv-id`, skipped by live child reconciliation and hydration pairing. `table/` is already `ExtensionInfra` in `BACKEND_SUBMODULES`; backed by ≥ 2 consumers (`HapticWebSystem` + `ToggleWebSystem` / toggle decoration). |
 
-**Why no scene fact and no Direct-FFI addition.** Native hosts never need to know which node has a haptic. The runtime, which owns the store, decides and calls the host op the haptics module already exposes on every platform. The X8 / X9 / X10 rule picks X9 (host ops), and its outbound half already exists. A per-node scene fact would only be needed if a host had to fire the haptic itself before Rust sees the event. Measured latency (S1) decides that. Every haptics host fires asynchronously on the main thread already, and Apple generators stay prepared (`prepare` after each fire), so one runtime turn of latency is the expected cost.
+**Why no scene fact and no `NvRuntimeApi` addition.** Native hosts never need to know which node has a haptic. The runtime / `ReactiveSurface` owns the store, runs the pre-dispatch X1 interceptor, and invokes the `HapticsSpec` Direct-FFI ops the host already registered. Every haptics host executes non-blockingly and caches its platform generators process-wide.
 
 ## 4. Per platform
 
-All native rows reuse the existing haptics hosts; the column "new work" is what B adds.
-
-| Platform | OS API per style (existing mapping unless noted) | Degrades | New work for B |
+| Platform | OS API per style | Degrades | New work |
 |---|---|---|---|
-| **iOS (SwiftUI / UIKit hosts, skia iOS)** | `UIImpactFeedbackGenerator(style: .light/.medium/.heavy/.soft/.rigid).impactOccurred()`, `UINotificationFeedbackGenerator.notificationOccurred(.success/.warning/.error)`, `UISelectionFeedbackGenerator.selectionChanged()`; generators cached and `prepare`d after each fire (`haptics/apple/.../core.m`) | system haptics off → silent (OS) | none. Optional: a `prepare` host op fired on `PointerDown` over a haptic node, to cut first-tap latency after idle (open question 5) |
-| **macOS (SwiftUI, skia-desktop)** | `NSHapticFeedbackManager.defaultPerformer.perform(.alignment/.generic/.levelChange, performanceTime: .default)` | Force Touch trackpad only; mouse → silent. Pointer-type gating (§2) already skips mouse presses, and trackpad clicks arrive as mouse, so macOS is effectively silent for B | none |
-| **watchOS** | `WKInterfaceDevice.current().play(.click / .directionUp)` | coarse | none |
-| **Android (Compose / views)** | today: `Vibrator` + `VibrationEffect.createPredefined(EFFECT_TICK/CLICK/HEAVY_CLICK/DOUBLE_CLICK)`, with `createOneShot` fallback (`AndroidHapticsHost.kt`) | needs the `VIBRATE` permission; ignores the user's "touch feedback" setting | **Recommended change:** prefer `View.performHapticFeedback` on the surface's view. The host op already receives `surfaceToken`. Mapping: `Selection → CLOCK_TICK` (API 34+: `SEGMENT_TICK`), `Impact Light/Soft → KEYBOARD_TAP`, `Medium → VIRTUAL_KEY`, `Heavy/Rigid → LONG_PRESS`, `Success → CONFIRM` (API 30+), `Warning/Error → REJECT` (API 30+). Below API 30, fall back to the current Vibrator path. This respects the system setting and needs no permission. Compose equivalent: `LocalHapticFeedback.current.performHapticFeedback(HapticFeedbackType.*)` (Compose 1.8 adds `Confirm` / `Reject` / `SegmentTick` / `ToggleOn` / `ToggleOff`) |
-| **Flutter** | `HapticFeedback.lightImpact / mediumImpact / heavyImpact / selectionClick / vibrate` (`standard-flutter` `FlutterHapticsAdapter`) | notification kinds approximate (Success → light, Warning → medium, Error → `vibrate`) | none |
-| **Skia desktop (Windows / Linux)** | `NativeHaptics` → `Unsupported` | silent | none |
-| **C++ hosts: GTK / Qt (Linux)** | none: no desktop haptics API (`UnsupportedHapticsHost`) | silent | none |
-| **C++ hosts: Windows** | none today. Candidate: `Windows.Devices.Haptics.SimpleHapticsController` (haptic pen and touchpad waveforms `Click` / `Press` / `Release`) | silent | none for B; research item (open question 7) |
-| **Web, Android / Chromium** | `navigator.vibrate(frozen pattern)` via `WebHapticsHost` (`web/js/host.js`), called by the same interceptor inside the click's task, so sticky activation holds | desktop Chrome has the API but no motor | none |
-| **Web, iOS Safari** | the overlay of §4.1: one system tick for every style | all styles feel identical; no tick for keyboard or AT activation | `HapticWebSystem` + decoration child |
-| **Web, other** | `Unsupported`, which the interceptor ignores | silent | none |
+| **iOS (SwiftUI / UIKit hosts, skia iOS)** | `UIImpactFeedbackGenerator(.light/.medium/.heavy/.soft/.rigid)`, `UINotificationFeedbackGenerator(.success/.warning/.error)`, `UISelectionFeedbackGenerator`, plus `ToggleOn → .light`, `ToggleOff → .soft`, `LongPress → .heavy`; singleton process-wide `NvIosHapticCache` (1 generator per style, never per node); `prepare(style)` calls `[gen prepare]` on `PointerDown` | system haptics off → silent (OS) | `interaction` + `prepare` in `core.m`, `AppleHapticsHost.swift`, `NativeViewHapticsApple.mm`, `src/native.rs` |
+| **macOS (SwiftUI, skia-desktop)** | `NSHapticFeedbackManager.defaultPerformer.perform(...)`: `Selection/Light/Soft/ToggleOff → .alignment`, `Medium/Success/Warning/LongPress → .generic`, `Heavy/Rigid/Error/ToggleOn → .levelChange`; `prepare → Ok` (no-op). Fires for mouse/trackpad clicks too (Decision 1) | Force Touch trackpad required; external mouse without actuator → silent | `interaction` + `prepare` in `core.m` |
+| **watchOS** | `WKInterfaceDevice.current().play(...)`: `Selection/Light/Medium/Soft/LongPress → .click`, `Heavy/Rigid/ToggleOn → .directionUp`, `ToggleOff → .directionDown`, `Success/Warning/Error → .success/.notification/.failure`; `prepare → Ok` | coarse | `interaction` + `prepare` in `core.m` |
+| **Android (Compose / Views)** | Prefer `View.performHapticFeedback` on the surface's attached `View` (or Activity `decorView`): `Selection → SEGMENT_TICK` (API 34+) / `CLOCK_TICK`, `Light/Soft → KEYBOARD_TAP`, `Medium → VIRTUAL_KEY`, `Heavy/Rigid/LongPress → LONG_PRESS`, `Success → CONFIRM` (API 30+), `Warning/Error → REJECT` (API 30+), `ToggleOn → TOGGLE_ON` (API 34+) / `VIRTUAL_KEY`, `ToggleOff → TOGGLE_OFF` (API 34+) / `CLOCK_TICK`. Fallback to `Vibrator` (`VibrationEffect.createPredefined` / `createOneShot`) when no `View` is bound or API < 30 for Confirm/Reject. Compose `HapticFeedbackType` helper maps `ToggleOn`/`ToggleOff`/`LongPress`/`Confirm`/`Reject`/`SegmentTick`/`TextHandleMove`/`VirtualKey`/`KeyboardTap`. `prepare` is a no-op when view or vibrator exists, else `Unsupported` | no view & no vibrator → `Unsupported`; respects system "touch feedback" setting on `View` path with no `VIBRATE` permission | `AndroidHapticsHost.kt` + `NvAndroidDirectHosts.kt` + Compose helper + JVM tests |
+| **Flutter** | `HapticFeedback`: `Light/Soft/Success/ToggleOn → lightImpact`, `Medium/Warning → mediumImpact`, `Heavy/Rigid/LongPress → heavyImpact`, `Selection/ToggleOff → selectionClick`, `Error → vibrate`; `prepare` checks `ServicesBinding` (no-op) | coarse on notification/toggle kinds | `interaction` + `prepare` in `packages/modules/haptics/dart` & `packages/packs/standard-flutter` |
+| **Windows (Win32 / Skia desktop)** | `Windows.Devices.Haptics.SimpleHapticsController` (haptic pen via `PenDevice::FromPointerId` + touchpad/chassis via `VibrationDevice::GetDefaultAsync`) over WinRT COM ABI (`combase.dll`, zero C++/WinRT NuGet dep): caches controller & supported waveforms (`Click` `0x1003`, `Press` `0x1006`, `Release` `0x1007`, `Success` `0x1010`, `Error` `0x1011`, `BuzzContinuous` `0x1004`, `RumbleContinuous` `0x1005`) with per-style intensity scaling when `IsIntensitySupported`. `prepare` probes/warms controller cache | no haptic controller present → honest `Unsupported` | `packages/modules/haptics/windows/` (`core.{h,c}`, `NvHapticsWin.cpp`, `host.hpp`) + `NativeHaptics` Windows support |
+| **C++ hosts: GTK / Qt (Linux) & Skia Linux** | `UnsupportedHapticsHost` / `NativeHaptics` → explicit `NV_MOD_UNSUPPORTED` (macOS GTK/Qt shells route to `AppleHapticsHost`) | silent (`Unsupported`, swallowed by press interceptor) | `interaction` + `prepare` return `NV_MOD_UNSUPPORTED` + tests |
+| **Web, Android / Chromium** | `navigator.vibrate(frozen PWM pattern)` via `WebHapticsHost` (`web/js/host.js`), patterns single-sourced from `nv_policy!` (`packages/modules/haptics/src/policy.rs`): PWM micro-pulses simulate intensity/sharpness per style (`Selection`, `Impact*`, `Notification*`, `ToggleOn`, `ToggleOff`, `LongPress`); `prepare` validates style and checks API presence without vibrating | desktop Chrome has API without motor; missing/refused API → `Unsupported` | `policy.rs` + generated JS policy + `host.js` + `host.test.mjs` |
+| **Web, iOS Safari** | Lazy, pooled `<label><input type="checkbox" switch></label>` decoration child (§4.1) on eligible activation nodes only | one fixed system tick for every activation style; `PressPhase::Down`, `LongPress`, keyboard, and VoiceOver activation cannot tick (silent, documented) | `HapticWebSystem` + `WebTableCaps::DECORATION` |
+| **Web, Firefox / other** | `Unsupported` (swallowed by press interceptor); no overlay created | silent | none |
 
-### 4.1 iOS web overlay
+### 4.1 iOS web overlay & element pooling strategy
 
-Rendered by `HapticWebSystem::commit_node` for nodes with an `nv.haptic` row when the overlay capability is on:
+Rendered lazily by `HapticWebSystem::commit_node` **only** for connected nodes with an activation (`PressPhase::Activate`) `nv.haptic` row when the iOS-switch capability is active:
 
 ```html
 <button data-nv-id="42" …>Save
-  <label data-nv-haptic aria-hidden="true" style="position:absolute;inset:0;touch-action:inherit;-webkit-tap-highlight-color:transparent">
-    <input type="checkbox" switch tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;margin:0;visibility:hidden">
+  <label data-nv-decoration data-nv-haptic aria-hidden="true" style="position:absolute;inset:0;touch-action:inherit;-webkit-tap-highlight-color:transparent">
+    <input type="checkbox" switch tabindex="-1" aria-hidden="true" data-nv-haptic-input style="position:absolute;width:1px;height:1px;margin:0;visibility:hidden">
   </label>
 </button>
 ```
 
-- **Capability, decided once per document in Rust (`web_sys`).** `'switch' in HTMLInputElement.prototype && !('vibrate' in navigator) && navigator.maxTouchPoints > 0`. This holds on iPhone and iPad Safari (iPad has no Taptic Engine, so the overlay is harmless there). Desktop Safari has no touch points, so it gets no overlay. If Chromium ever ships `switch`, `vibrate` still keeps it on the vibrate path.
-- **Event-target mapping.** The label and input carry no `data-nv-id`. `for_each_owned_ancestor` therefore resolves them to the owner node, and `Press`, pointer events and `:active` / `:hover` state rules land on the owner unchanged.
-  - The label's activation dispatches a second `click` on the switch. The leaf stops that one in a capture listener on the input, and stops its `input` / `change` too, so the root click listener sees exactly one click (target: the label), form/control systems never see a checkbox change, and the switch has no `name`, so it is never submitted.
-  - Ownership follows [INV:web-surface-event-ownership]: the overlay sits inside its owner's element and inside the same `[data-nv-root]`.
-- **Leaf-only rule.** No overlay on a node whose subtree holds interactive descendants (links, inputs, nested pressables, text inputs): the overlay would cover them (the [vue-haptics](https://github.com/osaxyz/vue-haptics/pull/14) breakage). Those nodes skip the haptic on iOS; a debug warning names them.
-- **No native activation behaviour.** A label has activation behaviour, so it becomes the click's activation target, and the owner's own native default action no longer runs. Hence no overlay on `a[href]`, `button[type=submit]`, `summary`, `details`, form controls, or `draggable` nodes. Our Rust-handled `Press` (router `Link`, `Button`) is unaffected, because it comes from the root click listener, not from a native default action.
-- **Accessibility.** Label and input are `aria-hidden`, and the input has `tabindex=-1` and is `visibility:hidden`, so it is not focusable and gets no focus on a label click. The owner keeps its role, name and focusability. VoiceOver activation targets the owner, not the overlay, so it gets no tick, matching native.
-- **Scroll and touch-action.** The label inherits the owner's computed `touch-action` (from `Interaction.touch_action`), so `none` on drag surfaces and `manipulation` / `auto` elsewhere stay the owner's choice. ios-haptics needed an explicit `manipulation` fix because its overlay hid the element's own value ([PR 12](https://github.com/tijnjh/ios-haptics/pull/12)).
-- **Positioning.** The owner needs a containing block. The leaf adds the shared class `nv-haptic-host` (`position:relative`) only when the owner's computed position is `static`. That is decided from the store's layout style, never by reading the DOM back ([INV:web-no-dom-readback]). The overlay is the last child, so it paints above static siblings; positioned children with a `z-index` keep their area tick-less, which is accepted and documented.
-- **Disabled.** `input.disabled = owner disabled` (watched `Interaction`).
-- **SSR and hydration.** SSR never emits the overlay: the server cannot know the browser, and emitting it would change activation semantics for every browser. The leaf inserts it after hydration and on live commits, so a tap before hydration plays no tick. Decoration children are skipped by hydration pairing (today hydration treats `data-nv-id`-less children of leaves as plugin content; S3 makes that explicit and covers non-leaves).
-- **Lifecycle.** The decoration is removed when the row is detached, the node unmounts, or the element is retagged (`sync_retagged_element` re-adds it). The plugin's own state records insertion, with no DOM read-back.
+- **Why per-eligible-node + bounded detached pool (not a single roving overlay moved on `pointerdown`).**
+  - Moving one roving `<label>` into the tapped node inside `touchstart`/`pointerdown` has two fatal iOS Safari hazards: (1) inserting a covering element during `touchstart` triggers WebKit's first-tap content-mutation heuristic (swallowing the tap or shifting the `mousedown`/`mouseup` common ancestor off the `<label>`, which plays **no tick** on iOS 26.5+ because only a trusted tap directly on the `<label>` ticks); and (2) running a root `touchstart` DOM mutation (`removeChild`/`appendChild` + style recalc) on every touch stalls scroll start.
+  - Instead, `HapticWebSystem` attaches overlays **lazily only on mounted, eligible, activation-haptic nodes on iOS-web-capable engines** (0 elements on Android, desktop Chrome, Firefox, desktop Safari; 0 elements on `PressPhase::Down`-only or `LongPress`-only nodes), removes them immediately on detach/unmount/ineligibility, recycles removed `<label><input>` pairs in a **bounded pool (cap 64)** so virtualized lists and remounts reuse existing DOM elements with 0 `createElement` calls, and shares **one single JS `stopPropagation` function** across every `<input>` (0 Wasm `Closure` allocations per node even at 10,000 mounted haptic nodes).
+- **Capability, decided once per document in Rust (`web_sys`).** `'switch' in HTMLInputElement.prototype && !('vibrate' in navigator) && navigator.maxTouchPoints > 0` (overridable in tests). Holds on iPhone and iPad Safari; false on desktop Safari, Android Chrome, and Firefox.
+- **Event-target mapping.** The label and input carry `data-nv-decoration` and no `data-nv-id`. `for_each_owned_ancestor` resolves them to the owner node, so `Press`, pointer events, and `:active`/`:hover` state rules land on the owner unchanged. The shared JS listener on `<input>` stops `click`, `input`, and `change` propagation at the input (without calling `preventDefault()`, preserving the native switch toggle & tick), so the root click listener sees exactly one `click` (target: the `<label>`) and no form/control sees checkbox changes.
+- **Leaf-only rule.** No overlay on a node whose subtree holds interactive descendants (links, inputs, buttons, text inputs, focusable controls, nested pressables): the overlay would cover them. Those nodes skip the overlay on iOS; a debug warning reports them.
+- **No native activation behaviour.** No overlay on `a[href]`, `button[type=submit]`, `summary`, `details`, form controls (`input`/`select`/`textarea`), or `draggable` nodes.
+- **Accessibility.** Label and input are `aria-hidden="true"`; input has `tabindex="-1"` and `visibility:hidden` (unfocusable). Owner role, accessible name, and Tab order are unchanged.
+- **Scroll and touch-action.** `touch-action: inherit` preserves the owner's computed `touch-action` (`none` on drag surfaces, `manipulation`/`auto` elsewhere).
+- **Positioning.** `HapticWebSystem` adds `nv-haptic-host` (`position:relative`) only when the store's `Layout.position` is `Static` — decided purely from `NodeStore`, zero DOM read-back ([INV:web-no-dom-readback]).
+- **Disabled.** `input.disabled` mirrors `is_subtree_disabled(store, node)` (watching `Interaction`).
+- **SSR and hydration.** SSR never emits the overlay. `HapticWebSystem` attaches it after hydration and on live commits. Hydration pairing and live child reconciliation explicitly skip `data-nv-decoration` children.
+- **Lifecycle.** Removed and returned to the pool when `nv.haptic` detaches, the node becomes ineligible, or the node unmounts; re-attached automatically on element retag (`sync_retagged_element`).
 
 ### 4.2 CSS haptics (Web Haptics API, declarative form)
 
 The CSS syntax is still moving ([CSSWG #13728](https://github.com/w3c/csswg-drafts/issues/13728)):
 
-1. a `haptic-feedback: <effect> <intensity>?` property on state selectors (`button:active { haptic-feedback: align; }`), plus `scroll-snap-haptic`. This is the form in the SWM article, now marked superseded.
-2. a nested `@haptic <effect> <intensity>` at-rule that fires when its parent selector starts matching (July 2026).
-3. an event-trigger model on Animation Triggers (`haptic: scrollsnapchanging hint 0.5`, `event-trigger: --t <event>`; August 2026). On 29 October 2026 the CSSWG resolved to write an Editor's Draft "using the animation trigger model"; the final spelling is open.
+1. a `haptic-feedback: <effect> <intensity>?` property on state selectors (`button:active { haptic-feedback: align; }`), plus `scroll-snap-haptic`. Superseded.
+2. a nested `@haptic <effect> <intensity>` at-rule (July 2026).
+3. an event-trigger model on Animation Triggers (`haptic: scrollsnapchanging hint 0.5`, `event-trigger: --t <event>`; August 2026; CSSWG resolved 29 October 2026 to write an Editor's Draft).
 
-No browser ships any of them. WebKit voiced abuse concerns in the CSSWG minutes and cited the hidden-switch emulation explicitly. Notification-style haptics are a v1 non-goal.
+No browser ships any of them yet. Our 4-trigger `nv.haptic` table (`PressActivate`, `PressDown`, `LongPress`, `Snap`) aligns directly with this event-trigger model, so a future S7 emitter in `HapticWebSystem::resolve_style` behind `CSS.supports` will map `nv.haptic` cleanly onto native CSS haptics without any schema or API change.
 
-Consequences for this design:
+## 5. Toggles on iOS web (C1 only; C2 rejected)
 
-- **It is not a fallback for iOS today.** Safari is the browser that most needs it and the least likely to ship it soon. The overlay stays the iOS path.
-- **It confirms the model.** A per-element effect fired by an interaction (activation, snap), routed to the *last input device* (no tick on a mouse device for a keyboard focus change), and never fired on initial load. These are the same rules as §2's activation phase and pointer gating, so `nv.haptic` maps onto it without an API change.
-- **The integration point is already the web leaf.** When `CSS.supports` reports the shipped syntax, `HapticWebSystem::resolve_style` emits the rule for nodes with an `nv.haptic` row: a content-addressed class, the same path as state rules, SSR-safe because it is plain CSS. The leaf then skips both the overlay and the interceptor's `vibrate` call on that document, so nothing fires twice. Style mapping: `Selection → tick`, `Impact Light/Soft → hint`, `Impact Medium → tick`, `Impact Heavy/Rigid → edge`, `Notification → edge` (lossy; notifications are out of the CSS v1 scope).
-- **It points at the next consumer.** The CSS form covers scroll-snap haptics (`scrollsnapchanging`), which a press-only modifier cannot express. A later `haptic` on snap containers would reuse the same table (a second trigger kind) and the same runtime interceptor on native platforms; iOS web cannot do it, since a snap is not a tap.
+`nativeview-ui::Switch` attaches `nv.haptic` automatically (`PressHaptic::ToggleOn` when unchecked, `PressHaptic::ToggleOff` when checked), so every toggle ticks on every platform:
+- Android API 34+ plays `TOGGLE_ON` / `TOGGLE_OFF`; Compose plays `HapticFeedbackType.ToggleOn` / `ToggleOff`.
+- iOS native plays `.light` (on) / `.soft` (off).
+- Android Chrome plays ascending (`ToggleOn`) / descending (`ToggleOff`) PWM vibrate patterns.
+- iOS web attaches the hidden `<input type="checkbox" switch>` overlay lazily via `HapticWebSystem` + `WebTableCaps::DECORATION`, keeping our design-system visuals unchanged.
 
-## 5. Option C: a native switch for toggles on iOS web
-
-The `nativeview-toggle` web leaf (`ToggleWebSystem`) writes only `role=switch`, `aria-checked`, `data-nv-toggle-*` and a `--nv-toggle-tint` variable onto the `nativeview-ui::Switch` element, whose visuals are our own children. Two ways to make toggles tick:
-
-- **C1 (recommended): toggles get the press haptic automatically.** `nativeview-ui::Switch` sets `haptic(PressHaptic::Selection)`, the platform-native toggle feel. On iOS web, B's overlay then makes every toggle tick, and every native platform fires the host op. The design-system visuals stay unchanged. Cost: one line in `Switch`, plus the decoration child that B needs anyway.
-- **C2 (opt-in, later): render a visible native `<input type=checkbox switch>`** as the toggle's decoration child, styled with `accent-color` from the tint and `::thumb` / `::track` (Safari only), with our visual children hidden while it is active. Gain: the true platform control, with its own a11y role and haptic. Cost: visuals diverge between Safari and other browsers and from the design system, and it needs a second checked-state source (the input), which must stay a write-only mirror of `Toggle.checked` (no read-back; its `change` is stopped and re-emitted as `Press`). Worth it only if a "native look on Apple web" mode is wanted (open question 4).
+Option C2 (visible native `<input type="checkbox" switch>`) is rejected per user decision #4.
 
 ## 6. Relation to the call-based `HapticsSpec`
 
@@ -175,41 +172,43 @@ The call-based API stays, for programmatic haptics: a success tick after a save 
   - Tab focus order is unchanged.
 - Each platform host's existing haptics tests cover the style mapping. Android gets new tests for the `performHapticFeedback` mapping and the API < 30 fallback.
 
-**Manual real-device matrix** (haptics cannot be observed in automation)
+**Manual real-device matrix** (physical tactile actuation cannot be observed in automation)
 
 | Device | Expect |
 |---|---|
-| iPhone, iOS 26.5+, Safari tab | tick on tap of every haptic pressable; none on scroll, long press, disabled, VoiceOver activation |
+| iPhone, iOS 26.5+, Safari tab | tick on tap of every activation haptic pressable & `Switch`; none on scroll, long press, `PressPhase::Down`-only, disabled, VoiceOver/keyboard activation |
 | iPhone, iOS 26.5+, Home Screen web app | same |
-| iPhone, iOS 26.4 or earlier, Safari | same (B does not depend on the 26.5 change) |
+| iPhone, iOS ≤ 26.4, Safari | same (does not depend on 26.5 change) |
 | iPhone with System Haptics off | silent, no errors |
 | iPad Safari | silent, layout and scroll unchanged |
-| Android Chrome | `vibrate` pattern on tap; silent with vibration off |
-| Desktop Safari, Chrome, Firefox | silent; no overlay in the DOM (Safari, Firefox) |
-| Native iOS app (SwiftUI host) | `UIImpactFeedbackGenerator` / selection tick on tap |
-| Native Android app (Compose host) | `performHapticFeedback`; respects the "touch feedback" setting |
-| macOS app, Force Touch trackpad | silent (mouse-type press) |
+| Android Chrome | single-sourced PWM `vibrate` patterns distinct per style (`Selection`, `Impact*`, `Notification*`, `ToggleOn`/`ToggleOff`, `LongPress`, `PressPhase::Down`); silent with vibration off |
+| Desktop Safari, Chrome, Firefox | silent; zero overlay elements in the DOM |
+| Native iOS app (SwiftUI host) | cached singleton `UIImpactFeedbackGenerator` / `UISelectionFeedbackGenerator` / `UINotificationFeedbackGenerator`, pre-warmed on `PointerDown` via `prepare`, fires on tap, press-in, long press, and `Switch` |
+| Native Android app (Compose / Views host) | `View.performHapticFeedback` (`TOGGLE_ON`, `TOGGLE_OFF`, `LONG_PRESS`, `SEGMENT_TICK`, `CONFIRM`, `REJECT`) respecting system "touch feedback" setting; Vibrator fallback below API 30 |
+| macOS app, Force Touch trackpad | `NSHapticFeedbackManager.defaultPerformer` ticks on trackpad/mouse press, keyboard activation, and `Switch` |
+| Windows device with haptic pen / haptic touchpad | `SimpleHapticsController` plays `Click`/`Press`/`Release`/`Success`/`Error`; non-haptic Windows PCs return `Unsupported` silently |
 
 ## 10. Slices
 
-1. **S1, core of B (every native platform and Android web):** `nv.haptic` table, `NodeHapticExt::haptic`, `HapticPressInterceptor`, registration in the host compositions (web-shell, skia-shell, the Swift / Android / Flutter runtime builders), tests, measured press-to-host-op latency. Docs: ADR, CHANGELOG, progress.
-2. **S2, Android host:** `View.performHapticFeedback` mapping with the Vibrator fallback (+ Compose `HapticFeedbackType`), tests.
-3. **S3, web decoration child:** `WebTableCaps::DECORATION` + ctx API + hydration and reconciliation skip, `BACKEND_SUBMODULES` justification, tests.
-4. **S4, iOS web overlay:** `HapticWebSystem` (capability, leaf and tag rules, input event stopping, disabled mirror, touch-action, positioning), wasm DOM tests, WebKit E2E; device matrix sign-off.
-5. **S5, C1:** `Switch` sets `haptic(Selection)`; toggle tests.
-6. **S6, optional:** `prepare` host op on `PointerDown` (Apple), Windows `SimpleHapticsController` research, C2 if wanted.
-7. **S7, when a browser ships CSS haptics:** the §4.2 `resolve_style` emitter behind `CSS.supports`, which then disables the overlay and the `vibrate` path; scroll-snap haptics as a second trigger kind.
+1. **S0, design doc update:** record all 8 user decisions and resolved multi-trigger/pooling/Windows design in `docs/design/declarative-haptics.md`.
+2. **S1, `HapticsSpec` + single-sourced PWM policy + cross-platform style mappings:** add `InteractionHaptic` (`ToggleOn`, `ToggleOff`, `LongPress`), `HapticStyle` (`1..=12`), `interaction`, and `prepare` to `HapticsSpec`; regenerate 6-language ABI (`cargo xtask codegen abi`); update Apple (`core.m` singleton cache + `prepare`), Flutter, C++ `UnsupportedHapticsHost`, `NativeHaptics`, and Web (`nv_policy!` PWM patterns + `host.js` + `host.test.mjs`).
+3. **S2, core of declarative press haptics:** 1-word multi-trigger `nv.haptic` sparse table (`PressActivate`, `PressDown`, `LongPress`, `Snap`), `NodeHapticExt` (`haptic`, `haptic_on`, `haptic_for`), `HapticPressInterceptor` (X1 on `SurfaceRuntime` + `ReactiveSurface` automatic pre-dispatch seam), `CountingAlloc == 0` tests, 10k-node scaling tests, and Criterion latency benchmarks.
+4. **S3, Android host:** `View.performHapticFeedback` mapping (API 34 `TOGGLE_ON`/`TOGGLE_OFF`/`SEGMENT_TICK`, API 30 `CONFIRM`/`REJECT`, `LONG_PRESS`, `VIRTUAL_KEY`, `KEYBOARD_TAP`, `CLOCK_TICK`) + Vibrator fallback + Compose `HapticFeedbackType` helper + JVM tests.
+5. **S4, web decoration child:** `WebTableCaps::DECORATION` + `WebSystemCommitCtx::{set_decoration, clear_decoration}` + live reconciliation & hydration skip + unit tests.
+6. **S5, iOS web overlay + `Switch` C1:** `HapticWebSystem` (capability check, lazy creation, bounded DOM pool, shared JS stop-propagation listener, leaf/tag exclusions, disabled mirror, `touch-action: inherit`, static-only `nv-haptic-host`), `Switch` automatic `ToggleOn`/`ToggleOff`, wasm DOM tests, WebKit E2E, and 10k-node scaling tests.
+7. **S6, Windows `SimpleHapticsController`:** `packages/modules/haptics/windows/` (WinRT COM ABI via dynamic `combase.dll`, cached controller + waveform table, graceful `Unsupported` fallback), CMake/Cargo/`NativeHaptics` wiring, and parity tests.
+8. **S7, future (BACKLOG):** CSS Haptics `resolve_style` emitter behind `CSS.supports` once a browser ships it, and scroll-snap firing on `HapticTrigger::Snap`.
 
-## 11. Open questions for the user
+## 11. Resolved decisions
 
-1. **Pointer gating:** fire only for touch and pen presses (proposed), or also for mouse, keyboard and AT activation?
-2. **Styles:** are `Selection | Impact | Notification` enough, or add `ToggleOn` / `ToggleOff` and `LongPress` (Android 34 constants, an iOS context-menu feel)?
-3. **Phase:** activation only (proposed, the only phase iOS web can do), or also an opt-in press-in (`PointerDown`) phase for native platforms?
-4. **Toggles:** C1 only (proposed), or also C2, a visible native switch on Safari?
-5. **Prepare-on-down for Apple:** worth a new `HapticsSpec::prepare` host op (first tap after idle), or wait for the S1 latency measurement?
-6. **Android web intensity:** keep the fixed patterns, or simulate intensity per style with PWM timing as Pulsar does?
-7. **Windows:** research `SimpleHapticsController` for pen and haptic touchpads now, or leave Windows silent?
-8. **Scroll-snap haptics:** include a snap trigger in the table design now (matching the CSS event-trigger model), or keep v1 press-only?
+1. **Pointer gating:** ALL presses fire (touch, pen, mouse, keyboard, AT) wherever the platform can play one (including macOS Force Touch trackpad). iOS web keyboard/AT activation cannot tick and is documented.
+2. **Styles:** `ToggleOn`, `ToggleOff`, and `LongPress` added to `PressHaptic` and mapped on every platform (`LongPress` fires on `ContextMenu`, never on `Press`).
+3. **Phase:** opt-in `PressPhase::Down` (`haptic_on(PressPhase::Down, ...)`) added alongside activation. Degrades to **none** (silent, no overlay) on iOS web because Safari switches only tick on trusted `click`.
+4. **Toggles on iOS web:** C1 only (no visible native switch / no C2). `Switch` declares `ToggleOn`/`ToggleOff`, using the lazy hidden switch overlay only on iOS-web-capable engines and removing it when no longer needed.
+5. **`prepare` & resource reuse:** `HapticsSpec::prepare` shipped now (called on `PointerDown` over haptic nodes). Native generators are cached process-wide (one per style, never per node); iOS web overlays use lazy per-eligible-node attachment with a bounded recycled DOM pool and one shared JS listener (0 per-node Wasm closures) rather than a roving `pointerdown` overlay to preserve iOS 26.5+ trusted-tap semantics.
+6. **Android web intensity:** PWM vibrate timing per style, single-sourced via `nv_policy!`.
+7. **Windows:** `Windows.Devices.Haptics.SimpleHapticsController` implemented in `packages/modules/haptics/windows/` with graceful `Unsupported` when no controller is present.
+8. **Scroll-snap:** `nv.haptic` encodes all 4 trigger slots (`PressActivate`, `PressDown`, `LongPress`, `Snap`) in 1 word now so snap needs no schema change; snap firing stays in `docs/BACKLOG.md` until core scroll-snap events exist.
 
 ## Sources
 
