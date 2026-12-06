@@ -99,7 +99,7 @@ pub use runtime::{
     NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
     NvInputDisposition, NV_INPUT_DISPOSITION_CONSUMED,
     NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT, NV_INPUT_DISPOSITION_PASS_THROUGH,
-    NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
+    NvGestureSettings, NvLayoutRect, NvModuleHandle, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvRuntimeApi,
     NvRuntimeConfig, NvRuntimeGetInterfaceFn, NvRuntimeHandle, NvRuntimeHitTestParagraphFn,
     NvRuntimeIntrinsicSizeInvalidatedFn, NvRuntimeMeasureParagraphFn, NvRuntimeMetrics,
     NvRuntimeStatus, NvRuntimeWakeFn, NvSceneFact, NvSceneView, NvScrollOffset, NvSurfaceMeasure,

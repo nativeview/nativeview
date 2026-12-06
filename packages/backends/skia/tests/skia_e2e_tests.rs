@@ -54,14 +54,14 @@ fn skia_interaction_state_focus_and_frame0_roundtrip() {
     backend.commit(&store, &changes).unwrap();
 
     // Pointer hover applies the state rule instantly (no animation without a frame hook).
-    assert!(backend.pointer_move(&store, 40.0, 20.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 40.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_eq!(backend.current_cursor(&store), CursorKind::Pointer);
     assert_eq!(
         backend.animated_style(&store, btn).unwrap().background,
         ColorRgba::rgb(59, 130, 246)
     );
     assert!(!backend.needs_next_frame());
-    assert!(backend.pointer_leave(&store));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerLeave, 0.0, 0.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
 
     // Focus tracking via keyboard modality.
     assert!(backend.set_interaction_focus(&store, Some(btn), FocusModality::Keyboard));
@@ -318,7 +318,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
 
     // Hover node `a` (solid `.bg(GREEN)` override) -> gradient cleared for `a` (only 2 gradients remain).
     let rect_a = skia.layout_of(n_solid_clear).unwrap();
-    skia.pointer_move(&replica, rect_a.x + 5.0, rect_a.y + 5.0);
+    let _ = skia.resolve_mouse(&replica, nativeview_abi::InteractionEvent::PointerMove, rect_a.x + 5.0, rect_a.y + 5.0, &mut nativeview_abi::EventBatchBuf::new());
     let dl_a = skia.materialize_display_list();
     assert_eq!(
         grad_count(&dl_a.ops),
@@ -332,7 +332,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
 
     // Hover node `b` (explicit `BACKGROUND_FILL = NONE`) -> gradient cleared for `b` (only 2 gradients remain).
     let rect_b = skia.layout_of(n_none_clear).unwrap();
-    skia.pointer_move(&replica, rect_b.x + 5.0, rect_b.y + 5.0);
+    let _ = skia.resolve_mouse(&replica, nativeview_abi::InteractionEvent::PointerMove, rect_b.x + 5.0, rect_b.y + 5.0, &mut nativeview_abi::EventBatchBuf::new());
     assert_eq!(
         grad_count(&skia.materialize_display_list().ops),
         2,
@@ -341,7 +341,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
 
     // Hover node `c` (nested wire gradient) -> gradient angle switches to 180deg.
     let rect_c = skia.layout_of(n_nested_grad).unwrap();
-    skia.pointer_move(&replica, rect_c.x + 5.0, rect_c.y + 5.0);
+    let _ = skia.resolve_mouse(&replica, nativeview_abi::InteractionEvent::PointerMove, rect_c.x + 5.0, rect_c.y + 5.0, &mut nativeview_abi::EventBatchBuf::new());
     assert!(skia.materialize_display_list().ops.iter().any(|op| matches!(
         op,
         PaintOp::FillRoundedRectGradient {
@@ -407,7 +407,7 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
     );
     h_skia.commit(&h_rep, &hr_changes).unwrap();
     let h_rect = h_skia.layout_of(hn).unwrap();
-    h_skia.pointer_move(&h_rep, h_rect.x + 5.0, h_rect.y + 5.0);
+    let _ = h_skia.resolve_mouse(&h_rep, nativeview_abi::InteractionEvent::PointerMove, h_rect.x + 5.0, h_rect.y + 5.0, &mut nativeview_abi::EventBatchBuf::new());
     let mut merged = RowPatch::new();
     h_skia
         .layout_tree()

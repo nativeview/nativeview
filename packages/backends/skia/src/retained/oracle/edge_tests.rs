@@ -114,11 +114,11 @@ fn state_rules_hover_active_focus_disabled_display_none_and_resource_redef() {
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules init");
 
     // 1. :hover, :active, :focus transitions via InteractionTracker
-    assert!(backend.pointer_move(&store, 20.0, 20.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, 20.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules hover");
-    assert!(backend.pointer_down(&store, 20.0, 20.0));
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerDown, 20.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules active");
-    assert!(backend.pointer_up_clicked(&store, 20.0, 20.0).1);
+    assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerUp, 20.0, 20.0, &mut nativeview_abi::EventBatchBuf::new()).changed);
     assert!(backend.set_interaction_focus(&store, Some(btn), FocusModality::Keyboard));
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 120, "state_rules focus");
 

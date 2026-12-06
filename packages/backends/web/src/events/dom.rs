@@ -180,7 +180,7 @@ pub(crate) struct RootEventDelegator {
     programmatic_scroll_guard: Rc<RefCell<nativeview_abi::hash::HashMap<NodeId, (i32, i32)>>>,
     /// One browser pointer capture per `pointerId`.
     captures: SharedCaptures,
-    entered_chain: Rc<RefCell<Vec<NodeId>>>,
+    entered_chain: crate::pointer_dom::SharedHover,
     /// `click` delegate plus the `mousedown` keep-focus guard (`data-nv-keep-focus` press
     /// targets are pressable, so both live exactly while any `Press` listener does).
     click: Option<[DomListenerGuard; 2]>,
@@ -229,7 +229,7 @@ impl RootEventDelegator {
             plugin_listeners: HashMap::default(),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
             captures: Rc::new(RefCell::new(PointerCaptures::default())),
-            entered_chain: Rc::new(RefCell::new(Vec::new())),
+            entered_chain: crate::pointer_dom::SharedHover::default(),
             click: None,
             focusin: None,
             focusout: None,
@@ -278,7 +278,7 @@ impl RootEventDelegator {
     /// Prunes removed or capture-ineligible nodes from the capture slots (releasing their browser
     /// capture before the elements detach) and from `entered_chain`.
     pub(crate) fn prune_pointer_state(&mut self, store: &nativeview_store::NodeStore) {
-        self.entered_chain.borrow_mut().retain(|&id| store.is_connected(id));
+        self.entered_chain.borrow_mut().retain(|id| store.is_connected(id));
         self.drag_state.prune_removed(store);
         self.captures.borrow_mut().retain(
             |c| store.is_connected(c.node_id) && !crate::events::is_ancestor_disabled(store, c.node_id),

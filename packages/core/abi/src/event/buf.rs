@@ -96,6 +96,35 @@ impl EventBatchBuf {
         Ok(RawEventBytes::new(ArenaOffset(off), ByteLen(len)))
     }
 
+    /// Validates and pushes `ev` with `len` bytes that `fill` writes straight into the arena (no
+    /// staging buffer); the arena is rolled back when validation fails.
+    pub(super) fn try_push_raw_in_place(
+        &mut self,
+        mut ev: NvEvent,
+        len: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) -> Result<(), EventValidationError> {
+        self.check_event_room()?;
+        let off = self.bytes.len();
+        let overflow = |_| EventValidationError::BytesLengthOverflow;
+        let (off32, len32) = (u32::try_from(off).map_err(overflow)?, u32::try_from(len).map_err(overflow)?);
+        if off32.checked_add(len32).is_none() {
+            return Err(EventValidationError::BytesLengthOverflow);
+        }
+        self.bytes.resize(off + len, 0);
+        fill(&mut self.bytes[off..]);
+        ev.bytes = RawEventBytes::new(ArenaOffset::ZERO, ByteLen(len32));
+        if let Err(e) = validate_one_event(self.events.len(), RawEventRef::Aligned(&ev), &self.bytes[off..]) {
+            self.bytes.truncate(off);
+            return Err(e);
+        }
+        ev.surface = SurfaceId::from_raw_or_null(ev.surface.raw());
+        ev.node = NodeId::from_raw_or_null(ev.node.raw());
+        ev.bytes = if len == 0 { RawEventBytes::EMPTY } else { RawEventBytes::new(ArenaOffset(off32), ByteLen(len32)) };
+        self.events.push(ev);
+        Ok(())
+    }
+
     pub(super) fn try_append_pair(
         &mut self,
         first: &[u8],

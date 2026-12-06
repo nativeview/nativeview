@@ -60,6 +60,8 @@ impl Fixture {
             tx.edit::<Overlay>(modal)
                 .layer(OverlayLayer::Modal)
                 .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+            // A pointer target, so hovering it (and its chain up to `wrap`) goes through hit testing.
+            tx.edit::<Interaction>(modal).listen(InteractionEvent::Press);
             wrap_style(&mut tx, wrap);
             tx.set_children(wrap, &[modal]);
             tx.set_children(NodeId::ROOT, &[background, wrap, after]);
@@ -94,6 +96,13 @@ impl Fixture {
                 "a hidden modal has no box ({modal:?})"
             );
         }
+    }
+
+    /// Moves the mouse to the center of `node`'s box through the core pointer stage.
+    fn hover(&mut self, node: NodeId) -> nativeview_layout::PointerResolution {
+        let r = self.scene.visual_rect_of(&self.store, node).expect("hovered node has a box");
+        let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+        self.scene.resolve_mouse(&self.store, InteractionEvent::PointerMove, x, y, &mut nativeview_abi::EventBatchBuf::new())
     }
 
     /// Every consumer agrees on whether the modal is in the top layer.
@@ -187,19 +196,21 @@ fn hover_state_rule_display_reflows_and_rehoists_outside_a_commit() {
     f.assert_modal_active(true);
     f.assert_rects(true);
 
-    // Hovering `wrap` (its `:hover` rule hides it) takes the modal out of the top layer now.
-    let change = f.scene.pointer_move_in_store(&f.store, Some(f.wrap));
+    // Hovering `wrap` through its hoisted modal (its `:hover` rule hides it) takes the modal out
+    // of the top layer now.
+    let change = f.hover(f.modal);
+    assert!(f.scene.interaction_tracker().hovered_chain().contains(&f.wrap));
     assert!(change.relayout, "layout and overlays re-ran in the scene");
     f.assert_modal_active(false);
     f.assert_rects(false);
 
-    let change = f.scene.pointer_move_in_store(&f.store, Some(f.background));
+    let change = f.hover(f.background);
     assert!(change.relayout);
     f.assert_modal_active(true);
     f.assert_rects(true);
 
     // A pseudo-state change that touches no box patch does not re-run layout.
-    let change = f.scene.pointer_move_in_store(&f.store, Some(f.after));
+    let change = f.hover(f.after);
     assert!(!change.relayout);
 }
 

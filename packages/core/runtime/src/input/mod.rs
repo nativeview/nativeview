@@ -115,6 +115,20 @@ impl InputDispatchOutcome {
     pub const fn needs_tick(self) -> bool {
         self.any_changed() || self.gesture_pending
     }
+
+    /// The outcome of two consecutive dispatches of one batch.
+    #[inline]
+    pub(crate) fn merge(self, next: Self) -> Self {
+        let mut pointer = self.pointer;
+        pointer.insert(next.pointer);
+        Self {
+            dirty: self.dirty | next.dirty,
+            scene_dirty: self.scene_dirty | next.scene_dirty,
+            disposition: merge_disposition(self.disposition, next.disposition),
+            pointer,
+            gesture_pending: self.gesture_pending | next.gesture_pending,
+        }
+    }
 }
 
 /// Applies `(target, modality)` to the scene via [`LaidOutScene::set_focus_in_store`] (or the

@@ -35,6 +35,8 @@ fn touches_capture_implicitly_and_only_the_primary_presses() {
     assert_eq!(tracker.pointers().capture_of(PointerKey::new(PointerType::Touch, 7)), Some(n10));
     assert!(s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
     assert!(!s.backend().interaction_state(n10).contains(InteractionState::HOVER), "no sticky touch hover");
+    assert_eq!(s.backend().focused_node(), Some(n10), "the primary contact's press moves focus");
+    assert!(has(&s, n10, InteractionEvent::Focus));
 
     // A second finger on the slider: its own (declarative) capture, no :active steal.
     s.handle_touch_logical(Started, 8, x11, y11, None).unwrap();
@@ -54,6 +56,13 @@ fn touches_capture_implicitly_and_only_the_primary_presses() {
     assert!(has(&s, n10, InteractionEvent::PointerUp));
     assert!(has(&s, n10, InteractionEvent::Press));
     assert!(s.backend().interaction_tracker().pointers().is_empty());
+
+    // W3C `buttons`: 1 while a contact is down, 0 on its release (never the mouse's buttons).
+    let buttons: Vec<_> = s.app().pointer_buttons_log.iter().filter(|r| r.0 == n10 || r.0 == n11).map(|r| (r.1, r.3)).collect();
+    assert!(buttons.contains(&(InteractionEvent::PointerDown, 1)), "{buttons:?}");
+    assert!(buttons.contains(&(InteractionEvent::PointerMove, 1)), "{buttons:?}");
+    assert!(buttons.contains(&(InteractionEvent::PointerUp, 0)), "{buttons:?}");
+    assert!(buttons.iter().all(|&(k, b)| b == u16::from(k != InteractionEvent::PointerUp)), "{buttons:?}");
 }
 
 #[test]

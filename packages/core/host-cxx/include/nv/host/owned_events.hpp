@@ -10,8 +10,10 @@
 //   reuses (`clear()` + `assign()` / `push_*()`) make zero heap allocations.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -388,7 +390,8 @@ class OwnedEvents {
   /// An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` /
   /// `try_push_pointer_raw_ext`) the core resolves against the laid-out scene: hit test, W3C
   /// capture, `isPrimary`, `:hover` / `:active`. `ext` adds the `NvPointerExt` record followed by
-  /// `coalesced` (its `coalesced_count` is set from them); ingress validates the ranges.
+  /// `coalesced` (its `coalesced_count` is set from them), every value clamped into the range
+  /// ingress accepts (non-finite: 0), as the TS / Dart / Swift / Java writers do.
   bool push_pointer_raw(uint32_t surface, uint64_t ts, NvInteractionEvent kind, float x, float y,
                         uint32_t pointer_id, uint32_t flags = 0u, uint16_t buttons = 0u, uint8_t pointer_type = 0u,
                         const NvPointerExt* ext = nullptr, std::span<const NvPointerSample> coalesced = {}) {
@@ -401,12 +404,19 @@ class OwnedEvents {
     std::memcpy(ev.payload, payload, sizeof(payload));
     if (ext == nullptr) return push_raw(ev);
     if (coalesced.size() > NV_POINTER_MAX_COALESCED) return false;
-    std::array<uint8_t, NV_POINTER_EXT_SIZE + NV_POINTER_MAX_COALESCED * NV_POINTER_SAMPLE_SIZE> bytes{};
-    NvPointerExt rec = *ext;
-    rec.coalesced_count = static_cast<uint32_t>(coalesced.size());
+    // Only the written prefix is read (no 1.5 KiB zero-fill per sample).
+    std::array<uint8_t, NV_POINTER_EXT_SIZE + NV_POINTER_MAX_COALESCED * NV_POINTER_SAMPLE_SIZE> bytes;
+    const auto fit = [](float v, float lo, float hi) noexcept { return std::isfinite(v) ? std::clamp(v, lo, hi) : 0.0f; };
+    constexpr float kMax = std::numeric_limits<float>::max();
+    NvPointerExt rec{fit(ext->pressure, 0.0f, 1.0f),  fit(ext->tangential_pressure, -1.0f, 1.0f),
+                     fit(ext->tilt_x, -90.0f, 90.0f), fit(ext->tilt_y, -90.0f, 90.0f),
+                     fit(ext->twist, 0.0f, 359.0f),   fit(ext->width, 0.0f, kMax),
+                     fit(ext->height, 0.0f, kMax),    static_cast<uint32_t>(coalesced.size())};
     std::memcpy(bytes.data(), &rec, NV_POINTER_EXT_SIZE);
-    if (!coalesced.empty()) {
-      std::memcpy(bytes.data() + NV_POINTER_EXT_SIZE, coalesced.data(), coalesced.size_bytes());
+    for (size_t i = 0; i < coalesced.size(); ++i) {
+      NvPointerSample s = coalesced[i];
+      s.pressure = fit(s.pressure, 0.0f, 1.0f);
+      std::memcpy(bytes.data() + NV_POINTER_EXT_SIZE + i * NV_POINTER_SAMPLE_SIZE, &s, NV_POINTER_SAMPLE_SIZE);
     }
     ev.flags |= NV_EVENT_FLAG_POINTER_EXT;
     return push_raw(ev, std::span<const uint8_t>(bytes.data(), NV_POINTER_EXT_SIZE + coalesced.size_bytes()));

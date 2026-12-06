@@ -199,7 +199,8 @@ fn nested_scroll_is_decided_once_by_the_dominant_axis() {
     // Horizontal swipe on the carousel: the inner horizontal scroller takes it.
     f.touch(Down, 0, 200.0, 150.0);
     f.touch(Move, 16, 170.0, 152.0);
-    assert_eq!(f.kinds(), [(Some(Cancel), f.slide), (Some(Lost), f.slide)]);
+    // W3C: `pointercancel`, `lostpointercapture`, then the touch's boundary `pointerleave`.
+    assert_eq!(f.kinds(), [(Some(Cancel), f.slide), (Some(Lost), f.slide), (Some(Leave), f.slide)]);
     // The travel past the 8 px slop along the 2-D path, projected on x.
     let x = f.offset(f.carousel).0;
     assert!((x - 22.0).abs() < 0.05, "{x}");
@@ -266,7 +267,7 @@ fn long_press_requests_a_context_menu_on_the_frame_clock() {
     assert!(f.tick(5_499).outcome.is_empty() && f.kinds().is_empty());
     let r = f.tick(5_500);
     assert!(r.outcome.contains(O::CONSUMED) && r.changed);
-    assert_eq!(f.kinds(), [(Some(Cancel), f.menu), (Some(Lost), f.menu), (Some(ContextMenu), f.menu)]);
+    assert_eq!(f.kinds(), [(Some(Cancel), f.menu), (Some(Lost), f.menu), (Some(Leave), f.menu), (Some(ContextMenu), f.menu)]);
     assert!(!f.active(f.menu));
     assert_eq!(f.scene.gesture_demand(5_500), TickDemand::Idle);
     // The rest of the contact is the core's: no move scrolls, no Press.

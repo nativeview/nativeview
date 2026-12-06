@@ -134,10 +134,19 @@ impl InteractionTracker {
         self.finalize_dirty()
     }
 
-    /// Activates `key` on `target` at `at` (zero-alloc steady state), returning whether it is the
-    /// primary pointer. The primary pointer's chain (minus disabled nodes) becomes `:active`;
-    /// a hover-capable primary also moves `:hover`. Secondary pointers change no pseudo-state.
-    /// A full table refuses the contact.
+    /// The leaf-to-root ancestor chain of `target` in the reused scratch (zero-alloc steady
+    /// state; valid until the next transition). Per-pointer boundary events of pointers that do
+    /// not drive `:hover` are recomputed from it, nothing is stored per pointer.
+    pub fn ancestor_chain(&mut self, target: Option<NodeId>, parent_of: impl Fn(NodeId) -> Option<NodeId>) -> &[NodeId] {
+        self.build_chain(target, parent_of);
+        &self.next_chain_scratch
+    }
+
+    /// Presses `key`'s primary button on `target` at `at` (zero-alloc steady state), returning
+    /// whether it is the primary pointer. The primary pointer's chain (minus disabled nodes)
+    /// becomes `:active` unless another pointer's press owns it (a mouse press never steals a
+    /// touch press, nor the reverse); a hover-capable primary also moves `:hover`. Secondary
+    /// pointers change no pseudo-state. A full table refuses the contact.
     pub fn pointer_down_with(
         &mut self,
         key: PointerKey,
@@ -147,20 +156,22 @@ impl InteractionTracker {
         parent_of: impl Fn(NodeId) -> Option<NodeId>,
     ) -> Result<bool, PointerOverflow> {
         self.last_input_modality = FocusModality::Pointer;
-        let primary = match self.pointers.begin(key, at, ts, target.unwrap_or(NodeId::NULL)) {
+        let primary = match self.pointers.begin(key, 0, at, ts, target.unwrap_or(NodeId::NULL)) {
             Ok(slot) => slot.primary,
             Err(e) => {
                 let _ = self.no_transition();
                 return Err(e);
             }
         };
-        if !primary {
+        let hovers = key.kind.hovers();
+        let takes_active = self.active_key.is_none_or(|k| k == key);
+        if !primary || (!hovers && !takes_active) {
             let _ = self.no_transition();
-            return Ok(false);
+            return Ok(primary);
         }
         self.build_chain(target, parent_of);
         self.snapshot_pointer_candidates();
-        if key.kind.hovers() {
+        if hovers {
             self.diff_hover_enter_exit();
             core::mem::swap(&mut self.hovered_chain, &mut self.next_chain_scratch);
         } else {
@@ -168,15 +179,17 @@ impl InteractionTracker {
             self.entered_scratch.clear();
             self.exited_scratch.clear();
         }
-        let chain = if key.kind.hovers() { &self.hovered_chain } else { &self.next_chain_scratch };
-        self.active_chain.clear();
-        for &id in chain {
-            if !self.disabled.contains(&id) {
-                self.active_chain.push(id);
+        if takes_active {
+            let chain = if hovers { &self.hovered_chain } else { &self.next_chain_scratch };
+            self.active_chain.clear();
+            for &id in chain {
+                if !self.disabled.contains(&id) {
+                    self.active_chain.push(id);
+                }
             }
+            self.active_blocked = self.active_chain.len() != chain.len();
+            self.active_key = Some(key);
         }
-        self.active_blocked = self.active_chain.len() != chain.len();
-        self.active_key = Some(key);
         let _ = self.finalize_dirty();
         Ok(true)
     }

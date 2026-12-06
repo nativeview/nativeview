@@ -1020,7 +1020,7 @@ async function main() {
       () => (document.getElementById("app")?.innerText || "").includes("Live from Web WASM!")
     );
 
-    // 1g. Islands view `<Island>` bus broadcast & gesture arbitration
+    // 1g. Islands view `<Island>` bus broadcast
     await clickElement(cdp, `document.querySelector('[data-testid="nav-islands"]')`, "nav-islands");
     await waitForCondition(
       cdp,

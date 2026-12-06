@@ -127,14 +127,15 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
     );
 
     // Hover `hover_hide_btn` -> `StateRules` applies `Display::None`, hiding it from queries!
-    let _ = backend.hover_node(&store, Some(hover_hide_btn));
+    let r = backend.scene().visual_rect_of(&store, hover_hide_btn).expect("button box");
+    let _ = backend.dispatch_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, r.x + r.width / 2.0, r.y + r.height / 2.0);
     assert_eq!(
         backend
             .semantic_tree(&store)
             .find_by_role(AriaRole::Button, "Hover To Hide"),
         None
     );
-    let _ = backend.hover_node(&store, None);
+    let _ = backend.dispatch_mouse(&store, nativeview_abi::InteractionEvent::PointerLeave, 0.0, 0.0);
     assert_eq!(
         backend
             .semantic_tree(&store)

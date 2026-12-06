@@ -550,25 +550,38 @@ pub fn collect_ancestors_into(
     out: &mut Vec<(NodeId, web_sys::Element)>,
 ) {
     out.clear();
+    if !for_each_owned_ancestor(start, root, |id, el| out.push((id, el.clone()))) {
+        out.clear();
+    }
+}
+
+/// Visits every `data-nv-id` element from `start` up to `root` (leaf first); returns whether the
+/// walk reached `root` without crossing a nested mount root (`false`: a foreign target, whose
+/// visited elements the caller discards).
+#[cfg(target_arch = "wasm32")]
+pub fn for_each_owned_ancestor(
+    start: &web_sys::Element,
+    root: &web_sys::Element,
+    mut f: impl FnMut(NodeId, &web_sys::Element),
+) -> bool {
     let mut cur = Some(start.clone());
     while let Some(el) = cur {
         let is_root = el.is_same_node(Some(root));
         if !is_root && el.has_attribute(crate::document_host::MOUNT_ROOT_ATTR) {
-            out.clear();
-            return;
+            return false;
         }
         if let Some(id) = el
             .get_attribute("data-nv-id")
             .and_then(|raw| crate::key_events::parse_dom_node_id(&raw))
         {
-            out.push((id, el.clone()));
+            f(id, &el);
         }
         if is_root {
-            return;
+            return true;
         }
         cur = el.parent_element();
     }
-    out.clear();
+    false
 }
 
 #[cfg(target_arch = "wasm32")]

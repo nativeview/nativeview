@@ -136,7 +136,9 @@ fn hovered_state_rule_out_of_flow_box_queries_its_flat_tree_container() {
         leaf
     });
     assert_eq!(scene.layout_of(leaf).expect("leaf").width, 77.0, "in flow");
-    let change = scene.pointer_move_in_store(&store, Some(leaf));
+    let r = scene.visual_rect_of(&store, leaf).expect("leaf box");
+    let (x, y) = (r.x + r.width / 2.0, r.y + r.height / 2.0);
+    let change = scene.resolve_mouse(&store, InteractionEvent::PointerMove, x, y, &mut nativeview_abi::EventBatchBuf::new());
     assert!(change.relayout, "a `position` state patch reflows");
     assert_eq!(
         scene.layout_of(leaf).expect("leaf").width,

@@ -198,7 +198,11 @@ fn visible_modal_inerts_the_background_for_every_consumer() {
 #[test]
 fn modal_under_a_state_rule_hidden_ancestor_inerts_nothing_for_every_consumer() {
     let mut f = fixture(false);
-    let _ = f.scene.pointer_move_in_store(&f.store, Some(f.wrap));
+    // Hover `wrap` through the hoisted modal's `OK` button (its first line, top-left) via the
+    // core pointer stage.
+    let r = f.scene.visual_rect_of(&f.store, f.modal).expect("modal box");
+    let _ = f.scene.resolve_mouse(&f.store, InteractionEvent::PointerMove, r.x + 2.0, r.y + 2.0, &mut nativeview_abi::EventBatchBuf::new());
+    assert!(f.scene.interaction_tracker().hovered_chain().contains(&f.wrap));
     f.scene.commit_frame(&f.store, &ChangeSet::default());
     assert_predicate_and_query(&f, false);
     assert_eq!(

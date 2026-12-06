@@ -333,7 +333,10 @@ fn host_policy_rejects_copies() {
     assert!(hits("// maxUrlBytes = 8192\nlet s = \"maxUrlBytes = 8192\"\n").is_empty());
     assert!(hits("let kClipboardRetryDelayMs = 5\nlet pendingJobs = 0\nlet maxShadow = 4096\n").is_empty());
     assert!(hits("cache(64, 32 * 1024 * 1024)\n").is_empty(), "common values are no bucket table");
-    assert!(hits("s.minIso = 50\n").is_empty(), "a one-letter word is no stem of `MIN_FLING_DP_S`");
+    assert!(hits("s.minIso = 50\n").is_empty(), "one shared one-letter word is no copy of `MIN_FLING_DP_S`");
+    assert!(hits("case pointerLeave = 10\n").is_empty(), "one shared word is no copy of `MAX_ACTIVE_POINTERS`");
+    assert_eq!(hits("let maxActivePointers = 10\n"), [("MAX_ACTIVE_POINTERS", 1)]);
+    assert_eq!(hits("if longPressHeld * 1 >= 250000 {\n"), [("LONG_PRESS_MS", 1)], "a squared copy is a copy");
     assert_eq!(hits("let minFlingDpS = 50\n"), [("MIN_FLING_DP_S", 1)]);
     assert!(
         hits("const int _wColor = 6, _wAnchor = 7;\n").is_empty(),

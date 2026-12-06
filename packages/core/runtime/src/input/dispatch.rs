@@ -29,6 +29,12 @@ impl RuntimeInner {
     /// `InputInterceptor`s, attached app, static #0 `CloseRequestAction`, dynamic
     /// `DefaultAction`s #1..N, and non-recursive synthetic follow-up). Zero steady-state
     /// allocations once scratch buffers are warm.
+    ///
+    /// Each raw pointer sample ends a segment that is resolved, dispatched and followed by the
+    /// app's capture requests before the next sample resolves, so a capture requested from a
+    /// `PointerDown` listener routes the batch's very next `PointerMove` (W3C: pending capture is
+    /// processed before the pointer's next event). The `#0` close request still runs at most once
+    /// per batch.
     pub(crate) fn dispatch_app_events_with_outcome(
         &mut self,
         surface_id: SurfaceId,
@@ -37,11 +43,33 @@ impl RuntimeInner {
         if self.app.is_none() {
             return InputDispatchOutcome::default();
         }
+        let mut outcome = InputDispatchOutcome::default();
+        let mut close_done = false;
+        let mut rest = events;
+        loop {
+            let end = rest.iter().position(|ev| ev.is_raw_pointer()).map_or(rest.len(), |i| i + 1);
+            let (part, tail) = rest.split_at(end);
+            outcome = outcome.merge(self.dispatch_segment(surface_id, part, &mut close_done));
+            if tail.is_empty() {
+                break;
+            }
+            rest = tail;
+        }
+        outcome
+    }
+
+    /// Resolves (stage 0), dispatches and applies the capture requests (stage 5) of one segment.
+    fn dispatch_segment(
+        &mut self,
+        surface_id: SurfaceId,
+        events: ValidatedEvents<'_>,
+        close_done: &mut bool,
+    ) -> InputDispatchOutcome {
         let prepared = self.prepare_pointer_batch(events);
         let mut outcome = match prepared.batch {
-            None => self.dispatch_normed_events_with_outcome(surface_id, events),
+            None => self.dispatch_normed_events_with_outcome(surface_id, events, close_done),
             Some(batch) => {
-                let outcome = self.dispatch_normed_events_with_outcome(surface_id, batch.as_validated());
+                let outcome = self.dispatch_normed_events_with_outcome(surface_id, batch.as_validated(), close_done);
                 self.recycle_pointer_batch(batch);
                 outcome
             }
@@ -57,6 +85,7 @@ impl RuntimeInner {
         &mut self,
         surface_id: SurfaceId,
         events: ValidatedEvents<'_>,
+        close_done: &mut bool,
     ) -> InputDispatchOutcome {
         let mut dirty = false;
         let mut scene_dirty = false;
@@ -134,12 +163,12 @@ impl RuntimeInner {
         };
         if !app_events.is_empty() {
             if self.state.default_actions.is_empty() {
-                let (app_dirty, app_disp) = self.dispatch_app_fast_no_default_actions(app_events);
+                let (app_dirty, app_disp) = self.dispatch_app_fast_no_default_actions(app_events, close_done);
                 dirty |= app_dirty;
                 disposition = merge_disposition(disposition, app_disp);
             } else {
                 let (app_dirty, da_scene_dirty, app_disp, da_prevent) =
-                    self.dispatch_app_with_default_actions(surface_id, app_events);
+                    self.dispatch_app_with_default_actions(surface_id, app_events, close_done);
                 dirty |= app_dirty;
                 scene_dirty |= da_scene_dirty;
                 disposition = merge_disposition(disposition, app_disp);
@@ -176,11 +205,12 @@ impl RuntimeInner {
     }
 
     /// Fast path when `default_actions` is empty: splits only on close-request keys and runs
-    /// static `#0 CloseRequestAction` at most once per batch against the last unconsumed close key
-    /// (matching [`LaidOutScene::dispatch_routing_close_request`]).
+    /// static `#0 CloseRequestAction` at most once per batch (`close_done`) against the last
+    /// unconsumed close key (matching [`LaidOutScene::dispatch_routing_close_request`]).
     fn dispatch_app_fast_no_default_actions(
         &mut self,
         events: ValidatedEvents<'_>,
+        close_done: &mut bool,
     ) -> (bool, Disposition) {
         let Some(app) = self.app.as_mut() else {
             return (false, Disposition::PassThrough);
@@ -238,9 +268,12 @@ impl RuntimeInner {
             }
             rest = tail;
         }
-        if let Some(trigger) = trigger {
+        if let Some(trigger) = trigger
+            && !*close_done
+        {
             let close_disp = CloseRequestAction(scene).run(&trigger, &mut state.close_request_batch);
             if close_disp.is_consumed() {
+                *close_done = true;
                 disposition = merge_disposition(disposition, close_disp);
                 dirty |= app.dispatch_events(state.close_request_batch.as_validated());
                 let _ = app.take_close_request();
@@ -258,13 +291,14 @@ impl RuntimeInner {
         &mut self,
         surface_id: SurfaceId,
         events: ValidatedEvents<'_>,
+        close_done: &mut bool,
     ) -> (bool, bool, Disposition, bool) {
         let da_mask = self.state.default_actions.kinds_mask();
         let mut dirty = false;
         let mut scene_dirty = false;
         let mut disposition = Disposition::PassThrough;
         let mut prevent_default = false;
-        let mut close_dispatched = false;
+        let mut close_dispatched = *close_done;
         let mut rest = events;
 
         loop {
@@ -366,6 +400,7 @@ impl RuntimeInner {
             rest = tail;
         }
 
+        *close_done = close_dispatched;
         (dirty, scene_dirty, disposition, prevent_default)
     }
 }

@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Rank 5 P5a Review Fixes: W3C Pointer Stream Soundness, Single-Generator Core Policies
+
+- **Codegen**: `NvGestureSettings` is re-exported at the `nativeview-abi` root; the Dart runtime vtable check derives its slot count from `size_of::<NvRuntimeApi>()`; a parity test checks that every `generated/*.generated.*` file the core Dart / TS host sources reference is written by `generate_all_abi_files` (core-homed policy generation itself landed in `4405f497f`, the web-shell gesture-simulator test fix in `99c9fda76`).
+- **Refusal and orphans**: the `PointerTable` remembers refused keys (fixed array, no spill): after its `PointerCancel` a refused contact delivers nothing (`REFUSED`) until its release / cancel; touch moves / releases of a contact that never began (cancel-all) are dropped.
+- **Press lifecycle**: a press on a button the slot already holds (lost release) cancels the stale press first (W3C `pointercancel`); a mouse press never steals the touch press owning `:active` (nor the reverse); a non-primary button activates the pointer (`setPointerCapture` works in a right-drag; chords keep it; the last release ends it); touch (and secondary pens) get per-pointer `PointerEnter` / `PointerLeave` from their down chain (spec §7.1); single-pointer cancel orders `pointercancel`, `lostpointercapture`, then boundary events.
+- **Capture**: app requests are applied between raw samples of one batch (the runtime dispatches one segment per raw sample; `#0` close request still once per batch); a capture target pruned by disable / removal owes its pointer a `LostPointerCapture` at its next sample (the root for a removed target, as W3C's document); `EventCx::has_pointer_capture` reads an app-side mirror of each pointer's pending capture (implicit touch capture inside `pointerdown`, `gotpointercapture`, W3C sequential set / release within a dispatch); one shared `PointerCaptureRequests` buffer (latest per pointer) replaces the truncating `[_; 10]` drains; a `NULL` release releases whichever node holds the capture.
+- **Events**: only a resolved `PointerMove` keeps coalesced samples; `try_push_resolved_pointer` reports failure (`PointerResolution::truncated`); `try_push_pointer` writes the extension record straight into the arena (no 1.5 KiB stack zero-fill), as C++ no longer zero-fills its staging array.
+- **skia-desktop**: touch reuses the session batch, reports `buttons = 1` while down and moves press focus on the primary contact's down; `SkiaBackend::clear_active_press` / `LaidOutScene::clear_active_in_store` deleted (the drag-and-drop takeover is P5b's `take_over_pointer`).
+- **Web**: per-`pointerId` hover chains (`HoverChains`), capture-request validation without a per-request `Vec`.
+- **Hosts**: Java `pointerRaw` and C++ `push_pointer_raw` clamp `NvPointerExt` like TS / Dart / Swift (Java writes into the arena, no per-sample allocation).
+- **Bypass APIs deleted**: `SkiaBackend::pointer_{move,leave,down,up_clicked}`, `LaidOutScene::pointer_{move,down,up,leave,cancel}_in_store` and `HeadlessBackend::hover_node`; tests and benches drive `resolve_mouse` / `with_mouse_sample` (the real stage, zero allocations).
+- **Invariants**: the policy-constant value rule needs every distinctive stem (or 2) and sees squared slops, replacing the one-letter-stem filter and the Swift `pointerLeave = 10` exception.
+
+---
+
 ## `import-rn` Typed `view!` Components + `nv.native_component` Host Factories
 
 - **Codegen** (`nativeview-codegen` `targets/rust/import_rn/view.rs`): every imported React Native Fabric spec now also emits a `#[component] pub fn <Name>(…)` usable in `view!`: `WithDefault` props become typed `Prop<T>` / `TextProp` with literal `#[prop(default = …)]`, optional props `OptProp<T>`, required props stay typestate-required; each event is `on_x: Option<Callback<Payload | ()>>`; `children: ChildrenFn` only when the spec spreads `ViewProps`; reserved names (`children`, `with`) get `_prop`, Rust keywords become raw / `_`-suffixed idents (`rust_ident` now covers `gen`, `self`, `Self`, `super`, `crate`, `_`). Fixed the generated `custom_name()?` compile error in event decoding; generated modules are `include!`-able.

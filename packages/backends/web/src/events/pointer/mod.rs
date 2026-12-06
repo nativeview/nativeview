@@ -24,13 +24,13 @@ use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-pub(crate) use hover::attach_pointer_hover;
+pub(crate) use hover::{attach_pointer_hover, SharedHover};
 
 use crate::events::capture_slots::{CaptureSlot, CaptureSlots};
 use crate::events::drag::on_root;
 use crate::events::{
-    collect_ancestors_into, find_capture_target_in_chain, owned_target, resolve_pointerdown_dispatch,
-    target_to_element, DomListenerGuard, WebEventState,
+    collect_ancestors_into, find_capture_target_in_chain, for_each_owned_ancestor, owned_target,
+    resolve_pointerdown_dispatch, target_to_element, DomListenerGuard, WebEventState,
 };
 use crate::events_dom::EventSinks;
 
@@ -342,7 +342,12 @@ pub(crate) fn apply_capture_request(
 ) {
     let Ok(pid) = i32::try_from(req.key.id) else { return };
     if !req.capture {
-        let holds = captures.borrow().get(pid).filter(|s| s.node_id == req.node).map(|s| s.element.clone());
+        // A `NULL` release releases whichever node holds the capture.
+        let holds = captures
+            .borrow()
+            .get(pid)
+            .filter(|s| req.node.is_null() || s.node_id == req.node)
+            .map(|s| s.element.clone());
         if let Some(el) = holds {
             // `lostpointercapture` follows and ends the slot.
             let _ = el.release_pointer_capture(pid);
@@ -350,10 +355,12 @@ pub(crate) fn apply_capture_request(
         return;
     }
     let Some(el) = el else { return };
-    let mut chain = Vec::new();
-    collect_ancestors_into(el, root, &mut chain);
-    let enabled = !chain.is_empty() && chain.iter().all(|(id, e)| !is_dom_disabled(e) && !st.is_disabled(*id));
-    if enabled {
+    let (mut any, mut enabled) = (false, true);
+    let owned = for_each_owned_ancestor(el, root, |id, e| {
+        any = true;
+        enabled &= !is_dom_disabled(e) && !st.is_disabled(id);
+    });
+    if owned && any && enabled {
         let _ = start_capture(captures, pid, req.node, el);
     }
 }

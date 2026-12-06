@@ -97,18 +97,24 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
     let outside_x = 590.0f32;
     let outside_y = 190.0f32;
 
-    // Warm up hit-test cache, hover chain, and in-place paragraph snapshot buffers.
-    assert!(backend.pointer_move(&store, link_x, link_y));
+    // Warm up hit-test cache, hover chain, in-place paragraph snapshot buffers and the resolved
+    // event batch; every move goes through the core pointer stage.
+    let mut out = nativeview_abi::EventBatchBuf::new();
+    let mut hover = |backend: &mut SkiaBackend, x: f32, y: f32| {
+        out.clear();
+        backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, x, y, &mut out).changed
+    };
+    assert!(hover(&mut backend, link_x, link_y));
     assert_eq!(backend.current_cursor(&store), CursorKind::Pointer);
-    assert!(backend.pointer_move(&store, outside_x, outside_y));
+    assert!(hover(&mut backend, outside_x, outside_y));
     assert_eq!(backend.current_cursor(&store), CursorKind::Default);
 
     let stats_before = backend.scene().stats();
     let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..100 {
-            let enter_dirty = backend.pointer_move(&store, link_x, link_y);
+            let enter_dirty = hover(&mut backend, link_x, link_y);
             black_box(enter_dirty);
-            let leave_dirty = backend.pointer_move(&store, outside_x, outside_y);
+            let leave_dirty = hover(&mut backend, outside_x, outside_y);
             black_box(leave_dirty);
         }
     });

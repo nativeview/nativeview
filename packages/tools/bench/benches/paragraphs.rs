@@ -181,9 +181,14 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
     let hx = bounds.x + bounds.width * 0.5;
     let hy = bounds.y + bounds.height * 0.5;
 
-    // Warm up caches.
-    let _ = backend.pointer_move(&store, hx, hy);
-    let _ = backend.pointer_move(&store, 595.0, 2.0);
+    // Warm up caches; every move goes through the core pointer stage.
+    let mut out = nativeview_abi::EventBatchBuf::new();
+    let mut hover = |backend: &mut SkiaBackend, x: f32, y: f32| {
+        out.clear();
+        backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, x, y, &mut out).changed
+    };
+    let _ = hover(&mut backend, hx, hy);
+    let _ = hover(&mut backend, 595.0, 2.0);
 
     let mut group = c.benchmark_group("paragraph_inline_hover_latency");
     group.bench_function("1000_para_hover_toggle", |b| {
@@ -191,7 +196,7 @@ fn bench_paragraph_inline_hover_latency(c: &mut Criterion) {
         b.iter(|| {
             inside = !inside;
             let (x, y) = if inside { (hx, hy) } else { (595.0, 2.0) };
-            black_box(backend.pointer_move(&store, black_box(x), black_box(y)))
+            black_box(hover(&mut backend, black_box(x), black_box(y)))
         });
     });
     group.finish();

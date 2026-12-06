@@ -238,8 +238,7 @@ mod tests {
         scene.set_viewport(Viewport { width: 320.0, height: 200.0, scale_factor: 1.0 });
         let _ = scene.commit_frame(&store, &changes);
         let _ = scene.set_focus_in_store(&store, Some(btn), FocusModality::Keyboard);
-        let _ = scene.pointer_move_in_store(&store, Some(btn));
-        let _ = scene.pointer_down_in_store(&store, Some(btn));
+        scene.hover_for_test(&store, Some(btn), true);
         scene
             .interaction_tracker_mut()
             .pointers_mut()

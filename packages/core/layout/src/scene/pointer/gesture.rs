@@ -16,6 +16,8 @@
 //! Long-press deadlines run on the frame clock ([`LaidOutScene::tick_gestures`],
 //! [`LaidOutScene::gesture_demand`]).
 
+use core::cell::Cell;
+
 use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs};
 use nativeview_engine::ext::frame::TickDemand;
@@ -64,14 +66,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return r;
         }
         self.gestures.arm(now_ms);
+        let truncated = Cell::new(false);
         while let Some((key, d)) = self.gestures.fire_due(now_ms) {
             let (at, primary) = match (self.gestures.get(key), self.interaction.pointers().get(key)) {
                 (Some(a), Some(s)) => (a.last(), s.primary),
                 _ => continue,
             };
-            let em = Emit { store, ev: None, surface, timestamp: TimestampUs(now_ms.saturating_mul(1_000)), at, key, primary };
+            let timestamp = TimestampUs(now_ms.saturating_mul(1_000));
+            let em = Emit { store, ev: None, surface, timestamp, at, key, primary, truncated: &truncated };
             self.apply_arena_decision(store, &em, out, d, &mut r);
         }
+        r.truncated = truncated.get();
         r
     }
 
@@ -87,10 +92,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let mut r = PointerResolution::default();
+        let truncated = Cell::new(false);
         if let Some(s) = self.interaction.pointers().get(key).copied() {
-            let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary };
+            let em = Emit { store, ev: None, surface, timestamp, at: s.last_xy, key, primary: s.primary, truncated: &truncated };
             self.cancel_for_takeover(store, &em, out, &mut r);
         }
+        r.truncated = truncated.get();
         r
     }
 

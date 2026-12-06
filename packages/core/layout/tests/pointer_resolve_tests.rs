@@ -183,10 +183,75 @@ fn secondary_mouse_button_neither_activates_nor_presses() {
     let mut f = Fx::new(None);
     let r = f.send(Down, NV_POINTER_TYPE_MOUSE, 1, 2, 10.0, 10.0);
     assert_eq!((r.outcome, f.kinds()), (O::TARGETED, vec![(Some(Down), f.a)]));
-    assert!(f.scene.interaction_tracker().pointers().is_empty());
+    let slot = *f.scene.interaction_tracker().pointers().get(PointerKey::MOUSE).expect("a held button activates the pointer");
+    assert_eq!(slot.buttons, 1 << 2);
     assert_eq!(f.state(f.a), InteractionState::NONE);
+    assert_eq!(f.scene.interaction_tracker().active_key(), None);
     let r = f.send(Up, NV_POINTER_TYPE_MOUSE, 1, 2, 10.0, 10.0);
     assert_eq!((r.clicked, f.kinds()), (None, vec![(Some(Up), f.a)]));
+    assert!(f.scene.interaction_tracker().pointers().is_empty(), "releasing the last held button ends it");
+}
+
+#[test]
+fn a_right_drag_can_capture_and_chords_keep_the_pointer() {
+    let mut f = Fx::new(None);
+    let mouse = PointerKey::MOUSE;
+    let _ = f.send(Down, NV_POINTER_TYPE_MOUSE, 1, 2, 10.0, 10.0);
+    f.scene.request_pointer_capture(&f.store, PointerCaptureRequest { key: mouse, node: f.a, capture: true }).expect("an active right-drag captures");
+    let r = f.mouse(Move, 210.0, 10.0);
+    assert_eq!(r.capture, Some(f.a));
+    assert_eq!(f.kinds(), vec![(Some(Got), f.a), (Some(Move), f.a)]);
+    // A chorded middle button joins the pointer; its release leaves the right button held.
+    let _ = f.send(Down, NV_POINTER_TYPE_MOUSE, 1, 1, 210.0, 10.0);
+    assert_eq!(f.events(), vec![(Some(Down), f.a, 1, true, true, true)]);
+    let _ = f.send(Up, NV_POINTER_TYPE_MOUSE, 1, 1, 210.0, 10.0);
+    assert_eq!(f.kinds(), vec![(Some(Up), f.a)]);
+    assert_eq!(f.scene.interaction_tracker().pointers().capture_of(mouse), Some(f.a));
+    let _ = f.send(Up, NV_POINTER_TYPE_MOUSE, 1, 2, 210.0, 10.0);
+    assert_eq!(f.kinds(), vec![(Some(Up), f.a), (Some(Lost), f.a)]);
+    assert!(f.scene.interaction_tracker().pointers().is_empty());
+}
+
+#[test]
+fn a_press_on_a_held_button_cancels_the_stale_press_first() {
+    let mut f = Fx::new(None);
+    let _ = f.mouse(Down, 10.0, 10.0);
+    // The release was lost: the next press cancels the stale one (no `Press` for it).
+    let r = f.mouse(Down, 210.0, 10.0);
+    assert_eq!(r.clicked, None);
+    assert_eq!(f.kinds(), vec![(Some(Cancel), f.a), (Some(Leave), f.a), (Some(Enter), f.b), (Some(Down), f.b)]);
+    let slot = *f.scene.interaction_tracker().pointers().get(PointerKey::MOUSE).expect("pressed");
+    assert_eq!((slot.down_target, slot.down_xy), (f.b, [210.0, 10.0]));
+    assert_eq!((f.state(f.a), f.state(f.b)), (InteractionState::NONE, InteractionState::HOVER | InteractionState::ACTIVE));
+    let r = f.mouse(Up, 210.0, 10.0);
+    assert_eq!(r.clicked, Some(f.b));
+
+    let _ = f.touch(Down, 7, 10.0, 10.0);
+    let _ = f.touch(Down, 7, 210.0, 10.0);
+    assert_eq!(
+        f.events(),
+        vec![
+            (Some(Cancel), f.a, 7, true, true, true),
+            (Some(Lost), f.a, 7, true, false, false),
+            (Some(Leave), f.a, 7, true, false, true),
+            (Some(Enter), f.b, 7, true, false, true),
+            (Some(Down), f.b, 7, true, true, false),
+            (Some(Got), f.b, 7, true, false, false),
+        ]
+    );
+}
+
+#[test]
+fn a_mouse_press_never_steals_the_touch_press() {
+    let mut f = Fx::new(None);
+    let _ = f.touch(Down, 1, 10.0, 10.0);
+    let _ = f.mouse(Down, 210.0, 10.0);
+    assert_eq!(f.state(f.a), InteractionState::ACTIVE, "the touch keeps :active");
+    assert_eq!(f.state(f.b), InteractionState::HOVER, "the mouse still hovers");
+    let r = f.mouse(Up, 210.0, 10.0);
+    assert_eq!(r.clicked, None, "the mouse never owned the press");
+    let r = f.touch(Up, 1, 10.0, 10.0);
+    assert_eq!(r.clicked, Some(f.a), "the touch release still presses");
 }
 
 #[test]
@@ -195,8 +260,8 @@ fn touch_captures_implicitly_has_no_sticky_hover_and_releases_per_pointer() {
     let r = f.touch(Down, 5, 10.0, 10.0);
     assert_eq!(r.outcome, O::TARGETED | O::CAPTURED, "implicit capture is no claim");
     assert_eq!(r.capture, Some(f.a));
-    assert_eq!(f.kinds(), vec![(Some(Down), f.a), (Some(Got), f.a)]);
-    assert!(f.events()[0].4, "the captured down carries CAPTURE");
+    assert_eq!(f.kinds(), vec![(Some(Enter), f.a), (Some(Down), f.a), (Some(Got), f.a)], "touch enters its down chain");
+    assert!(f.events()[1].4, "the captured down carries CAPTURE");
     assert_eq!(f.state(f.a), InteractionState::ACTIVE, "touch sets :active, never :hover");
 
     // Within the touch slop (the core arena would otherwise cancel the tap).
@@ -207,16 +272,27 @@ fn touch_captures_implicitly_has_no_sticky_hover_and_releases_per_pointer() {
 
     // A second finger is secondary: its own capture, no :active, no Press.
     let _ = f.touch(Down, 6, 210.0, 10.0);
-    assert_eq!(f.events(), vec![(Some(Down), f.b, 6, false, true, false), (Some(Got), f.b, 6, false, false, false)]);
+    assert_eq!(
+        f.events(),
+        vec![
+            (Some(Enter), f.b, 6, false, false, true),
+            (Some(Down), f.b, 6, false, true, false),
+            (Some(Got), f.b, 6, false, false, false)
+        ]
+    );
     assert_eq!(f.state(f.b), InteractionState::NONE);
     let r = f.touch(Up, 6, 210.0, 10.0);
     assert_eq!(r.clicked, None);
-    assert_eq!(f.kinds(), vec![(Some(Up), f.b), (Some(Lost), f.b)]);
+    assert_eq!(f.kinds(), vec![(Some(Up), f.b), (Some(Lost), f.b), (Some(Leave), f.b)]);
     assert_eq!(f.scene.interaction_tracker().pointers().capture_of(PointerKey::new(PointerType::Touch, 5)), Some(f.a));
 
     let r = f.touch(Up, 5, 10.0, 10.0);
     assert_eq!(r.clicked, Some(f.a));
-    assert_eq!(f.kinds(), vec![(Some(Up), f.a), (Some(Lost), f.a), (Some(Press), f.a)]);
+    assert_eq!(
+        f.kinds(),
+        vec![(Some(Up), f.a), (Some(Lost), f.a), (Some(Leave), f.a), (Some(Press), f.a)],
+        "touch leaves its down chain after lostpointercapture, before the click"
+    );
     assert!(f.scene.interaction_tracker().pointers().is_empty());
 }
 
@@ -279,7 +355,26 @@ fn capture_target_removed_mid_drag_falls_back_to_hit_testing() {
     f.scene.commit_frame(&f.store, &changes);
     let r = f.touch(Move, 1, 10.0, 10.0);
     assert_eq!(r.outcome, O::TARGETED);
-    assert_eq!(f.kinds(), vec![(Some(Move), f.a)]);
+    assert_eq!(f.kinds(), vec![(Some(Move), f.a)], "the removed target's loss goes to the (silent) root");
+}
+
+#[test]
+fn a_capture_target_disabled_mid_drag_gets_its_lost_pointer_capture() {
+    let mut f = Fx::new(None);
+    let _ = f.mouse(Down, 5.0, 110.0);
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.slider).disabled(true);
+        tx.commit_into(&mut changes);
+    }
+    f.scene.commit_frame(&f.store, &changes);
+    let r = f.mouse(Move, 10.0, 10.0);
+    assert!(!r.outcome.contains(O::CAPTURED));
+    assert_eq!(f.kinds().first(), Some(&(Some(Lost), f.slider)), "W3C: the pruned capture target loses it before the next event");
+    assert_eq!(f.kinds().last(), Some(&(Some(Move), f.a)));
+    let _ = f.mouse(Move, 12.0, 10.0);
+    assert!(!f.kinds().contains(&(Some(Lost), f.slider)), "lost once");
 }
 
 #[test]
@@ -292,6 +387,85 @@ fn eleventh_contact_is_refused_with_a_cancel() {
     assert_eq!(r.outcome, O::REFUSED);
     assert_eq!(f.events(), vec![(Some(Cancel), f.b, 99, false, false, false)]);
     assert!(f.scene.interaction_tracker().pointers().get(PointerKey::new(PointerType::Touch, 99)).is_none());
+    // W3C: nothing follows the refused contact's `pointercancel` until it ends.
+    for (kind, x) in [(Move, 220.0), (Move, 10.0), (Up, 10.0)] {
+        let r = f.touch(kind, 99, x, 10.0);
+        assert_eq!((r.outcome, f.out.len()), (O::REFUSED, 0), "{kind:?}");
+    }
+    // Ended: a later contact with the same id is a new pointer again.
+    let _ = f.touch(Up, 0, 10.0, 10.0);
+    let r = f.touch(Down, 99, 210.0, 10.0);
+    assert_eq!(r.capture, Some(f.b));
+    // A refused mouse is dropped until its release too, then hovers again.
+    let r = f.mouse(Down, 10.0, 10.0);
+    assert_eq!(r.outcome, O::REFUSED);
+    assert_eq!(f.mouse(Move, 210.0, 10.0).outcome, O::REFUSED);
+    assert_eq!(f.mouse(Up, 210.0, 10.0).outcome, O::REFUSED);
+    let r = f.mouse(Move, 212.0, 10.0);
+    assert_eq!(r.outcome, O::TARGETED);
+}
+
+#[test]
+fn orphan_touch_samples_after_a_cancel_all_deliver_nothing() {
+    let mut f = Fx::new(None);
+    let _ = f.touch(Down, 1, 10.0, 10.0);
+    let _ = f.send(Cancel, NV_POINTER_TYPE_MOUSE, NV_POINTER_ID_ALL, 0, 0.0, 0.0);
+    for kind in [Move, Up] {
+        let r = f.touch(kind, 1, 210.0, 10.0);
+        assert_eq!((r, f.out.len()), (PointerResolution::default(), 0), "{kind:?}");
+    }
+}
+
+#[test]
+fn refusal_overflow_and_resolution_allocate_nothing() {
+    assert_counts_only_this_thread();
+    let mut f = Fx::new(None);
+    let run = |f: &mut Fx| {
+        for id in 0..=MAX_ACTIVE_POINTERS as u32 {
+            let _ = f.touch(Down, id, 10.0 + id as f32, 10.0);
+        }
+        for id in 0..=MAX_ACTIVE_POINTERS as u32 {
+            let _ = f.touch(Move, id, 210.0, 10.0);
+        }
+        for id in 0..=MAX_ACTIVE_POINTERS as u32 {
+            let _ = f.touch(Up, id, 210.0, 10.0);
+        }
+    };
+    run(&mut f);
+    run(&mut f);
+    let (probe, n) = count_allocs(|| Box::new(1u8));
+    assert!(n >= 1);
+    drop(probe);
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..50 {
+            run(&mut f);
+        }
+    });
+    assert_eq!(allocs, 0, "overflow / refusal allocated {allocs} times");
+    assert!(f.scene.interaction_tracker().pointers().is_empty());
+    assert!(!f.scene.interaction_tracker().pointers().is_refused(PointerKey::new(PointerType::Touch, MAX_ACTIVE_POINTERS as u32)));
+}
+
+#[test]
+fn only_a_resolved_move_keeps_its_coalesced_samples() {
+    use nativeview_abi::{NvPointerExt, NvPointerSample};
+    let mut f = Fx::new(None);
+    let ext = NvPointerExt { pressure: 0.5, ..NvPointerExt::default() };
+    let samples = [NvPointerSample { timestamp: TimestampUs(3), x: 1.0, y: 2.0, pressure: 0.25, _pad: 0 }; 2];
+    let send = |f: &mut Fx, kind, x| {
+        f.raw.clear();
+        f.out.clear();
+        f.raw
+            .try_push_pointer_raw_ext(S, TimestampUs(7), kind, x, 10.0, 4, 0, NV_POINTER_TYPE_PEN, EventFlags::EMPTY, Some(ext), &samples)
+            .expect("pen sample");
+        let ev = f.raw.as_validated().get(0).expect("one sample");
+        let _ = f.scene.resolve_pointer(&f.store, &ev, &mut f.out);
+    };
+    send(&mut f, Move, 10.0);
+    let evs: Vec<_> = f.out.as_validated().iter().map(|e| (e.interaction(), e.pointer_ext().map(|x| (x.pressure, x.coalesced_count)), e.coalesced_sample(1))).collect();
+    assert_eq!(evs, vec![(Some(Enter), Some((0.5, 0)), None), (Some(Move), Some((0.5, 2)), Some(samples[1]))]);
+    send(&mut f, Down, 10.0);
+    assert!(f.out.as_validated().iter().all(|e| e.pointer_ext().is_some_and(|x| x.coalesced_count == 0 && x.pressure == 0.5)));
 }
 
 #[test]

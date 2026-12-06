@@ -153,30 +153,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         true
     }
 
-    pub fn pointer_move(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
-        let hit = self.hit_test_interaction(store, x, y);
-        let relayout = self.layout_tree.scene_mut().pointer_move_in_store(store, hit).relayout;
-        self.apply_interaction_change(store, relayout)
-    }
-
-    pub fn pointer_leave(&mut self, store: &NodeStore) -> bool {
-        let relayout = self.layout_tree.scene_mut().pointer_leave_in_store(store).relayout;
-        self.apply_interaction_change(store, relayout)
-    }
-
-    pub fn pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
-        let hit = self.hit_test_interaction(store, x, y);
-        let relayout = self.layout_tree.scene_mut().pointer_down_in_store(store, hit).relayout;
-        self.apply_interaction_change(store, relayout)
-    }
-
-    pub fn pointer_up_clicked(&mut self, store: &NodeStore, x: f32, y: f32) -> (Option<NodeId>, bool) {
-        let hit = self.hit_test_interaction(store, x, y);
-        let (clicked, change) = self.layout_tree.scene_mut().pointer_up_in_store(store, hit);
-        let relayout = change.relayout;
-        (clicked, self.apply_interaction_change(store, relayout))
-    }
-
     /// Resolves raw pointer sample `ev` through the core pointer stage
     /// ([`nativeview_layout::LaidOutScene::apply_pointer`]) against this backend's paint-accurate
     /// hit test, appending the targeted events to `out` and syncing pseudo-state repaints.
@@ -192,6 +168,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             let _ = self.apply_interaction_change(store, r.relayout);
         }
         Some(r)
+    }
+
+    /// [`Self::resolve_pointer`] of a [`nativeview_layout::with_mouse_sample`] mouse sample
+    /// (test drivers, benches and tools; zero allocations once `out` is warm).
+    pub fn resolve_mouse(
+        &mut self,
+        store: &NodeStore,
+        kind: nativeview_abi::InteractionEvent,
+        x: f32,
+        y: f32,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
+        nativeview_layout::with_mouse_sample(kind, x, y, |ev| self.resolve_pointer(store, ev, out)).unwrap_or_default()
     }
 
     /// Applies an app's W3C capture request as the pointer's pending capture.

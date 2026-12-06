@@ -298,12 +298,12 @@ mod tests {
         );
 
         // Hover `back` (now on top) then clear focus via `set_focus_in_store(None)` -> `:hover` keeps `back` on top.
-        let _ = scene.pointer_move_in_store(&store, Some(back_box));
+        scene.hover_for_test(&store, Some(back_box), false);
         let _ = scene.set_focus_in_store(&store, None, FocusModality::Keyboard);
         assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(back_box));
 
         // Leave via `pointer_leave_in_store`: `stacking_cache` MUST invalidate so `front` (z=2) wins again!
-        let _ = scene.pointer_leave_in_store(&store);
+        scene.hover_for_test(&store, None, false);
         assert_eq!(
             scene.hit_test(&store, 50.0, 50.0),
             Some(front_box),

@@ -1,5 +1,6 @@
 //! `pointerover` / `pointerout` -> non-bubbling W3C `PointerLeave` (bottom-up) and
-//! `PointerEnter` (top-down) over a reused `entered_chain`.
+//! `PointerEnter` (top-down) per `pointerId` ([`HoverChains`]: a mouse, a pen and every touch
+//! contact each keep their own entered chain, so they never leave / enter for each other).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,13 +13,60 @@ use super::{on_root, owned_chain, ChainScratch, Sample};
 use crate::events::{owned_target, target_to_element, DomListenerGuard};
 use crate::events_dom::EventSinks;
 
+/// The entered `data-nv-id` chain of every pointer over the root, keyed by `pointerId`. Chains of
+/// pointers that left stay allocated past `live` for reuse (no per-event `Vec`).
+#[derive(Debug, Default)]
+pub(crate) struct HoverChains {
+    chains: Vec<(i32, Vec<NodeId>)>,
+    live: usize,
+}
+
+pub(crate) type SharedHover = Rc<RefCell<HoverChains>>;
+
+impl HoverChains {
+    /// `pointer_id`'s entered chain (an empty one when it was not over the root).
+    pub(crate) fn chain_mut(&mut self, pointer_id: i32) -> &mut Vec<NodeId> {
+        let i = match self.chains[..self.live].iter().position(|(p, _)| *p == pointer_id) {
+            Some(i) => i,
+            None => {
+                if self.live == self.chains.len() {
+                    self.chains.push((pointer_id, Vec::new()));
+                }
+                let entry = &mut self.chains[self.live];
+                entry.0 = pointer_id;
+                entry.1.clear();
+                self.live += 1;
+                self.live - 1
+            }
+        };
+        &mut self.chains[i].1
+    }
+
+    /// Ends `pointer_id`'s chain (it left the root), handing its nodes to `f` first.
+    pub(crate) fn end(&mut self, pointer_id: i32, f: impl FnOnce(&[NodeId])) {
+        if let Some(i) = self.chains[..self.live].iter().position(|(p, _)| *p == pointer_id) {
+            f(&self.chains[i].1);
+            self.live -= 1;
+            self.chains.swap(i, self.live);
+        }
+    }
+
+    /// Ends every chain.
+    pub(crate) fn clear(&mut self) {
+        self.live = 0;
+    }
+
+    /// Drops the nodes `keep` rejects from every chain.
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(NodeId) -> bool) {
+        for (_, chain) in &mut self.chains[..self.live] {
+            chain.retain(|&id| keep(id));
+        }
+    }
+}
+
 /// Attaches `pointerover` + `pointerout` on `root`.
-pub(crate) fn attach_pointer_hover(
-    root: &web_sys::Element,
-    sinks: &EventSinks,
-    entered_chain: &Rc<RefCell<Vec<NodeId>>>,
-) -> [DomListenerGuard; 2] {
-    [attach_pointerover(root, sinks, entered_chain), attach_pointerout(root, sinks, entered_chain)]
+pub(crate) fn attach_pointer_hover(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> [DomListenerGuard; 2] {
+    [attach_pointerover(root, sinks, hover), attach_pointerout(root, sinks, hover)]
 }
 
 fn emit_all(sinks: &EventSinks, s: &Sample, leaves: &[NodeId], enters: &[NodeId]) {
@@ -30,14 +78,10 @@ fn emit_all(sinks: &EventSinks, s: &Sample, leaves: &[NodeId], enters: &[NodeId]
     }
 }
 
-fn attach_pointerover(
-    root: &web_sys::Element,
-    sinks: &EventSinks,
-    entered_chain: &Rc<RefCell<Vec<NodeId>>>,
-) -> DomListenerGuard {
+fn attach_pointerover(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
-    let entered = Rc::clone(entered_chain);
+    let hover = Rc::clone(hover);
     let scratch = ChainScratch::default();
     let transitions = RefCell::new((Vec::new(), Vec::new()));
     on_root(root, "pointerover", move |ev| {
@@ -51,7 +95,8 @@ fn attach_pointerover(
         leaves.clear();
         enters.clear();
         {
-            let mut prev = entered.borrow_mut();
+            let mut chains = hover.borrow_mut();
+            let prev = chains.chain_mut(pe.pointer_id());
             let st = sinks.state.borrow();
             leaves.extend(prev.iter().copied().filter(|&id| {
                 !next.iter().any(|&(nid, _)| nid == id) && st.listens::<Interaction>(id, InteractionEvent::PointerLeave)
@@ -68,14 +113,10 @@ fn attach_pointerover(
     })
 }
 
-fn attach_pointerout(
-    root: &web_sys::Element,
-    sinks: &EventSinks,
-    entered_chain: &Rc<RefCell<Vec<NodeId>>>,
-) -> DomListenerGuard {
+fn attach_pointerout(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
-    let entered = Rc::clone(entered_chain);
+    let hover = Rc::clone(hover);
     let leaves = RefCell::new(Vec::new());
     on_root(root, "pointerout", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
@@ -88,10 +129,10 @@ fn attach_pointerout(
         let mut leaves = leaves.borrow_mut();
         leaves.clear();
         {
-            let mut prev = entered.borrow_mut();
             let st = sinks.state.borrow();
-            leaves.extend(prev.iter().copied().filter(|&id| st.listens::<Interaction>(id, InteractionEvent::PointerLeave)));
-            prev.clear();
+            hover.borrow_mut().end(pe.pointer_id(), |prev| {
+                leaves.extend(prev.iter().copied().filter(|&id| st.listens::<Interaction>(id, InteractionEvent::PointerLeave)));
+            });
         }
         if !leaves.is_empty() {
             emit_all(&sinks, &Sample::new(pe, -1), &leaves, &[]);

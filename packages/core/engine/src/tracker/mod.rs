@@ -24,8 +24,8 @@ use crate::focus::FocusAnchor;
 
 pub use chains::PointerEnd;
 pub use pointers::{
-    CaptureError, CaptureTransition, PointerCaptureRequest, PointerKey, PointerType,
-    PointerOverflow, PointerSlot, PointerTable, MAX_ACTIVE_POINTERS,
+    button_bit, CaptureError, CaptureTransition, PointerCaptureRequest, PointerCaptureRequests,
+    PointerKey, PointerType, PointerOverflow, PointerSlot, PointerTable, MAX_ACTIVE_POINTERS,
 };
 
 const MAX_CHAIN_DEPTH: usize = 256;

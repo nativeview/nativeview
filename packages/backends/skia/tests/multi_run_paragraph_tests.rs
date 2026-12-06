@@ -303,10 +303,10 @@ fn multi_run_wrapping_max_lines_newlines_and_inline_link_focus_click() {
             .expect("link bounds");
         let lx = lb.x + lb.width * 0.5;
         let ly = lb.y + lb.height * 0.5;
-        assert!(backend.pointer_move(&store, lx, ly));
+        assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerMove, lx, ly, &mut nativeview_abi::EventBatchBuf::new()).changed);
         assert_eq!(backend.current_cursor(&store), CursorKind::Pointer);
-        assert!(backend.pointer_down(&store, lx, ly));
-        let (clicked, _) = backend.pointer_up_clicked(&store, lx, ly);
+        assert!(backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerDown, lx, ly, &mut nativeview_abi::EventBatchBuf::new()).changed);
+        let clicked = backend.resolve_mouse(&store, nativeview_abi::InteractionEvent::PointerUp, lx, ly, &mut nativeview_abi::EventBatchBuf::new()).clicked;
         assert_eq!(clicked, Some(link_node));
 
         backend.set_focused_node_with_modality(&store, Some(link_node), FocusModality::Keyboard);
