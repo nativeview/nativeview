@@ -178,7 +178,7 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     }
     writeln!(out, "{I}    }}");
     writeln!(out);
-    let svc = crate::model::direct_model::mod_service_id_const(&m.name);
+    let svc = crate::model::direct::mod_service_id_const(&m.name);
     let surf_teardown = |out: &mut CodeWriter| {
         writeln!(out, "{I}        fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{");
         writeln!(out, "{I}            ::nativeview_hybrid_web::cancel_owner(($($spec)::+::{svc}.0, surface.to_u64()));");

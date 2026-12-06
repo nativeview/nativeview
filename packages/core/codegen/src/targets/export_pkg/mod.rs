@@ -551,7 +551,7 @@ pub fn emit_nitro_android_build_gradle() -> Result<String, CodegenError> {
 // ===========================================================================
 
 #[derive(Template)]
-#[template(path = "export_pkg/apple/NvExportAnchor.h", escape = "none")]
+#[template(path = "export_pkg/apple/Anchor.h", escape = "none")]
 struct AppleExportAnchorHTemplate {
     anchors: Vec<String>,
 }
@@ -562,7 +562,7 @@ struct ExportAnchorEntry {
 }
 
 #[derive(Template)]
-#[template(path = "export_pkg/apple/NvExportAnchor.m.tmpl", escape = "none")]
+#[template(path = "export_pkg/apple/Anchor.m.tmpl", escape = "none")]
 struct AppleExportAnchorMTemplate {
     framework_name: String,
     entries: Vec<ExportAnchorEntry>,
@@ -584,7 +584,7 @@ pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, Codeg
     let anchors = spec.views.iter().map(|v| nitro_ios_anchor_fn(&v.name)).collect();
     render_template(
         &AppleExportAnchorHTemplate { anchors },
-        "export_pkg/apple/NvExportAnchor.h",
+        "export_pkg/apple/Anchor.h",
     )
 }
 
@@ -608,7 +608,7 @@ pub fn emit_apple_export_anchor_m(
             framework_name,
             entries,
         },
-        "export_pkg/apple/NvExportAnchor.m.tmpl",
+        "export_pkg/apple/Anchor.m.tmpl",
     )
 }
 

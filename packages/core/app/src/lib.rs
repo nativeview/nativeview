@@ -17,7 +17,7 @@ pub mod host_bridge;
 pub mod multi_surface;
 pub mod runtime_app;
 pub mod state_file;
-pub mod surface_app;
+pub mod surface;
 pub mod wake_sched;
 
 pub use direct_host::{
@@ -41,7 +41,7 @@ pub use state_file::{
     PersistenceError, ReactiveStateFile, StateFile, StateRecoveryStats, StateSaveOutcome,
     DEFAULT_STATE_FILE_NAME,
 };
-pub use surface_app::{ReactiveAppSpec, ReactiveSurfaceApp};
+pub use surface::{ReactiveAppSpec, ReactiveSurfaceApp};
 pub use wake_sched::{DirectPumpBlocked, PumpNext, ScheduleKind, WakeScheduler};
 
 /// Convenient prelude re-exporting everyday application, host-bridge, and multi-surface APIs.
@@ -61,7 +61,7 @@ pub mod prelude {
     };
     pub use crate::runtime_app::ReactiveRuntimeApp;
     pub use crate::state_file::ReactiveStateFile;
-    pub use crate::surface_app::{ReactiveAppSpec, ReactiveSurfaceApp};
+    pub use crate::surface::{ReactiveAppSpec, ReactiveSurfaceApp};
     pub use nativeview_reactive::{
         batch, create_effect, on_cleanup, spawn, untrack, use_shared_atom, use_shared_signal,
         FlatStr, LocalSignal, Memo, ReadSignal, ScopeId, SharedAtom, SharedSignal,

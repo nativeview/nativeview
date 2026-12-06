@@ -2,7 +2,7 @@
 
 use nativeview_store::Span;
 
-use super::flat_state::{FlatState, FlatStateOwned};
+use super::flat::{FlatState, FlatStateOwned};
 use super::StateSlab;
 
 impl StateSlab {

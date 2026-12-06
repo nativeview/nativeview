@@ -12,7 +12,7 @@ use crate::app::RuntimeApp;
 use crate::builder::RuntimeError;
 use crate::host_router::OwnerBindingHandle;
 use crate::surface::SurfaceRuntime;
-use crate::surface_core::SurfaceRuntimeCore;
+use crate::control_block::SurfaceRuntimeCore;
 
 pub(crate) struct SwappedAppResources {
     pub(crate) old_app: Option<Box<dyn RuntimeApp>>,

@@ -2,11 +2,11 @@
 //! assignment, and strict semantic validation for NV's Nitro-inspired Rust-first Hybrid FFI
 //! code generator.
 
-mod file_spec;
+mod file;
 mod types;
 mod validate;
 
-pub use file_spec::{HybridFileSpec, PodOptionScope};
+pub use file::{HybridFileSpec, PodOptionScope};
 pub use types::{DefaultLiteral, HybridDefaultValue, HybridType};
 
 use std::collections::BTreeSet;
@@ -16,8 +16,8 @@ use nativeview_hash::{Key64, Xxh64Hasher};
 
 use crate::error::SpecError;
 use crate::naming::{to_pascal_case, to_snake_case};
-pub(crate) use file_spec::hash_str;
-use file_spec::{hash_method, hash_transitive_types};
+pub(crate) use file::hash_str;
+use file::{hash_method, hash_transitive_types};
 pub(crate) use validate::validate_namespace;
 
 /// Modular C ABI interface identifier (`>= 0x1000_0000` for generated hybrid modules, or explicit low IDs).

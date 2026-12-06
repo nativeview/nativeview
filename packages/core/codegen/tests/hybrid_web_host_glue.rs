@@ -19,7 +19,7 @@ use std::path::Path;
 use std::process::Command;
 
 const LIB_RS: &str = include_str!("fixtures/web_host_glue/lib.rs");
-const SYSTEM_ENV_HOST_JS: &str = include_str!("fixtures/web_host_glue/system_env_host.js");
+const SYSTEM_ENV_HOST_JS: &str = include_str!("fixtures/web_host_glue/system_env.js");
 const DRIVER_MJS: &str = include_str!("fixtures/web_host_glue/driver.mjs");
 const FIXTURE_SPEC_RS: &str = include_str!("fixtures/web_host_glue/spec.rs");
 const FIXTURE_HOST_JS: &str = include_str!("fixtures/web_host_glue/probe.js");

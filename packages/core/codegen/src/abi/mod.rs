@@ -103,7 +103,7 @@ templates! {
 
 /// `NvAbiConsts.generated.swift`: the Core and runtime scene constants of the pure-Swift reader.
 #[derive(Template)]
-#[template(path = "swift/NvAbiConsts.swift", escape = "none")]
+#[template(path = "swift/AbiConsts.swift", escape = "none")]
 struct SwiftAbiConsts<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
@@ -293,7 +293,7 @@ impl<'a> CTables<'a> {
 /// Swift table mirror: field specs plus one `Nv<Set>` enum (variants) or namespace (flags) per
 /// value set (or nested under `Values` for per-module mirrors).
 #[derive(Template)]
-#[template(path = "swift/NvTables.swift", escape = "none")]
+#[template(path = "swift/Tables.swift", escape = "none")]
 struct SwiftTables<'a> {
     namespace: &'a str,
     core: bool,

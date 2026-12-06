@@ -15,7 +15,7 @@ use nativeview_engine::NvAppModule;
 use crate::app::{CAbiAppAdapter, RuntimeApp};
 use crate::builder::RuntimeError;
 use crate::surface::SurfaceRuntime;
-use crate::surface_core::SurfaceRuntimeCore;
+use crate::control_block::SurfaceRuntimeCore;
 
 /// Canonical host-prop key carrying the logical surface key (`"controller"`, `"popover"`, …)
 /// passed to `attach_module`.

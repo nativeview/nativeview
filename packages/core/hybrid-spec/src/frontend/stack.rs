@@ -32,7 +32,7 @@ use super::types::error_at;
 use crate::error::SpecError;
 
 /// Largest path bound accepted from a spec. A realistic spec stays far below it
-/// (`tests/fixtures/realistic_hybrid.rs`: 21).
+/// (`tests/fixtures/realistic.rs`: 21).
 pub(super) const MAX_PATH_TOKENS: usize = 2 * 1024;
 
 /// Parse-thread stack per bounded token (twice the measured worst case, see the module docs).
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn a_realistic_spec_stays_far_below_the_cap() -> Result<(), String> {
-        let fixture = include_str!("../../tests/fixtures/realistic_hybrid.rs");
+        let fixture = include_str!("../../tests/fixtures/realistic.rs");
         let b = bound(fixture)?;
         eprintln!("realistic fixture path bound: {b}");
         assert!(b < MAX_PATH_TOKENS / 16, "{b}");

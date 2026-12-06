@@ -18,7 +18,7 @@ struct CSharedValues<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "swift/NvSharedValues.swift", escape = "none")]
+#[template(path = "swift/SharedValues.swift", escape = "none")]
 struct SwiftSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }

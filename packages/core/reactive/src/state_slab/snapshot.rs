@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ids::SlotId;
 
-use super::flat_state::{FlatState, SlabData};
+use super::flat::{FlatState, SlabData};
 use super::merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
 use super::{SlotHeader, StateSlab, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES, SLOT_VOLATILE};
 

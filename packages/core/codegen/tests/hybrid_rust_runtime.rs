@@ -13,7 +13,7 @@ const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs")
 
 /// Every codec shape, raw C-ABI carriers, and names that shadow generated bindings (see the
 /// fixture's header).
-const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.rs");
+const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/hybrid_rust/edge.rs");
 const EDGE_MAIN_RS: &str = include_str!("fixtures/hybrid_rust/edge_main.rs");
 const REALISTIC_MAIN_RS: &str = include_str!("fixtures/hybrid_rust/realistic_main.rs");
 

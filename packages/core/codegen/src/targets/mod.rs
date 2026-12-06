@@ -1,7 +1,7 @@
 //! Target-language code emitters organized by output language, plus unified multi-target
 //! dispatchers for Hybrid FFI and RN import/export. Host ABI data lives in [`crate::abi`].
 
-pub use nativeview_hybrid_spec::model::{batch_model, direct_model};
+pub use nativeview_hybrid_spec::model::{batch as batch_model, direct as direct_model};
 pub mod c_cpp;
 pub mod dart;
 pub(crate) mod export_common;

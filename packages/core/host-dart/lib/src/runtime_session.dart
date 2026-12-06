@@ -24,7 +24,7 @@ import 'value_tree.dart' show NvValueTree;
 
 export 'scene_view_ffi.dart' show readScene;
 
-part 'runtime_session_host.dart';
+part 'ingress.dart';
 
 /// Snapshot of `NvRuntimeMetrics`.
 final class RuntimeMetrics {

@@ -47,7 +47,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **`TextDecoder.decode` rejects `SharedArrayBuffer` views**
   - **Observed**: The Encoding Standard takes `AllowSharedBufferSource`, but Chrome still throws `TypeError: The provided ArrayBufferView value must not be shared` ([whatwg/encoding#172](https://github.com/whatwg/encoding/issues/172)), and Firefox's `AllowSharedBufferSource` WebIDL support is [bug 1696216](https://bugzilla.mozilla.org/show_bug.cgi?id=1696216). Node accepts shared views.
-  - **Mitigation**: `DirectWasmHost` (`packages/core/host-ts/src/direct_wasm_host.ts`) detects shared memory at `attach` and copies with `slice()` before decoding. Non-shared memory decodes in place.
+  - **Mitigation**: `DirectWasmHost` (`packages/core/host-ts/src/direct_wasm.ts`) detects shared memory at `attach` and copies with `slice()` before decoding. Non-shared memory decodes in place.
 - **Non-ASCII `encodeInto` / `decode` are slow in V8**
   - **Observed** (Node 26.1): roughly 2–9 ns per UTF-16 unit for non-ASCII text, against ~0.1 ns for ASCII; `String.prototype.isWellFormed` costs ~1 ns per non-ASCII unit. A hand-written JS encoder loop is not faster beyond ~64 units.
   - **Mitigation**: none needed; large non-ASCII strings are bound by this, not by the binding (`hybrid_ts_wasm_bench`).
@@ -70,7 +70,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `cargo nv run -t ios-sim` (`packages/tools/cli/src/build/ios_bundle.rs::resolve_simulator_gui_app`) checks `$DEV_DIR/Applications/Simulator.app` first, falls back to `$DEV_DIR/../Applications/DeviceHub.app`, and keeps GUI launch non-fatal so `xcrun simctl install` and `launch` always succeed.
 - **`swift-frontend -O` leaks ~32 GB RAM compiling `Collection` with compile-time `2^32` `endIndex`**
   - **Observed**: Under Apple Swift 6.4 (`swiftlang-6.4.0.34.1`, macOS 27.2.0), compiling a zero-sized `Collection`/`RandomAccessCollection` whose `endIndex` is a computed constant `Int(UInt32.max) + 1` under `-O` or `-Osize` (with or without `-wmo`, even if the type is unreferenced) causes `swift-frontend` to spin at 100% CPU and consume ~32 GB RSS (8 B per element; scales linearly). Cause: SIL `ObjectOutliner.getInitialization` eagerly allocates one slot per tail element of the `alloc_ref [tail_elems $UInt8 * 4294967296]` in the specialized `_copyCollectionToContiguousArray`. Reported: swiftlang/swift#94725 (repro: `docs/research/upstream-repros/swift-collection-endindex-oom`). https://github.com/swiftlang/swift/issues/94725
-  - **Mitigation**: Keep `endIndex` as a stored `let endIndex: Int` property (`packages/core/host-swift/Tests/NativeViewHostTests/BinCodecTests.swift`, `HugeBytes(endIndex: Int(UInt32.max) + 1)`), which drops peak `swift-frontend` RSS from ~32 GB to ~155 MB and compile time to ~1.2 s.
+  - **Mitigation**: Keep `endIndex` as a stored `let endIndex: Int` property (`packages/core/host-swift/Tests/NativeViewHostTests/BinCodec.swift`, `HugeBytes(endIndex: Int(UInt32.max) + 1)`), which drops peak `swift-frontend` RSS from ~32 GB to ~155 MB and compile time to ~1.2 s.
 - **Synthesized `Equatable` warns on a `Double` field named `nan`**
   - **Observed**: For `struct S: Equatable { var nan: Double }`, the compiler-synthesized `==` compares `lhs.nan == rhs.nan`, and the comparison lint misreads it as the static `.nan` (`<unknown>:0: warning: '.nan' == '.nan' is always false`), so `-warnings-as-errors` fails the build. Generated hybrid structs synthesize `Equatable`, so a spec field `nan: f64` hits it.
   - **Mitigation**: Avoid a `Double` / `Float` field named `nan` (the Swift e2e fixture `packages/core/codegen/tests/fixtures/swift_edge_hybrid.rs` uses `not_a_number`).
@@ -191,7 +191,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `packages/core/interop/src/sync_transport/udp.rs` uses `set_nonblocking(true)` with a short sleep on `WouldBlock` and ignores `ErrorKind::ConnectionReset` on `recv_from`.
 - **Cargo `1.100.0` per-unit `build-dir` layout + Windows 32 KiB `CreateProcessW` limit (`OS error 206`)**
   - **Observed**: Cargo `1.100.0` places `.rlib`s under `target/<profile>/build/<pkg>/<hash>/out/` instead of flat `target/<profile>/deps/`. Passing every `-L dependency=...` directory on the `rustc` command line exceeds Windows' 32,767-char `CreateProcessW` limit (`ERROR_FILENAME_EXCED_RANGE`).
-  - **Mitigation**: `packages/core/codegen/tests/hybrid_codegen.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
+  - **Mitigation**: `packages/core/codegen/tests/hybrid.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
 - **MSVC `mspdbsrv.exe` `C1090` RPC failure on concurrent Ninja `/Zi /FS` builds**
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
@@ -200,7 +200,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `paint_visual_tree_d2d` queries for `ID2D1DeviceContext` once per frame and paints no shadows without it. `test_shadow_effect_pixels` fails if the query fails. Shadow shapes are recorded into command lists by a second context on the same `ID2D1Device` (no `SetTarget` while layers are pushed). Not yet verified live (`samuel-pc` offline).
 - **Windows `core.autocrlf = true` vs LF-only generated ABI drift checks**
   - **Observed**: Checking out generated `.h`/`.dart`/`.java`/`.ts` ABI bindings with CRLF on Windows trips byte-for-byte drift checks against LF generator output.
-  - **Mitigation**: `packages/core/codegen/tests/{rn_spec,hybrid_codegen}.rs` and `packages/tools/cli/src/codegen.rs` normalize `\r\n` to `\n` before comparison.
+  - **Mitigation**: `packages/core/codegen/tests/{rn_spec,hybrid}.rs` and `packages/tools/cli/src/codegen.rs` normalize `\r\n` to `\n` before comparison.
 
 ### WebAssembly size toolchain (rustc nightly 2026-09-28/10-20, wasm-bindgen 0.2.130, binaryen 133, wizer 10, wasm-snip 0.4)
 

@@ -25,7 +25,7 @@ mod scene_facts;
 mod state;
 pub mod scrollbar_c_api;
 pub mod surface;
-mod surface_core;
+mod control_block;
 mod tick;
 pub mod wm_c_api;
 pub use nativeview_engine::wake;

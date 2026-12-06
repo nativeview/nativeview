@@ -3,8 +3,8 @@
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{
     DirectReturnSpec, mod_host_ops_name, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;

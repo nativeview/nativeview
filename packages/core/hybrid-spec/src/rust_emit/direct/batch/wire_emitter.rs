@@ -4,8 +4,8 @@
 
 use crate::naming::to_pascal_case;
 use crate::schema::HybridImpl;
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::DirectErrKind;
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::DirectErrKind;
 use crate::writer::CodeWriter;
 
 use super::super::host::ops::rust_batch_err_type;

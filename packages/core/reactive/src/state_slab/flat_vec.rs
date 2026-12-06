@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 
 use nativeview_store::{FlatResource, ValidatedWords};
 
-use super::flat_state::{combine_type_tag, FlatState, FlatStateOwned, SlabData};
+use super::flat::{combine_type_tag, FlatState, FlatStateOwned, SlabData};
 
 /// Hard cap on zero-sized `Vec<T>` (`FIXED_WORDS == Some(0)`) element counts in untrusted
 /// snapshots to prevent OOM/DoS via crafted `count = u32::MAX` payloads.

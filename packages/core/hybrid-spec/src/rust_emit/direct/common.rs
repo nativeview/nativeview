@@ -5,7 +5,7 @@ use crate::naming::{rust_ident, sanitize_single_line_comment, to_pascal_case, to
 use crate::schema::{
     HybridEventSpec, HybridFileSpec, HybridModuleSpec, HybridParamSpec, HybridType,
 };
-use crate::model::direct_model::{
+use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
     classify_direct_param, classify_wire_params, fixed_wire_size, mod_event_id_const,
     mod_service_id_const,

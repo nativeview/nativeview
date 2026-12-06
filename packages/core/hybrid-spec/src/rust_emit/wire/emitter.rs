@@ -6,8 +6,8 @@ use crate::schema::{
     HybridBinding, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
     HybridType,
 };
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{
     DirectErrKind, DirectReturnSpec, WirePayloadShape, classify_wire_params, classify_wire_single,
     fixed_wire_size, mod_method_id_const, mod_service_id_const,
 };

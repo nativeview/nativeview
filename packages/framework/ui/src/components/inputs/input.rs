@@ -11,7 +11,7 @@ use nativeview_view::{
     View,
 };
 
-use crate::components::inputs::text_input::{AutofillHint, InputMode, TextInput};
+use crate::components::inputs::text::{AutofillHint, InputMode, TextInput};
 use crate::components::interactive::{use_instance_id, with_input_states};
 use crate::components::roles::{error_indicator, error_text};
 use crate::components::tooltip::{

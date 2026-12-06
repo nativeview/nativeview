@@ -18,7 +18,7 @@ use crate::builder::{RuntimeBuilder, RuntimeError};
 use crate::direct::unbind_and_drop_app_with_direct;
 use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
 use crate::state::RuntimeInner;
-use crate::surface_core::SurfaceRuntimeCore;
+use crate::control_block::SurfaceRuntimeCore;
 use crate::wake::{WakeBridge, WakeCallback};
 
 /// RAII read guard returned by [`SurfaceRuntime::acquire_scene`].

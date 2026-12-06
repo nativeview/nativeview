@@ -17,7 +17,7 @@ mod vtable_emitter;
 mod wire;
 
 use crate::error::SpecError;
-use crate::model::direct_model::{spec_has_direct_modules, spec_uses_legacy_hybrid_runtime};
+use crate::model::direct::{spec_has_direct_modules, spec_uses_legacy_hybrid_runtime};
 use crate::naming::sanitize_single_line_comment;
 use crate::schema::HybridFileSpec;
 use crate::writer::CodeWriter;

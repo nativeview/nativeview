@@ -7,8 +7,8 @@ use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectReturnSpec, mod_c_fn_name, mod_event_id_const,
     mod_method_id_const, mod_schema_hash_const, mod_service_id_const,
 };

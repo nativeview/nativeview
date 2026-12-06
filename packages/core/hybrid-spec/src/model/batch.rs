@@ -2,7 +2,7 @@
 //! target language emitters so every language agrees on opcodes, unified error channels, reply
 //! flags, and wire encodings.
 
-use crate::model::direct_model::{DirectErrKind, DirectReturnSpec};
+use crate::model::direct::{DirectErrKind, DirectReturnSpec};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 
 /// Lowered metadata for one `#[batchable]` method inside a direct-FFI module.

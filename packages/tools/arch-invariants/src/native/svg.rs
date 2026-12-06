@@ -96,7 +96,7 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["NvSvgPictureRenderer.draw("],
     },
     Required {
-        file: "packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift",
+        file: "packages/packs/standard-swift/Sources/NativeViewStandardSwift/Components.swift",
         tokens: &["NvSvgPaintComponent()"],
     },
     Required { file: "packages/backends/android/src/main/java/io/github/nativeview/android/NvSceneRenderer.java", tokens: &["preparePaintBatches("] },

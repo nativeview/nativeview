@@ -3,7 +3,7 @@
 //! Verifies that checked-in standard component packs (`packages/packs/standard-{swift,android,
 //! flutter}`) stay strictly consistent between their manifests (`Package.swift`,
 //! `settings.gradle.kts` + `build.gradle.kts`, `pubspec.yaml`), on-disk module leaf paths, and
-//! component registration / export entrypoints (`NvStandardComponents.swift`,
+//! component registration / export entrypoints (`Components.swift`,
 //! `NvStandardAndroidComponents.kt`, `nativeview_standard_flutter.dart` + `painters.dart`),
 //! and that no unguarded pack directory exists under `packages/packs/`.
 
@@ -20,7 +20,7 @@ pub const GUARDED_PACK_DIRS: &[&str] = &["standard-swift", "standard-android", "
 
 const SWIFT_PKG: &str = "packages/packs/standard-swift/Package.swift";
 const SWIFT_REG: &str =
-    "packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift";
+    "packages/packs/standard-swift/Sources/NativeViewStandardSwift/Components.swift";
 
 const ANDROID_BUILD: &str = "packages/packs/standard-android/build.gradle.kts";
 const ANDROID_SETTINGS: &str = "packages/packs/standard-android/settings.gradle.kts";
@@ -133,7 +133,7 @@ fn extract_bracket_block<'a>(src: &'a str, marker: &str) -> Option<&'a str> {
     None
 }
 
-/// Validates `packages/packs/standard-swift` (`Package.swift` <-> `NvStandardComponents.swift`).
+/// Validates `packages/packs/standard-swift` (`Package.swift` <-> `Components.swift`).
 pub fn validate_swift_pack(
     package_swift: &str,
     reg_swift: &str,
@@ -244,7 +244,7 @@ pub fn validate_swift_pack(
 
     for prod in swiftui_products.keys() {
         if !imported_swiftui.contains(prod) {
-            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in NvStandardComponents.swift"));
+            push_sync(out, SWIFT_REG, prod, format!("Declared SwiftUI component dependency `{prod}` is not imported in Components.swift"));
         }
         let stem = prod.strip_prefix("NativeView").and_then(|s| s.strip_suffix("SwiftUI")).unwrap_or(prod);
         if !registered_stems.contains(&normalize_stem(stem)) {
@@ -253,7 +253,7 @@ pub fn validate_swift_pack(
     }
     for imp in &imported_swiftui {
         if !swiftui_products.contains_key(imp) {
-            push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in NvStandardComponents.swift is missing from Package.swift sharedTargetDeps"));
+            push_sync(out, SWIFT_REG, imp, format!("Imported `{imp}` in Components.swift is missing from Package.swift sharedTargetDeps"));
         }
     }
     let declared_stems: BTreeSet<String> = swiftui_products

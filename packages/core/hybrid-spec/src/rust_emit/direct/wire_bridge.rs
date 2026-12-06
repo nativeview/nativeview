@@ -4,7 +4,7 @@
 
 use crate::naming::{to_pascal_case, to_snake_case, rust_ident};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridParamSpec};
-use crate::model::direct_model::{
+use crate::model::direct::{
     DirectParamKind, DirectReturnSpec, WirePayloadShape, classify_direct_param,
     classify_wire_params, mod_host_ops_name, mod_method_id_const,
 };

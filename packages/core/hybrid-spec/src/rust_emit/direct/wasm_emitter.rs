@@ -8,7 +8,7 @@
 
 use crate::naming::{rust_ident, to_pascal_case};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
-use crate::model::direct_model::{
+use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     mod_c_fn_name,
 };

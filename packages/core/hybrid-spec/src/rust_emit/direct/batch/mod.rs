@@ -4,8 +4,8 @@
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::HybridFileSpec;
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{fixed_wire_size, mod_schema_hash_const};
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{fixed_wire_size, mod_schema_hash_const};
 use crate::writer::CodeWriter;
 
 pub(crate) mod exec;
@@ -72,7 +72,7 @@ fn fixed_batch_op_size(
 
 fn emit_batch_op_closure(
     out: &mut CodeWriter,
-    bm: &crate::model::batch_model::DirectBatchMethodSpec<'_>,
+    bm: &crate::model::batch::DirectBatchMethodSpec<'_>,
     indent: &str,
 ) {
     writeln!(out, "{indent}nativeview_abi::codec::ByteSink::put_u16(_nv_w, {}u16)?;", bm.opcode);

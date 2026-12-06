@@ -24,7 +24,7 @@ use nativeview_view::{
 
 use crate::components::actions::{Button, ButtonSize, ButtonVariant};
 use crate::components::forms::Input;
-use crate::components::inputs::text_input::{AutofillHint, InputKind, InputMode, TextInput};
+use crate::components::inputs::text::{AutofillHint, InputKind, InputMode, TextInput};
 use crate::components::roles::error_text;
 use crate::form_draft::FormController;
 use crate::surface::{SurfaceStyleExt, TypedTextStyle};

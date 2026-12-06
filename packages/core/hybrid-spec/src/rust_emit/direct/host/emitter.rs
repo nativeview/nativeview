@@ -5,8 +5,8 @@
 
 use crate::naming::{rust_ident, to_pascal_case};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     mod_host_ops_name,
 };

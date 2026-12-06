@@ -14,12 +14,12 @@ import 'package:nativeview_linking_dart/nativeview_linking_dart.dart';
 import 'package:nativeview_secure_store_dart/nativeview_secure_store_dart.dart';
 import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as sys_env;
 
-import 'adapters/clipboard_adapter.dart';
+import 'adapters/clipboard.dart';
 import 'adapters/common.dart';
-import 'adapters/filesystem_adapter.dart';
-import 'adapters/haptics_adapter.dart';
-import 'adapters/linking_adapter.dart';
-import 'adapters/system_env_adapter.dart';
+import 'adapters/filesystem.dart';
+import 'adapters/haptics.dart';
+import 'adapters/linking.dart';
+import 'adapters/system_env.dart';
 import 'native_os_modules_ffi.dart';
 
 /// Lifecycle container wiring all 6 Direct-FFI OS module leaves into `libnv_runtime` v8.

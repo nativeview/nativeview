@@ -9,4 +9,4 @@ pub mod radio;
 pub mod range_slider;
 pub mod slider;
 pub mod slider_state;
-pub mod text_input;
+pub mod text;

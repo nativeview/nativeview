@@ -5,8 +5,8 @@
 //! - `export_<snake>_direct!` native + `wasm32` `nv_mod_<snake>_submit_batch` exports.
 
 use crate::naming::to_pascal_case;
-use crate::model::batch_model::DirectBatchSpec;
-use crate::model::direct_model::{DirectErrKind, mod_c_fn_name};
+use crate::model::batch::DirectBatchSpec;
+use crate::model::direct::{DirectErrKind, mod_c_fn_name};
 use crate::writer::CodeWriter;
 
 use super::super::super::GENERATED_ALLOW_ATTR;

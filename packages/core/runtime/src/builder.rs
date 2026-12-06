@@ -345,7 +345,7 @@ impl RuntimeBuilder {
         let frame_waker = tick_hooks.waker();
 
         SurfaceRuntime {
-            core: Arc::new(crate::surface_core::SurfaceRuntimeCore {
+            core: Arc::new(crate::control_block::SurfaceRuntimeCore {
                 surface_id: self.surface_id,
                 lock: SceneLock::new(),
                 wake,

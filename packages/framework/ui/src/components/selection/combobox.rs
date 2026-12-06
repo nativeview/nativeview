@@ -21,7 +21,7 @@ use nativeview_view::{
 pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
-use crate::components::inputs::text_input::TextInput;
+use crate::components::inputs::text::TextInput;
 use crate::components::interactive::{
     use_instance_id, with_input_states, with_pressable_states, InteractionProps,
 };

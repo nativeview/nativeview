@@ -19,7 +19,7 @@ const CPP_DRIVER: &str = include_str!("fixtures/fixed_array/driver.cpp");
 const SWIFT_MAIN: &str = include_str!("fixtures/fixed_array/main.swift");
 const DART_MAIN: &str = include_str!("fixtures/fixed_array/main.dart");
 const TS_MAIN: &str = include_str!("fixtures/fixed_array/main.ts");
-const EDGE_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.rs");
+const EDGE_SPEC: &str = include_str!("fixtures/hybrid_rust/edge.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nv_fixed_array_{tag}_{}", std::process::id()));

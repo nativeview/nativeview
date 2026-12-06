@@ -1,7 +1,7 @@
 /**
  * Direct-First Hybrid FFI TypeScript/WASM runtime prelude (`ModStatus`, `DirectError`, batch
  * support, and strict codec helpers). The per-instance wasm client runtime is `DirectWasmHost`
- * (`direct_wasm_host.ts`).
+ * (`direct_wasm.ts`).
  */
 import {
   NV_DIRECT_BATCH_MAX_BYTES,

@@ -18,7 +18,7 @@ pub mod table;
 pub mod virtual_list;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state, text_input,
+    actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state, text as text_input,
 };
 pub use selection::listbox;
 #[cfg(feature = "overlays")]

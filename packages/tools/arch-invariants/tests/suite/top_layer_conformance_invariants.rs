@@ -54,8 +54,8 @@ fn every_port_runs_the_generated_vectors() {
     let suites = [
         ("packages/core/host-cxx/tests/top_layer_policy.cpp", "top_layer_vectors::kPressVectors"),
         ("packages/core/host-cxx/tests/top_layer_policy.cpp", "top_layer_vectors::kCloseKeyVectors"),
-        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "topLayerPressVectors"),
-        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "closeKeyVectors"),
+        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicy.swift", "topLayerPressVectors"),
+        ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicy.swift", "closeKeyVectors"),
         ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.press()"),
         ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.closeKeys()"),
         ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "topLayerPressVectors"),

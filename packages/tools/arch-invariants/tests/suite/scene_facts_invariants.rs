@@ -131,7 +131,7 @@ fn scene_fact_guard_mutations() {
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/skia-desktop/src/window.rs"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NvSurface.kt"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/painters.dart"));
-    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NativeViewStandardSwift/Components.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/backends/apple/SceneFacts.generated.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/foo.generated.dart"));
     assert_eq!(
