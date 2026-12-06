@@ -2784,9 +2784,9 @@ dependencies = [
  "nativeview-abi",
  "nativeview-app-scene",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-interop",
  "nativeview-test-support",
- "wasm-bindgen",
 ]
 
 [[package]]

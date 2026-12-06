@@ -2,15 +2,14 @@
 
 Browser (`wasm32`) and SSR/headless leaf for `nativeview-app-scene` (`NV_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`).
 
-## Capability Detection
+## Layers
 
-- **Browser Extension (`chrome.action` / `browser.action` / popup context)**:
-  - `supports_anchored_flyout = true`, `supports_status_item_anchor = true`, `supports_app_badge = true`.
-  - `set_app_badge` forwards to `chrome.action.setBadgeText` (or `browser.action.setBadgeText`).
-  - Intrinsic popup sizing clamps root dimensions to the browser `800×600` extension popup ceiling.
-- **Document Picture-in-Picture (`window.documentPictureInPicture`)**:
-  - `supports_pip = true` only when `window.documentPictureInPicture.requestWindow` is present; returns `ServiceError::Unsupported` otherwise.
-- **Standard Web / PWA**:
-  - `supports_accessory_mode = false`, `supports_status_item_anchor = false`, `supports_multi_surface = true` (`window.open` with explicit popup-blocker error reporting), `supports_anchored_flyout = true` (in-document DOM `[popover]` / `DocumentHost`), `supports_app_badge` via `navigator.setAppBadge` / `clearAppBadge`, and `list_displays` from `window.screen` + `visualViewport` + `devicePixelRatio`.
-- **SSR / headless non-`wasm32`**:
-  - Zero panics, all-`false` capabilities, and `ServiceError::Unsupported` on browser-backed operations.
+- **`WebAppScene`** (Rust, every target): the surface state machine (`WindowManager`, singletons, close veto, toggle debounce, flyout placement, `800×600` extension popup clamping) behind the shared `validate_*` contract. It drives a browser realization implementing the spec's own `spec::AppSceneBackend`.
+- **Browser realization** (`wasm32`): the generated `export_app_scene_web_host!` binding (ADR-018) over the `// @ts-check` host [`js/host.js`](js/host.js), installed once per wasm instance when the first `WebAppScene` is built. The host names the surfaces it realizes and reports browser-side closes (`beforeunload`, PiP `pagehide` / rejected `requestWindow`, popover light dismiss) through `surfaceLifecycle`, which `WebAppScene::browser_event_sink` routes to the owning scene.
+- **`HeadlessBrowser`** (SSR, native tests, `WebAppScene::headless`): all-`false` capabilities, `Unsupported`, zero panics.
+
+## Capability Detection (in `js/host.js`)
+
+- **Browser Extension (`chrome.action` / `browser.action` / popup context)**: anchored flyouts, status-item anchor and badge (`action.setBadgeText`); a status-item flyout is the popup document itself, resized to its clamped bounds.
+- **Document Picture-in-Picture**: `supports_pip` only when `window.documentPictureInPicture.requestWindow` exists; `Unsupported` otherwise.
+- **Standard Web / PWA**: no accessory presence, no status-item anchor, `window.open` windows (`PermissionDenied` when the popup blocker refuses), DOM `[popover]` flyouts, `navigator.setAppBadge` / `clearAppBadge` (numeric when the label is an integer up to `Number.MAX_SAFE_INTEGER`), and `list_displays` from `visualViewport`, else the available screen area.

@@ -85,4 +85,5 @@ const rows = [
   ['7-field struct: hand-flattened slice', perCall(m.flat_theme_loop)],
 ];
 for (const [k, v] of rows) console.log(`BENCH ${k}: ${v.toFixed(1)} ns/call`);
+await (await import('./app_scene.mjs')).runAppScene(m, ok);
 console.log(process.exitCode ? 'E2E_FAIL' : 'E2E_OK');

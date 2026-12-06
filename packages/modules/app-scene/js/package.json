@@ -1,7 +1,7 @@
 {
   "name": "@nativeview/app-scene",
   "version": "0.1.0-rc.1",
-  "description": "NativeView App Scene browser/WASM Direct-FFI (0x001A) TypeScript bindings backed by @nativeview/host.",
+  "description": "NativeView App Scene (0x001A) browser host: generated host-implementer types (HybridAppSceneHost, CreateAppSceneHost) and the checked createAppSceneHost realization, backed by @nativeview/host.",
   "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
@@ -22,6 +22,10 @@
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
     }
   },
   "files": [

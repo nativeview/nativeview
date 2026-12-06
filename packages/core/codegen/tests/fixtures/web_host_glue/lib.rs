@@ -5,6 +5,8 @@ use nativeview_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend};
 use nativeview_system_env::spec::{SystemEnvBackend, decode_system_env_theme_changed};
 use wasm_bindgen::prelude::*;
 
+mod app_scene;
+
 nativeview_clipboard::export_clipboard_web_host!(
     nativeview_clipboard::spec,
     "/clipboard_host.js",

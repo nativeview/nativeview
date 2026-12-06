@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## App-Scene Web Leaf on the Generated Host Binding (ADR-018)
+
+- **Layering**: `WebAppScene` keeps the platform-neutral state machine in Rust (`WindowManager`, singletons, close veto, toggle debounce, flyout placement, `800×600` extension popup clamping, shared `validate_*`). Its browser realization is the spec's own `spec::AppSceneBackend`: the generated `export_app_scene_web_host!` binding over the `// @ts-check` `web/js/host.js` on `wasm32` (installed once per wasm instance when the first scene is built), `HeadlessBrowser` elsewhere. The host names the surfaces it realizes, keeps their spec (title, bounds, `initial_props`) to realize them again after hibernation, and reports browser-side closes through `surfaceLifecycle` into `WebAppScene::browser_event_sink`, which routes them to the owning scene.
+- **Deleted**: `wasm.rs` (≈330 lines of `inline_js` plus externs, the forgotten close-callback closure, the global `__nvAppSceneHandles` map), the `WebSceneDriver` trait and `HeadlessWebSceneDriver`, the `WEB_CAP_*` bit protocol, `WebEnvironmentCaps`, magic `-1/-2/-3` return codes, `display_info_from_web_metrics` / `parse_navigator_badge_count` (now in the host), instance ids, and the per-operation capability probe.
+- **Fixed**: a browser-closed window now also closes the browser side of the flyouts anchored in it (they stayed in the DOM); capabilities are probed once instead of on every operation; title / bounds changes of a hibernated surface are kept for its next realization.
+- **Tests**: native state-machine tests over a mock browser (routing, hibernate, cascades, unknown ids, id reuse); `hybrid_web_host_glue` runs the shipped host under `WebAppScene` on a fake DOM, including a second wasm instance in an extension popup and the kept `initial_props` copy.
+
+---
+
 ## Web Host Bindings: Fan-Out Events, Rust Contracts, Extra Modules, Config, Host Runtime (ADR-018)
 
 - **Bytes stay copies** (B1): host extern blocks and struct constructors use `wasm-bindgen`'s `slice = copy` for `&[u8]`, which also drops the extra `Uint8Array::from` crossing. Fixture: bytes a host keeps survive Rust overwriting them.
