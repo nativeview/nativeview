@@ -165,6 +165,9 @@ pub(crate) struct DomShadow {
     aria_free: Vec<u32>,
     /// `data-nv-html-hash` of adopted SSR plugin inner HTML no plugin has claimed yet.
     ssr_inner: HashMap<NodeId, u64>,
+    /// The class list last written onto custom elements (their own code adds tokens of its own,
+    /// so the core applies token diffs there instead of replacing the attribute).
+    class_text: HashMap<NodeId, String>,
     /// Nodes whose plugin released a core-owned attribute name: the core writes it again.
     resync: Vec<NodeId>,
 }
@@ -237,8 +240,9 @@ impl DomShadow {
 
     /// `id` got a fresh element (`tag`) carrying only `data-nv-id`.
     pub(crate) fn created(&mut self, id: NodeId, tag: TagKey) {
+        let aria = self.row(id).aria;
+        self.class_text.remove(&id);
         let row = self.row(id);
-        let aria = row.aria;
         *row = Row {
             tag,
             class: ABSENT,
@@ -263,6 +267,7 @@ impl DomShadow {
     #[cfg(any(feature = "hydrate", test))]
     pub(crate) fn adopted(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
         *self.row(id) = Row { tag, ..Row::unknown(id) };
+        self.class_text.remove(&id);
         self.reset_aria(id, UNKNOWN);
         match ssr_inner_hash {
             Some(h) => self.ssr_inner.insert(id, h),
@@ -270,7 +275,13 @@ impl DomShadow {
         };
     }
 
+    /// Records `classes` as the class list written onto `id`'s custom element; the previous one.
+    pub(crate) fn swap_class_text(&mut self, id: NodeId, classes: &str) -> Option<String> {
+        self.class_text.insert(id, classes.to_owned())
+    }
+
     pub(crate) fn removed(&mut self, id: NodeId) {
+        self.class_text.remove(&id);
         if self.get(id).is_some() {
             let idx = id.index();
             self.free_aria(idx);

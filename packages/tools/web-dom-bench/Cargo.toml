@@ -25,7 +25,7 @@ nativeview-web-html = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "DomParser", "Element", "HtmlCollection", "HtmlElement", "Node", "NodeList", "SupportedType", "Window"] }
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "DomParser", "DomTokenList", "Element", "HtmlCollection", "HtmlElement", "Node", "NodeList", "SupportedType", "Window"] }
 
 [lints]
 workspace = true

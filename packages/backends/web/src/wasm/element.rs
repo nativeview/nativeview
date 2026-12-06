@@ -185,12 +185,20 @@ impl WebBackend {
         inline.push_str(&resolved.inline_fallback);
         // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
-        match self.renderer.dom_shadow.class(id, &resolved.classes) {
-            AttrWrite::Keep => {}
-            AttrWrite::Set => {
+        let write = self.renderer.dom_shadow.class(id, &resolved.classes);
+        // A custom element's own code adds class tokens of its own (`hydrated`, state classes):
+        // there the core adds and removes only its own tokens.
+        let custom = tag.contains('-');
+        let prev = (custom && write != AttrWrite::Keep)
+            .then(|| self.renderer.dom_shadow.swap_class_text(id, &resolved.classes))
+            .flatten();
+        match (write, prev) {
+            (AttrWrite::Keep, _) => {}
+            (_, Some(prev)) => apply_class_diff(el, &prev, &resolved.classes),
+            (AttrWrite::Set, None) => {
                 let _ = el.set_attribute("class", &resolved.classes);
             }
-            AttrWrite::Remove => {
+            (AttrWrite::Remove, None) => {
                 let _ = el.remove_attribute("class");
             }
         }
@@ -262,6 +270,17 @@ impl WebBackend {
         self.sync_requested_scroll(store, id, el, true);
         self.sync_own_text_node(store, id, el, tag);
         defer_tabindex && store.has::<Interaction>(id)
+    }
+}
+
+/// Applies the token difference between the class lists `prev` and `next` (`classList`).
+fn apply_class_diff(el: &web_sys::Element, prev: &str, next: &str) {
+    let list = el.class_list();
+    for token in prev.split_ascii_whitespace().filter(|t| !next.split_ascii_whitespace().any(|n| n == *t)) {
+        let _ = list.remove_1(token);
+    }
+    for token in next.split_ascii_whitespace().filter(|t| !prev.split_ascii_whitespace().any(|p| p == *t)) {
+        let _ = list.add_1(token);
     }
 }
 

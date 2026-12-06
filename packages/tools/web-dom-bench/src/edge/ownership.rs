@@ -74,3 +74,30 @@ pub(super) fn plugin_attribute_ownership() -> Probe {
     expect(&live, n, "slot", Some("core-slot-2"))?;
     expect(&live, n, "tabindex", Some("2"))
 }
+
+/// A custom element's own code adds class tokens (`hydrated`, state classes): the core swaps only
+/// its own tokens on a class change instead of replacing the attribute.
+pub(super) fn custom_element_class_tokens() -> Probe {
+    use nativeview_store::Rgba;
+    use nativeview_tables::tables::Visual;
+    let mut live = Live::mount()?;
+    let n = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<WebElement>(id).tag("x-chip");
+        tx.edit::<Visual>(id).background(Rgba::rgb(1, 1, 1));
+    })?[0];
+    let el = live.el(n)?;
+    let _ = el.class_list().add_1("hydrated");
+    let tokens = |el: &web_sys::Element| el.get_attribute("class").unwrap_or_default();
+    let before = tokens(&el);
+    live.commit_unchecked(|tx| {
+        tx.edit::<Visual>(n).background(Rgba::rgb(2, 2, 2));
+    })?;
+    let after = tokens(&el);
+    check(after.split_ascii_whitespace().any(|t| t == "hydrated"), || format!("foreign token wiped: {before:?} -> {after:?}"))?;
+    check(after != before, || format!("core class tokens did not change: {after:?}"))?;
+    // Without the foreign token the element matches the SSR rendering exactly.
+    let _ = el.class_list().remove_1("hydrated");
+    live.commit(|tx| {
+        tx.edit::<Visual>(n).background(Rgba::rgb(3, 3, 3));
+    })
+}

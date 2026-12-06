@@ -70,6 +70,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web Live DOM Sync: Review Fixes (ownership, canvas lock, text handles, SSR oracle)
+
+- **Ownership (ADR-019)**: names a plugin wrote are the plugin's in the live DOM and SSR (case-insensitive); released names return to the core in the same commit. Custom elements get class token diffs (`classList`), so their own tokens survive. Module systems may not write core-owned element state ([INV:web-plugin-dom-ownership]); the canvas auto-size lock moved from CSSOM + DOM attributes into Rust and `write_inline_css` (it was lost on any core style write at devicePixelRatio 2).
+- **Shadow**: per-backend random key seed, namespace in tag keys, per-attribute ARIA keys, `class` removed when empty, SSR inner-HTML hash in a side map. Own text nodes are held as handles (no `firstChild` guessing; a detached node is replaced on the next change). A text-only lane skips class / style / attribute / ARIA work for nodes whose only change is `TextContent`.
+- **Guard**: `[INV:web-no-dom-readback]` scans all of `backends/web/src` and `modules/*/web/src` (method, UFCS, macro arguments, `inline_js`) with reasoned allowlists; the overlay anchor fallback and webview iframes now keep their state in Rust.
+- **Verification**: `web-dom-bench --check` compares the whole mounted tree with `render_ssr` of the same store after every edge-case step (16 cases incl. interaction attributes, composite then full sync, retags, plugin ownership, canvas lock, custom element classes) and every bench scenario; it runs in `.pi/land.json` (also `modules/*/web`) and the `web-e2e` suite.
+- **Numbers** (10k rows, load ~50, wasm-bench, commit / commit+layout ms, vs the build before the review fixes): text-all 15.8 / 47.1 -> 11.4 / 41.1 (JS calls 12.5k -> 10.0k); class-all 10.2 / 21.3 -> 11.7 / 22.9; aria-all 13.7 -> 15.1; mount 52.9 -> 61.5. Versus before `DomShadow` (first entry below): text-all 100 / 136 -> 11.4 / 41.1, class-all 94.4 / 106 -> 11.7 / 22.9, aria-all 99.5 -> 15.1, mount 296 -> 61.5. Class diffs everywhere were measured and rejected (class-all 11.8 -> 18.6 ms, 3x calls); they apply to custom elements only.
+
+---
+
 ## Web Live DOM Sync Without Read-Back (`DomShadow`, [INV:web-no-dom-readback])
 
 - **Problem (measured)**: every touched node re-synced ~20 attributes and its text: 25 `hasAttribute` (ARIA cleanup + `autofocus`), 11 unconditional `removeAttribute`, `getAttribute` read-backs of `class` / ARIA / `href` / `tabindex`, `tagName`, `classList.contains`, `textContent` / `nodeValue`: ~47 JS calls, 42 wasm -> JS string decodes and 4 JS -> wasm string copies per node, whatever changed. An empty commit still ran focus recovery (`activeElement`, `tagName`).
