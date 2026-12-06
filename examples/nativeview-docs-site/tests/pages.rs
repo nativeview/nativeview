@@ -731,3 +731,64 @@ fn docs_host_preserves_binary_fetched_search_index_across_remounts_and_marks_ext
         .unwrap_or(0);
     assert!(hits > 0, "expected cached binary search hits after remount");
 }
+
+#[test]
+fn all_rendered_internal_hrefs_resolve_to_valid_routes() {
+    use std::collections::BTreeSet;
+
+    let site = embedded_compiled_site();
+    let cfg = nativeview_docs_site::nv_docs_site_config("");
+
+    let mut valid_routes = BTreeSet::new();
+    for meta in nativeview_docs_site::CUSTOM_ROUTES {
+        valid_routes.insert(meta.route.to_string());
+    }
+    for page in &site.pages {
+        valid_routes.insert(cfg.docs_route_for_content(&page.route).as_str().to_string());
+    }
+
+    let mut routes_to_check: Vec<String> = nativeview_docs_site::CUSTOM_ROUTES
+        .iter()
+        .map(|m| m.route.to_string())
+        .collect();
+    for page in &site.pages {
+        routes_to_check.push(cfg.docs_route_for_content(&page.route).as_str().to_string());
+    }
+
+    let mut broken = Vec::new();
+    for route in &routes_to_check {
+        let ssr = render_nv_docs_ssr(route, "", DocsViewport::desktop_default())
+            .unwrap_or_else(|e| panic!("SSR failed for {route}: {e}"));
+        let mut rest = ssr.html.as_str();
+        while let Some(pos) = rest.find("href=\"") {
+            let after = &rest[pos + 6..];
+            let Some(end) = after.find('"') else { break };
+            let href = &after[..end];
+            rest = &after[end + 1..];
+
+            if href.is_empty()
+                || href.starts_with('#')
+                || href.starts_with("http://")
+                || href.starts_with("https://")
+                || href.starts_with("mailto:")
+            {
+                continue;
+            }
+            let path = href.split_once('#').map_or(href, |(p, _)| p);
+            let norm = if path == "/" {
+                "/"
+            } else {
+                path.trim_end_matches('/')
+            };
+            if !valid_routes.contains(norm) {
+                broken.push(format!("{route} -> href=\"{href}\" (normalized \"{norm}\")"));
+            }
+        }
+    }
+
+    assert!(
+        broken.is_empty(),
+        "found broken internal href(s) across rendered SSR pages:\n{}",
+        broken.join("\n")
+    );
+}

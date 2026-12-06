@@ -67,7 +67,7 @@ pub(crate) enum DocsAction {
         /// Canonical public site origin + base URL used in sitemap.xml and OpenGraph tags.
         #[arg(
             long,
-            default_value = "https://nativeview.github.io/nativeview"
+            default_value = "https://nativeview.org"
         )]
         site_url: String,
         /// Skip compiling the wasm32 progressive hydration bundle (emit static SSR HTML/CSS only).

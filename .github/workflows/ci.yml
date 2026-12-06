@@ -176,10 +176,10 @@ jobs:
           cargo run --locked -p nativeview-cli -- docs build \
             --content docs/content \
             --out dist/docs \
-            --base-path /nativeview \
-            --site-url https://nativeview.github.io/nativeview \
+            --base-path "" \
+            --site-url https://nativeview.org \
             --web-shell-dist hosts/web-shell
-          node examples/nativeview-docs-site/e2e/run.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nv-landing-shots
+          node examples/nativeview-docs-site/e2e/run.mjs dist/docs --shots-dir /tmp/nv-landing-shots
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
         run: |

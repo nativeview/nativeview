@@ -23,7 +23,7 @@ pub(crate) enum DocsSiteAction {
         out: PathBuf,
         #[arg(long, default_value = "")]
         base_path: String,
-        #[arg(long, default_value = "https://nativeview.github.io/nativeview")]
+        #[arg(long, default_value = "https://nativeview.org")]
         site_url: String,
         #[arg(long, default_value_t = false)]
         skip_wasm: bool,

@@ -118,8 +118,8 @@ jobs:
           cargo run --locked -p nativeview-cli -- docs build \
             --content docs/content \
             --out dist/docs \
-            --base-path /nativeview \
-            --site-url https://nativeview.github.io/nativeview \
+            --base-path "" \
+            --site-url https://nativeview.org \
             --web-shell-dist hosts/web-shell
 
       - name: Configure GitHub Pages

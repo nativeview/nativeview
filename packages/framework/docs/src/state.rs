@@ -161,7 +161,7 @@ impl DocsAppState {
         let appearance = system_appearance(&host_services, config.default_dark);
         let text_scale = host_services
             .system_env()
-            .and_then(|env| env.get_theme().ok())
+            .and_then(|env| env.theme_snapshot().ok())
             .map(|snap| snap.font_scale())
             .unwrap_or(1.0);
         let search_index = Arc::new(site.search_index.clone());

@@ -10,17 +10,13 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv, NvModStatus};
 use nativeview_abi::SurfaceId;
 #[cfg(not(target_arch = "wasm32"))]
-use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_clipboard::DirectClipboardClient;
-use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, ClipboardService, MemoryClipboard};
+use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, DirectClipboardClient};
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_docs::{
     DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource,
     ThemeModeCell, create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
 use nativeview_view::ReactiveSurface;
-#[cfg(not(target_arch = "wasm32"))]
-use nativeview_host_services::ServiceError;
 use nativeview_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
 use nativeview_host_services::TypedEventBus;

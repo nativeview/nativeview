@@ -217,9 +217,9 @@ pub(crate) fn SiteFooter() -> impl View {
             "Hosts (All 12)",
             &[
                 ("Platform Matrix", "/docs/hosts/overview", false),
-                ("Apple AppKit & UIKit", "/docs/hosts/apple-macos-ios", false),
-                ("Windows RNW & D2D", "/docs/hosts/windows", false),
-                ("Web WASM & SSR", "/docs/hosts/web-wasm", false),
+                ("Apple AppKit & UIKit", "/docs/hosts/apple-ios-macos", false),
+                ("Windows RNW & D2D", "/docs/hosts/windows-rnw", false),
+                ("Web WASM & SSR", "/docs/hosts/web-wasm-ssr", false),
             ],
         ),
         (
