@@ -14,6 +14,7 @@ pub mod publish_closure;
 pub mod purity;
 pub mod table_values;
 pub mod theme;
+pub mod zero_python;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,7 +53,6 @@ const PERSONAL_SCAN_EXTS: &[&str] = &[
     ".c",
     ".mm",
     ".sh",
-    ".py",
     ".toml",
     ".json",
     ".yml",

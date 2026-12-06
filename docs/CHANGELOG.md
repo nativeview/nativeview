@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Zero Python + Land / `test_changed` Instead of the Quick Gate ([INV:zero-python])
+
+- **Rust repository tool** `packages/tools/repo-tools` (`nv-repo`, `cargo repo`): release tooling (version parity / bump, Homebrew, SwiftPM mirror, SDK staging, npm / pub / crates helpers), worktree target seeding, wasm function sorting, the WASI P2 `wasmtime serve` E2E and the build-root `flock`; `release.yml` builds it once and shares it (`.github/actions/repo-tools`), `jq` replaces inline JSON parsing. `cargo nv serve` replaces `python3 -m http.server`.
+- **Deleted**: every `.py` file (one-shot research / rename scripts, release scripts, `check_affected.py`, `worktree_seed.py`, `wasip2_serve_e2e.py`, `wasm-sort-funcs.py`, `scripts/tests/*.py`), the dead `verify_npm_tarballs.sh`, `land-guards`, the `--quick` gate, its diff-based suite selection and the stage cache (`check-cache.sh`).
+- **Landing**: commit, `land` (rebase + push), `test_changed` (`.pi/land.json` rules: owning crates via `scripts/test-crates.sh`, arch guards, codegen parity, ast-grep, host runtimes and platform suites via `scripts/check-all.sh --only <id>`); CI runs the full suite on every push.
+- **Fixes found on the way**: the SDK manifest stamped `abi_version` 32 (regex read the `u32` type), the fallback a stale 15.
+- **Tests**: the Python suites are ported to Rust integration tests in `nativeview-repo-tools` (release, publish, seed, `check-select.sh` lane / `kill_tree` / `--only`, `cmake-configure.sh`, `host-runtimes.sh`, land rules); `hygiene::zero_python` enforces the invariant.
+
+---
+
 ## Old Local Branches Retired: ux-phase0 Pass-2 Port (unverified)
 
 - **Source**: 21 local-only `t3/*` branches audited against `main` and deleted locally (kept on `origin/backup/t3/*`). 18 were fully on `main` under other SHAs or obsolete (Dioxus / `rsx!`, `nve-*`, `cxx/nve-fabric-bridge`); research branches stay cited from `docs/research/wasm-size/`.

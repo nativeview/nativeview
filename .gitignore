@@ -1,7 +1,6 @@
 # Build artifacts
-# Gradle project caches and Python bytecode, wherever a build or test leaves them.
+# Gradle project caches, wherever a build or test leaves them.
 .gradle/
-__pycache__/
 /target
 /build
 /cxx/build

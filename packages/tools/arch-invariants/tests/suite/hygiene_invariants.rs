@@ -116,6 +116,15 @@ fn island_vocabulary_is_single_sourced() {
     );
 }
 
+/// Enforces [INV:zero-python].
+#[test]
+fn zero_python_sources_or_invocations() {
+    assert_no_violations(
+        "Zero tracked Python sources and zero Python interpreter invocations (scripts, CI, docs)",
+        &hygiene::zero_python::check_zero_python(repo_index()),
+    );
+}
+
 /// Enforces [INV:zero-fnv1a].
 #[test]
 fn active_hot_path_utf8_alloc_guards_and_zero_fnv1a_repo_wide() {

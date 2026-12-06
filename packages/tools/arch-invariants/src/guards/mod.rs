@@ -128,6 +128,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx host_runtimes::check_in_place_validators,
     idx hygiene::hot_path::check_hot_path_perf_and_utf8,
     idx hygiene::hot_path::check_zero_fnv1a_repo_wide,
+    idx hygiene::zero_python::check_zero_python,
     idx hygiene::hot_path::check_zero_per_node_downcast_ref,
     idx hygiene::hot_path::check_zero_overhead_component_dispatch,
     idx hygiene::check_backlog_open_only,
