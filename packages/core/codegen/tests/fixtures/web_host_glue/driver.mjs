@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 const listeners = {};
+const listenerCount = () => Object.values(listeners).filter((f) => f !== undefined).length;
 let systemText = 'from-system';
 let readMode = 'ok';
-globalThis.window = { addEventListener: (t, f) => { listeners[t] = f; }, getSelection: () => '' };
+globalThis.window = {
+  addEventListener: (t, f) => { listeners[t] = f; },
+  removeEventListener: (t, f) => { if (listeners[t] === f) listeners[t] = undefined; },
+  getSelection: () => 'selected-text',
+};
 globalThis.document = { activeElement: null };
 globalThis.HTMLInputElement = class {}; globalThis.HTMLTextAreaElement = class {};
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: {
@@ -49,6 +54,10 @@ ok(m.env_theme() === 'Err(Codec)', 'bad enum -> Codec: ' + m.env_theme());
 env.setTheme({ colorScheme: 1, contrast: 0, reducedMotion: false, reducedTransparency: false, accentRgba: -1, fontScaleX1000: 0, scaleFactorX100: 0 });
 ok(m.env_theme() === 'Err(Codec)', 'u32 range -> Codec');
 console.log(m.take_log().join('\n'));
+// ---- lifecycle coverage (before anything installs the probe host) ----
+ok(m.probe_lazy() === 'Ok(true)', 'lazy host creation on first use');
+ok(globalThis.__nvProbe.events.changed(5n, 1) === globalThis.__nvProbe.status.Unsupported, 'lazy evented host: events reach no sink (Unsupported), never a dangling one');
+
 // ---- review hardening ----
 ok(m.probe_keep_then_overwrite() === 'Ok(10)', 'host-kept bytes are a copy: ' + m.probe_keep_then_overwrite());
 ok(m.probe_volume(0.1) === 'Ok(0.1)', 'f32 0.1 round-trips: ' + m.probe_volume(0.1));
@@ -67,6 +76,34 @@ ok(m.faulty_ping() === 'Err(Unsupported)', 'throwing factory -> its code, no unw
 ok(m.batch_total() === 'Ok(())|Ok(42)', 'batchable host executes per op: ' + m.batch_total());
 const evLog = m.take_log().join('|');
 ok(evLog.includes('event 1'), 'surface event recorded: ' + evLog);
+
+// ---- clipboard listeners and dispose ----
+listeners.copy({ clipboardData: { getData: () => 'copied' } });
+ok(m.clip_read() === 'Ok(Some("copied"))', 'copy listener updates the shadow');
+listeners.cut({ clipboardData: null });
+ok(m.clip_read() === 'Ok(Some("selected-text"))', 'cut without clipboardData falls back to the selection');
+listeners.paste({ clipboardData: { getData: () => { throw new Error('boom'); } } });
+ok(m.clip_read() === 'Ok(Some("selected-text"))', 'a throwing listener never escapes');
+const before = listenerCount();
+ok(m.clip_reinstall() === 0 && listenerCount() === before, 're-install disposes the old host: listener count back to baseline');
+
+// ---- install during a call / from a factory ----
+globalThis.__nvProbeReinstall = () => m.probe_reinstall();
+ok(m.probe_reinstall_inside() === 'Ok(-8)', 'install during a host call is refused with InternalError: ' + m.probe_reinstall_inside());
+globalThis.__nvNestedInstall = () => m.nested_install();
+ok(m.nested_install() === 0 && globalThis.__nvNestedInner === -8, 'install from inside the factory is refused, the outer succeeds');
+ok(m.nested_ping() === 'Ok(true)', 'nested host usable');
+
+// ---- Rust -> JS structs / Vec / Option / u64, async struct result, surface teardown ----
+ok(m.probe_echo_mix() === `Ok("n:2|1,2,3|null|bigint:${2n ** 64n - 1n}")`, 'Rust -> JS mix: ' + m.probe_echo_mix());
+m.probe_slow(true);
+await tick();
+m.probe_slow(false);
+ok(m.pending() === 1, 'unsettled request pending');
+m.probe_teardown();
+ok(m.pending() === 0, 'surface teardown cancels the surface pending request');
+const slowLog = m.take_log().join('|');
+ok(slowLog.includes('slow Ok(ProbeConfig { name: "late", scale: 9 })') && slowLog.includes('slow Err(Cancelled)'), 'async struct result + teardown cancel: ' + slowLog);
 
 globalThis.__nvLocaleFail = false;
 m.clip_write('x');

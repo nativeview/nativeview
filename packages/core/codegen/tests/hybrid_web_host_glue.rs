@@ -22,8 +22,8 @@ const LIB_RS: &str = include_str!("fixtures/web_host_glue/lib.rs");
 const SYSTEM_ENV_HOST_JS: &str = include_str!("fixtures/web_host_glue/system_env_host.js");
 const DRIVER_MJS: &str = include_str!("fixtures/web_host_glue/driver.mjs");
 const FIXTURE_SPEC_RS: &str = include_str!("fixtures/web_host_glue/spec.rs");
-const FIXTURE_HOST_JS: &str = include_str!("fixtures/web_host_glue/fixture_host.js");
-const FIXTURE_EXTRA_JS: &str = include_str!("fixtures/web_host_glue/fixture_extra.js");
+const FIXTURE_HOST_JS: &str = include_str!("fixtures/web_host_glue/probe.js");
+const FIXTURE_EXTRA_JS: &str = include_str!("fixtures/web_host_glue/extra.js");
 const APP_SCENE_RS: &str = include_str!("fixtures/web_host_glue/app_scene.rs");
 const APP_SCENE_MJS: &str = include_str!("fixtures/web_host_glue/app_scene.mjs");
 
@@ -85,8 +85,8 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
     )
     .expect("write fixture Cargo.toml");
     std::fs::write(dir.join("fixture/src/lib.rs"), FIXTURE_SPEC_RS).expect("write fixture spec");
-    std::fs::write(dir.join("fixture_host.js"), FIXTURE_HOST_JS).expect("write fixture host");
-    std::fs::write(dir.join("fixture_extra.js"), FIXTURE_EXTRA_JS).expect("write fixture extra module");
+    std::fs::write(dir.join("probe.js"), FIXTURE_HOST_JS).expect("write fixture host");
+    std::fs::write(dir.join("extra.js"), FIXTURE_EXTRA_JS).expect("write fixture extra module");
     std::fs::copy(
         root.join("packages/modules/clipboard/web/js/host.js"),
         dir.join("clipboard_host.js"),
@@ -114,7 +114,7 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
         "wasm-bindgen",
     );
     assert_snippet(&dir.join("pkg/snippets"), "clipboard_host.js");
-    assert_snippet(&dir.join("pkg/snippets"), "fixture_extra.js");
+    assert_snippet(&dir.join("pkg/snippets"), "extra.js");
 
     let out = Command::new("node").arg(dir.join("driver.mjs")).output().expect("run node");
     let stdout = String::from_utf8_lossy(&out.stdout);

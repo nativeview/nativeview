@@ -53,10 +53,17 @@ fn classify(module: &Path, snake_names: &[String]) -> Result<WebLeaf, String> {
                 .flatten()
                 .filter(|e| e.file_name() == "host.js")
                 .any(|e| std::fs::read_to_string(e.path()).is_ok_and(|s| s.starts_with("// @ts-check")));
-            if checked {
+            if !checked {
+                return Err(format!("{}: generated binding without a `// @ts-check` web/js/host.js", module.display()));
+            }
+            let dead = dead_browser_deps(module, &files)?;
+            if dead.is_empty() {
                 Ok(WebLeaf::Generated)
             } else {
-                Err(format!("{}: generated binding without a `// @ts-check` web/js/host.js", module.display()))
+                Err(format!(
+                    "{}: migrated leaf still depends on {dead:?} that no source uses; the generated binding reaches the browser through nativeview-hybrid-web",
+                    module.display()
+                ))
             }
         }
         (true, false) => Err(format!(
@@ -66,6 +73,25 @@ fn classify(module: &Path, snake_names: &[String]) -> Result<WebLeaf, String> {
         (false, true) => Ok(WebLeaf::PureRust),
         (false, false) => Ok(WebLeaf::HandWritten(hand_written)),
     }
+}
+
+/// Browser binding crates in `web/Cargo.toml` that no `web/src` file uses directly (a leaf with its
+/// own rendering part, such as a `WebTableSystem`, keeps them legitimately).
+fn dead_browser_deps(module: &Path, files: &[PathBuf]) -> Result<Vec<&'static str>, String> {
+    let manifest = std::fs::read_to_string(module.join("web/Cargo.toml")).map_err(|e| e.to_string())?;
+    let mut sources = String::new();
+    for f in files {
+        sources.push_str(&std::fs::read_to_string(f).map_err(|e| e.to_string())?);
+    }
+    Ok([("wasm-bindgen", "wasm_bindgen"), ("web-sys", "web_sys"), ("js-sys", "js_sys")]
+        .into_iter()
+        .filter(|(dep, path)| {
+            manifest.lines().any(|l| l.trim_start().starts_with(&format!("{dep} ")) || l.trim_start().starts_with(&format!("{dep}=")))
+                && !sources.contains(&format!("{path}::"))
+                && !sources.contains(&format!("use {path}"))
+        })
+        .map(|(dep, _)| dep)
+        .collect())
 }
 
 /// Snake-case names of the `impl = "host"` modules a spec declares.
@@ -131,6 +157,9 @@ fn web_leaf_classifier_detects_hand_written_glue() {
     std::fs::write(&lib, "nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, \"/js/host.js\");\n").unwrap();
     assert!(classify(&dir, &names).is_err(), "generated binding needs a checked host module");
     std::fs::write(dir.join("web/js/host.js"), "// @ts-check\nexport const createClipboardHost = () => ({});\n").unwrap();
+    std::fs::write(dir.join("web/Cargo.toml"), "[dependencies]\nwasm-bindgen = { workspace = true }\n").unwrap();
+    assert!(classify(&dir, &names).is_err(), "a migrated leaf may not keep an unused wasm-bindgen dependency");
+    std::fs::write(dir.join("web/Cargo.toml"), "[dependencies]\nnativeview-hybrid-web = { workspace = true }\n").unwrap();
     assert_eq!(classify(&dir, &names), Ok(WebLeaf::Generated));
     std::fs::write(dir.join("web/src/extra.rs"), "#[wasm_bindgen(module = \"/x.js\")]\nextern \"C\" { fn g(); }\n").unwrap();
     assert!(classify(&dir, &names).is_err(), "mixing generated and hand-written glue is rejected");

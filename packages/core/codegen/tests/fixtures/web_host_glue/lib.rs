@@ -15,8 +15,8 @@ nativeview_clipboard::export_clipboard_web_host!(
 nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, "/system_env_host.js");
 glue_fixture::export_probe_web_host!(
     glue_fixture::spec,
-    "/fixture_host.js",
-    files = ["/fixture_extra.js"],
+    "/probe.js",
+    files = ["/extra.js"],
     contract = crate::ProbeContract,
     config = glue_fixture::ProbeConfig { name: "cfg".to_owned(), scale: 3 }
 );
@@ -36,8 +36,9 @@ thread_local! {
 fn recording_sink() -> NvDirectEventSink {
     NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }
 }
-glue_fixture::export_faulty_web_host!(glue_fixture::spec, "/fixture_host.js");
-glue_fixture::export_batcher_web_host!(glue_fixture::spec, "/fixture_host.js");
+glue_fixture::export_faulty_web_host!(glue_fixture::spec, "/probe.js");
+glue_fixture::export_nested_web_host!(glue_fixture::spec, "/probe.js");
+glue_fixture::export_batcher_web_host!(glue_fixture::spec, "/probe.js");
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -214,4 +215,55 @@ pub fn batch_total() -> String {
     let bytes = b.batch_bytes().expect("batch bytes").to_vec();
     let run = WebBatcherHost.execute_batch(&bytes);
     format!("{run:?}|{:?}", WebBatcherHost.total())
+}
+
+// ---- lifecycle coverage ----
+
+/// Lazily creates the probe host (no subscriber yet): its events object reaches no sink.
+#[wasm_bindgen]
+pub fn probe_lazy() -> String {
+    format!("{:?}", glue_fixture::ProbeBackend::flag(&WebProbeHost, surface()))
+}
+
+#[wasm_bindgen]
+pub fn probe_echo_mix() -> String {
+    let cfg = glue_fixture::ProbeConfig { name: "n".to_owned(), scale: 2 };
+    format!("{:?}", glue_fixture::ProbeBackend::echo_mix(&WebProbeHost, surface(), cfg, vec![1, 2, 3], None, u64::MAX))
+}
+
+/// A host method that calls `install()` while the host call is running.
+#[wasm_bindgen]
+pub fn probe_reinstall_inside() -> String {
+    format!("{:?}", glue_fixture::ProbeBackend::reinstall_inside(&WebProbeHost, surface()))
+}
+
+#[wasm_bindgen]
+pub fn probe_reinstall() -> i32 {
+    WebProbeHost::install().map_or_else(|s| s.as_i32(), |_| 0)
+}
+
+#[wasm_bindgen]
+pub fn nested_install() -> i32 {
+    WebNestedHost::install().map_or_else(|s| s.as_i32(), |_| 0)
+}
+
+#[wasm_bindgen]
+pub fn nested_ping() -> String {
+    format!("{:?}", glue_fixture::NestedBackend::ping(&WebNestedHost))
+}
+
+#[wasm_bindgen]
+pub fn clip_reinstall() -> i32 {
+    WebClipboardHost::install().map_or_else(|s| s.as_i32(), |_| 0)
+}
+
+/// Starts `slow(settle)` on the probe's surface; the result lands in the log.
+#[wasm_bindgen]
+pub fn probe_slow(settle: bool) {
+    let _ = glue_fixture::ProbeAsyncBackend::slow(&WebProbeHost, surface(), settle, Box::new(|r| log(format!("slow {r:?}"))));
+}
+
+#[wasm_bindgen]
+pub fn probe_teardown() {
+    glue_fixture::ProbeBackend::on_surface_teardown(&WebProbeHost, surface());
 }

@@ -20,8 +20,17 @@ pub mod spec {
         fn maybe(&self) -> Result<Option<u32>, NvModStatus>;
         fn flag(&self) -> Result<bool, NvModStatus>;
         fn config_scale(&self) -> Result<u32, NvModStatus>;
+        fn echo_mix(&self, cfg: ProbeConfig, list: Vec<u32>, opt: Option<u64>, big: u64) -> Result<String, NvModStatus>;
+        fn reinstall_inside(&self) -> Result<i32, NvModStatus>;
+        async fn slow(&self, settle: bool) -> Result<ProbeConfig, NvModStatus>;
         #[event]
         fn changed(&self, level: u32);
+    }
+
+    /// Its factory calls back into Rust to install again (must be refused, not recurse).
+    #[nv_hybrid_module(name = "Nested", binding = "direct", impl = "host")]
+    pub trait NestedSpec {
+        fn ping(&self) -> Result<bool, NvModStatus>;
     }
 
     #[nv_hybrid_module(name = "Faulty", binding = "direct", impl = "host")]
