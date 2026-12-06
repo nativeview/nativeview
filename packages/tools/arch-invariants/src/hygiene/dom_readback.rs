@@ -40,7 +40,6 @@ pub const DOM_READS: &[(&str, usize)] = &[
     ("tag_name", 0),
     ("local_name", 0),
     ("class_name", 0),
-    ("class_list", 0),
     ("inner_html", 0),
     ("outer_html", 0),
     ("inner_text", 0),
@@ -225,7 +224,16 @@ pub fn scan_dom_access(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Viol
         }
 
         fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-            self.read(&node.method.to_string(), node.args.len(), node.method.span().start().line);
+            let name = node.method.to_string();
+            self.read(&name, node.args.len(), node.method.span().start().line);
+            // `classList` itself is the write API; `.contains()` on it reads the class list.
+            if name == "contains"
+                && matches!(&*node.receiver, syn::Expr::MethodCall(r) if r.method == "class_list")
+                && !allowed_read(self.rel, &self.func)
+            {
+                let line = node.method.span().start().line;
+                self.push(line, "DOM read-back `class_list().contains`: keep the state in Rust ([INV:web-no-dom-readback])".to_owned());
+            }
             if self.check_writes {
                 self.write(node);
             }

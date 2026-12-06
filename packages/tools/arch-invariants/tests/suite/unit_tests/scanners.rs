@@ -12,7 +12,7 @@ fn sync(el: &web_sys::Element, node: &web_sys::Node) {
     let _ = el.has_attribute("x");
     let _ = node.node_value();
     let _ = el.tag_name();
-    let _ = el.class_list();
+    let _ = el.class_list().contains("x");
     let _ = node.first_child();
     let _ = web_sys::Element::get_attribute(el, "y");
     let _ = format!("{:?}", el.text_content());
