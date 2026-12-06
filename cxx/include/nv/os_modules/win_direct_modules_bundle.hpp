@@ -3,7 +3,7 @@
 
 #include <nv_host_modules.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
-#include <nv/haptics/unsupported_haptics_host.hpp>
+#include <nv/haptics/windows/host.hpp>
 #include <nv/os_modules/direct_module_bundle.hpp>
 #include <nv/app_scene/windows/host.hpp>
 #include <nv/clipboard/windows/host.hpp>
@@ -65,7 +65,7 @@ class WinDirectModulesBundle {
   }
   [[nodiscard]] linking_win::WinLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_win::WinSystemEnvHost& system_env() noexcept { return system_env_; }
-  [[nodiscard]] haptics::UnsupportedHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] haptics_win::WinHapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::WinDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] app_scene::WinAppSceneHost& app_scene() noexcept { return app_scene_; }
   [[nodiscard]] auto* camera_core() noexcept { return optional_modules_.camera_core(); }
@@ -76,7 +76,7 @@ class WinDirectModulesBundle {
   secure_store_win::WinSecureStoreHost secure_store_;
   linking_win::WinLinkingHost linking_;
   system_env_win::WinSystemEnvHost system_env_;
-  haptics::UnsupportedHapticsHost haptics_;
+  haptics_win::WinHapticsHost haptics_;
   desktop_menu::WinDesktopMenuHost desktop_menu_;
   app_scene::WinAppSceneHost app_scene_;
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};

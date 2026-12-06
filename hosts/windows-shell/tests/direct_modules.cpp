@@ -293,6 +293,60 @@ void test_win_wire_bridge_offthread(const NvRuntimeApi* api, NvWinDirectModules&
   NV_CHECK(hap_rc == NV_MOD_UNSUPPORTED);
 }
 
+void test_win_haptics_waveform_and_unsupported_parity(NvWinDirectModules& mods) {
+  // Verify every one of the 12 `HapticStyle` variants maps to a valid HID Haptic Usage Page 0x0E
+  // waveform (`0x1003`..`0x1011`) and normalized intensity in `(0.0, 1.0]`.
+  const hy::HapticStyle all_styles[] = {
+      hy::HapticStyle::Selection,
+      hy::HapticStyle::ImpactLight,
+      hy::HapticStyle::ImpactMedium,
+      hy::HapticStyle::ImpactHeavy,
+      hy::HapticStyle::ImpactSoft,
+      hy::HapticStyle::ImpactRigid,
+      hy::HapticStyle::NotificationSuccess,
+      hy::HapticStyle::NotificationWarning,
+      hy::HapticStyle::NotificationError,
+      hy::HapticStyle::ToggleOn,
+      hy::HapticStyle::ToggleOff,
+      hy::HapticStyle::LongPress,
+  };
+  for (const hy::HapticStyle s : all_styles) {
+    const auto spec = nv::haptics_win::waveform_for_style(s);
+    NV_CHECK(spec.has_value());
+    NV_CHECK(spec->primary_waveform >= 0x1003u && spec->primary_waveform <= 0x1011u);
+    NV_CHECK(spec->fallback_waveform >= 0x1003u && spec->fallback_waveform <= 0x1011u);
+    NV_CHECK(spec->intensity > 0.0 && spec->intensity <= 1.0);
+  }
+  NV_CHECK(nv::haptics_win::waveform_for_style(hy::HapticStyle::Selection)->primary_waveform == 0x1003u);
+  NV_CHECK(nv::haptics_win::waveform_for_style(hy::HapticStyle::ToggleOn)->primary_waveform == 0x1006u);
+  NV_CHECK(nv::haptics_win::waveform_for_style(hy::HapticStyle::ToggleOff)->primary_waveform == 0x1007u);
+  NV_CHECK(nv::haptics_win::waveform_for_style(hy::HapticStyle::NotificationSuccess)->primary_waveform == 0x1010u);
+  NV_CHECK(nv::haptics_win::waveform_for_style(hy::HapticStyle::NotificationError)->primary_waveform == 0x1011u);
+  NV_CHECK(!nv::haptics_win::waveform_for_style(static_cast<hy::HapticStyle>(0u)).has_value());
+  NV_CHECK(!nv::haptics_win::waveform_for_style(static_cast<hy::HapticStyle>(99u)).has_value());
+
+  // On portable builds (and Windows machines without a SimpleHapticsController), every op raises
+  // honest `NV_MOD_UNSUPPORTED` (never crashing). On Windows hardware with a haptic controller,
+  // `NV_MOD_OK` is also valid.
+  auto check_op = [](auto&& fn) {
+    try {
+      fn();
+#if !defined(_WIN32)
+      NV_CHECK(false);
+#endif
+    } catch (const h::DirectError& e) {
+      NV_CHECK(e.code() == NV_MOD_UNSUPPORTED);
+    }
+  };
+  check_op([&] { mods.haptics().selection(kSurf); });
+  check_op([&] { mods.haptics().impact(kSurf, hy::ImpactStyle::Medium); });
+  check_op([&] { mods.haptics().notification(kSurf, hy::NotificationHaptic::Success); });
+  check_op([&] { mods.haptics().interaction(kSurf, hy::InteractionHaptic::ToggleOn); });
+  check_op([&] { mods.haptics().interaction(kSurf, hy::InteractionHaptic::ToggleOff); });
+  check_op([&] { mods.haptics().interaction(kSurf, hy::InteractionHaptic::LongPress); });
+  check_op([&] { mods.haptics().prepare(kSurf, hy::HapticStyle::Selection); });
+}
+
 void test_win_direct_cdylib_e2e_and_teardown() {
   const NvRuntimeApi* api = nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION);
   NV_CHECK(api != nullptr);
@@ -317,6 +371,7 @@ void test_win_direct_cdylib_e2e_and_teardown() {
                               sizeof(NvModHapticsHostOps)) != nullptr);
 
   test_win_validation_and_helpers_parity(mods);
+  test_win_haptics_waveform_and_unsupported_parity(mods);
   test_win_wire_bridge_offthread(api, mods);
 #if defined(_WIN32)
   test_win_live_os_apis(mods);
@@ -333,7 +388,12 @@ void test_win_direct_cdylib_e2e_and_teardown() {
     (void)host.pump();
 
     const std::string status0 = node(host, 3u).text;
-    NV_CHECK(status0.find("hap=" + std::to_string(NV_MOD_UNSUPPORTED) + ";") != std::string::npos);
+    const bool hap_ok = status0.find("hap=" + std::to_string(NV_MOD_UNSUPPORTED) + ";") != std::string::npos
+#if defined(_WIN32)
+                        || status0.find("hap=" + std::to_string(NV_MOD_OK) + ";") != std::string::npos
+#endif
+        ;
+    NV_CHECK(hap_ok);
     NV_CHECK(status0.find("thm=0;") != std::string::npos);
     NV_CHECK(status0.find("launch=nv://win/startup;") != std::string::npos);
 

@@ -1,4 +1,6 @@
-use nativeview_module_build::{AppleCoreConfig, compile_apple_core, native_feature_enabled};
+use nativeview_module_build::{
+    AppleCoreConfig, WinCoreConfig, compile_apple_core, compile_win_core, native_feature_enabled,
+};
 
 fn main() {
     if !native_feature_enabled() {
@@ -15,5 +17,14 @@ fn main() {
         frameworks: &["Foundation"],
         macos_frameworks: &["AppKit"],
         ios_frameworks: &["UIKit"],
+    });
+    compile_win_core(&WinCoreConfig {
+        source: "windows/core.c",
+        header: "windows/core.h",
+        include_dir: "windows",
+        extra_includes: &[],
+        defines: &[("NV_HAPTICS_WIN_RUST_BUILD", "1")],
+        lib_name: "nv_haptics_win_core",
+        link_libs: &["kernel32"],
     });
 }

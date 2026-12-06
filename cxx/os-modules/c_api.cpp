@@ -9,7 +9,7 @@
 #include <nv/secure_store/apple/host.h>
 #include <nv/system_env/apple/host.h>
 #elif defined(_WIN32)
-#include <nv/haptics/unsupported_haptics_host.hpp>
+#include <nv/haptics/windows/host.hpp>
 #include <nv/clipboard/windows/host.hpp>
 #include <nv/filesystem/windows/host.hpp>
 #include <nv/linking/windows/host.hpp>
@@ -76,7 +76,7 @@ using PlatformSystemEnvHost = nv::system_env::apple::AppleSystemEnvHost;
 #elif defined(_WIN32)
 using PlatformClipboardHost = nv::clipboard_win::WinClipboardHost;
 using PlatformFilesystemHost = nv::filesystem_win::WinFilesystemHost;
-using PlatformHapticsHost = nv::haptics::UnsupportedHapticsHost;
+using PlatformHapticsHost = nv::haptics_win::WinHapticsHost;
 using PlatformSecureStoreHost = nv::secure_store_win::WinSecureStoreHost;
 using PlatformLinkingHost = nv::linking_win::WinLinkingHost;
 using PlatformSystemEnvHost = nv::system_env_win::WinSystemEnvHost;

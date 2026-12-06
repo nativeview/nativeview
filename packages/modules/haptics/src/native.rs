@@ -1,6 +1,7 @@
 //! Native OS haptics backends delegating to:
 //! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `core.m`
-//! - Other targets (Linux / Windows / WASM): honest [`NvModStatus::Unsupported`].
+//! - Windows (`Windows.Devices.Haptics.SimpleHapticsController`): canonical `windows/core.c`
+//! - Other targets (Linux / WASM): honest [`NvModStatus::Unsupported`].
 
 use nativeview_abi::NvModStatus;
 
@@ -110,7 +111,60 @@ mod platform {
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(target_os = "windows")]
+mod platform {
+    use nativeview_abi::NvModStatus;
+
+    use crate::{HapticStyle, ImpactStyle, InteractionHaptic, NotificationHaptic};
+
+    unsafe extern "C" {
+        fn nv_haptics_win_impact(style: u8) -> i32;
+        fn nv_haptics_win_notification(kind: u8) -> i32;
+        fn nv_haptics_win_selection() -> i32;
+        fn nv_haptics_win_interaction(kind: u8) -> i32;
+        fn nv_haptics_win_prepare(style: u8) -> i32;
+    }
+
+    fn map_haptics_status(rc: i32) -> Result<(), NvModStatus> {
+        if rc == NvModStatus::Ok.as_i32() {
+            return Ok(());
+        }
+        if rc == NvModStatus::Unsupported.as_i32() {
+            return Err(NvModStatus::Unsupported);
+        }
+        if rc == NvModStatus::InvalidArg.as_i32() {
+            return Err(NvModStatus::InvalidArg);
+        }
+        Err(NvModStatus::IoError)
+    }
+
+    pub fn impact(style: ImpactStyle) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `windows/core.c` with validated `ImpactStyle` byte.
+        map_haptics_status(unsafe { nv_haptics_win_impact(style as u8) })
+    }
+
+    pub fn notification(kind: NotificationHaptic) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `windows/core.c` with validated `NotificationHaptic` byte.
+        map_haptics_status(unsafe { nv_haptics_win_notification(kind as u8) })
+    }
+
+    pub fn selection() -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `windows/core.c`.
+        map_haptics_status(unsafe { nv_haptics_win_selection() })
+    }
+
+    pub fn interaction(kind: InteractionHaptic) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `windows/core.c` with validated `InteractionHaptic` byte.
+        map_haptics_status(unsafe { nv_haptics_win_interaction(kind as u8) })
+    }
+
+    pub fn prepare(style: HapticStyle) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `windows/core.c` with validated `HapticStyle` byte.
+        map_haptics_status(unsafe { nv_haptics_win_prepare(style as u8) })
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 mod platform {
     use nativeview_abi::NvModStatus;
 
