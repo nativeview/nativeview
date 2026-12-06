@@ -100,11 +100,7 @@ impl WebBackend {
                 if store.is_connected(aid)
                     && let Some(ael) = self.live_elements.get(&aid).cloned()
                 {
-                    let (tag, _) = if aid == NodeId::ROOT {
-                        ("div", None)
-                    } else {
-                        self.renderer.registry().resolve_tag(store, aid)
-                    };
+                    let (tag, _) = self.live_tag(store, aid);
                     self.sync_full_element(doc, store, aid, &ael, tag, false);
                 }
             }

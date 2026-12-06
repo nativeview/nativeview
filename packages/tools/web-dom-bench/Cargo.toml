@@ -17,6 +17,8 @@ nativeview-backend-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-web-element = { workspace = true }
+nativeview-web-element-web = { workspace = true }
 nativeview-web-html = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 js-sys = { workspace = true }

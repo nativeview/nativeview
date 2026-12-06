@@ -1,27 +1,40 @@
 use nativeview_store::NodeId;
 
-use super::{fold_attr, tag_key, value_key, AttrWrite, CoreAttr, DomShadow, TextWrite, ABSENT, UNKNOWN};
+use super::{plugin_owns, AttrWrite, CoreAttr, DomShadow, TextWrite, ABSENT, UNKNOWN};
 
 const A: NodeId = NodeId::new(2, 0);
 const A_NEXT_GEN: NodeId = NodeId::new(2, 1);
+const SVG: &str = "http://www.w3.org/2000/svg";
+
+fn shadow() -> DomShadow {
+    DomShadow::new(0x5eed)
+}
 
 #[test]
-fn keys_never_collide_with_sentinels() {
+fn keys_never_collide_with_sentinels_and_depend_on_the_seed() {
+    let s = shadow();
     for v in ["", "a", "nv-p", "0", "-1", "true"] {
-        assert!(value_key(v) > UNKNOWN, "{v:?}");
+        assert!(s.key(v.as_bytes()) > UNKNOWN, "{v:?}");
     }
-    assert_ne!(value_key(""), ABSENT);
-    assert_eq!(tag_key("DIV"), tag_key("div"));
-    assert_eq!(tag_key("svg"), value_key("svg"));
+    assert_ne!(s.opt_key(Some("")), ABSENT);
+    assert_ne!(s.key(b"same text"), DomShadow::new(1).key(b"same text"));
+}
+
+#[test]
+fn tag_keys_fold_case_and_namespace() {
+    let s = shadow();
+    assert_eq!(s.tag_key(None, "DIV"), s.tag_key(None, "div"));
+    assert_ne!(s.tag_key(None, "a"), s.tag_key(Some(SVG), "a"));
     let long = "x".repeat(80);
-    assert_eq!(tag_key(&long.to_ascii_uppercase()), value_key(&long));
+    assert_eq!(s.tag_key(None, &long.to_ascii_uppercase()), s.tag_key(None, &long));
 }
 
 #[test]
 fn created_element_writes_only_present_values_once() {
-    let mut s = DomShadow::default();
-    s.created(A, "div");
-    assert!(s.tag_is(A, "DIV"));
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
+    assert!(s.tag_is(A, s.tag_key(None, "DIV")));
+    assert!(!s.tag_is(A, s.tag_key(Some(SVG), "div")));
     assert_eq!(s.attr(A, CoreAttr::Id, None), AttrWrite::Keep);
     assert_eq!(s.attr(A, CoreAttr::Id, Some("x")), AttrWrite::Set);
     assert_eq!(s.attr(A, CoreAttr::Id, Some("x")), AttrWrite::Keep);
@@ -32,27 +45,33 @@ fn created_element_writes_only_present_values_once() {
     assert_eq!(s.attr(A, CoreAttr::Disabled, Some("")), AttrWrite::Keep);
     assert!(s.attr_is(A, CoreAttr::Disabled, Some("")));
     assert!(s.attr_is(A, CoreAttr::Id, None));
-    assert!(!s.class(A, ""));
-    assert!(s.class(A, "a nv-p"));
-    assert!(!s.class(A, "a nv-p"));
+    assert_eq!(s.class(A, ""), AttrWrite::Keep);
+    assert_eq!(s.class(A, "a nv-p"), AttrWrite::Set);
+    assert_eq!(s.class(A, "a nv-p"), AttrWrite::Keep);
     assert_eq!(s.inline_flags(A), Some((false, true)));
-    assert!(s.class(A, "nv-i"));
+    assert_eq!(s.class(A, "nv-i"), AttrWrite::Set);
     assert_eq!(s.inline_flags(A), Some((true, false)));
+    // No classes left: the attribute goes.
+    assert_eq!(s.class(A, ""), AttrWrite::Remove);
 }
 
 #[test]
 fn unknown_rows_write_everything_once() {
-    let mut s = DomShadow::default();
+    let mut s = shadow();
     // Never seen: unknown.
     assert_eq!(s.attr(A, CoreAttr::Slot, None), AttrWrite::Remove);
     assert_eq!(s.attr(A, CoreAttr::Slot, None), AttrWrite::Keep);
-    s.adopted(A, "SPAN", Some(7));
-    assert!(s.tag_is(A, "span"));
+    s.adopted(A, s.tag_key(None, "SPAN"), Some(7));
+    assert!(s.tag_is(A, s.tag_key(None, "span")));
     assert_eq!(s.inline_flags(A), None);
     assert_eq!(s.ssr_inner_hash(A), Some(7));
-    assert!(s.class(A, ""));
-    assert_eq!(s.aria(A, 0, ABSENT), Some(u32::MAX));
-    assert_eq!(s.aria(A, 0, ABSENT), None);
+    assert_eq!(s.class(A, ""), AttrWrite::Remove);
+    // Every ARIA attribute may be there until written once.
+    assert_eq!(s.aria_present(A).count_ones() as usize, super::ARIA_N);
+    assert!(s.aria_attr(A, 15, Some("label")));
+    assert!(!s.aria_attr(A, 15, Some("label")));
+    assert!(s.aria_attr(A, 0, None));
+    assert!(!s.aria_attr(A, 0, None));
     assert_eq!(s.text(A, "same"), TextWrite::Canonicalize);
     assert_eq!(s.text(A, "same"), TextWrite::Keep);
     s.claim_ssr_inner(A);
@@ -60,9 +79,32 @@ fn unknown_rows_write_everything_once() {
 }
 
 #[test]
+fn aria_keys_are_per_attribute_and_allocated_on_demand() {
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
+    assert_eq!(s.aria_present(A), 0);
+    assert!(!s.aria_attr(A, 3, None), "absent stays absent without a slot");
+    assert!(s.aria_attr(A, 0, Some("button")));
+    assert!(s.aria_attr(A, 15, Some("Save")));
+    assert_eq!(s.aria_present(A), 1 | 1 << 15);
+    // Changing one attribute leaves the other's key alone.
+    assert!(s.aria_attr(A, 15, Some("Saved")));
+    assert!(!s.aria_attr(A, 0, Some("button")));
+    assert!(s.aria_attr(A, 0, None));
+    assert_eq!(s.aria_present(A), 1 << 15);
+    // A removed node returns its slot; the next row reuses it with absent keys.
+    s.removed(A);
+    let b = NodeId::new(3, 0);
+    s.created(b, s.tag_key(None, "div"));
+    assert!(s.aria_attr(b, 1, Some("2")));
+    assert_eq!(s.aria.len(), 1);
+    assert_eq!(s.aria_present(b), 1 << 1);
+}
+
+#[test]
 fn text_transitions() {
-    let mut s = DomShadow::default();
-    s.created(A, "div");
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
     assert_eq!(s.text(A, ""), TextWrite::Keep);
     assert_eq!(s.text(A, "a"), TextWrite::Insert);
     assert_eq!(s.text(A, "a"), TextWrite::Keep);
@@ -74,51 +116,59 @@ fn text_transitions() {
     assert_eq!(s.text(A, "c"), TextWrite::Canonicalize);
     // A retag moves the own text node into the fresh element; attributes start absent.
     s.attr(A, CoreAttr::TestId, Some("t"));
-    s.retagged(A, "span");
+    s.aria_attr(A, 15, Some("l"));
+    s.retagged(A, s.tag_key(None, "span"));
     assert_eq!(s.text(A, "c"), TextWrite::Keep);
     assert!(s.attr_is(A, CoreAttr::TestId, None));
-    assert!(s.tag_is(A, "span"));
+    assert_eq!(s.aria_present(A), 0);
+    assert!(s.tag_is(A, s.tag_key(None, "span")));
 }
 
 #[test]
 fn slot_reuse_and_removal_forget_state() {
-    let mut s = DomShadow::default();
-    s.created(A, "div");
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
     s.attr(A, CoreAttr::Id, Some("x"));
     // The next generation of the slot never inherits the old element's values.
     assert!(!s.attr_is(A_NEXT_GEN, CoreAttr::Id, Some("x")));
-    assert!(!s.tag_is(A_NEXT_GEN, "div"));
+    assert!(!s.tag_is(A_NEXT_GEN, s.tag_key(None, "div")));
     s.removed(A);
-    assert!(!s.tag_is(A, "div"));
+    assert!(!s.tag_is(A, s.tag_key(None, "div")));
     assert_eq!(s.attr(A, CoreAttr::Id, Some("x")), AttrWrite::Set);
 }
 
 #[test]
-fn plugin_writes_invalidate_core_values() {
-    let mut s = DomShadow::default();
-    s.created(A, "div");
+fn plugin_writes_invalidate_and_releases_queue_a_core_resync() {
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
     s.attr(A, CoreAttr::TabIndex, Some("0"));
     s.class(A, "c");
-    let key = fold_attr(0, "aria-label", "x");
-    assert_eq!(s.aria(A, 1 << 15, key), Some(0));
-    s.invalidate_attr(A, "tabindex");
+    s.aria_attr(A, 15, Some("x"));
+    // `setAttribute` lowercases HTML names: a plugin's `TabIndex` is the core's `tabindex`.
+    s.invalidate_attr(A, "TabIndex");
     s.invalidate_attr(A, "class");
     s.invalidate_attr(A, "aria-sort");
     assert_eq!(s.attr(A, CoreAttr::TabIndex, Some("0")), AttrWrite::Set);
-    assert!(s.class(A, "c"));
-    assert_eq!(s.aria(A, 1 << 15, key), None);
-    s.invalidate_attr(A, "aria-busy");
-    assert_eq!(s.aria(A, 1 << 15, key), Some(1 << 15 | 1 << 14));
+    assert_eq!(s.class(A, "c"), AttrWrite::Set);
+    assert!(!s.aria_attr(A, 15, Some("x")));
+    s.invalidate_attr(A, "ARIA-BUSY");
+    assert_eq!(s.aria_present(A), 1 << 15 | 1 << 14);
+    assert!(s.take_resync().is_empty());
+    s.release_attr(A, "slot");
+    s.release_attr(A, "Slot");
+    s.release_attr(A, "data-plugin-only");
+    assert_eq!(s.take_resync(), vec![A]);
+    assert_eq!(s.attr(A, CoreAttr::Slot, None), AttrWrite::Remove);
     // Unknown nodes are ignored, never materialized.
     s.invalidate_attr(NodeId::new(9, 0), "id");
-    assert!(!s.tag_is(NodeId::new(9, 0), "div"));
+    s.release_attr(NodeId::new(9, 0), "id");
+    assert!(s.take_resync().is_empty());
 }
 
 #[test]
-fn aria_keys_are_order_and_pair_sensitive() {
-    let ab = fold_attr(fold_attr(0, "a", "1"), "b", "2");
-    let ba = fold_attr(fold_attr(0, "b", "2"), "a", "1");
-    let swapped = fold_attr(fold_attr(0, "a", "2"), "b", "1");
-    assert_ne!(ab, ba);
-    assert_ne!(ab, swapped);
+fn plugin_ownership_is_case_insensitive() {
+    let attrs = vec![("TabIndex".to_owned(), "5".to_owned()), ("slot".to_owned(), "s".to_owned())];
+    assert!(plugin_owns(&attrs, "tabindex"));
+    assert!(plugin_owns(&attrs, "SLOT"));
+    assert!(!plugin_owns(&attrs, "id"));
 }

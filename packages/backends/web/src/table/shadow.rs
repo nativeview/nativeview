@@ -1,55 +1,35 @@
-//! `DomShadow`: what the live DOM sync last wrote onto each element it owns, as `xxh64` keys in a
-//! dense slab by node slot index ([INV:web-no-dom-readback]).
+//! `DomShadow`: what the live DOM sync last wrote onto each element it owns, as seeded `xxh64`
+//! keys in a dense slab by node slot index ([INV:web-no-dom-readback]).
 //!
 //! The backend owns the elements it mounts, so the sync compares the store against this record
 //! instead of reading the DOM back: an unchanged value costs no JS call, a changed one exactly
-//! one write. External DOM mutation of owned elements is outside the contract: it survives until
-//! the store changes that value. Elements adopted from SSR start [`UNKNOWN`], so their first sync
-//! writes every value once (text keeps its adopted text node). Plugin writes to a core-owned
-//! attribute name invalidate that entry ([`DomShadow::invalidate_attr`]).
+//! one write. Ownership of attribute names is disjoint: a name a plugin wrote (its mirror,
+//! [`plugin_owns`]) is the plugin's, and the core neither writes nor removes it until the plugin
+//! releases it ([`DomShadow::release_attr`] queues the node for a core re-sync). External
+//! mutation of owned elements is outside the contract: it survives until the store changes that
+//! value. Elements adopted from SSR start [`UNKNOWN`], so their first sync writes every value
+//! once (text keeps its adopted text node). Keys use a per-backend random seed, so text cannot be
+//! crafted to collide with the previous value.
+
+use std::collections::HashMap;
 
 use nativeview_store::NodeId;
+
+use crate::aria::ALL_ACCESSIBILITY_ATTRS;
 
 /// The value is not on the element.
 const ABSENT: u64 = 0;
 /// Never written by this backend: the next sync writes it unconditionally.
 const UNKNOWN: u64 = 1;
 
-/// The key of a present value, never [`ABSENT`] or [`UNKNOWN`].
-#[inline]
-pub(crate) const fn value_key(value: &str) -> u64 {
-    let h = nativeview_abi::xxh64(value.as_bytes(), 0);
-    if h <= UNKNOWN { h + 2 } else { h }
-}
+const ARIA_N: usize = ALL_ACCESSIBILITY_ATTRS.len();
+const _: () = assert!(ARIA_N <= 32, "ARIA presence masks are u32");
+const NO_ARIA: u32 = u32::MAX;
 
+/// Whether a plugin owns attribute `name` on the element (`setAttribute` lowercases HTML names).
 #[inline]
-const fn opt_key(value: Option<&str>) -> u64 {
-    match value {
-        Some(v) => value_key(v),
-        None => ABSENT,
-    }
-}
-
-/// Folds one `(name, value)` attribute into an attribute-set key (order-sensitive).
-#[inline]
-pub(crate) const fn fold_attr(acc: u64, name: &str, value: &str) -> u64 {
-    (acc ^ value_key(name)).rotate_left(23).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ value_key(value)
-}
-
-/// The tag key: ASCII case-insensitive (`tagName` is upper case for HTML elements).
-pub(crate) fn tag_key(tag: &str) -> u64 {
-    let mut buf = [0u8; 64];
-    let mut long = Vec::new();
-    let lower: &mut [u8] = if tag.len() > buf.len() {
-        long.extend_from_slice(tag.as_bytes());
-        &mut long
-    } else {
-        buf[..tag.len()].copy_from_slice(tag.as_bytes());
-        &mut buf[..tag.len()]
-    };
-    lower.make_ascii_lowercase();
-    let h = nativeview_abi::xxh64(lower, 0);
-    if h <= UNKNOWN { h + 2 } else { h }
+pub(crate) fn plugin_owns(plugin_attrs: &[(String, String)], name: &str) -> bool {
+    plugin_attrs.iter().any(|(k, _)| k.eq_ignore_ascii_case(name))
 }
 
 /// The core-owned attributes `sync_full_element` writes (besides `class`, ARIA and text).
@@ -93,6 +73,10 @@ impl CoreAttr {
             Self::Draggable => "draggable",
         }
     }
+
+    fn of(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name().eq_ignore_ascii_case(name))
+    }
 }
 
 /// What the caller must do to the DOM.
@@ -110,16 +94,19 @@ pub(crate) enum TextWrite {
     Keep,
     /// No own text node yet: insert one before the first element child.
     Insert,
-    /// Set the value of the existing own text node (the element's first child).
+    /// Set the value of the existing own text node.
     Replace,
-    /// Remove the own text node (the element's first child).
+    /// Remove the own text node.
     Remove,
     /// State unknown (adopted element): keep the first leading text node, drop stray non-element
     /// nodes, set or insert the text.
     Canonicalize,
 }
 
-/// `class` token flags kept for the inline-context checks.
+/// A tag key: the namespace and the ASCII-lowercased tag (`tagName` is upper case for HTML).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TagKey(u64);
+
 const CLASS_KNOWN: u8 = 1;
 const CLASS_INLINE: u8 = 2;
 const CLASS_PARA: u8 = 4;
@@ -127,56 +114,105 @@ const CLASS_PARA: u8 = 4;
 #[derive(Clone, Copy)]
 struct Row {
     node: NodeId,
-    tag: u64,
+    tag: TagKey,
     class: u64,
-    class_flags: u8,
     attrs: [u64; CoreAttr::ALL.len()],
-    /// Present `ALL_ACCESSIBILITY_ATTRS` bits ([`u32::MAX`] when unknown) and their set key.
-    aria_mask: u32,
-    aria: u64,
     text: u64,
-    /// `data-nv-html-hash` of adopted SSR plugin inner HTML no plugin has claimed yet.
-    ssr_inner_hash: Option<u64>,
+    /// Index into `DomShadow::aria` ([`NO_ARIA`]: no ARIA attribute was ever written).
+    aria: u32,
+    class_flags: u8,
 }
 
 impl Row {
     const fn unknown(node: NodeId) -> Self {
         Self {
             node,
-            tag: UNKNOWN,
+            tag: TagKey(UNKNOWN),
             class: UNKNOWN,
-            class_flags: 0,
             attrs: [UNKNOWN; CoreAttr::ALL.len()],
-            aria_mask: u32::MAX,
-            aria: UNKNOWN,
             text: UNKNOWN,
-            ssr_inner_hash: None,
+            aria: NO_ARIA,
+            class_flags: 0,
         }
     }
+}
 
-    const fn created(node: NodeId, tag: u64) -> Self {
-        Self {
-            node,
-            tag,
-            class: ABSENT,
-            class_flags: CLASS_KNOWN,
-            attrs: [ABSENT; CoreAttr::ALL.len()],
-            aria_mask: 0,
-            aria: ABSENT,
-            text: ABSENT,
-            ssr_inner_hash: None,
-        }
+/// One row's per-attribute ARIA keys and the mask of those that may be on the element.
+#[derive(Clone, Copy)]
+struct AriaKeys {
+    present: u32,
+    keys: [u64; ARIA_N],
+}
+
+impl AriaKeys {
+    const fn filled(key: u64) -> Self {
+        Self { present: if key == ABSENT { 0 } else { (1u64 << ARIA_N) as u32 - 1 }, keys: [key; ARIA_N] }
+    }
+
+    /// Stores `key` for attribute `idx`; the previous key.
+    fn set(&mut self, idx: usize, key: u64) -> u64 {
+        if key == ABSENT { self.present &= !(1 << idx) } else { self.present |= 1 << idx }
+        std::mem::replace(&mut self.keys[idx], key)
     }
 }
 
 #[derive(Default)]
 pub(crate) struct DomShadow {
+    seed: u64,
     rows: Vec<Row>,
+    /// Per-attribute ARIA keys of the rows that ever had ARIA, reused through `aria_free`.
+    aria: Vec<AriaKeys>,
+    aria_free: Vec<u32>,
+    /// `data-nv-html-hash` of adopted SSR plugin inner HTML no plugin has claimed yet.
+    ssr_inner: HashMap<NodeId, u64>,
+    /// Nodes whose plugin released a core-owned attribute name: the core writes it again.
+    resync: Vec<NodeId>,
 }
 
 impl DomShadow {
+    /// A shadow whose keys use `seed` (random per backend in the browser).
+    pub(crate) fn new(seed: u64) -> Self {
+        Self { seed, ..Self::default() }
+    }
+
+    /// Forgets every element (the live DOM was cleared); keeps the seed.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn clear(&mut self) {
+        *self = Self::new(self.seed);
+    }
+
+    #[inline]
+    fn key(&self, bytes: &[u8]) -> u64 {
+        let h = nativeview_abi::xxh64(bytes, self.seed);
+        if h <= UNKNOWN { h + 2 } else { h }
+    }
+
+    #[inline]
+    fn opt_key(&self, value: Option<&str>) -> u64 {
+        value.map_or(ABSENT, |v| self.key(v.as_bytes()))
+    }
+
+    /// The key of `<tag>` in namespace `ns` (`None` = HTML).
+    pub(crate) fn tag_key(&self, ns: Option<&str>, tag: &str) -> TagKey {
+        let mut buf = [0u8; 64];
+        let mut long = Vec::new();
+        let lower: &mut [u8] = if tag.len() > buf.len() {
+            long.extend_from_slice(tag.as_bytes());
+            &mut long
+        } else {
+            buf[..tag.len()].copy_from_slice(tag.as_bytes());
+            &mut buf[..tag.len()]
+        };
+        lower.make_ascii_lowercase();
+        TagKey(self.key(lower) ^ ns.map_or(0, |ns| self.key(ns.as_bytes()).rotate_left(1)))
+    }
+
     fn get(&self, id: NodeId) -> Option<&Row> {
         self.rows.get(id.index()).filter(|r| r.node == id)
+    }
+
+    fn existing_mut(&mut self, id: NodeId) -> Option<&mut Row> {
+        self.rows.get_mut(id.index()).filter(|r| r.node == id)
     }
 
     /// `id`'s row; a missing or stale (other generation) row starts [`UNKNOWN`].
@@ -185,55 +221,103 @@ impl DomShadow {
         if idx >= self.rows.len() {
             self.rows.resize(idx + 1, Row::unknown(NodeId::NULL));
         }
-        let row = &mut self.rows[idx];
-        if row.node != id {
-            *row = Row::unknown(id);
+        if self.rows[idx].node != id {
+            self.free_aria(idx);
+            self.rows[idx] = Row::unknown(id);
         }
-        row
+        &mut self.rows[idx]
     }
 
-    /// `id` got a fresh element `<tag>` carrying only `data-nv-id`.
-    pub(crate) fn created(&mut self, id: NodeId, tag: &str) {
-        *self.row(id) = Row::created(id, tag_key(tag));
+    fn free_aria(&mut self, idx: usize) {
+        let slot = std::mem::replace(&mut self.rows[idx].aria, NO_ARIA);
+        if slot != NO_ARIA {
+            self.aria_free.push(slot);
+        }
     }
 
-    /// `id`'s element was swapped for a fresh `<tag>` that took over its child nodes (own text).
-    pub(crate) fn retagged(&mut self, id: NodeId, tag: &str) {
+    /// `id` got a fresh element (`tag`) carrying only `data-nv-id`.
+    pub(crate) fn created(&mut self, id: NodeId, tag: TagKey) {
+        let row = self.row(id);
+        let aria = row.aria;
+        *row = Row {
+            tag,
+            class: ABSENT,
+            attrs: [ABSENT; CoreAttr::ALL.len()],
+            text: ABSENT,
+            class_flags: CLASS_KNOWN,
+            ..Row::unknown(id)
+        };
+        row.aria = aria;
+        self.reset_aria(id, ABSENT);
+    }
+
+    /// `id`'s element was swapped for a fresh `tag` element that took over its child nodes.
+    pub(crate) fn retagged(&mut self, id: NodeId, tag: TagKey) {
         let text = self.row(id).text;
-        *self.row(id) = Row { text, ..Row::created(id, tag_key(tag)) };
+        self.created(id, tag);
+        self.row(id).text = text;
     }
 
-    /// `id` adopted an SSR element `<tag>`: values are unknown; `ssr_inner_hash` marks plugin
+    /// `id` adopted an SSR element (`tag`): values are unknown; `ssr_inner_hash` marks plugin
     /// inner HTML the own-text sync must leave alone until a plugin claims it.
     #[cfg(any(feature = "hydrate", test))]
-    pub(crate) fn adopted(&mut self, id: NodeId, tag: &str, ssr_inner_hash: Option<u64>) {
-        *self.row(id) = Row { tag: tag_key(tag), ssr_inner_hash, ..Row::unknown(id) };
+    pub(crate) fn adopted(&mut self, id: NodeId, tag: TagKey, ssr_inner_hash: Option<u64>) {
+        *self.row(id) = Row { tag, ..Row::unknown(id) };
+        self.reset_aria(id, UNKNOWN);
+        match ssr_inner_hash {
+            Some(h) => self.ssr_inner.insert(id, h),
+            None => self.ssr_inner.remove(&id),
+        };
     }
 
     pub(crate) fn removed(&mut self, id: NodeId) {
-        if let Some(row) = self.rows.get_mut(id.index()).filter(|r| r.node == id) {
-            *row = Row::unknown(NodeId::NULL);
+        if self.get(id).is_some() {
+            let idx = id.index();
+            self.free_aria(idx);
+            self.rows[idx] = Row::unknown(NodeId::NULL);
+        }
+        self.ssr_inner.remove(&id);
+    }
+
+    /// Sets every ARIA key of `id` to `key` (allocating keys only for unknown state).
+    fn reset_aria(&mut self, id: NodeId, key: u64) {
+        let slot = self.row(id).aria;
+        if slot != NO_ARIA {
+            self.aria[slot as usize] = AriaKeys::filled(key);
+        } else if key != ABSENT {
+            let slot = self.alloc_aria(key);
+            self.row(id).aria = slot;
         }
     }
 
-    /// Whether `id`'s element is known to be a `<tag>`.
-    pub(crate) fn tag_is(&self, id: NodeId, tag: &str) -> bool {
-        self.get(id).is_some_and(|r| r.tag == tag_key(tag))
+    fn alloc_aria(&mut self, fill: u64) -> u32 {
+        if let Some(slot) = self.aria_free.pop() {
+            self.aria[slot as usize] = AriaKeys::filled(fill);
+            slot
+        } else {
+            self.aria.push(AriaKeys::filled(fill));
+            (self.aria.len() - 1) as u32
+        }
     }
 
-    /// Records `class` (`None` = absent); `true` when it must be written.
-    pub(crate) fn class(&mut self, id: NodeId, classes: &str) -> bool {
-        let key = if classes.is_empty() { ABSENT } else { value_key(classes) };
+    /// Whether `id`'s element is known to be `tag`.
+    pub(crate) fn tag_is(&self, id: NodeId, tag: TagKey) -> bool {
+        self.get(id).is_some_and(|r| r.tag == tag)
+    }
+
+    /// Records `class`; the DOM write it needs (`Remove` for no classes).
+    pub(crate) fn class(&mut self, id: NodeId, classes: &str) -> AttrWrite {
+        let key = if classes.is_empty() { ABSENT } else { self.key(classes.as_bytes()) };
         let row = self.row(id);
         if row.class == key {
-            return false;
+            return AttrWrite::Keep;
         }
         row.class = key;
         let has = |t: &str| classes.split_ascii_whitespace().any(|c| c == t);
         row.class_flags = CLASS_KNOWN
             | if has("nv-i") { CLASS_INLINE } else { 0 }
             | if has("nv-p") { CLASS_PARA } else { 0 };
-        true
+        if key == ABSENT { AttrWrite::Remove } else { AttrWrite::Set }
     }
 
     /// `(nv-i, nv-p)` class flags as last written, `None` while unknown.
@@ -244,7 +328,7 @@ impl DomShadow {
 
     /// Records `attr` = `value` (`None` = absent) and returns the DOM write it needs.
     pub(crate) fn attr(&mut self, id: NodeId, attr: CoreAttr, value: Option<&str>) -> AttrWrite {
-        let key = opt_key(value);
+        let key = self.opt_key(value);
         let slot = &mut self.row(id).attrs[attr as usize];
         if *slot == key {
             return AttrWrite::Keep;
@@ -255,47 +339,85 @@ impl DomShadow {
 
     /// Whether `attr` is known to hold `value` (`None` = known absent).
     pub(crate) fn attr_is(&self, id: NodeId, attr: CoreAttr, value: Option<&str>) -> bool {
-        self.get(id).is_some_and(|r| r.attrs[attr as usize] == opt_key(value))
+        self.get(id).is_some_and(|r| r.attrs[attr as usize] == self.opt_key(value))
     }
 
-    /// Records the ARIA attribute set (`mask` of present `ALL_ACCESSIBILITY_ATTRS`, `key` from
-    /// [`fold_attr`]); `None` when unchanged, else the mask of previously present attributes.
-    pub(crate) fn aria(&mut self, id: NodeId, mask: u32, key: u64) -> Option<u32> {
-        let row = self.row(id);
-        if row.aria == key && row.aria_mask == mask {
-            return None;
+    /// Records ARIA attribute `idx` (of `ALL_ACCESSIBILITY_ATTRS`) = `value` (`None` = absent);
+    /// `true` when the DOM needs the write.
+    pub(crate) fn aria_attr(&mut self, id: NodeId, idx: usize, value: Option<&str>) -> bool {
+        let key = self.opt_key(value);
+        let mut slot = self.row(id).aria;
+        if slot == NO_ARIA {
+            if key == ABSENT {
+                return false;
+            }
+            slot = self.alloc_aria(ABSENT);
+            self.row(id).aria = slot;
         }
-        let prev = row.aria_mask;
-        (row.aria_mask, row.aria) = (mask, key);
-        Some(prev)
+        self.aria[slot as usize].set(idx, key) != key
     }
 
-    /// A plugin wrote or removed `name` on `id`'s element: forget a core value of that name.
+    /// The ARIA attributes of `id` that may be on the element (known present or unknown).
+    pub(crate) fn aria_present(&self, id: NodeId) -> u32 {
+        let Some(row) = self.get(id).filter(|r| r.aria != NO_ARIA) else {
+            return 0;
+        };
+        self.aria[row.aria as usize].present
+    }
+
+    /// A plugin wrote `name` on `id`'s element: forget a core value of that name.
     pub(crate) fn invalidate_attr(&mut self, id: NodeId, name: &str) {
-        let Some(row) = self.rows.get_mut(id.index()).filter(|r| r.node == id) else {
+        let aria_idx = ALL_ACCESSIBILITY_ATTRS.iter().position(|a| a.eq_ignore_ascii_case(name));
+        let Some(row) = self.existing_mut(id) else {
             return;
         };
-        if name == "class" {
+        if name.eq_ignore_ascii_case("class") {
             (row.class, row.class_flags) = (UNKNOWN, 0);
-        } else if let Some(attr) = CoreAttr::ALL.iter().find(|a| a.name() == name) {
-            row.attrs[*attr as usize] = UNKNOWN;
-        } else if let Some(bit) = crate::aria::ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
-            (row.aria, row.aria_mask) = (UNKNOWN, row.aria_mask | 1 << bit);
+            return;
         }
+        if let Some(attr) = CoreAttr::of(name) {
+            row.attrs[attr as usize] = UNKNOWN;
+            return;
+        }
+        let Some(idx) = aria_idx else {
+            return;
+        };
+        let mut slot = row.aria;
+        if slot == NO_ARIA {
+            slot = self.alloc_aria(ABSENT);
+            self.rows[id.index()].aria = slot;
+        }
+        self.aria[slot as usize].set(idx, UNKNOWN);
+    }
+
+    /// A plugin removed `name` from `id`'s element: forget the core value and, for a core-owned
+    /// name, queue `id` so the core writes its own value again.
+    pub(crate) fn release_attr(&mut self, id: NodeId, name: &str) {
+        self.invalidate_attr(id, name);
+        let core = name.eq_ignore_ascii_case("class")
+            || CoreAttr::of(name).is_some()
+            || ALL_ACCESSIBILITY_ATTRS.iter().any(|a| a.eq_ignore_ascii_case(name));
+        if core && self.get(id).is_some() && !self.resync.contains(&id) {
+            self.resync.push(id);
+        }
+    }
+
+    /// Nodes queued by [`Self::release_attr`].
+    pub(crate) fn take_resync(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.resync)
     }
 
     /// Something other than the text sync replaced `id`'s child nodes (plugin inner HTML).
     pub(crate) fn invalidate_text(&mut self, id: NodeId) {
-        if let Some(row) = self.rows.get_mut(id.index()).filter(|r| r.node == id) {
+        if let Some(row) = self.existing_mut(id) {
             row.text = UNKNOWN;
         }
     }
 
     /// Records own `text` and returns the DOM change it needs.
     pub(crate) fn text(&mut self, id: NodeId, text: &str) -> TextWrite {
-        let key = if text.is_empty() { ABSENT } else { value_key(text) };
-        let row = self.row(id);
-        let prev = std::mem::replace(&mut row.text, key);
+        let key = if text.is_empty() { ABSENT } else { self.key(text.as_bytes()) };
+        let prev = std::mem::replace(&mut self.row(id).text, key);
         match (prev, key) {
             (UNKNOWN, _) => TextWrite::Canonicalize,
             (p, k) if p == k => TextWrite::Keep,
@@ -307,14 +429,12 @@ impl DomShadow {
 
     /// The SSR `data-nv-html-hash` of `id`'s adopted element, while unclaimed.
     pub(crate) fn ssr_inner_hash(&self, id: NodeId) -> Option<u64> {
-        self.get(id)?.ssr_inner_hash
+        self.ssr_inner.get(&id).copied()
     }
 
     /// A plugin claimed (wrote or cleared) `id`'s inner HTML; the SSR hash attribute is gone.
     pub(crate) fn claim_ssr_inner(&mut self, id: NodeId) {
-        if let Some(row) = self.rows.get_mut(id.index()).filter(|r| r.node == id) {
-            row.ssr_inner_hash = None;
-        }
+        self.ssr_inner.remove(&id);
     }
 }
 

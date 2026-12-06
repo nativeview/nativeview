@@ -1,5 +1,5 @@
 //! Single canonical 22-field WAI-ARIA emitter shared identically by SSR
-//! ([`crate::table_system::write_core_ssr_attrs`]) and live `wasm32` DOM (`wasm_dom.rs`) so
+//! ([`crate::table_system::write_core_ssr_attrs`]) and the live `wasm32` DOM (`wasm/element.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
 use nativeview_abi::num::{format_f64, format_u64};
@@ -128,18 +128,10 @@ pub fn visit_aria_attrs_scoped(
 
 }
 
-/// Returns `true` when stale core ARIA/interaction attribute `attr` may be removed from a live
-/// DOM element (`false` while a registered `WebTableSystem` owns `attr` in `plugin_attrs`).
-#[cfg(any(target_arch = "wasm32", test))]
-#[inline]
-pub(crate) fn should_remove_core_attr(attr: &str, plugin_attrs: &[(String, String)]) -> bool {
-    !plugin_attrs.iter().any(|(k, _)| k == attr)
-}
-
-/// Synchronizes all WAI-ARIA attributes on a live `wasm32` DOM element: when the attribute set
-/// [`visit_aria_attrs_scoped`] emits differs from what `shadow` recorded, writes every present
-/// attribute and removes the previously present ones that are gone (unless a plugin owns them).
-/// An unchanged set costs no DOM call ([INV:web-no-dom-readback]).
+/// Synchronizes all WAI-ARIA attributes on a live `wasm32` DOM element: writes each attribute
+/// [`visit_aria_attrs_scoped`] emits whose value differs from what `shadow` recorded and removes
+/// the previously present ones that are gone. Names a plugin owns (`plugin_attrs`) are the
+/// plugin's. An unchanged attribute costs no DOM call ([INV:web-no-dom-readback]).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn sync_accessibility_dom_attrs(
     shadow: &mut crate::table_system::shadow::DomShadow,
@@ -149,42 +141,28 @@ pub(crate) fn sync_accessibility_dom_attrs(
     id_scope: Option<&str>,
     plugin_attrs: &[(String, String)],
 ) {
-    let (mut mask, mut key) = (0u32, 0u64);
+    use crate::table_system::shadow::plugin_owns;
+    let mut seen = 0u32;
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
-        if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
-            mask |= 1 << idx;
+        let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) else {
+            debug_assert!(false, "{name} missing from ALL_ACCESSIBILITY_ATTRS");
+            return;
+        };
+        if plugin_owns(plugin_attrs, name) {
+            return;
         }
-        key = crate::table_system::shadow::fold_attr(key, name, val);
+        seen |= 1 << idx;
+        if shadow.aria_attr(id, idx, Some(val)) {
+            let _ = el.set_attribute(name, val);
+        }
     });
-    let Some(prev_mask) = shadow.aria(id, mask, key) else {
-        return;
-    };
-    visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
-        let _ = el.set_attribute(name, val);
-    });
-    for (idx, &attr) in ALL_ACCESSIBILITY_ATTRS.iter().enumerate() {
-        if prev_mask & !mask & (1 << idx) != 0 && should_remove_core_attr(attr, plugin_attrs) {
+    let mut gone = shadow.aria_present(id) & !seen;
+    while gone != 0 {
+        let idx = gone.trailing_zeros() as usize;
+        gone &= gone - 1;
+        let attr = ALL_ACCESSIBILITY_ATTRS[idx];
+        if !plugin_owns(plugin_attrs, attr) && shadow.aria_attr(id, idx, None) {
             let _ = el.remove_attribute(attr);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stale_core_attr_removal_preserves_plugin_owned_aria_and_interaction_attrs() {
-        let plugin_attrs = vec![
-            ("role".to_owned(), "switch".to_owned()),
-            ("aria-checked".to_owned(), "true".to_owned()),
-            ("aria-disabled".to_owned(), "true".to_owned()),
-        ];
-        assert!(!should_remove_core_attr("role", &plugin_attrs));
-        assert!(!should_remove_core_attr("aria-checked", &plugin_attrs));
-        assert!(!should_remove_core_attr("aria-disabled", &plugin_attrs));
-        assert!(should_remove_core_attr("aria-label", &plugin_attrs));
-        assert!(should_remove_core_attr("aria-expanded", &plugin_attrs));
-        assert!(should_remove_core_attr("role", &[]));
     }
 }

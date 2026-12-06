@@ -384,7 +384,10 @@ impl WebBackend {
             let ssr_inner = el
                 .get_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
                 .map(|hex| crate::table_system::parse_ssr_inner_hash(&hex));
-            self.renderer.dom_shadow.adopted(node, &el.tag_name(), ssr_inner);
+            const XHTML: &str = "http://www.w3.org/1999/xhtml";
+            let ns = el.namespace_uri().filter(|ns| ns != XHTML);
+            let key = self.renderer.dom_shadow.tag_key(ns.as_deref(), &el.tag_name());
+            self.renderer.dom_shadow.adopted(node, key, ssr_inner);
             self.live_elements.insert(node, el);
         }
         self.renderer

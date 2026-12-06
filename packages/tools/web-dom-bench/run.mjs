@@ -58,10 +58,12 @@ function run(cmd, args, env = {}) {
   if (res.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (${res.status})`);
 }
 
+const TARGET_DIR = process.env.CARGO_TARGET_DIR
+  ? path.resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR)
+  : path.join(REPO_ROOT, "target");
+
 function build(profile) {
-  const targetDir = process.env.CARGO_TARGET_DIR
-    ? path.resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR)
-    : path.join(REPO_ROOT, "target");
+  const targetDir = TARGET_DIR;
   const outDir = path.join(targetDir, "web-dom-bench", profile);
   const wasm = path.join(targetDir, "wasm32-unknown-unknown", profile === "dev" ? "debug" : profile, "nativeview_web_dom_bench.wasm");
   run("cargo", ["rustc", "--locked", "-p", CRATE, "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
@@ -180,7 +182,7 @@ const fmt = (v) => (v === undefined || v === null ? "-" : Number(v).toFixed(v >=
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const profile = opts.check ? "dev" : "wasm-bench";
-  const outDir = opts.build ? build(profile) : path.join(REPO_ROOT, "target", "web-dom-bench", profile);
+  const outDir = opts.build ? build(profile) : path.join(TARGET_DIR, "web-dom-bench", profile);
   fs.writeFileSync(path.join(outDir, "index.html"), PAGE);
   const { server, port } = await startStaticServer(outDir);
   const chrome = await launchHeadlessChrome(findChromeBinary());

@@ -46,6 +46,50 @@ pub fn write_attr(name: &str, val: &str, out: &mut String) {
     out.push('"');
 }
 
+/// The `(name, whole attribute)` pairs of serialized attributes (` name="value"` or ` name`, as
+/// [`write_attr`] and boolean attributes emit them; values are escaped, so `"` only delimits).
+#[cfg(feature = "ssr")]
+pub(crate) fn serialized_attrs(attrs: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = attrs;
+    std::iter::from_fn(move || {
+        let start = rest.len() - rest.trim_start().len();
+        let body = &rest[start..];
+        if body.is_empty() {
+            return None;
+        }
+        let name_len = body.find(|c: char| c == '=' || c.is_ascii_whitespace()).unwrap_or(body.len());
+        let mut end = name_len;
+        if body[name_len..].starts_with("=\"") {
+            end = name_len + 2 + body[name_len + 2..].find('"').map_or(body.len() - name_len - 2, |q| q + 1);
+        }
+        let (whole, next) = rest.split_at(start + end);
+        rest = next;
+        Some((&body[..name_len], whole))
+    })
+}
+
+/// Appends the serialized attributes of `src` whose names `keep` accepts.
+#[cfg(feature = "ssr")]
+pub(crate) fn push_attrs_where(src: &str, keep: impl Fn(&str) -> bool, out: &mut String) {
+    for (name, whole) in serialized_attrs(src) {
+        if keep(name) {
+            out.push_str(whole);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "ssr"))]
+#[test]
+fn serialized_attrs_split_valued_and_boolean_attributes() {
+    let src = r#" a="1" disabled data-x="q &quot;x&quot; y" b="" autofocus"#;
+    let names: Vec<_> = serialized_attrs(src).map(|(n, _)| n).collect();
+    assert_eq!(names, ["a", "disabled", "data-x", "b", "autofocus"]);
+    let mut out = String::new();
+    push_attrs_where(src, |n| n != "disabled" && n != "b", &mut out);
+    assert_eq!(out, r#" a="1" data-x="q &quot;x&quot; y" autofocus"#);
+    assert_eq!(serialized_attrs("").count(), 0);
+}
+
 /// Appends ` nonce="..."` (attribute-escaped) when an opt-in non-empty CSP style nonce is set.
 #[cfg(feature = "ssr")]
 pub(crate) fn write_style_nonce_attr(nonce: Option<&str>, out: &mut String) {

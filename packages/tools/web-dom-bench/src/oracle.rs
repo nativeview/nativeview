@@ -41,7 +41,7 @@ pub(crate) fn check_against_ssr(host: &web_sys::Element, web: &WebBackend, store
         let Some(ssr_el) = ssr.get(id) else {
             return Err(format!("[data-nv-id={id}] is live but not in SSR"));
         };
-        let what = |s: &str| format!("[data-nv-id={id}] <{}> {s}", live_el.tag_name().to_ascii_lowercase());
+        let what = |s: &str| format!("[data-nv-id={id}] <{}> {s}", live_el.tag_name());
         check(live_el.tag_name().eq_ignore_ascii_case(&ssr_el.tag_name()), || {
             what(&format!("tag != SSR <{}>", ssr_el.tag_name()))
         })?;

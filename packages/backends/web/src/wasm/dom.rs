@@ -23,6 +23,7 @@ impl WebBackend {
             container.set_inner_html("");
         }
         let mut backend = Self::new();
+        backend.renderer.dom_shadow = crate::table_system::shadow::DomShadow::new(random_seed());
         let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
         if let Some(scope) = container
             .get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR)
@@ -47,7 +48,7 @@ impl WebBackend {
         self.overlay_anchor_targets.clear();
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
-        self.renderer.dom_shadow = Default::default();
+        self.renderer.dom_shadow.clear();
         self.mount_root = None;
     }
 
@@ -71,7 +72,7 @@ impl WebBackend {
             root.set_inner_html("");
         }
         self.live_elements.clear();
-        self.renderer.dom_shadow = Default::default();
+        self.renderer.dom_shadow.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
         self.pending_autofocus.clear();
@@ -187,11 +188,7 @@ impl WebBackend {
                 }
                 continue;
             }
-            let (tag, ns) = if id == NodeId::ROOT {
-                ("div", None)
-            } else {
-                self.renderer.registry().resolve_tag(store, id)
-            };
+            let (tag, ns) = self.live_tag(store, id);
             // Unknown class flags (adopted element) count as a flip.
             let para_flipped = self
                 .renderer
@@ -220,6 +217,8 @@ impl WebBackend {
             Some(&self.live_elements),
             &retagged,
         );
+        // A plugin that released a core-owned attribute name hands it back to the core.
+        self.sync_released_core_attrs(&doc, store);
         // Sync deferred `<a>` `tabindex` ONCE after Step 4 so plugin-written `href` is present.
         for id in deferred_anchors {
             if let Some(el) = self.live_elements.get(&id).cloned() && let Some(inter) = store.try_row::<Interaction>(id) {
@@ -233,7 +232,8 @@ impl WebBackend {
         self.created_scratch = created_set;
         self.retagged_scratch = retagged;
 
-        // 5. Reconcile DOM children order (skipping plugin-owned inner HTML and removing stray Text nodes).
+        // 5. Reconcile element children order (skipping plugin-owned inner HTML and plugin-owned
+        //    children); own text keeps its shape through `sync_own_text_node`.
         for &parent in &changes.children {
             if self.renderer.plugin_inner_html(parent).is_some()
                 || self.renderer.registry().owns_children(store, parent)
@@ -269,11 +269,7 @@ impl WebBackend {
                 cursor = extra.next_element_sibling();
                 extra.remove();
             }
-            let (ptag, _) = if parent == NodeId::ROOT {
-                ("div", None)
-            } else {
-                self.renderer.registry().resolve_tag(store, parent)
-            };
+            let (ptag, _) = self.live_tag(store, parent);
             self.sync_own_text_node(&doc, store, parent, &parent_el, ptag);
             // Recursively resync `.nv-p` / `.nv-i` and `div <-> span` tags across transitions.
             let mut inline_retagged = Vec::new();
@@ -372,5 +368,18 @@ impl WebBackend {
         }
         self.live_elements.insert(id, fresh.clone());
         was_active
+    }
+}
+
+/// A per-backend secret seed for the `DomShadow` keys (`crypto.getRandomValues`), so page text
+/// cannot be crafted to collide with the value it replaces.
+fn random_seed() -> u64 {
+    let mut bytes = [0u8; 8];
+    if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
+        let _ = crypto.get_random_values_with_u8_array(&mut bytes);
+    }
+    match u64::from_le_bytes(bytes) {
+        0 => (js_sys::Math::random() * 9_007_199_254_740_992.0) as u64,
+        seed => seed,
     }
 }

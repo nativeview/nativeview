@@ -5,22 +5,27 @@
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{DebugId, DragDrop, Interaction, InteractionRef, Overlay, PointerCaptureMode};
 
-use crate::aria::should_remove_core_attr;
 use crate::css::write_compositor_css;
-use crate::table_system::shadow::{AttrWrite, CoreAttr, DomShadow};
+use crate::table_system::shadow::{plugin_owns, AttrWrite, CoreAttr, DomShadow};
 use crate::WebBackend;
 
-/// One element's core-attribute writes, each skipped when the shadow already holds the value.
+/// One element's core-attribute writes, each skipped when the shadow already holds the value
+/// or a plugin owns the name.
 pub(crate) struct AttrSync<'a> {
     pub(crate) shadow: &'a mut DomShadow,
+    pub(crate) plugin_attrs: &'a [(String, String)],
     pub(crate) el: &'a web_sys::Element,
     pub(crate) id: NodeId,
 }
 
 impl AttrSync<'_> {
-    /// Sets `attr` to `value` (`None` removes it) unless that is what the backend last wrote.
+    /// Sets `attr` to `value` (`None` removes it) unless that is what the backend last wrote or
+    /// a plugin owns the name.
     #[inline]
     pub(crate) fn set(&mut self, attr: CoreAttr, value: Option<&str>) {
+        if plugin_owns(self.plugin_attrs, attr.name()) {
+            return;
+        }
         match self.shadow.attr(self.id, attr, value) {
             AttrWrite::Keep => {}
             AttrWrite::Set => {
@@ -46,6 +51,22 @@ const fn flag(on: bool) -> Option<&'static str> {
 }
 
 impl WebBackend {
+    /// `id`'s tag for the live sync: the root always reconciles as a `div` (it may be mounted on
+    /// an adopted host container of any tag).
+    pub(crate) fn live_tag<'s>(&self, store: &'s NodeStore, id: NodeId) -> (&'s str, Option<&'static str>) {
+        if id == NodeId::ROOT { ("div", None) } else { self.renderer.registry().resolve_tag(store, id) }
+    }
+
+    /// Re-syncs the nodes whose plugin released a core-owned attribute name this commit.
+    pub(crate) fn sync_released_core_attrs(&mut self, doc: &web_sys::Document, store: &NodeStore) {
+        for id in self.renderer.dom_shadow.take_resync() {
+            if store.is_live(id) && let Some(el) = self.live_elements.get(&id).cloned() {
+                let (tag, _) = self.live_tag(store, id);
+                self.sync_full_element(doc, store, id, &el, tag, false);
+            }
+        }
+    }
+
     /// `id`'s live element as `<tag>`: the existing one when its tag matches (`keep_root`: the
     /// root keeps whatever element it is mounted on), else a fresh one replacing (retagging) the
     /// existing one. Returns the element and whether the replaced element held focus.
@@ -60,19 +81,20 @@ impl WebBackend {
         keep_root: bool,
         retagged: &mut Vec<NodeId>,
     ) -> (web_sys::Element, bool) {
+        let key = self.renderer.dom_shadow.tag_key(ns, tag);
         match self.live_elements.get(&id).cloned() {
-            Some(existing) if (keep_root && id == NodeId::ROOT) || self.renderer.dom_shadow.tag_is(id, tag) => (existing, false),
+            Some(existing) if (keep_root && id == NodeId::ROOT) || self.renderer.dom_shadow.tag_is(id, key) => (existing, false),
             Some(existing) => {
                 let fresh = create_dom_element(doc, id, tag, ns);
                 let was_active = self.retag_live(store, id, &existing, &fresh);
-                self.renderer.dom_shadow.retagged(id, tag);
+                self.renderer.dom_shadow.retagged(id, key);
                 retagged.push(id);
                 (fresh, was_active)
             }
             None => {
                 let fresh = create_dom_element(doc, id, tag, ns);
                 self.live_elements.insert(id, fresh.clone());
-                self.renderer.dom_shadow.created(id, tag);
+                self.renderer.dom_shadow.created(id, key);
                 (fresh, false)
             }
         }
@@ -96,7 +118,8 @@ impl WebBackend {
         {
             self.pending_roving_focus.push(id);
         }
-        AttrSync { shadow: &mut self.renderer.dom_shadow, el, id }.set(CoreAttr::TabIndex, ti);
+        let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
+        AttrSync { shadow, plugin_attrs, el, id }.set(CoreAttr::TabIndex, ti);
     }
 
     /// Syncs `id`'s class, inline style, core attributes, ARIA, scroll request and own text onto
@@ -117,8 +140,14 @@ impl WebBackend {
         inline.push_str(&resolved.inline_fallback);
         // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
-        if self.renderer.dom_shadow.class(id, &resolved.classes) {
-            let _ = el.set_attribute("class", &resolved.classes);
+        match self.renderer.dom_shadow.class(id, &resolved.classes) {
+            AttrWrite::Keep => {}
+            AttrWrite::Set => {
+                let _ = el.set_attribute("class", &resolved.classes);
+            }
+            AttrWrite::Remove => {
+                let _ = el.remove_attribute("class");
+            }
         }
         write_compositor_css(store, id, &mut inline);
         let inline_mask = active & self.renderer.registry().inline_css_mask();
@@ -149,7 +178,7 @@ impl WebBackend {
         let draggable = !disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable());
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
-        let mut attrs = AttrSync { shadow, el, id };
+        let mut attrs = AttrSync { shadow, plugin_attrs, el, id };
         attrs.set(CoreAttr::Style, non_empty(&inline));
         attrs.set(CoreAttr::Overlay, crate::overlay_anchor::overlay_state_attr(ov.as_ref()));
         if let Some(scoped) = &scoped_id {
@@ -161,9 +190,7 @@ impl WebBackend {
         let mut autofocus_added = false;
         if let Some(inter) = &inter {
             attrs.set(CoreAttr::Disabled, flag(disabled));
-            if disabled || should_remove_core_attr("aria-disabled", plugin_attrs) {
-                attrs.set(CoreAttr::AriaDisabled, disabled.then_some("true"));
-            }
+            attrs.set(CoreAttr::AriaDisabled, disabled.then_some("true"));
             let capture = !disabled && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown;
             attrs.set(CoreAttr::Capture, capture.then_some("primary"));
             attrs.set(CoreAttr::KeepFocus, flag(inter.keep_focus_on_press()));
@@ -172,9 +199,7 @@ impl WebBackend {
             attrs.set(CoreAttr::Autofocus, flag(want_autofocus));
         } else {
             for attr in [CoreAttr::Disabled, CoreAttr::AriaDisabled, CoreAttr::TabIndex, CoreAttr::Capture, CoreAttr::KeepFocus, CoreAttr::Autofocus] {
-                if should_remove_core_attr(attr.name(), plugin_attrs) {
-                    attrs.set(attr, None);
-                }
+                attrs.set(attr, None);
             }
         }
         if id != NodeId::ROOT {
@@ -215,13 +240,12 @@ pub(crate) fn create_dom_element(
     tag: &str,
     ns: Option<&'static str>,
 ) -> web_sys::Element {
-    let el = if let Some(ns_uri) = ns {
-        doc.create_element_ns(Some(ns_uri), tag)
-            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
-    } else {
-        doc.create_element(tag)
-            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
-    };
+    let el = match ns {
+        Some(ns_uri) => doc.create_element_ns(Some(ns_uri), tag),
+        None => doc.create_element(tag),
+    }
+    .or_else(|_| doc.create_element("div"))
+    .expect("create fallback div");
     let _ = el.set_attribute("data-nv-id", &id.raw().to_string());
     el
 }

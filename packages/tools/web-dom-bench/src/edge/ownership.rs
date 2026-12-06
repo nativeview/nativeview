@@ -1,0 +1,76 @@
+//! Disjoint attribute ownership between the core sync and plugins: a name a plugin wrote
+//! (`nv.web_element` attributes here, any case) is the plugin's until it releases it, then the
+//! core writes its own value again. Every step is also checked against the SSR rendering.
+
+use std::sync::Arc;
+
+use nativeview_store::NodeId;
+use nativeview_tables::tables::{Accessibility, DebugId, Interaction, TextContent};
+use nativeview_web_element::{WebElement, WebElementAttrs};
+
+use super::{mount_nodes, Live};
+use crate::fixture::{check, Probe};
+
+fn attrs(pairs: &[(&str, &str)]) -> WebElementAttrs {
+    WebElementAttrs(Arc::from(
+        pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect::<Vec<_>>(),
+    ))
+}
+
+fn expect(live: &Live, n: NodeId, name: &str, want: Option<&str>) -> Probe {
+    let got = live.attr(n, name)?;
+    check(got.as_deref() == want, || format!("{name}={got:?}, want {want:?}"))
+}
+
+pub(super) fn plugin_attribute_ownership() -> Probe {
+    let mut live = Live::mount()?;
+    let n = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<WebElement>(id).tag("x-card").attrs(Some(&attrs(&[
+            ("slot", "plugin-slot"),
+            ("TabIndex", "5"),
+            ("aria-label", "plugin label"),
+        ])));
+        tx.edit::<DebugId>(id).slot("core-slot");
+        tx.edit::<Accessibility>(id).label("core label");
+        tx.edit::<Interaction>(id).focusable(true);
+        tx.edit::<TextContent>(id).text("card");
+    })?[0];
+    expect(&live, n, "slot", Some("plugin-slot"))?;
+    expect(&live, n, "tabindex", Some("5"))?;
+    expect(&live, n, "aria-label", Some("plugin label"))?;
+
+    // Core changes to plugin-owned names never reach the DOM.
+    live.commit(|tx| {
+        tx.edit::<DebugId>(n).slot("core-slot-2");
+        tx.edit::<Accessibility>(n).label("core label 2");
+        tx.edit::<Interaction>(n).tab_index(Some(2));
+    })?;
+    expect(&live, n, "slot", Some("plugin-slot"))?;
+    expect(&live, n, "tabindex", Some("5"))?;
+    expect(&live, n, "aria-label", Some("plugin label"))?;
+
+    // Released names go back to the core in the same commit.
+    live.commit(|tx| {
+        tx.edit::<WebElement>(n).attrs(Some(&attrs(&[("TabIndex", "5")])));
+    })?;
+    expect(&live, n, "slot", Some("core-slot-2"))?;
+    expect(&live, n, "aria-label", Some("core label 2"))?;
+    expect(&live, n, "tabindex", Some("5"))?;
+
+    // A retag (new custom tag) carries the plugin's attributes and the core's.
+    live.commit(|tx| {
+        tx.edit::<WebElement>(n).tag("x-panel").attrs(Some(&attrs(&[("TabIndex", "7"), ("slot", "s2")])));
+    })?;
+    let el = live.el(n)?;
+    check(el.tag_name().eq_ignore_ascii_case("x-panel"), || format!("tag {}", el.tag_name()))?;
+    expect(&live, n, "slot", Some("s2"))?;
+    expect(&live, n, "tabindex", Some("7"))?;
+    expect(&live, n, "aria-label", Some("core label 2"))?;
+
+    // Dropping the plugin row hands every name back.
+    live.commit(|tx| {
+        tx.detach::<WebElement>(n);
+    })?;
+    expect(&live, n, "slot", Some("core-slot-2"))?;
+    expect(&live, n, "tabindex", Some("2"))
+}

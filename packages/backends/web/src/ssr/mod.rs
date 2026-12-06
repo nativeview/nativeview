@@ -266,8 +266,20 @@ impl WebBackend {
         let has_href = tag.eq_ignore_ascii_case("a")
             && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
 
-        // Core table attributes: DebugId, Accessibility, Interaction
-        write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
+        // Core table attributes: DebugId, Accessibility, Interaction. A name a plugin emitted is
+        // the plugin's (the live sync skips it the same way), so the core copy is dropped.
+        if out.len() == plugin_attrs_start {
+            write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
+        } else {
+            let mut core = String::new();
+            write_core_ssr_attrs(store, id, tag, has_href, id_scope, &mut core);
+            let plugin = out.split_off(plugin_attrs_start);
+            let owned = |name: &str| {
+                crate::html::serialized_attrs(&plugin).any(|(p, _)| p.eq_ignore_ascii_case(name))
+            };
+            out.push_str(&plugin);
+            crate::html::push_attrs_where(&core, |name| !owned(name), out);
+        }
         // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nv-html-hash="<xxh64>"`.
         let void_tag = is_void_html_tag(tag);
         let mut plugin_inner = String::new();

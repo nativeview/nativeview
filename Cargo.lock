@@ -5037,6 +5037,8 @@ dependencies = [
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
+ "nativeview-web-element",
+ "nativeview-web-element-web",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "wasm-bindgen",

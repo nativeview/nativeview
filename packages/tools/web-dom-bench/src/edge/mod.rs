@@ -10,6 +10,7 @@ use wasm_bindgen::prelude::*;
 
 use crate::fixture::{append_host, check, check_own_text, commit, new_store, Probe};
 
+mod ownership;
 mod state;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
@@ -51,6 +52,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("interaction attributes", state::interaction_attributes),
         ("composite then full sync", state::composite_then_full_sync),
         ("plugin tag retag", state::plugin_tag_retag),
+        ("plugin attribute ownership", ownership::plugin_attribute_ownership),
     ];
     for (name, case) in cases {
         if let Err(e) = case() {
@@ -72,6 +74,7 @@ impl Live {
         let mut web = WebBackend::mount_into(host.clone());
         nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
         web.register_table_system(SvgTagProbe);
+        web.register_table_system(nativeview_web_element_web::WebElementWebSystem);
         Ok(Self { host, web, store: new_store() })
     }
 

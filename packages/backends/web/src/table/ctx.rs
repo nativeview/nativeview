@@ -193,16 +193,22 @@ impl<'a> WebSystemCommitCtx<'a> {
         self.write_dom_attr(node, name, Some(value));
     }
 
-    /// Writes (`Some`) or removes `name` on the live element, invalidating a core value of it.
+    /// Writes (`Some`) or removes `name` on the live element. A written name is the plugin's
+    /// (the core skips names in the mirror); a removed core-owned name goes back to the core.
     #[inline]
     fn write_dom_attr(&mut self, _node: NodeId, _name: &str, _value: Option<&str>) {
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = self.live_element {
-            let _ = match _value {
-                Some(v) => el.set_attribute(_name, v),
-                None => el.remove_attribute(_name),
-            };
-            self.dom_shadow.invalidate_attr(_node, _name);
+            match _value {
+                Some(v) => {
+                    let _ = el.set_attribute(_name, v);
+                    self.dom_shadow.invalidate_attr(_node, _name);
+                }
+                None => {
+                    let _ = el.remove_attribute(_name);
+                    self.dom_shadow.release_attr(_node, _name);
+                }
+            }
         }
     }
 
