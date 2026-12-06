@@ -542,14 +542,14 @@ fn installer_local_file_install_and_checksum_failure() {
     put(&rel_dir, "SHA256SUMS.txt", format!("{good}  {archive_name}\n"));
     let base = format!("file://{}", s(&d.path().join("releases")));
     let bin = d.path().join("bin");
-    let r = script("scripts/installers/nativeview-installer.sh", &["--version", "0.1.0", "--install-dir", s(&bin), "--base-url", &base], &[]);
+    let r = script("scripts/installers/install.sh", &["--version", "0.1.0", "--install-dir", s(&bin), "--base-url", &base], &[]);
     assert_eq!(r.code, 0, "{}", r.all());
     let out = run_cmd(Command::new(bin.join("nv")), None);
     assert_eq!(out.stdout.trim(), "nv 0.1.0");
 
     put(&rel_dir, "SHA256SUMS.txt", format!("{}  {archive_name}\n", "0".repeat(64)));
     let bad = script(
-        "scripts/installers/nativeview-installer.sh",
+        "scripts/installers/install.sh",
         &["--version", "0.1.0", "--install-dir", s(&d.path().join("bin-bad")), "--base-url", &base],
         &[],
     );
@@ -566,12 +566,12 @@ fn xcframework_uses_rustc_staticlib_and_installers_hardened() {
     assert!(!xcf.contains("cargo build --release --locked -p nativeview-runtime"));
 
     // StrictMode-safe PATH splits.
-    let ps1 = get(&root, "scripts/installers/nativeview-installer.ps1");
+    let ps1 = get(&root, "scripts/installers/install.ps1");
     assert!(ps1.contains("$entries = @($currentUserPath.Split(';')"));
     assert!(ps1.contains("$sessionEntries = @($env:Path.Split(';')"));
 
     // POSIX dash traps with explicit signal exit codes.
-    let sh = get(&root, "scripts/installers/nativeview-installer.sh");
+    let sh = get(&root, "scripts/installers/install.sh");
     assert!(sh.contains("trap cleanup EXIT"));
     assert!(sh.contains("trap 'cleanup; exit 130' INT"));
     assert!(sh.contains("trap 'cleanup; exit 143' TERM"));
@@ -580,7 +580,7 @@ fn xcframework_uses_rustc_staticlib_and_installers_hardened() {
 
 #[test]
 fn help_flags_succeed_on_all_cli_scripts() {
-    for rel in ["scripts/package-sdk.sh", "scripts/build-xcframework.sh", "scripts/installers/nativeview-installer.sh"] {
+    for rel in ["scripts/package-sdk.sh", "scripts/build-xcframework.sh", "scripts/installers/install.sh"] {
         let r = script(rel, &["--help"], &[]);
         assert_eq!(r.code, 0, "{rel} --help failed: {}", r.stderr);
         assert!(r.stdout.contains("Usage:"), "{rel}");

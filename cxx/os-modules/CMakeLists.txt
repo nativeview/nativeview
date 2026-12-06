@@ -38,7 +38,7 @@ endforeach()
 
 nv_module_warnings(_nv_os_mod_warnings)
 
-add_library(nv_os_modules SHARED nv_os_modules_c_api.cpp)
+add_library(nv_os_modules SHARED c_api.cpp)
 add_library(nv::os_modules ALIAS nv_os_modules)
 add_library(nativeview::os_modules ALIAS nv_os_modules)
 set_target_properties(nv_os_modules PROPERTIES
@@ -99,7 +99,7 @@ endif()
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
-  add_executable(nv_os_modules_c_api_test tests/c_api_test.cpp)
+  add_executable(nv_os_modules_c_api_test tests/c_api.cpp)
   set_target_properties(nv_os_modules_c_api_test PROPERTIES
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON

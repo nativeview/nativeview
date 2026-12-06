@@ -835,8 +835,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp scripts/installers/nativeview-installer.sh release-assets/nativeview-installer.sh
-          cp scripts/installers/nativeview-installer.ps1 release-assets/nativeview-installer.ps1
+          cp scripts/installers/install.sh release-assets/nativeview-installer.sh
+          cp scripts/installers/install.ps1 release-assets/nativeview-installer.ps1
           rm -f release-assets/*.sha256 release-assets/SHA256SUMS.txt SHA256SUMS.txt
           (
             cd release-assets

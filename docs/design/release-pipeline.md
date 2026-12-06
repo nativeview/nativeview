@@ -672,7 +672,7 @@ flowchart LR
 - **Scope & Files:**
   - `CMakeLists.txt` (top-level SDK CMake entry), `cxx/cmake/nativeviewConfig.cmake.in`, `cxx/cmake/NativeViewCodegen.cmake`, `cxx/cmake/NativeViewRuntime.cmake`: add `sdk-manifest.json` (`prebuilt_codegen: true`, `"cmake_config": "CMakeLists.txt"`) auto-detection, prebuilt `libnv_runtime` imported target path, and standard `install()` / `CMakePackageConfigHelpers` exporting the 16 real Wave 1 targets (§10.2).
   - `scripts/package-sdk.sh`: runs `cargo xtask codegen abi`, builds `generated-files.sha256`, writes `sdk-manifest.json`, packs `hosts/{android,gtk,ios,macos,qt,windows}-shell/` + `cxx/` + `packages/core/host-cxx/` + backends + Wave 1 module leaves into both `nativeview-sdk-vX.Y.Z.tar.gz` and `nativeview-sdk-vX.Y.Z.tar.zst` deterministically.
-  - `scripts/installers/nativeview-installer.sh` & `scripts/installers/nativeview-installer.ps1`: checksum-verified CLI installers.
+  - `scripts/installers/install.sh` & `scripts/installers/install.ps1` (published as `nativeview-installer.{sh,ps1}`): checksum-verified CLI installers.
   - `cargo repo release homebrew` (`packages/tools/repo-tools/src/release/homebrew.rs`): idempotent `Formula/nativeview.rb` renderer from `SHA256SUMS.txt`.
   - `packages/tools/cli/src/cargo_env/app_context.rs`: recognize `sdk-manifest.json` + read-only `$XDG_CACHE_HOME/nativeview/sdk/vX.Y.Z/` cache.
 - **Verification:**
