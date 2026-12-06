@@ -365,7 +365,7 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     }
 
     // 2. Shared `DirectBatchSpec` lowering exists and never overlaps `FlatOpStreamDesc`.
-    let batch_model_rel = "packages/core/hybrid-spec/src/model/batch_model.rs";
+    let batch_model_rel = "packages/core/hybrid-spec/src/model/batch.rs";
     match idx.read_text(batch_model_rel) {
         Some(src) if src.contains("pub struct DirectBatchSpec") => {}
         _ => violations.push(Violation::new(

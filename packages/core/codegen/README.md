@@ -13,7 +13,7 @@ Binary, compile-time-verified multi-target code generator for `native-view-engin
 | `templates/` | One template per generated host file (C, Swift, Java, Dart const + `dart:ffi`, TypeScript). Every `#[template]` sets `escape = "none"`; Askama runs without its `config` feature (no `askama.toml`: its TOML parser, `basic-toml`, is unmaintained). |
 | `schema/` | All IRs, `#[repr(C)]` layout computation, semantic validation, deterministic XXH64 schema hashing, and colocated `AbiFileDescriptor` bridges: |
 | `schema/export.rs` | Shared export & RN import IR (`GeneratedFile`, `ParsedRnSpec`, `RnComponentSpec`, `TurboModuleSpec`, `ExportTarget`, output bundles). |
-| `schema/hybrid/` | Hybrid FFI IR (`mod.rs`, `file_spec.rs`, `validate.rs`). |
+| `schema/hybrid/` | Hybrid FFI IR (`mod.rs`, `file.rs`, `validate.rs`). |
 | `frontend/` | All input specification parsers: |
 | `frontend/rn_spec/` | React Native Fabric `*NativeComponent.{ts,js}` & TurboModule `Native*.{ts,js}` lexer and parser (`mod.rs`, `lexer.rs`, `syntax.rs`, `calls.rs`, `lowering.rs`). |
 | `frontend/hybrid_spec/` | The sanctioned file frontend of `nv codegen hybrid`: declarative Hybrid FFI `.rs` specs parsed with `syn` 2 (`mod.rs` dispatch & namespace, `items.rs` enums / records / traits / C functions, `attrs.rs` attributes parsed once against key allow-lists, `types.rs` types & literals, `stack.rs` runs `syn` on a worker thread whose stack is sized from an iterative, grammar-free bound on its recursion). Every Rust form the IR cannot represent (generics, `async`, variadics, bodies, non-unit variants, `packed`, raw identifiers, `cfg`, ...) is a located parse error; `tests/golden/hybrid_spec_every_form.txt` pins the accepted output. |
