@@ -267,7 +267,23 @@ fn reads_outside_every_package_count_as_readers() {
 #[test]
 fn escaped_and_templated_literals_keep_their_path() {
     let w = ws(&[("crates/gen/build.rs", r#"println!("cargo:rerun-if-changed=../tool/templates\n");"#)]);
-    assert_eq!(w.reads["gen"], ["crates/tool/templates".to_string()].into());
+    assert_eq!(w.reads["gen"], [("crates/tool/templates".to_string(), true)].into());
+}
+
+#[test]
+fn test_reads_select_the_reader_alone() {
+    let sources = [
+        // test data in a source file's `#[cfg(test)]` part, and a test file's fixture read
+        ("crates/core/src/toml.rs", "pub fn parse() {}\n#[cfg(test)]\nmod tests { const T: &str = \"workspace = \\\"../tool\\\"\"; }"),
+        ("crates/ui/tests/golden.rs", r#"const G: &str = include_str!("../../tool/golden.txt");"#),
+        // library code before the tests: compiled in, so `core`'s dependents rebuild
+        ("crates/core/src/lib.rs", r#"pub const SPEC: &str = include_str!("../../gen/spec.txt");"#),
+    ];
+    let w = ws(&sources);
+    assert_eq!(w.reads["core"], [("crates/gen/spec.txt".to_string(), true), ("crates/tool".to_string(), false)].into());
+    assert_eq!(run(&["crates/tool/src/x.rs"], &sources), some(&["core", "tool"]));
+    assert_eq!(run(&["crates/tool/golden.txt"], &sources), some(&["core", "tool", "ui"]));
+    assert_eq!(run(&["crates/gen/spec.txt"], &sources), some(&["app", "core", "gen", "ui"]));
 }
 
 #[test]

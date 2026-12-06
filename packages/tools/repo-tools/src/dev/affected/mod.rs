@@ -15,10 +15,14 @@
 //! - what the lock and manifest changes name ([`cargo::CargoDelta`]): changed external packages,
 //!   members whose manifest changed outside their test-only tables (a change confined to
 //!   `dev-dependencies` / test targets affects that member alone);
-//! - packages whose Rust sources read a changed file outside their own directory: a relative
-//!   literal (`include_str!("../../x")`, `"../fixtures"`, `rerun-if-changed=../x`) resolved
-//!   against the source file (`include_*!`) or the manifest dir (runtime reads, build scripts),
-//!   plus their dependents, since `include_*!` / build-script inputs change the compiled crate;
+//! - packages whose library reads a changed file outside their own directory: a relative literal
+//!   (`include_str!("../../x")`, `"../fixtures"`, `rerun-if-changed=../x`) resolved against the
+//!   source file (`include_*!`) or the manifest dir (runtime reads, build scripts) in a build
+//!   script or library code before its `#[cfg(test)]` part.
+//!
+//! Also selected, without their dependents:
+//! - packages whose tests read a changed file that way (`tests/`, `benches/`, `examples/`, or
+//!   after `#[cfg(test)]` in a source file: also test data such as `workspace = "../.."`);
 //! - packages that read paths they compute at runtime (`.join("..")`, `workspace_root`,
 //!   `repo_root`, `CARGO_MANIFEST_DIR` walked up with `.parent()` / `.ancestors()`): any change
 //!   selects them (not their dependents: the reads are in their own tests).
@@ -62,8 +66,9 @@ pub struct Workspace {
     pub keys: BTreeMap<String, BTreeSet<String>>,
     /// Name -> has a lib target with doctests.
     pub doctests: BTreeMap<String, bool>,
-    /// Name -> repo-relative paths it reads outside its dir.
-    pub reads: BTreeMap<String, BTreeSet<String>>,
+    /// Name -> repo-relative paths it reads outside its dir -> whether its library build reads it
+    /// (else only its tests do).
+    pub reads: BTreeMap<String, BTreeMap<String, bool>>,
     pub reads_anything: BTreeSet<String>,
 }
 
@@ -121,14 +126,19 @@ impl Workspace {
 
     /// Records what the Rust source `path` (in package `name` at dir `pkg`) reads.
     pub fn add_reads(&mut self, name: &str, pkg: &str, path: &str, text: &str) {
+        let build_script = path.ends_with("build.rs");
+        let test_only = ["/tests/", "/benches/", "/examples/"].iter().any(|d| path.contains(d));
+        let tests_from = if test_only { 0 } else { text.find("#[cfg(test)]").unwrap_or(usize::MAX) };
         for c in RELATIVE_LITERAL.captures_iter(text) {
+            let whole = c.get(0).expect("match");
             let base = if c.get(1).is_some() { parent(path) } else { pkg };
             let literal = PATH_END.split(&c[2]).next().unwrap_or("");
             let target = normpath(&join(base, literal));
+            let builds = build_script || whole.as_str().contains("rerun-if-changed") || whole.start() < tests_from;
             if target == "." || target == ".." || target.starts_with("../") {
                 self.reads_anything.insert(name.into()); // the repo root or above it
             } else if pkg != "." && !under(&target, pkg) {
-                self.reads.entry(name.into()).or_default().insert(target);
+                *self.reads.entry(name.into()).or_default().entry(target).or_default() |= builds;
             }
         }
         if COMPUTED_PATH.is_match(text)
@@ -246,14 +256,18 @@ pub fn affected(files: &[String], ws: &Workspace, cargo: &CargoDelta) -> Option<
     for name in &cargo.changed_names {
         dirty.extend(ws.keys.get(name).into_iter().flatten().cloned());
     }
+    let mut out: BTreeSet<String> = cargo.test_members.clone();
     for path in files.iter().filter(|f| ws.cargo_file(f).is_none()) {
-        let readers: BTreeSet<&String> =
-            ws.reads.iter().filter(|(_, targets)| targets.iter().any(|t| under(path, t))).map(|(n, _)| n).collect();
         let owner = ws.owner(path);
-        if owner.is_none() && readers.is_empty() {
+        let mut read = false;
+        for (reader, targets) in &ws.reads {
+            let Some(builds) = targets.iter().filter(|(t, _)| under(path, t)).map(|(_, b)| *b).reduce(|a, b| a || b) else { continue };
+            read = true;
+            if builds { dirty.insert(reader.clone()) } else { out.insert(reader.clone()) };
+        }
+        if owner.is_none() && !read {
             return None;
         }
-        dirty.extend(readers.into_iter().cloned());
         dirty.extend(owner.map(str::to_string));
     }
     let mut stack: Vec<String> = dirty.iter().cloned().collect();
@@ -265,7 +279,6 @@ pub fn affected(files: &[String], ws: &Workspace, cargo: &CargoDelta) -> Option<
         }
     }
     let members: BTreeSet<&String> = ws.dirs.values().collect();
-    let mut out: BTreeSet<String> = cargo.test_members.clone();
     for key in &dirty {
         if members.contains(key) {
             out.insert(key.clone());
