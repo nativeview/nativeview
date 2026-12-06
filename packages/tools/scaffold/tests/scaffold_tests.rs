@@ -76,7 +76,7 @@ fn file_sets_follow_the_leaves_and_spec() {
     assert_eq!(table.request.leaves, [Leaf::Web, Leaf::Skia]);
     assert_eq!(table.crate_names(), ["nativeview-probe-cap", "nativeview-probe-cap-web", "nativeview-probe-cap-skia"]);
     let files = rels(&table);
-    assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/probe_cap_skia_bench.rs"));
+    assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/system_lookup.rs"));
     assert!(!files.iter().any(|f| f.ends_with("/src/spec.rs") || f.ends_with("build.rs") || f.contains("/cxx/")));
     let lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/src/lib.rs").expect("lib").content;
     assert!(lib.contains("pub struct ProbeCap") && !lib.contains("pub mod spec"));
@@ -89,20 +89,20 @@ fn file_sets_follow_the_leaves_and_spec() {
         "packages/modules/probe-cap/build.rs",
         "packages/modules/probe-cap/Package.swift",
         "packages/modules/probe-cap/cxx/include/module.modulemap",
-        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/include/nv_probe_cap_apple_core.h",
-        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/nv_probe_cap_apple_core.m",
+        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/include/nv/probe_cap/apple/impl.h",
+        "packages/modules/probe-cap/apple/Sources/NativeViewProbeCapAppleCore/impl.m",
         "packages/modules/probe-cap/apple/NativeViewProbeCapApple.h",
         "packages/modules/probe-cap/apple/NativeViewProbeCapApple.mm",
-        "packages/modules/probe-cap/windows/nv_probe_cap_win_core.h",
-        "packages/modules/probe-cap/windows/nv_probe_cap_win_core.c",
+        "packages/modules/probe-cap/windows/include/nv/probe_cap/windows/core.h",
+        "packages/modules/probe-cap/windows/core.c",
         "packages/modules/probe-cap/windows/NvProbeCapWin.hpp",
         "packages/modules/probe-cap/windows/NvProbeCapWin.cpp",
-        "packages/modules/probe-cap/linux/nv_probe_cap_linux_core.h",
-        "packages/modules/probe-cap/linux/nv_probe_cap_linux_core.c",
+        "packages/modules/probe-cap/linux/include/nv/probe_cap/linux/core.h",
+        "packages/modules/probe-cap/linux/core.c",
         "packages/modules/probe-cap/linux/NvProbeCapLinux.hpp",
         "packages/modules/probe-cap/linux/NvProbeCapLinux.cpp",
         "packages/modules/probe-cap/android/src/main/kotlin/io/github/nativeview/probecap/AndroidProbeCapHost.kt",
-        "packages/modules/probe-cap/dart/lib/src/dart_probe_cap_host.dart",
+        "packages/modules/probe-cap/dart/lib/src/host.dart",
     ] {
         assert!(files.contains(&f), "missing {f}");
     }

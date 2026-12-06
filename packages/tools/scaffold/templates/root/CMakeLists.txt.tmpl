@@ -6,11 +6,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_os_module(
   NAME {{snake}}
 {{#cxx}}
-  WIN_SOURCES            windows/nv_{{snake}}_win_core.c windows/Nv{{pascal}}Win.cpp
-  LINUX_SOURCES          linux/nv_{{snake}}_linux_core.c linux/Nv{{pascal}}Linux.cpp
+  WIN_SOURCES            windows/core.c windows/Nv{{pascal}}Win.cpp
+  LINUX_SOURCES          linux/core.c linux/Nv{{pascal}}Linux.cpp
 {{/cxx}}
 {{#apple}}
-  APPLE_SOURCES          apple/Sources/NativeView{{pascal}}AppleCore/nv_{{snake}}_apple_core.m apple/NativeView{{pascal}}Apple.mm
+  APPLE_SOURCES          apple/Sources/NativeView{{pascal}}AppleCore/impl.m apple/NativeView{{pascal}}Apple.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeView{{pascal}}AppleCore/include
 {{/apple}}
 )

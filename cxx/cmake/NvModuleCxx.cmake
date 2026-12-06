@@ -99,6 +99,7 @@ function(nv_define_os_module)
     target_include_directories(${_t} PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/windows"
+      "${CMAKE_CURRENT_SOURCE_DIR}/windows/include"
       "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE
       $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
@@ -122,6 +123,7 @@ function(nv_define_os_module)
     target_include_directories(${_t} PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/linux"
+      "${CMAKE_CURRENT_SOURCE_DIR}/linux/include"
       "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE
       $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
