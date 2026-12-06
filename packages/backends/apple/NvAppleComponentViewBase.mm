@@ -12,6 +12,13 @@ static NSString *NvEscapeKey() {
   return key;
 }
 
+/// W3C physical `KeyboardEvent.code` of the Escape key: the physical key, not the close-request
+/// key value of `NvEscapeKey` (both are spelled `Escape`).
+static NSString *NvEscapeCode() {
+  static NSString *const code = @"Escape";
+  return code;
+}
+
 @implementation NvAppleNodePressRecognizer
 @end
 
@@ -143,7 +150,8 @@ static NSString *NvW3cCode(unsigned short keyCode) {
       @"Minus", @"Digit8", @"Digit0", @"BracketRight", @"KeyO", @"KeyU", @"BracketLeft", @"KeyI",
       @"KeyP", @"Enter", @"KeyL", @"KeyJ", @"Quote", @"KeyK", @"Semicolon", @"Backslash", @"Comma",
       @"Slash", @"KeyN", @"KeyM", @"Period", @"Tab", @"Space", @"Backquote", @"Backspace", nil,
-      @"Escape", @"MetaRight", @"MetaLeft", @"ShiftLeft", @"CapsLock", @"AltLeft", @"ControlLeft",
+      nil /* kEscapeKeyCode: NvEscapeCode() */, @"MetaRight", @"MetaLeft", @"ShiftLeft",
+      @"CapsLock", @"AltLeft", @"ControlLeft",
       @"ShiftRight", @"AltRight", @"ControlRight", @"Fn", @"F17", @"NumpadDecimal", nil,
       @"NumpadMultiply", nil, @"NumpadAdd", nil, @"NumLock", nil, nil, nil, @"NumpadDivide",
       @"NumpadEnter", nil, @"NumpadSubtract", @"F18", @"F19", @"NumpadEqual", @"Numpad0",
@@ -152,6 +160,7 @@ static NSString *NvW3cCode(unsigned short keyCode) {
       @"F8", @"F9", @"Lang2", @"F11", @"Lang1", @"F13", @"F16", @"F14", nil, @"F10", @"ContextMenu",
       @"F12", nil, @"F15", @"Help", @"Home", @"PageUp", @"Delete", @"F4", @"End", @"F2", @"PageDown",
       @"F1", @"ArrowLeft", @"ArrowRight", @"ArrowDown", @"ArrowUp", nil};
+  if (keyCode == kEscapeKeyCode) return NvEscapeCode();
   return keyCode < 128u ? kCodes[keyCode] : nil;
 }
 
@@ -275,7 +284,7 @@ static uint32_t NvKeyFlags(NSEvent *event) {
   if (@available(iOS 13.4, *)) {
     for (UIPress *press in presses) {
       if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
-        return [_nvHost forwardKey:NvEscapeKey() code:@"Escape" keyCode:0u flags:0u down:down];
+        return [_nvHost forwardKey:NvEscapeKey() code:NvEscapeCode() keyCode:0u flags:0u down:down];
       }
     }
   }

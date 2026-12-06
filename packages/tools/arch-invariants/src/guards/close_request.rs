@@ -353,10 +353,12 @@ pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 /// Whether the quoted literal starting at byte `at` of `line` is a physical-key `code` value
-/// (`code = "Escape"`, `code: 'Escape'`, a `KeyCode::Escape => "Escape"` table arm): W3C
+/// (`code = "Escape"`, `code: 'Escape'`, Objective-C `code:@"Escape"`, a `KeyCode::Escape =>
+/// "Escape"` table arm): W3C
 /// `KeyboardEvent.code` shares the name `Escape` with the key value but is no close-request key.
 fn is_physical_code_value(line: &str, at: usize) -> bool {
-    let before = line[..at].trim_end();
+    // An Objective-C string literal is `@"…"`: the `@` belongs to the literal, not to what precedes it.
+    let before = line[..at].strip_suffix('@').unwrap_or(&line[..at]).trim_end();
     // The assigned name is exactly the identifier `code` (`code`, `.code`, `"code"`), never a
     // longer one ending in it (`keyCode`, `keycode`, `scancode`).
     let is_code_field = || {
@@ -491,6 +493,8 @@ mod tests {
             KeyCode::Escape => "Escape",
             c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: true);
             {"code": "Escape", code ="GoBack"}
+            [host forwardKey:key code:@"Escape" keyCode:0u flags:0u down:YES];
+            NSString *code = @"Escape";
             // Escape ("Escape") is forwarded as a key.
             let _ = ("Escaped", "Esc", "goBack", "Back");
             "#,
@@ -499,6 +503,7 @@ mod tests {
         let bad = scan(
             r#"
             [host forwardCloseKey:@"Escape" down:YES repeat:NO];
+            static NSString *const kCodes[2] = {@"Tab", @"Escape"}; [host forwardKey:@"Escape" code:c];
             onCloseRequest: { controller.forwardCloseKeyPress("GoBack") }
             if (key == 'Escape' || key == "GoBack") {}
             case VK_ESCAPE: out.key = "Escape"; out.code = "Escape"; return out;
@@ -506,7 +511,7 @@ mod tests {
             ev.keyCode = "Escape"; m(keycode: 'GoBack'); scancode = "Escape"; Code = "Escape";
             "#,
         );
-        assert_eq!(bad.len(), 10, "{bad:?}");
+        assert_eq!(bad.len(), 12, "{bad:?}");
         assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
     }
 
