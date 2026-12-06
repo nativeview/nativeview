@@ -1,4 +1,5 @@
-//! Deterministic binary layout cache codec protected by a 64-bit `XXH64` checksum.
+//! Deterministic binary layout cache codec built on [`nativeview_codec`] and protected by a
+//! 64-bit `XXH64` checksum.
 //!
 //! Wire format:
 //! - ASCII header line: `"nv-graph-layout/1 <sanitized-key>\n"`
@@ -11,6 +12,7 @@
 
 use core::fmt;
 
+use nativeview_codec::{ByteReader, ByteWriter};
 use nativeview_hash::{Xxh64Hasher, xxh64};
 
 use crate::geom::Pt;
@@ -40,14 +42,22 @@ impl fmt::Display for CodecError {
             Self::ChecksumMismatch => f.write_str("layout cache XXH64 checksum mismatch"),
             Self::MissingHeaderLine => f.write_str("missing layout cache header newline"),
             Self::InvalidHeaderUtf8 => f.write_str("layout cache header is not valid UTF-8"),
-            Self::InvalidFormatHeader => write!(f, "layout cache header does not start with {FORMAT}"),
+            Self::InvalidFormatHeader => {
+                write!(f, "layout cache header does not start with {FORMAT}")
+            }
             Self::MissingNodeCount => f.write_str("missing layout cache node count"),
             Self::NodeCountOverflow => f.write_str("layout cache node count overflow"),
             Self::PayloadLengthMismatch { expected, found } => {
-                write!(f, "layout cache body length mismatch: expected {expected} bytes, found {found}")
+                write!(
+                    f,
+                    "layout cache body length mismatch: expected {expected} bytes, found {found}"
+                )
             }
             Self::InvalidNodeGeometry { index } => {
-                write!(f, "layout cache node {index} has non-finite coordinates or non-positive radius")
+                write!(
+                    f,
+                    "layout cache node {index} has non-finite coordinates or non-positive radius"
+                )
             }
         }
     }
@@ -73,20 +83,20 @@ pub fn encode(key: &str, layout: &OverviewLayout) -> Vec<u8> {
     let clean_key = key.replace(['\n', '\r'], "_");
     let n = layout.pos.len().min(layout.radius.len());
     let header_len = FORMAT.len() + 1 + clean_key.len() + 1;
-    let mut out = Vec::with_capacity(header_len + 4 + n * 12 + 8);
-    out.extend_from_slice(FORMAT.as_bytes());
-    out.push(b' ');
-    out.extend_from_slice(clean_key.as_bytes());
-    out.push(b'\n');
-    out.extend_from_slice(&u32::try_from(n).unwrap_or(u32::MAX).to_le_bytes());
+    let mut writer = ByteWriter::with_capacity(header_len + 4 + n * 12 + 8);
+    writer.write_raw(FORMAT.as_bytes());
+    writer.write_u8(b' ');
+    writer.write_raw(clean_key.as_bytes());
+    writer.write_u8(b'\n');
+    writer.write_u32(u32::try_from(n).unwrap_or(u32::MAX));
     for (p, &r) in layout.pos.iter().zip(&layout.radius).take(n) {
-        for x in [p.x, p.y, r] {
-            out.extend_from_slice(&x.to_le_bytes());
-        }
+        writer.write_f32_raw(p.x);
+        writer.write_f32_raw(p.y);
+        writer.write_f32_raw(r);
     }
-    let tag = xxh64(&out, 0);
-    out.extend_from_slice(&tag.to_le_bytes());
-    out
+    let tag = xxh64(writer.as_slice(), 0);
+    writer.write_u64(tag);
+    writer.into_bytes()
 }
 
 /// Decodes and validates a layout cache buffer produced by [`encode`].
@@ -95,16 +105,8 @@ pub fn decode(bytes: &[u8]) -> Result<(String, OverviewLayout), CodecError> {
         return Err(CodecError::Truncated);
     }
     let (payload, tag_bytes) = bytes.split_at(bytes.len() - 8);
-    let expected = u64::from_le_bytes([
-        tag_bytes[0],
-        tag_bytes[1],
-        tag_bytes[2],
-        tag_bytes[3],
-        tag_bytes[4],
-        tag_bytes[5],
-        tag_bytes[6],
-        tag_bytes[7],
-    ]);
+    let mut tag_reader = ByteReader::new(tag_bytes);
+    let expected = tag_reader.read_u64().map_err(|_| CodecError::Truncated)?;
     if xxh64(payload, 0) != expected {
         return Err(CodecError::ChecksumMismatch);
     }
@@ -117,25 +119,23 @@ pub fn decode(bytes: &[u8]) -> Result<(String, OverviewLayout), CodecError> {
         .strip_prefix(FORMAT)
         .and_then(|k| k.strip_prefix(' '))
         .ok_or(CodecError::InvalidFormatHeader)?;
-    let rest = &payload[nl + 1..];
-    let n_bytes = rest.get(..4).ok_or(CodecError::MissingNodeCount)?;
-    let n = u32::from_le_bytes([n_bytes[0], n_bytes[1], n_bytes[2], n_bytes[3]]) as usize;
-    let body = &rest[4..];
+    let mut reader = ByteReader::new(&payload[nl + 1..]);
+    let n = reader
+        .read_u32()
+        .map_err(|_| CodecError::MissingNodeCount)? as usize;
     let need = n.checked_mul(12).ok_or(CodecError::NodeCountOverflow)?;
-    if body.len() != need {
+    if reader.remaining() != need {
         return Err(CodecError::PayloadLengthMismatch {
             expected: need,
-            found: body.len(),
+            found: reader.remaining(),
         });
     }
-    let read_f32 = |i: usize| f32::from_le_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]);
     let mut pos = Vec::with_capacity(n);
     let mut radius = Vec::with_capacity(n);
     for k in 0..n {
-        let base = k * 12;
-        let x = read_f32(base);
-        let y = read_f32(base + 4);
-        let r = read_f32(base + 8);
+        let x = reader.read_f32_raw().map_err(|_| CodecError::Truncated)?;
+        let y = reader.read_f32_raw().map_err(|_| CodecError::Truncated)?;
+        let r = reader.read_f32_raw().map_err(|_| CodecError::Truncated)?;
         if !(x.is_finite() && y.is_finite() && r.is_finite() && r > 0.0) {
             return Err(CodecError::InvalidNodeGeometry { index: k });
         }

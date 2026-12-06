@@ -1,5 +1,6 @@
 //! Binary layout cache codec round-trip, XXH64 checksum integrity, and error-handling tests.
 
+use nativeview_codec::ByteReader;
 use nativeview_graph_layout::{
     CodecError, EdgeKind, Forest, Graph, OverviewLayout, OverviewParams, Pt, decode, encode,
     layout_digest, overview,
@@ -27,9 +28,7 @@ fn roundtrip_and_integrity_checks() {
     // Trailing checksum is canonical XXH64
     let (payload, tag) = bytes.split_at(bytes.len() - 8);
     assert_eq!(
-        u64::from_le_bytes([
-            tag[0], tag[1], tag[2], tag[3], tag[4], tag[5], tag[6], tag[7]
-        ]),
+        ByteReader::new(tag).read_u64().expect("8-byte trailer"),
         xxh64(payload, 0)
     );
 
