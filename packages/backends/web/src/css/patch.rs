@@ -343,6 +343,43 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
             crate::css::write_px(canonical_f32(Visual::BORDER_RADIUS.get(t.vw)).max(0.0), out);
             out.push(';');
         }
+        let has_ow = prop_written(t.vm, Visual::OUTLINE_WIDTH);
+        let has_oc = prop_written(t.vm, Visual::OUTLINE_COLOR);
+        match (has_ow, has_oc) {
+            (true, true) => {
+                let w = canonical_f32(Visual::OUTLINE_WIDTH.get(t.vw)).max(0.0);
+                if w == 0.0 {
+                    out.push_str("outline:0;");
+                } else {
+                    out.push_str("outline:");
+                    crate::css::write_px(w, out);
+                    out.push_str(" solid ");
+                    ColorRgba::from(Visual::OUTLINE_COLOR.get(t.vw)).write_css(out);
+                    out.push(';');
+                }
+            }
+            (true, false) => {
+                let w = canonical_f32(Visual::OUTLINE_WIDTH.get(t.vw)).max(0.0);
+                if w == 0.0 {
+                    out.push_str("outline:0;");
+                } else {
+                    out.push_str("outline-style:solid;outline-width:");
+                    crate::css::write_px(w, out);
+                    out.push(';');
+                }
+            }
+            (false, true) => {
+                out.push_str("outline-color:");
+                ColorRgba::from(Visual::OUTLINE_COLOR.get(t.vw)).write_css(out);
+                out.push(';');
+            }
+            (false, false) => {}
+        }
+        if prop_written(t.vm, Visual::OUTLINE_OFFSET) {
+            out.push_str("outline-offset:");
+            crate::css::write_px(canonical_f32(Visual::OUTLINE_OFFSET.get(t.vw)), out);
+            out.push(';');
+        }
         if prop_written(t.vm, Visual::OPACITY) {
             out.push_str("opacity:");
             write_compact_num(canonical_f32(Visual::OPACITY.get(t.vw)).clamp(0.0, 1.0), out);

@@ -43,6 +43,18 @@ pub(super) fn write_visual_and_typography_css(
             crate::css::write_px(v.border_radius(), out);
             out.push(';');
         }
+        if v.outline_width().is_finite() && v.outline_width() > 0.0 && v.outline_color() != Rgba::TRANSPARENT {
+            out.push_str("outline:");
+            crate::css::write_px(v.outline_width(), out);
+            out.push_str(" solid ");
+            ColorRgba::from(v.outline_color()).write_css(out);
+            out.push(';');
+        }
+        if v.outline_offset().is_finite() && v.outline_offset() != 0.0 {
+            out.push_str("outline-offset:");
+            crate::css::write_px(v.outline_offset(), out);
+            out.push(';');
+        }
         match v.visibility() {
             Visibility::Inherit => {}
             Visibility::Visible => out.push_str("visibility:visible;"),
