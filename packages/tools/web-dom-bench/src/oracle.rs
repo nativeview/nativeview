@@ -18,6 +18,7 @@ const SSR_ONLY: &[&str] = &["data-nv-ssr-hash", "data-nv-html-hash"];
 /// Live attributes that are mount state, not a projection of the store: the surface's mount-root
 /// marker on an adopted mount container.
 const LIVE_ONLY: &[&str] = &["data-nv-root"];
+const CANVAS_RUNTIME: &[&str] = &["data-nv-root", "data-nv-ssr-hash", "width", "height", "style"];
 
 /// Compares every element of `host`'s mounted tree with `web.render_ssr(store)`.
 pub(crate) fn check_against_ssr(host: &web_sys::Element, web: &WebBackend, store: &NodeStore) -> Probe {
@@ -45,7 +46,14 @@ pub(crate) fn check_against_ssr(host: &web_sys::Element, web: &WebBackend, store
         check(live_el.tag_name().eq_ignore_ascii_case(&ssr_el.tag_name()), || {
             what(&format!("tag != SSR <{}>", ssr_el.tag_name()))
         })?;
-        let (la, sa) = (attrs(live_el, LIVE_ONLY), attrs(ssr_el, SSR_ONLY));
+        // A `<canvas>`'s `width` / `height` are its backing store (layout x devicePixelRatio) and
+        // its `style` carries the measured auto-size lock: runtime state on both sides.
+        let canvas = live_el.tag_name().eq_ignore_ascii_case("canvas");
+        let (la, sa) = if canvas {
+            (attrs(live_el, CANVAS_RUNTIME), attrs(ssr_el, CANVAS_RUNTIME))
+        } else {
+            (attrs(live_el, LIVE_ONLY), attrs(ssr_el, SSR_ONLY))
+        };
         for (name, sv) in &sa {
             let lv = la.get(name).map(String::as_str);
             check(lv.is_some_and(|lv| same_value(&scratch, name, lv, sv)), || {

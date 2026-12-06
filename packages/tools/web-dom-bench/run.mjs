@@ -197,10 +197,13 @@ async function main() {
     await cdp.send("Runtime.enable");
     const base = `http://127.0.0.1:${port}`;
 
+    // Edge cases run at devicePixelRatio 2 (retina canvas backing stores); the bench at 1.
+    await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 840, deviceScaleFactor: 2, mobile: false });
     await loadPage(cdp, base, false);
     const edge = await evalJs(cdp, "__nvBench.edgeCases()");
     console.log(`edge cases: ${edge}`);
     if (!edge.startsWith("OK")) throw new Error(edge);
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
 
     const results = { profile, frames: opts.frames, sizes: {} };
     for (const n of opts.sizes) {

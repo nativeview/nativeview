@@ -5034,6 +5034,8 @@ version = "0.1.0-rc.1"
 dependencies = [
  "js-sys",
  "nativeview-backend-web",
+ "nativeview-canvas",
+ "nativeview-canvas-web",
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",

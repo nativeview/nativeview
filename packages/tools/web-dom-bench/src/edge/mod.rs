@@ -53,6 +53,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("composite then full sync", state::composite_then_full_sync),
         ("plugin tag retag", state::plugin_tag_retag),
         ("plugin attribute ownership", ownership::plugin_attribute_ownership),
+        ("canvas CSS lock", state::canvas_css_lock_survives_style_writes),
     ];
     for (name, case) in cases {
         if let Err(e) = case() {
@@ -75,6 +76,7 @@ impl Live {
         nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
         web.register_table_system(SvgTagProbe);
         web.register_table_system(nativeview_web_element_web::WebElementWebSystem);
+        web.register_table_system(nativeview_canvas_web::CanvasWebSystem::new());
         Ok(Self { host, web, store: new_store() })
     }
 

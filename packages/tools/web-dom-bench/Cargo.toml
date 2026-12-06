@@ -14,6 +14,8 @@ bench = false
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 nativeview-backend-web = { workspace = true }
+nativeview-canvas = { workspace = true }
+nativeview-canvas-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }

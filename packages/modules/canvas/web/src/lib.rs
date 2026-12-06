@@ -7,6 +7,8 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod dpr;
+#[cfg(target_arch = "wasm32")]
+mod lock;
 mod painter;
 
 use dpr as dpr_watcher;
@@ -110,7 +112,7 @@ impl WebTableSystem for CanvasWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE | WebTableCaps::INLINE_CSS
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
@@ -119,6 +121,12 @@ impl WebTableSystem for CanvasWebSystem {
 
     fn watched_slots(&self) -> TableSet {
         TableSet(Layout::slot().bit())
+    }
+
+    /// The auto-size CSS lock (`lock.rs`), so the core's inline-style write keeps it.
+    fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
+        #[cfg(target_arch = "wasm32")]
+        lock::write_css(self.tracker.id(), _node, _out);
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {

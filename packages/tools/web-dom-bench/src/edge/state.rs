@@ -98,3 +98,27 @@ pub(super) fn plugin_tag_retag() -> Probe {
         tx.edit::<Accessibility>(n).label("region 2");
     })
 }
+
+/// An auto-sized canvas at devicePixelRatio 2 pins its CSS size (`canvas` `lock.rs`); a later
+/// full sync that rewrites the element's `style` must keep the pin, or the canvas shows at 2x.
+pub(super) fn canvas_css_lock_survives_style_writes() -> Probe {
+    let mut live = Live::mount()?;
+    // Absolutely positioned: both CSS axes shrink to the canvas' intrinsic (backing) size.
+    let n = mount_nodes(&mut live, 1, |tx, id, _| {
+        tx.edit::<nativeview_canvas::Canvas>(id);
+        tx.edit::<nativeview_tables::tables::Layout>(id).position(nativeview_tables::tables::Position::Absolute);
+    })?[0];
+    let width = |live: &Live| -> Probe<i32> { Ok(live.el(n)?.client_width()) };
+    let pinned = width(&live)?;
+    let style = live.attr(n, "style")?.unwrap_or_default();
+    check(style.contains("width"), || format!("auto canvas was not pinned at dpr 2: style {style:?}"))?;
+    // `opacity` (+ a non-compositor change: a full sync) rewrites the inline style attribute.
+    for (opacity, bg) in [(0.5, Rgba::rgb(1, 2, 3)), (1.0, Rgba::rgb(3, 2, 1))] {
+        live.commit_unchecked(|tx| {
+            tx.edit::<Visual>(n).opacity(opacity).background(bg);
+        })?;
+        let w = width(&live)?;
+        check(w == pinned, || format!("canvas CSS width {w} after a style write, want {pinned}"))?;
+    }
+    Ok(())
+}

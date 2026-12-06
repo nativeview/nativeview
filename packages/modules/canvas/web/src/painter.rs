@@ -418,7 +418,9 @@ mod dom {
         (f64::from(canvas.client_width()), f64::from(canvas.client_height()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_canvas_element_with_size(
+        system_id: u64,
         canvas: &web_sys::HtmlCanvasElement,
         logical_w: f64,
         logical_h: f64,
@@ -432,14 +434,14 @@ mod dom {
             canvas.set_width(backing_w);
             if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
                 let _ = canvas.style().set_property("width", &format!("{logical_w}px"));
-                let _ = canvas.set_attribute("data-nv-canvas-lock-w", "1");
+                crate::lock::update(system_id, node, |l| l.w = Some(logical_w));
             }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
             if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
                 let _ = canvas.style().set_property("height", &format!("{logical_h}px"));
-                let _ = canvas.set_attribute("data-nv-canvas-lock-h", "1");
+                crate::lock::update(system_id, node, |l| l.h = Some(logical_h));
             }
         }
 
@@ -494,13 +496,14 @@ mod dom {
                 geometry.explicit_h = Some(f64::from(l.height().value()));
             }
             // Release any auto-axis inline CSS lock once `Layout` supplies an explicit CSS size.
-            if !l.width().is_auto() && canvas.has_attribute("data-nv-canvas-lock-w") {
+            let lock = crate::lock::get(system_id, node);
+            if !l.width().is_auto() && lock.w.is_some() {
                 let _ = canvas.style().remove_property("width");
-                let _ = canvas.remove_attribute("data-nv-canvas-lock-w");
+                crate::lock::update(system_id, node, |l| l.w = None);
             }
-            if !l.height().is_auto() && canvas.has_attribute("data-nv-canvas-lock-h") {
+            if !l.height().is_auto() && lock.h.is_some() {
                 let _ = canvas.style().remove_property("height");
-                let _ = canvas.remove_attribute("data-nv-canvas-lock-h");
+                crate::lock::update(system_id, node, |l| l.h = None);
             }
         }
         let has_direct = direct.is_some_and(|reg| reg.contains(node));
@@ -546,6 +549,7 @@ mod dom {
             Some((logical_w, logical_h, dpr)),
         );
         paint_canvas_element_with_size(
+            system_id,
             canvas,
             logical_w,
             logical_h,
