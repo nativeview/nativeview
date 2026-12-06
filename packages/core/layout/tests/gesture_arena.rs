@@ -416,3 +416,35 @@ fn warm_gesture_cycles_do_not_allocate() {
     assert_counts_only_this_thread();
     assert_eq!(allocs, 0, "warm tap / scroll / long-press cycles allocate");
 }
+
+#[test]
+fn scroll_drag_and_touch_action_use_deepest_painted_under_ancestor_listener() {
+    let mut f = Fx::new();
+    // Attach an interaction listener to ROOT (above `list`) and place two non-interactive
+    // children inside `list`: one normal, one with `touch-action: none`.
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    tx.edit::<Interaction>(NodeId::ROOT).listeners(listeners());
+    let plain = boxed(&mut tx, 0.0, 460.0, 150.0, 100.0);
+    let blocked = boxed(&mut tx, 150.0, 460.0, 150.0, 100.0);
+    let filler = boxed(&mut tx, 0.0, 900.0, 300.0, 100.0);
+    tx.edit::<Interaction>(blocked).touch_action(TouchAction::NONE);
+    tx.set_children(f.list, &[f.button, f.carousel, f.menu, f.panx, f.slider, plain, blocked, filler]);
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+
+    // Dragging on `plain` must still find `list` even though `p.hit` resolves to `ROOT`.
+    f.touch(Down, 0, 50.0, 510.0);
+    let r = f.touch(Move, 16, 50.0, 480.0);
+    assert!(r.outcome.contains(O::CONSUMED), "scroll container below ancestor listener must consume drag");
+    assert!(f.offset(f.list).1 > 0.0, "list must scroll when dragging a non-interactive child");
+    f.touch(Up, 32, 50.0, 480.0);
+
+    // Dragging on `blocked` (`touch-action: none`, no listener) must still honor `touch-action`.
+    let before = f.offset(f.list).1;
+    f.touch(Down, 100, 200.0, 510.0);
+    let r = f.touch(Move, 116, 200.0, 480.0);
+    assert!(!r.outcome.contains(O::CONSUMED), "touch-action: none on non-interactive child must block scroll");
+    assert_eq!(f.offset(f.list).1, before);
+    f.touch(Up, 132, 200.0, 480.0);
+}

@@ -124,11 +124,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !primary || p.key.kind == PointerType::Mouse || p.button != 0 {
             return;
         }
-        // A scroll container needs no listener to pan: without an interaction target the chain
-        // starts at the deepest painted node.
-        let Some(hit) = owner.or(p.hit).or(p.painted) else {
-            return;
-        };
         let at = [p.x, p.y];
         let (ts, slop) = (ms(p.timestamp), self.gesture.touch_slop_dp);
         if let Some(owner) = owner {
@@ -138,6 +133,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             return;
         }
+        // Start from the deepest painted node so a scroll container (and any `touch-action` on its
+        // non-interactive descendants) is found even when `p.hit` resolved to a listener on an
+        // ancestor above the scroll container.
+        let Some(hit) = p.painted.or(p.hit) else {
+            return;
+        };
         let (mut touch_action, mut scroll, mut menu) = (TouchAction::AUTO, None, None);
         let mut cur = hit;
         for rank in 0..MAX_TREE_DEPTH {

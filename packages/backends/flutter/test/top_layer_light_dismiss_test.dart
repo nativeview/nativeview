@@ -86,13 +86,14 @@ void main() {
     seen.clear();
     final press = await tester.startGesture(at);
     await settle(tester, c);
-    expect(seen.where((e) => e.isCustom && e.name == 'close').map((e) => e.nodeId), [popover],
-        reason: 'the popover closes on the press');
+    final openAfter = c.withTree((t) => [for (var k = 0; k < t.s.overlays.count; k++) t.s.overlays.nodeId(k)]);
+    expect(openAfter, isNot(contains(popover)), reason: 'the core pointer stage light-dismisses the popover on the press');
+    expect(seen.where((e) => e.isCustom && e.name == 'close'), isEmpty,
+        reason: 'hosts never synthesize close; the core pointer stage does');
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.pointerDown && e.isRawPointer && e.nodeId == 0), isNotEmpty,
+        reason: 'the canvas forwards the raw press');
     expect(c.focusedNodeId, target, reason: 'the dismissing press still moves focus');
     expect(seen.where((e) => e.interaction == NvInteractionEvent.focus).map((e) => e.nodeId), [target]);
-    final closeAt = seen.indexWhere((e) => e.isCustom && e.name == 'close');
-    final downAt = seen.indexWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
-    expect(downAt, greaterThan(closeAt), reason: 'the press reaches its target after the close');
     await press.up();
     await settle(tester, c);
   });

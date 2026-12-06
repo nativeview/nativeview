@@ -68,8 +68,10 @@ void main() {
     seen.clear();
     final press = await tester.startGesture(center);
     await settle(tester, c);
-    expect(seen.where((e) => e.isCustom && e.name == 'close').map((e) => e.nodeId), [popover],
-        reason: 'the press outside the popover light-dismisses it');
+    expect(seen.where((e) => e.interaction == NvInteractionEvent.pointerDown && e.isRawPointer && e.nodeId == 0), isNotEmpty,
+        reason: 'the canvas forwards a raw pointerDown (core owns top-layer light dismiss)');
+    expect(seen.where((e) => e.isCustom && e.name == 'close'), isEmpty,
+        reason: 'hosts never synthesize close; the core pointer stage does');
     expect(c.focusedNodeId, button, reason: 'and focuses the button under the toast');
     await press.up();
     await settle(tester, c);

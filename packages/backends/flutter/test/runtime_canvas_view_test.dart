@@ -106,8 +106,10 @@ void main() {
       }
     }
     // The canvas sends only untargeted raw samples: the core resolves the target, `Press`, slop.
+    // Press focus stays host-side, so Focus/Blur events are the only non-raw events on `onEvent`.
     expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerUp]));
-    expect(seen.every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
+    final nonFocus = seen.where((e) => e.interaction != NvInteractionEvent.focus && e.interaction != NvInteractionEvent.blur);
+    expect(nonFocus.every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
     expect(changed, isTrue, reason: 'a tap reaches the app (core Press) and changes the painted text');
     final down = seen.firstWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
     expect(down.pointerType, nvPointerTypeTouch, reason: 'tapAt is a touch contact');
