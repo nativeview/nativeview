@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The workspace tests a change affects (`nv-repo affected`, packages/tools/repo-tools/src/dev/affected.rs:
+# The workspace tests a change affects (`nv-repo affected`, packages/tools/repo-tools/src/dev/affected/mod.rs:
 # the owners of the changed files, their reverse dependencies and the packages reading them; `ALL`
 # selects every package) through nextest, which runs test binaries in parallel, then the doctests of
 # those packages through rustdoc. The build stays workspace-wide, so no feature set differs from
