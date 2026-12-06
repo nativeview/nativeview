@@ -13,7 +13,7 @@ const REPO: &[(&str, &str)] = &[
     ("packages/backends/qt/NvQtHost.hpp", ""),
     ("packages/backends/qt/internal.hpp", ""),
     ("packages/core/host-cxx/tests/support/nv/host/testing/recorder.hpp", ""),
-    ("hosts/qt-shell/NvQtDirectModules.hpp", ""),
+    ("hosts/qt-shell/DirectModules.hpp", ""),
 ];
 
 /// `(path, line, target)` of every violation in `file` (`path`, `text`) over [`REPO`].
@@ -61,7 +61,7 @@ fn same_module_relative_includes_pass() {
     // Sibling, parent directory, and climbing out of `include/` within one module.
     let sibling = "#include \"core.h\"\n#include \"NvLinkingLinux.hpp\"\n";
     assert_eq!(lines("packages/modules/linking/linux/NvLinkingLinux.cpp", sibling), Vec::<usize>::new());
-    let parent = "#include \"../NvQtDirectModules.hpp\"\n";
+    let parent = "#include \"../DirectModules.hpp\"\n";
     assert_eq!(lines("hosts/qt-shell/tests/window_manager.cpp", parent), Vec::<usize>::new());
     let up = "#include \"../cxx/include/nv/linking/validate.hpp\"\n";
     assert_eq!(lines("packages/modules/linking/linux/core.c", up), Vec::<usize>::new());

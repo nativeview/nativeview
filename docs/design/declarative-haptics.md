@@ -165,7 +165,7 @@ The call-based API stays, for programmatic haptics: a success tick after a save 
   - the switch is disabled while the owner is;
   - a label click gives exactly one `Press` on the owner and no `input` / `change` reaches the root;
   - it is absent from SSR HTML and present after hydration.
-- web E2E (`run_e2e.mjs`, Playwright WebKit with `hasTouch`):
+- web E2E (`run.mjs`, Playwright WebKit with `hasTouch`):
   - DOM structure;
   - one `Press` per tap;
   - a touch scroll that starts on the overlay scrolls;

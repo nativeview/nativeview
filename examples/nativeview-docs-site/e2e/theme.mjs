@@ -1,4 +1,4 @@
-// Theme scenarios for the hydrated docs site (imported by run_docs_e2e.mjs):
+// Theme scenarios for the hydrated docs site (imported by run.mjs):
 //  1. First paint matches the OS appearance (all four), before hydration: the SSR appearance
 //     overrides paint what the client paints after hydrating (no dark flash), with 0 mismatches.
 //  2. Live OS appearance changes mid-session (light <-> dark, prefers-contrast: more).

@@ -1,5 +1,5 @@
 /**
- * Shared headless Chrome + CDP plumbing for the web E2E suite (`run_e2e.mjs`) and the browser
+ * Shared headless Chrome + CDP plumbing for the web E2E suite (`run.mjs`) and the browser
  * DOM-sync benchmark (`packages/tools/web-dom-bench/run.mjs`). Zero npm dependencies: Node
  * built-ins, global `WebSocket` and `fetch` (Node 22+).
  */

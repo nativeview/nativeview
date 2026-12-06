@@ -101,7 +101,7 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
     put(root, "hosts/nitro-ui-kit/src/index.ts", format!("export const NV_NITRO_UI_KIT_VERSION = '{version}';\n"));
     put(
         root,
-        "hosts/nitro-ui-kit/cpp/HybridNvRuntimeKit.hpp",
+        "hosts/nitro-ui-kit/cpp/HybridNvRuntime.hpp",
         format!("struct HybridNvRuntimeKit {{\n  static std::string getKitVersion() {{\n    return \"{version}\";\n  }}\n}};\n"),
     );
 

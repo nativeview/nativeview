@@ -24,7 +24,7 @@ option(NV_ENABLE_OS_MODULES "Enable Apple OS Direct-FFI modules on iOS" ON)
 # can cache `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min>-<modules>/nv_ios_shell` across apps.
 add_executable(nv_ios_shell
   main.mm
-  NvIosOsModules.mm
+  OsModules.mm
   RCTNvComponentView.mm
 )
 set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)

@@ -87,10 +87,10 @@ set(_nv_direct_module_includes
 )
 
 add_library(nv_android_shell SHARED
-  NvAndroidRuntimeJni.cpp
-  NvAndroidSceneJni.cpp
-  NvAndroidEventsJni.cpp
-  NvAndroidDirectHostJni.cpp
+  RuntimeJni.cpp
+  SceneJni.cpp
+  EventsJni.cpp
+  DirectHostJni.cpp
   "${NV_REPO_ROOT}/packages/modules/image/android/jni/NvAndroidImageCacheJni.cpp"
   ${_nv_direct_jni_sources}
   # The Android Linking leaf (`io.github.nativeview.linking.LinkingNative`), shared with `packages/packs/standard-android`.

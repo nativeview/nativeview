@@ -1,4 +1,4 @@
-// Island trigger scenarios for the hydrated docs site (imported by run_docs_e2e.mjs). Every
+// Island trigger scenarios for the hydrated docs site (imported by run.mjs). Every
 // `<LiveDemo hydrate="…">` is an `IslandRegion`; the island controller must activate each one
 // (`data-nv-hydrated="true"` + one `nv:island-hydrated` event) exactly when its trigger fires:
 //   - interaction (`ui-playground`): not before, then on the first pointer press inside it;
@@ -6,7 +6,7 @@
 //   - idle (`router-sandbox`) and load (`crdt-simulator`): regions created by a client-side
 //     navigation (no SSR markup, no page load) are stamped and activated too.
 
-import { realClick } from "./pass2_e2e.mjs";
+import { realClick } from "./pass2.mjs";
 
 const RECORD_EVENTS = `
   window.__NV_ISLAND_EVENTS__ = [];

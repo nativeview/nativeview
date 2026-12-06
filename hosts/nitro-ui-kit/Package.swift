@@ -32,7 +32,7 @@ var targets: [Target] = [
   .target(
     name: "NativeViewAppleHost", dependencies: [.target(name: "NvRuntime")], path: "ios",
     exclude: ["NvRuntime.xcframework", "nv-host/host-swift"],
-    sources: ["NvRuntimeAnchor.m", "nv-host/ios-shell/RCTNvComponentView.mm", "nv-host/apple"],
+    sources: ["RuntimeAnchor.m", "nv-host/ios-shell/RCTNvComponentView.mm", "nv-host/apple"],
     publicHeadersPath: "nv-host/public-headers",
     cSettings: appleCSettings, cxxSettings: appleCxxSettings, linkerSettings: appleLinkerSettings
   ),

@@ -1,5 +1,5 @@
-#include "../NvQtDirectModules.hpp"
-#include "../NvQtStatePersister.hpp"
+#include "../DirectModules.hpp"
+#include "../StatePersister.hpp"
 #include <nv/qt/window_manager.hpp>
 
 #include <nv/os_modules/app_scene_wm_wiring.hpp>

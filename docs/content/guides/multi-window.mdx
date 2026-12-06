@@ -60,7 +60,7 @@ wm.apply_commands(&cmds)?;
 | Host Shell | Implementation | Platform Mechanism |
 | :--- | :--- | :--- |
 | **Skia Desktop** | `hosts/skia-shell` | Multi-window `winit` event loop + per-window `SurfaceId` routing |
-| **macOS AppKit** | `hosts/macos-shell/NvMacWindowManager.mm` | `NSWindow`, `NSPanel`, `beginSheet:completionHandler:`, `NSPopover`, `NSWindowDelegate` close veto |
+| **macOS AppKit** | `hosts/macos-shell/MacWindowManager.mm` | `NSWindow`, `NSPanel`, `beginSheet:completionHandler:`, `NSPopover`, `NSWindowDelegate` close veto |
 | **iOS / iPadOS** | `hosts/ios-shell` | Multi-scene `UIWindowScene` / `UIApplicationSceneManifest` (`NvIosSceneDelegate`) |
 | **Windows Win32** | `packages/backends/windows/NvWinWindowManager.cpp` | Owned `HWND`s (`GWLP_HWNDPARENT`), `EnableWindow(parent, FALSE)` modal blocking, `WM_CLOSE` veto |
 | **Linux GTK4** | `packages/backends/gtk/NvGtkWindowManager.cpp` | `GtkWindow` / `gtk_window_set_transient_for` / `gtk_window_set_modal` / `close-request` signal |

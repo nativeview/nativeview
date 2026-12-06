@@ -8,7 +8,7 @@ compiler, std, flags, target features, linker, wasm-bindgen, binaryen, post-link
 - The toolchain-only best pipeline ships **212,798 B wasm + 5,930 B JS = 218,728 B brotli** (q11).
   The baseline (HEAD `4e046ca`, `build.sh` as it was) shipped 251,541 + 8,630 = **260,171 B**.
   That is **−41.4 KB (−15.9 %)**. All 6 headless-Chrome e2e suites pass on the new bundle
-  (`node hosts/web-shell/e2e/run_e2e.mjs`: 0 console errors, 0 wasm panics), and the screenshot was checked.
+  (`node hosts/web-shell/e2e/run.mjs`: 0 console errors, 0 wasm panics), and the screenshot was checked.
 - Two more toolchain-side levers are larger than the whole flag work, but they are deployment changes:
   - **Serve the precompressed q11 file.** CDNs usually compress on the fly at brotli q4–q5, which gives
     240–255 KB for the same wasm (+27…+42 KB).
@@ -323,7 +323,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
   `--dev` is unchanged: stable, no post-processing. CI only runs `--dev`. The wizer step is gone.
 - `docs/research/wasm-size/toolchain/measure.sh` (harness).
 - `docs/UPSTREAM.md`: new "WebAssembly size toolchain" section.
-- Verified: `./hosts/web-shell/build.sh` runs in about 50 s (warm deps), and `node hosts/web-shell/e2e/run_e2e.mjs`
+- Verified: `./hosts/web-shell/build.sh` runs in about 50 s (warm deps), and `node hosts/web-shell/e2e/run.mjs`
   passes all 6 suites: Studio desktop, mobile resize, Counter, Docs, Workbench, and live `nv pair` thin client.
 
 ## Upstream bugs and quirks found

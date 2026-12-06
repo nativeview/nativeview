@@ -6,7 +6,7 @@
  * global `WebSocket`, global `fetch`) + local Chrome/Chromium `--headless=new`.
  *
  * Usage:
- *   node examples/nativeview-docs-site/e2e/run_docs_e2e.mjs [distDir] [--shots-dir /tmp/nv-docs-shots]
+ *   node examples/nativeview-docs-site/e2e/run.mjs [distDir] [--shots-dir /tmp/nv-docs-shots]
  *     [--base-path /prefix] [--allow-example-fallback]
  *
  * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` (or
@@ -19,9 +19,9 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
-import { runThemeScenarios } from "./theme_e2e.mjs";
-import { runPass2Scenarios, realKey } from "./pass2_e2e.mjs";
-import { runIslandScenarios } from "./islands_e2e.mjs";
+import { runThemeScenarios } from "./theme.mjs";
+import { runPass2Scenarios, realKey } from "./pass2.mjs";
+import { runIslandScenarios } from "./islands.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",

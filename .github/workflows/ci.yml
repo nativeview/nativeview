@@ -168,7 +168,7 @@ jobs:
             cargo install --locked wasm-bindgen-cli --version "$LOCKED_VER"
           fi
           ./hosts/web-shell/build.sh --dev
-          NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run_e2e.mjs --no-screenshot
+          NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run.mjs --no-screenshot
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
         run: |
@@ -179,7 +179,7 @@ jobs:
             --base-path /nativeview \
             --site-url https://nativeview.github.io/nativeview \
             --web-shell-dist hosts/web-shell
-          node examples/nativeview-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nv-landing-shots
+          node examples/nativeview-docs-site/e2e/run.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nv-landing-shots
 
       - name: Build and test Qt 6 backend & host shell (Widgets + Quick, offscreen)
         run: |

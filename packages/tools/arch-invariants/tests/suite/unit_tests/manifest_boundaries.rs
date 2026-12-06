@@ -238,7 +238,7 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
             ),
             (
                 "hosts/windows-shell/CMakeLists.txt",
-                "add_library(nativeview_accessibility_windows SHARED IMPORTED GLOBAL)\nadd_library(nv_rnw_component STATIC NvRnwComponentView.cpp)\nadd_executable(nv_windows_shell main.cpp)\n",
+                "add_library(nativeview_accessibility_windows SHARED IMPORTED GLOBAL)\nadd_library(nv_rnw_component STATIC RnwComponentView.cpp)\nadd_executable(nv_windows_shell main.cpp)\n",
             ),
         ],
         &[],

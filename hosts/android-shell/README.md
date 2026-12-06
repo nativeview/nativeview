@@ -6,9 +6,9 @@ The standalone zero-Gradle APK (`android-app/`) renders the runtime scene on nat
 
 | File | Contents |
 |---|---|
-| `NvAndroidRuntimeJni.cpp` | create / destroy (owner thread only), app attach via the runtime's `load_app_module` / `load_app_module_symbol` (hot reload, optional state carry; loaded in place on Android) / detach, `submitFrame`, viewport, tick, hit test, `scrollBy`, pairing |
-| `NvAndroidSceneJni.cpp` | packed scene frame in the generated `NvJniFrame` layout (`long[]` header + cached `DirectByteBuffer` slabs: deltas incl. `moved_indices` / `dirty_resources`, `scroll_offsets`, tables with their sparse row index), per-call resource views |
-| `NvAndroidEventsJni.cpp` | `NV0V` v2 `EventRing` (`EventRingWriter`; header, arena spans, framing flags, and UTF-8 validated) → 64-byte-aligned `NvEventBatch`, host text measurer and wake listener callbacks into Java (runtime threads attached once as daemons) |
+| `RuntimeJni.cpp` | create / destroy (owner thread only), app attach via the runtime's `load_app_module` / `load_app_module_symbol` (hot reload, optional state carry; loaded in place on Android) / detach, `submitFrame`, viewport, tick, hit test, `scrollBy`, pairing |
+| `SceneJni.cpp` | packed scene frame in the generated `NvJniFrame` layout (`long[]` header + cached `DirectByteBuffer` slabs: deltas incl. `moved_indices` / `dirty_resources`, `scroll_offsets`, tables with their sparse row index), per-call resource views |
+| `EventsJni.cpp` | `NV0V` v2 `EventRing` (`EventRingWriter`; header, arena spans, framing flags, and UTF-8 validated) → 64-byte-aligned `NvEventBatch`, host text measurer and wake listener callbacks into Java (runtime threads attached once as daemons) |
 | `android-app/` | `NvMainActivity` (standalone zero-Gradle Activity hosting `io.github.nativeview.android.NvAndroidViewSurface`, pairing intent, keys); reusable pure-Android Views (`NvAndroidViewSurface`, `NvSceneRenderer`, `NvComponentSync`, `NvAndroidPaintView`, `NvViewStyle`, `NvTextMeasurer`, `NvOverlayLayer`, `NvWindowInsetsBridge`, `NvBackCloseRequest`) live in `packages/backends/android/`, with canvas/SVG components in `packages/modules/{canvas,svg}/android/` |
 
 Contracts locked at compile time: the packed frame layout is generated once (`nv codegen abi`:

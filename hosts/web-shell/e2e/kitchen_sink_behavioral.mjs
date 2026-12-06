@@ -2,17 +2,17 @@
  * Deep behavioral Chrome CDP E2E + Desktop (1280x840) / Mobile (390x844) screenshot QA suite
  * for `KitchenSinkApp` (`/?app=kitchen-sink&ws=off`).
  *
- * Called by `run_e2e.mjs` (Section 3) and optionally captures full section + overlay PNGs into
+ * Called by `run.mjs` (Section 3) and optionally captures full section + overlay PNGs into
  * `process.env.NV_KS_QA_DIR` (e.g. `/tmp/ks-qa`) for visual inspection.
  */
 
 import fs from "node:fs";
 import path from "node:path";
-import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
+import { runCoreControlsSuite } from "./core_controls.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
-import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
-import { runContainerQuerySuite } from "./container_query_e2e.mjs";
-import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
+import { runForcedColorsBehavioralSuite } from "./forced_colors.mjs";
+import { runContainerQuerySuite } from "./container_query.mjs";
+import { runVectorSectionSuite } from "./vector_section.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 export async function setViewport(cdp, width, height, mobile = false) {

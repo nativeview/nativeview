@@ -1,4 +1,4 @@
-#include "../NvGtkDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include <nv/gtk/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 

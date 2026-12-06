@@ -41,7 +41,7 @@ export function parseArgs(argv) {
       releaseWasm = true;
     } else if (a === "-h" || a === "--help") {
       console.log(
-        "Usage: node examples/fullstack-issues/e2e/run_e2e.mjs [--screenshot-dir <dir>] [--no-build] [--release]"
+        "Usage: node examples/fullstack-issues/e2e/run.mjs [--screenshot-dir <dir>] [--no-build] [--release]"
       );
       process.exit(0);
     } else {

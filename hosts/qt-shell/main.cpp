@@ -1,7 +1,7 @@
 // nv-qt-shell: runs an NV app (built-in counter demo, a shared `AppModule` cdylib, or a
 // paired `nv dev` server) in native Qt 6 windows (`QWidget` or `--quick` Qt Quick) via `AppScene`.
-#include "NvQtDirectModules.hpp"
-#include "NvQtStatePersister.hpp"
+#include "DirectModules.hpp"
+#include "StatePersister.hpp"
 #include <nv/qt/widget.hpp>
 #include <nv/qt/window_manager.hpp>
 #include "nv_host_modules.generated.h"

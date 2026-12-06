@@ -28,8 +28,8 @@ nv_add_apple_optional_modules()
 
 add_executable(nv_macos_shell
   main.mm
-  NvMacOsModules.mm
-  NvMacWindowManager.mm
+  Modules.mm
+  MacWindowManager.mm
   RCTNvMacComponentView.mm
 )
 target_include_directories(nv_macos_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -44,7 +44,7 @@ enable_testing()
 
 # Test-only static helper sharing `NvMacWindowManager` + `RCTNvMacComponentView` across CTest binaries.
 add_library(nv_test_macos_shell STATIC
-  NvMacWindowManager.mm
+  MacWindowManager.mm
   RCTNvMacComponentView.mm
 )
 target_include_directories(nv_test_macos_shell PUBLIC
@@ -131,7 +131,7 @@ target_link_libraries(nv_test_dylib_direct_ffi PRIVATE
 )
 add_dependencies(nv_test_dylib_direct_ffi nv_runtime)
 
-add_executable(nv_macos_os_modules_test tests/os_modules.mm NvMacOsModules.mm)
+add_executable(nv_macos_os_modules_test tests/os_modules.mm Modules.mm)
 target_compile_options(nv_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nv_macos_os_modules_test PRIVATE
   NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>"
@@ -152,7 +152,7 @@ target_compile_options(nv_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wext
 target_link_libraries(nv_macos_desktop_menu_test PRIVATE nv_test_macos_shell nv::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nv_macos_desktop_menu_test)
 
-add_executable(nv_macos_app_scene_test tests/app_scene.mm NvMacOsModules.mm)
+add_executable(nv_macos_app_scene_test tests/app_scene.mm Modules.mm)
 target_compile_options(nv_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_app_scene_test PRIVATE nv_test_macos_shell ${NV_APPLE_OS_MODULE_TARGETS})
 nv_configure_host_modules(TARGET nv_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")

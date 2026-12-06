@@ -213,7 +213,7 @@ fn os_appearance_host_events_retheme_auto_mode_in_place_and_pinned_modes_ignore_
 }
 
 /// Native backends do not evaluate `@media` rules yet, so this covers the base (row) layout; the
-/// stacked 390px column is guarded in the browser by `run_docs_e2e.mjs` (collapsed flex items).
+/// stacked 390px column is guarded in the browser by `run.mjs` (collapsed flex items).
 #[test]
 fn two_col_cells_share_the_row_with_equal_widths() {
     let mut module = KitchenSinkModule::create(SurfaceId::ROOT);

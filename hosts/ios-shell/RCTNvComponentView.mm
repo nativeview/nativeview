@@ -1,6 +1,6 @@
 #import "RCTNvComponentView.h"
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
-#import "NvIosOsModules.h"
+#import "OsModules.h"
 #endif
 
 @implementation RCTNvComponentView

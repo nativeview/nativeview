@@ -209,7 +209,7 @@ fn production_loc_excludes_tests_comments_and_generated() {
     for rel in [
         "hosts/qt-shell/tests/a.cpp",
         "hosts/swiftui-kit/Tests/NativeViewSwiftUITests/A.swift",
-        "hosts/web-shell/e2e/run_e2e.mjs",
+        "hosts/web-shell/e2e/run.mjs",
         "packages/core/host-dart/test/a_test.dart",
         "hosts/compose-kit/src/test/kotlin/A.kt",
         "hosts/compose-kit/src/test/resources/export-specs/counter_card.rs",

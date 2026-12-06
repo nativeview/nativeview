@@ -1,5 +1,5 @@
 //! E2E-only (`issues-probes`) live probe of the native `close` / `toggle` bridges in real
-//! Chrome. `close` is dispatched from a queued task, so `run_e2e.mjs` lets a task run between
+//! Chrome. `close` is dispatched from a queued task, so `run.mjs` lets a task run between
 //! phases:
 //!
 //! 1. `arm`:

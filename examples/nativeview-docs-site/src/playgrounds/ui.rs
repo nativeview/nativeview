@@ -10,7 +10,7 @@ use nativeview_ui::{
     TabList, TabPanel, TabTrigger, TabsRoot, ToastOptions, ToastProvider, ToastVariant, use_theme,
     use_toast,
 };
-use nativeview_view::{component, Node, Text, View};
+use nativeview_view::{Node, Text, View, component};
 
 pub const UI_PLAYGROUND_SOURCE: &str = r#"use nativeview_reactive::Signal;
 use nativeview_ui::{

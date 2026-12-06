@@ -1,6 +1,6 @@
 // `io.github.nativeview.host.NativeRuntime` lifecycle, app attach (hot reload), frames, viewport, tick,
 // hit testing, scrolling, and pairing over `nv::host::RuntimeSession` (`libnv_runtime`).
-#include "NvAndroidSurface.hpp"
+#include "Surface.hpp"
 
 #include <cmath>
 #include <limits>

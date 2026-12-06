@@ -173,7 +173,7 @@ cargo run -p nativeview-skia-shell -- target/debug/libnativeview_example_kitchen
 cargo test --locked -p nativeview-backend-web -p nativeview-web-shell \
   && cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
 ./hosts/web-shell/build.sh            # pkg/{studio,kitchen-sink,dev}; `--dev` = stable debug, `dev` = one bundle
-node hosts/web-shell/e2e/run_e2e.mjs --no-screenshot
+node hosts/web-shell/e2e/run.mjs --no-screenshot
 # Web live DOM sync: edge cases + benchmark (commit ms, JS<->wasm string crossings, JS calls per frame)
 node packages/tools/web-dom-bench/run.mjs --check        # edge cases + 1 verified frame per scenario (dev profile)
 node packages/tools/web-dom-bench/run.mjs                # 1k / 10k rows, `wasm-bench` profile; --out <json>

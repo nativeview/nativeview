@@ -1,6 +1,6 @@
 // JNI entry points exposing `NvRuntimeApi` v8 Direct-FFI host registration & push-event
 // function pointers plus packed surface tokens for generated Kotlin `*HostBridge` leaves.
-#include "NvAndroidSurface.hpp"
+#include "Surface.hpp"
 
 #include <cstdint>
 

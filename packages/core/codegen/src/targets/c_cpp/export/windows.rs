@@ -1,6 +1,6 @@
 //! `<Name>RnwComponentView.generated.hpp` (`react-native-windows` Fabric registration) emitter for `export_rn`.
 //!
-//! Targets `hosts/windows-shell`: `NvRnwComponentView.hpp` (registration) over `NvWinHost` (the
+//! Targets `hosts/windows-shell`: `RnwComponentView.hpp` (registration) over `NvWinHost` (the
 //! runtime surface).
 
 use crate::naming::{cpp_ident, escape_c_like_string, to_snake_case};
@@ -25,10 +25,10 @@ pub(crate) fn emit_windows_rnw_component_view_hpp(
     );
     writeln!(
         out,
-        "// `react-native-windows` Fabric component over `hosts/windows-shell` (`NvRnwComponentView.hpp`, `NvWinHost`)."
+        "// `react-native-windows` Fabric component over `hosts/windows-shell` (`RnwComponentView.hpp`, `NvWinHost`)."
     );
     writeln!(out);
-    writeln!(out, "#include \"NvRnwComponentView.hpp\"");
+    writeln!(out, "#include \"RnwComponentView.hpp\"");
     writeln!(out, "#include <nv/windows/host.hpp>");
     writeln!(out);
     writeln!(out, "#include <functional>");

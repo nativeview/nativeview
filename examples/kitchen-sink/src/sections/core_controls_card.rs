@@ -1,7 +1,7 @@
 //! Forms section card dogfooding the Tier-1 Core Controls: tri-state `Checkbox`, `RadioGroup`,
 //! `Slider` (integer, fractional, non-dividing steps, vertical, RTL), `RangeSlider`,
 //! Unicode-typeahead `Select` (also inside a modal `Dialog`), and `Tooltip` on enabled and
-//! disabled triggers. Test ids are the E2E contract of `core_controls_e2e.mjs`.
+//! disabled triggers. Test ids are the E2E contract of `core_controls.mjs`.
 
 use nativeview_abi::FlexAlign;
 use nativeview_reactive::LocalSignal;

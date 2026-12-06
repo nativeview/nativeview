@@ -388,7 +388,7 @@ suite_web_wasm_e2e() {
     NV_CHROME_BIN="$DETECTED_CHROME_BIN" node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check
   fi
   NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
-    node "$REPO_ROOT/hosts/web-shell/e2e/run_e2e.mjs" --no-screenshot
+    node "$REPO_ROOT/hosts/web-shell/e2e/run.mjs" --no-screenshot
 }
 
 # Native C++ / Apple module suites under AddressSanitizer / UBSan.

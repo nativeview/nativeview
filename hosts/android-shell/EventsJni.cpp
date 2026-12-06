@@ -2,7 +2,7 @@
 // `NvRuntimeApi::dispatch_events`, outbound `drain_emitted_events` -> `NV0V` v2, binary
 // `NvBinValue` map props -> `set_props`, plus the host text measurer, wake, intrinsic-size
 // invalidation, and `NV_IFACE_HOST = 5` callback bridges into Java.
-#include "NvAndroidSurface.hpp"
+#include "Surface.hpp"
 
 #include <nv/host/bin_codec.hpp>
 #include <nv/host/jni.hpp>

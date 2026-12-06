@@ -123,7 +123,7 @@ if(NV_WITH_RNW_FABRIC)
   if(NOT WIN32)
     message(FATAL_ERROR "NV_WITH_RNW_FABRIC=ON is only supported on Windows")
   endif()
-  add_library(nv_rnw_component STATIC NvRnwComponentView.cpp)
+  add_library(nv_rnw_component STATIC RnwComponentView.cpp)
   target_include_directories(nv_rnw_component PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   # The header / TU guard on this define: without it the target compiles to nothing.
   target_compile_definitions(nv_rnw_component PUBLIC NV_WITH_RNW_FABRIC=1)

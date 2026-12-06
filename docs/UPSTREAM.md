@@ -275,4 +275,4 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Lower range bounds match up to 1/64px early**
   - **Observed**: Blink compares size-feature bounds with `LayoutUnit::Epsilon()` slack ([Chromium 41299917](https://issues.chromium.org/issues/41299917), [stylex#1970](https://github.com/meta/stylex/pull/1970)): `@container (320px <= width)` matches a 319.984375px (`LayoutUnit`) content box, while `(width < 300px)` still stacks at 299.984375px (live CDP E2E, Chrome DPR 2).
-  - **Mitigation**: NV emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/container_query_e2e.mjs` probes edges outside that band.
+  - **Mitigation**: NV emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/container_query.mjs` probes edges outside that band.

@@ -6,7 +6,7 @@
  * global `WebSocket`, global `fetch`) + local Chrome/Chromium `--headless=new`.
  *
  * Usage:
- *   node hosts/web-shell/e2e/run_e2e.mjs [--screenshot /tmp/nv_web_studio_e2e.png] [--rebuild] [--dev]
+ *   node hosts/web-shell/e2e/run.mjs [--screenshot /tmp/nv_web_studio_e2e.png] [--rebuild] [--dev]
  */
 
 import fs from "node:fs";
@@ -17,11 +17,11 @@ import { fileURLToPath } from "node:url";
 import { connectFirstPage, evalJs, findChromeBinary, launchHeadlessChrome, startStaticServer, stopChrome } from "./cdp.mjs";
 import { capturePng, runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
 import { onlySuite } from "./only_suites.mjs";
-import { runCameraWebSuite } from "./camera_web_e2e.mjs";
-import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
-import { runCloseRequestSuite } from "./close_request_e2e.mjs";
-import { runLinkingWebSuite } from "./linking_web_e2e.mjs";
-import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
+import { runCameraWebSuite } from "./camera.mjs";
+import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
+import { runCloseRequestSuite } from "./close_request.mjs";
+import { runLinkingWebSuite } from "./linking.mjs";
+import { runTvGamepadE2eSuite } from "./tv_gamepad.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,7 +50,7 @@ function parseArgs(argv) {
       devBuild = true;
     } else if (arg === "-h" || arg === "--help") {
       console.log(
-        "Usage: node hosts/web-shell/e2e/run_e2e.mjs [--screenshot <out.png>] [--no-screenshot] [--rebuild] [--dev]"
+        "Usage: node hosts/web-shell/e2e/run.mjs [--screenshot <out.png>] [--no-screenshot] [--rebuild] [--dev]"
       );
       process.exit(0);
     } else {

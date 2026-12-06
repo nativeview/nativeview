@@ -3,7 +3,7 @@
 pub mod canvas_draw1;
 pub mod crdt_simulator;
 pub mod router_sandbox;
-pub mod ui_playground;
+pub mod ui;
 pub mod virtual_list;
 
 use std::sync::{Arc, OnceLock};
@@ -13,7 +13,7 @@ use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
 use crdt_simulator::{CRDT_SIMULATOR_SOURCE, CrdtSimulatorDemo};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
-use ui_playground::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
+use ui::{UI_PLAYGROUND_SOURCE, UiPlaygroundDemo};
 use virtual_list::{VIRTUAL_LIST_SOURCE, VirtualList100kDemo};
 
 /// Build a fresh [`PlaygroundRegistry`] containing all 5 interactive docs demos.

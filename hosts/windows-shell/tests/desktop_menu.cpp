@@ -1,6 +1,6 @@
 // Portable + Win32 Direct-FFI desktop-menu suite for `hosts/windows-shell` against real
 // `libnv_runtime` (`NvWinHost` + `WinDesktopMenuHost` + `DesktopMenuHostRegistration`).
-#include "../NvWinDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include "helpers.hpp"
 
 #include <nv/desktop_menu/common.hpp>

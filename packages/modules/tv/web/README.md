@@ -56,5 +56,5 @@ tv.uninstall(&mut backend);
 ```bash
 cargo test -p nativeview-tv-web
 cargo clippy -p nativeview-tv-web --target wasm32-unknown-unknown -- -D warnings
-node examples/fullstack-issues/e2e/run_e2e.mjs   # suite 5: live WebTvController probe (trusted CDP keys)
+node examples/fullstack-issues/e2e/run.mjs   # suite 5: live WebTvController probe (trusted CDP keys)
 ```

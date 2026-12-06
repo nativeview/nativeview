@@ -3,7 +3,7 @@
 //   `WinDesktopMenuHost` via `NvQtDirectModules` (`[INV:os-module-single-source]`).
 // - On Linux: exercises `QtDesktopMenuHost` (`QMenuBar` + `QAction` + non-blocking `QMenu::popup`
 //   + honest `QSystemTrayIcon::isSystemTrayAvailable()` probe + `UiDispatchGate` abort).
-#include "../NvQtDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include <nv/qt/widget.hpp>
 #include "helpers.hpp"
 

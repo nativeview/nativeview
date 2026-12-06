@@ -1,4 +1,4 @@
-#import "NvIosOsModules.h"
+#import "OsModules.h"
 
 #if defined(NV_ENABLE_OS_MODULES) && NV_ENABLE_OS_MODULES
 

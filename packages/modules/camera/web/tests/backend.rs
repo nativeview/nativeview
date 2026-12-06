@@ -1,7 +1,7 @@
 //! Native tests of `nativeview-camera-web`: `CameraWebSystem` SSR / commit output (attributes the
 //! browser camera host binds on, mirror and fit CSS, zero-alloc steady state), the Rust pre-call
 //! hooks, and `web_camera` / `web_camera_host_ops` over the shared in-memory backend. The browser
-//! host itself runs in `hosts/web-shell/e2e/camera_web_e2e.mjs`.
+//! host itself runs in `hosts/web-shell/e2e/camera.mjs`.
 
 use std::sync::Mutex;
 

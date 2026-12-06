@@ -1,8 +1,8 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
 #import <nv/apple/scene_nodes.h>
-#import "../NvMacOsModules.h"
-#import "../NvMacWindowManager.h"
+#import "../Modules.h"
+#import "../MacWindowManager.h"
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/apple/demo_app.hpp>

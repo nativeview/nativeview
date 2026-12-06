@@ -1,7 +1,7 @@
 // Packs an acquired `NvSceneView` into the generated `NvJniFrame` layout read by
 // `io.github.nativeview.host.SceneReader` (`long[]` header + `ByteBuffer[]` slabs) with cached zero-copy
 // `DirectByteBuffer`s, and serves published resource bytes.
-#include "NvAndroidSurface.hpp"
+#include "Surface.hpp"
 
 #include <nv/host/jni_frame_packer.hpp>
 

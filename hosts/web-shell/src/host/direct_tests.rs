@@ -265,7 +265,7 @@ mod suite {
         assert_eq!(evs[1].payload, b"b");
 
         // Generic `surface_scoped` teardown closes only `surf_a`'s camera sessions (per-surface
-        // ownership of the browser host itself runs in `e2e/camera_web_e2e.mjs`).
+        // ownership of the browser host itself runs in `e2e/camera.mjs`).
         // SAFETY: `services_a` stays alive for the lifetime of `cam_client`.
         let cam_client = unsafe {
             DirectCameraClient::from_env(services_a.direct_env(), Arc::new(LocalAsyncTable::new()))

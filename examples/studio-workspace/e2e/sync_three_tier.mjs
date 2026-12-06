@@ -10,7 +10,7 @@
  *   `<slot>` updates and submitting 0-JS `<form method="POST" target="nv-sink">` (`204 No Content`).
  *
  * Usage:
- *   node examples/studio-workspace/e2e/sync_three_tier_e2e.mjs [--rebuild] [--screenshot-dir <dir>]
+ *   node examples/studio-workspace/e2e/sync_three_tier.mjs [--rebuild] [--screenshot-dir <dir>]
  */
 
 import crypto from "node:crypto";

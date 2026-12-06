@@ -1,4 +1,4 @@
-#include "NvRnwComponentView.hpp"
+#include "RnwComponentView.hpp"
 
 #if defined(_WIN32) && defined(NV_WITH_RNW_FABRIC) && NV_WITH_RNW_FABRIC
 

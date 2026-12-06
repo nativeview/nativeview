@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-#import "NvIosOsModules.h"
+#import "OsModules.h"
 #import "RCTNvComponentView.h"
 
 #include <atomic>

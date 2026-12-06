@@ -22,5 +22,5 @@ Browser leaf of `nativeview-linking`: the generated `export_linking_web_host!` b
 ```bash
 cargo test -p nativeview-linking-web
 cargo test -p nativeview-codegen --test hybrid_web_host_glue --test web_host_js_typecheck
-NV_E2E_ONLY=linking node hosts/web-shell/e2e/run_e2e.mjs
+NV_E2E_ONLY=linking node hosts/web-shell/e2e/run.mjs
 ```

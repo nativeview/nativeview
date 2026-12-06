@@ -16,5 +16,5 @@ Browser leaf of `nativeview-camera` (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `nv.ca
 cargo test --locked -p nativeview-camera-web
 cargo check --locked --target wasm32-unknown-unknown -p nativeview-camera-web
 cargo test --locked -p nativeview-codegen --test web_host_js_typecheck
-NV_E2E_ONLY=camera node hosts/web-shell/e2e/run_e2e.mjs --rebuild --dev
+NV_E2E_ONLY=camera node hosts/web-shell/e2e/run.mjs --rebuild --dev
 ```

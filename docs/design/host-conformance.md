@@ -56,7 +56,7 @@ Per family (a/b, columns android, gtk, macos, qt, skia, web, windows):
 Caveats, from reading the cases rather than the labels:
 
 - "a" is an upper bound. Many "a" cases assert through a toolkit observable that has no counterpart elsewhere (GTK `request_width`, Qt `QAccessible` relations). They migrate only once the probe exposes the observation; until then they stay.
-- Web e2e "a" cases are DOM-driven (CDP). They join through the web probe (§4.5), not by deleting `run_e2e.mjs` wholesale.
+- Web e2e "a" cases are DOM-driven (CDP). They join through the web probe (§4.5), not by deleting `run.mjs` wholesale.
 - Direct-module and desktop-menu cases need module probes (§5, phase 3); the first phase covers the core scene probe.
 
 ## 2. Case model

@@ -245,7 +245,7 @@ fn web_dev_redirect_wires_bare_urls_to_the_daemon_socket_and_respects_explicit_m
         "/pkg/dev/manifest.json",
         "/pkg/dev/0123456789abcdef/nativeview_web_shell.js",
         "/pkg/dev/0123456789abcdef/nativeview_web_shell_bg.wasm",
-        "/e2e/run_e2e.mjs",
+        "/e2e/run.mjs",
     ] {
         assert_eq!(r(target, Some("h:8088")), None, "{target}");
     }

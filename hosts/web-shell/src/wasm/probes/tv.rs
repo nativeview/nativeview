@@ -1,5 +1,5 @@
 //! E2E-only (`issues-probes`) live probe of a real `nativeview_tv_web::WebTvController` on a mounted
-//! `WebBackend`: `run_e2e.mjs` sends TRUSTED CDP keys, so the backend's window `keydown`
+//! `WebBackend`: `run.mjs` sends TRUSTED CDP keys, so the backend's window `keydown`
 //! listener (surface scoping, `owned_arrows`, `target_node`), the controller, and its DOM layer
 //! (`dom.rs`: just-in-time rects, traps, focus, scroll, Select) all run for real.
 //!

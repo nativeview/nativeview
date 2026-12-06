@@ -373,7 +373,7 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
 
     // 4. Windows RNW Fabric C++20 header assertions
     let rnw = &out.windows_component_view_hpp.content;
-    assert!(rnw.contains("#include \"NvRnwComponentView.hpp\""));
+    assert!(rnw.contains("#include \"RnwComponentView.hpp\""));
     assert!(rnw.contains("class NvCounterCardRnwComponentView"));
     assert!(rnw.contains("std::shared_ptr<nv::win::NvWinHost> host_;"));
     assert!(rnw.contains("register_nv_counter_card_rnw_component"));

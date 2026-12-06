@@ -1,4 +1,4 @@
-#import "NvMacWindowManager.h"
+#import "MacWindowManager.h"
 #import <nv/apple/component_host.h>
 
 #include <memory>

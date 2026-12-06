@@ -2,7 +2,7 @@
 // targets (run by `nativeview-codegen`'s `web_host_js_typecheck`): surface ownership, events,
 // permission refusal, unsupported APIs, cancellation and surface teardown while a request is
 // pending, in-place vs. full reconfigure, controls and listener cleanup. Real streams, previews,
-// stills and recordings run in `hosts/web-shell/e2e/camera_web_e2e.mjs`.
+// stills and recordings run in `hosts/web-shell/e2e/camera.mjs`.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 

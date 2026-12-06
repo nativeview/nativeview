@@ -91,10 +91,10 @@ Release bundles are checked against per-bundle brotli budgets (wasm + JS, overri
 
 ## Host Unit Tests & Headless Browser E2E
 
-Both `nativeview-backend-web` and `nativeview-web-shell` run headlessly on the host via `WebDomMirror`, and `e2e/run_e2e.mjs` drives the real compiled WASM bundle in headless Chrome over CDP with zero npm dependencies:
+Both `nativeview-backend-web` and `nativeview-web-shell` run headlessly on the host via `WebDomMirror`, and `e2e/run.mjs` drives the real compiled WASM bundle in headless Chrome over CDP with zero npm dependencies:
 
 ```bash
 cargo test --locked -p nativeview-backend-web -p nativeview-web-shell
 cargo check --locked -p nativeview-web-shell --tests --target wasm32-unknown-unknown
-node hosts/web-shell/e2e/run_e2e.mjs
+node hosts/web-shell/e2e/run.mjs
 ```

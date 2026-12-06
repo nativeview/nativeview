@@ -251,7 +251,7 @@ Effects on testing:
   CommandBuffer fixtures used by `crates/nativeview-backend-web/src/tests.rs` into `nv_dom.js` with a
   ~40-line fake DOM serializer, and compare against `WebDomMirror::render_html()`. The real-browser
   parity check already exists in `hosts/web-raw/e2e.mjs`.
-- **`hosts/web-shell/e2e/run_e2e.mjs`** drives the DOM through testids and real input, so it
+- **`hosts/web-shell/e2e/run.mjs`** drives the DOM through testids and real input, so it
   ports unchanged. Only `window.__nvController.{node_count,app_name}` need the JS host object
   (`nv.nodes.size`).
 

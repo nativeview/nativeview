@@ -587,7 +587,7 @@ fn rn_kit_podspec_and_android_autolinking_contracts() {
         "NativeViewReactNative.podspec must not compile dead NvRuntimeAnchor"
     );
     assert!(!rn_kit.join("ios/NvRuntimeAnchor.h").exists());
-    assert!(!rn_kit.join("ios/NvRuntimeAnchor.m").exists());
+    assert!(!rn_kit.join("ios/RuntimeAnchor.m").exists());
 
     let rn_pkg_java = fs::read_to_string(
         rn_kit.join("android/src/main/java/io/github/nativeview/react_native/NvReactNativePackage.java"),

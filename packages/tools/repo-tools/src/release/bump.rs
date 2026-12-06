@@ -25,7 +25,7 @@ const KIT_TS_VERSION_FILES: &[(&str, &str)] = &[
     ("hosts/rn-kit/src/index.ts", "NV_REACT_NATIVE_KIT_VERSION"),
     ("hosts/nitro-ui-kit/src/index.ts", "NV_NITRO_UI_KIT_VERSION"),
 ];
-const KIT_HPP_VERSION_FILE: &str = "hosts/nitro-ui-kit/cpp/HybridNvRuntimeKit.hpp";
+const KIT_HPP_VERSION_FILE: &str = "hosts/nitro-ui-kit/cpp/HybridNvRuntime.hpp";
 const NPM_DEP_SECTIONS: &[&str] = &["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"];
 
 fn re(pat: &str) -> Regex {

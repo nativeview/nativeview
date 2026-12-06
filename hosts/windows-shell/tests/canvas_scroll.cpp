@@ -5,7 +5,7 @@
 // headless window manager.
 #include "helpers.hpp"
 
-#include "../NvWinDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include <nv/windows/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 #include <nv/os_modules/win_display_layout.h>

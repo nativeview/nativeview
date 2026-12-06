@@ -1,6 +1,6 @@
 // Win32 Direct-FFI OS module tests (portable parity suite runs on macOS/Linux/Windows;
 // `#if defined(_WIN32)` section exercises live Win32 Clipboard, Known Folders, CredMan, and AssocQuery).
-#include "../NvWinDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include "helpers.hpp"
 
 #include <nv/filesystem/helpers.hpp>

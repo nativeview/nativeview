@@ -8,7 +8,7 @@
 // - Honest `NV_MOD_UNSUPPORTED` haptics
 // - Live `cdylib` (`NV_TEST_DIRECT_OS_APP_MODULE`) resolving & invoking registered ops via `NvDirectHostEnv`
 //   and receiving retained/push events across `NvRuntimeApi` v8 + clean lease-drained teardown!
-#include "../NvGtkDirectModules.hpp"
+#include "../DirectModules.hpp"
 #include "helpers.hpp"
 
 #include <nv/filesystem/helpers.hpp>

@@ -1,6 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <nv/apple/component_host.h>
-#import "../NvMacWindowManager.h"
+#import "../MacWindowManager.h"
 
 
 #include <cstdlib>

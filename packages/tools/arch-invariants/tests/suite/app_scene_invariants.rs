@@ -191,7 +191,7 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         "host-cxx WindowManagerHost must wrap nv_wm_* directly",
     );
     check.require_tokens(
-        "hosts/macos-shell/NvMacWindowManager.mm",
+        "hosts/macos-shell/MacWindowManager.mm",
         &[
             "_appScene->window_manager()",
             "_appScene->should_exit_on_last_window_closed()",
