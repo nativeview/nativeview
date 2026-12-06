@@ -63,6 +63,9 @@ target_link_libraries(nv_gtk_shell_test PRIVATE
 )
 nv_link_gtk_os_modules(nv_gtk_shell_test)
 nv_link_app_scene_module(nv_gtk_shell_test gtk)
+# The test exercises the Linux shell core (`nv_as_linux_parse_badge_count`) directly; the gtk leaf
+# links it only PRIVATE.
+target_link_libraries(nv_gtk_shell_test PRIVATE nv::app_scene_linux)
 add_test(NAME gtk_shell_test COMMAND nv_gtk_shell_test)
 
 # Minimal consumer compile-check: links ONLY `nv::backend_gtk` (zero `nv::{svg,canvas}_cxx`).

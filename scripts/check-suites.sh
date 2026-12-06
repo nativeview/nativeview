@@ -577,8 +577,8 @@ run_desktop_host_ctest() {
   local name="$1"
   shift
   local build_dir="$BUILD_ROOT/$name"
-  cmake_build_host "hosts/$name" "$name"
-  build_host_cdylibs
+  cmake_build_host "hosts/$name" "$name" || return 1
+  build_host_cdylibs || return 1
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
     return 1
