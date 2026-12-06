@@ -10,12 +10,12 @@
  */
 
 /** @typedef {import('../ts/linking_hybrid.generated.ts').HybridLinkingHost} HybridLinkingHost */
-/** @typedef {typeof import('@nativeview/host').ModStatus} ModStatusTable */
+/** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
 /**
  * The page's launch URL, read once when the wasm module loads (before the app can rewrite it with
- * `history.pushState`); every host instance offers it once, so a host recreated with its runtime
- * replays the launch deep link like a native host's launch intent.
+ * `history.pushState`); each host instance offers it once. The page shares one host across its
+ * surfaces, so the launch deep link is claimed once, by whichever surface drains first.
  */
 const launchUrl = typeof location !== 'undefined' && typeof location.href === 'string' ? location.href : null;
 
@@ -26,20 +26,20 @@ function canOpenWindows() {
 
 /** @implements {HybridLinkingHost} */
 class WebLinkingHost {
-  /** @param {ModStatusTable} status */
-  constructor(status) {
-    this.status = status;
+  /** @param {HybridHostRuntime} rt */
+  constructor(rt) {
+    this.rt = rt;
     /** @type {string | null} */
     this.pending = launchUrl;
   }
 
   /** @param {string} url */
   openUrl(url) {
-    if (!canOpenWindows()) throw Object.assign(new Error('window.open is unavailable'), { code: this.status.Unsupported });
+    if (!canOpenWindows()) throw this.rt.fail(this.rt.Unsupported, 'window.open is unavailable');
     try {
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      throw Object.assign(new Error(err instanceof Error ? err.message : 'window.open failed'), { code: this.status.Unsupported });
+      throw this.rt.fromDomError(err, this.rt.Unsupported);
     }
   }
 
@@ -56,4 +56,4 @@ class WebLinkingHost {
 }
 
 /** @type {import('../ts/linking_hybrid.generated.ts').CreateLinkingHost} */
-export const createLinkingHost = (_events, status) => new WebLinkingHost(status);
+export const createLinkingHost = (_events, rt) => new WebLinkingHost(rt);

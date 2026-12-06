@@ -5,17 +5,19 @@
  *
  * Verifies:
  *  1. The launch URL is offered once per host instance: Studio drains it on bind (`take` is
- *     `null`), a reinstalled host (recreated runtime) replays the page's boot URL once.
+ *     `null`), a reinstalled (fresh) host offers the page's boot URL once.
  *  2. `can_open_url`: contract policy in Rust (`http(s)://`, `mailto:`, `tel:` only; malformed is
  *     `InvalidArg`), `false` without `window.open`.
  *  3. `open_url`: trimmed URL reaches `window.open(url, '_blank', 'noopener,noreferrer')`;
- *     dangerous schemes are `InvalidArg` without touching `window.open`; a missing or throwing
- *     `window.open` is `Unsupported`.
+ *     dangerous schemes are `InvalidArg` without touching `window.open`; a missing `window.open`
+ *     is `Unsupported`, a throwing one maps through `fromDomError` (`SecurityError` ->
+ *     `PermissionDenied`, anything else `Unsupported`).
  *  4. Per-call cost of `can_open_url` through the generated binding.
  */
 
 const SURFACE = 1;
 const UNSUPPORTED = -2;
+const PERMISSION_DENIED = -3;
 const INVALID_ARG = -4;
 
 export async function runLinkingWebSuite({ cdp, evalJs, waitForCondition }) {
@@ -59,6 +61,8 @@ export async function runLinkingWebSuite({ cdp, evalJs, waitForCondition }) {
         out.openInvalid = call('open', '');
         out.calls = calls.slice();
         window.open = () => { throw new DOMException('blocked', 'SecurityError'); };
+        out.openSecurity = call('open', 'https://nv.dev');
+        window.open = () => { throw new Error('boom'); };
         out.openThrows = call('open', 'https://nv.dev');
         window.open = undefined;
         out.openMissing = call('open', 'https://nv.dev');
@@ -82,7 +86,7 @@ export async function runLinkingWebSuite({ cdp, evalJs, waitForCondition }) {
   };
   expect(r.takeAfterBind === null, "Studio drains the launch URL on bind");
   expect(r.reinstall === true, "reinstall succeeds");
-  expect(r.takeReplay === r.boot && r.boot.length > 0, "a recreated host replays the boot URL");
+  expect(r.takeReplay === r.boot && r.boot.length > 0, "a fresh host offers the boot URL");
   expect(r.takeAgain === null, "the launch URL is offered once per host");
   const c = r.can;
   expect(c.https && c.upper && c.mailto && c.tel, "allowlisted schemes are openable");
@@ -100,7 +104,8 @@ export async function runLinkingWebSuite({ cdp, evalJs, waitForCondition }) {
     r.openJs === INVALID_ARG && r.openFile === INVALID_ARG && r.openInvalid === INVALID_ARG,
     "dangerous / empty URLs are InvalidArg and never reach window.open"
   );
-  expect(r.openThrows === UNSUPPORTED, "a throwing window.open is Unsupported");
+  expect(r.openSecurity === PERMISSION_DENIED, "a SecurityError from window.open is PermissionDenied");
+  expect(r.openThrows === UNSUPPORTED, "any other window.open error is Unsupported");
   expect(r.openMissing === UNSUPPORTED && r.canMissing === false, "missing window.open is Unsupported / not openable");
   expect(r.canRestored === true, "restored window.open is openable again");
   console.log(

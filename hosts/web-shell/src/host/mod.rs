@@ -82,9 +82,6 @@ impl WebHostServices {
             Box::new(box_video_host_ops(Arc::clone(&video))),
         ];
         let direct = WebDirectState::new(surface, ops);
-        // A recreated runtime gets a fresh linking host that replays the page's launch URL once.
-        #[cfg(target_arch = "wasm32")]
-        let _ = WebLinking::install(direct.event_sink());
         let sink = Some(direct.event_sink());
         app_scene.set_event_sink(sink);
         let camera_events = subscribe_web_camera(&camera, direct.event_sink(), direct.direct_env().surface).ok();

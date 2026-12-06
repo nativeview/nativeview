@@ -34,8 +34,8 @@ pub fn host_services_delivered_theme(surface_id: u32) -> Vec<u32> {
 }
 
 /// Calls the active host's `ServiceSlots` linking backend (the generated web host behind the
-/// contract policy): `op` is `open` / `can` (`url`), `take`, or `reinstall` (a fresh JS host, as a
-/// recreated runtime gets). Returns `true` / the bool / the URL or `null`, or the negative
+/// contract policy): `op` is `open` / `can` (`url`), `take`, or `reinstall` (replaces the page's
+/// shared JS host with a fresh one). Returns `true` / the bool / the URL or `null`, or the negative
 /// `NvModStatus` code of an error; `undefined` without an active host or for an unknown `op`.
 #[wasm_bindgen]
 pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
@@ -52,7 +52,7 @@ pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
             "open" => linking.open_url(url).map_or_else(status, |()| JsValue::TRUE),
             "can" => linking.can_open_url(url).map_or_else(status, JsValue::from),
             "take" => linking.take_pending_url().map_or_else(status, |u| u.map_or(JsValue::NULL, JsValue::from)),
-            "reinstall" => nativeview_linking_web::WebLinking::install(services.direct_event_sink())
+            "reinstall" => nativeview_linking_web::WebLinking::install()
                 .map_or_else(|s| JsValue::from(s.as_i32()), |_| JsValue::TRUE),
             _ => JsValue::UNDEFINED,
         }
