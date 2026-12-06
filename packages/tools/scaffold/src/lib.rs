@@ -80,7 +80,7 @@ pub struct ModuleRequest {
     pub leaves: Vec<Leaf>,
     /// `--spec direct`: a Direct-FFI host capability spec (`src/spec.rs`).
     pub direct_spec: bool,
-    /// `--component`: a realizing native/Rust component module (`realization_priority = 100` +
+    /// `--component`: a realizing native/Rust component module (`#[nv_table(priority = 100)]` +
     /// `[package.metadata.nativeview.component]` catalog metadata).
     pub component: bool,
 }

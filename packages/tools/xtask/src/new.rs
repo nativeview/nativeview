@@ -23,7 +23,7 @@ pub(crate) enum NewAction {
         /// Add a Direct-FFI host interface spec (`src/spec.rs`).
         #[arg(long)]
         spec: Option<SpecKind>,
-        /// Mark the module as a realizing component plugin (`realization_priority = 100` +
+        /// Mark the module as a realizing component plugin (`#[nv_table(priority = 100)]` +
         /// `[package.metadata.nativeview.component]` catalog metadata).
         #[arg(long, default_value_t = false)]
         component: bool,
