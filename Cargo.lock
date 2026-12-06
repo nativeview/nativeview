@@ -3061,15 +3061,14 @@ name = "nativeview-camera-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
- "js-sys",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-camera",
  "nativeview-engine",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-store",
  "nativeview-test-support",
- "wasm-bindgen",
  "web-sys",
 ]
 

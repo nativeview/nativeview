@@ -1,13 +1,33 @@
 //! `WebTableSystem` DOM & SSR presentation adapter for [`CameraPreviewTable`] (`nv.camera.preview`).
+//!
+//! Renders `<video>` elements whose `data-nv-camera-*` attributes name their session and mirror
+//! mode, and dispatches [`PREVIEW_EVENT`] on an element when it connects or its row changes. The
+//! browser camera host (`js/previews.js`) binds the session's `MediaStream` there and owns the
+//! `scale` mirror of `auto` previews (only it knows which sessions face the user).
 
 use core::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode, ImageSampling};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
-static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
+/// DOM event dispatched on a preview `<video>` to (re)bind it (`config.previewEvent`).
+pub const PREVIEW_EVENT: &str = "nvcamerapreview";
+/// Attribute naming the preview's session (`config.sessionAttr`).
+pub const SESSION_ATTR: &str = "data-nv-camera-session";
+/// Attribute carrying the preview's [`CameraMirrorMode`] (`config.mirrorAttr`).
+pub const MIRROR_ATTR: &str = "data-nv-camera-mirror";
+
+/// The JS host's preview configuration (`createCameraHost`'s `config`), from the constants this
+/// system renders with.
+pub fn host_config() -> nativeview_camera::spec::CameraWebConfig {
+    nativeview_camera::spec::CameraWebConfig {
+        preview_event: PREVIEW_EVENT.to_owned(),
+        session_attr: SESSION_ATTR.to_owned(),
+        mirror_attr: MIRROR_ATTR.to_owned(),
+        mirror_auto: CameraMirrorMode::Auto.as_str().to_owned(),
+    }
+}
 
 const SESSION_WORD_MASK: u32 = 1u32 << CameraPreviewTable::SESSION_ID.word();
 const STYLE_WORD_MASK: u32 = 1u32 << CameraPreviewTable::FIT.word();
@@ -21,104 +41,57 @@ const _: () = {
 
 use nativeview_abi::format_u32_ascii;
 
-/// Zero-allocation static CSS lookup for `object-fit` + independent `scale:-1 1;` mirroring
-/// (avoids clobbering `el.style.transform` owned by NV `Transform` tables) + pixelated sampling.
+/// Zero-allocation static CSS lookup for `object-fit` + independent `scale` mirroring (avoids
+/// clobbering `el.style.transform` owned by NV `Transform` tables) + pixelated sampling, indexed by
+/// [`CameraMirrorMode`]. `auto` writes no `scale` (the camera host sets it per session); `never`
+/// writes `scale:none`, so leaving `auto` always rewrites the style and drops the host's `scale`.
 #[inline]
 const fn preview_inline_css(
     fit: CameraResizeMode,
-    mirrored: bool,
+    mirror: CameraMirrorMode,
     sampling: ImageSampling,
 ) -> &'static str {
-    const TABLE: [[[&str; 2]; 2]; 3] = [
+    const TABLE: [[[&str; 2]; 3]; 3] = [
         [
             ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
+            ["object-fit:cover;scale:none;", "object-fit:cover;scale:none;image-rendering:pixelated;"],
             ["object-fit:cover;scale:-1 1;", "object-fit:cover;scale:-1 1;image-rendering:pixelated;"],
         ],
         [
             ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
+            ["object-fit:contain;scale:none;", "object-fit:contain;scale:none;image-rendering:pixelated;"],
             ["object-fit:contain;scale:-1 1;", "object-fit:contain;scale:-1 1;image-rendering:pixelated;"],
         ],
         [
             ["object-fit:fill;", "object-fit:fill;image-rendering:pixelated;"],
+            ["object-fit:fill;scale:none;", "object-fit:fill;scale:none;image-rendering:pixelated;"],
             ["object-fit:fill;scale:-1 1;", "object-fit:fill;scale:-1 1;image-rendering:pixelated;"],
         ],
     ];
-    TABLE[fit as usize][mirrored as usize][matches!(sampling, ImageSampling::Nearest) as usize]
+    TABLE[fit as usize][mirror as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
 /// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nv.camera.preview`).
 ///
-/// Renders `<video autoplay playsinline muted>` with declarative `object-fit` and horizontal
-/// mirror `scale:-1 1` styling, binding `HTMLVideoElement.srcObject` in Step 6
-/// (`sync_connected`) and detaching cleanly on `remove_node` / `reset` / `Drop`.
-#[derive(Debug)]
-pub struct CameraWebSystem {
-    system_id: u64,
-}
-
-impl Default for CameraWebSystem {
-    #[inline]
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// Renders `<video autoplay playsinline muted>` with declarative `object-fit` and `scale:-1 1`
+/// mirroring for `always` (the host mirrors `auto`), and asks the browser camera host to bind the
+/// stream in Step 6 (`sync_connected`). The host releases the stream of removed elements.
+#[derive(Debug, Default)]
+pub struct CameraWebSystem;
 
 impl CameraWebSystem {
-    /// Creates a new surface-isolated [`CameraWebSystem`] instance.
     #[inline]
-    pub fn new() -> Self {
-        Self {
-            system_id: NEXT_SYSTEM_ID.fetch_add(1, Ordering::Relaxed),
-        }
+    pub const fn new() -> Self {
+        Self
     }
 
+    /// Asks the camera host to (re)bind `el` (see [`PREVIEW_EVENT`]).
     #[cfg(target_arch = "wasm32")]
-    fn preview_key(&self, node: NodeId) -> String {
-        format!("{}:{}", self.system_id, node.raw())
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_dom_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
-            return;
-        };
-        let key = self.preview_key(node);
-        crate::wasm_impl::sync_preview(
-            &key,
-            el.as_ref(),
-            row.session_id(),
-            row.fit().as_str(),
-            row.mirror() as u8,
-        );
-    }
-}
-
-impl Drop for CameraWebSystem {
-    fn drop(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let prefix = format!("{}:", self.system_id);
-            crate::wasm_impl::detach_previews_for_prefix(&prefix);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = self.system_id;
-    }
-}
-
-fn should_mirror_preview(mirror: CameraMirrorMode, session_id: u32) -> bool {
-    match mirror {
-        CameraMirrorMode::Always => true,
-        CameraMirrorMode::Never => false,
-        CameraMirrorMode::Auto => {
-            #[cfg(target_arch = "wasm32")]
-            {
-                crate::wasm_impl::is_session_front(session_id)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let _ = session_id;
-                false
-            }
+    fn request_bind(el: &web_sys::Element) {
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        if let Ok(event) = web_sys::Event::new_with_event_init_dict(PREVIEW_EVENT, &init) {
+            let _ = el.dispatch_event(&event);
         }
     }
 }
@@ -133,10 +106,7 @@ impl WebTableSystem for CameraWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG
-            | WebTableCaps::SSR_ATTRS
-            | WebTableCaps::INLINE_CSS
-            | WebTableCaps::REMOVE_NODE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::INLINE_CSS
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
@@ -161,8 +131,7 @@ impl WebTableSystem for CameraWebSystem {
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return;
         };
-        let mirrored = should_mirror_preview(row.mirror(), row.session_id());
-        out.push_str(preview_inline_css(row.fit(), mirrored, row.sampling()));
+        out.push_str(preview_inline_css(row.fit(), row.mirror(), row.sampling()));
     }
 
     fn commit_node(
@@ -189,52 +158,32 @@ impl WebTableSystem for CameraWebSystem {
         if session_dirty {
             let mut session_buf = [0u8; 10];
             let session_str = format_u32_ascii(row.session_id(), &mut session_buf);
-            ctx.set_attr(node, "data-nv-camera-session", session_str);
+            ctx.set_attr(node, SESSION_ATTR, session_str);
         }
         if style_dirty {
             ctx.set_attr(node, "data-nv-camera-fit", row.fit().as_str());
-            ctx.set_attr(node, "data-nv-camera-mirror", row.mirror().as_str());
+            ctx.set_attr(node, MIRROR_ATTR, row.mirror().as_str());
             ctx.set_attr(
                 node,
                 "data-nv-camera-orientation",
                 row.orientation_lock().as_str(),
             );
-        }
-        if style_dirty || (session_dirty && row.mirror() == CameraMirrorMode::Auto) {
-            let mirrored = should_mirror_preview(row.mirror(), row.session_id());
             ctx.set_inline_css(
                 node,
-                preview_inline_css(row.fit(), mirrored, row.sampling()).to_owned(),
+                preview_inline_css(row.fit(), row.mirror(), row.sampling())
+                    .to_owned(),
             );
         }
         ctx.request_connected_sync(node);
     }
 
-    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let key = self.preview_key(node);
-            crate::wasm_impl::detach_preview(&key);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = (self.system_id, node);
-    }
-
-    fn reset(&self) {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let prefix = format!("{}:", self.system_id);
-            crate::wasm_impl::detach_previews_for_prefix(&prefix);
-        }
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.sync_dom_element(store, node, el);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.sync_dom_element(store, node, el);
+    fn sync_connected(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 }

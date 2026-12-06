@@ -9,8 +9,8 @@ use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvDirectEventSink, NvDirectHos
 use nativeview_app_scene::{AppSceneBackend, box_app_scene_backend_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
-use nativeview_camera::{CameraBackend, box_camera_host_ops};
-use nativeview_camera_web::WebCamera;
+use nativeview_camera::CameraBackend;
+use nativeview_camera_web::{WebCamera, WebCameraEvents, subscribe_web_camera, web_camera, web_camera_host_ops};
 use nativeview_clipboard::ClipboardBackend;
 use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
 use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
@@ -37,6 +37,8 @@ pub struct WebHostServices {
     slots: ServiceSlots,
     app_scene: Arc<WebAppScene>,
     camera: Arc<WebCamera>,
+    /// This surface's camera events (the page shares one camera host); dropping it unroutes them.
+    _camera_events: Option<WebCameraEvents>,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
     webview: Arc<WebWebView>,
@@ -50,23 +52,24 @@ impl WebHostServices {
         Self::new_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()))
     }
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), web_clipboard(), Arc::new(WebSystemEnv::new()))
+        Self::with_components(surface, Arc::new(WebAppScene::new()), web_clipboard(), Arc::new(WebSystemEnv::new()))
     }
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
     }
     pub fn headless_for_surface(surface: SurfaceToken, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebAppScene::headless()), Arc::new(WebCamera::headless()), clipboard, system_env)
+        Self::with_components(surface, Arc::new(WebAppScene::headless()), clipboard, system_env)
     }
 
-    fn with_components(surface: SurfaceToken, app_scene: Arc<WebAppScene>, camera: Arc<WebCamera>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+    fn with_components(surface: SurfaceToken, app_scene: Arc<WebAppScene>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+        let camera = web_camera();
         let (linking, haptics, desktop_menu, webview, video) = (
             Arc::new(WebLinking::default()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
             Arc::new(WebWebView::new()), Arc::new(WebVideo::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
             Box::new(box_app_scene_backend_host_ops(Arc::clone(&app_scene))),
-            Box::new(box_camera_host_ops(Arc::clone(&camera))),
+            Box::new(web_camera_host_ops(Arc::clone(&camera))),
             Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
             Box::new(web_linking_host_ops(Arc::clone(&linking))),
@@ -81,7 +84,7 @@ impl WebHostServices {
         let _ = WebLinking::install(direct.event_sink());
         let sink = Some(direct.event_sink());
         app_scene.set_event_sink(sink);
-        camera.set_event_sink(sink);
+        let camera_events = subscribe_web_camera(&camera, direct.event_sink(), direct.direct_env().surface).ok();
         webview.set_event_sink(sink);
         video.set_event_sink(sink);
         let slots = ServiceSlots::builder()
@@ -96,7 +99,7 @@ impl WebHostServices {
             .set::<dyn VideoBackend>(Arc::clone(&video) as Arc<dyn VideoBackend>)
             .build();
         Arc::new(Self {
-            registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, clipboard,
+            registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, _camera_events: camera_events, clipboard,
             system_env, webview, video, pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
         })
     }
@@ -108,7 +111,6 @@ impl WebHostServices {
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> { &self.direct }
     pub(crate) fn drain_direct_into(&self, comps: &mut Vec<WebDirectCompletion>, evs: &mut Vec<WebDirectEvent>) -> usize {
-        WebCamera::reap_settled_closures();
         self.direct.drain_into(comps, evs)
     }
     pub fn app_scene(&self) -> &Arc<WebAppScene> { &self.app_scene }
@@ -119,11 +121,7 @@ impl WebHostServices {
     pub fn video(&self) -> &Arc<WebVideo> { &self.video }
     pub fn completion_sink(&self) -> &CompletionSink { self.registry.completion_sink() }
     pub fn install_theme_watcher(&self) -> WebThemeWatcher { WebThemeWatcher::install(Arc::clone(&self.system_env), self.direct.event_sink()) }
-    pub fn cancel_pending(&self) -> usize {
-        let n = self.direct.cancel_pending() + self.registry.cancel_pending();
-        self.camera.cancel_pending();
-        n
-    }
+    pub fn cancel_pending(&self) -> usize { self.direct.cancel_pending() + self.registry.cancel_pending() }
     pub fn notify_surface_teardown(&self) { self.direct.notify_surface_teardown(); }
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn set_inspector_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) { *lock_unpoisoned(&self.inspector_wake) = wake; }
@@ -140,8 +138,6 @@ impl WebHostServices {
 impl Drop for WebHostServices {
     fn drop(&mut self) {
         self.app_scene.set_event_sink(None);
-        self.camera.set_event_sink(None);
-        self.camera.cancel_pending();
         self.direct.notify_surface_teardown();
     }
 }
@@ -162,11 +158,7 @@ impl HostServiceProvider for WebHostServices {
     fn host_completion_sink(&self) -> Option<&CompletionSink> { Some(self.registry.completion_sink()) }
     fn take_async_response(&self, req_id: u64) -> Option<Result<Vec<u8>, ServiceError>> { self.registry.take_async_response(req_id) }
     fn cancel_pending(&self) -> usize { self.cancel_pending() }
-    fn discard_pending(&self) -> usize {
-        let n = self.direct.cancel_pending() + self.registry.discard_pending();
-        self.camera.cancel_pending();
-        n
-    }
+    fn discard_pending(&self) -> usize { self.direct.cancel_pending() + self.registry.discard_pending() }
     fn discard_pending_for_owner(&self, owner: u64) -> usize { self.registry.discard_pending_for_owner(owner) }
 }
 

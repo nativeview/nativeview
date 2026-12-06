@@ -195,7 +195,7 @@ mod suite {
             DirectCameraClient::from_env(direct_env, local_async)
                 .expect("resolve DirectCameraClient")
         };
-        assert!(!camera.capabilities().expect("web camera caps").has_camera);
+        assert!(camera.capabilities().expect("web camera caps").has_camera);
         assert_eq!(camera.close_session(42), Err(NvModStatus::NotFound));
 
         assert!(matches!(
@@ -218,8 +218,8 @@ mod suite {
     #[test]
     fn web_host_services_stamps_real_surface_token_filters_events_and_runs_generic_teardown() {
         use nativeview_abi::{SurfaceId, SurfaceToken};
-        use nativeview_camera::{CameraPosition, CameraSessionState, DirectCameraClient};
-        use nativeview_camera_web::WebSessionMeta;
+        use nativeview_camera::spec::CameraAsyncBackend;
+        use nativeview_camera::{CameraSessionConfig, DirectCameraClient};
 
         let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(10), 7);
         let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(20), 8);
@@ -265,42 +265,24 @@ mod suite {
         assert_eq!(evs[0].payload, b"a");
         assert_eq!(evs[1].payload, b"b");
 
-        // Generic `surface_scoped` teardown closes only `surf_a`'s camera sessions.
-        let meta = |sid: u32, owner_surface: SurfaceToken| WebSessionMeta {
-            session_id: sid,
-            owner_surface,
-            device_id: "dev".into(),
-            position: CameraPosition::Front,
-            width: 640,
-            height: 480,
-            fps: 30.0,
-            is_front: true,
-            has_torch: false,
-            min_zoom: 1.0,
-            max_zoom: 2.0,
-            min_ev: -1.0,
-            max_ev: 1.0,
-            active: true,
-            state: CameraSessionState::Active,
-            enable_frame_processor: false,
-        };
-        services_a.camera().insert_headless_session(meta(1, surf_a));
-        services_a.camera().insert_headless_session(meta(2, surf_b));
-
+        // Generic `surface_scoped` teardown closes only `surf_a`'s camera sessions (per-surface
+        // ownership of the browser host itself runs in `e2e/camera_web_e2e.mjs`).
         // SAFETY: `services_a` stays alive for the lifetime of `cam_client`.
         let cam_client = unsafe {
             DirectCameraClient::from_env(services_a.direct_env(), Arc::new(LocalAsyncTable::new()))
                 .expect("DirectCameraClient")
         };
+        let open = |surface: SurfaceToken| {
+            let sid = Arc::new(std::sync::Mutex::new(None));
+            let slot = Arc::clone(&sid);
+            let _ = cam_client.open_session(surface, CameraSessionConfig::default(), Box::new(move |r| *slot.lock().unwrap() = Some(r)));
+            let opened = sid.lock().unwrap().take();
+            opened.expect("in-memory open completes inline").expect("open")
+        };
+        let (sid_a, sid_b) = (open(surf_a), open(surf_b));
         services_a.notify_surface_teardown();
-        assert_eq!(cam_client.set_active(1, false), Err(NvModStatus::NotFound));
-        // Surface isolation: `surf_a`'s client cannot mutate `surf_b`'s surviving session,
-        // while `surf_b` itself still owns session 2 after `surf_a` tore down.
-        assert_eq!(cam_client.set_active(2, false), Err(NvModStatus::NotFound));
-        assert_eq!(
-            nativeview_camera::spec::CameraBackend::set_active(&cam_client, surf_b, 2, false),
-            Ok(())
-        );
+        assert_eq!(cam_client.set_active(sid_a, false), Err(NvModStatus::NotFound));
+        assert_eq!(nativeview_camera::spec::CameraBackend::set_active(&cam_client, surf_b, sid_b, false), Ok(()));
     }
 
     #[test]

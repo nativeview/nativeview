@@ -13,8 +13,11 @@ use nativeview_abi::{
     SurfaceToken, sink_bytes,
 };
 use nativeview_backend_web::WebBackend;
-use nativeview_camera::{NvModCameraHostOps, box_camera_host_ops};
-use nativeview_camera_web::{CameraWebSystem, WebCamera};
+use nativeview_camera::NvModCameraHostOps;
+use nativeview_camera_web::{
+    subscribe_web_camera, web_camera, web_camera_host_ops, CameraWebSystem, WebCamera,
+    WebCameraEvents,
+};
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_system_env::{NvModSystemEnvHostOps, box_system_env_backend_host_ops};
 use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
@@ -46,9 +49,13 @@ struct AsyncSlotEntry {
     cancel_ctx: *mut c_void,
 }
 
+/// The demo's single surface.
+const DEMO_SURFACE: SurfaceToken = SurfaceToken::new(SurfaceId::ROOT, 1);
+
 /// Heap-pinned Direct-FFI runtime table for the standalone browser camera demo.
 struct CameraWebRuntime {
     camera: Arc<WebCamera>,
+    camera_events: RefCell<Option<WebCameraEvents>>,
     camera_ops: OwnedHostOps<NvModCameraHostOps>,
     system_env_ops: OwnedHostOps<NvModSystemEnvHostOps>,
     async_slots: RefCell<HashMap<u64, AsyncSlotEntry>>,
@@ -204,7 +211,8 @@ unsafe extern "C" fn web_camera_emit_event(
     if sink_ctx.is_null() {
         return NvModStatus::NotFound.as_i32();
     }
-    // SAFETY: `sink_ctx` points to `CameraWebRuntime`, cleared via `set_event_sink(None)` before free.
+    // SAFETY: `sink_ctx` points to `CameraWebRuntime`, whose `camera_events` subscription (the
+    // only route here) drops with it.
     let rt = unsafe { &*(sink_ctx as *const CameraWebRuntime) };
     // SAFETY: Caller guarantees `(ptr, len)` is readable for the duration of the callback.
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
@@ -271,13 +279,10 @@ impl Drop for CameraWebSession {
         if !self.raw_runtime.is_null() {
             // SAFETY: `raw_runtime` came from `Box::into_raw` and is now detached from `app` and TLS.
             let rt = unsafe { Box::from_raw(self.raw_runtime) };
-            rt.camera.set_event_sink(None);
-            rt.camera.cancel_pending();
-            rt.camera.close_all_sessions();
+            nativeview_camera::spec::CameraBackend::on_surface_teardown(&*rt.camera, DEMO_SURFACE);
             self.raw_runtime = core::ptr::null_mut();
             drop(rt);
         }
-        WebCamera::reap_settled_closures();
     }
 }
 
@@ -311,7 +316,6 @@ impl CameraWebSession {
                 dirty = true;
             }
         }
-        WebCamera::reap_settled_closures();
         dirty
     }
 
@@ -363,11 +367,12 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         .register(CameraWebSystem::new());
     backend.set_viewport(SurfaceId::ROOT, measure_viewport(&window));
 
-    let camera = Arc::new(WebCamera::new());
+    let camera = web_camera();
     let system_env = Arc::new(WebSystemEnv::new());
     let raw_runtime = Box::into_raw(Box::new(CameraWebRuntime {
         camera: Arc::clone(&camera),
-        camera_ops: box_camera_host_ops(Arc::clone(&camera)),
+        camera_events: RefCell::new(None),
+        camera_ops: web_camera_host_ops(Arc::clone(&camera)),
         system_env_ops: box_system_env_backend_host_ops(Arc::clone(&system_env)),
         async_slots: RefCell::new(HashMap::new()),
         completions: RefCell::new(VecDeque::new()),
@@ -381,13 +386,15 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         sink_ctx: env_ptr,
         emit_fn: Some(web_camera_emit_event),
     };
-    camera.set_event_sink(Some(event_sink));
+    // SAFETY: `raw_runtime` was just allocated and stays alive until the session frees it.
+    *unsafe { &*raw_runtime }.camera_events.borrow_mut() =
+        subscribe_web_camera(&camera, event_sink, DEMO_SURFACE).ok();
     let theme_watcher = WebThemeWatcher::install(Arc::clone(&system_env), event_sink);
 
     let env = NvDirectHostEnv {
         abi_version: NV_DIRECT_ABI_VERSION,
         struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,
-        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+        surface: DEMO_SURFACE,
         env_ctx: env_ptr,
         get_host_ops: Some(web_camera_resolve_ops),
         alloc_async_slot: Some(web_camera_alloc_slot),
@@ -404,7 +411,6 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         drop(theme_watcher);
         app.bind_direct_host(None);
         drop(app);
-        camera.set_event_sink(None);
         ACTIVE_RUNTIME_PTR.with(|c| {
             if *c.borrow() == raw_runtime {
                 *c.borrow_mut() = core::ptr::null_mut();

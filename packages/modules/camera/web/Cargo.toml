@@ -13,9 +13,8 @@ nativeview-host-services = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { workspace = true }
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element"] }
+nativeview-hybrid-web = { workspace = true }
+web-sys = { workspace = true, features = ["Element", "Event", "EventInit", "EventTarget", "Url"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

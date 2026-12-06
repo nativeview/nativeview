@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Camera Web Leaf on the Generated Host Binding (ADR-018)
+
+- `nativeview-camera-web` is `export_camera_web_host!` over `web/js/host.js` (+ `session.js`, `capture.js`, `controls.js`, `previews.js`): one `// @ts-check` browser host owns sessions per owning surface, permissions, device enumeration, `getUserMedia` open / in-place reconfigure, `ImageCapture` / canvas stills, `MediaRecorder`, `applyConstraints` controls and the zoom ramp, and emits every camera event. The Rust contract and camera policy (finite / in-range controls, photo quality, photo bound, zoom-ramp rate bounds, default snapshot quality) run in Rust as `WebCameraContract` (`pre_<method>` hooks); the preview DOM names reach the host as the generated `CameraWebConfig`; the extra modules ship through `files = [..]`. `WebCamera` is `WebCameraHost` on `wasm32` and the shared `MemoryCameraBackend` elsewhere (`web_camera`, `web_camera_host_ops`, `subscribe_web_camera`).
+- Previews: `CameraWebSystem` dispatches `PREVIEW_EVENT` on a connected / changed `<video>`; the host binds `srcObject`, play / pause and the `auto` mirror, and a `MutationObserver` live only while a stream is bound releases removed elements.
+- Deleted: ~2.2k lines of `inline_js` glue, `ReentrantSlotSlab` slabs, deferred reaping, Rust session mirrors (`WebCameraShared`, `WebSessionMeta`, `CancelFilter`), the consumer-less frame observer / stats / RGBA readback and frame-processor tick loop, `debug_slab_counts` / `nv_camera_debug_slab_counts`, `cancel_pending` / `close_all_sessions` (surface teardown and Direct-FFI cancel replace them). `camera_web_e2e.mjs` asserts released streams instead of slab counts.
+
+---
+
 ## App-Scene Web Leaf on the Generated Host Binding (ADR-018)
 
 - **Layering**: `WebAppScene` keeps the platform-neutral state machine in Rust (`WindowManager`, singletons, close veto, toggle debounce, flyout placement, `800×600` extension popup clamping, shared `validate_*`). Its browser realization is the spec's own `spec::AppSceneBackend`: the generated `export_app_scene_web_host!` binding over the `// @ts-check` `web/js/host.js` on `wasm32` (installed once per wasm instance when the first scene is built), `HeadlessBrowser` elsewhere. The host names the surfaces it realizes, keeps their spec (title, bounds, `initial_props`) to realize them again after hibernation, and reports browser-side closes through `surfaceLifecycle` into `WebAppScene::browser_event_sink`, which routes them to the owning scene.

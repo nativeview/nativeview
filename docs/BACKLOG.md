@@ -48,7 +48,7 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
-- [ ] **Migrate `impl = "host"` web leaves onto `export_<snake>_web_host!`** (ADR-018, [INV:web-host-generated-bindings]): clipboard, haptics, linking and app-scene are migrated. Remaining, in `PENDING_MIGRATION`: camera, system-env (hand-written `wasm-bindgen` glue today). desktop-menu, video, webview and widgets have pure-Rust web leaves and migrate when they first need the browser.
+- [ ] **Migrate `impl = "host"` web leaves onto `export_<snake>_web_host!`** (ADR-018, [INV:web-host-generated-bindings]): clipboard, haptics, linking, app-scene and camera are migrated. Remaining, in `PENDING_MIGRATION`: system-env (hand-written `wasm-bindgen` glue today). desktop-menu, video, webview and widgets have pure-Rust web leaves and migrate when they first need the browser.
 
 - [ ] **Declarative press haptics ([docs/design/declarative-haptics.md](./design/declarative-haptics.md))**: proposal awaiting answers to its open questions. `haptic(...)` on pressables (`nv.haptic` module table, runtime X1 interceptor over the existing `HapticsBackend` host ops), iOS Safari via a trusted-tap switch overlay (iOS 26.5+ blocks scripted switch clicks), toggles tick by default; slices S1–S6.
 

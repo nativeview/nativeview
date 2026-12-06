@@ -380,13 +380,28 @@ pub mod ffi {
         pub has_audio: bool,
     }
 
+    /// DOM names the browser camera host's preview binding shares with `CameraWebSystem`
+    /// (`nativeview_camera_web::preview`), handed to `createCameraHost` as its config.
+    #[nv_hybrid_struct]
+    pub struct CameraWebConfig {
+        /// Event dispatched on a preview `<video>` to (re)bind its stream.
+        pub preview_event: String,
+        /// Attribute naming a preview's session.
+        pub session_attr: String,
+        /// Attribute carrying a preview's mirror mode.
+        pub mirror_attr: String,
+        /// The mirror attribute's value for `CameraMirrorMode::Auto` (the host mirrors front cameras).
+        pub mirror_auto: String,
+    }
+
     /// Cross-platform OS camera capture control-plane service (`interface_id = 0x0019`).
     #[nv_hybrid_module(
         name = "Camera",
         binding = "direct",
         impl = "host",
         interface_id = 0x0019,
-        surface_scoped = true
+        surface_scoped = true,
+        web_config = "CameraWebConfig"
     )]
     pub trait CameraSpec {
         /// Returns the host's native camera capability flags (8-byte POD, 0-alloc).
