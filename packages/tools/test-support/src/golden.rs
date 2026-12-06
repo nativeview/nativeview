@@ -24,9 +24,9 @@ pub fn assert_text_golden(path: &Path, actual: &str) {
         }
         std::fs::write(path, actual).expect("write golden");
     }
-    let golden = std::fs::read_to_string(path).unwrap_or_else(|e| {
-        panic!("read golden {} ({e}); bless it with NV_UPDATE_GOLDENS=1", path.display())
-    });
+    let golden = std::fs::read_to_string(path)
+        .map_err(|e| format!("read golden {} ({e}); bless it with NV_UPDATE_GOLDENS=1", path.display()))
+        .expect("golden reference");
     assert!(
         actual == golden.replace("\r\n", "\n"),
         "output drifted from {} (bless with NV_UPDATE_GOLDENS=1 after a deliberate change)\n--- actual ---\n{actual}",
