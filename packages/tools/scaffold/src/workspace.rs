@@ -19,6 +19,18 @@ pub(crate) fn read(repo_root: &Path, rel: &str) -> Result<String, ScaffoldError>
     fs::read_to_string(repo_root.join(rel)).map_err(|e| ScaffoldError(format!("read {rel}: {e}")))
 }
 
+/// The synchronized release version: `version` under the root manifest's `[workspace.package]`.
+pub fn workspace_version(root_manifest: &str) -> Result<String, ScaffoldError> {
+    root_manifest
+        .lines()
+        .skip_while(|l| l.trim() != "[workspace.package]")
+        .skip(1)
+        .take_while(|l| !l.trim_start().starts_with('['))
+        .find_map(|l| l.trim().strip_prefix("version = \"")?.strip_suffix('"'))
+        .map(str::to_string)
+        .ok_or_else(|| ScaffoldError("root Cargo.toml has no [workspace.package] version".into()))
+}
+
 /// One past the highest `interface_id = 0x…` declared by any `packages/modules/*/src/spec.rs`.
 pub fn next_interface_id(repo_root: &Path) -> Result<u16, ScaffoldError> {
     let modules = repo_root.join(MODULES_PREFIX);
@@ -88,6 +100,7 @@ pub fn edit_root_manifest(
     repo_root: &Path,
     name: &CapName,
     req: &ModuleRequest,
+    version: &str,
 ) -> Result<PlannedFile, ScaffoldError> {
     let text = read(repo_root, "Cargo.toml")?;
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
@@ -105,7 +118,7 @@ pub fn edit_root_manifest(
         insert_sorted(&mut lines, format!("    \"{path}\","), member_key, "workspace members")?;
         insert_sorted(
             &mut lines,
-            format!("{package} = {{ version = \"0.1.0\", path = \"{path}\" }}"),
+            format!("{package} = {{ version = \"{version}\", path = \"{path}\" }}"),
             dependency_key,
             "workspace dependencies",
         )?;

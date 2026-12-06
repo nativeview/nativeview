@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_scaffold::{plan_module, CapName, Leaf, ModulePlan, ModuleRequest};
+use nativeview_scaffold::{plan_module, workspace_version, CapName, Leaf, ModulePlan, ModuleRequest};
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
@@ -12,6 +12,35 @@ fn repo() -> PathBuf {
 
 fn plan(cap: &str, leaves: &[Leaf], direct: bool) -> Result<ModulePlan, String> {
     plan_module(&repo(), &ModuleRequest::new(cap, "Probe capability", leaves.to_vec(), direct)).map_err(|e| e.0)
+}
+
+fn live_version() -> String {
+    workspace_version(&fs::read_to_string(repo().join("Cargo.toml")).expect("root Cargo.toml")).expect("workspace version")
+}
+
+#[test]
+fn workspace_version_reads_only_the_workspace_package_table() {
+    let manifest = "[package]\nversion = \"9.0.0\"\n\n[workspace.package]\nedition = \"2024\"\nversion = \"1.2.3-rc.4\"\n\n[workspace.dependencies]\nx = { version = \"7.0.0\" }\n";
+    assert_eq!(workspace_version(manifest).as_deref(), Ok("1.2.3-rc.4"));
+    for missing in [
+        "",
+        "[package]\nversion = \"9.0.0\"\n",
+        "[workspace.package]\nedition = \"2024\"\n[workspace.dependencies]\nversion = \"1.0.0\"\n",
+    ] {
+        assert!(workspace_version(missing).is_err(), "{missing:?}");
+    }
+}
+
+#[test]
+fn scaffolded_versions_follow_the_workspace_version() {
+    let version = live_version();
+    let p = plan("probe-cap", &[Leaf::Web, Leaf::Dart], true).expect("plan");
+    let manifest = &p.files.iter().find(|f| f.rel == "Cargo.toml").expect("manifest edit").content;
+    assert!(manifest.contains(&format!(
+        "nativeview-probe-cap = {{ version = \"{version}\", path = \"packages/modules/probe-cap\" }}"
+    )));
+    let pubspec = &p.files.iter().find(|f| f.rel == "packages/modules/probe-cap/dart/pubspec.yaml").expect("dart pubspec").content;
+    assert!(pubspec.lines().any(|l| l == format!("version: {version}")), "{pubspec}");
 }
 
 fn rels(plan: &ModulePlan) -> Vec<&str> {
@@ -118,7 +147,10 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     let manifest = &p.files.iter().find(|f| f.rel == "Cargo.toml").expect("manifest edit").content;
     let modules: Vec<&str> = manifest.lines().filter(|l| l.starts_with("    \"packages/modules/")).collect();
     assert!(modules.windows(2).all(|w| w[0] < w[1]) && modules.contains(&"    \"packages/modules/probe-cap/web\","));
-    assert!(manifest.contains("nativeview-probe-cap-web = { version = \"0.1.0\", path = \"packages/modules/probe-cap/web\" }"));
+    assert!(manifest.contains(&format!(
+        "nativeview-probe-cap-web = {{ version = \"{}\", path = \"packages/modules/probe-cap/web\" }}",
+        live_version()
+    )));
     let progress_raw = &p.files.iter().find(|f| f.rel == "docs/progress.json").expect("progress.json edit").content;
     let progress = nativeview_progress_schema::parse_progress_json(progress_raw).expect("valid progress.json");
     assert!(progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id));

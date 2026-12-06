@@ -16,7 +16,7 @@ pub use spec::{
 /// `nv.{{snake}}` node table: the per-node state the `{{cap}}` leaves render.
 #[derive(nativeview_store::NvTable)]
 {{#component}}
-#[nv_table(name = "nv.{{snake}}", storage = "sparse", realization_priority = 100)]
+#[nv_table(name = "nv.{{snake}}", storage = "sparse", priority = 100)]
 {{/component}}
 {{^component}}
 #[nv_table(name = "nv.{{snake}}", storage = "sparse")]

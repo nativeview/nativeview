@@ -88,7 +88,12 @@ const fn rust_leaf_vars(leaf: Leaf) -> [&'static str; 5] {
 }
 
 /// Renders every new file of the module.
-pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u16>) -> Result<Vec<PlannedFile>, ScaffoldError> {
+pub fn render_module(
+    name: &CapName,
+    req: &ModuleRequest,
+    interface_id: Option<u16>,
+    version: &str,
+) -> Result<Vec<PlannedFile>, ScaffoldError> {
     let module = format!("packages/modules/{}", name.kebab);
     let iid = interface_id.map(|id| format!("0x{id:04X}")).unwrap_or_default();
     let leaf_list = if req.leaves.is_empty() {
@@ -107,6 +112,7 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
         ("summary", req.summary.as_str()),
         ("iid", iid.as_str()),
         ("leaf_list", leaf_list.as_str()),
+        ("version", version),
     ];
     let os_native = has(Leaf::Apple) || has(Leaf::Cxx);
     let base_flags = [

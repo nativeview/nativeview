@@ -16,6 +16,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 pub use names::CapName;
+pub use workspace::workspace_version;
 pub use scene_fact::{plan_scene_fact, FactShape, SceneFactPlan, SceneFactRequest};
 
 /// One leaf of a capability module.
@@ -161,8 +162,9 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
         )));
     }
     let interface_id = if request.direct_spec { Some(workspace::next_interface_id(repo_root)?) } else { None };
-    let mut files = templates::render_module(&name, request, interface_id)?;
-    files.push(workspace::edit_root_manifest(repo_root, &name, request)?);
+    let version = workspace::workspace_version(&workspace::read(repo_root, "Cargo.toml")?)?;
+    let mut files = templates::render_module(&name, request, interface_id, &version)?;
+    files.push(workspace::edit_root_manifest(repo_root, &name, request, &version)?);
     if request.has_table() {
         files.push(workspace::edit_cli_manifest(repo_root, &name)?);
     }
