@@ -5,6 +5,11 @@
 # those packages through rustdoc. The build stays workspace-wide, so no feature set differs from
 # Clippy's or the full gate's.
 #
+# Every stage runs even when an earlier one fails, and the end lists each failed stage (exit 1): one
+# red must not hide the others. A workspace-wide test build that fails (a compile error anywhere, often
+# in a package the change does not touch) is retried with only the affected packages, so their tests
+# still run and report.
+#
 #   scripts/test-affected.sh --files <path>...       the paths a change touched (.pi/land.json: the
 #                                                     harness's `test_changed` and its verifier)
 #   scripts/test-affected.sh --all                   every package
@@ -19,25 +24,40 @@ case "${1:-}" in
   --all) [ "$#" -eq 1 ] || usage; affected=ALL ;;
   *) usage ;;
 esac
+failed=()
+# `stage <name> <command>...`: runs it, records a failure and goes on; its exit code is in `$stage_code`.
+stage() {
+  local name="$1"; shift
+  stage_code=0
+  "$@" || stage_code=$?
+  [ "$stage_code" -eq 0 ] || failed+=("$name (exit $stage_code): $*")
+}
+finish() {
+  [ "${#failed[@]}" -gt 0 ] || exit 0
+  printf '[affected] %d failed stage(s):\n' "${#failed[@]}" >&2
+  printf '  - %s\n' "${failed[@]}" >&2
+  exit 1
+}
 # The cdylibs the native-host tests load: their leaves have `test = false`, only a build links them.
-cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+stage "host cdylibs" cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
 if [ "$affected" = ALL ] && [ "${LAND_RUNNER:-}" = test_changed ]; then
   # An agent never runs the whole workspace (a lockfile or toolchain change selects ALL): build every
   # test binary; the land verifier runs them all on main after the landing.
   echo "[affected] every package is affected: building the workspace's tests; the land verifier runs them on main"
-  cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run
-  exit
+  stage "workspace test build" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run
+  finish
 fi
 if [ "$affected" = ALL ]; then
   echo "[affected] workspace tests: all packages"
-  cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
-  cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
-  exit
+  stage "workspace tests" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
+  stage "workspace doctests" cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
+  finish
 fi
-filter="" doc_pkgs=() count=0
+filter="" pkgs=() doc_pkgs=() count=0
 while IFS="$(printf '\t')" read -r name doctests; do
   [ -n "$name" ] && [ "$name" != nativeview-arch-invariants ] || continue
   filter="${filter:+$filter | }package(=$name)"
+  pkgs+=(-p "$name")
   count=$((count + 1))
   [ "$doctests" != 1 ] || doc_pkgs+=(-p "$name")
 done <<LIST
@@ -45,9 +65,16 @@ $affected
 LIST
 if [ "$count" -eq 0 ]; then
   echo "[affected] workspace tests: no package affected by $since"
-  exit 0
+  finish
 fi
 printf '[affected] workspace tests: %d affected packages by %s\n' "$count" "$since"
-cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
+stage "affected tests" cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
+# nextest's exit code 101: the build failed, no test ran. Build only the affected packages (their own
+# feature set, so mostly a rebuild) to still run their tests: a compile error elsewhere stays reported.
+if [ "$stage_code" -eq 101 ]; then
+  echo "[affected] the workspace-wide test build failed: building only the affected packages" >&2
+  stage "affected tests (affected packages only)" cargo nextest run --locked --no-fail-fast --no-tests=pass "${pkgs[@]}"
+fi
 # `--doc` on a package without a doctest-capable lib target is an error, not a no-op.
-[ "${#doc_pkgs[@]}" -eq 0 ] || cargo test --locked --doc "${doc_pkgs[@]}"
+[ "${#doc_pkgs[@]}" -eq 0 ] || stage "affected doctests" cargo test --locked --doc "${doc_pkgs[@]}"
+finish

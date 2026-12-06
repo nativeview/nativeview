@@ -145,11 +145,14 @@ fn land_rules_only_name_known_suites_and_existing_scripts() {
 
 /// `scripts/test-affected.sh ARGS` with a fake `cargo` that prints its arguments (and forwards
 /// `cargo metadata`, which `nv-repo affected` reads, to the cargo running this test: `$CARGO`, not
-/// the first `cargo` on PATH, which may be a wrapper's shim that would find the fake again).
-fn test_affected(args: &[&str]) -> Run {
+/// the first `cargo` on PATH, which may be a wrapper's shim that would find the fake again). An
+/// invocation matching one of the `fail` shell `case` patterns (no spaces) on its arguments exits with its code after
+/// printing (nextest: 100 tests failed, 101 the build failed).
+fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     let bin = tmp();
-    put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n"));
+    let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
+    put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
     Command::new("chmod").arg("+x").arg(bin.path().join("cargo")).status().expect("chmod");
     let mut cmd = Command::new("bash");
     cmd.arg(repo_root().join("scripts/test-affected.sh"))
@@ -179,19 +182,46 @@ fn affected_lists_owners_dependents_and_readers_of_the_real_workspace() {
 
 #[test]
 fn test_affected_runs_nextest_and_doctests_for_the_affected_packages() {
-    let out = test_affected(&["--files", "packages/modules/svg/skia/src/lib.rs", "packages/modules/svg/skia/deleted.rs"]);
+    let out = test_affected(&["--files", "packages/modules/svg/skia/src/lib.rs", "packages/modules/svg/skia/deleted.rs"], &[]);
     assert_eq!(out.code, 0, "{}", out.all());
     assert!(out.stdout.contains("cargo build --locked -p nativeview-example-kitchen-sink"), "{}", out.stdout);
     assert!(out.stdout.contains("affected packages by the given paths"), "{}", out.stdout);
     let nextest = out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).expect("nextest line");
     assert!(nextest.contains("package(=nativeview-svg-skia)"), "{nextest}");
     assert!(!nextest.contains("package(=nativeview-arch-invariants)"), "arch invariants run in their own rule: {nextest}");
-    let all = test_affected(&["--files", "Cargo.lock"]);
+    let all = test_affected(&["--files", "Cargo.lock"], &[]);
     assert!(all.stdout.contains("workspace tests: all packages"), "{}", all.all());
     assert!(all.stdout.contains("cargo nextest run --locked --workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
     for bad in [&["--files"][..], &["--diff", "a", "b"], &["--all", "x"], &[]] {
-        assert_eq!(test_affected(bad).code, 2, "{bad:?}");
+        assert_eq!(test_affected(bad, &[]).code, 2, "{bad:?}");
     }
+}
+
+#[test]
+fn test_affected_runs_every_stage_and_retries_a_broken_workspace_build_with_the_affected_packages() {
+    let files = ["--files", "packages/modules/svg/skia/src/lib.rs"];
+    // The host cdylib build and the workspace-wide test build fail (a compile error elsewhere).
+    let out = test_affected(&files, &[("build*", 101), ("nextest*--workspace*", 101)]);
+    assert_eq!(out.code, 1, "{}", out.all());
+    let ran: Vec<&str> = out.stdout.lines().filter(|l| l.starts_with("cargo ")).collect();
+    let fallback = ran.iter().find(|l| l.starts_with("cargo nextest run") && !l.contains("--workspace")).expect("fallback nextest");
+    assert!(fallback.contains("-p nativeview-svg-skia") && !fallback.contains("-E"), "{fallback}");
+    assert!(!fallback.contains("nativeview-arch-invariants"), "{fallback}");
+    assert!(ran.iter().any(|l| l.starts_with("cargo test --locked --doc")), "doctests still run: {}", out.stdout);
+    assert!(out.stderr.contains("2 failed stage(s)"), "{}", out.stderr);
+    assert!(out.stderr.contains("host cdylibs (exit 101)") && out.stderr.contains("affected tests (exit 101)"), "{}", out.stderr);
+    // A test failure (not a build failure, exit != 101) is not retried; the doctests still run.
+    let tests_red = test_affected(&files, &[("nextest*", 100)]);
+    assert_eq!(tests_red.code, 1, "{}", tests_red.all());
+    assert_eq!(tests_red.stdout.lines().filter(|l| l.starts_with("cargo nextest")).count(), 1, "{}", tests_red.stdout);
+    assert!(tests_red.stdout.contains("cargo test --locked --doc"), "{}", tests_red.stdout);
+    let lone = test_affected(&files, &[("test*--doc*", 101)]);
+    assert_eq!(lone.code, 1, "{}", lone.all());
+    assert!(lone.stderr.contains("1 failed stage(s)") && lone.stderr.contains("affected doctests"), "{}", lone.stderr);
+    // ALL under test_changed: a failed cdylib build does not skip the test build.
+    let all = test_affected(&["--files", "Cargo.lock"], &[("build*", 101)]);
+    assert_eq!(all.code, 1, "{}", all.all());
+    assert!(all.stdout.contains("cargo nextest run --locked --workspace"), "{}", all.stdout);
 }
 
 #[test]
