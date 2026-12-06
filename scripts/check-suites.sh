@@ -136,11 +136,7 @@ detect_hotspot_java_home() {
     local java_path=""
     java_path="$(command -v java)"
     local resolved=""
-    if command -v python3 >/dev/null 2>&1; then
-      resolved="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$java_path" 2>/dev/null || true)"
-    elif command -v readlink >/dev/null 2>&1; then
-      resolved="$(dirname "$(dirname "$(readlink -f "$java_path" 2>/dev/null || printf '%s' "$java_path")")")"
-    fi
+    resolved="$(dirname "$(dirname "$(realpath "$java_path" 2>/dev/null || printf '%s' "$java_path")")")"
     if [ -n "$resolved" ] && [ -x "$resolved/bin/java" ] && ! is_openj9_java "$resolved/bin/java"; then
       printf '%s\n' "$resolved"
       return 0
@@ -182,11 +178,7 @@ detect_java_home() {
     local javac_path=""
     javac_path="$(command -v javac)"
     local resolved=""
-    if command -v python3 >/dev/null 2>&1; then
-      resolved="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$javac_path" 2>/dev/null || true)"
-    elif command -v readlink >/dev/null 2>&1; then
-      resolved="$(dirname "$(dirname "$(readlink -f "$javac_path" 2>/dev/null || printf '%s' "$javac_path")")")"
-    fi
+    resolved="$(dirname "$(dirname "$(realpath "$javac_path" 2>/dev/null || printf '%s' "$javac_path")")")"
     if [ -n "$resolved" ] && [ -f "$resolved/include/jni.h" ]; then
       printf '%s\n' "$resolved"
       return 0
@@ -202,27 +194,23 @@ detect_java_home() {
 # --- Suite definitions ------------------------------------------------------
 
 # Every arch-invariants test target except `module_scaffold_roundtrip` (it runs in "Module scaffold
-# roundtrip"; Clippy `--all-targets` still lints it), in one cargo invocation: the targets come from
-# `cargo metadata` (no build), so a new `tests/*.rs` joins automatically. The crate has no doctests
-# (`--lib --bins --test …` would skip them).
+# roundtrip"; Clippy `--all-targets` still lints it), in one cargo invocation. The targets are
+# cargo's auto-discovered `tests/*.rs` and `tests/*/main.rs`, so a new one joins automatically.
+# The crate has no doctests (`--lib --test …` would skip them).
 suite_arch_invariants() {
   cd "$REPO_ROOT"
   local -a targets=()
-  local name
-  while IFS= read -r name; do
-    targets+=(--test "$name")
-  done < <(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
-import json, sys
-for p in json.load(sys.stdin)["packages"]:
-    if p["name"] == "nativeview-arch-invariants":
-        for t in p["targets"]:
-            if "test" in t["kind"] and t["name"] != "module_scaffold_roundtrip":
-                print(t["name"])')
+  local file name
+  for file in packages/tools/arch-invariants/tests/*.rs packages/tools/arch-invariants/tests/*/main.rs; do
+    [ -f "$file" ] || continue
+    case "$file" in */main.rs) name="$(basename "$(dirname "$file")")" ;; *) name="$(basename "$file" .rs)" ;; esac
+    [ "$name" = module_scaffold_roundtrip ] || targets+=(--test "$name")
+  done
   if [ "${#targets[@]}" -eq 0 ]; then
-    echo "error: found no nativeview-arch-invariants test targets in cargo metadata" >&2
+    echo "error: found no nativeview-arch-invariants test targets" >&2
     return 1
   fi
-  cargo test --locked -p nativeview-arch-invariants --lib --bins "${targets[@]}"
+  cargo test --locked -p nativeview-arch-invariants --lib "${targets[@]}"
 }
 
 # [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository
@@ -261,31 +249,12 @@ build_host_cdylibs() {
 suite_rust_workspace() {
   cd "$REPO_ROOT"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
-  if [ "$QUICK_MODE" -eq 1 ] && command -v cargo-nextest >/dev/null 2>&1; then
-    quick_workspace_tests
-  else
-    cargo test --locked --workspace --exclude nativeview-arch-invariants
-  fi
+  cargo test --locked --workspace --exclude nativeview-arch-invariants
   cargo test --locked -p nativeview-backend-web-runtime --all-features
   cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
 }
 
-# --quick: the packages changed since this stage last passed (else since the merge-base with
-# `DIFF_BASE`) and their reverse dependencies (scripts/check_affected.py), through nextest, which
-# runs test binaries in parallel; the build stays workspace-wide, so no feature set differs from
-# Clippy's or the full gate's. Doctests (nextest skips them) of the same packages through rustdoc.
-quick_workspace_tests() {
-  local base tree
-  tree="${TREE_SNAPSHOT:-$(worktree_tree)}"
-  base="$(stage_last_green_tree "Rust workspace" || git -C "$REPO_ROOT" merge-base "$DIFF_BASE" HEAD 2>/dev/null || true)"
-  if [ -n "$base" ] && [ -n "$tree" ]; then
-    NV_SNAPSHOT_OBJECTS="$SNAPSHOT_OBJECTS" "$REPO_ROOT/scripts/test-affected.sh" --diff "$base" "$tree"
-  else
-    "$REPO_ROOT/scripts/test-affected.sh" --all
-  fi
-}
-
-# Criterion runs (bench profile). Clippy `--all-targets` type-checks every bench in --quick.
+# Criterion runs (bench profile).
 suite_rust_benches() {
   cd "$REPO_ROOT"
   cargo bench --locked --workspace
@@ -404,8 +373,8 @@ suite_rust_wasip2() {
     printf '[SKIP] wasm-tools not installed — verified Component Model binary header only\n'
   fi
 
-  if command -v wasmtime >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
-    python3 "$REPO_ROOT/scripts/wasip2_serve_e2e.py" "$wasm_component"
+  if command -v wasmtime >/dev/null 2>&1; then
+    repo_tool wasip2-e2e "$wasm_component"
   else
     printf '[SKIP] wasmtime CLI not installed — skipped live wasmtime serve E2E\n'
   fi
@@ -418,11 +387,6 @@ suite_web_wasm_e2e() {
   fi
   NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
     node "$REPO_ROOT/hosts/web-shell/e2e/run_e2e.mjs" --no-screenshot
-}
-
-suite_python_tests() {
-  cd "$REPO_ROOT"
-  python3 -B -m unittest discover -s scripts/tests -v
 }
 
 # Native C++ / Apple module suites under AddressSanitizer / UBSan.

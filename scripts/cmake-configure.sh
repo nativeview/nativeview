@@ -18,9 +18,9 @@ cmake_configure() {
       rm -rf "$dir"
     fi
   fi
-  # ccache keys on content, so a build dir that hops between commits (the landing gate's snapshot,
-  # a rebased branch) recompiles only translation units it has never seen. Caller args come last
-  # and may override it. Without ccache, a launcher cached by an earlier configure is dropped.
+  # ccache keys on content, so a build dir that hops between commits (a rebased branch) recompiles
+  # only translation units it has never seen. Caller args come last and may override it. Without
+  # ccache, a launcher cached by an earlier configure is dropped.
   local launcher=() lang
   for lang in C CXX OBJC OBJCXX; do
     if command -v ccache >/dev/null 2>&1; then

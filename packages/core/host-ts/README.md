@@ -39,7 +39,7 @@ Generated `<stem>_hybrid.generated.ts` clients and `<nv-*>.generated.js` Web Com
 
 ## Verify
 
-`scripts/host-runtimes.sh ts` runs this suite. `scripts/check-all.sh` runs it too: C/C++ and TS in `--quick` mode, all five in a full run.
+`scripts/host-runtimes.sh ts` runs this suite. `scripts/check-all.sh` runs it too (`--only host-ts` for this one alone).
 
 ```bash
 node --test packages/core/host-ts/test/*.test.ts

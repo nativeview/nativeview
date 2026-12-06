@@ -1,19 +1,69 @@
 {
-	"target": "main",
-	"mode": "push",
-	"remote": "origin",
-	"timeoutMinutes": 30,
-	"rules": [
-		{ "match": ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "rust-toolchain.toml"], "run": "scripts/test-affected.sh --files {files}" },
-		{ "match": ["**/*.rs", "**/Cargo.toml", "packages/tools/arch-invariants/**", "docs/architecture.md", "docs/BACKLOG.md"], "run": "cargo test --locked -p nativeview-arch-invariants" },
-		{ "match": ["**/*.rs", "sgconfig.yml", "lints/**"], "run": "ast-grep test && ast-grep scan" },
-		{ "match": ["packages/core/codegen/**", "**/spec/*.nv.rs"], "run": "cargo run --locked -p nativeview-xtask -- codegen abi --check" },
-		{ "match": ["scripts/**"], "run": "python3 -B -m unittest discover -s scripts/tests" }
-	],
-	"full": ["scripts/check-all.sh"],
-	"fullTimeoutMinutes": 300,
-	"verifier": {
-		"setup": "scripts/worktree-setup.sh",
-		"prepare": "cargo run --locked -p nativeview-xtask -- codegen abi"
-	}
+  "target": "main",
+  "mode": "push",
+  "remote": "origin",
+  "env": { "CARGO_TERM_COLOR": "never", "NV_HOST_RUNTIMES_OPTIONAL": "1" },
+  "timeoutMinutes": 30,
+  "rules": [
+    { "match": ["**/*.rs", "**/Cargo.toml"], "run": ["scripts/test-crates.sh {files}"] },
+    { "match": ["packages/core/**/*.rs", "packages/core/*/Cargo.toml"], "run": ["cargo check --locked --workspace --all-targets"] },
+    {
+      "match": ["packages/**", "hosts/**", "examples/**", "cxx/**", "lints/**", "scripts/**", "benchmarks/**", "docs/architecture.md", "docs/BACKLOG.md", "docs/progress.json", "README.md", "AGENTS.md"],
+      "run": ["cargo nextest run --locked -p nativeview-arch-invariants --no-fail-fast -E 'not binary(module_scaffold_roundtrip)'"]
+    },
+    {
+      "match": ["packages/core/abi/**", "packages/core/codegen/**", "packages/modules/*/src/spec.rs", "packages/tools/xtask/**", "packages/core/tables/**"],
+      "run": ["cargo xtask codegen abi", "cargo xtask codegen abi --check", "scripts/check-all.sh --only host-cxx,host-ts"]
+    },
+    { "match": ["packages/core/abi/**"], "run": ["scripts/check-all.sh --only abi"] },
+    {
+      "match": ["packages/tools/scaffold/**", "packages/tools/arch-invariants/**", "packages/tools/xtask/src/new/**", "packages/tools/xtask/src/new.rs", "packages/core/codegen/**"],
+      "run": ["scripts/check-all.sh --only scaffold"]
+    },
+    { "match": ["lints/ast-grep/**", "sgconfig.yml"], "run": ["ast-grep test", "ast-grep scan"] },
+    { "match": ["**/*.{rs,c,h,cc,cpp,hpp,m,mm,swift,kt,java,dart,ts,tsx,js,mjs,cjs}"], "run": ["ast-grep scan {files}"] },
+    { "match": ["Cargo.lock", "deny.toml"], "run": ["cargo deny check"] },
+    { "match": ["packages/core/host-{rt}/**"], "exclude": ["packages/core/host-services/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
+    { "match": ["packages/core/codegen/templates/{rt}/**"], "exclude": ["packages/core/codegen/templates/{c,java,kotlin,export_pkg}/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
+    { "match": ["packages/core/codegen/templates/c/**"], "run": ["scripts/check-all.sh --only host-cxx"] },
+    { "match": ["packages/core/codegen/templates/{java,kotlin}/**"], "run": ["scripts/check-all.sh --only host-java"] },
+    { "match": ["benchmarks/**", "**/benches/**"], "run": ["scripts/check-all.sh --only bench"] },
+    { "match": ["packages/backends/skia*/**", "hosts/skia-shell/**", "packages/modules/*/skia/**"], "run": ["scripts/check-all.sh --only skia"] },
+    { "match": ["packages/framework/**", "packages/backends/web/**", "examples/fullstack-issues/**", "packages/core/hash/**"], "run": ["scripts/check-all.sh --only rpc,wasip2"] },
+    {
+      "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/framework/**", "packages/modules/*/web/**", "examples/**", "packages/core/*/src/**/*.rs", "packages/core/*/Cargo.toml"],
+      "run": ["scripts/check-all.sh --only wasm"]
+    },
+    { "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/modules/*/web/**", "packages/core/codegen/templates/ts/**", "examples/**"], "run": ["scripts/check-all.sh --only web-e2e"] },
+    { "match": ["packages/backends/windows/**", "hosts/windows-shell/**", "packages/modules/*/windows/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only windows"] },
+    { "match": ["packages/backends/qt/**", "hosts/qt-shell/**", "packages/modules/*/qt/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only qt"] },
+    { "match": ["packages/backends/gtk/**", "hosts/gtk-shell/**", "packages/modules/*/{gtk,linux}/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only gtk"] },
+    { "match": ["packages/modules/*/cxx/**", "packages/modules/camera/apple/**", "cxx/**"], "run": ["scripts/check-all.sh --only native-modules"] },
+    { "match": ["cxx/os-modules/**", "cxx/cmake/**"], "run": ["scripts/check-all.sh --only os-modules"] },
+    { "match": ["hosts/macos-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only macos"] },
+    { "match": ["hosts/ios-shell/**", "packages/backends/apple/**", "packages/modules/*/apple/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only ios"] },
+    { "match": ["hosts/android-shell/**", "packages/modules/*/android/jni/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only android-jni"] },
+    {
+      "match": ["packages/backends/{android,compose}/**", "packages/modules/*/{android,compose}/**", "packages/packs/standard-android/**", "packages/core/host-java/**", "packages/core/codegen/templates/{java,kotlin}/**", "build-logic/**", "gradle/**"],
+      "run": ["scripts/check-all.sh --only android"]
+    },
+    {
+      "match": ["packages/backends/{apple,swiftui}/**", "packages/modules/*/{apple,swiftui}/**", "packages/modules/*/Package.swift", "packages/packs/standard-swift/**", "packages/core/host-swift/**", "packages/core/codegen/templates/swift/**"],
+      "run": ["scripts/check-all.sh --only swiftui"]
+    },
+    {
+      "match": ["packages/backends/flutter/**", "packages/modules/*/{dart,flutter}/**", "packages/packs/standard-flutter/**", "packages/core/host-dart/**", "packages/core/codegen/templates/dart/**", "cxx/os-modules/**"],
+      "run": ["scripts/check-all.sh --only flutter"]
+    },
+    { "match": ["**/*.sh"], "run": ["bash -n {files}"] },
+    { "match": ["scripts/**", ".github/**"], "run": ["cargo nextest run --locked -p nativeview-repo-tools --no-fail-fast"] },
+    { "match": ["docs/content/**"], "run": ["cargo xtask docs-site check"] }
+  ],
+  "everything": {
+    "match": ["Cargo.lock", "Cargo.toml", ".cargo/**", "rust-toolchain.toml", "clippy.toml"],
+    "run": ["cargo clippy --locked --workspace --all-targets -- -D warnings", "cargo nextest run --locked --workspace --no-fail-fast"]
+  },
+  "full": ["./scripts/check-all.sh"],
+  "fullTimeoutMinutes": 240,
+  "verifier": { "setup": "scripts/worktree-setup.sh", "prepare": "cargo xtask codegen abi" }
 }

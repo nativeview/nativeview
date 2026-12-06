@@ -38,7 +38,7 @@ copy), and every result is checked with `BinReader.expectEnd()`.
 
 ## Verify
 
-`scripts/host-runtimes.sh java` runs this suite. `scripts/check-all.sh` runs it too: C/C++ and TS in `--quick` mode, all five in a full run.
+`scripts/host-runtimes.sh java` runs this suite. `scripts/check-all.sh` runs it too (`--only host-java` for this one alone).
 
 ```bash
 O=$(mktemp -d) && javac --release 11 -Xlint:all -Werror -d "$O" $(find packages/core/host-java/src -name '*.java') \

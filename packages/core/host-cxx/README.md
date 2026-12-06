@@ -67,7 +67,7 @@ auto scene = nv::host::SceneReader<NvSceneView>::open(view);  // checks NV_RUNTI
 
 ## Verify
 
-`scripts/host-runtimes.sh cxx` runs this suite. `scripts/check-all.sh` runs it too: C/C++ and TS in `--quick` mode, all five in a full run.
+`scripts/host-runtimes.sh cxx` runs this suite. `scripts/check-all.sh` runs it too (`--only host-cxx` for this one alone).
 
 ```bash
 cmake -S packages/core/host-cxx -B "$TMPDIR/nv-host-cxx" -G Ninja && cmake --build "$TMPDIR/nv-host-cxx" \

@@ -43,7 +43,7 @@ let scene = try SceneReader.open(raw, expectedSchema: Key64(NV_RUNTIME_SCHEMA_HA
 
 ## Verify
 
-`scripts/host-runtimes.sh swift` runs this suite. `scripts/check-all.sh` runs it too: C/C++ and TS in `--quick` mode, all five in a full run.
+`scripts/host-runtimes.sh swift` runs this suite. `scripts/check-all.sh` runs it too (`--only host-swift` for this one alone).
 
 ```bash
 swift test --package-path packages/core/host-swift --scratch-path "$TMPDIR/nv-host-swift" -Xswiftc -warnings-as-errors

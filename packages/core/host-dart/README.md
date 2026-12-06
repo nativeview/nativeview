@@ -41,7 +41,7 @@ already-closed mark is rejected, and a rejected write leaves no bytes.
 
 ## Verify
 
-`scripts/host-runtimes.sh dart` runs this suite. `scripts/check-all.sh` runs it too: C/C++ and TS in `--quick` mode, all five in a full run.
+`scripts/host-runtimes.sh dart` runs this suite. `scripts/check-all.sh` runs it too (`--only host-dart` for this one alone).
 
 ```bash
 cd packages/core/host-dart

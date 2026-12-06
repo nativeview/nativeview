@@ -14,7 +14,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
-## P0 — Green Quick Gate (`./scripts/check-all.sh --quick`)
+## P0 — Green `main` (CI `./scripts/check-all.sh`)
 
 - [ ] **Rank 5 `main` is red (P5a + P5b landed unverified)**:
   - **P5a review fixes, unmerged**: branch `t3/fix-p5a-gesture-review-findings` (`be3187bbd`, untested) fixes codegen (`NvGestureSettings` root re-export, 55-slot vtable test, `nv_gesture_policy.generated.dart` never generated), the web-shell test pressing the deleted `island-gesture-claim`, a refused 11th contact still delivering Move/Up after `PointerCancel`, the skia-desktop drag never ending the core mouse slot, plus the review's medium/low items. Rebase onto P5b conflicts in 13 files (23 hunks; `scene/pointer/resolve.rs` 8): merge by hand.
@@ -24,7 +24,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Medium**: SwiftUI leaks contacts on gesture cancel (no `onEnded`; add a `@GestureState` sentinel → `cancelAll()`, also on `onDisappear`); SwiftUI ignores the CLAIMED/CONSUMED outcome; velocity uses dispatch time (SwiftUI `Date()`, C++ `EventFactory::now_us()`) instead of OS event timestamps → inflated flings; Qt Quick `cancel_touches` sends TOUCH for pen ids (store `(id, type)`); RNW maps middle button to 0 (`NvRnwComponentView.cpp:196`); no runtime `CountingAlloc` case for touch scroll / long-press `tick_ex`.
   - **Low**: dead arena `eager` / sweep-on-up paths; tick-fired events use frame-clock timestamps; skia-desktop `tick_gestures` allocates an `EventBatchBuf` per fire; SwiftUI `buttons = 1 << button` (secondary → 4), AppKit fallback keys by `buttonNumber`, macOS 15 path drops right/middle; Qt / SwiftUI never report OS gesture settings; test-only leftovers (Dart `topLayerPress`, Flutter `hitTest`, SwiftUI `hitTest(at:)`); Flutter `_panZoom` / Qt `wheel()` re-implement the scroll chain; `touch_scroll_drag_64` bench restarts timestamps, carries fling, never asserts it scrolled; lifting the scrolling finger with a second down stops the scroll; `scroll_chain_can_consume` treats any `bounce` container as consuming without overflow.
 
-- [ ] **arch-invariants guard runtime**: one full `run_repo_guards` pass over a repo overlay costs ~30–60 s under load; `module_scaffold_roundtrip` does ~7 of them (now outside the quick core tier). Incremental guard runs (re-check only the overlaid files' guards) would bring it back into quick.
+- [ ] **arch-invariants guard runtime**: one full `run_repo_guards` pass over a repo overlay costs ~30–60 s under load; `module_scaffold_roundtrip` does ~7 of them (`test_changed` runs it only for scaffold / codegen / arch-invariants changes). Incremental guard runs (re-check only the overlaid files' guards) would make it cheap enough for every change.
 
 ## Ported from stale branches (unverified)
 

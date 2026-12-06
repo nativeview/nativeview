@@ -212,7 +212,7 @@ Registration needs zero edits:
 
 Anti-rot: `arch-invariants/tests/module_scaffold_roundtrip.rs` renders a table module and a Direct-FFI module with every leaf into `target/tmp/scaffold-probe/` [INV:module-scaffold-roundtrip]. The default test checks them structurally (parse, size, README / doctest, bench and alloc guards, module tree, placement fingerprints, sorted workspace edits) in a few seconds; the ignored one (full `check-all`) runs Clippy `-D warnings` and the tests of the generated crates in a probe workspace whose dependencies point at the real crates (shared `target/`, ~1.5 min warm) plus `codegen abi` / `--check` on it.
 
-Target: a new module is green under `check-all --quick` within about 5 minutes of the command.
+Target: a new module is green under `test_changed` within about 5 minutes of the command.
 
 ---
 

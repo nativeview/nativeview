@@ -130,9 +130,9 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
 ## 30-Second Quick Start
 
 ```bash
-# 1. Verify ABI codegen parity and run the fast cross-platform check suite
+# 1. Verify ABI codegen parity and run the cross-platform check suite (a subset: --only host-ts,arch)
 cargo xtask codegen abi --check
-./scripts/check-all.sh --quick
+./scripts/check-all.sh
 
 # 2. Check honest repo progress or run Criterion + C++20 benchmarks
 cargo xtask progress status
