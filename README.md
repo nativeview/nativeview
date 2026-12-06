@@ -5,7 +5,7 @@
 [Documentation](https://nativeview.org/docs) · [Live Progress](https://nativeview.org/progress) · [Live Benchmarks](https://nativeview.org/benchmarks) · [Examples](https://nativeview.org/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
 
 > [!WARNING]
-> This project is actively under construction. Everything is tracked honestly on an L0–L4 rubric in [`docs/progress.json`](docs/progress.json): **89 / 103 tracked packages are at L2 Working Core (86%)**, **14 at L1 Prototype**, **0 L0 stubs**, and **0% at L3–L4** (pending multi-OS hardware QA).
+> This project is actively under construction. Everything is tracked honestly on an L0–L4 rubric in [`docs/progress.json`](docs/progress.json): **111 / 134 tracked packages are at L2 Working Core (83%)**, **23 at L1 Prototype**, **0 L0 stubs**, and **0% at L3–L4** (pending multi-OS hardware QA).
 
 > [!NOTE]
 > Contributions, issues, and feedback are very welcome — open a PR/discussion or [reach out here](https://samuelscheit.com/#contact).
@@ -18,7 +18,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/readme-progress-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/readme-progress-light.svg">
-    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, 103-package treemap, and maturity trends" src="https://nativeview.org/assets/readme-progress-light.svg" width="920">
+    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, 134-package treemap, and maturity trends" src="https://nativeview.org/assets/readme-progress-light.svg" width="920">
   </picture>
 </a>
 

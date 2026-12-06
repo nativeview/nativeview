@@ -275,7 +275,7 @@ framework and app tracks.
 
 ## 8. Artifacts
 
-- Prototype crate: [hosts/web-raw](../../../hosts/web-raw): `src/raw.rs` (raw exports),
+- Prototype crate: `hosts/web-raw` (archived on `origin/backup/t3/*`, see [README.md](./README.md)): `src/raw.rs` (raw exports),
   `src/wb.rs` (baseline), `nv_dom.js` (interpreter), `build.sh`, `e2e.mjs`.
 - Vendored patch: `hosts/web-raw/patches/subsecond` (wired through the root `[patch.crates-io]`).
 - Measure script: `docs/research/wasm-size/boundary/measure.sh`.
