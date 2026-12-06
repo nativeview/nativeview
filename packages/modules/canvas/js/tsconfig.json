@@ -27,7 +27,7 @@
   "include": [
     "index.ts",
     "test/*.ts",
-    "../../../core/host-ts/test/node_test.d.ts",
+    "../../../core/host-ts/test/node.d.ts",
     "../ts/nv_canvas_tables.generated.ts",
     "../ts/nv_draw_list.generated.ts"
   ]

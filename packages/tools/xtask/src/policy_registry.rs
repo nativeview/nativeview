@@ -4,7 +4,7 @@
 //! pure-spec modules. `nativeview-arch-invariants` derives its `[INV:host-policy-single-source]`
 //! manifest and per-consumer read check from the same list.
 
-use nativeview_abi::policy::{Policy, PolicyHome};
+use nativeview_abi::policy::Policy;
 
 /// The registered policy families.
 pub const POLICIES: &[&Policy] = &[
@@ -19,21 +19,32 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_native_component::policy::NATIVE_COMPONENT_POLICY,
 ];
 
-/// The registered families `nv codegen abi` renders beyond the core ABI files: the module-homed
-/// ones (core-homed families ride with `generate_all_abi_files`).
-pub fn module_policies() -> Vec<&'static Policy> {
-    POLICIES.iter().copied().filter(|p| !matches!(p.home, PolicyHome::Core)).collect()
+/// The registered families `nv codegen abi` renders beyond the core ABI files: every family but
+/// the `nativeview_abi::runtime::CORE_POLICIES` that ride with `generate_all_abi_files`. That
+/// includes core-homed families declared by a module (e.g. `app-scene`): core cannot list them.
+pub fn rendered_policies() -> Vec<&'static Policy> {
+    let in_core = |p: &Policy| nativeview_abi::runtime::CORE_POLICIES.iter().any(|c| c.family == p.family);
+    POLICIES.iter().copied().filter(|p| !in_core(p)).collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use nativeview_abi::policy::PolicyHome;
+
     use super::*;
 
-    /// A core-homed family missing from `CORE_POLICIES` would never be generated.
+    /// Every registered family renders exactly once: either with the core ABI files
+    /// (`CORE_POLICIES`, all core-homed and registered here) or through [`rendered_policies`].
     #[test]
-    fn core_policies_are_exactly_the_core_homed_registry_entries() {
-        let core: Vec<_> = POLICIES.iter().filter(|p| matches!(p.home, PolicyHome::Core)).map(|p| p.family).collect();
-        let listed: Vec<_> = nativeview_abi::runtime::CORE_POLICIES.iter().map(|p| p.family).collect();
-        assert_eq!(core, listed);
+    fn every_registered_policy_renders_exactly_once() {
+        let core = nativeview_abi::runtime::CORE_POLICIES;
+        for c in core {
+            assert!(matches!(c.home, PolicyHome::Core), "{} is in CORE_POLICIES but not core-homed", c.family);
+            assert!(POLICIES.iter().any(|p| p.family == c.family), "{} is not registered", c.family);
+        }
+        let rendered = rendered_policies();
+        assert!(rendered.iter().all(|p| core.iter().all(|c| c.family != p.family)));
+        assert_eq!(rendered.len() + core.len(), POLICIES.len());
+        assert!(rendered.iter().any(|p| p.family == "app-scene" && matches!(p.home, PolicyHome::Core)));
     }
 }
