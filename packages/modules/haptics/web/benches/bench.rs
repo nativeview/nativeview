@@ -1,4 +1,6 @@
-//! Criterion micro-benchmark for `nativeview-haptics-web` vibration pattern resolution.
+//! Criterion micro-benchmark for `nativeview-haptics-web` Direct-FFI dispatch through
+//! `WebHaptics` (the shared `MemoryHaptics` off `wasm32`; the browser per-call cost is measured on
+//! real `wasm-bindgen` output, see the README).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -6,39 +8,35 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
+    use std::sync::Arc;
 
-    use criterion::{criterion_group, Criterion};
-    use nativeview_haptics::{ImpactStyle, NotificationHaptic};
-    use nativeview_haptics_web::{impact_pattern_ms, notification_pattern_ms};
+    use criterion::{criterion_group, BatchSize, Criterion};
+    use nativeview_abi::{OwnedHostOps, SurfaceToken};
+    use nativeview_haptics::{
+        box_haptics_host_ops, DirectHapticsClient, HapticsBackend as _, NvModHapticsHostOps,
+    };
+    use nativeview_haptics_web::WebHaptics;
 
-    fn bench_haptics_web(c: &mut Criterion) {
-        let styles = [
-            ImpactStyle::Light,
-            ImpactStyle::Medium,
-            ImpactStyle::Heavy,
-            ImpactStyle::Soft,
-            ImpactStyle::Rigid,
-        ];
-        let notices = [
-            NotificationHaptic::Success,
-            NotificationHaptic::Warning,
-            NotificationHaptic::Error,
-        ];
-        c.bench_function("haptics_web_pattern_lookup", |b| {
-            b.iter(|| {
-                let mut sum = 0u32;
-                for &s in black_box(&styles) {
-                    sum = sum.wrapping_add(impact_pattern_ms(s)[0]);
-                }
-                for &n in black_box(&notices) {
-                    sum = sum.wrapping_add(notification_pattern_ms(n).len() as u32);
-                }
-                black_box(sum)
-            });
+    fn fresh_ops() -> OwnedHostOps<NvModHapticsHostOps> {
+        box_haptics_host_ops(Arc::new(WebHaptics::default()))
+    }
+
+    fn bench_web_haptics(c: &mut Criterion) {
+        // A fresh backend per input keeps the recording log bounded.
+        c.bench_function("haptics_web_selection_direct", |b| {
+            b.iter_batched_ref(
+                fresh_ops,
+                |ops| {
+                    let direct = DirectHapticsClient::from_owned_ops(ops, SurfaceToken::NULL)
+                        .expect("valid haptics host ops");
+                    black_box(direct.selection())
+                },
+                BatchSize::SmallInput,
+            );
         });
     }
 
-    criterion_group!(benches, bench_haptics_web);
+    criterion_group!(benches, bench_web_haptics);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// Modules still on hand-written glue, migrating onto `export_<snake>_web_host!` (BACKLOG). The
 /// list only shrinks: a module that no longer has hand-written glue must leave it.
-const PENDING_MIGRATION: &[&str] = &["app-scene", "camera", "haptics", "linking", "system-env"];
+const PENDING_MIGRATION: &[&str] = &["app-scene", "camera", "linking", "system-env"];
 
 /// How a host module's web leaf reaches the browser.
 #[derive(Debug, PartialEq, Eq)]

@@ -176,13 +176,13 @@ mod suite {
             Err(NvModStatus::InvalidArg)
         );
 
-        // Haptics returns Unsupported cleanly on non-browser host over Direct-FFI.
+        // Haptics resolves over Direct-FFI (`WebHaptics` is the shared `MemoryHaptics` off wasm32).
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let haptics = unsafe {
             DirectHapticsClient::from_env(direct_env, Arc::clone(&local_async))
                 .expect("resolve DirectHapticsClient")
         };
-        assert_eq!(haptics.selection(), Err(NvModStatus::Unsupported));
+        assert_eq!(haptics.selection(), Ok(()));
 
         // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
         use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;

@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Haptics Web Leaf on Generated Host Bindings (ADR-018)
+
+- `nativeview-haptics-web` is `export_haptics_web_host!` over the `// @ts-check` `web/js/host.js` (frozen `navigator.vibrate` patterns; missing / refusing / throwing Vibration API -> `Unsupported`, unknown discriminant -> `InvalidArg`). `WebHaptics` is `WebHapticsHost` on `wasm32`, the shared `MemoryHaptics` elsewhere; the generated `HapticsBackend` is also the `ServiceSlots` trait, so no bridge or `web_haptics_host_ops`. Deleted: the `inline_js` glue, the Rust pattern tables, the `wasm-bindgen` dependency; `PENDING_MIGRATION` drops haptics.
+- `web_host_js_typecheck` also runs every `packages/modules/*/web/js/*.test.mjs` with `node --test` (haptics: patterns, refusal paths, error reuse, bad discriminants, frozen tables).
+- **Measured** (wasm32 -> stubbed `vibrate`, Node 26, 200k calls, median of 7): 75-83 ns per call, was 155-257 ns (the old glue copied each pattern out of a wasm-memory view). Unsupported path 560-670 ns, was 37 ns (`bool` return; a V8 throw costs ~200 ns alone), irrelevant per user gesture. Per-batch JS calls not added: a 2-op batch would save ~75 ns, and `vibrate` keeps only the last pattern anyway.
+
+---
+
 ## Generated Web Host Bindings for `impl = "host"` Modules + Clipboard Cut-Over (ADR-018)
 
 - **Generator** (`hybrid-spec` `rust_emit/direct/host/web*.rs`): every `impl = "host"` spec emits `export_<snake>_web_host!(<spec path>, "/js/host.js")`. It declares `wasm-bindgen` structural externs over a JS host module and the zero-sized `Web<Pascal>Host` implementing the generated `<Pascal>Backend` / `<Pascal>AsyncBackend`. Crossing: natives for scalars / strings / bytes, repr ints for enums, generated per-struct `inline_js` constructors and readers for structs, a thrown `{ code }` for errors, a request id + one shared token table for async (`cancel` included), and a generated `Nv<Pascal>Events` object for events. A replaced host gets its optional `dispose()`.

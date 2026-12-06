@@ -1,7 +1,8 @@
 //! Strict `tsc --checkJs` over every browser host module (`packages/modules/<cap>/web/js/host.js`,
 //! ADR-018) against its module's freshly generated TypeScript (`Hybrid<Pascal>Host`,
 //! `Hybrid<Pascal>Events`, `Create<Pascal>Host`) and `@nativeview/host`: a host file is plain JS
-//! that `wasm-bindgen` ships as is, so this is where its types are checked.
+//! that `wasm-bindgen` ships as is, so this is where its types are checked. Each module's
+//! `web/js/*.test.mjs` (`node:test`, browser APIs stubbed) runs here too.
 
 mod common;
 
@@ -59,6 +60,35 @@ fn every_web_host_module_type_checks_against_its_generated_interface() {
     std::fs::write(dir.join("tsconfig.json"), TSCONFIG).expect("write tsconfig");
     common::ts::run_tsc_no_emit(&dir.join("tsconfig.json"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Runs every `packages/modules/<cap>/web/js/*.test.mjs` with `node --test`.
+#[test]
+fn every_web_host_module_passes_its_node_tests() {
+    if !common::require_tool("node") {
+        return;
+    }
+    let root = common::workspace_root();
+    let mut files = Vec::new();
+    for module in std::fs::read_dir(root.join("packages/modules")).expect("read modules").flatten() {
+        let Ok(entries) = std::fs::read_dir(module.path().join("web/js")) else { continue };
+        files.extend(
+            entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.to_string_lossy().ends_with(".test.mjs")),
+        );
+    }
+    if files.is_empty() {
+        return;
+    }
+    let out = std::process::Command::new("node").arg("--test").args(&files).output().expect("run node --test");
+    assert!(
+        out.status.success(),
+        "node --test {files:?} failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// `<dir>/<cap>/js/<host>.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the

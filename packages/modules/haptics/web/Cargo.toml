@@ -3,16 +3,14 @@ name = "nativeview-haptics-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID) backed by navigator.vibrate"
+description = "Browser Web Haptics provider (NV_MOD_HAPTICS_SERVICE_ID): generated host binding over navigator.vibrate"
 publish = false
 
 [dependencies]
-nativeview-abi = { workspace = true }
 nativeview-haptics = { workspace = true }
-nativeview-host-services = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
+nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -22,7 +20,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-test-support = { workspace = true }
+nativeview-abi = { workspace = true }
 
 [lints]
 workspace = true

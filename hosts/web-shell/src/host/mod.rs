@@ -61,7 +61,7 @@ impl WebHostServices {
 
     fn with_components(surface: SurfaceToken, app_scene: Arc<WebAppScene>, camera: Arc<WebCamera>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         let (linking, haptics, desktop_menu, webview, video) = (
-            Arc::new(WebLinking::new()), Arc::new(WebHaptics::new()), Arc::new(WebDesktopMenu::new()),
+            Arc::new(WebLinking::new()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
             Arc::new(WebWebView::new()), Arc::new(WebVideo::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![

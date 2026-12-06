@@ -1,95 +1,20 @@
-//! Browser `wasm32` leaf provider for `nativeview-haptics` (`NV_MOD_HAPTICS_SERVICE_ID`) via
-//! `navigator.vibrate`.
+//! Browser leaf of `nativeview-haptics` (`NV_MOD_HAPTICS_SERVICE_ID`): the generated
+//! `export_haptics_web_host!` binding (ADR-018) over `js/host.js`, which plays every impact,
+//! notification and selection style as a `navigator.vibrate` pattern.
+//!
+//! [`WebHaptics`] is `WebHapticsHost` on `wasm32` and the shared in-memory
+//! [`nativeview_haptics::MemoryHaptics`] elsewhere (native tests of web hosts). Both implement the
+//! generated `HapticsBackend`, so hosts box it with `box_haptics_host_ops` and slot it as
+//! `dyn HapticsBackend` directly.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nativeview_abi::NvModStatus;
-use nativeview_haptics::{HapticsBackend, ImpactStyle, NotificationHaptic};
+nativeview_haptics::export_haptics_web_host!(nativeview_haptics::spec, "/js/host.js");
 
-/// Static vibration pattern (in milliseconds) for selection tick feedback.
-pub const SELECTION_PATTERN_MS: &[u32] = &[6];
-
-/// Returns the static vibration duration pattern (in milliseconds) for an [`ImpactStyle`].
-#[inline]
-pub const fn impact_pattern_ms(style: ImpactStyle) -> &'static [u32] {
-    match style {
-        ImpactStyle::Soft => &[8],
-        ImpactStyle::Light => &[10],
-        ImpactStyle::Medium => &[20],
-        ImpactStyle::Rigid => &[25],
-        ImpactStyle::Heavy => &[35],
-    }
-}
-
-/// Returns the static vibration duration pattern (in milliseconds) for a [`NotificationHaptic`].
-#[inline]
-pub const fn notification_pattern_ms(kind: NotificationHaptic) -> &'static [u32] {
-    match kind {
-        NotificationHaptic::Success => &[12, 40, 18],
-        NotificationHaptic::Warning => &[20, 40, 20],
-        NotificationHaptic::Error => &[30, 30, 30, 30, 40],
-    }
-}
-
-/// Browser [`HapticsBackend`] for Direct-FFI and `ServiceSlots`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WebHaptics;
-
-impl WebHaptics {
-    pub const fn new() -> Self {
-        Self
-    }
-
-    fn trigger_pattern(pattern: &[u32]) -> Result<(), NvModStatus> {
-        #[cfg(target_arch = "wasm32")]
-        {
-            if wasm_impl::vibrate(pattern) {
-                Ok(())
-            } else {
-                Err(NvModStatus::Unsupported)
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = pattern;
-            Err(NvModStatus::Unsupported)
-        }
-    }
-}
-
-impl HapticsBackend for WebHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NvModStatus> {
-        Self::trigger_pattern(impact_pattern_ms(style))
-    }
-
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus> {
-        Self::trigger_pattern(notification_pattern_ms(kind))
-    }
-
-    fn selection(&self) -> Result<(), NvModStatus> {
-        Self::trigger_pattern(SELECTION_PATTERN_MS)
-    }
-}
-
+// Hand-written target alias; delete once the generator emits it with the binding.
+/// The browser haptics backend of this target.
 #[cfg(target_arch = "wasm32")]
-mod wasm_impl {
-    use wasm_bindgen::prelude::*;
-
-    #[wasm_bindgen(inline_js = "
-export function nv_web_vibrate(pattern) {
-  try {
-    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return false;
-    return Boolean(navigator.vibrate(Array.from(pattern)));
-  } catch (_) {
-    return false;
-  }
-}
-")]
-    extern "C" {
-        fn nv_web_vibrate(pattern: &[u32]) -> bool;
-    }
-
-    pub(super) fn vibrate(pattern: &[u32]) -> bool {
-        nv_web_vibrate(pattern)
-    }
-}
+pub type WebHaptics = WebHapticsHost;
+/// The browser haptics backend of this target.
+#[cfg(not(target_arch = "wasm32"))]
+pub type WebHaptics = nativeview_haptics::MemoryHaptics;

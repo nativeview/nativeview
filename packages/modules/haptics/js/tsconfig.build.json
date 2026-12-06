@@ -13,6 +13,7 @@
   "include": [
     "index.ts",
     "web.ts",
-    "../web/ts/haptics_hybrid.generated.ts"
+    "../web/ts/haptics_hybrid.generated.ts",
+    "../web/js/host.js"
   ]
 }
