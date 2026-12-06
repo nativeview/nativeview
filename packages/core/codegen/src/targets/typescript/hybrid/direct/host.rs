@@ -78,12 +78,9 @@ pub(crate) fn emit_ts_web_host_interface(
         writeln!(out, "/** Events a `Hybrid{pascal}Host` emits; each returns the delivery `ModStatus`. */");
         writeln!(out, "export interface Hybrid{pascal}Events {{");
         for ev in &m.events {
-            let params: Vec<String> = ev
-                .params
-                .iter()
-                .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
-                .collect();
-            writeln!(out, "  {}({surface}{}): number;", to_camel_case(&ev.name), params.join(", "));
+            let mut params: Vec<String> = m.surface_scoped.then(|| "surface: bigint".to_owned()).into_iter().collect();
+            params.extend(ev.params.iter().map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports))));
+            writeln!(out, "  {}({}): number;", to_camel_case(&ev.name), params.join(", "));
         }
         writeln!(out, "}}");
         writeln!(out);
