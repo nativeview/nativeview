@@ -15,19 +15,6 @@ pub use nativeview_ui::Appearance;
 use crate::state::{AccentTheme, DensityMode, StudioConfig, TaskStatus};
 use crate::traits::studio_density_to_trait;
 
-/// Dense index of a polarity into the per-polarity tables (order of [`Polarity::ALL`]).
-pub const fn polarity_index(polarity: Polarity) -> usize {
-    let target = polarity as u8;
-    let mut i = 0;
-    while i < Polarity::ALL.len() {
-        if Polarity::ALL[i] as u8 == target {
-            return i;
-        }
-        i += 1;
-    }
-    0
-}
-
 /// Studio base themes per workspace accent ([`AccentTheme::ALL`] order) × polarity.
 pub const STUDIO_THEMES: [[Theme; 4]; 4] = {
     let mut out = [[Theme::preset(Polarity::Light, AppBrand::Studio); 4]; 4];
@@ -75,7 +62,7 @@ pub const XRAY: [XRayPalette; 4] = {
 
 impl XRayPalette {
     pub const fn for_theme(theme: &Theme) -> Self {
-        XRAY[polarity_index(theme.polarity)]
+        XRAY[theme.polarity.index()]
     }
 }
 
@@ -95,7 +82,7 @@ pub const fn studio_radius(studio: &StudioConfig) -> Radius {
 /// Resolves Studio's theme (OS appearance + workspace accent from [`STUDIO_THEMES`], then the
 /// density and radius self-edits): a table lookup, no color math.
 pub const fn studio_theme(studio: &StudioConfig, accent: AccentTheme, os: Appearance) -> Theme {
-    STUDIO_THEMES[accent.index()][polarity_index(Polarity::new(os.scheme, os.contrast))]
+    STUDIO_THEMES[accent.index()][Polarity::new(os.scheme, os.contrast).index()]
         .with_density(studio_density_to_trait(studio.density))
         .with_radius(studio_radius(studio))
 }
@@ -174,7 +161,7 @@ pub const fn author_slot(author: &str) -> usize {
 
 /// Tone of a chat author's badge in the active polarity.
 pub const fn author_tone(theme: &Theme, author: &str) -> Tone {
-    AUTHOR_TONES[polarity_index(theme.polarity)][author_slot(author)]
+    AUTHOR_TONES[theme.polarity.index()][author_slot(author)]
 }
 
 pub const fn task_status_tone(theme: &Theme, status: TaskStatus) -> Tone {

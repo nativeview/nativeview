@@ -9,8 +9,9 @@
  *   node examples/nativeview-docs-site/e2e/run_docs_e2e.mjs [distDir] [--shots-dir /tmp/nv-docs-shots]
  *     [--base-path /prefix] [--allow-example-fallback]
  *
- * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` accepts their
- * bundle-less fallback cards (only for sites built with `--skip-wasm`).
+ * The `/examples/*` pages must boot the live WASM apps; `--allow-example-fallback` (or
+ * `NV_E2E_ALLOW_FALLBACK=1`) accepts their bundle-less fallback cards (only for sites built with
+ * `--skip-wasm`), and the final summary then says the live apps were NOT verified.
  */
 
 import http from "node:http";
@@ -39,7 +40,7 @@ function parseArgs(argv) {
   let distDir = "/tmp/nv-site-dist";
   let shotsDir = "/tmp/nv-landing-shots";
   let basePath = "";
-  let allowExampleFallback = false;
+  let allowExampleFallback = process.env.NV_E2E_ALLOW_FALLBACK === "1";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--allow-example-fallback") {
@@ -1105,6 +1106,7 @@ async function run() {
     );
     const hasStagedStudio = fs.existsSync(path.join(distDir, "examples", "_islands", "studio"));
     const hasStagedKs = fs.existsSync(path.join(distDir, "examples", "_islands", "kitchen-sink"));
+    const examplesLive = hasStagedStudio && hasStagedKs;
     if (!allowExampleFallback) {
       assert(
         hasStagedStudio && hasStagedKs,
@@ -1404,7 +1406,11 @@ async function run() {
     assert(exCdp.pageErrors.length === 0, `Examples page errors: ${exCdp.pageErrors.join(" | ")}`);
     exCdp.close();
 
-    console.log("==> [5/5] ALL HEADLESS CHROME LANDING + DOCS + LIVE WASM EXAMPLES E2E CHECKS PASSED!");
+    console.log(
+      examplesLive
+        ? "==> [5/5] ALL HEADLESS CHROME LANDING + DOCS + LIVE WASM EXAMPLES E2E CHECKS PASSED!"
+        : "==> [5/5] HEADLESS CHROME LANDING + DOCS E2E CHECKS PASSED (live WASM examples NOT verified: fallback allowed)"
+    );
   } finally {
     try { chrome.proc.kill("SIGTERM"); } catch {}
     try { fs.rmSync(chrome.userDataDir, { recursive: true, force: true }); } catch {}

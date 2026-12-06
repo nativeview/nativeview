@@ -145,24 +145,29 @@ pub fn render_nv_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) 
 /// Wraps `body` (called with the `html` selector scope) in the conditions under which
 /// `appearance` applies, without JavaScript: the OS contrast preference, and either a pinned
 /// user mode of that scheme or the OS scheme when the user has not pinned the other one.
+///
+/// Standard contrast is unconditional and High contrast sits under `(prefers-contrast: more)`;
+/// [`VARIANTS`] lists Standard first, so High contrast wins by source order. A browser that does
+/// not know `prefers-contrast` thus keeps the Standard chrome instead of dropping a
+/// `not all and (…)` query, and with it every Standard rule.
 fn write_variant(out: &mut String, appearance: Appearance, body: impl Fn(&str, &mut String)) {
     let (scheme, other) = match appearance.scheme {
         ColorScheme::Light => ("light", "dark"),
         ColorScheme::Dark => ("dark", "light"),
     };
-    let contrast = match appearance.contrast {
-        ContrastLevel::High => "(prefers-contrast: more)",
-        ContrastLevel::Standard => "not all and (prefers-contrast: more)",
-    };
-    out.push_str("@media ");
-    out.push_str(contrast);
-    out.push('{');
+    let high = matches!(appearance.contrast, ContrastLevel::High);
+    if high {
+        out.push_str("@media (prefers-contrast: more){");
+    }
     body(&format!("html[data-theme-mode=\"{scheme}\"]"), out);
     out.push_str("@media (prefers-color-scheme: ");
     out.push_str(scheme);
     out.push_str("){");
     body(&format!("html:not([data-theme-mode=\"{other}\"])"), out);
-    out.push_str("}}");
+    out.push('}');
+    if high {
+        out.push('}');
+    }
 }
 
 /// Document canvas, ink, and native control scheme for `appearance` on `scope` and its body.

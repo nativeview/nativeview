@@ -480,13 +480,16 @@ mod tests {
         with_tail.push(0);
         assert!(WorkspaceState::from_bytes(&with_tail).is_none());
 
-        // Legacy v1 version rejected (zero backwards compatibility).
-        let mut v1_forged = bytes.clone();
-        v1_forged[ver_off..ver_off + 2].copy_from_slice(&1u16.to_le_bytes());
-        let len = v1_forged.len();
-        let forged_crc = xxh64(&v1_forged[..len - 8], 0);
-        v1_forged[len - 8..].copy_from_slice(&forged_crc.to_le_bytes());
-        assert!(WorkspaceState::from_bytes(&v1_forged).is_none());
+        // Every other version (legacy and future) is rejected even with a valid checksum (zero
+        // backwards compatibility).
+        for version in [1u16, WORKSPACE_SNAPSHOT_VERSION - 1, WORKSPACE_SNAPSHOT_VERSION + 1] {
+            let mut forged = bytes.clone();
+            forged[ver_off..ver_off + 2].copy_from_slice(&version.to_le_bytes());
+            let len = forged.len();
+            let forged_crc = xxh64(&forged[..len - 8], 0);
+            forged[len - 8..].copy_from_slice(&forged_crc.to_le_bytes());
+            assert!(WorkspaceState::from_bytes(&forged).is_none(), "forged v{version}");
+        }
 
         // Wrong magic with valid checksum rejected.
         let mut bad_magic = bytes.clone();

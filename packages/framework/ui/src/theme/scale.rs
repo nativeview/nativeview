@@ -27,6 +27,11 @@ impl Polarity {
         Self::HighContrastDark,
     ];
 
+    /// Dense index into per-polarity tables (the order of [`Self::ALL`]).
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
     pub const fn new(scheme: ColorScheme, contrast: ContrastLevel) -> Self {
         match (scheme, contrast) {
             (ColorScheme::Light, ContrastLevel::Standard) => Self::Light,

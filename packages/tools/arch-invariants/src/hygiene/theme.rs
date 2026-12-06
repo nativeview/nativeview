@@ -12,6 +12,7 @@ pub const THEMED_SOURCE_DIRS: &[&str] = &[
     "examples/studio-workspace/src",
     "examples/kitchen-sink/src",
     "examples/fullstack-issues/client/src",
+    "packages/tools/cli/src/docs",
 ];
 
 /// Files that legitimately hold color literals: the theme token generator itself.
@@ -33,12 +34,32 @@ fn themed_sources(idx: &RepoIndex) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Code lines (skipping `//` comment lines) with 1-based numbers.
-fn code_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")).map(|(i, l)| (i + 1, l))
+/// `line` without a trailing `//` comment (a `//` inside a string literal is kept).
+pub fn strip_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'/' if !in_str && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
 }
 
-/// `#rgb` / `#rrggbb` / `#rrggbbaa` followed by a non-identifier character.
+/// Code lines with 1-based numbers: comment-only lines skipped, trailing `//` comments removed.
+fn code_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, strip_line_comment(l)))
+        .filter(|(_, l)| !l.trim().is_empty())
+}
+
+/// `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` followed by a non-identifier character.
 pub fn has_css_hex(line: &str) -> bool {
     let bytes = line.as_bytes();
     bytes.iter().enumerate().any(|(i, &b)| {
@@ -47,7 +68,7 @@ pub fn has_css_hex(line: &str) -> bool {
         }
         let digits = bytes[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
         let end_ok = bytes.get(i + 1 + digits).is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
-        matches!(digits, 3 | 6 | 8) && end_ok
+        matches!(digits, 3 | 4 | 6 | 8) && end_ok
     })
 }
 
@@ -65,9 +86,9 @@ pub fn has_css_color_fn(line: &str) -> bool {
 pub fn color_literal_problem(line: &str) -> Option<&'static str> {
     if has_css_hex(line) || has_css_color_fn(line) {
         Some("CSS color literal; use a `Theme` token")
-    } else if line.contains("ColorRgba::rgb(") || line.contains("ColorRgba::rgba(") {
+    } else if line.contains("ColorRgba::rgb(") || line.contains("ColorRgba::rgba(") || line.contains("from_u32(0x") {
         Some("hardcoded `ColorRgba`; use a `Theme` token")
-    } else if line.contains(".hex().to_string()") {
+    } else if line.contains(".hex().to_string()") || line.contains(".hex().to_owned()") {
         Some("per-render hex allocation; pass the `ColorRgba` or `Hex` itself")
     } else if STALE_THEME_NAMES.iter().any(|s| line.contains(s)) {
         Some("stale pre-unification theme type")
@@ -165,14 +186,16 @@ mod tests {
     #[test]
     fn color_literals_are_classified_by_kind() {
         let css = Some("CSS color literal; use a `Theme` token");
+        let rgba = Some("hardcoded `ColorRgba`; use a `Theme` token");
+        let alloc = Some("per-render hex allocation; pass the `ColorRgba` or `Hex` itself");
         assert_eq!(color_literal_problem(r#"style: "color: #0f172a;""#), css);
+        assert_eq!(color_literal_problem(r#"style: "color: #0f18;""#), css, "4-digit #rgba");
         assert_eq!(color_literal_problem(r#"style: "color: rgba(0, 0, 0, 0.5);""#), css);
         assert_eq!(color_literal_problem(r#"style: "fill: oklch(0.7 0.1 200);""#), css);
-        assert_eq!(color_literal_problem("let c = ColorRgba::rgb(1, 2, 3);"), Some("hardcoded `ColorRgba`; use a `Theme` token"));
-        assert_eq!(
-            color_literal_problem("let s = t.text.hex().to_string();"),
-            Some("per-render hex allocation; pass the `ColorRgba` or `Hex` itself")
-        );
+        assert_eq!(color_literal_problem("let c = ColorRgba::rgb(1, 2, 3);"), rgba);
+        assert_eq!(color_literal_problem("let c = ColorRgba::from_u32(0x0f172aff);"), rgba);
+        assert_eq!(color_literal_problem("let s = t.text.hex().to_string();"), alloc);
+        assert_eq!(color_literal_problem("let s = t.text.hex().to_owned();"), alloc);
         assert_eq!(color_literal_problem("struct DocsTheme;"), Some("stale pre-unification theme type"));
     }
 
@@ -187,6 +210,15 @@ mod tests {
         ] {
             assert_eq!(color_literal_problem(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn trailing_comments_are_stripped_outside_string_literals() {
+        assert_eq!(strip_line_comment("let c = t.bg; // was #fff"), "let c = t.bg; ");
+        assert_eq!(strip_line_comment(r#"let u = "https://x.dev"; // c"#), r#"let u = "https://x.dev"; "#);
+        assert_eq!(strip_line_comment(r#"let s = "a \" // b";"#), r#"let s = "a \" // b";"#);
+        let code: Vec<_> = code_lines("// only\nlet a = 1; // note #fff\n\nlet b = 2;").collect();
+        assert_eq!(code, [(2, "let a = 1; "), (4, "let b = 2;")]);
     }
 
     #[test]

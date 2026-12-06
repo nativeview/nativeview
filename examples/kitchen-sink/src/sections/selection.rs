@@ -15,6 +15,7 @@ use nativeview_view::{component, view, TextProp, View};
 use crate::i18n_copy::{compute_locale_readout, copy};
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
+use crate::state::SHOWCASE_DATE;
 
 fn runtime_options() -> Vec<ComboboxOption> {
     vec![
@@ -45,7 +46,7 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
         let snap = handle.read_state();
         let active_date = snap
             .selected_date
-            .unwrap_or_else(|| CalendarDate::new(2026, 11, 25).expect("valid static date"));
+            .unwrap_or(SHOWCASE_DATE);
         compute_locale_readout(snap.locale, active_date, snap.counter)
     });
 
@@ -191,7 +192,7 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                             test_id: "ks-date-picker",
                             value: move || handle.read_state().selected_date,
                             locale: move || handle.read_state().locale.locale_id(),
-                            today: CalendarDate::new(2026, 11, 25).ok(),
+                            today: Some(SHOWCASE_DATE),
                             label: move || Some(copy("Release Date", pseudo())),
                             on_change: move |next: Option<CalendarDate>| {
                                 handle.update(|st| st.selected_date = next);
@@ -232,7 +233,7 @@ pub fn SelectionSection(handle: AppHandle) -> impl View {
                             test_id: "ks-date-range-picker",
                             value: move || handle.read_state().selected_range,
                             locale: move || handle.read_state().locale.locale_id(),
-                            today: CalendarDate::new(2026, 11, 25).ok(),
+                            today: Some(SHOWCASE_DATE),
                             label: move || Some(copy("Sprint Window", pseudo())),
                             on_change: move |next: Option<DateRange>| {
                                 handle.update(|st| st.selected_range = next);
