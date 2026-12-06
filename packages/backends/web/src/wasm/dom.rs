@@ -268,6 +268,7 @@ impl WebBackend {
                 continue;
             };
             let wanted = store.children(parent);
+            let has_decos = self.renderer.has_plugin_decorations(parent);
             let mut cursor = parent_el.first_element_child();
             for &cid in wanted {
                 let Some(child_el) = self.live_elements.get(&cid) else {
@@ -291,6 +292,9 @@ impl WebBackend {
             }
             while let Some(extra) = cursor {
                 cursor = extra.next_element_sibling();
+                if has_decos && self.renderer.is_decoration_element(parent, &extra) {
+                    continue;
+                }
                 extra.remove();
             }
             let (ptag, _) = self.live_tag(store, parent);

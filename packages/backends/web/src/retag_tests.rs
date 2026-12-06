@@ -15,6 +15,7 @@ use crate::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
 struct MockEl {
     attrs: RefCell<Vec<(String, String)>>,
     inner_html: RefCell<Vec<String>>,
+    decorations: RefCell<Vec<String>>,
 }
 impl RetagElementSink for MockEl {
     fn set_attr(&self, name: &str, value: &str) {
@@ -24,6 +25,9 @@ impl RetagElementSink for MockEl {
     }
     fn set_inner_html(&self, html: &str) {
         self.inner_html.borrow_mut().push(html.to_owned());
+    }
+    fn append_decoration_tag(&self, tag: &str) {
+        self.decorations.borrow_mut().push(tag.to_owned());
     }
 }
 
@@ -685,4 +689,41 @@ fn non_realize_tag_transitions_update_mirror_and_step5_inline_retag_replays_plug
         "Step-5 inline_retagged replay must restore plugin attrs written before Step 5"
     );
     assert_eq!(sync_calls, 1, "Step-5 inline_retagged must dispatch sync_retagged_element");
+}
+
+#[test]
+fn decoration_child_replays_onto_freshly_retagged_element() {
+    struct DecoSys;
+    impl WebTableSystem for DecoSys {
+        fn slot(&self) -> TableSlot {
+            Modality::slot()
+        }
+        fn capabilities(&self) -> crate::WebTableCaps {
+            crate::WebTableCaps::DECORATION
+        }
+        fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _: u32) {
+            if store.try_row::<Modality>(node).is_some_and(|r| r.modal()) {
+                ctx.set_decoration_mirror(node, "label[data-nv-haptic]");
+            } else {
+                ctx.clear_decoration(node);
+            }
+        }
+    }
+    let mut renderer = WebStoreRenderer::new().with_table_system(DecoSys);
+    let mut store = NodeStore::new();
+    let mut btn = NodeId::NULL;
+    let c1 = frame(&mut store, |tx| {
+        btn = tx.create();
+        tx.set_children(NodeId::ROOT, &[btn]);
+        tx.edit::<Modality>(btn).modal(true);
+    });
+    renderer.commit(&store, &c1).unwrap();
+    let mut live: HashMap<NodeId, MockEl> = HashMap::default();
+    live.insert(btn, MockEl::default());
+    renderer.replay_retagged_mirrors(&[btn], &live, u64::MAX);
+    assert_eq!(
+        live[&btn].decorations.borrow().as_slice(),
+        ["label[data-nv-haptic]"],
+        "retag mirror replay must re-append plugin decorations onto the fresh element"
+    );
 }

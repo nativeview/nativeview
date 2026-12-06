@@ -194,6 +194,7 @@ fn is_ignored_dom_element(el: &web_sys::Element) -> bool {
         || tag.eq_ignore_ascii_case("script")
         || tag.eq_ignore_ascii_case("template")
         || el.has_attribute("data-nv-dsd-host")
+        || el.has_attribute(crate::table_system::DECORATION_ATTR)
 }
 
 fn parse_ssr_id(el: &web_sys::Element) -> Option<NodeId> {

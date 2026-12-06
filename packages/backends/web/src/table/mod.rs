@@ -22,9 +22,11 @@ use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod ctx;
+mod decoration;
 mod registry;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod shadow;
+mod slot_store;
 mod ssr;
 
 #[cfg(any(feature = "ssr", test))]
@@ -42,7 +44,7 @@ pub use ctx::WebSystemCommitCtx;
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
 pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
-pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem};
+pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
 /// Per-node retained DOM/mirror state maintained by [`WebStoreRenderer`].
@@ -64,7 +66,7 @@ pub struct RealizedWebNode {
 pub struct WebStoreRenderer {
     registry: WebTableRegistry,
     realized: HashMap<NodeId, RealizedWebNode>,
-    slot_data: registry::DenseNodeSlotStore,
+    slot_data: slot_store::DenseNodeSlotStore,
     write_seq: u64,
     /// Reusable O(1) per-node `u128` slot mask of slots committed during Step 2 (populated only
     /// when `retagged` is non-empty) so Step 2b skips already-committed slots in O(1).
@@ -147,6 +149,26 @@ impl WebStoreRenderer {
 
     pub fn plugin_inner_html(&self, id: NodeId) -> Option<&str> {
         self.slot_data.inner_html(id)
+    }
+
+    /// Returns `true` when any plugin slot owns a trailing decoration child on `id`.
+    #[inline]
+    pub fn has_plugin_decorations(&self, id: NodeId) -> bool {
+        self.slot_data.has_decorations(id)
+    }
+
+    /// Returns the tags of all plugin-owned decorations currently attached to `id`.
+    pub fn plugin_decoration_tags(&self, id: NodeId) -> Vec<&str> {
+        self.slot_data
+            .get(id)
+            .map_or_else(Vec::new, |d| d.decorations.iter().map(|e| e.tag.as_str()).collect())
+    }
+
+    /// Returns `true` when `el` is a Rust-owned decoration child of `id` (zero DOM attribute read-back).
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn is_decoration_element(&self, id: NodeId, el: &web_sys::Element) -> bool {
+        self.slot_data.is_decoration_element(id, el)
     }
 
     /// Enables or disables recording [`WebSystemCommitCtx::request_connected_sync`] calls on

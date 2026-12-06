@@ -5,9 +5,8 @@ use nativeview_abi::hash::HashMap;
 use nativeview_store::{EventBatchBuf, NodeId, TableSlot};
 
 use crate::table_system::WebStoreRenderer;
-use super::registry::{
-    DenseNodeSlotStore, NodeSlotAttrs, OwnedAttr, WebTableRegistry,
-};
+use super::registry::WebTableRegistry;
+use super::slot_store::{DenseNodeSlotStore, NodeSlotAttrs, OwnedAttr};
 
 /// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
 /// hydrated commit skips clobbering matching server-rendered DOM subtrees.
@@ -408,14 +407,15 @@ impl<'a> WebSystemCommitCtx<'a> {
         self.registry.resolve_tag(store, node).0
     }
 
-    /// Automatic cleanup when `current_slot` detaches from `node`: clears all attrs and
-    /// `inner_html` owned by `current_slot` and restores any values still owned by other slots.
+    /// Automatic cleanup when `current_slot` detaches from `node`: clears all attrs, decorations,
+    /// and `inner_html` owned by `current_slot` and restores any values still owned by other slots.
     pub(crate) fn cleanup_current_slot(&mut self, node: NodeId) {
         if let Some(owned) = self.slot_data.remove_attrs(node, self.current_slot) {
             for attr in owned {
                 self.restore_or_remove_attr(node, &attr.name, attr.seq);
             }
         }
+        let _ = self.clear_decoration(node);
         self.clear_inner_html(node);
     }
 }
@@ -425,6 +425,10 @@ impl<'a> WebSystemCommitCtx<'a> {
 pub(crate) trait RetagElementSink {
     fn set_attr(&self, name: &str, value: &str);
     fn set_inner_html(&self, html: &str);
+    #[cfg(target_arch = "wasm32")]
+    fn append_decoration_el(&self, el: &web_sys::Element);
+    #[cfg(not(target_arch = "wasm32"))]
+    fn append_decoration_tag(&self, _tag: &str) {}
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -438,11 +442,18 @@ impl RetagElementSink for web_sys::Element {
     fn set_inner_html(&self, html: &str) {
         web_sys::Element::set_inner_html(self, html);
     }
+
+    #[inline]
+    fn append_decoration_el(&self, el: &web_sys::Element) {
+        if el.parent_element().as_ref() != Some(self) {
+            let _ = self.append_child(el);
+        }
+    }
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl crate::table_system::WebStoreRenderer {
-    /// Replays authoritative resolved plugin mirrors (`attrs`, `inner_html`) onto
+    /// Replays authoritative resolved plugin mirrors (`attrs`, `inner_html`, `decorations`) onto
     /// freshly retagged DOM elements without disturbing `write_seq` or per-slot ownership.
     /// Effective values whose winning write has `seq > written_after` were written by this
     /// commit's Steps 1-2 straight onto the (already fresh) live element and are skipped.
@@ -468,6 +479,14 @@ impl crate::table_system::WebStoreRenderer {
                 && *seq <= written_after
             {
                 el.set_inner_html(html);
+            }
+            for deco in &d.decorations {
+                #[cfg(target_arch = "wasm32")]
+                if let Some(ref deco_el) = deco.element {
+                    el.append_decoration_el(deco_el);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                el.append_decoration_tag(&deco.tag);
             }
         }
     }

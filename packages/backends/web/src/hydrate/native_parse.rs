@@ -34,6 +34,7 @@ pub(crate) struct NativeHtmlNode {
     pub(crate) data_nv_slot: Option<String>,
     pub(crate) data_nv_slot_ack: Option<String>,
     pub(crate) data_nv_dsd_host: bool,
+    pub(crate) data_nv_decoration: bool,
     pub(crate) is_shadow_template: bool,
     pub(crate) is_app_container: bool,
     pub(crate) ssr_hash: Option<String>,
@@ -54,7 +55,9 @@ pub(crate) struct NativeSsrTree {
 impl NativeSsrTree {
     #[inline]
     pub(crate) fn is_ignored_node(node: &NativeHtmlNode) -> bool {
-        matches!(node.tag.as_str(), "style" | "script" | "template") || node.data_nv_dsd_host
+        matches!(node.tag.as_str(), "style" | "script" | "template")
+            || node.data_nv_dsd_host
+            || node.data_nv_decoration
     }
 
     /// Finds the first reachable node under `root_idx` whose `data-nv-id` equals `ssr_id`.
@@ -418,6 +421,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
                 .then(|| attr_val(&attrs, "data-nv-slot-ack").map(str::to_owned))
                 .flatten(),
             data_nv_dsd_host: has_attr(&attrs, "data-nv-dsd-host"),
+            data_nv_decoration: has_attr(&attrs, crate::table_system::DECORATION_ATTR),
             is_shadow_template: tag == "template" && has_attr(&attrs, "shadowrootmode"),
             is_app_container: attr_val(&attrs, "id") == Some(crate::PAGE_MOUNT_ID),
             ssr_hash,
