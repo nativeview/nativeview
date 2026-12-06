@@ -47,6 +47,36 @@ Every `nv dev` session writes `<target_dir>/nv-dev/<xxh64(repo_root)>-<package>/
 6. **Stage-by-Stage Telemetry:** Every committed frame records `FrameTiming` (`reconcile_us`, `encode_us`, `apply_us`, `layout_us`, `diff_us`, `mount_us`) and exports Chrome/Perfetto JSON traces (`cargo xtask bench --trace bench.trace.json`).
 7. **Fast local source guards:** Run `cargo run --locked -p nativeview-arch-invariants --bin land-guards` to check placement growth (`NV_PLACEMENT_BASE..NV_PLACEMENT_HEAD`) plus backend/host production LOC ratchets without linking the full `placement` test dev-dependencies. The `placement-growth.yml` workflow checks every push to `main` in CI. For an uncommitted local run, pass justifications as `NV_PLACEMENT_GROWTH="<TABLE> <key>: <reason>;…"`.
 
+## Cold worktree builds (`scripts/worktree-setup.sh`)
+
+A new worktree starts with an empty `target/`, and the first `cargo test --workspace --no-run` compiles ~1,400 units (577 libs, 784 test/bin units, 63 build-script runs; the test/bin links are ~78 % of the unit time). `scripts/worktree-setup.sh` seeds it from a saved build of an earlier clean worktree:
+
+```bash
+scripts/worktree-setup.sh          # new worktree: restore seed, `codegen abi`, sync generated-file mtimes
+scripts/worktree-setup.sh save     # after a finished build of a CLEAN worktree: store it as the seed
+```
+
+The seed lives in `~/.cache/native-view-engine/target-seed` (override: `NV_TARGET_SEED_DIR`) and holds `debug/{.fingerprint,build,deps}` plus the uplifted top-level files, never `incremental/`. Restore uses APFS clones (`cp -c -R -p`, 25 GB in ~45-65 s, no extra disk until written) into the worktree's *own* target dir, so the "never share a target dir" rule still holds.
+
+Why it is exact (`scripts/worktree_seed.py`):
+
+- Cargo decides freshness by comparing source mtimes with fingerprint mtimes; a checkout stamps every file "now", so every workspace crate looks dirty. The seed records `(git blob, mtime)` per tracked file and per gitignored generated file (`*.generated.*`, `generated/`). Restore gives a file the seed's mtime **only if its blob is byte-identical**; a changed file, or one edited after the seed's build (which gave it a newer mtime than the outputs), keeps a newer mtime and rebuilds with everything downstream.
+- `rerun-if-changed=<dir>` takes the newest mtime in the subtree, so a directory gets the seed's mtime only if every file beneath it matches (a digest of the subtree is stored). Before `codegen` only tracked files are compared; generated files are synced in a second pass after `codegen` has recreated them.
+- Fingerprints hash the rustc version, flags, features and profile, so a different toolchain/config rebuilds instead of reusing anything. Build-script `output`/`root-output`/`stderr` files that embed the seed's absolute target path are rewritten to the new path, **keeping their mtime** (a newer output marks every dependent dirty).
+- `save` refuses a dirty worktree (tracked changes); only a finished build should be saved, and the dir swap is atomic.
+
+Measured (`cargo test --workspace --no-run`, `nice -n 10`, kache on, third-party crates already in kache):
+
+| Run | Wall | Load avg (1/5/15 min) |
+| :--- | :--- | :--- |
+| Cold, no seed: `codegen abi` + test build | 260 s + 1,187 s = **1,447 s** (user 1,284 s, sys 269 s of the build) | 118-132 |
+| Seeded, first attempt (generated files and `rerun-if-changed` directories not yet synced; build-script outputs touched) | restore 54 s + codegen 161 s + build 485 s = **700 s** | 115-200 |
+| Seeded, final script | restore 45-66 s + codegen + build 8-12 min; a repeat build in the same worktree: no compiles | 130-200 |
+
+Residual cost after seeding: `nativeview-runtime` is rebuilt once ("info of dependency `nativeview-abi` changed", cause not found) with its ~28 dependents (shortcuts, tv, ui, xtask, examples, ...), i.e. ~29 rustc runs of 454 fresh units, mostly kache hits. The runs are very noisy at load 130-200; a quiet-machine number was not collected. Cached cargo warnings in the seed's `.fingerprint` replay the seed worktree's paths (cosmetic).
+
+kache facts (2.5.0, measured from `~/Library/Caches/kache/events.jsonl`, 3.2k events): third-party crates hit 82 % (1,532 hits vs 227 misses); workspace crates hit 38 % (384 vs 601) because different worktrees really have different sources. kache already passes `--remap-path-prefix` for the workspace/target/home, so absolute paths are not why workspace crates miss. Under load kache's own overhead doubles a miss (`elapsed` 13,157 s vs `compile_time` 5,881 s summed), `kache stats`/`doctor` hang for minutes at load > 100, and its rustc wrapper was seen dying without a diagnostic (`could not compile ... process didn't exit successfully`) mid-build. sccache was not evaluated.
+
 ## Verification Gates (`scripts/check-all.sh`)
 
 | Gate | Command | Runs | Warm wall time |
