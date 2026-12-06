@@ -128,9 +128,10 @@ fn emit_events(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec
     writeln!(out, "{I}    static SINKS: ::nativeview_hybrid_web::EventSinks = ::nativeview_hybrid_web::EventSinks::new();");
     writeln!(out);
     writeln!(out, "{I}    /// The generated `Hybrid{pascal}Events` object a JS host emits events through (holds no sink).");
-    writeln!(out, "{I}    {WB})]");
+    // `private`: an internal class, so two crates expanding this macro never export it twice.
+    writeln!(out, "{I}    {WB}, private)]");
     writeln!(out, "{I}    pub struct Nv{pascal}Events {{}}");
-    writeln!(out, "{I}    {WB})]");
+    writeln!(out, "{I}    {WB}, private)]");
     writeln!(out, "{I}    impl Nv{pascal}Events {{");
     for EventParts { js_name, rust_name, params, convs, emit } in event_parts(m, spec) {
         writeln!(out, "{I}        /// Returns the `NvModStatus` of the emit (`0` when delivered).");
