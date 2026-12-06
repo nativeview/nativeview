@@ -99,6 +99,11 @@ impl DirectMathHybrid for MathImpl {
             done(Err(NvModStatus::InvalidArg));
             return;
         }
+        if seed == 42 {
+            // Stays pending until the caller aborts (`compute_async_cancel`).
+            std::mem::forget(done);
+            return;
+        }
         done(Ok(format!("seed={seed}#{request_id}")));
     }
     fn compute_async_cancel(request_id: u64) {
@@ -129,6 +134,10 @@ impl DirectCounterHybrid for CounterImpl {
         Ok(self.tag.lock().unwrap().clone())
     }
     fn set_tag(&mut self, tag: Option<String>) -> Result<(), NvModStatus> {
+        if tag.as_deref() == Some("reenter") {
+            // Re-enters JS, which calls back into this same handle and disposes it.
+            unsafe { reenter(0) };
+        }
         *self.tag.lock().unwrap() = tag;
         Ok(())
     }
@@ -226,8 +235,19 @@ assert((await math.computeAsync(100n)) === 'seed=100#2', 'wasm computeAsync #2')
 let asyncErr = false;
 try { await math.computeAsync(0n); } catch (e) { asyncErr = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
 assert(asyncErr, 'wasm computeAsync err');
-math.computeAsyncCancel(77n);
-assert(exports.nv_test_last_cancelled() === 77n, 'wasm computeAsyncCancel');
+const pendingAbort = new AbortController();
+const pending = math.computeAsync(42n, { signal: pendingAbort.signal });
+pendingAbort.abort();
+let abortedCode = 0;
+try { await pending; } catch (e) { abortedCode = e instanceof _nv.DirectError ? e.code : 1; }
+assert(abortedCode === _nv.ModStatus.Cancelled, 'aborting a pending call rejects with Cancelled');
+assert(exports.nv_test_last_cancelled() === 4n, `abort calls the Rust cancel export with the request id, got ${exports.nv_test_last_cancelled()}`);
+const preAborted = new AbortController();
+preAborted.abort();
+let preCode = 0;
+try { await math.computeAsync(5n, { signal: preAborted.signal }); } catch (e) { preCode = e instanceof _nv.DirectError ? e.code : 1; }
+assert(preCode === _nv.ModStatus.Cancelled && exports.nv_test_last_cancelled() === 4n, 'an aborted signal never starts the call');
+assert((await math.computeAsync(7n, { signal: new AbortController().signal })) === 'seed=7#6', 'an unaborted signal completes normally (the pre-aborted call consumed id 5)');
 
 const counter = new DirectCounterDirectWasmClient(exports, sinks);
 assert(counter.increment(5) === 5 && counter.increment(3) === 8, 'wasm counter increment');
@@ -268,7 +288,7 @@ assert(allocCount === allocsBefore + 1, `one spill allocation expected, got ${al
 const bigBytes = new Uint8Array(_nv.WASM_SCRATCH_BYTES * 2).fill(3);
 assert(math.xorBytes(bigBytes, 1)[bigBytes.length - 1] === 2, 'bytes larger than scratch spill');
 let loneCaught = false;
-try { math.formatLabel('a\uDC00b', 1); } catch (e) { loneCaught = e instanceof _nv.BinCodecError; }
+try { math.formatLabel('a\uDC00b', 1); } catch (e) { loneCaught = e instanceof _nv.DirectError && e.code === _nv.ModStatus.InvalidArg; }
 assert(loneCaught, 'lone surrogate argument must be rejected');
 assert(math.parseNonEmpty('after-error') === 'after-error', 'scratch and frames recover after a throw');
 const borrowedPtr = rawExports.nv_hybrid_alloc(4);
@@ -294,6 +314,20 @@ assert(
   `nested calls inside an open frame: ${String(nested)}`,
 );
 assert(sinks.liveCount === 0, `expected 0 open frames after nesting, got ${sinks.liveCount}`);
+
+// Same stateful handle re-entered from inside its own call: refused (no second `&mut`), and a
+// dispose inside the nested callback is deferred until the outer call returns.
+const counter2 = new DirectCounterDirectWasmClient(exports, sinks);
+let nestedCode = 0;
+reenterHook = (): void => {
+  try { counter2.setTag('inner'); } catch (e) { nestedCode = e instanceof _nv.DirectError ? e.code : 1; }
+  counter2.dispose();
+};
+counter2.setTag('reenter');
+assert(nestedCode === _nv.ModStatus.InvalidArg, `re-entrant call on a busy handle -> InvalidArg, got ${nestedCode}`);
+let disposedAfter = false;
+try { counter2.setTag('x'); } catch (e) { disposedAfter = e instanceof _nv.DirectError && e.code === _nv.ModStatus.NullHandle; }
+assert(disposedAfter, 'handle disposed inside the nested callback is gone afterwards');
 
 // 2. Hardening checks: OOM alloc === 0, 53-bit checkedUsize.
 const oomExports: DirectMathDirectWasmExports = {

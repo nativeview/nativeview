@@ -1,0 +1,75 @@
+//! Strict `tsc --checkJs` over every browser host module (`packages/modules/<cap>/web/js/host.js`,
+//! ADR-018) against its module's freshly generated TypeScript (`Hybrid<Pascal>Host`,
+//! `Hybrid<Pascal>Events`, `Create<Pascal>Host`) and `@nativeview/host`: a host file is plain JS
+//! that `wasm-bindgen` ships as is, so this is where its types are checked.
+
+mod common;
+
+use std::path::Path;
+
+use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
+
+const TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "customConditions": ["@nativeview/source"],
+    "lib": ["ES2024", "DOM"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": false
+  },
+  "include": ["./*/js/*.js", "./*/ts/*.ts"]
+}"#;
+
+#[test]
+fn every_web_host_module_type_checks_against_its_generated_interface() {
+    let root = common::workspace_root();
+    let dir = std::env::temp_dir().join(format!("nv_web_host_js_tsc_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create tsc dir");
+    common::ts::prepare_offline_host_ts_pkg(&dir);
+
+    let mut hosts = 0;
+    for module in std::fs::read_dir(root.join("packages/modules")).expect("read modules").flatten() {
+        let js_dir = module.path().join("web/js");
+        let Ok(entries) = std::fs::read_dir(&js_dir) else { continue };
+        let cap = module.file_name().to_string_lossy().into_owned();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name != "host.js" {
+                continue;
+            }
+            hosts += 1;
+            let src = std::fs::read_to_string(entry.path()).expect("read host js");
+            assert!(src.starts_with("// @ts-check"), "{cap}/web/js/{name} must start with `// @ts-check`");
+            stage_module(&dir, &cap, &module.path(), &name, &src);
+        }
+    }
+    assert!(hosts >= 1, "expected at least the clipboard web host");
+    std::fs::write(dir.join("tsconfig.json"), TSCONFIG).expect("write tsconfig");
+    common::ts::run_tsc_no_emit(&dir.join("tsconfig.json"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `<dir>/<cap>/js/<host>.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the
+/// module's `web/js` + `web/ts` layout the host's JSDoc imports resolve against.
+fn stage_module(dir: &Path, cap: &str, module: &Path, host: &str, src: &str) {
+    let spec_src = std::fs::read_to_string(module.join("src/spec.rs"))
+        .unwrap_or_else(|e| panic!("{cap}: web host without src/spec.rs: {e}"));
+    let spec = parse_hybrid_rust_spec(&spec_src).unwrap_or_else(|e| panic!("{cap}: parse spec: {e}"));
+    let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
+    let out = dir.join(cap);
+    std::fs::create_dir_all(out.join("js")).expect("create js dir");
+    ts.write_to_dir(&out.join("ts")).expect("write generated TS");
+    std::fs::write(out.join("js").join(host), src).expect("write host js");
+}

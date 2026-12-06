@@ -2,7 +2,7 @@
 //! and maps a mismatch to `NvModStatus::Codec`, so a misbehaving JS host never produces an
 //! out-of-range Rust value.
 
-use js_sys::{Array, BigInt, Error, Object, Reflect, Uint8Array};
+use js_sys::{Array, BigInt, Error, JsString, Object, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -75,8 +75,18 @@ pub fn bool_from_js(v: &JsValue) -> Result<bool, NvModStatus> {
     v.as_bool().ok_or(CODEC)
 }
 
+/// A well-formed JS string (a lone surrogate is `Codec`, never replaced by U+FFFD).
 pub fn string_from_js(v: &JsValue) -> Result<String, NvModStatus> {
+    let s = v.dyn_ref::<JsString>().ok_or(CODEC)?;
+    if !s.is_valid_utf16() {
+        return Err(CODEC);
+    }
     v.as_string().ok_or(CODEC)
+}
+
+/// `undefined` or `null` (a void method returned nothing).
+pub fn void_from_js(v: &JsValue) -> Result<(), NvModStatus> {
+    if v.is_undefined() || v.is_null() { Ok(()) } else { Err(CODEC) }
 }
 
 /// A `Uint8Array` copied into Rust memory.
@@ -112,7 +122,20 @@ macro_rules! js_number_via_f64 {
         }
     )*};
 }
-js_number_via_f64!(u8, u16, u32, i32, usize, f32, f64);
+js_number_via_f64!(u8, u16, u32, i32, usize, f64);
+
+impl JsNumber for f32 {
+    fn from_js(v: &JsValue) -> Result<Self, NvModStatus> {
+        Self::from_f64(v.as_f64().ok_or(CODEC)?)
+    }
+    /// Any JS number, rounded to `f32` (`0.1` is not exactly representable but is a valid `f32`).
+    fn from_f64(f: f64) -> Result<Self, NvModStatus> {
+        Ok(f as f32)
+    }
+    fn to_js(self) -> JsValue {
+        JsValue::from_f64(f64::from(self))
+    }
+}
 
 macro_rules! js_number_via_bigint {
     ($($t:ty),*) => {$(

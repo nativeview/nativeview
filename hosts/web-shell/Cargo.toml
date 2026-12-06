@@ -26,6 +26,7 @@ web-host-services = [
     "dep:nativeview-desktop-menu-web",
     "dep:nativeview-haptics",
     "dep:nativeview-haptics-web",
+    "dep:nativeview-hybrid-web",
     "dep:nativeview-linking",
     "dep:nativeview-linking-web",
     "dep:nativeview-video",
@@ -115,6 +116,7 @@ nativeview-desktop-menu-web = { workspace = true, optional = true }
 nativeview-haptics = { workspace = true, optional = true }
 nativeview-haptics-web = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true }
+nativeview-hybrid-web = { workspace = true, optional = true }
 nativeview-interop = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }

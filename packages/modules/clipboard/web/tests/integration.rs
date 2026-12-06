@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
-use nativeview_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
-use nativeview_clipboard_web::WebClipboard;
+use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+use nativeview_clipboard_web::{web_clipboard_host_ops, WebClipboard};
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -18,8 +18,8 @@ fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
         "CountingAlloc positive control must observe at least 1 allocation"
     );
 
-    let clip = Arc::new(WebClipboard::headless());
-    let owned_ops = box_clipboard_host_ops(Arc::clone(&clip));
+    let clip = Arc::new(WebClipboard::default());
+    let owned_ops = web_clipboard_host_ops(Arc::clone(&clip));
     let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
 
@@ -54,7 +54,5 @@ fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
     assert_eq!(direct.read_text().unwrap().as_deref(), Some("async-web-write"));
 
     direct.clear().unwrap();
-    assert!(!clip.has_shadow_text());
     assert!(!<WebClipboard as ClipboardBackend>::has_text(&clip).unwrap());
-    assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
 }

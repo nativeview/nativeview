@@ -74,6 +74,11 @@ export class WireWriter {
     return this.buf.subarray(0, this.len);
   }
 
+  /** Whether `view` looks into this writer's current buffer (no allocation). */
+  owns(view: Uint8Array): boolean {
+    return view.buffer === this.buf.buffer;
+  }
+
   patchU32(offset: number, v: number): void {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.len - 4) {
       throw new WireCodecError('lenOverflow', `patchU32 offset ${offset}`);

@@ -44,7 +44,7 @@ mod suite {
 
     #[test]
     fn web_host_services_binds_studio_delivers_direct_theme_events_and_drops_safely() {
-        let clip = Arc::new(WebClipboard::headless());
+        let clip = Arc::new(WebClipboard::default());
         let initial_light = theme_from_media_flags(false, false, false, false, 2.0, 1.0);
         let env = Arc::new(WebSystemEnv::with_initial(
             initial_light,
@@ -139,7 +139,7 @@ mod suite {
             CompletionSink, HandlerReply, HostServiceHandler, HostServiceRegistry,
         };
 
-        let clip = Arc::new(WebClipboard::headless());
+        let clip = Arc::new(WebClipboard::default());
         let env = Arc::new(WebSystemEnv::with_initial(
             ThemeSnapshot::default(),
             LocaleSnapshot::default(),

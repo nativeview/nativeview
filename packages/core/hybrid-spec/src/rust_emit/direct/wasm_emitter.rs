@@ -120,11 +120,16 @@ pub(crate) fn emit_direct_rust_wasm_export_fn(
             "                if _nv_handle.is_null() {{ {} }}",
             err_ret("nativeview_abi::NvModStatus::NullHandle.as_i32()")
         );
+        writeln!(
+            out,
+            "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};",
+            err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()")
+        );
     }
 
     let mut call_args = Vec::new();
     if !m.stateless {
-        call_args.push("unsafe { &mut *_nv_handle.cast::<$impl_ty>() }".to_owned());
+        call_args.push("&mut *_nv_guard".to_owned());
     }
     if method.is_async {
         call_args.push("_nv_request_id".to_owned());

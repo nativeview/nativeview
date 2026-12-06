@@ -1,14 +1,17 @@
 //! Body of `export_<snake>_web_host!`: the `wasm-bindgen` extern block over the JS host module,
 //! the thread-local host instance, struct converters, the events object, and the backend impls
-//! on `Web<Pascal>Host`.
+//! on `Web<Pascal>Host`. `wasm-bindgen` and `nativeview-abi` are reached through
+//! `nativeview_hybrid_web`, so a web crate needs no direct dependency on either.
 
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
 use super::super::super::type_map::rust_owned_type_with_prefix;
-use super::web::{async_result, event_parts, method_sig, module_structs, sync_return};
+use super::web::{event_parts, method_sig, module_structs, result_conv};
 
 const I: &str = "        ";
+/// The `wasm-bindgen` attribute prefix pointing the macro at the re-exported crate.
+const WB: &str = "#[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen";
 
 pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec, pascal: &str, snake: &str) {
     let module = format!("__nv_{snake}_web_host");
@@ -16,26 +19,26 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     writeln!(out, "{I}#[cfg(target_arch = \"wasm32\")]");
     writeln!(out, "{I}#[allow(dead_code, clippy::all, clippy::pedantic)]");
     writeln!(out, "{I}mod {module} {{");
-    writeln!(out, "{I}    use ::wasm_bindgen::prelude::*;");
+    writeln!(out, "{I}    use ::nativeview_hybrid_web::{{nativeview_abi, wasm_bindgen}};");
+    writeln!(out, "{I}    use ::nativeview_hybrid_web::wasm_bindgen::prelude::*;");
     writeln!(out);
-    writeln!(out, "{I}    #[wasm_bindgen(module = $module)]");
+    writeln!(out, "{I}    {WB}, module = $module)]");
     writeln!(out, "{I}    extern \"C\" {{");
     writeln!(out, "{I}        pub type JsHost;");
-    writeln!(out, "{I}        #[wasm_bindgen(js_name = create{pascal}Host)]");
-    writeln!(out, "{I}        fn create(events: JsValue, status: JsValue) -> JsHost;");
+    writeln!(out, "{I}        #[wasm_bindgen(catch, js_name = create{pascal}Host)]");
+    writeln!(out, "{I}        fn create(events: JsValue, status: JsValue) -> ::core::result::Result<JsHost, JsValue>;");
     for method in &m.methods {
         let sig = method_sig(m, method, spec);
         let mut params = vec!["this: &JsHost".to_owned()];
         params.extend(sig.extern_params);
-        let ret = if method.is_async {
+        if method.is_async {
             params.push("request_id: f64".to_owned());
-            "JsValue".to_owned()
-        } else {
-            sync_return(method, spec).0
-        };
+        }
         writeln!(out, "{I}        #[wasm_bindgen(method, structural, catch, js_name = {})]", sig.js_name);
-        writeln!(out, "{I}        pub fn js_{}({}) -> ::core::result::Result<{ret}, JsValue>;", sig.rust_name, params.join(", "));
+        writeln!(out, "{I}        pub fn js_{}({}) -> ::core::result::Result<JsValue, JsValue>;", sig.rust_name, params.join(", "));
     }
+    writeln!(out, "{I}        #[wasm_bindgen(method, structural, catch, js_name = dispose)]");
+    writeln!(out, "{I}        pub fn js_dispose(this: &JsHost) -> ::core::result::Result<(), JsValue>;");
     if has_async {
         writeln!(out, "{I}        #[wasm_bindgen(method, structural, catch, js_name = cancel)]");
         writeln!(out, "{I}        pub fn js_cancel(this: &JsHost, request_id: f64) -> ::core::result::Result<(), JsValue>;");
@@ -46,27 +49,7 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     }
     writeln!(out, "{I}    }}");
     writeln!(out);
-    writeln!(out, "{I}    thread_local! {{");
-    writeln!(out, "{I}        static HOST: ::core::cell::RefCell<::core::option::Option<JsHost>> = const {{ ::core::cell::RefCell::new(::core::option::Option::None) }};");
-    writeln!(out, "{I}    }}");
-    writeln!(out);
-    writeln!(out, "{I}    /// Creates the JS host (replacing a previous one) with `events` as its event sink.");
-    writeln!(out, "{I}    pub fn install(events: JsValue) {{");
-    writeln!(out, "{I}        let host = create(events, ::nativeview_hybrid_web::status_object());");
-    writeln!(out, "{I}        HOST.with(|c| *c.borrow_mut() = ::core::option::Option::Some(host));");
-    writeln!(out, "{I}    }}");
-    writeln!(out);
-    writeln!(out, "{I}    /// Runs `f` on the JS host, creating it without an event sink on first use. Nested calls");
-    writeln!(out, "{I}    /// (the JS host calling back into Rust) share the borrow.");
-    writeln!(out, "{I}    pub fn with<R>(f: impl FnOnce(&JsHost) -> R) -> R {{");
-    writeln!(out, "{I}        HOST.with(|c| {{");
-    writeln!(out, "{I}            if c.borrow().is_none() {{");
-    writeln!(out, "{I}                install(JsValue::UNDEFINED);");
-    writeln!(out, "{I}            }}");
-    writeln!(out, "{I}            let host = c.borrow();");
-    writeln!(out, "{I}            f(host.as_ref().expect(\"JS host installed above\"))");
-    writeln!(out, "{I}        }})");
-    writeln!(out, "{I}    }}");
+    emit_host_slot(out, m, pascal);
     for name in module_structs(m, spec) {
         super::web_struct::emit_struct_converters(out, &name, spec);
     }
@@ -78,45 +61,81 @@ pub(super) fn emit_body(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybri
     writeln!(out, "{I}pub use {module}::Web{pascal}Host;");
 }
 
+/// The thread-local host, `install` (status on a throwing factory, re-entrant install, or an
+/// install during a call; the replaced host is disposed) and `with` (lazy install, no panics).
+fn emit_host_slot(out: &mut CodeWriter, m: &HybridModuleSpec, pascal: &str) {
+    let default_events = if m.events.is_empty() {
+        "JsValue::UNDEFINED".to_owned()
+    } else {
+        format!("JsValue::from(Nv{pascal}Events {{ sink: nativeview_abi::NvDirectEventSink {{ sink_ctx: ::core::ptr::null_mut(), emit_fn: ::core::option::Option::None }} }})")
+    };
+    writeln!(out, "{I}    thread_local! {{");
+    writeln!(out, "{I}        static HOST: ::core::cell::RefCell<::core::option::Option<JsHost>> = const {{ ::core::cell::RefCell::new(::core::option::Option::None) }};");
+    writeln!(out, "{I}        static INSTALLING: ::core::cell::Cell<bool> = const {{ ::core::cell::Cell::new(false) }};");
+    writeln!(out, "{I}    }}");
+    writeln!(out);
+    writeln!(out, "{I}    /// Creates the JS host with `events` as its event sink. A factory that throws, an install");
+    writeln!(out, "{I}    /// from inside the factory, or an install while a host call runs fail with a status; a");
+    writeln!(out, "{I}    /// replaced host gets its optional `dispose()`.");
+    writeln!(out, "{I}    pub fn install(events: JsValue) -> ::core::result::Result<(), nativeview_abi::NvModStatus> {{");
+    writeln!(out, "{I}        if INSTALLING.with(|f| f.replace(true)) {{ return ::core::result::Result::Err(nativeview_abi::NvModStatus::InternalError); }}");
+    writeln!(out, "{I}        let created = create(events, ::nativeview_hybrid_web::status_object());");
+    writeln!(out, "{I}        INSTALLING.with(|f| f.set(false));");
+    writeln!(out, "{I}        let host = created.map_err(|_e| ::nativeview_hybrid_web::status_of(&_e))?;");
+    writeln!(out, "{I}        let kept: JsHost = wasm_bindgen::JsCast::unchecked_into(::core::clone::Clone::clone(&*host));");
+    writeln!(out, "{I}        let swapped = HOST.with(|c| c.try_borrow_mut().map(|mut slot| slot.replace(kept)));");
+    writeln!(out, "{I}        match swapped {{");
+    writeln!(out, "{I}            ::core::result::Result::Ok(old) => {{ if let ::core::option::Option::Some(old) = old {{ let _ = old.js_dispose(); }} ::core::result::Result::Ok(()) }}");
+    writeln!(out, "{I}            ::core::result::Result::Err(_) => {{ let _ = host.js_dispose(); ::core::result::Result::Err(nativeview_abi::NvModStatus::InternalError) }}");
+    writeln!(out, "{I}        }}");
+    writeln!(out, "{I}    }}");
+    writeln!(out);
+    writeln!(out, "{I}    /// Runs `f` on the JS host, creating it on first use (events dropped until `install`).");
+    writeln!(out, "{I}    /// Nested calls (the JS host calling back into Rust) share the borrow.");
+    writeln!(out, "{I}    pub fn with<R>(f: impl FnOnce(&JsHost) -> R) -> ::core::result::Result<R, nativeview_abi::NvModStatus> {{");
+    writeln!(out, "{I}        if HOST.with(|c| c.try_borrow().map_or(false, |h| h.is_none())) {{ install({default_events})?; }}");
+    writeln!(out, "{I}        HOST.with(|c| {{");
+    writeln!(out, "{I}            let host = c.try_borrow().map_err(|_| nativeview_abi::NvModStatus::InternalError)?;");
+    writeln!(out, "{I}            host.as_ref().map(f).ok_or(nativeview_abi::NvModStatus::InternalError)");
+    writeln!(out, "{I}        }})");
+    writeln!(out, "{I}    }}");
+}
+
 fn emit_events(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec, pascal: &str) {
     if m.events.is_empty() {
         return;
     }
+    let (surface_param, target) = if m.surface_scoped {
+        (", surface: u64", "nativeview_abi::SurfaceToken::from_u64(surface)")
+    } else {
+        ("", "nativeview_abi::SurfaceToken::NULL")
+    };
     writeln!(out);
     writeln!(out, "{I}    /// The generated `Hybrid{pascal}Events` object a JS host emits events through.");
-    writeln!(out, "{I}    #[wasm_bindgen]");
+    writeln!(out, "{I}    {WB})]");
     writeln!(out, "{I}    pub struct Nv{pascal}Events {{");
     writeln!(out, "{I}        sink: nativeview_abi::NvDirectEventSink,");
     writeln!(out, "{I}    }}");
-    writeln!(out, "{I}    #[wasm_bindgen]");
+    writeln!(out, "{I}    {WB})]");
     writeln!(out, "{I}    impl Nv{pascal}Events {{");
     for (js_name, rust_name, params, convs, emit) in event_parts(m, spec) {
         writeln!(out, "{I}        /// Returns the `NvModStatus` of the emit (`0` when delivered).");
         writeln!(out, "{I}        #[wasm_bindgen(js_name = {js_name})]");
-        writeln!(out, "{I}        pub fn {rust_name}(&self{}) -> i32 {{", params.iter().map(|p| format!(", {p}")).collect::<String>());
+        writeln!(out, "{I}        pub fn {rust_name}(&self{surface_param}{}) -> i32 {{", params.iter().map(|p| format!(", {p}")).collect::<String>());
         let args: String = convs.iter().map(|c| format!(", {c}")).collect();
-        writeln!(out, "{I}            {emit}(self.sink, nativeview_abi::SurfaceToken::NULL{args}).as_i32()");
+        writeln!(out, "{I}            {emit}(self.sink, {target}{args}).as_i32()");
         writeln!(out, "{I}        }}");
     }
     writeln!(out, "{I}    }}");
-    writeln!(out);
-    writeln!(out, "{I}    pub fn install_events(sink: nativeview_abi::NvDirectEventSink) {{");
-    writeln!(out, "{I}        install(JsValue::from(Nv{pascal}Events {{ sink }}));");
-    writeln!(out, "{I}    }}");
 }
 
-/// `.map_err(..).and_then(..)` chain turning the extern result into the trait's return type.
-fn sync_chain(method: &HybridMethodSpec, spec: &HybridFileSpec) -> String {
-    let (_, conv, err_map) = sync_return(method, spec);
-    if matches!(&method.return_type, HybridType::Result { err, .. } if **err == HybridType::String) {
-        format!(".map_err(|_e| {err_map}).and_then(|_r| ({conv})(_r).map_err(|_s| ::std::format!(\"{{_s:?}}\")))")
-    } else {
-        format!(".map_err(|_e| {err_map}).and_then({conv})")
-    }
+/// Maps the generated `NvModStatus` `_s` / thrown JS value `_e` / conversion status into the
+/// method's error type (`String` errors carry the status name or the thrown message).
+fn is_string_err(method: &HybridMethodSpec) -> bool {
+    matches!(&method.return_type, HybridType::Result { err, .. } if **err == HybridType::String)
 }
 
 fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec, pascal: &str) {
-    let module = "self";
     let host = format!("Web{pascal}Host");
     let sync: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| !mt.is_async).collect();
     let asyncs: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| mt.is_async).collect();
@@ -127,23 +146,32 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     writeln!(out, "{I}    impl {host} {{");
     if m.events.is_empty() {
         writeln!(out, "{I}        /// Creates (or replaces) the JS host now; otherwise the first call creates it.");
-        writeln!(out, "{I}        pub fn install() -> Self {{ install(JsValue::UNDEFINED); Self }}");
+        writeln!(out, "{I}        pub fn install() -> ::core::result::Result<Self, nativeview_abi::NvModStatus> {{ install(JsValue::UNDEFINED).map(|()| Self) }}");
     } else {
         writeln!(out, "{I}        /// Creates (or replaces) the JS host with `sink` receiving its events.");
-        writeln!(out, "{I}        pub fn install(sink: nativeview_abi::NvDirectEventSink) -> Self {{ install_events(sink); Self }}");
+        writeln!(out, "{I}        pub fn install(sink: nativeview_abi::NvDirectEventSink) -> ::core::result::Result<Self, nativeview_abi::NvModStatus> {{ install(JsValue::from(Nv{pascal}Events {{ sink }})).map(|()| Self) }}");
     }
     writeln!(out, "{I}    }}");
     writeln!(out);
     let surf_teardown = |out: &mut CodeWriter| {
-        writeln!(out, "{I}        fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{ let _ = {module}::with(|h| h.js_on_surface_teardown(surface.to_u64())); }}");
+        writeln!(out, "{I}        fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) {{");
+        writeln!(out, "{I}            ::nativeview_hybrid_web::cancel_owner(surface.to_u64());");
+        writeln!(out, "{I}            let _ = with(|h| h.js_on_surface_teardown(surface.to_u64()));");
+        writeln!(out, "{I}        }}");
     };
     if !sync.is_empty() {
         writeln!(out, "{I}    impl $($spec)::+::{pascal}Backend for {host} {{");
         for method in &sync {
             let sig = method_sig(m, method, spec);
             let ret = rust_owned_type_with_prefix(&method.return_type, "$($spec)::+::");
+            let (conv, err_map) = result_conv(method, spec);
+            let status_err = if is_string_err(method) { "::std::format!(\"{_s:?}\")" } else { "_s" };
             writeln!(out, "{I}        fn {}(&self{}) -> {ret} {{", sig.rust_name, sig.trait_params.iter().map(|p| format!(", {p}")).collect::<String>());
-            writeln!(out, "{I}            {module}::with(|h| h.js_{}({})){}", sig.rust_name, sig.call_args.join(", "), sync_chain(method, spec));
+            writeln!(out, "{I}            match with(|h| h.js_{}({})) {{", sig.rust_name, sig.call_args.join(", "));
+            writeln!(out, "{I}                ::core::result::Result::Err(_s) => ::core::result::Result::Err({status_err}),");
+            writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Err(_e)) => ::core::result::Result::Err({err_map}),");
+            writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Ok(_v)) => ({conv}).map_err(|_s| {status_err}),");
+            writeln!(out, "{I}            }}");
             writeln!(out, "{I}        }}");
         }
         if m.surface_scoped {
@@ -155,11 +183,13 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     if asyncs.is_empty() {
         return;
     }
+    let owner = if m.surface_scoped { "surface.to_u64()" } else { "0" };
     writeln!(out, "{I}    impl $($spec)::+::{pascal}AsyncBackend for {host} {{");
     for method in &asyncs {
         let sig = method_sig(m, method, spec);
         let ret = rust_owned_type_with_prefix(&method.return_type, "$($spec)::+::");
-        let (from, err_map) = async_result(method, spec);
+        let (conv, err_map) = result_conv(method, spec);
+        let status_err = if is_string_err(method) { "::std::format!(\"{_s:?}\")" } else { "_s" };
         let mut args = sig.call_args.clone();
         args.push("_id as f64".to_owned());
         writeln!(
@@ -169,20 +199,18 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
             sig.trait_params.iter().map(|p| format!(", {p}")).collect::<String>()
         );
         writeln!(out, "{I}            let _id = ::nativeview_hybrid_web::next_request_id();");
-        writeln!(out, "{I}            let _started = {module}::with(|h| h.js_{}({}));", sig.rust_name, args.join(", "));
-        let ok_map = if matches!(&method.return_type, HybridType::Result { err, .. } if **err == HybridType::String) {
-            format!("{from}.map_err(|_s| ::std::format!(\"{{_s:?}}\"))")
-        } else {
-            from
-        };
+        writeln!(out, "{I}            let _started = match with(|h| h.js_{}({})) {{", sig.rust_name, args.join(", "));
+        writeln!(out, "{I}                ::core::result::Result::Ok(_r) => _r,");
+        writeln!(out, "{I}                ::core::result::Result::Err(_s) => {{ on_done(::core::result::Result::Err({status_err})); return ::core::option::Option::None; }}");
+        writeln!(out, "{I}            }};");
         writeln!(
             out,
-            "{I}            ::nativeview_hybrid_web::settle(_id, _started, move |_r| on_done(_r.map_err(|_e| {err_map}).and_then(|_v| {ok_map})))"
+            "{I}            ::nativeview_hybrid_web::settle(_id, {owner}, _started, move |_r| on_done(match _r {{ ::core::result::Result::Err(_e) => ::core::result::Result::Err({err_map}), ::core::result::Result::Ok(_v) => ({conv}).map_err(|_s| {status_err}) }}))"
         );
         writeln!(out, "{I}        }}");
     }
     writeln!(out, "{I}        fn cancel(&self, request_id: u64) {{");
-    writeln!(out, "{I}            if ::nativeview_hybrid_web::cancel(request_id) {{ let _ = {module}::with(|h| h.js_cancel(request_id as f64)); }}");
+    writeln!(out, "{I}            if ::nativeview_hybrid_web::cancel(request_id) {{ let _ = with(|h| h.js_cancel(request_id as f64)); }}");
     writeln!(out, "{I}        }}");
     if m.surface_scoped && sync.is_empty() {
         surf_teardown(out);

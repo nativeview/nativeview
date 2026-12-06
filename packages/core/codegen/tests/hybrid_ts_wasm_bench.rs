@@ -23,6 +23,7 @@ struct BenchRow {
     ns_per_call: f64,
     bytes_per_call: f64,
     wasm_allocs_per_call: f64,
+    rust_allocs_per_call: f64,
     gcs: u64,
 }
 
@@ -100,6 +101,7 @@ fn parse_rows(json: &str) -> Vec<BenchRow> {
             ns_per_call: field(obj, "nsPerCall").parse().expect("nsPerCall"),
             bytes_per_call: field(obj, "bytesPerCall").parse().expect("bytesPerCall"),
             wasm_allocs_per_call: field(obj, "wasmAllocsPerCall").parse().expect("wasmAllocsPerCall"),
+            rust_allocs_per_call: field(obj, "rustAllocsPerCall").parse().expect("rustAllocsPerCall"),
             gcs: field(obj, "gcs").parse().expect("gcs"),
         })
         .collect()
@@ -112,12 +114,12 @@ fn hybrid_ts_wasm_bench() {
         return;
     };
     let rows = run(&dir, &hook, "1", "");
-    println!("| case | ns/call | JS B/call | nv_hybrid_alloc/call | GCs in window |");
-    println!("|---|---:|---:|---:|---:|");
+    println!("| case | ns/call (median of 5) | JS B/call | nv_hybrid_alloc/call | Rust allocs/call | GCs in window |");
+    println!("|---|---:|---:|---:|---:|---:|");
     for r in &rows {
         println!(
-            "| {} | {:.1} | {:.0} | {:.2} | {} |",
-            r.name, r.ns_per_call, r.bytes_per_call, r.wasm_allocs_per_call, r.gcs
+            "| {} | {:.1} | {:.0} | {:.2} | {:.2} | {} |",
+            r.name, r.ns_per_call, r.bytes_per_call, r.wasm_allocs_per_call, r.rust_allocs_per_call, r.gcs
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -125,11 +127,13 @@ fn hybrid_ts_wasm_bench() {
 
 /// The per-call budget a `DirectWasmClient` crossing may spend, in JS heap + `ArrayBuffer` bytes
 /// and `nv_hybrid_alloc` calls (arguments beyond the 64 KiB scratch spill once).
-fn rust_case_budget(name: &str) -> (f64, f64) {
+fn rust_case_budget(name: &str, payload: f64) -> (f64, f64) {
     let spills = matches!(name, "rust/str_in/utf8/65536" | "rust/bytes_in/1048576");
     let allocs = if spills { 1.0 } else { 0.0 };
     let js_bytes = match name {
-        n if n.starts_with("rust/str_out/") || n.starts_with("rust/bytes_out/") => f64::INFINITY,
+        // The result itself (UTF-16 or Latin-1 string, or a byte copy) plus a constant.
+        n if n.starts_with("rust/str_out/") => 2.0 * payload + 1024.0,
+        n if n.starts_with("rust/bytes_out/") => payload + 1024.0,
         // A spilled string also encodes its remainder from a `substring`.
         _ if spills => 1024.0,
         // `encodeInto`'s `{ read, written }` result plus its destination `subarray`.
@@ -151,7 +155,8 @@ fn direct_wasm_client_calls_stay_within_allocation_budget() {
     let rows = run(&dir, &hook, "0.02", "rust/");
     assert!(rows.len() > 20, "every rust case ran");
     for r in &rows {
-        let (js_budget, alloc_budget) = rust_case_budget(&r.name);
+        let (js_budget, alloc_budget) = rust_case_budget(&r.name, payload_of(&r.name));
+        assert_eq!(r.gcs, 0, "{}: a GC ran inside the measured window; the budget would be meaningless", r.name);
         assert!(
             r.wasm_allocs_per_call <= alloc_budget,
             "{}: {} nv_hybrid_alloc per call (budget {alloc_budget})",
@@ -159,11 +164,17 @@ fn direct_wasm_client_calls_stay_within_allocation_budget() {
             r.wasm_allocs_per_call
         );
         assert!(
-            r.gcs > 0 || r.bytes_per_call <= js_budget,
+            r.bytes_per_call <= js_budget,
             "{}: {:.0} JS bytes per call (budget {js_budget})",
             r.name,
             r.bytes_per_call
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Payload bytes of a case from its name (`…/<utf-16 units or bytes>`), `0` for scalar cases.
+fn payload_of(name: &str) -> f64 {
+    let n: f64 = name.rsplit('/').next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
+    if name.contains("/utf8/") { 3.0 * n } else { n }
 }

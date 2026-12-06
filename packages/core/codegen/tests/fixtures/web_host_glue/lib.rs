@@ -7,6 +7,9 @@ use wasm_bindgen::prelude::*;
 
 nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, "/clipboard_host.js");
 nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, "/system_env_host.js");
+glue_fixture::export_probe_web_host!(glue_fixture::spec, "/fixture_host.js");
+glue_fixture::export_faulty_web_host!(glue_fixture::spec, "/fixture_host.js");
+glue_fixture::export_batcher_web_host!(glue_fixture::spec, "/fixture_host.js");
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -74,7 +77,7 @@ unsafe extern "C" fn record(
 
 #[wasm_bindgen]
 pub fn env_install() {
-    WebSystemEnvHost::install(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) });
+    WebSystemEnvHost::install(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }).expect("install system-env host");
 }
 
 #[wasm_bindgen]
@@ -127,4 +130,51 @@ pub fn flat_theme_loop(n: u32) -> u32 {
             out[4] == 0x1122_3344
         })
         .count() as u32
+}
+
+// ---- review hardening: bytes kept by JS, surface events, f32, strict returns, throwing factory ----
+
+fn surface() -> nativeview_abi::SurfaceToken {
+    nativeview_abi::SurfaceToken::new(nativeview_abi::SurfaceId::ROOT, 3)
+}
+
+/// The host keeps the bytes; Rust then overwrites its buffer: the kept copy must be unchanged.
+#[wasm_bindgen]
+pub fn probe_keep_then_overwrite() -> String {
+    use glue_fixture::ProbeBackend;
+    let mut buf = vec![1u8, 2, 3, 4];
+    let host = WebProbeHost::install(NvDirectEventSink { sink_ctx: core::ptr::null_mut(), emit_fn: Some(record) }).expect("install probe host");
+    host.keep_bytes(surface(), &buf).expect("keep_bytes");
+    buf.iter_mut().for_each(|b| *b = 0);
+    drop(buf);
+    let _churn: Vec<Vec<u8>> = (0..64).map(|i| vec![0xAA; 1024 + i]).collect();
+    format!("{:?}", host.kept_sum(surface()))
+}
+
+#[wasm_bindgen]
+pub fn probe_volume(v: f32) -> String {
+    format!("{:?}", glue_fixture::ProbeBackend::volume(&WebProbeHost, surface(), v))
+}
+
+#[wasm_bindgen]
+pub fn probe_returns() -> String {
+    use glue_fixture::ProbeBackend;
+    let h = WebProbeHost;
+    format!("{:?}|{:?}|{:?}|{:?}", h.count(surface()), h.label(surface()), h.maybe(surface()), h.flag(surface()))
+}
+
+#[wasm_bindgen]
+pub fn faulty_ping() -> String {
+    format!("{:?}", glue_fixture::FaultyBackend::ping(&WebFaultyHost))
+}
+
+#[wasm_bindgen]
+pub fn batch_total() -> String {
+    use glue_fixture::BatcherBackend;
+    let mut b = glue_fixture::BatcherBatch::new();
+    b.add(2);
+    b.add(40);
+    let bytes = b.batch_bytes().expect("batch bytes").to_vec();
+    let run = WebBatcherHost.execute_batch(&bytes);
+    format!("{run:?}|{:?}", WebBatcherHost.total())
 }

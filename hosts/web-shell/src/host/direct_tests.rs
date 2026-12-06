@@ -17,7 +17,7 @@ mod suite {
 
     #[test]
     fn web_host_services_discard_pending_for_owner_preserves_sibling_owners() {
-        let clip = Arc::new(WebClipboard::headless());
+        let clip = Arc::new(WebClipboard::default());
         let env = Arc::new(WebSystemEnv::with_initial(
             ThemeSnapshot::default(),
             LocaleSnapshot::default(),
@@ -56,8 +56,8 @@ mod suite {
         use nativeview_abi::{LocalAsyncTable, NvModStatus};
         use nativeview_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
 
-        let clip = Arc::new(WebClipboard::headless());
-        clip.set_shadow_text(Some("reentrant-payload".to_owned()));
+        let clip = Arc::new(WebClipboard::default());
+        clip.set_text(Some("reentrant-payload".to_owned()));
         let env = Arc::new(WebSystemEnv::with_initial(
             ThemeSnapshot::default(),
             LocaleSnapshot::default(),
@@ -122,7 +122,7 @@ mod suite {
             counter.fetch_add(1, Ordering::Relaxed);
         }
 
-        let clip = Arc::new(WebClipboard::headless());
+        let clip = Arc::new(WebClipboard::default());
         let env_svc = Arc::new(WebSystemEnv::with_initial(
             ThemeSnapshot::default(),
             LocaleSnapshot::default(),
@@ -225,7 +225,7 @@ mod suite {
         let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(20), 8);
         let services_a = WebHostServices::headless_for_surface(
             surf_a,
-            Arc::new(WebClipboard::new()),
+            Arc::new(WebClipboard::default()),
             Arc::new(WebSystemEnv::new()),
         );
         assert_eq!(services_a.direct_env().surface, surf_a);

@@ -218,7 +218,7 @@ impl DocsHost {
         let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::new());
         let typed_events = Arc::new(TypedEventBus::new());
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(nativeview_clipboard_web::WebClipboard::new()))
+            .set::<dyn ClipboardBackend>(Arc::new(nativeview_clipboard_web::WebClipboard::default()))
             .set::<dyn SystemEnvBackend>(Arc::clone(&web_env) as _)
             .build();
         let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events));

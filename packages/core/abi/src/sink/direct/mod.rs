@@ -12,6 +12,7 @@ use nativeview_codec::{CodecError, TransportError};
 pub(super) mod async_call;
 pub(super) mod client;
 pub(super) mod event;
+pub(super) mod handle;
 
 use super::{BytesSinkError, SurfaceToken as NvSurfaceToken};
 use crate::ffi::NvAppHandle;

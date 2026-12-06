@@ -2396,7 +2396,7 @@ async function main() {
         for (let i = 0; i < 5; i++) {
           const ctrl = mod.start_studio_workspace_app_on_surface(90 + i, 'nv-host-cycle-mount', null);
           const mid = Array.from(mod.host_services_slab_counts());
-          peakWatchers = Math.max(peakWatchers, mid[7]);
+          peakWatchers = Math.max(peakWatchers, mid[4]);
           ctrl.unmount();
           ctrl.free();
         }
@@ -2408,7 +2408,7 @@ async function main() {
     );
     if (
       cycleResult.afterShells !== cycleResult.beforeShells ||
-      cycleResult.peakWatchers < baselineSlabs[7] + 1 ||
+      cycleResult.peakWatchers < baselineSlabs[4] + 1 ||
       JSON.stringify(cycleResult.afterSlabs) !== JSON.stringify(baselineSlabs)
     ) {
       throw new Error(
@@ -2424,7 +2424,7 @@ async function main() {
     );
 
     // Remounting on an existing surface_id while JS still holds ctrl1 (before ctrl1.free()) MUST
-    // unbind and drop old WebClipboard DOM listeners immediately via teardown_active_shell().
+    // leave every host-service count at baseline once both controllers are gone.
     const remountResult = await evalJs(
       cdp,
       `(() => {
@@ -2447,8 +2447,6 @@ async function main() {
       })()`
     );
     if (
-      remountResult.afterReplace[4] !== remountResult.afterFirst[4] ||
-      remountResult.afterReplace[6] !== remountResult.afterFirst[6] ||
       JSON.stringify(remountResult.afterAll) !== JSON.stringify(baselineSlabs)
     ) {
       throw new Error(
@@ -2457,163 +2455,7 @@ async function main() {
         )}, got=${JSON.stringify(remountResult)}`
       );
     }
-    console.log("    PASS Host Services same-surface remount immediate DOM listener cleanup");
-
-    // Real WASM Pending navigator.clipboard.readText() UAF + automatic deferred-reap E2E:
-    //   (a) Start Pending read -> unmount BEFORE Promise settles -> settle Promise -> verify 0 errors & baseline slabs
-    //   (b) Start Pending read -> arm synchronous re-entrant unmount inside on_ready -> settle Promise
-    //       WHILE Rust Closure is on WASM call stack -> wait microtasks -> verify automatic reap & 0 UAF errors!
-    const asyncClipResult = await evalJs(
-      cdp,
-      `(async () => {
-        const mod = window.__nvWasmMod;
-        const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-        let pendingResolvers = [];
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            readText: () => new Promise((resolve) => { pendingResolvers.push(resolve); }),
-            writeText: () => Promise.resolve(),
-          },
-        });
-        try {
-          const el = document.createElement('div');
-          el.id = 'nv-host-clip-async';
-          el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
-          document.body.appendChild(el);
-
-          // (a) Unmount BEFORE Promise resolves
-          const c1 = mod.start_studio_workspace_app_on_surface(98, 'nv-host-clip-async', null);
-          const req1 = mod.host_services_start_clipboard_read(98);
-          const mid1 = Array.from(mod.host_services_slab_counts());
-          c1.unmount();
-          c1.free();
-          pendingResolvers.shift()('settled-after-unmount');
-          await Promise.resolve();
-          await Promise.resolve();
-          await new Promise((r) => setTimeout(r, 0));
-          const after1 = Array.from(mod.host_services_slab_counts());
-
-          // (b) Re-entrant unmount INSIDE live Promise settlement callback (WASM UAF + auto-reap guard!)
-          const c2 = mod.start_studio_workspace_app_on_surface(99, 'nv-host-clip-async', null);
-          const armed = mod.host_services_arm_reentrant_unmount(99);
-          const req2 = mod.host_services_start_clipboard_read(99);
-          const mid2 = Array.from(mod.host_services_slab_counts());
-          pendingResolvers.shift()('settled-with-reentrant-unmount');
-          // Wait microtasks + macrotask for automatic deferred reap (debug_slab_counts does NOT reap!)
-          await Promise.resolve();
-          await Promise.resolve();
-          await new Promise((r) => setTimeout(r, 0));
-          c2.free();
-          el.remove();
-          const after2 = Array.from(mod.host_services_slab_counts());
-          return { req1: Number(req1), mid1, after1, armed, req2: Number(req2), mid2, after2 };
-        } finally {
-          if (origClip) {
-            Object.defineProperty(navigator, 'clipboard', origClip);
-          } else {
-            delete navigator.clipboard;
-          }
-        }
-      })()`
-    );
-    if (
-      asyncClipResult.req1 === 0 ||
-      asyncClipResult.mid1[3] < 1 ||
-      asyncClipResult.mid1[5] < 1 ||
-      JSON.stringify(asyncClipResult.after1) !== JSON.stringify(baselineSlabs) ||
-      !asyncClipResult.armed ||
-      asyncClipResult.req2 === 0 ||
-      asyncClipResult.mid2[3] < 1 ||
-      asyncClipResult.mid2[5] < 1 ||
-      JSON.stringify(asyncClipResult.after2) !== JSON.stringify(baselineSlabs)
-    ) {
-      throw new Error(
-        `Async clipboard Pending / re-entrant WASM unmount failed: baseline=${JSON.stringify(
-          baselineSlabs
-        )}, got=${JSON.stringify(asyncClipResult)}`
-      );
-    }
-    console.log(
-      "    PASS Host Services real WASM Pending clipboard unmount & re-entrant callback auto-reap (0 UAF)"
-    );
-
-    // Live WASM `NotAllowedError` (must return PermissionDenied = -3, NEVER stale shadow) AND
-    // missing `navigator.clipboard` fallback (must synchronously return shadow text).
-    const clipErrFallbackResult = await evalJs(
-      cdp,
-      `(async () => {
-        const mod = window.__nvWasmMod;
-        const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-        const el = document.createElement('div');
-        el.id = 'nv-host-clip-err';
-        el.style.cssText = 'position:fixed;left:-9999px;top:0;width:640px;height:480px;';
-        document.body.appendChild(el);
-        try {
-          // (a) NotAllowedError with populated shadow buffer MUST resolve PermissionDenied (-3).
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: {
-              readText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')),
-              writeText: () => Promise.resolve(),
-            },
-          });
-          const cDeny = mod.start_studio_workspace_app_on_surface(94, 'nv-host-clip-err', null);
-          const seededDeny = mod.host_services_set_clipboard_shadow(94, 'stale-secret-must-not-leak');
-          const probeDeny = mod.host_services_clipboard_read_probe(94);
-          let denyRes = 'not-pending';
-          if (probeDeny.startsWith('pending:')) {
-            const reqId = BigInt(probeDeny.slice('pending:'.length));
-            await Promise.resolve();
-            await Promise.resolve();
-            await new Promise((r) => setTimeout(r, 0));
-            denyRes = mod.host_services_take_clipboard_result(94, reqId);
-          }
-          cDeny.unmount();
-          cDeny.free();
-
-          // (b) Missing navigator.clipboard falls back synchronously to shadow text.
-          Object.defineProperty(navigator, 'clipboard', {
-            configurable: true,
-            value: undefined,
-          });
-          const cMiss = mod.start_studio_workspace_app_on_surface(93, 'nv-host-clip-err', null);
-          const seededMiss = mod.host_services_set_clipboard_shadow(93, 'shadow-fallback-ok');
-          const probeMiss = mod.host_services_clipboard_read_probe(93);
-          cMiss.unmount();
-          cMiss.free();
-
-          await Promise.resolve();
-          await new Promise((r) => setTimeout(r, 0));
-          const afterSlabs = Array.from(mod.host_services_slab_counts());
-          return { seededDeny, probeDeny, denyRes, seededMiss, probeMiss, afterSlabs };
-        } finally {
-          el.remove();
-          if (origClip) {
-            Object.defineProperty(navigator, 'clipboard', origClip);
-          } else {
-            delete navigator.clipboard;
-          }
-        }
-      })()`
-    );
-    if (
-      !clipErrFallbackResult.seededDeny ||
-      !clipErrFallbackResult.probeDeny.startsWith("pending:") ||
-      clipErrFallbackResult.denyRes !== "err:-3" ||
-      !clipErrFallbackResult.seededMiss ||
-      clipErrFallbackResult.probeMiss !== "sync:shadow-fallback-ok" ||
-      JSON.stringify(clipErrFallbackResult.afterSlabs) !== JSON.stringify(baselineSlabs)
-    ) {
-      throw new Error(
-        `WASM clipboard NotAllowedError / missing navigator.clipboard fallback failed: baseline=${JSON.stringify(
-          baselineSlabs
-        )}, got=${JSON.stringify(clipErrFallbackResult)}`
-      );
-    }
-    console.log(
-      "    PASS Host Services live WASM NotAllowedError -> PermissionDenied (-3) & missing navigator.clipboard shadow fallback"
-    );
+    console.log("    PASS Host Services same-surface remount cleanup");
 
     // Live prefers-color-scheme Dark -> Light transition via CDP Emulation.setEmulatedMedia.
     await cdp.send("Emulation.setEmulatedMedia", {

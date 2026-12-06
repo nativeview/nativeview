@@ -18,7 +18,7 @@
  * revalidated against `memory.buffer` identity, which changes whenever `memory.grow` runs.
  */
 import type { HybridWasmExports } from './hybrid_runtime.ts';
-import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
+import { UTF8_DECODER } from './utf8.ts';
 import { WireReader, WireWriter } from './wire_codec.ts';
 import { DirectError, ModStatus } from './direct_hybrid.ts';
 
@@ -56,6 +56,10 @@ export class DirectWasmHost {
   private shared = false;
   private readonly reader = new WireReader(new Uint8Array(0));
   private readonly wireWriter = new WireWriter(256);
+  /** True from `writer()` until its bytes are staged; a nested encode gets a fresh writer. */
+  private writerBusy = false;
+  /** Sink calls that named a frame no longer open (a misbehaving export), for diagnostics. */
+  staleSinkCalls = 0;
 
   private scratchBase = 0;
   private scratchEnd = 0;
@@ -154,6 +158,7 @@ export class DirectWasmHost {
   release(mark: number): void {
     const spills = Math.floor(mark / SPILL_SHIFT);
     this.top = mark - spills * SPILL_SHIFT;
+    if (this.top === this.scratchBase) this.writerBusy = false;
     while (this.spillPtr.length > spills) {
       this.exports().nv_hybrid_free(this.spillPtr.pop()!, this.spillLen.pop()!);
     }
@@ -184,7 +189,7 @@ export class DirectWasmHost {
 
   /** Strict UTF-8 `s` in linear memory; returns its address, `len` holds its byte length. */
   str(s: string): number {
-    requireWellFormed(s);
+    if (!s.isWellFormed()) throw new DirectError(ModStatus.InvalidArg, 'string argument holds a lone surrogate');
     const units = s.length;
     if (units === 0) {
       this.len = 0;
@@ -215,8 +220,14 @@ export class DirectWasmHost {
     return ptr;
   }
 
-  /** `b` in linear memory: borrowed when it already views this memory, else copied once. */
+  /**
+   * `b` in linear memory: copied once, or passed by pointer when it already views this memory
+   * (borrowed input: Rust reads it during the call only, and the caller must not resize or
+   * overwrite that region before the call returns).
+   */
   bytes(b: Uint8Array): number {
+    if (this.writerBusy && this.wireWriter.owns(b)) this.writerBusy = false;
+    if ('detached' in b.buffer && b.buffer.detached) throw new DirectError(ModStatus.InvalidArg, 'bytes argument views a detached buffer');
     const n = b.byteLength;
     this.len = n;
     if (n === 0) return 0;
@@ -229,6 +240,8 @@ export class DirectWasmHost {
 
   /** The shared argument writer, cleared (encode, then pass `bytes(writer.asView())`). */
   writer(): WireWriter {
+    if (this.writerBusy) return new WireWriter(64);
+    this.writerBusy = true;
     this.wireWriter.clear();
     return this.wireWriter;
   }
@@ -335,7 +348,10 @@ export class DirectWasmHost {
   private deliver(id: number, ptr: number, len: number): void {
     if ((id & FRAME_SINK_BIT) === 0) return;
     const f = (id & ~FRAME_SINK_BIT) >>> 1;
-    if (f >= this.depth) return;
+    if (f >= this.depth) {
+      this.staleSinkCalls += 1;
+      return;
+    }
     const isErr = (id & 1) === 1;
     try {
       const calls = isErr ? this.errCalls : this.okCalls;
@@ -380,4 +396,23 @@ export class DirectWasmHost {
   removeAsync(id: number): void {
     this.asyncSinks.delete(id >>> 0);
   }
+}
+
+/** Per-call options of generated async client methods. */
+export interface DirectCallOptions {
+  /** Aborting cancels the pending call (its Rust `<method>_cancel`) and rejects with `Cancelled`. */
+  signal?: AbortSignal;
+}
+
+const NO_UNWATCH = (): void => {};
+
+/** Runs `fn` once when `signal` aborts; returns the unsubscribe function. */
+export function onAbort(signal: AbortSignal | undefined, fn: () => void): () => void {
+  if (signal === undefined) return NO_UNWATCH;
+  if (signal.aborted) {
+    queueMicrotask(fn);
+    return NO_UNWATCH;
+  }
+  signal.addEventListener('abort', fn, { once: true });
+  return () => signal.removeEventListener('abort', fn);
 }

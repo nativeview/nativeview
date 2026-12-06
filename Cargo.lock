@@ -3217,8 +3217,8 @@ dependencies = [
  "nativeview-abi",
  "nativeview-clipboard",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-test-support",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -5124,6 +5124,7 @@ dependencies = [
  "nativeview-haptics-web",
  "nativeview-host-services",
  "nativeview-http-web",
+ "nativeview-hybrid-web",
  "nativeview-image",
  "nativeview-image-web",
  "nativeview-inspector-web",

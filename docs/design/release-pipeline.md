@@ -312,6 +312,14 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 
 ## 6. Channel 3 — npm (`@nativeview/*`, OIDC Trusted Publishing)
 
+**Module packages (Web/WASM modules, ADR-017 / ADR-018):** an `impl = "host"` module's package
+(`@nativeview/clipboard`, …) ships the generated host-implementer types (`Hybrid<Cap>Host`,
+`Hybrid<Cap>Events`, `Create<Cap>Host`) plus the module's checked browser host
+`web/js/host.js` (`create<Cap>Host`, export `./host`), the same file the Rust web leaf ships as a
+`wasm-bindgen` snippet, so JS embedders can install it. An `impl = "rust"` module's package ships
+`<Pascal>DirectWasmClient` over `@nativeview/host`'s `DirectWasmHost`. No package ships a
+wire-transport client: that path is deleted.
+
 ### 6.1 Live Repository Audit Findings (Fixed in W3)
 
 1. **Monorepo-relative import & TS compilation (`dist/`):**

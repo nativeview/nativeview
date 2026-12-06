@@ -40,6 +40,7 @@ pub fn next_request_id() -> u64 {
 /// call is pending (for [`cancel`]), `None` when `done` already ran.
 pub fn settle(
     request_id: u64,
+    owner: u64,
     started: Result<JsValue, JsValue>,
     done: impl FnOnce(Result<JsValue, JsValue>) + 'static,
 ) -> Option<u64> {
@@ -49,7 +50,7 @@ pub fn settle(
             None
         }
         Ok(value) => {
-            PENDING.with(|p| p.borrow_mut().insert(request_id, Box::new(done)));
+            PENDING.with(|p| p.borrow_mut().insert(request_id, owner, Box::new(done)));
             COMPLETER.with(|c| nv_hybrid_web_settle(&value, request_id as f64, c));
             Some(request_id)
         }
@@ -67,6 +68,16 @@ pub fn cancel(request_id: u64) -> bool {
         }
         None => false,
     }
+}
+
+/// Completes every request of `owner` (a surface token) with `Cancelled`; returns how many.
+pub fn cancel_owner(owner: u64) -> usize {
+    let done = PENDING.with(|p| p.borrow_mut().take_owner(owner));
+    let n = done.len();
+    for d in done {
+        d(Err(error(NvModStatus::Cancelled, "surface torn down")));
+    }
+    n
 }
 
 /// Requests whose JS result has not settled yet.

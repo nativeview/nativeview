@@ -82,6 +82,7 @@ pub use direct::client::{
     direct_call_string_err_status, AsyncRouteSlot, DirectAsyncRoute, DirectClientCore,
     DirectHostOps,
 };
+pub use direct::handle::{DirectHandle, HandleGuard};
 pub use direct::event::{
     decode_event, decode_opt_raw_bytes_event, decode_raw_str_event, emit_encoded_event, emit_event,
     emit_opt_raw_event, DirectEvent,

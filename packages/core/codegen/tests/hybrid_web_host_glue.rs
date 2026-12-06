@@ -1,11 +1,13 @@
 //! End-to-end test of generated `export_<snake>_web_host!` bindings (ADR-018): a `wasm32` cdylib
 //! (`fixtures/web_host_glue/lib.rs`) binds the real clipboard spec to the shipped
-//! `packages/modules/clipboard/web/js/clipboard_host.js` and the system-env spec (structs, enums,
+//! `packages/modules/clipboard/web/js/host.js` and the system-env spec (structs, enums,
 //! events) to a mock host, runs through `wasm-bindgen --target web`, and is driven on Node with a
 //! mocked `navigator.clipboard` / `window` (`fixtures/web_host_glue/driver.mjs`): sync calls, thrown
 //! `{ code }` errors, NUL rejection, the DOM paste listener, async settle / reject / cancel through
 //! the shared token table, struct + enum marshaling in both directions with range validation, and
-//! events into a recording `NvDirectEventSink`.
+//! events into a recording `NvDirectEventSink`; plus the `glue_fixture` spec (`fixtures/web_host_glue/
+//! spec.rs`): bytes a host keeps are a copy, surface-scoped events, `f32`, wrong-typed returns are
+//! `Codec`, a throwing factory is a status, and a `#[batchable]` host executes per op.
 
 mod common;
 
@@ -15,6 +17,8 @@ use std::process::Command;
 const LIB_RS: &str = include_str!("fixtures/web_host_glue/lib.rs");
 const SYSTEM_ENV_HOST_JS: &str = include_str!("fixtures/web_host_glue/system_env_host.js");
 const DRIVER_MJS: &str = include_str!("fixtures/web_host_glue/driver.mjs");
+const FIXTURE_SPEC_RS: &str = include_str!("fixtures/web_host_glue/spec.rs");
+const FIXTURE_HOST_JS: &str = include_str!("fixtures/web_host_glue/fixture_host.js");
 
 fn run(cmd: &mut Command, what: &str) {
     let out = cmd.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
@@ -45,7 +49,8 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
              nativeview-clipboard = {{ path = \"{}\", default-features = false }}\n\
              nativeview-system-env = {{ path = \"{}\", default-features = false }}\n\
              nativeview-hybrid-web = {{ path = \"{}\" }}\n\
-             wasm-bindgen = \"=0.2.130\"\n\n[workspace]\n",
+             glue-fixture = {{ path = \"fixture\" }}\n\
+             wasm-bindgen = \"=0.2.130\"\n\n[workspace]\nmembers = [\"fixture\"]\n",
             path("packages/core/abi"),
             path("packages/modules/clipboard"),
             path("packages/modules/system-env"),
@@ -55,8 +60,21 @@ fn generated_web_host_glue_runs_clipboard_and_system_env_on_node() {
     .expect("write Cargo.toml");
     std::fs::copy(root.join("Cargo.lock"), dir.join("Cargo.lock")).expect("copy Cargo.lock");
     std::fs::write(dir.join("src/lib.rs"), LIB_RS).expect("write lib.rs");
+    std::fs::create_dir_all(dir.join("fixture/src")).expect("create fixture crate");
+    std::fs::write(
+        dir.join("fixture/Cargo.toml"),
+        format!(
+            "[package]\nname = \"glue-fixture\"\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n\
+             nativeview-abi = {{ path = \"{}\" }}\nnativeview-hybrid-macros = {{ path = \"{}\" }}\n",
+            path("packages/core/abi"),
+            path("packages/core/hybrid-macros"),
+        ),
+    )
+    .expect("write fixture Cargo.toml");
+    std::fs::write(dir.join("fixture/src/lib.rs"), FIXTURE_SPEC_RS).expect("write fixture spec");
+    std::fs::write(dir.join("fixture_host.js"), FIXTURE_HOST_JS).expect("write fixture host");
     std::fs::copy(
-        root.join("packages/modules/clipboard/web/js/clipboard_host.js"),
+        root.join("packages/modules/clipboard/web/js/host.js"),
         dir.join("clipboard_host.js"),
     )
     .expect("copy clipboard_host.js");

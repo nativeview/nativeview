@@ -1,6 +1,6 @@
 //! `wasm32` runtime shared by every generated `export_<module>_web_host!` binding (ADR-018): an
 //! `impl = "host"` hybrid module whose browser implementation is a JS object (`Hybrid<Cap>Host`,
-//! `packages/modules/<cap>/web/js/<cap>_host.js`) reached through `wasm-bindgen` structural
+//! `packages/modules/<cap>/web/js/host.js`) reached through `wasm-bindgen` structural
 //! externs.
 //!
 //! - **Errors**: a JS host signals failure by throwing an object whose numeric `code` is a
@@ -18,6 +18,10 @@ pub mod marshal;
 pub mod table;
 
 #[cfg(target_arch = "wasm32")]
-pub use async_table::{cancel, next_request_id, pending_count, settle};
+pub use async_table::{cancel, cancel_owner, next_request_id, pending_count, settle};
+/// Re-exported so generated bindings need no direct dependency (`#[wasm_bindgen(wasm_bindgen = …)]`).
+pub use nativeview_abi;
+#[cfg(target_arch = "wasm32")]
+pub use wasm_bindgen;
 #[cfg(target_arch = "wasm32")]
 pub use marshal::{message_of, status_object, status_of};

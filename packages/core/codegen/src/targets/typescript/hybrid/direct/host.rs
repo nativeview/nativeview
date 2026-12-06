@@ -22,7 +22,13 @@ pub(crate) fn ts_direct_method_sig(
         .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
         .collect();
     let ok_ty = ts_ok_type(m, imports);
-    let ret = if m.is_async && async_promise { format!("Promise<{ok_ty}>") } else { ok_ty };
+    let mut params = params;
+    let ret = if m.is_async && async_promise {
+        params.push("nvCallOptions?: _nv.DirectCallOptions".to_owned());
+        format!("Promise<{ok_ty}>")
+    } else {
+        ok_ty
+    };
     format!("{mname}({}): {ret}", params.join(", "))
 }
 
@@ -43,7 +49,7 @@ pub(crate) fn emit_ts_web_host_interface(
 ) {
     let pascal = to_pascal_case(&m.name);
     let surface = if m.surface_scoped { "surface: bigint, " } else { "" };
-    writeln!(out, "/** Browser host of `{pascal}`: implemented by `web/js/<cap>_host.js`, called by the generated Rust glue. */");
+    writeln!(out, "/** Browser host of `{pascal}`: implemented by `web/js/host.js`, called by the generated Rust glue. */");
     writeln!(out, "export interface Hybrid{pascal}Host {{");
     for method in &m.methods {
         let mut params: Vec<String> = method
@@ -63,6 +69,8 @@ pub(crate) fn emit_ts_web_host_interface(
     if m.methods.iter().any(|mt| mt.is_async) {
         writeln!(out, "  cancel?(requestId: number): void;");
     }
+    writeln!(out, "  /** Called when `Web<Cap>Host::install` replaces this host. */");
+    writeln!(out, "  dispose?(): void;");
     if m.surface_scoped {
         writeln!(out, "  onSurfaceTeardown?(surface: bigint): void;");
     }
@@ -79,7 +87,7 @@ pub(crate) fn emit_ts_web_host_interface(
                 .iter()
                 .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
                 .collect();
-            writeln!(out, "  {}({}): number;", to_camel_case(&ev.name), params.join(", "));
+            writeln!(out, "  {}({surface}{}): number;", to_camel_case(&ev.name), params.join(", "));
         }
         writeln!(out, "}}");
         writeln!(out);

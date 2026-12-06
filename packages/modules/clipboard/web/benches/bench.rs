@@ -11,13 +11,13 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
     use nativeview_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
-    use nativeview_clipboard::{box_clipboard_host_ops, DirectClipboardClient};
-    use nativeview_clipboard_web::WebClipboard;
+    use nativeview_clipboard::DirectClipboardClient;
+    use nativeview_clipboard_web::{web_clipboard_host_ops, WebClipboard};
 
     fn bench_web_clipboard(c: &mut Criterion) {
-        let clip = Arc::new(WebClipboard::headless());
-        clip.set_shadow_text(Some("benchmark-payload".into()));
-        let ops = box_clipboard_host_ops(clip);
+        let clip = Arc::new(WebClipboard::default());
+        clip.set_text(Some("benchmark-payload".into()));
+        let ops = web_clipboard_host_ops(clip);
         let direct = DirectClipboardClient::from_owned_ops(&ops, SurfaceToken::NULL)
             .expect("valid clipboard host ops");
         c.bench_function("clipboard_web_has_text_direct", |b| {

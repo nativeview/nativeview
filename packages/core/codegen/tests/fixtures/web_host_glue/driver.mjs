@@ -49,6 +49,23 @@ ok(m.env_theme() === 'Err(Codec)', 'bad enum -> Codec: ' + m.env_theme());
 env.setTheme({ colorScheme: 1, contrast: 0, reducedMotion: false, reducedTransparency: false, accentRgba: -1, fontScaleX1000: 0, scaleFactorX100: 0 });
 ok(m.env_theme() === 'Err(Codec)', 'u32 range -> Codec');
 console.log(m.take_log().join('\n'));
+// ---- review hardening ----
+ok(m.probe_keep_then_overwrite() === 'Ok(10)', 'host-kept bytes are a copy: ' + m.probe_keep_then_overwrite());
+ok(m.probe_volume(0.1) === 'Ok(0.1)', 'f32 0.1 round-trips: ' + m.probe_volume(0.1));
+ok(m.probe_returns() === 'Ok(7)|Ok("ok")|Ok(None)|Ok(true)', 'well-typed returns: ' + m.probe_returns());
+const probe = globalThis.__nvProbe;
+probe.ret = { count: 300, label: 42, maybe: '1', flag: Promise.resolve(true) };
+ok(m.probe_returns() === 'Err(Codec)|Err(Codec)|Err(Codec)|Err(Codec)', 'wrong-typed returns are Codec: ' + m.probe_returns());
+probe.ret = { count: undefined, label: 'a\uD800b', maybe: 3.5, flag: 1 };
+ok(m.probe_returns() === 'Err(Codec)|Err(Codec)|Err(Codec)|Err(Codec)', 'undefined / lone surrogate / fraction / 1 are Codec: ' + m.probe_returns());
+probe.ret = {};
+ok(probe.events.changed(5n, 9) === 0, 'surface-scoped event delivered');
+ok(probe.events.changed(5n, -1) === probe.status.Codec, 'event arg validated');
+ok(m.faulty_ping() === 'Err(Unsupported)', 'throwing factory -> its code, no unwind: ' + m.faulty_ping());
+ok(m.batch_total() === 'Ok(())|Ok(42)', 'batchable host executes per op: ' + m.batch_total());
+const evLog = m.take_log().join('|');
+ok(evLog.includes('event 1'), 'surface event recorded: ' + evLog);
+
 globalThis.__nvLocaleFail = false;
 m.clip_write('x');
 env.setTheme({ colorScheme: 2, contrast: 1, reducedMotion: true, reducedTransparency: false, accentRgba: 0x11223344, fontScaleX1000: 1250, scaleFactorX100: 200 });

@@ -12,7 +12,7 @@ nativeview-clipboard = { workspace = true }
 nativeview-host-services = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
+nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

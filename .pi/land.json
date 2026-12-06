@@ -22,6 +22,10 @@
     },
     { "match": ["lints/ast-grep/**", "sgconfig.yml"], "run": ["ast-grep test", "ast-grep scan"] },
     {
+      "match": ["packages/modules/*/web/js/**", "packages/core/codegen/src/targets/typescript/**", "packages/core/hybrid-spec/src/rust_emit/direct/host/**", "packages/framework/hybrid-web/**"],
+      "run": ["cargo test --locked -p nativeview-codegen --test web_host_js_typecheck --test hybrid_web_host_glue"]
+    },
+    {
       "match": ["**/*.{rs,c,h,cc,cpp,hpp,m,mm,swift,kt,java,dart,ts,tsx,js,mjs,cjs}"],
       "run": ["ast-grep scan {files}"]
     },

@@ -58,7 +58,7 @@ function add(name: string, payload: number, run: () => unknown, verify: () => vo
 const sinks = new _nv.DirectWasmHost();
 const wasmBytes = readFileSync(new URL('./bench.wasm', import.meta.url));
 const { instance } = await WebAssembly.instantiate(wasmBytes, sinks.imports());
-const rawExports = instance.exports as unknown as BenchRustDirectWasmExports;
+const rawExports = instance.exports as unknown as BenchRustDirectWasmExports & { nv_bench_rust_allocs(): bigint };
 let wasmAllocs = 0;
 const rust = new BenchRustDirectWasmClient(
   {
@@ -121,6 +121,7 @@ const results: {
   nsPerCall: number;
   bytesPerCall: number;
   wasmAllocsPerCall: number;
+  rustAllocsPerCall: number;
   gcs: number;
   iters: number;
 }[] = [];
@@ -130,20 +131,29 @@ for (const c of cases) {
   const allocIters = iterations(c.payload, 64 << 20, 50, 100_000);
   for (let i = 0; i < Math.min(timeIters, 20_000); i += 1) blackhole = c.run();
 
-  gc();
-  const t0 = process.hrtime.bigint();
-  for (let i = 0; i < timeIters; i += 1) blackhole = c.run();
-  const nsPerCall = Number(process.hrtime.bigint() - t0) / timeIters;
+  // Median of 5 timed windows: one scheduler hiccup does not move the result.
+  const windows: number[] = [];
+  const perWindow = Math.max(1, Math.floor(timeIters / 5));
+  for (let w = 0; w < 5; w += 1) {
+    gc();
+    const t0 = process.hrtime.bigint();
+    for (let i = 0; i < perWindow; i += 1) blackhole = c.run();
+    windows.push(Number(process.hrtime.bigint() - t0) / perWindow);
+  }
+  windows.sort((a, b) => a - b);
+  const nsPerCall = windows[2]!;
 
   gc();
   await flushGcEntries();
   await flushGcEntries();
   const gcBefore = gcCount;
   const allocsBefore = wasmAllocs;
+  const rustBefore = rawExports.nv_bench_rust_allocs();
   const m0 = process.memoryUsage();
   for (let i = 0; i < allocIters; i += 1) blackhole = c.run();
   const m1 = process.memoryUsage();
   const wasmAllocsPerCall = (wasmAllocs - allocsBefore) / allocIters;
+  const rustAllocsPerCall = Number(rawExports.nv_bench_rust_allocs() - rustBefore) / allocIters;
   await flushGcEntries();
   await flushGcEntries();
   const bytes = m1.heapUsed - m0.heapUsed + (m1.arrayBuffers - m0.arrayBuffers);
@@ -152,6 +162,7 @@ for (const c of cases) {
     nsPerCall,
     bytesPerCall: bytes / allocIters,
     wasmAllocsPerCall,
+    rustAllocsPerCall,
     gcs: gcCount - gcBefore,
     iters: allocIters,
   });

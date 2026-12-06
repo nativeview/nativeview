@@ -81,9 +81,9 @@ pub(super) fn emit_struct_converters(out: &mut CodeWriter, name: &str, spec: &Hy
         let ident = rust_ident(&f.name);
         if let Some(conv) = slot_conv(&f.ty, spec, &format!("_n[{slots}]")) {
             let read = if f.ty == HybridType::Bool {
-                format!("n[{slots}] = o.{camel} === true ? 1 : o.{camel} === false ? 0 : (bad = 1, 0);")
+                format!("v = o.{camel}; n[{slots}] = v === true ? 1 : v === false ? 0 : (bad = 1, 0);")
             } else {
-                format!("n[{slots}] = typeof o.{camel} === 'number' ? o.{camel} : (bad = 1, 0);")
+                format!("v = o.{camel}; n[{slots}] = typeof v === 'number' ? v : (bad = 1, 0);")
             };
             reads.push(read);
             fields.push(format!("{ident}: {conv}?"));
@@ -95,13 +95,13 @@ pub(super) fn emit_struct_converters(out: &mut CodeWriter, name: &str, spec: &Hy
         }
     }
     js.push_str(&format!(
-        "export function nv_rd_{s}(o, n) {{ if (o === null || typeof o !== 'object') {{ n[{slots}] = 1; return; }} let bad = 0; {} n[{slots}] = bad; }}\n",
+        "export function nv_rd_{s}(o, n) {{ if (o === null || typeof o !== 'object') {{ n[{slots}] = 1; return; }} let bad = 0, v; {} n[{slots}] = bad; }}\n",
         reads.join(" ")
     ));
     externs.push(format!("fn nv_rd_{s}(o: &JsValue, n: &mut [f64]);"));
 
     writeln!(out);
-    writeln!(out, "{I}    #[wasm_bindgen(inline_js = \"{}\")]", js.replace('\\', "\\\\").replace('"', "\\\""));
+    writeln!(out, "{I}    #[wasm_bindgen(wasm_bindgen = ::nativeview_hybrid_web::wasm_bindgen, inline_js = \"{}\")]", js.replace('\\', "\\\\").replace('"', "\\\""));
     writeln!(out, "{I}    extern \"C\" {{");
     for e in &externs {
         writeln!(out, "{I}        {e}");

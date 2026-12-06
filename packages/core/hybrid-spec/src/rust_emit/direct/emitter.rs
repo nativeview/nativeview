@@ -187,7 +187,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
             mod_c_fn_name(&m.name, "create")
         );
         writeln!(out, "            match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| <$impl_ty as {DEFAULT}>::default())) {{");
-        writeln!(out, "                {RESULT}::Ok(_nv_v) => ::std::boxed::Box::into_raw(::std::boxed::Box::new(_nv_v)).cast(),");
+        writeln!(out, "                {RESULT}::Ok(_nv_v) => nativeview_abi::DirectHandle::into_raw(_nv_v),");
         writeln!(out, "                {RESULT}::Err(_) => ::core::ptr::null_mut(),");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
@@ -200,7 +200,7 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
         );
         writeln!(out, "            if !_nv_handle.is_null() {{");
         writeln!(out, "                let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
-        writeln!(out, "                    ::core::mem::drop(unsafe {{ ::std::boxed::Box::from_raw(_nv_handle.cast::<$impl_ty>()) }});");
+        writeln!(out, "                    unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::destroy(_nv_handle) }};");
         writeln!(out, "                }}));");
         writeln!(out, "            }}");
         writeln!(out, "        }}");
@@ -325,13 +325,14 @@ fn emit_direct_rust_export_fn(
     writeln!(out, "            let _nv_caught = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
     if !m.stateless {
         writeln!(out, "                if _nv_handle.is_null() {{ {} }}", err_ret("nativeview_abi::NvModStatus::NullHandle.as_i32()"));
+        writeln!(out, "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ {} }};", err_ret("nativeview_abi::NvModStatus::InvalidArg.as_i32()"));
     }
     if method.is_async {
         writeln!(out, "                let ::core::option::Option::Some(_nv_done_fn) = _nv_on_done else {{ return nativeview_abi::NvModStatus::InvalidArg.as_i32(); }};");
     }
     let mut call_args = Vec::new();
     if !m.stateless {
-        call_args.push("unsafe { &mut *_nv_handle.cast::<$impl_ty>() }".to_owned());
+        call_args.push("&mut *_nv_guard".to_owned());
     }
     if method.is_async {
         call_args.push("_nv_request_id".to_owned());
@@ -392,8 +393,8 @@ fn emit_direct_rust_export_fn(
         writeln!(out, "            let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
         if !m.stateless {
             writeln!(out, "                if _nv_handle.is_null() {{ return; }}");
-            writeln!(out, "                let _nv_inst = unsafe {{ &mut *_nv_handle.cast::<$impl_ty>() }};");
-            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_inst, _nv_request_id);", rust_ident(&method.name));
+            writeln!(out, "                let ::core::option::Option::Some(mut _nv_guard) = (unsafe {{ nativeview_abi::DirectHandle::<$impl_ty>::enter(_nv_handle) }}) else {{ return; }};");
+            writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(&mut *_nv_guard, _nv_request_id);", rust_ident(&method.name));
         } else {
             writeln!(out, "                <$impl_ty as $crate::{pascal}Hybrid>::{}_cancel(_nv_request_id);", rust_ident(&method.name));
         }

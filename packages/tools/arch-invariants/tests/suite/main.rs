@@ -32,5 +32,6 @@ mod tier2_maturity_invariants;
 mod top_layer_conformance_invariants;
 mod top_layer_invariants;
 mod unit_tests;
+mod web_host_invariants;
 mod web_multi_surface_invariants;
 mod widgets_guard;

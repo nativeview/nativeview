@@ -143,7 +143,7 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
     assert!(dart.contains("NativeCallable.listener"));
 
     let ts = find(".generated.ts");
-    assert!(ts.contains("onSurfaceTeardown?(surfaceToken: bigint): void;"));
+    assert!(ts.contains("onSurfaceTeardown?(surface: bigint): void;"));
 }
 
 #[test]

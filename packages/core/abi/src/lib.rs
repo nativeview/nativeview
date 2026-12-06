@@ -138,6 +138,7 @@ pub use sink::{
 pub use sink::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
 };
+pub use sink::{DirectHandle, HandleGuard};
 pub use sink::{
     batch_err_to_ffi_status,
     decode_async_opt_payload, decode_async_opt_string_err_payload, decode_async_payload,

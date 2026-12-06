@@ -3,27 +3,40 @@
  * support, and strict codec helpers). The per-instance wasm client runtime is `DirectWasmHost`
  * (`direct_wasm_host.ts`).
  */
-import { NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS, NV_DIRECT_BATCH_VERSION } from './generated/nv_abi.generated.ts';
+import {
+  NV_DIRECT_BATCH_MAX_BYTES,
+  NV_DIRECT_BATCH_MAX_OPS,
+  NV_DIRECT_BATCH_VERSION,
+  NV_MOD_STATUS,
+} from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
 import { WireCodecError, WireReader, WireWriter } from './wire_codec.ts';
 
 export const MAX_WIRE_VEC_ITEMS = 65536 as const;
 
+/** `NvModStatus` in TS naming, every value taken from the generated `NV_MOD_STATUS`. */
 export const ModStatus = {
-  Ok: 0,
-  OkNone: 1,
-  ErrMessage: -1,
-  Unsupported: -2,
-  PermissionDenied: -3,
-  InvalidArg: -4,
-  NotFound: -5,
-  Cancelled: -6,
-  IoError: -7,
-  InternalError: -8,
-  SchemaMismatch: -9,
-  NullHandle: -10,
-  Codec: -11,
+  Ok: NV_MOD_STATUS.OK,
+  OkNone: NV_MOD_STATUS.OK_NONE,
+  ErrMessage: NV_MOD_STATUS.ERR_MESSAGE,
+  Unsupported: NV_MOD_STATUS.UNSUPPORTED,
+  PermissionDenied: NV_MOD_STATUS.PERMISSION_DENIED,
+  InvalidArg: NV_MOD_STATUS.INVALID_ARG,
+  NotFound: NV_MOD_STATUS.NOT_FOUND,
+  Cancelled: NV_MOD_STATUS.CANCELLED,
+  IoError: NV_MOD_STATUS.IO_ERROR,
+  InternalError: NV_MOD_STATUS.INTERNAL_ERROR,
+  SchemaMismatch: NV_MOD_STATUS.SCHEMA_MISMATCH,
+  NullHandle: NV_MOD_STATUS.NULL_HANDLE,
+  Codec: NV_MOD_STATUS.CODEC,
 } as const;
+/** Fails to compile when the generated `NV_MOD_STATUS` gains a value `ModStatus` lacks. */
+type UncoveredModStatus = Exclude<
+  (typeof NV_MOD_STATUS)[keyof typeof NV_MOD_STATUS],
+  (typeof ModStatus)[keyof typeof ModStatus]
+>;
+const MOD_STATUS_COMPLETE: [UncoveredModStatus] extends [never] ? true : never = true;
+void MOD_STATUS_COMPLETE;
 export type ModStatus = (typeof ModStatus)[keyof typeof ModStatus];
 
 export function isValidModStatus(raw: number): raw is ModStatus {

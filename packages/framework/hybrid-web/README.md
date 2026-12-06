@@ -2,7 +2,7 @@
 
 `wasm32` runtime shared by every generated `export_<module>_web_host!` binding (ADR-018 in
 `docs/architecture.md`). An `impl = "host"` hybrid module's browser implementation is a JS object
-(`packages/modules/<cap>/web/js/<cap>_host.js`, type-checked against the generated
+(`packages/modules/<cap>/web/js/host.js`, type-checked against the generated
 `Hybrid<Cap>Host`) that Rust reaches through generated `wasm-bindgen` structural externs.
 
 - `status_of` / `message_of`: map a thrown JS value (`{ code }` with a negative `NvModStatus`) to

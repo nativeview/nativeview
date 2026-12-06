@@ -188,6 +188,13 @@ Live code changed the plan in five places:
 - **Append-only registry:** `scene_facts!` declares the enum, `ALL` and the specs from one entry list, and the identity derives from the name, so a new fact is one appended block. The runtime derives every fact in one `source` match that publishing and the drift check share (before: two matches): a borrowed live column, a scalar, or a column derived into a grow-only buffer the publisher owns.
 - **Rust reader:** `SceneReadGuard::facts()`, resolved once at acquire with the host resolvers' rules (the sixth reader; Rust hosts that own a `LaidOutScene` read it directly and need none).
 
+### 3.2c Browser leaves of `impl = "host"` modules (ADR-018)
+
+A module's web leaf reaches the browser only through its generated `export_<snake>_web_host!`
+binding over a checked `web/js/host.js` ([INV:web-host-generated-bindings]); the shared
+runtime is `packages/framework/hybrid-web` (core may not depend on `wasm-bindgen`). Backends and
+hosts never carry module browser glue.
+
 ### 3.3 Scaffolding: `nv new module`
 
 `cargo run -p nativeview-cli -- new module <cap> --leaves web,skia,apple,android,cxx,dart [--spec direct] [--ext input,paint,resource,facts,cascade]`

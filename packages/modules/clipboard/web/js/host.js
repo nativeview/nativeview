@@ -2,7 +2,7 @@
 /**
  * Browser implementation of the `Clipboard` hybrid module (`impl = "host"`), bound to Rust by the
  * generated `nativeview_clipboard::export_clipboard_web_host!` wasm-bindgen glue. Type-checked
- * against the generated `HybridClipboardHost` (`tsc --noEmit`, `[INV:web-host-js-checked]`).
+ * against the generated `HybridClipboardHost` (`web_host_js_typecheck`, [INV:web-host-generated-bindings]).
  *
  * A shadow buffer mirrors the system clipboard: synchronous reads answer from it (browsers only
  * read the clipboard asynchronously, behind a permission), and DOM `copy` / `cut` / `paste`
@@ -10,8 +10,6 @@
  */
 
 /** @typedef {import('../ts/clipboard_hybrid.generated.ts').HybridClipboardHost} HybridClipboardHost */
-/** @typedef {import('../ts/clipboard_hybrid.generated.ts').HybridClipboardEvents} HybridClipboardEvents */
-/** @typedef {import('@nativeview/host').ModStatus} ModStatus */
 /** @typedef {typeof import('@nativeview/host').ModStatus} ModStatusTable */
 
 /**
@@ -34,10 +32,22 @@ class WebClipboardHost {
     this.status = status;
     /** @type {string | null} */
     this.shadow = null;
+    /** @param {Event} e */
+    this.copyListener = (e) => this.onCopyOrCut(/** @type {ClipboardEvent} */ (e));
+    /** @param {Event} e */
+    this.pasteListener = (e) => this.onPaste(/** @type {ClipboardEvent} */ (e));
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('copy', (e) => this.onCopyOrCut(e), true);
-      window.addEventListener('cut', (e) => this.onCopyOrCut(e), true);
-      window.addEventListener('paste', (e) => this.onPaste(e), true);
+      window.addEventListener('copy', this.copyListener, true);
+      window.addEventListener('cut', this.copyListener, true);
+      window.addEventListener('paste', this.pasteListener, true);
+    }
+  }
+
+  dispose() {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('copy', this.copyListener, true);
+      window.removeEventListener('cut', this.copyListener, true);
+      window.removeEventListener('paste', this.pasteListener, true);
     }
   }
 
@@ -141,11 +151,5 @@ class WebClipboardHost {
   }
 }
 
-/**
- * @param {HybridClipboardEvents} _events
- * @param {ModStatusTable} status
- * @returns {HybridClipboardHost}
- */
-export function createClipboardHost(_events, status) {
-  return new WebClipboardHost(status);
-}
+/** @type {import('../ts/clipboard_hybrid.generated.ts').CreateClipboardHost} */
+export const createClipboardHost = (_events, status) => new WebClipboardHost(status);

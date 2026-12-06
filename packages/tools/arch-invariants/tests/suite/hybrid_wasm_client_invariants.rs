@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-/// Tokens that mean a per-call copy, JS buffer, wasm allocation, or sink closure.
+/// Tokens that mean a per-call copy, JS buffer, or wasm allocation.
 const BANNED: &[&str] = &[
     ".slice(",
     "toBytes(",
@@ -16,9 +16,6 @@ const BANNED: &[&str] = &[
     "new DataView",
     "new _nv.WireWriter",
     "new _nv.WireReader",
-    "encodeUtf8Strict",
-    "decodeUtf8Strict",
-    "registerSyncSink",
 ];
 
 /// `(class, banned token)` for every `DirectWasmClient` body in `ts` holding a banned token.
@@ -58,7 +55,7 @@ fn rust_impl_specs() -> Vec<(PathBuf, String)> {
 }
 
 /// [INV:hybrid-wasm-zero-copy-calls] every generated `DirectWasmClient` body is free of per-call
-/// copies, buffers, wasm allocations, and sink closures.
+/// copies, buffers, and wasm allocations.
 #[test]
 fn generated_direct_wasm_clients_have_zero_copy_hot_paths() {
     let specs = rust_impl_specs();

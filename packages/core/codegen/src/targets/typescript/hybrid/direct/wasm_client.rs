@@ -6,7 +6,7 @@
 //! - sink results decode inside the import into a per-call result frame (`enter` / `leave`),
 //!   with module-level wire decoders, so no closure, `Map` entry, or intermediate copy per call.
 
-use crate::naming::{to_camel_case, to_pascal_case, to_snake_case};
+use crate::naming::{to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
@@ -299,10 +299,14 @@ fn emit_method(
 
     writeln!(out, "    const _h = this.host;");
     if method.is_async {
-        emit_async_body(out, imports, &c_fn, &args, &staged, &ret, method, spec);
+        let cancel = if m.stateless {
+            format!("this.wasm.{c_fn}_cancel(_reqId)")
+        } else {
+            format!("if (this.handle !== 0) this.wasm.{c_fn}_cancel(this.handle, _reqId)")
+        };
+        emit_async_body(out, imports, &c_fn, &args, &staged, &ret, method, spec, &cancel);
         writeln!(out, "  }}");
         writeln!(out);
-        emit_cancel(out, m, method, &c_fn);
         return;
     }
     writeln!(out, "    const _m = _h.mark();");
@@ -335,18 +339,6 @@ fn emit_method(
     }
     writeln!(out, "      _h.release(_m);");
     writeln!(out, "    }}");
-    writeln!(out, "  }}");
-    writeln!(out);
-}
-
-fn emit_cancel(out: &mut CodeWriter, m: &HybridModuleSpec, method: &HybridMethodSpec, c_fn: &str) {
-    let cancel_name = format!("{}Cancel", to_camel_case(&method.name));
-    writeln!(out, "  {cancel_name}(requestId: bigint): void {{");
-    if m.stateless {
-        writeln!(out, "    this.wasm.{c_fn}_cancel(requestId);");
-    } else {
-        writeln!(out, "    if (this.handle !== 0) this.wasm.{c_fn}_cancel(this.handle, requestId);");
-    }
     writeln!(out, "  }}");
     writeln!(out);
 }
@@ -435,13 +427,18 @@ fn emit_async_body(
     ret: &DirectReturnSpec,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
+    cancel: &str,
 ) {
     let ok_ts = ts_type(ret.ok_hybrid_type(method), imports);
     writeln!(out, "    return await new Promise<{ok_ts}>((resolve, reject) => {{");
+    writeln!(out, "        const _signal = nvCallOptions?.signal;");
+    writeln!(out, "        if (_signal?.aborted) {{ reject(new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted before start')); return; }}");
     writeln!(out, "        let _settled = false;");
+    writeln!(out, "        let _unwatch = (): void => {{}};");
     writeln!(out, "        const _cbId = _h.registerAsync((_doneReqId, _st, _ptr, _len) => {{");
     writeln!(out, "          if (_settled) return;");
     writeln!(out, "          _settled = true;");
+    writeln!(out, "          _unwatch();");
     writeln!(out, "          try {{");
     writeln!(out, "            if (_doneReqId !== _reqId) {{ reject(new _nv.DirectError(_nv.ModStatus.Codec, 'async request_id mismatch')); return; }}");
     writeln!(out, "            if (_st < 0) {{");
@@ -497,6 +494,14 @@ fn emit_async_body(
     writeln!(out, "        if (_startSt !== _nv.ModStatus.Ok) {{");
     writeln!(out, "          _h.removeAsync(_cbId);");
     writeln!(out, "          if (!_settled) {{ _settled = true; reject(new _nv.DirectError(_startSt < 0 ? _startSt : _nv.ModStatus.Codec, `direct async start error ${{_startSt}}`)); }}");
+    writeln!(out, "          return;");
     writeln!(out, "        }}");
+    writeln!(out, "        if (!_settled) _unwatch = _nv.onAbort(_signal, () => {{");
+    writeln!(out, "          if (_settled) return;");
+    writeln!(out, "          _settled = true;");
+    writeln!(out, "          _h.removeAsync(_cbId);");
+    writeln!(out, "          {cancel};");
+    writeln!(out, "          reject(new _nv.DirectError(_nv.ModStatus.Cancelled, 'aborted'));");
+    writeln!(out, "        }});");
     writeln!(out, "    }});");
 }

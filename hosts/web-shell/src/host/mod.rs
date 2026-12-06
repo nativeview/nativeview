@@ -11,8 +11,8 @@ use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
 use nativeview_camera::{CameraBackend, box_camera_host_ops};
 use nativeview_camera_web::WebCamera;
-use nativeview_clipboard::{ClipboardBackend, box_clipboard_host_ops};
-use nativeview_clipboard_web::WebClipboard;
+use nativeview_clipboard::ClipboardBackend;
+use nativeview_clipboard_web::{WebClipboard, web_clipboard_host_ops};
 use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
 use nativeview_haptics::{HapticsBackend, box_haptics_host_ops};
@@ -50,7 +50,7 @@ impl WebHostServices {
         Self::new_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()))
     }
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
+        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), Arc::new(WebClipboard::default()), Arc::new(WebSystemEnv::new()))
     }
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
@@ -67,7 +67,7 @@ impl WebHostServices {
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
             Box::new(box_app_scene_backend_host_ops(Arc::clone(&app_scene))),
             Box::new(box_camera_host_ops(Arc::clone(&camera))),
-            Box::new(box_clipboard_host_ops(Arc::clone(&clipboard))),
+            Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
             Box::new(box_linking_backend_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
@@ -106,7 +106,6 @@ impl WebHostServices {
     pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> { &self.direct }
     pub(crate) fn drain_direct_into(&self, comps: &mut Vec<WebDirectCompletion>, evs: &mut Vec<WebDirectEvent>) -> usize {
         WebCamera::reap_settled_closures();
-        WebClipboard::reap_settled_closures();
         self.direct.drain_into(comps, evs)
     }
     pub fn app_scene(&self) -> &Arc<WebAppScene> { &self.app_scene }
@@ -120,7 +119,6 @@ impl WebHostServices {
     pub fn cancel_pending(&self) -> usize {
         let n = self.direct.cancel_pending() + self.registry.cancel_pending();
         self.camera.cancel_pending();
-        self.clipboard.cancel_pending();
         n
     }
     pub fn notify_surface_teardown(&self) { self.direct.notify_surface_teardown(); }
@@ -164,7 +162,6 @@ impl HostServiceProvider for WebHostServices {
     fn discard_pending(&self) -> usize {
         let n = self.direct.cancel_pending() + self.registry.discard_pending();
         self.camera.cancel_pending();
-        self.clipboard.cancel_pending();
         n
     }
     fn discard_pending_for_owner(&self, owner: u64) -> usize { self.registry.discard_pending_for_owner(owner) }
