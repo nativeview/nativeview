@@ -8,9 +8,9 @@
 // - Real `QtSecureStoreHost` (key validation, real macOS Keychain round-trip under ephemeral test service)
 // - Real `QtHapticsHost` (macOS `NSHapticFeedbackManager` / honest `Unsupported` elsewhere)
 // - Live `cdylib` (`NV_TEST_DIRECT_OS_APP_MODULE`) invoking direct host ops + clean teardown!
-#include "NvQtDirectModules.hpp"
-#include "NvQtWidget.hpp"
-#include "NvQtWidgetInternal.hpp"
+#include "../NvQtDirectModules.hpp"
+#include <nv/qt/widget.hpp>
+#include <nv/qt/widget_internal.hpp>
 #include "helpers.hpp"
 
 #include <nv/host/launch_options.hpp>

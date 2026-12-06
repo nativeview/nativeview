@@ -4,11 +4,11 @@
 // the box, or a line wider than it). Swept over strings x CSS weights x sizes x alignments x letter
 // spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
 // glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
-#include "harness.hpp"
-#import "NvAppleTextInputPlugin.h"
-#import "NvMacInputField.h"
-#import "NvMacLabelField.h"
-#import "NvAppleSupport.h"
+#include <nv/macos_shell/testing/harness.hpp>
+#import <nv/text_input/apple/plugin.h>
+#import <nv/text_input/apple/mac_input_field.h>
+#import <nv/apple/mac_label_field.h>
+#import <nv/apple/support.h>
 
 #include <algorithm>
 #include <initializer_list>

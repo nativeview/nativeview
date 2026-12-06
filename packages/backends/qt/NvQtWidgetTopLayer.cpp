@@ -9,7 +9,7 @@
 // - modal inertness: the content (and overlays below the topmost modal) is covered by the scrim,
 //   skipped by Tab, and invisible to accessibility (`kInertProperty`), never disabled; focus is
 //   trapped in the modal and restored to its opener when it closes (`host::OverlayFocusRestore`).
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 
 #include <QAccessible>
 #include <QApplication>

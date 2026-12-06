@@ -3,7 +3,7 @@
 // hibernated singleton re-presentation, outside-dismiss handling, reanchor checks, and
 // host-scoped teardown UAF safety.
 
-#include "NvAppSceneUiKit.h"
+#include <nv/app_scene/apple/uikit.h>
 #include "nv/app_scene/apple/uikit_core.h"
 
 #include <nv/app_scene/policy.h>

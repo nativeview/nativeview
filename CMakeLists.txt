@@ -173,7 +173,7 @@ if(APPLE AND NV_BUILD_BACKEND_APPLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/pack
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple" "${CMAKE_BINARY_DIR}/nv_backend_apple" ${_nv_compiled_sub_arg})
   endif()
   if(TARGET nv_backend_apple)
-    _nv_prepare_export_target(nv_backend_apple backend_apple "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/apple")
+    _nv_prepare_export_target(nv_backend_apple backend_apple "${CMAKE_INSTALL_INCLUDEDIR}")
     if(PROJECT_IS_TOP_LEVEL OR NV_INSTALL)
       list(APPEND _nv_export_targets nv_backend_apple)
     endif()
@@ -185,7 +185,7 @@ if(NV_BUILD_BACKEND_GTK AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packages/backend
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/gtk" "${CMAKE_BINARY_DIR}/nv_backend_gtk" ${_nv_compiled_sub_arg})
   endif()
   if(TARGET nv_backend_gtk)
-    _nv_prepare_export_target(nv_backend_gtk backend_gtk "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/gtk")
+    _nv_prepare_export_target(nv_backend_gtk backend_gtk "${CMAKE_INSTALL_INCLUDEDIR}")
     if(PROJECT_IS_TOP_LEVEL OR NV_INSTALL)
       list(APPEND _nv_export_targets nv_backend_gtk)
       set(NV_EXPORTED_BACKEND_GTK TRUE)
@@ -198,14 +198,14 @@ if(NV_BUILD_BACKEND_QT AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/qt" "${CMAKE_BINARY_DIR}/nv_backend_qt" ${_nv_compiled_sub_arg})
   endif()
   if(TARGET nv_backend_qt)
-    _nv_prepare_export_target(nv_backend_qt backend_qt "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/qt")
+    _nv_prepare_export_target(nv_backend_qt backend_qt "${CMAKE_INSTALL_INCLUDEDIR}")
     if(PROJECT_IS_TOP_LEVEL OR NV_INSTALL)
       list(APPEND _nv_export_targets nv_backend_qt)
       set(NV_EXPORTED_BACKEND_QT TRUE)
     endif()
   endif()
   if(TARGET nv_backend_qt_quick)
-    _nv_prepare_export_target(nv_backend_qt_quick backend_qt_quick "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/qt")
+    _nv_prepare_export_target(nv_backend_qt_quick backend_qt_quick "${CMAKE_INSTALL_INCLUDEDIR}")
     if(PROJECT_IS_TOP_LEVEL OR NV_INSTALL)
       list(APPEND _nv_export_targets nv_backend_qt_quick)
       set(NV_EXPORTED_BACKEND_QT_QUICK TRUE)
@@ -218,7 +218,7 @@ if(NV_ENABLE_EXPERIMENTAL_WINDOWS_BACKEND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/windows" "${CMAKE_BINARY_DIR}/nv_backend_windows" ${_nv_compiled_sub_arg})
   endif()
   if(TARGET nv_backend_windows)
-    _nv_prepare_export_target(nv_backend_windows backend_windows "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/windows")
+    _nv_prepare_export_target(nv_backend_windows backend_windows "${CMAKE_INSTALL_INCLUDEDIR}")
     if(PROJECT_IS_TOP_LEVEL OR NV_INSTALL)
       list(APPEND _nv_export_targets nv_backend_windows)
     endif()
@@ -283,26 +283,18 @@ if(NV_INSTALL)
     endif()
   endforeach()
 
-  # Installed backend public headers.
+  # Installed backend public headers (`include/nv/<backend>/`).
   if("nv_backend_apple" IN_LIST _nv_export_targets)
-    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple/"
-      DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/apple"
-      FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
-      PATTERN "Sources" EXCLUDE
-      PATTERN "Tests" EXCLUDE
+    install(DIRECTORY
+      "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple/include/"
+      "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple/Sources/NativeViewAppleCore/include/"
+      DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
     )
-    if(IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple/Sources/NativeViewAppleCore/include")
-      install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/apple/Sources/NativeViewAppleCore/include/"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/apple"
-      )
-    endif()
   endif()
   foreach(_be gtk qt windows)
     if("nv_backend_${_be}" IN_LIST _nv_export_targets)
-      install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/${_be}/"
-        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nv/backends/${_be}"
-        FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp"
-        PATTERN "tests" EXCLUDE
+      install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/packages/backends/${_be}/include/"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
       )
     endif()
   endforeach()

@@ -1,4 +1,4 @@
-#import "NvAppleWebView.h"
+#import <nv/webview/apple/view.h>
 
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
 

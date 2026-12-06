@@ -48,7 +48,7 @@ if(NOT TARGET nv_backend_apple)
   )
 
   target_include_directories(nv_backend_apple PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${_nv_apple_core_dir}/include"
   )
   target_compile_options(nv_backend_apple PRIVATE -fobjc-arc -Wall -Wextra -Werror)

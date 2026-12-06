@@ -5,7 +5,7 @@
 // modal is hidden from accessibility (`is_inert`), unpickable (`pick` stops at the barrier) and
 // skipped by Tab; focus moves into the modal and back to its opener on close
 // (`host::OverlayFocusRestore`).
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <nv/host/top_layer_scene.hpp>
 

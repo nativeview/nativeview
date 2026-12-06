@@ -2,7 +2,7 @@
 // state on all OSes + Win32 native `EDIT` / IME / UIA child-HWND management on Windows).
 #pragma once
 
-#include "NvWinVisualTree.hpp"
+#include <nv/windows/visual_tree.hpp>
 
 #include <nv/text_input/state.hpp>
 

@@ -11,7 +11,7 @@
 
 #include <nv/host/scene_reader.hpp>
 #include <nv/svg/windows/adaptive_card.hpp>
-#include <native_fixture.hpp>
+#include <nv/svg/testing/native_fixture.hpp>
 
 namespace {
 

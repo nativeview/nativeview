@@ -36,7 +36,7 @@ optional = true
 subdir = "toggle/apple"
 target = "nv::toggle_apple"
 raw_targets = ["nv_toggle_apple"]
-header = "\"NvAppleTogglePlugin.h\""
+header = "<nv/toggle/apple/plugin.h>"
 objc = true
 factory = "nv::toggle::apple::make_toggle_paint_component"
 

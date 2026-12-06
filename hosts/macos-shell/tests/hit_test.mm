@@ -8,8 +8,8 @@
 //   hits the parent, and the same child under `overflow: hidden` is clipped from hit-testing.
 #import <AppKit/AppKit.h>
 
-#import "NvAppleComponentHost.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/host/nv02_writer.hpp>
 

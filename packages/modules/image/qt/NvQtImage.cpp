@@ -1,8 +1,8 @@
 // `nv.image` Qt 6 `PaintComponent` plugin (Qt Widgets + Qt Quick) and `NvQtImageCache`.
 #include <nv/image/qt/paint_component.hpp>
 
-#include "NvQtHost.hpp"
-#include "NvQtPaint.hpp"
+#include <nv/qt/host.hpp>
+#include <nv/qt/paint.hpp>
 
 #include <nv/assets/file.hpp>
 #include <nv/host/clock.hpp>

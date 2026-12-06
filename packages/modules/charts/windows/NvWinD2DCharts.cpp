@@ -8,7 +8,7 @@
 #include <vector>
 
 #if defined(_WIN32)
-#include <NvWinD2DClipGuard.hpp>
+#include <nv/windows/d2d_clip_guard.hpp>
 #include <dwrite.h>
 #include <nv/host/utf16.hpp>
 #endif

@@ -1,4 +1,4 @@
-#import "NvAppleChartsPlugin.h"
+#import <nv/charts/apple/plugin.h>
 #import "NvAppleChartsRenderer.h"
 
 #include <array>

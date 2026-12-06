@@ -311,7 +311,7 @@ template <typename ShadowNodeT> class ConcreteComponentDescriptor {};
         .arg(format!("-I{}", stubs_react.display()))
         .arg(format!("-I{}", stubs_fabric.display()))
         .arg(format!("-I{}", root.join("hosts/ios-shell").display()))
-        .arg(format!("-I{}", root.join("packages/backends/apple").display()))
+        .arg(format!("-I{}", root.join("packages/backends/apple/include").display()))
         .arg(format!(
             "-I{}",
             root.join("packages/core/host-cxx/include").display()

@@ -1,4 +1,4 @@
-#include "NvClipboardGtk.hpp"
+#include <nv/clipboard/gtk/host.hpp>
 
 #include <nv/clipboard/host_helpers.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>

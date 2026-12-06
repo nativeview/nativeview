@@ -3,7 +3,7 @@
 // diagnostics, and `WinNativeChildHook` placement of every view on its node frame.
 #include <nv/native_component/windows/core.hpp>
 
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 #if defined(_WIN32)
 #include <windows.h>

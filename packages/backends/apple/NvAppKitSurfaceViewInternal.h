@@ -1,6 +1,6 @@
 #pragma once
 
-#import "NvAppKitSurfaceView.h"
+#import <nv/apple/appkit_surface_view.h>
 
 #include <cstdint>
 #include <unordered_map>

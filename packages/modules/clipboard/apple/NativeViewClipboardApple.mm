@@ -1,4 +1,4 @@
-#include "NativeViewClipboardApple.h"
+#include <nv/clipboard/apple/host.h>
 
 #include <nv/clipboard/apple/core.h>
 

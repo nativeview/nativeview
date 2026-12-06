@@ -2,7 +2,7 @@
 // values, heading levels, press actions, change events), images (data URL, inline bytes, file
 // URL, invalid, LRU cache hits, fit, tint), box visuals (border, radius, opacity, outer / inset
 // shadows), inherited typography, visibility, z-index restacking, rounded clipping, and removal.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

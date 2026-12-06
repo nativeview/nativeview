@@ -1,6 +1,6 @@
 /* Canonical Win32 + portable C11 app-scene OS core.
  * Strictly C11 (`/std:c11` MSVC `/W4 /WX` + MinGW `-std=gnu11 -Wall -Wextra -Werror` clean). */
-#include "shell_core.h"
+#include <nv/app_scene/windows/shell_core.h>
 
 #include <nv/os_modules/win_display_layout.h>
 

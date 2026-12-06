@@ -17,7 +17,7 @@ let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)), .define("NDEBUG", .when(configuration: .release)),
 ]
 let hostHeaderPaths = [
-  ".", "nv-host/include", "nv-host/public-headers", "nv-host/apple", "nv-host/apple/Sources/NativeViewAppleCore/include",
+  ".", "nv-host/include", "nv-host/public-headers", "nv-host/apple/include", "nv-host/apple/Sources/NativeViewAppleCore/include",
 ]
 let appleCSettings: [CSetting] = hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc"])]
 let appleCxxSettings: [CXXSetting] = cxxSettings + hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc", "-Wno-nullability-extension"])]

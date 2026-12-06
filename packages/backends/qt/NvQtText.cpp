@@ -1,6 +1,6 @@
-#include "NvQtText.hpp"
+#include <nv/qt/text.hpp>
 
-#include "NvQtPaint.hpp"
+#include <nv/qt/paint.hpp>
 
 #include <nv/host/font_family.hpp>
 #include <nv/host/runtime_session.hpp>

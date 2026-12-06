@@ -1,4 +1,4 @@
-#import "NativeViewSecureStoreApple.h"
+#import <nv/secure_store/apple/host.h>
 
 #include "nv/secure_store/apple/core.h"
 

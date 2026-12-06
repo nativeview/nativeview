@@ -12,13 +12,13 @@
 // - `TextInput` parity: decoupled `read_only` vs `disabled`, `ControlledText` echo suppression +
 //   `A -> B -> A` race + IME `Composition*` + blur composition end.
 #import <AppKit/AppKit.h>
-#import "NvAppleCanvasPlugin.h"
-#import "NvAppleComponentHost.h"
-#import "NvApplePaintHostView.h"
-#import "NvMacLabelField.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/canvas/apple/plugin.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/paint_host_view.h>
+#import <nv/apple/mac_label_field.h>
+#import <nv/macos_shell/component_view.h>
 
-#include "NvAppleDemoApp.hpp"
+#include <nv/apple/demo_app.hpp>
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/canvas/draw_list_encoder.hpp>

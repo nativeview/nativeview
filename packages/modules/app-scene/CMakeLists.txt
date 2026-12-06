@@ -16,10 +16,7 @@ else()
     apple/NativeViewAppSceneApple.mm
     apple/NvAppSceneAppleOps.mm
   )
-  set(_nv_app_scene_apple_inc
-    apple/Sources/NativeViewAppSceneAppleCore/include
-    apple/Sources/NativeViewAppSceneAppleCore
-  )
+  set(_nv_app_scene_apple_inc apple/Sources/NativeViewAppSceneAppleCore/include)
 endif()
 
 nv_define_os_module(

@@ -2,7 +2,7 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#import "NvAppleImageCache.h"
+#import <nv/image/apple/cache.h>
 #import "nv/image/apple/core.h"
 
 #include <algorithm>

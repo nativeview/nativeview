@@ -1,4 +1,4 @@
-#import "NvAppleGaugePlugin.h"
+#import <nv/gauge/apple/plugin.h>
 
 #import <CoreText/CoreText.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>

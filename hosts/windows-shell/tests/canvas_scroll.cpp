@@ -5,11 +5,11 @@
 // headless window manager.
 #include "helpers.hpp"
 
-#include "NvWinDirectModules.hpp"
-#include "NvWinWindowManager.hpp"
+#include "../NvWinDirectModules.hpp"
+#include <nv/windows/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 #include <nv/os_modules/win_display_layout.h>
-#include <windows/shell_core.h>
+#include <nv/app_scene/windows/shell_core.h>
 
 #include <cmath>
 

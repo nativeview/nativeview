@@ -5,7 +5,7 @@
 //   outer: Shadow(shape, sigma, color)                        DESTINATION_OUT box (never under the box)
 //   inset: Flood(color) DESTINATION_OUT Shadow(hole, sigma)   DESTINATION_IN  padding box
 // A blur of 0 skips the Shadow effect (the shape is recorded in its color, or is the hole as is).
-#include "NvWinD2DInternal.hpp"
+#include <nv/windows/d2d_internal.hpp>
 
 #include <d2d1effects.h>
 

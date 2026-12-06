@@ -1,7 +1,7 @@
 #import "NvAppKitSurfaceViewInternal.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleNodePress.h"
-#import "NvMacLabelField.h"
+#import <nv/apple/component_host.h>
+#import <nv/apple/node_press.h>
+#import <nv/apple/mac_label_field.h>
 
 #include <nv/generated/nv_tables.generated.h>
 

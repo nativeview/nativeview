@@ -1,4 +1,4 @@
-#import "NvAppleVideoPlayerView.h"
+#import <nv/video/apple/player_view.h>
 
 #if !TARGET_OS_WATCH
 

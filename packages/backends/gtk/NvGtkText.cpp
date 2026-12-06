@@ -1,6 +1,6 @@
 // Pango paragraph text for `NvGtkHost`: the runtime's paragraph measurer / hit-tester and the
 // attributed `PangoAttrList` the labels paint with, plus scene resource lookup during a sync.
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <algorithm>
 #include <cmath>

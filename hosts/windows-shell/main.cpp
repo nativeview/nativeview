@@ -1,9 +1,9 @@
 // nv-windows-shell: runs an NV app (built-in counter demo, a shared `AppModule` cdylib, or a
 // paired `nv dev` server) in native Win32 + Direct2D windows/flyouts via `AppScene`.
 #include "NvWinDirectModules.hpp"
-#include "NvWinHostWindow.hpp"
+#include <nv/windows/host_window.hpp>
 #include "NvWinShellHooks.hpp"
-#include "NvWinWindowManager.hpp"
+#include <nv/windows/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
 #include <nv/host/demo_counter_app.hpp>

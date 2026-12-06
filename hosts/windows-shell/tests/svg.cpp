@@ -7,7 +7,7 @@
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/svg/svg.hpp>
-#include <native_fixture.hpp>
+#include <nv/svg/testing/native_fixture.hpp>
 
 #include <vector>
 

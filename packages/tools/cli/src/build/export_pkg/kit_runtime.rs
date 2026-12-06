@@ -364,6 +364,13 @@ pub(crate) fn format_kit_runtime_plan(
     out
 }
 
+/// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
+const MACOS_ONLY_APPLE_BACKEND_FILES: &[&str] =
+    &["NvAppKitSurfaceView", "NvMacLabelField", "appkit_surface_view", "mac_label_field"];
+/// Apple backend headers (`nv/apple/<name>`) the iOS component view header exposes: the nitro
+/// SwiftPM kit publishes them under `public-headers/nv/apple/`.
+const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
+
 /// Stages shared Apple/C++/Swift host sources into `<kit_dir>/ios/nv-host/` (gitignored).
 fn stage_kit_apple_host(
     sdk_root: &Path,
@@ -380,15 +387,10 @@ fn stage_kit_apple_host(
         if p.is_dir() {
             return !matches!(name, "Tests" | "tests" | ".build" | "build");
         }
-        if name.starts_with("NvAppKitSurfaceView")
-            || name.starts_with("NvMacInputField")
-            || name.starts_with("NvMacLabelField")
-        {
+        if MACOS_ONLY_APPLE_BACKEND_FILES.iter().any(|p| name.starts_with(p)) {
             return false;
         }
-        if nitro_swiftpm
-            && matches!(name, "NvAppleComponentViewBase.h" | "NvUiKitSurfaceView.h")
-        {
+        if nitro_swiftpm && PUBLIC_APPLE_BACKEND_HEADERS.contains(&name) {
             return false;
         }
         matches!(p.extension().and_then(|e| e.to_str()), Some("h" | "hpp" | "m" | "mm"))
@@ -400,14 +402,12 @@ fn stage_kit_apple_host(
             &sdk_root.join("hosts/ios-shell/RCTNvComponentView.h"),
             &pub_headers.join("RCTNvComponentView.h"),
         )?;
-        copy_file_ensuring_parent(
-            &sdk_root.join("packages/backends/apple/NvUiKitSurfaceView.h"),
-            &pub_headers.join("NvUiKitSurfaceView.h"),
-        )?;
-        copy_file_ensuring_parent(
-            &sdk_root.join("packages/backends/apple/NvAppleComponentViewBase.h"),
-            &pub_headers.join("NvAppleComponentViewBase.h"),
-        )?;
+        for h in PUBLIC_APPLE_BACKEND_HEADERS {
+            copy_file_ensuring_parent(
+                &sdk_root.join("packages/backends/apple/include/nv/apple").join(h),
+                &pub_headers.join("nv/apple").join(h),
+            )?;
+        }
         copy_file_ensuring_parent(
             &sdk_root.join("hosts/ios-shell/RCTNvComponentView.mm"),
             &ios_host.join("ios-shell/RCTNvComponentView.mm"),

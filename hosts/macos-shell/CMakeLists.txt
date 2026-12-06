@@ -32,7 +32,7 @@ add_executable(nv_macos_shell
   NvMacWindowManager.mm
   RCTNvMacComponentView.mm
 )
-target_include_directories(nv_macos_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(nv_macos_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(nv_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_shell PRIVATE
   nv::backend_apple
@@ -47,7 +47,9 @@ add_library(nv_test_macos_shell STATIC
   NvMacWindowManager.mm
   RCTNvMacComponentView.mm
 )
-target_include_directories(nv_test_macos_shell PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(nv_test_macos_shell PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/include")
 target_compile_options(nv_test_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_test_macos_shell PUBLIC
   nv::backend_apple
@@ -59,7 +61,7 @@ foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
   add_library(nv_test_dylib_${_name} SHARED tests/dylib_fixtures.cpp)
   target_compile_definitions(nv_test_dylib_${_name} PRIVATE NV_FIXTURE_${_fixture}=1)
   target_include_directories(nv_test_dylib_${_name} PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/host-cxx/include" ${NV_APPLE_BACKEND_DIR})
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/host-cxx/include" "${NV_APPLE_BACKEND_DIR}/include")
   target_compile_options(nv_test_dylib_${_name} PRIVATE -Wall -Wextra -Werror)
   add_dependencies(nv_test_dylib_${_name} nv_runtime)  # generated headers
 endforeach()
@@ -171,14 +173,12 @@ add_executable(nv_apple_text_input_plugin_test
   "${NV_MODULES_DIR}/text-input/apple/Tests/lifecycle.mm"
 )
 target_compile_options(nv_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_include_directories(nv_apple_text_input_plugin_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(nv_apple_text_input_plugin_test PRIVATE nv::text_input_apple nv_test_macos_shell)
 add_test(NAME apple_text_input_plugin_test COMMAND nv_apple_text_input_plugin_test)
 
 add_executable(nv_apple_native_component_test
   "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_include_directories(nv_apple_native_component_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(nv_apple_native_component_test PRIVATE nv::native_component_apple nv_test_macos_shell)
 add_test(NAME apple_native_component_test COMMAND nv_apple_native_component_test)
 

@@ -31,7 +31,6 @@ set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
 target_compile_definitions(nv_ios_shell PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
 )
-target_include_directories(nv_ios_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nv_ios_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_ios_shell PRIVATE nv::backend_apple)
 if(NV_ENABLE_OS_MODULES)

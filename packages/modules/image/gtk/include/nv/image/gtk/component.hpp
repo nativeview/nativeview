@@ -2,7 +2,7 @@
 // backed by `nv_image_cache_*` C ABI).
 #pragma once
 
-#include <NvGtkComponent.hpp>
+#include <nv/gtk/component.hpp>
 
 #include <nv/image/source.hpp>
 #include <nv/image/paint_state.hpp>

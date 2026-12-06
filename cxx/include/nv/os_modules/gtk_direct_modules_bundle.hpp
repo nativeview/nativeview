@@ -3,26 +3,26 @@
 #pragma once
 
 #if defined(__APPLE__)
-#include <apple/NativeViewClipboardApple.h>
-#include <apple/NativeViewFilesystemApple.h>
-#include <apple/NativeViewHapticsApple.h>
-#include <apple/NativeViewLinkingApple.h>
-#include <apple/NativeViewSecureStoreApple.h>
-#include <apple/NativeViewSystemEnvApple.h>
+#include <nv/clipboard/apple/host.h>
+#include <nv/filesystem/apple/host.h>
+#include <nv/haptics/apple/host.h>
+#include <nv/linking/apple/host.h>
+#include <nv/secure_store/apple/host.h>
+#include <nv/system_env/apple/host.h>
 #include <optional>
 #include <string>
 #include <utility>
 #else
-#include <gtk/NvClipboardGtk.hpp>
-#include <gtk/NvFilesystemGtk.hpp>
-#include <gtk/NvSystemEnvGtk.hpp>
-#include <linux/NvLinkingLinux.hpp>
-#include <linux/NvSecureStoreLinux.hpp>
+#include <nv/clipboard/gtk/host.hpp>
+#include <nv/filesystem/gtk/host.hpp>
+#include <nv/system_env/gtk/host.hpp>
+#include <nv/linking/linux/host.hpp>
+#include <nv/secure_store/linux/host.hpp>
 #include <nv/haptics/unsupported_haptics_host.hpp>
 #endif
 
-#include <gtk/NvAppSceneGtk.hpp>
-#include <gtk/NvDesktopMenuGtk.hpp>
+#include <nv/app_scene/gtk/host.hpp>
+#include <nv/desktop_menu/gtk/host.hpp>
 #include <nv_host_modules.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/os_modules/direct_module_bundle.hpp>

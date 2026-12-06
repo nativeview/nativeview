@@ -7,8 +7,8 @@
 // - a rename remounts through the subtag (old view released, new factory creates);
 // - a factory registered after host start serves nodes mounted afterwards; removal releases.
 
-#import "NvAppleNativeComponent.h"
-#import "harness.hpp"
+#import <nv/native_component/apple/plugin.h>
+#import <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/host/xxh64.hpp>
 #include <nv/native_component/nv_native_component_policy.generated.h>

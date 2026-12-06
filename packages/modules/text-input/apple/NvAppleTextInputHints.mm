@@ -1,4 +1,4 @@
-#import "NvAppleTextInputHints.h"
+#import <nv/text_input/apple/hints.h>
 
 #include <nv/text_input/hints.hpp>
 

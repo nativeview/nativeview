@@ -1,4 +1,4 @@
-#import "NativeViewHapticsApple.h"
+#import <nv/haptics/apple/host.h>
 
 #include "nv/haptics/apple/core.h"
 

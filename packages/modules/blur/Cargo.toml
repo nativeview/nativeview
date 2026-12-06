@@ -30,6 +30,6 @@ optional = true
 subdir = "blur/apple"
 target = "nv::blur_apple"
 raw_targets = ["nv_blur_apple"]
-header = "\"NvAppleBlurSurfaceView.h\""
+header = "<nv/blur/apple/surface_view.h>"
 objc = true
 factory = "nv::blur::apple::make_blur_table_plugin"

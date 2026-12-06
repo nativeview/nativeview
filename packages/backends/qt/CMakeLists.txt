@@ -12,12 +12,12 @@ if(NOT TARGET nv_backend_qt)
     NvQtSemantics.cpp
     NvQtShadow.cpp
     NvQtText.cpp
-    NvQtWidget.hpp
+    include/nv/qt/widget.hpp
     NvQtWidget.cpp
     NvQtCustomWidgets.cpp
     NvQtWidgetReconciler.cpp
     NvQtWidgetTopLayer.cpp
-    NvQtWindowManager.hpp
+    include/nv/qt/window_manager.hpp
     NvQtWindowManager.cpp
   )
   add_library(nv::backend_qt ALIAS nv_backend_qt)
@@ -27,7 +27,7 @@ if(NOT TARGET nv_backend_qt)
     CXX_STANDARD_REQUIRED ON
     AUTOMOC ON
   )
-  target_include_directories(nv_backend_qt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nv_backend_qt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
   nv_set_desktop_warnings(nv_backend_qt QT_MSVC)
   target_link_libraries(nv_backend_qt PUBLIC
     nv::host_cxx
@@ -40,7 +40,7 @@ endif()
 # Qt Quick backend (`NvQtQuickItem`, QML `import Nv 1.0` / `NvSurface`): optional with Quick/Qml.
 if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nv_backend_qt_quick)
   add_library(nv_backend_qt_quick STATIC
-    NvQtQuickItem.hpp
+    include/nv/qt/quick_item.hpp
     NvQtQuickItem.cpp
     NvQtQuickInput.cpp
     NvQtQuickAccessible.cpp
@@ -55,7 +55,6 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml AND NOT TARGET nv_backend_qt_quick)
     CXX_STANDARD_REQUIRED ON
     AUTOMOC ON
   )
-  target_include_directories(nv_backend_qt_quick PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
   nv_set_desktop_warnings(nv_backend_qt_quick QT_MSVC)
   target_link_libraries(nv_backend_qt_quick PUBLIC
     nv::backend_qt

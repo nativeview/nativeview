@@ -1,4 +1,4 @@
-#include "NvClipboardWin.hpp"
+#include <nv/clipboard/windows/host.hpp>
 
 #include "core.h"
 

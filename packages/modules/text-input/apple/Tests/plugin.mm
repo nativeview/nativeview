@@ -9,10 +9,10 @@
 //   strict prefix deletion, silent IME end on update), `max_length` clamping, submit guards
 //   (suppressed during IME and when `read_only`/`disabled`), focus/blur lifecycle, and detach cleanup.
 
-#import "NvAppleTextInputHints.h"
-#import "NvAppleTextInputPlugin.h"
-#import "NvMacInputField.h"
-#import "harness.hpp"
+#import <nv/text_input/apple/hints.h>
+#import <nv/text_input/apple/plugin.h>
+#import <nv/text_input/apple/mac_input_field.h>
+#import <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/text_input/nv_text_input_tables.generated.h>
 

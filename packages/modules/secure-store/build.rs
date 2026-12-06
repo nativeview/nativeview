@@ -32,8 +32,8 @@ fn main() {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
         source: "linux/core.c",
-        header: "linux/core.h",
-        include_dir: "linux",
+        header: "linux/include/nv/secure_store/linux/core.h",
+        include_dir: "linux/include",
         extra_includes: &[],
         defines: &[
             ("NV_SECURE_STORE_LINUX_HAS_GIO", "1"),

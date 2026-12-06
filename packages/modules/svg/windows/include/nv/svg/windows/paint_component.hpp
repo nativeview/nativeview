@@ -1,7 +1,7 @@
 // `nv.svg` Windows `PaintComponent` plugin + Direct2D geometry cache/renderer.
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 
 #include <cstdint>
 #include <memory>

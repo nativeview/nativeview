@@ -40,7 +40,7 @@ subdir = "video/apple"
 guard_target = "nv::video_view_apple"
 target = "nv::video_view_apple"
 raw_targets = ["nv_video_apple", "nv_video_view_apple"]
-include = "\"NativeViewVideoApple.h\""
+include = "<nv/video/apple/host.h>"
 members = "  nv::video::apple::AppleVideoHost video_;\n  nv::hybrid::VideoHostRegistration video_reg_{video_};\n"
 register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 activate = "    video_.setEventSink(sink);\n"
@@ -54,6 +54,6 @@ optional = true
 subdir = "video/apple"
 target = "nv::video_view_apple"
 raw_targets = ["nv_video_apple", "nv_video_view_apple"]
-header = "\"NvAppleVideoPlayerView.h\""
+header = "<nv/video/apple/player_view.h>"
 objc = true
 factory = "nv::video::apple::make_video_table_plugin"

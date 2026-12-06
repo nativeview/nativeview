@@ -15,7 +15,7 @@ shared `packages/backends/apple` backend (`nv::backend_apple`) realizes its zero
 2. **Multi-window manager (`NvMacWindowManager`)**: one runtime surface per window, modal blocking,
    close vetoes, cascading close.
 3. **Runnable desktop host (`main.mm`)**: `--dylib <path>` (Tier-2 reload keeps state), the built-in
-   demo app (`packages/backends/apple/NvAppleDemoApp.hpp`), and `--pair-connect <nv://pair?...> [--pair-token]`.
+   demo app (`packages/backends/apple/include/nv/apple/demo_app.hpp`), and `--pair-connect <nv://pair?...> [--pair-token]`.
    Persisted instant boot waits on runtime-owned `Frame0File` / `StateFile` slots (BACKLOG).
 
 ## Build & Test

@@ -4,13 +4,13 @@
 
 #import "RCTNvComponentView.h"
 
-#include "NvAppSceneUiKit.h"
-#include "NativeViewClipboardApple.h"
-#include "NativeViewFilesystemApple.h"
-#include "NativeViewHapticsApple.h"
-#include "NativeViewLinkingApple.h"
-#include "NativeViewSecureStoreApple.h"
-#include "NativeViewSystemEnvApple.h"
+#include <nv/app_scene/apple/uikit.h>
+#include <nv/clipboard/apple/host.h>
+#include <nv/filesystem/apple/host.h>
+#include <nv/haptics/apple/host.h>
+#include <nv/linking/apple/host.h>
+#include <nv/secure_store/apple/host.h>
+#include <nv/system_env/apple/host.h>
 #include <nv_host_modules.generated.h>
 
 #include <atomic>

@@ -7,11 +7,11 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_cxx_abi_target(NAME svg INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 # Shared cross-host fixture (`native_paint.svgpic` + `.expect`) and its pixel checker, for host
-# suites that render it natively (`#include <native_fixture.hpp>`).
+# suites that render it natively (`#include <nv/svg/testing/native_fixture.hpp>`).
 if(NOT TARGET nv_svg_cxx_fixture)
   add_library(nv_svg_cxx_fixture INTERFACE)
   add_library(nv::svg_cxx_fixture ALIAS nv_svg_cxx_fixture)
-  target_include_directories(nv_svg_cxx_fixture INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  target_include_directories(nv_svg_cxx_fixture INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tests/include")
   target_compile_definitions(nv_svg_cxx_fixture INTERFACE
     NV_SVG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures")
   target_link_libraries(nv_svg_cxx_fixture INTERFACE nv_svg_cxx)

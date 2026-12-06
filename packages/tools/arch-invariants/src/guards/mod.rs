@@ -140,6 +140,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::check_production_file_sizes,
     idx hygiene::dir_clutter::check_no_flat_dir_clutter,
     idx hygiene::stutter_names::check_no_stutter_names,
+    idx hygiene::namespaced_includes::check_namespaced_includes,
     idx hygiene::table_values::check_no_hand_written_table_values,
     idx hygiene::island_attrs::check_island_attr_single_source,
     idx hygiene::legacy_prefix::check_zero_legacy_prefix,

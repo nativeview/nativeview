@@ -1,7 +1,7 @@
 // Qt Widgets component-module parity tests (`toggle`, `gauge`, `progress`, `date-text`, `charts`)
 // exercising `PaintComponent` registration via `NV_MODULES`, real `QPainter` `QImage` pixels,
 // resource invalidation, zero spurious redraws, detach cleanup, and zero-plugin no-op behavior.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

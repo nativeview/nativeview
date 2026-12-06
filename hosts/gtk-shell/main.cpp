@@ -1,7 +1,7 @@
 // nv-gtk-shell: runs an NV app (built-in counter demo, a shared `AppModule` cdylib, or a
 // paired `nv dev` server) in native GTK4 windows/flyouts via `AppScene` + `g_application_hold`.
 #include "NvGtkDirectModules.hpp"
-#include "NvGtkWindowManager.hpp"
+#include <nv/gtk/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
 #include <nv/host/demo_counter_app.hpp>

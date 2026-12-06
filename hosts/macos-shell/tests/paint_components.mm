@@ -4,14 +4,14 @@
 // ancestor typography & child visibility re-sync, 1 Hz live timers, unmount/reuse/prune,
 // dirty-resource updates, and all 7 chart kinds + Log10.
 #import <AppKit/AppKit.h>
-#import "NvAppleChartsPlugin.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleDateTextPlugin.h"
-#import "NvAppleGaugePlugin.h"
-#import "NvApplePaintHostView.h"
-#import "NvAppleProgressPlugin.h"
-#import "NvAppleTogglePlugin.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/charts/apple/plugin.h>
+#import <nv/apple/component_host.h>
+#import <nv/date_text/apple/plugin.h>
+#import <nv/gauge/apple/plugin.h>
+#import <nv/apple/paint_host_view.h>
+#import <nv/progress/apple/plugin.h>
+#import <nv/toggle/apple/plugin.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/charts/model.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>

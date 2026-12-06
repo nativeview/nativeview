@@ -6,8 +6,8 @@
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/os_modules/direct_module_bundle.hpp>
 #include <nv/os_modules/ui_dispatch_gate.hpp>
-#include <qt/NvAppSceneQt.hpp>
-#include <qt/NvLinkingQtFileOpen.hpp>
+#include <nv/app_scene/qt/host.hpp>
+#include <nv/linking/qt/file_open.hpp>
 
 #include <QGuiApplication>
 #include <QWidget>
@@ -17,13 +17,13 @@
 #include <memory>
 
 #if defined(__APPLE__)
-#include <apple/NativeViewClipboardApple.h>
-#include <apple/NativeViewDesktopMenuApple.hpp>
-#include <apple/NativeViewFilesystemApple.h>
-#include <apple/NativeViewHapticsApple.h>
-#include <apple/NativeViewLinkingApple.h>
-#include <apple/NativeViewSecureStoreApple.h>
-#include <apple/NativeViewSystemEnvApple.h>
+#include <nv/clipboard/apple/host.h>
+#include <nv/desktop_menu/apple/host.hpp>
+#include <nv/filesystem/apple/host.h>
+#include <nv/haptics/apple/host.h>
+#include <nv/linking/apple/host.h>
+#include <nv/secure_store/apple/host.h>
+#include <nv/system_env/apple/host.h>
 #include <optional>
 #include <string>
 #include <utility>
@@ -33,19 +33,19 @@ extern "C" void* nv_qt_apple_nswindow_from_winid(uintptr_t win_id) noexcept;
 #include <nv/haptics/unsupported_haptics_host.hpp>
 #if defined(_WIN32)
 #include <nv/os_modules/win_qt_menu_filter.hpp>
-#include <windows/NvClipboardWin.hpp>
-#include <windows/NvDesktopMenuWin.hpp>
-#include <windows/NvFilesystemWin.hpp>
-#include <windows/NvLinkingWin.hpp>
-#include <windows/NvSecureStoreWin.hpp>
-#include <windows/NvSystemEnvWin.hpp>
+#include <nv/clipboard/windows/host.hpp>
+#include <nv/desktop_menu/windows/host.hpp>
+#include <nv/filesystem/windows/host.hpp>
+#include <nv/linking/windows/host.hpp>
+#include <nv/secure_store/windows/host.hpp>
+#include <nv/system_env/windows/host.hpp>
 #else
-#include <linux/NvLinkingLinux.hpp>
-#include <linux/NvSecureStoreLinux.hpp>
-#include <qt/NvClipboardQt.hpp>
-#include <qt/NvDesktopMenuQt.hpp>
-#include <qt/NvFilesystemQt.hpp>
-#include <qt/NvSystemEnvQt.hpp>
+#include <nv/linking/linux/host.hpp>
+#include <nv/secure_store/linux/host.hpp>
+#include <nv/clipboard/qt/host.hpp>
+#include <nv/desktop_menu/qt/host.hpp>
+#include <nv/filesystem/qt/host.hpp>
+#include <nv/system_env/qt/host.hpp>
 #endif
 #endif
 

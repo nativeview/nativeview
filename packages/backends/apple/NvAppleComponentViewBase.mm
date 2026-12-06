@@ -1,6 +1,6 @@
-#import "NvAppleComponentViewBase.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleNodePress.h"
+#import <nv/apple/component_view_base.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/node_press.h>
 
 #include <nv/generated/nv_scene_facts.generated.hpp>
 

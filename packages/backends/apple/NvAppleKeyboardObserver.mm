@@ -1,5 +1,5 @@
-#import "NvAppleKeyboardObserver.h"
-#import "NvAppleComponentHost.h"
+#import <nv/apple/keyboard_observer.h>
+#import <nv/apple/component_host.h>
 
 #include <nv/host/api.h>
 

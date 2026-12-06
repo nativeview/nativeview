@@ -3,7 +3,7 @@
 // by the scrim, Tab trapped), focus restore to the opener, scrim color from the item, keep-alive
 // close / reopen, Escape forwarded as a plain key (the runtime's close request, never a host
 // close), and pointer-down light dismiss (modal swallows, popover lets through, anchor excluded).
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

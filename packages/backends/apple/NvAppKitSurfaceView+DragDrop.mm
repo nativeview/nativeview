@@ -1,6 +1,6 @@
 #import "NvAppKitSurfaceViewInternal.h"
-#import "NvAppleComponentHost.h"
-#import "NvMacLabelField.h"
+#import <nv/apple/component_host.h>
+#import <nv/apple/mac_label_field.h>
 
 #include <nv/host/drag_events.hpp>
 

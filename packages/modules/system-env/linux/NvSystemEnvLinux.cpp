@@ -1,5 +1,5 @@
-#include "NvSystemEnvLinux.hpp"
-#include "core.h"
+#include <nv/system_env/linux/host.hpp>
+#include <nv/system_env/linux/core.h>
 
 #include <nv/system_env/locale_parser.hpp>
 

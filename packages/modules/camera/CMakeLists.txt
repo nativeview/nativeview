@@ -31,11 +31,8 @@ if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
   )
   target_include_directories(nv_camera_apple_core
     PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/apple"
+      "${CMAKE_CURRENT_SOURCE_DIR}/apple/include"
       "${CMAKE_CURRENT_SOURCE_DIR}/apple/Sources/NativeViewCameraAppleCore/include"
-    PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/apple/Sources/NativeViewCameraAppleCore"
   )
   target_compile_options(nv_camera_apple_core PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_camera_apple_core PUBLIC
@@ -75,12 +72,7 @@ if(WIN32 AND NOT TARGET nv_camera_win_core)
     C_STANDARD_REQUIRED ON
     AUTOMOC OFF
   )
-  target_include_directories(nv_camera_win_core
-    PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}/windows/include"
-    PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/windows"
-  )
+  target_include_directories(nv_camera_win_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/windows/include")
   if(MSVC)
     target_compile_definitions(nv_camera_win_core PRIVATE _CRT_SECURE_NO_WARNINGS=1)
     target_compile_options(nv_camera_win_core PRIVATE /W4 /WX /utf-8)
@@ -131,14 +123,7 @@ if(UNIX AND NOT APPLE AND NOT TARGET nv_camera_linux_core)
     C_EXTENSIONS ON
     AUTOMOC OFF
   )
-  target_include_directories(nv_camera_linux_core
-    PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
-      "${CMAKE_CURRENT_SOURCE_DIR}/linux/include"
-    PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
-  )
+  target_include_directories(nv_camera_linux_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/linux/include")
   target_compile_options(nv_camera_linux_core PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(nv_camera_linux_core PUBLIC nv::camera_cxx pthread m)
 

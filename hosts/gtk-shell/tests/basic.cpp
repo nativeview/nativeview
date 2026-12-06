@@ -3,7 +3,7 @@
 // loading errors, state-preserving hot reload, app-state files, and (opt-in) the live Rust
 // kitchen-sink `cdylib`.
 #include "helpers.hpp"
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <nv/host/bin_codec.hpp>
 #include <nv/host/demo_counter_app.hpp>

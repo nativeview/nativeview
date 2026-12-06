@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NvQtHost.hpp"
+#include <nv/qt/host.hpp>
 
 #include <nv/host/testing/scripted_app.hpp>
 #if __has_include(<nv/text_input/hints.hpp>)

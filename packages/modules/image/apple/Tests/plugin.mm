@@ -7,12 +7,12 @@
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-#import "NvAppleComponentHost.h"
-#import "NvAppleImagePlugin.h"
-#import "NvAppleNodePress.h"
-#import "NvAppleSceneReconciler.h"
-#import "NvAppleSupport.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import <nv/image/apple/plugin.h>
+#import <nv/apple/node_press.h>
+#import <nv/apple/scene_reconciler.h>
+#import <nv/apple/support.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/host/nv02_writer.hpp>
 #include <nv/image/source.hpp>

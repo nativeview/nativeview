@@ -1,11 +1,11 @@
 // Minimal consumer compile/link check: includes all public `packages/backends/windows` headers
 // and links ONLY `nv::backend_windows` (zero `nv::svg_cxx` or `nv::canvas_cxx`).
-#include "NvWinComponent.hpp"
-#include "NvWinHost.hpp"
-#include "NvWinVisualTree.hpp"
-#include "NvWinWindowManager.hpp"
+#include <nv/windows/component.hpp>
+#include <nv/windows/host.hpp>
+#include <nv/windows/visual_tree.hpp>
+#include <nv/windows/window_manager.hpp>
 #if defined(_WIN32)
-#include "NvWinHostWindow.hpp"
+#include <nv/windows/host_window.hpp>
 #endif
 
 int main() {

@@ -11,6 +11,7 @@ pub mod handles;
 pub mod hot_path;
 pub mod island_attrs;
 pub mod legacy_prefix;
+pub mod namespaced_includes;
 pub mod publish_closure;
 pub mod purity;
 pub mod stutter_names;

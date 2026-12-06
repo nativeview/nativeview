@@ -1,6 +1,6 @@
-#include "NvAppSceneWin.hpp"
+#include <nv/app_scene/windows/host.hpp>
 
-#include "shell_core.h"
+#include <nv/app_scene/windows/shell_core.h>
 
 #include <algorithm>
 #include <exception>

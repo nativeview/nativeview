@@ -3,7 +3,7 @@
 // light dismiss runs in the core pointer stage (raw samples, `NvWinHost::pointer`).
 // `Escape` is never a host close: it is a plain `KeyDown` the runtime turns into its single close
 // request ([INV:close-request-single-path]).
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 namespace nv::win {
 

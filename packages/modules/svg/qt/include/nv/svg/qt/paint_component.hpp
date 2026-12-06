@@ -1,7 +1,7 @@
 // `nv.svg` Qt 6 `PaintComponent` plugin (`nv::svg_qt`, shared by Qt Widgets and Qt Quick).
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 #include <nv/svg/svg.hpp>
 
 #include <QPainter>

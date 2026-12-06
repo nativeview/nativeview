@@ -28,8 +28,8 @@ keys, and field specs.
 | `nv/host/nv02_writer.hpp` | C++20 | `Nv02Writer`: `NV02` frames from generated `NV_TABLE_<T>_DESC`s (C++ apps, demos, fixtures) |
 | `nv/host/core_resources.hpp` | C++20 | `BoxShadows` / `AriaRelations` resource codecs |
 | `nv/host/demo_counter_app.hpp` | C++20 | Built-in counter demo app (`nv_get_interface`) shared by every native shell and fixture |
-| `tests/support/nv/host/testing/scripted_app.hpp` | C++20 (tests) | `ScriptedApp`: a C ABI app whose frames a test writes, recording dispatched events (shared by every host suite) |
-| `tests/support/nv/host/testing/loopback_pair_server.hpp` | C++20 (tests) | `LoopbackPairServer`: in-process `ws://` pairing server (handshake, HelloAck, queued `NV02` keyframes) for live paired round trips (POSIX + Winsock) |
+| `tests/support/include/nv/host/testing/scripted_app.hpp` | C++20 (tests) | `ScriptedApp`: a C ABI app whose frames a test writes, recording dispatched events (shared by every host suite) |
+| `tests/support/include/nv/host/testing/loopback_pair_server.hpp` | C++20 (tests) | `LoopbackPairServer`: in-process `ws://` pairing server (handshake, HelloAck, queued `NV02` keyframes) for live paired round trips (POSIX + Winsock) |
 | `nv/host/jni.hpp` | C++20 (+ `<jni.h>`) | CheckJNI-clean helpers of the generated JNI glue: `throw_java_exception`, strict `direct_buffer_span`, `to_jbyte_array`, and UTF-16 (never Modified UTF-8) `utf8_of` / `java_string` |
 | `nv/host/jni_frame_packer.hpp` | C++20 (+ `<jni.h>`) | Shared `CachedDirectBuffer` and `JniFramePacker` packing validated `(SceneReader, NvSceneView)` frames into the generated `NvJniFrame` layout (`hosts/android-shell` and `NvWidgetsAndroid`) |
 

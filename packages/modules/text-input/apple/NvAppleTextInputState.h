@@ -1,6 +1,6 @@
 #pragma once
 
-#import "NvAppleTextInputPlugin.h"
+#import <nv/text_input/apple/plugin.h>
 
 #include <nv/text_input/controlled_text.hpp>
 

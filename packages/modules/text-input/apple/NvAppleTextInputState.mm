@@ -1,5 +1,5 @@
 #import "NvAppleTextInputState.h"
-#import "NvAppleComponentHost.h"
+#import <nv/apple/component_host.h>
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/clock.hpp>

@@ -1,7 +1,7 @@
 // `NvQtQuickItem` input: picking in paint order, press / link activation, pointer events with
 // hover enter / leave per node, cursors, wheel scrolling (with chaining to outer scroll views),
 // focus traversal, keyboard activation, and generic native-component event forwarding.
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <QCoreApplication>
 #include <QCursor>

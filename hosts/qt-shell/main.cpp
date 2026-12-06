@@ -2,12 +2,12 @@
 // paired `nv dev` server) in native Qt 6 windows (`QWidget` or `--quick` Qt Quick) via `AppScene`.
 #include "NvQtDirectModules.hpp"
 #include "NvQtStatePersister.hpp"
-#include "NvQtWidget.hpp"
-#include "NvQtWindowManager.hpp"
+#include <nv/qt/widget.hpp>
+#include <nv/qt/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
 #ifdef NV_QT_HAS_QUICK
-#include "NvQtQuickItem.hpp"
+#include <nv/qt/quick_item.hpp>
 
 #include <QQmlComponent>
 #include <QQuickView>

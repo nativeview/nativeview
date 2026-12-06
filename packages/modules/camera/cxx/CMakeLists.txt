@@ -95,10 +95,7 @@ if(PROJECT_IS_TOP_LEVEL)
     )
     set_target_properties(nv_camera_linux_logic_test PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-    target_include_directories(nv_camera_linux_logic_test PRIVATE
-      "${_nv_cam_linux_dir}/include"
-      "${_nv_cam_linux_dir}"
-    )
+    target_include_directories(nv_camera_linux_logic_test PRIVATE "${_nv_cam_linux_dir}/include")
     target_compile_options(nv_camera_linux_logic_test PRIVATE
       -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
       ${_nv_cam_sanitize})

@@ -5,8 +5,8 @@
 #include "nv_host_modules.generated.h"
 #include "d2d_offscreen.hpp"
 
-#include "NvWinShellHooks.hpp"
-#include "NvWinWindowManager.hpp"
+#include "../NvWinShellHooks.hpp"
+#include <nv/windows/window_manager.hpp>
 
 #include <nv/host/demo_counter_app.hpp>
 

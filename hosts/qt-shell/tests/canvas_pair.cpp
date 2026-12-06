@@ -1,7 +1,7 @@
 // Qt host: `QPainter` flat draw-list rendering (all ops, pixels, clips, corrupt payloads, unbalanced
 // clip stacks, HiDPI rasterization), `nv.canvas` nodes (resource bytes, generation-driven
 // redraws, table detach), and the paired thin-client lifecycle.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

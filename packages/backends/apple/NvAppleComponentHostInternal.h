@@ -1,6 +1,6 @@
 #pragma once
 
-#import "NvAppleComponentHost.h"
+#import <nv/apple/component_host.h>
 
 #include <nv/host/clock.hpp>
 #include <nv/host/close_key_press.hpp>

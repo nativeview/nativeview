@@ -37,7 +37,7 @@ optional = true
 subdir = "canvas/apple"
 target = "nv::canvas_apple"
 raw_targets = ["nv_canvas_apple"]
-header = "\"NvAppleCanvasPlugin.h\""
+header = "<nv/canvas/apple/plugin.h>"
 objc = true
 factory = "nv::canvas::apple::make_canvas_paint_component"
 

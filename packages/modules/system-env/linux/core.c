@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "core.h"
+#include <nv/system_env/linux/core.h>
 #include "../cxx/include/nv/system_env/theme_helpers_c.h"
 
 #include <ctype.h>

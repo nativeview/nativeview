@@ -6,7 +6,7 @@
 // kitchen sink.
 #include "quick_helpers.hpp"
 
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <nv/host/demo_counter_app.hpp>
 

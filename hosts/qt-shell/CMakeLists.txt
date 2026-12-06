@@ -22,7 +22,6 @@ add_subdirectory(
 )
 
 add_executable(nv_qt_shell main.cpp)
-target_include_directories(nv_qt_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_qt_shell QT_MSVC)
 target_link_libraries(nv_qt_shell PRIVATE nv::backend_qt)
 nv_link_qt_os_modules(nv_qt_shell)
@@ -45,7 +44,6 @@ add_executable(nv_qt_shell_test
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
 )
-target_include_directories(nv_qt_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_qt_shell_test QT_MSVC)
 nv_use_app_module_fixtures(nv_qt_shell_test nv_qt_fixture)
 nv_use_direct_os_app_fixture(nv_qt_shell_test nv_qt_fixture)
@@ -71,7 +69,6 @@ set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offsc
 
 # Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
 add_executable(nv_qt_dpr_reparent_test tests/dpr_reparent.cpp)
-target_include_directories(nv_qt_dpr_reparent_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_qt_dpr_reparent_test QT_MSVC)
 target_link_libraries(nv_qt_dpr_reparent_test PRIVATE
   nv::backend_qt
@@ -101,7 +98,6 @@ if(TARGET nv::backend_qt_quick)
     tests/quick_svg.cpp
     tests/quick_components.cpp
   )
-  target_include_directories(nv_qt_quick_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
   nv_use_app_module_fixtures(nv_qt_quick_test nv_qt_fixture)
   target_link_libraries(nv_qt_quick_test PRIVATE

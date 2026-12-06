@@ -1,4 +1,4 @@
-#include "NvQtWindowManager.hpp"
+#include <nv/qt/window_manager.hpp>
 
 #include <utility>
 

@@ -1,7 +1,7 @@
 #import "NvAppleTextInputState.h"
 
 #if TARGET_OS_OSX
-#import "NvMacInputField.h"
+#import <nv/text_input/apple/mac_input_field.h>
 #else
 #import "NvIosInputField.h"
 #endif

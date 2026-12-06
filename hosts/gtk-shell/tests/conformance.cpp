@@ -3,8 +3,8 @@
 // widget geometry, `gtk_widget_pick`, the click-gesture path, GDK key handling, the widget's
 // accessible semantics and a GSK render of the whole surface.
 #include "helpers.hpp"
-#include "NvGtkComponent.hpp"
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/component.hpp>
+#include <nv/gtk/internal.hpp>
 
 #include <nv/host/testing/host_conformance.generated.hpp>
 

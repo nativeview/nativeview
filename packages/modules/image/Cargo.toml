@@ -54,7 +54,7 @@ optional = true
 subdir = "image/apple"
 target = "nv::image_apple"
 raw_targets = ["nv_image_apple"]
-header = "\"NvAppleImagePlugin.h\""
+header = "<nv/image/apple/plugin.h>"
 objc = true
 factory = "nv::image::apple::make_image_view_component"
 

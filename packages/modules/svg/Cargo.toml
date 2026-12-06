@@ -45,7 +45,7 @@ optional = true
 subdir = "svg/apple"
 target = "nv::svg_apple"
 raw_targets = ["nv_svg_apple"]
-header = "\"NvAppleSvgPlugin.h\""
+header = "<nv/svg/apple/plugin.h>"
 objc = true
 factory = "nv::svg::apple::make_svg_paint_component"
 

@@ -1,6 +1,6 @@
-#include "NvWinD2DInternal.hpp"
-#include "NvWinKeyMap.hpp"
-#include "NvWinHostWindowInternal.hpp"
+#include <nv/windows/d2d_internal.hpp>
+#include <nv/windows/key_map.hpp>
+#include <nv/windows/host_window_internal.hpp>
 
 #include <nv/host/utf16.hpp>
 

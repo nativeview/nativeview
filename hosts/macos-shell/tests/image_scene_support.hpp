@@ -1,7 +1,7 @@
 // Shared `nv.image` scene builders for macOS shell suites that link `nv::image_apple`.
 #pragma once
 
-#include "harness.hpp"
+#include <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/image/source.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>

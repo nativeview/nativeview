@@ -2,7 +2,7 @@
 // of CLI launch options and `<iostream>`).
 #pragma once
 
-#include "NvQtWindowManager.hpp"
+#include <nv/qt/window_manager.hpp>
 
 #include <nv/host/launch_options.hpp>
 

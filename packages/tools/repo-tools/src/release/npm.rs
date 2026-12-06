@@ -220,6 +220,12 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
     Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| exts.contains(&e))
 }
 
+/// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
+const MACOS_ONLY_APPLE_BACKEND_FILES: [&str; 4] =
+    ["NvAppKitSurfaceView", "NvMacLabelField", "appkit_surface_view", "mac_label_field"];
+/// Apple backend headers (`nv/apple/<name>`) the nitro kit publishes under `public-headers/nv/apple/`.
+const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
+
 /// `ios/nv-host`: the Apple backend, the iOS shell component view and the host-cxx (+ svg)
 /// headers, mirroring `kit_runtime.rs` `stage_kit_apple_host` (no L1 canvas headers).
 fn stage_apple_host(repo: &Path, kit: &Path, pkg_name: &str, nitro: bool) -> Res<()> {
@@ -229,8 +235,8 @@ fn stage_apple_host(repo: &Path, kit: &Path, pkg_name: &str, nitro: bool) -> Res
         &repo.join("packages/backends/apple"),
         &host.join("apple"),
         |n| {
-            !["NvAppKitSurfaceView", "NvMacInputField", "NvMacLabelField"].iter().any(|p| n.starts_with(p))
-                && !(nitro && (n == "NvAppleComponentViewBase.h" || n == "NvUiKitSurfaceView.h"))
+            !MACOS_ONLY_APPLE_BACKEND_FILES.iter().any(|p| n.starts_with(p))
+                && !(nitro && PUBLIC_APPLE_BACKEND_HEADERS.contains(&n))
                 && has_ext(n, &["h", "hpp", "m", "mm"])
         },
         &["Tests", "tests", ".build", "build"],
@@ -239,8 +245,8 @@ fn stage_apple_host(repo: &Path, kit: &Path, pkg_name: &str, nitro: bool) -> Res
     if nitro {
         let public = host.join("public-headers");
         copy_required(&repo.join("hosts/ios-shell/RCTNvComponentView.h"), &public.join("RCTNvComponentView.h"))?;
-        for h in ["NvUiKitSurfaceView.h", "NvAppleComponentViewBase.h"] {
-            copy_required(&repo.join("packages/backends/apple").join(h), &public.join(h))?;
+        for h in PUBLIC_APPLE_BACKEND_HEADERS {
+            copy_required(&repo.join("packages/backends/apple/include/nv/apple").join(h), &public.join("nv/apple").join(h))?;
         }
         copy_required(&repo.join("hosts/ios-shell/RCTNvComponentView.mm"), &host.join("ios-shell/RCTNvComponentView.mm"))?;
         for h in ["nv/host/api.h", "nv/generated/nv_abi.generated.h", "nv/generated/nv_runtime_abi.generated.h"] {

@@ -1,7 +1,7 @@
 // `nv.canvas` Windows `PaintComponent` plugin + Direct2D draw-list renderer.
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 
 #include <cstdint>
 #include <memory>

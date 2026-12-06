@@ -42,7 +42,7 @@ subdir = "webview/apple"
 guard_target = "nv::webview_view_apple"
 target = "nv::webview_view_apple"
 raw_targets = ["nv_webview_apple", "nv_webview_view_apple"]
-include = "\"NativeViewWebViewApple.h\""
+include = "<nv/webview/apple/host.h>"
 members = "  nv::webview::apple::AppleWebViewHost webview_;\n  nv::hybrid::WebViewHostRegistration webview_reg_{webview_};\n"
 register = "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
 activate = "    webview_.setEventSink(sink);\n"
@@ -56,6 +56,6 @@ optional = true
 subdir = "webview/apple"
 target = "nv::webview_view_apple"
 raw_targets = ["nv_webview_apple", "nv_webview_view_apple"]
-header = "\"NvAppleWebView.h\""
+header = "<nv/webview/apple/view.h>"
 objc = true
 factory = "nv::webview::apple::make_webview_table_plugin"

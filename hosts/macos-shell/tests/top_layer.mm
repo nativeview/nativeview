@@ -6,10 +6,10 @@
 #include <nv/generated/nv_scene_facts.generated.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 
-#include "harness.hpp"
+#include <nv/macos_shell/testing/harness.hpp>
 
-#import "NvAppleTextInputPlugin.h"
-#import "NvAppleTopLayer.h"
+#import <nv/text_input/apple/plugin.h>
+#import <nv/apple/top_layer.h>
 
 namespace {
 

@@ -4,12 +4,12 @@
 
 #if defined(_WIN32)
 
-#include "NvWinHostWindow.hpp"
+#include <nv/windows/host_window.hpp>
 
 #include <nv/accessibility/windows/a11y.h>
-#include <windows/NvAppSceneWin.hpp>
-#include <windows/NvDesktopMenuWin.hpp>
-#include <windows/shell_core.h>
+#include <nv/app_scene/windows/host.hpp>
+#include <nv/desktop_menu/windows/host.hpp>
+#include <nv/app_scene/windows/shell_core.h>
 
 #include <memory>
 #include <utility>

@@ -1,10 +1,10 @@
-#import "NvAppleSceneReconciler.h"
-#import "NvAppleComponentHost.h"
-#import "NvApplePaintHostView.h"
-#import "NvAppleSceneNodes.h"
-#import "NvAppleScrollSync.h"
-#import "NvAppleTablePluginRegistry.h"
-#import "NvAppleTopLayer.h"
+#import <nv/apple/scene_reconciler.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/paint_host_view.h>
+#import <nv/apple/scene_nodes.h>
+#import <nv/apple/scroll_sync.h>
+#import <nv/apple/table_plugin_registry.h>
+#import <nv/apple/top_layer.h>
 
 #include <nv/host/retained_tree.hpp>
 

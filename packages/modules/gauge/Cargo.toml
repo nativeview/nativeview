@@ -36,7 +36,7 @@ optional = true
 subdir = "gauge/apple"
 target = "nv::gauge_apple"
 raw_targets = ["nv_gauge_apple"]
-header = "\"NvAppleGaugePlugin.h\""
+header = "<nv/gauge/apple/plugin.h>"
 objc = true
 factory = "nv::gauge::apple::make_gauge_paint_component"
 

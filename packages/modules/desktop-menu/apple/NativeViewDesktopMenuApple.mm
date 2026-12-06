@@ -1,4 +1,4 @@
-#include "NativeViewDesktopMenuApple.hpp"
+#include <nv/desktop_menu/apple/host.hpp>
 
 #include "nv/desktop_menu/apple/core.h"
 

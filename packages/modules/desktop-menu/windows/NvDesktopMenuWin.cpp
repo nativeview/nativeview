@@ -1,4 +1,4 @@
-#include "NvDesktopMenuWin.hpp"
+#include <nv/desktop_menu/windows/host.hpp>
 
 #include "core.h"
 

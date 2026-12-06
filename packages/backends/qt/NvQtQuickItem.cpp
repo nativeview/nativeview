@@ -1,6 +1,6 @@
 // `NvQtQuickItem`: the `RetainedTree` adapter building GUI-thread node records, the item's QML
 // API, and the scene-graph entry points (`updatePaintNode` -> NvQtSGBuilder.cpp).
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <QQuickWindow>
 #include <QtQml/qqml.h>

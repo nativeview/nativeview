@@ -1,5 +1,5 @@
 #import "NvAppleComponentHostInternal.h"
-#import "NvAppleTopLayer.h"
+#import <nv/apple/top_layer.h>
 
 #include <nv/host/bound_table.hpp>
 #include <nv/host/owned_events.hpp>

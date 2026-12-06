@@ -7,7 +7,7 @@
 // The host parents, places and frees the returned views; unknown names show a placeholder.
 #pragma once
 
-#include "NvQtHost.hpp"
+#include <nv/qt/host.hpp>
 
 #include <nv/native_component/core.hpp>
 

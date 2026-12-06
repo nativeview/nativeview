@@ -1,5 +1,5 @@
 // `NvWinHostWindow` UI Automation bridge: scene sync and queued UIA action execution.
-#include "NvWinHostWindow.hpp"
+#include <nv/windows/host_window.hpp>
 
 #include <utility>
 

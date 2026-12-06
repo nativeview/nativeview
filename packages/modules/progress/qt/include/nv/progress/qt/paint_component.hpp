@@ -1,7 +1,7 @@
 // `nv.progress` Qt 6 `PaintComponent` plugin (`nv::progress_qt`, shared by Qt Widgets and Qt Quick).
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 #include <nv/progress/paint_state.hpp>
 
 #include <QPainter>

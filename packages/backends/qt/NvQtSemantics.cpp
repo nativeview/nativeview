@@ -1,6 +1,6 @@
-#include "NvQtSemantics.hpp"
+#include <nv/qt/semantics.hpp>
 
-#include "NvQtText.hpp"
+#include <nv/qt/text.hpp>
 
 #include <QAccessibleWidget>
 #include <QWidget>

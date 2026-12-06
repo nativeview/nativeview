@@ -1,4 +1,4 @@
-#include "NvGtkWindowManager.hpp"
+#include <nv/gtk/window_manager.hpp>
 
 #include <utility>
 

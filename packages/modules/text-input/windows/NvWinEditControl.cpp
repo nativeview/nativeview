@@ -4,8 +4,8 @@
 
 #if defined(_WIN32)
 
-#include "NvWinKeyMap.hpp"
-#include "NvWinTextMeasurer.hpp"
+#include <nv/windows/key_map.hpp>
+#include <nv/windows/text_measurer.hpp>
 
 #include <nv/host/utf16.hpp>
 #include <nv/text_input/offsets.hpp>

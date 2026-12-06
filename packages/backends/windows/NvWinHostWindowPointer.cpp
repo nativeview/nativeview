@@ -3,7 +3,7 @@
 // top-layer press, hit testing, W3C capture, `:hover` / `:active`, `Press` and the gesture arena
 // (tap vs touch scroll drag vs long press). The window keeps only OS glue: mouse capture, leave
 // tracking, press focus, and the live OS gesture settings.
-#include "NvWinHostWindow.hpp"
+#include <nv/windows/host_window.hpp>
 
 #include <windowsx.h>
 

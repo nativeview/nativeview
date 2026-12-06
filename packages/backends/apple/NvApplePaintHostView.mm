@@ -1,5 +1,5 @@
-#import "NvApplePaintHostView.h"
-#import "NvAppleNodePress.h"
+#import <nv/apple/paint_host_view.h>
+#import <nv/apple/node_press.h>
 
 #include <cmath>
 #include <utility>

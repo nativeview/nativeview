@@ -1,6 +1,6 @@
 #import <AppKit/AppKit.h>
-#import "NvAppleComponentHost.h"
-#import "NvMacWindowManager.h"
+#import <nv/apple/component_host.h>
+#import "../NvMacWindowManager.h"
 
 
 #include <cstdlib>
@@ -17,7 +17,7 @@
     }                                                                                           \
   } while (0)
 
-#include "NvAppleDemoApp.hpp"
+#include <nv/apple/demo_app.hpp>
 
 using nv::apple::DemoApp;
 

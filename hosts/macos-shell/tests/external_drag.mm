@@ -1,6 +1,6 @@
 // macOS external OS drag-and-drop: lazy dragged-type registration, hit-test, DragEnter /
 // DragOver (0 payload bytes) / Drop (multi-file DragPayload) / DragLeave, and cleanup.
-#include "harness.hpp"
+#include <nv/macos_shell/testing/harness.hpp>
 
 #include <vector>
 

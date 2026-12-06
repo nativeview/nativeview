@@ -4,7 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nv/camera/linux/core.h"
-#include "internal.h"
+#include "../internal.h"
 #include "nv/camera/linux/logic.h"
 
 #include <nv/camera/CameraHybridWire.generated.h>

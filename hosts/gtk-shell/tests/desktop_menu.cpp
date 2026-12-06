@@ -2,7 +2,7 @@
 // + honest `GDBus` StatusNotifierItem probe; ZERO GTK3) against real `libnv_runtime`.
 #include "helpers.hpp"
 
-#include "NvGtkDirectModules.hpp"
+#include "../NvGtkDirectModules.hpp"
 
 #include <atomic>
 #include <cstdint>

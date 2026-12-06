@@ -1,8 +1,8 @@
-#import "NvUiKitSurfaceView.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleKeyboardObserver.h"
-#import "NvAppleNodePress.h"
-#import "NvAppleTextLayout.h"
+#import <nv/apple/uikit_surface_view.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/keyboard_observer.h>
+#import <nv/apple/node_press.h>
+#import <nv/apple/text_layout.h>
 
 #include <nv/generated/nv_tables.generated.h>
 

@@ -85,7 +85,7 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/modules/svg/apple/NvAppleSvgPlugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
-    Required { file: "hosts/macos-shell/RCTNvMacComponentView.h", tokens: &["NvAppKitSurfaceView"] },
+    Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
     Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
         file: "packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSceneCanvasView.swift",
@@ -124,7 +124,7 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
     },
     Required { file: "packages/core/host-cxx/include/nv/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
-    Required { file: "packages/backends/qt/NvQtComponent.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
+    Required { file: "packages/backends/qt/include/nv/qt/component.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
     Required { file: "packages/backends/qt/NvQtWidget.cpp", tokens: &["sync_tree("] },
     Required { file: "packages/backends/qt/NvQtQuickItem.cpp", tokens: &["sync_tree("] },
     Required { file: "packages/backends/qt/NvQtPaint.cpp", tokens: &["paint_node("] },
@@ -133,7 +133,7 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/modules/svg/windows/NvWinD2DSvg.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
     },
-    Required { file: "packages/backends/windows/NvWinVisualTree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
+    Required { file: "packages/backends/windows/include/nv/windows/visual_tree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },
     Required { file: "packages/backends/windows/NvWinD2DRenderer.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/windows-shell/main.cpp", tokens: &["NvWinWindowManager", "register_component_plugins("] },
 ];

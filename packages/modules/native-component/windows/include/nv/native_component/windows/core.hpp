@@ -6,7 +6,7 @@
 //   host.register_component(nv::native_component_windows::make_native_component());
 #pragma once
 
-#include "NvWinVisualTree.hpp"
+#include <nv/windows/visual_tree.hpp>
 
 #include <nv/native_component/core.hpp>
 

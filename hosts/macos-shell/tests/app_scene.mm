@@ -1,11 +1,11 @@
 #import <AppKit/AppKit.h>
-#import "NvAppleComponentHost.h"
-#import "NvAppleSceneNodes.h"
-#import "NvMacOsModules.h"
-#import "NvMacWindowManager.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import <nv/apple/scene_nodes.h>
+#import "../NvMacOsModules.h"
+#import "../NvMacWindowManager.h"
+#import <nv/macos_shell/component_view.h>
 
-#include "NvAppleDemoApp.hpp"
+#include <nv/apple/demo_app.hpp>
 
 #include <nv/host/runtime_session.hpp>
 

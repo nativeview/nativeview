@@ -82,8 +82,9 @@ fn npm_tarball_hygiene_rejects_relative_escapes_and_accepts_clean() {
 
 fn kit_repo(root: &Path) {
     for (rel, body) in [
-        ("packages/backends/apple/NvUiKitSurfaceView.h", "#pragma once\n"),
-        ("packages/backends/apple/NvAppleComponentViewBase.h", "#pragma once\n"),
+        ("packages/backends/apple/include/nv/apple/uikit_surface_view.h", "#pragma once\n"),
+        ("packages/backends/apple/include/nv/apple/component_view_base.h", "#pragma once\n"),
+        ("packages/backends/apple/include/nv/apple/appkit_surface_view.h", "#pragma once\n"),
         ("packages/backends/apple/Sources/NativeViewAppleCore/text_core.m", "// ok\n"),
         ("hosts/ios-shell/RCTNvComponentView.h", "#pragma once\n"),
         ("hosts/ios-shell/RCTNvComponentView.mm", "// ok\n"),
@@ -126,6 +127,10 @@ fn npm_stamps_xcframework_sha_in_staging_copy_only() {
     assert!(staged.contains(&format!("checksum: \"{sha}\"")));
     assert!(staged.contains("// Comment mentioning .binaryTarget(name: \"NvRuntime\", url:checksum:) must NOT match."));
     assert!(nitro_dst.join("ios/nv-host/public-headers/RCTNvComponentView.h").is_file());
+    assert!(nitro_dst.join("ios/nv-host/public-headers/nv/apple/uikit_surface_view.h").is_file());
+    assert!(nitro_dst.join("ios/nv-host/public-headers/nv/apple/component_view_base.h").is_file());
+    assert!(!nitro_dst.join("ios/nv-host/apple/include/nv/apple/uikit_surface_view.h").exists());
+    assert!(!nitro_dst.join("ios/nv-host/apple/include/nv/apple/appkit_surface_view.h").exists());
     assert!(nitro_dst.join("ios/nv-host/host-swift/SceneReader.swift").is_file());
     assert!(!nitro_dst.join("ios/nv-host/include/nv/canvas/excluded.h").exists());
 

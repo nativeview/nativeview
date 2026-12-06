@@ -1,6 +1,6 @@
-#import "NvAppleImagePlugin.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleNodePress.h"
+#import <nv/image/apple/plugin.h>
+#import <nv/apple/component_host.h>
+#import <nv/apple/node_press.h>
 
 #include <nv/host/bound_table.hpp>
 #include <nv/image/source.hpp>

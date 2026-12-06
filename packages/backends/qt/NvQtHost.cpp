@@ -1,6 +1,6 @@
-#include "NvQtHost.hpp"
+#include <nv/qt/host.hpp>
 
-#include "NvQtText.hpp"
+#include <nv/qt/text.hpp>
 
 #include <nv/generated/nv_scene_facts.generated.hpp>
 #include <nv/host/drag_events.hpp>

@@ -29,7 +29,7 @@ pub(crate) fn emit_windows_rnw_component_view_hpp(
     );
     writeln!(out);
     writeln!(out, "#include \"NvRnwComponentView.hpp\"");
-    writeln!(out, "#include \"NvWinHost.hpp\"");
+    writeln!(out, "#include <nv/windows/host.hpp>");
     writeln!(out);
     writeln!(out, "#include <functional>");
     writeln!(out, "#include <memory>");

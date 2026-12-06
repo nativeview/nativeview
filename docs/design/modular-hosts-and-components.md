@@ -87,7 +87,7 @@ Three structural flaws compound each other today:
 4. **M3b-4 (Qt, GTK, Windows):**
    - Extract `packages/backends/{qt,gtk,windows}` (`nv_backend_qt`, `nv_backend_qt_quick`, `nv_backend_gtk`, `nv_backend_windows`).
    - Switch `nv_link_{gtk,qt,windows}_os_modules` in `NvOsModules.cmake:445-460` to `PRIVATE` on `hosts/{qt,gtk,windows}-shell`; remove `PUBLIC` OS-module and `app_scene` links from backend libs:
-     - Delete unused `#include <nv/os_modules/qt_direct_modules_bundle.hpp>` (`NvQtWindowManager.hpp:5`).
+     - Delete unused `#include <nv/os_modules/qt_direct_modules_bundle.hpp>` (`nv/qt/window_manager.hpp:5`).
      - Move `glib_helpers.hpp` / `managed_window_ops.hpp` out of `cxx/include/nv/os_modules/` into `host-cxx` / backend internals; inject flyout / `WNDPROC` / UIA provider hooks into `NvGtkWindowManager` and `NvWinHostWindow` (wired in `hosts/{gtk,windows}-shell`, decoupling `app_scene`, `desktop_menu`, and `nativeview_accessibility_windows`).
    - Keep `nv::svg_cxx` / `nv::canvas_cxx` as ratchet-allowlisted `PRIVATE` transitional deps until M4-4. Delete orphaned `packages/modules/blur/windows/NvWinBlurSurfaceView.{hpp,cpp}`. Preserve `NvRnwComponentView` (`export_rn_windows.rs`).
 5. **M3b-5 (Rust Desktop & Web):**

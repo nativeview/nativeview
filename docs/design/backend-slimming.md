@@ -97,7 +97,7 @@ These are the real cost.
 | F6 | Scrim/backdrop constants and closed-overlay ancestor walks | Win `NvWinVisualTree`, GTK `NvGtkReconciler`, Qt `NvQtSGBuilder`, … (BACKLOG) | b | scene facts (`backdrop_color`, `top_layer_states`: landed, adoption pending) |
 | F7 | Drag accept mask + enter/leave | web `drag_state`, skia-shell `drag.rs:213` | b | `nativeview-engine::drag` |
 | F8 | Controlled-input echo suppression | web `input_attrs`, skia-shell `input.rs`, GTK `NvGtkReconciler`, Apple `ComponentHost+Session`: **4** | b | per-TextInput `value_generation` scene fact |
-| F9 | Platform keycode → W3C key-name vocabulary | skia-shell `key_code.rs`, `NvWinKeyMap.hpp`, GTK, Qt, `AndroidKeys.java`, Apple: **6** | a (mapping), b (vocabulary) | mapping stays per host; output names come from generated `NvKeyName` constants |
+| F9 | Platform keycode → W3C key-name vocabulary | skia-shell `key_code.rs`, `nv/windows/key_map.hpp`, GTK, Qt, `AndroidKeys.java`, Apple: **6** | a (mapping), b (vocabulary) | mapping stays per host; output names come from generated `NvKeyName` constants |
 | F10 | Layout inspector | skia + web backends | c | `packages/modules/inspector` |
 | F11 | TV / gamepad key routing | already `nativeview-tv-web` through the key interceptor | — | proof that the extension point works (it prevented one family) |
 | F12 | `CountingAlloc` test support | 4 crates (BACKLOG) | d | `nativeview-test-support` |

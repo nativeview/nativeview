@@ -1,9 +1,9 @@
 // Extended Apple (`nv::text_input_apple`) lifecycle, chrome-only incremental update, silent-IME,
 // VoiceOver/NSAccessibility, `nv.text_input.value_gen`, and teardown safety tests.
 
-#import "NvAppleTextInputPlugin.h"
-#import "NvMacInputField.h"
-#import "harness.hpp"
+#import <nv/text_input/apple/plugin.h>
+#import <nv/text_input/apple/mac_input_field.h>
+#import <nv/macos_shell/testing/harness.hpp>
 
 #include <nv/text_input/nv_text_input_tables.generated.h>
 

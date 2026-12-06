@@ -199,8 +199,8 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         "macos-shell must delegate window-graph policy to AppleAppSceneHost / WindowManagerHost",
     );
     for rel in [
-        "packages/backends/windows/NvWinWindowManager.hpp",
-        "packages/backends/gtk/NvGtkWindowManager.hpp",
+        "packages/backends/windows/include/nv/windows/window_manager.hpp",
+        "packages/backends/gtk/include/nv/gtk/window_manager.hpp",
     ] {
         check.require_tokens(
             rel,
@@ -209,7 +209,7 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         );
     }
     check.require_tokens(
-        "packages/backends/qt/NvQtWindowManager.hpp",
+        "packages/backends/qt/include/nv/qt/window_manager.hpp",
         &["QtWindowManagerMixin"],
         "qt backend window manager must inherit QtWindowManagerMixin over WindowManagerHost",
     );

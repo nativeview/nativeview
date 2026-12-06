@@ -1,25 +1,25 @@
 #include "nv/os_modules/c_api.h"
 
 #if defined(__APPLE__)
-#include <apple/NativeViewAppSceneApple.hpp>
-#include <apple/NativeViewClipboardApple.h>
-#include <apple/NativeViewFilesystemApple.h>
-#include <apple/NativeViewHapticsApple.h>
-#include <apple/NativeViewLinkingApple.h>
-#include <apple/NativeViewSecureStoreApple.h>
-#include <apple/NativeViewSystemEnvApple.h>
+#include <nv/app_scene/apple/host.hpp>
+#include <nv/clipboard/apple/host.h>
+#include <nv/filesystem/apple/host.h>
+#include <nv/haptics/apple/host.h>
+#include <nv/linking/apple/host.h>
+#include <nv/secure_store/apple/host.h>
+#include <nv/system_env/apple/host.h>
 #elif defined(_WIN32)
 #include <nv/haptics/unsupported_haptics_host.hpp>
-#include <windows/NvClipboardWin.hpp>
-#include <windows/NvFilesystemWin.hpp>
-#include <windows/NvLinkingWin.hpp>
-#include <windows/NvSecureStoreWin.hpp>
-#include <windows/NvSystemEnvWin.hpp>
+#include <nv/clipboard/windows/host.hpp>
+#include <nv/filesystem/windows/host.hpp>
+#include <nv/linking/windows/host.hpp>
+#include <nv/secure_store/windows/host.hpp>
+#include <nv/system_env/windows/host.hpp>
 #else
-#include <linux/NvFilesystemLinux.hpp>
-#include <linux/NvLinkingLinux.hpp>
-#include <linux/NvSecureStoreLinux.hpp>
-#include <linux/NvSystemEnvLinux.hpp>
+#include <nv/filesystem/linux/host.hpp>
+#include <nv/linking/linux/host.hpp>
+#include <nv/secure_store/linux/host.hpp>
+#include <nv/system_env/linux/host.hpp>
 #include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
 #include <nv/haptics/unsupported_haptics_host.hpp>
 #endif

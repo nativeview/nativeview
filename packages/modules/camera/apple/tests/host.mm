@@ -1,5 +1,5 @@
 #import <AppKit/AppKit.h>
-#import "NvAppleCamera.h"
+#import <nv/camera/apple/plugin.h>
 
 #include <nv/camera/nv_camera_tables.generated.h>
 #include <nv/host/table_word.h>

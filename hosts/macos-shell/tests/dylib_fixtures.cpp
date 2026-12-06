@@ -13,7 +13,7 @@ extern "C" const void *nv_get_interface(uint32_t) { return nullptr; }
 
 #elif defined(NV_FIXTURE_STATEFUL)
 
-#include "NvAppleDemoApp.hpp"
+#include <nv/apple/demo_app.hpp>
 
 extern "C" const void *nv_get_interface(uint32_t id) { return nv::apple::DemoApp::get_interface(id); }
 

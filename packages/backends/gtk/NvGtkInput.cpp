@@ -1,6 +1,6 @@
 // GTK4 keyboard dispatch (`GtkEventControllerKey`), Tab/Shift+Tab focus traversal, Enter/Space
 // activation, and focus sync.
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <gdk/gdkkeysyms.h>
 

@@ -18,7 +18,7 @@
 // Ownership: the root's index owns every `NodeSG` (none is owned by its scene-graph parent), so
 // a wrapper detached from the tree (its record orphaned, or its parent relinked) is never leaked
 // and never deleted twice; Qt deleting the root deletes them all.
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <QQuickWindow>
 #include <QSGClipNode>

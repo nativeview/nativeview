@@ -1,4 +1,4 @@
-#import "NvAppleSvgPlugin.h"
+#import <nv/svg/apple/plugin.h>
 #import "nv/svg/apple/core.h"
 
 #include <nv/svg/nv_svg_tables.generated.h>

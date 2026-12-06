@@ -1,13 +1,13 @@
 #pragma once
 
-#include "NativeViewAppSceneApple.hpp"
-#include "NativeViewClipboardApple.h"
-#include "NativeViewDesktopMenuApple.hpp"
-#include "NativeViewFilesystemApple.h"
-#include "NativeViewHapticsApple.h"
-#include "NativeViewLinkingApple.h"
-#include "NativeViewSecureStoreApple.h"
-#include "NativeViewSystemEnvApple.h"
+#include <nv/app_scene/apple/host.hpp>
+#include <nv/clipboard/apple/host.h>
+#include <nv/desktop_menu/apple/host.hpp>
+#include <nv/filesystem/apple/host.h>
+#include <nv/haptics/apple/host.h>
+#include <nv/linking/apple/host.h>
+#include <nv/secure_store/apple/host.h>
+#include <nv/system_env/apple/host.h>
 
 #include <nv_host_modules.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>

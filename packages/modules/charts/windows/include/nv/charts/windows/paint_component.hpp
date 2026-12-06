@@ -1,7 +1,7 @@
 // `nv.chart` Windows `PaintComponent` plugin (`nv::charts_windows`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 #include <nv/charts/paint_state.hpp>
 
 #include <cstdint>

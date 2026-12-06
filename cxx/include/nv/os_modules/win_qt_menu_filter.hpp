@@ -5,7 +5,7 @@
 
 #if defined(_WIN32)
 
-#include <windows/NvDesktopMenuWin.hpp>
+#include <nv/desktop_menu/windows/host.hpp>
 
 #include <QAbstractNativeEventFilter>
 #include <QByteArray>

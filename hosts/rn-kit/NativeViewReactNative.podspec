@@ -109,13 +109,10 @@ Pod::Spec.new do |s|
   s.source_files = [
     "ios/nv-host/ios-shell/*.{h,m,mm}",
     "ios/nv-host/apple/*.{h,m,mm}",
+    "ios/nv-host/apple/include/**/*.{h,hpp}",
     "ios/nv-host/apple/Sources/NativeViewAppleCore/*.m",
   ]
-  s.public_header_files = [
-    "ios/nv-host/ios-shell/RCTNvComponentView.h",
-    "ios/nv-host/apple/NvUiKitSurfaceView.h",
-    "ios/nv-host/apple/NvAppleComponentViewBase.h",
-  ]
+  s.public_header_files = "ios/nv-host/ios-shell/RCTNvComponentView.h"
   s.preserve_paths = [
     "ios/nv-host/apple/Sources/NativeViewAppleCore/include/**/*",
   ]
@@ -126,7 +123,7 @@ Pod::Spec.new do |s|
   shared_headers = [
     "\"$(PODS_TARGET_SRCROOT)/ios\"",
     "\"$(PODS_TARGET_SRCROOT)/ios/nv-host/include\"",
-    "\"$(PODS_TARGET_SRCROOT)/ios/nv-host/apple\"",
+    "\"$(PODS_TARGET_SRCROOT)/ios/nv-host/apple/include\"",
     "\"$(PODS_TARGET_SRCROOT)/ios/nv-host/apple/Sources/NativeViewAppleCore/include\"",
     "\"$(PODS_TARGET_SRCROOT)/ios/nv-host/ios-shell\"",
   ].join(" ")
@@ -145,6 +142,14 @@ Pod::Spec.new do |s|
     cxx.header_mappings_dir = "ios/nv-host/include"
     cxx.source_files        = "ios/nv-host/include/**/*.{h,hpp}"
     cxx.public_header_files = "ios/nv-host/include/**/*.{h,hpp}"
+  end
+
+  # `RCTNvComponentView.h` imports `<nv/apple/uikit_surface_view.h>`: publish the Apple backend
+  # headers it exposes under their `nv/apple/` namespace.
+  s.subspec "AppleHeaders" do |apple|
+    apple.header_mappings_dir = "ios/nv-host/apple/include"
+    apple.source_files        = "ios/nv-host/apple/include/nv/apple/{component_view_base,uikit_surface_view}.h"
+    apple.public_header_files = "ios/nv-host/apple/include/nv/apple/{component_view_base,uikit_surface_view}.h"
   end
 
   install_modules_dependencies(s)

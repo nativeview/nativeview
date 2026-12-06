@@ -25,7 +25,7 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("examples/nativeview-docs-site/src/bin/nativeview_docs_site/build.rs", "normalize_base_path"), ("packages/framework/docs/src/config.rs", "normalize_base_path"), ("packages/framework/server/src/config.rs", "normalize_prefix")],
     &[("examples/nativeview-docs-site/src/wasm/chrome.rs", "document"), ("packages/modules/tv/web/src/dom.rs", "document")],
     &[("examples/studio-workspace/server/src/http_service.rs", "now_ms"), ("examples/studio-workspace/server/src/native_peer.rs", "now_ms"), ("packages/framework/sync-server/src/registry/encode.rs", "current_epoch_ms")],
-    &[("hosts/android-shell/NvAndroidRuntimeJni.cpp", "positive_or"), ("packages/backends/gtk/NvGtkInternal.hpp", "positive_or"), ("packages/backends/qt/NvQtHost.cpp", "positive_or"), ("packages/backends/windows/NvWinHost.cpp", "positive_or")],
+    &[("hosts/android-shell/NvAndroidRuntimeJni.cpp", "positive_or"), ("packages/backends/gtk/include/nv/gtk/internal.hpp", "positive_or"), ("packages/backends/qt/NvQtHost.cpp", "positive_or"), ("packages/backends/windows/NvWinHost.cpp", "positive_or")],
     &[("packages/backends/gtk/NvGtkHost.cpp", "NvGtkHost::submit_frame"), ("packages/backends/qt/NvQtHost.cpp", "QtHost::submit_frame"), ("packages/backends/windows/NvWinHost.cpp", "NvWinHost::submit_frame")],
     &[("packages/backends/gtk/NvGtkText.cpp", "NvGtkHost::scene_resource"), ("packages/backends/qt/NvQtHost.cpp", "QtHost::scene_resource"), ("packages/backends/windows/NvWinVisualTree.cpp", "NvWinVisualTree::resource")],
     &[("packages/backends/skia/src/lib.rs", "SkiaBackend::plugin_epoch_of"), ("packages/backends/skia/src/retained/emit/mod.rs", "SceneSyncEnv::plugin_epoch_of")],

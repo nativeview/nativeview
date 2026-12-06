@@ -1,5 +1,5 @@
-#import "NvAppleKeyboardObserver.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/keyboard_observer.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_tables.generated.h>

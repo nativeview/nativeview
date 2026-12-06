@@ -2,7 +2,7 @@
 // backed by the shared Rust `nv_image_cache_*` C ABI.
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 
 #include <nv/image/cache_abi.h>
 #include <nv/image/source.hpp>

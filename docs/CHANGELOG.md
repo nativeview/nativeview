@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Namespaced Native Includes ([INV:namespaced-includes])
+
+- **Headers moved into `include/nv/…`** (role names, class names unchanged): the Apple / GTK / Qt / Windows backend headers (`packages/backends/<be>/include/nv/<be>/`, e.g. `NvQtHost.hpp` → `nv/qt/host.hpp`, `NvAppleComponentHost.h` → `nv/apple/component_host.h`), every module platform host header (`<m>/<platform>/include/nv/<m>/<platform>/host.h[pp]`, e.g. `linking/linux/NvLinkingLinux.hpp` → `nv/linking/linux/host.hpp`), the Apple component plugins (`nv/<m>/apple/plugin.h`), Linux C cores (`nv/<m>/linux/core.h`, `sni_core.h`, `shell_core.h`), camera hosts, the macOS shell component view (`nv/macos_shell/component_view.h`) and the shared test harnesses (`nv/host/testing/*` below `tests/support/include/`, `nv/macos_shell/testing/harness.hpp`, `nv/svg/testing/native_fixture.hpp`). Host tests include their host's private headers relatively (`"../NvQtDirectModules.hpp"`).
+- **Include paths**: CMake (`nv_define_os_module`, `nv_define_apple_view_module`, desktop component modules, backends, shells, camera), `build.rs` Linux cores, the RN podspec (`AppleHeaders` subspec), the nitro SwiftPM kit and both kit stagers put only `include/` directories on include paths; the module-root and bare `windows/` / `linux/` / `gtk/` / `qt/` / `apple/` include directories are gone, so `<linux/…>` no longer shadows system headers. Backend installs land in `include/nv/<be>/`. `Cargo.toml` catalog `include` / `header` values and the generated RNW component include `nv/…` paths.
+- **Guard** `hygiene::namespaced_includes` (zero allowlist): every include of a tracked header (sources, templates, `Cargo.toml` catalog values) is relative within its module or `nv/…` below an `include/` directory. `nv new module` scaffolds host headers as `include/nv/<cap>/<platform>/host.h[pp]`.
+
+---
+
 ## Camera Web Leaf on the Generated Host Binding (ADR-018)
 
 - `nativeview-camera-web` is `export_camera_web_host!` over `web/js/host.js` (+ `session.js`, `capture.js`, `controls.js`, `previews.js`): one `// @ts-check` browser host owns sessions per owning surface, permissions, device enumeration, `getUserMedia` open / in-place reconfigure, `ImageCapture` / canvas stills, `MediaRecorder`, `applyConstraints` controls and the zoom ramp, and emits every camera event. The Rust contract and camera policy (finite / in-range controls, photo quality, photo bound, zoom-ramp rate bounds, default snapshot quality) run in Rust as `WebCameraContract` (`pre_<method>` hooks); the preview DOM names reach the host as the generated `CameraWebConfig`; the extra modules ship through `files = [..]`. `WebCamera` is `WebCameraHost` on `wasm32` and the shared `MemoryCameraBackend` elsewhere (`web_camera`, `web_camera_host_ops`, `subscribe_web_camera`).

@@ -1,12 +1,12 @@
 // Qt Widgets `nv.svg`: the shared cross-host fixture painted through `QPainterPath`s (fill rules,
 // true curves, round strokes, meet aspect, tint, hostile payloads) and live `nv.svg` nodes
 // (content kind, tint / republish redraws, no spurious redraws, detach).
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 
 #include <nv/svg/svg.hpp>
-#include <native_fixture.hpp>
+#include <nv/svg/testing/native_fixture.hpp>
 
 #include <vector>
 

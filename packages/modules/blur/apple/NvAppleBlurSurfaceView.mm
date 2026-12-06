@@ -1,4 +1,4 @@
-#import "NvAppleBlurSurfaceView.h"
+#import <nv/blur/apple/surface_view.h>
 
 #if !TARGET_OS_WATCH
 

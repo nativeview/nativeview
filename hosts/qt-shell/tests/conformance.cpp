@@ -4,8 +4,8 @@
 // `QAccessibleInterface` and an offscreen `QWidget::render`.
 #include "helpers.hpp"
 
-#include "NvQtSemantics.hpp"
-#include "NvQtWidget.hpp"
+#include <nv/qt/semantics.hpp>
+#include <nv/qt/widget.hpp>
 
 #include <nv/host/testing/host_conformance.generated.hpp>
 

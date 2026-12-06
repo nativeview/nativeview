@@ -1,7 +1,7 @@
 // Keyboard and focus of `NvWinHost`: key dispatch (`Escape` / `GoBack` are plain keys; the
 // runtime owns the close request), Enter / Space activation, logical focus, and Tab traversal
 // scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 #include <utility>
 

@@ -2,7 +2,7 @@
 #pragma once
 
 #include <cairo.h>
-#include <NvGtkComponent.hpp>
+#include <nv/gtk/component.hpp>
 #include <nv/gauge/paint_state.hpp>
 
 #include <memory>

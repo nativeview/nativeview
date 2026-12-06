@@ -1,8 +1,8 @@
-#include "NvGtkDirectModules.hpp"
-#include "NvGtkWindowManager.hpp"
+#include "../NvGtkDirectModules.hpp"
+#include <nv/gtk/window_manager.hpp>
 #include "nv_host_modules.generated.h"
 
-#include <linux/shell_core.h>
+#include <nv/app_scene/linux/shell_core.h>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 #if NV_MOD_IMAGE
 #include <nv/host/testing/scripted_app.hpp>

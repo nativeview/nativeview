@@ -3,14 +3,14 @@
 // Tier-2 reload with state, core-table scenes (text input, image, scroll, accessibility, rewritten
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
 // dylibs (the kitchen-sink `section` deep link mounts every `nv.svg` demo as `NvApplePaintHostView`).
-#include "harness.hpp"
+#include <nv/macos_shell/testing/harness.hpp>
 #include "image_scene_support.hpp"
-#import "NvAppleImagePlugin.h"
-#import "NvAppleKeyboardObserver.h"
-#import "NvApplePaintHostView.h"
-#import "NvAppleSvgPlugin.h"
-#import "NvAppleTextInputPlugin.h"
-#import "NvMacInputField.h"
+#import <nv/image/apple/plugin.h>
+#import <nv/apple/keyboard_observer.h>
+#import <nv/apple/paint_host_view.h>
+#import <nv/svg/apple/plugin.h>
+#import <nv/text_input/apple/plugin.h>
+#import <nv/text_input/apple/mac_input_field.h>
 
 extern "C" __attribute__((visibility("default"))) const void *nv_get_interface_test_demo(uint32_t id) {
   return DemoApp::get_interface(id);

@@ -6,7 +6,7 @@
 // (`QT_SCREEN_SCALE_FACTORS="lo=1;hi=2"`; the offscreen plugin's own `dpr` key does not reach
 // window DPR), so it needs its own `QApplication` and executable.
 
-#include "NvQtWidget.hpp"
+#include <nv/qt/widget.hpp>
 #include "helpers.hpp"
 
 #include <QFile>

@@ -1,7 +1,7 @@
 // `nv.progress` Windows `PaintComponent` plugin (`nv::progress_windows`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 #include <nv/progress/paint_state.hpp>
 
 #include <cstdint>

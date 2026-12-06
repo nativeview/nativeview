@@ -1,6 +1,6 @@
 // `NvWinHostWindow` Win32 message dispatch (`WNDPROC`).
-#include "NvWinHostWindow.hpp"
-#include "NvWinHostWindowInternal.hpp"
+#include <nv/windows/host_window.hpp>
+#include <nv/windows/host_window_internal.hpp>
 
 #include <nv/host/utf16.hpp>
 

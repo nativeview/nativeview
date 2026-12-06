@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NvQtQuickItem.hpp"
+#include <nv/qt/quick_item.hpp>
 #include "helpers.hpp"
 
 #include <QAccessible>

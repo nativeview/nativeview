@@ -51,7 +51,7 @@ if(NOT TARGET nv_backend_windows)
     )
   endif()
 
-  target_include_directories(nv_backend_windows PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nv_backend_windows PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
   nv_set_desktop_warnings(nv_backend_windows)
   target_link_libraries(nv_backend_windows PUBLIC
     nv::host_cxx

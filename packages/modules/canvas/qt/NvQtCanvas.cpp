@@ -3,7 +3,7 @@
 #include <nv/canvas/paint_state.hpp>
 #include <nv/canvas/qt/paint_component.hpp>
 
-#include "NvQtPaint.hpp"
+#include <nv/qt/paint.hpp>
 
 #include <QPaintDevice>
 #include <QPainterPath>

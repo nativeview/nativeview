@@ -1,11 +1,11 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
-#import "NvAppleComponentHost.h"
+#import <nv/apple/component_host.h>
 #import "NvMacOsModules.h"
 #import "NvMacWindowManager.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/macos_shell/component_view.h>
 
-#include "NvAppleDemoApp.hpp"
+#include <nv/apple/demo_app.hpp>
 
 #include <nv/host/launch_options.hpp>
 #include <nv/host/runtime_session.hpp>

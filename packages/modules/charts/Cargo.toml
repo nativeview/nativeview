@@ -42,7 +42,7 @@ optional = true
 subdir = "charts/apple"
 target = "nv::charts_apple"
 raw_targets = ["nv_charts_apple"]
-header = "\"NvAppleChartsPlugin.h\""
+header = "<nv/charts/apple/plugin.h>"
 objc = true
 factory = "nv::charts::apple::make_charts_paint_component"
 

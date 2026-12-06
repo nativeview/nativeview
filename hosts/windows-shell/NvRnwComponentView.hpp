@@ -7,7 +7,7 @@
 
 #if defined(_WIN32) && defined(NV_WITH_RNW_FABRIC) && NV_WITH_RNW_FABRIC
 
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 #include <winrt/Microsoft.ReactNative.Composition.Input.h>
 #include <winrt/Microsoft.ReactNative.Composition.h>

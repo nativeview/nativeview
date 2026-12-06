@@ -1,5 +1,5 @@
-#include "NvFilesystemLinux.hpp"
-#include "core.h"
+#include <nv/filesystem/linux/host.hpp>
+#include <nv/filesystem/linux/core.h>
 
 #include <nv/filesystem/helpers.hpp>
 

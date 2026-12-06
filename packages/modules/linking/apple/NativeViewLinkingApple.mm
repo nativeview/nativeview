@@ -1,4 +1,4 @@
-#import "NativeViewLinkingApple.h"
+#import <nv/linking/apple/host.h>
 #include "nv/linking/apple/core.h"
 
 namespace nv::linking::apple {

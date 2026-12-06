@@ -1,7 +1,7 @@
 #pragma once
 
 #import <UIKit/UIKit.h>
-#import "NvUiKitSurfaceView.h"
+#import <nv/apple/uikit_surface_view.h>
 
 NS_ASSUME_NONNULL_BEGIN
 

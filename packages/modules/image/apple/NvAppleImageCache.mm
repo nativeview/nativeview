@@ -1,4 +1,4 @@
-#import "NvAppleImageCache.h"
+#import <nv/image/apple/cache.h>
 #include <nv/image/apple/core.h>
 
 #import <QuartzCore/QuartzCore.h>

@@ -1,5 +1,5 @@
 /* Canonical pure-GIO / POSIX C11 Linux app-scene OS helpers (ZERO GTK3/GTK4 UI dependency). */
-#include "shell_core.h"
+#include <nv/app_scene/linux/shell_core.h>
 
 #include <stdlib.h>
 #include <string.h>

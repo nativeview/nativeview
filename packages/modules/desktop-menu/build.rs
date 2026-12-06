@@ -35,8 +35,8 @@ fn main() {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
         source: "linux/sni_core.c",
-        header: "linux/sni_core.h",
-        include_dir: "linux",
+        header: "linux/include/nv/desktop_menu/linux/sni_core.h",
+        include_dir: "linux/include",
         extra_includes: &[],
         defines: &[
             ("NV_DESKTOP_MENU_LINUX_HAS_GIO", "1"),

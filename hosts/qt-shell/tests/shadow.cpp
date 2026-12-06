@@ -3,7 +3,7 @@
 // never outside it, the nine-patch equal to one full-size native blur (rounded corners, spread,
 // offset, translucent color), seamless edges, and one cached mask per shadow style whatever the
 // box's size or position.
-#include "NvQtPaint.hpp"
+#include <nv/qt/paint.hpp>
 #include "helpers.hpp"
 
 #include <QByteArray>

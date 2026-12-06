@@ -139,7 +139,6 @@ endif()
 
 if(WIN32)
   add_executable(nv_windows_shell main.cpp)
-  target_include_directories(nv_windows_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   nv_set_desktop_warnings(nv_windows_shell)
   if(MINGW)  # `wmain` entry point (MSVC picks it up by itself)
     target_link_options(nv_windows_shell PRIVATE -municode)
@@ -181,7 +180,6 @@ add_executable(nv_windows_shell_test
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
 )
-target_include_directories(nv_windows_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
   target_sources(nv_windows_shell_test PRIVATE
     tests/d2d.cpp

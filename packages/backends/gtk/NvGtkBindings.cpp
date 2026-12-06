@@ -1,6 +1,6 @@
 // Per-kind bindings of `NvGtkHost` views: press / focus controllers, geometry and scroll extents,
 // and scroll views.
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -1,6 +1,6 @@
-#include "NvSecureStoreLinux.hpp"
+#include <nv/secure_store/linux/host.hpp>
 
-#include "core.h"
+#include <nv/secure_store/linux/core.h>
 
 #include <nv/secure_store/validate.hpp>
 

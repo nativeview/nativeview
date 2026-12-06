@@ -5,13 +5,13 @@
 #include <nv/generated/nv_runtime_abi.generated.h>
 #include <nv/haptics/unsupported_haptics_host.hpp>
 #include <nv/os_modules/direct_module_bundle.hpp>
-#include <windows/NvAppSceneWin.hpp>
-#include <windows/NvClipboardWin.hpp>
-#include <windows/NvDesktopMenuWin.hpp>
-#include <windows/NvFilesystemWin.hpp>
-#include <windows/NvLinkingWin.hpp>
-#include <windows/NvSecureStoreWin.hpp>
-#include <windows/NvSystemEnvWin.hpp>
+#include <nv/app_scene/windows/host.hpp>
+#include <nv/clipboard/windows/host.hpp>
+#include <nv/desktop_menu/windows/host.hpp>
+#include <nv/filesystem/windows/host.hpp>
+#include <nv/linking/windows/host.hpp>
+#include <nv/secure_store/windows/host.hpp>
+#include <nv/system_env/windows/host.hpp>
 
 namespace nv::os_modules {
 

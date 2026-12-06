@@ -1,4 +1,4 @@
-#import "NvAppleProgressPlugin.h"
+#import <nv/progress/apple/plugin.h>
 
 #include <nv/host/apple_cg.h>
 #include <nv/host/bound_table.hpp>

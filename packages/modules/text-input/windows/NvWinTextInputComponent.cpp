@@ -4,7 +4,7 @@
 #include <nv/text_input/hints.hpp>
 
 #if defined(_WIN32)
-#include "NvWinTextMeasurer.hpp"
+#include <nv/windows/text_measurer.hpp>
 #include <d2d1.h>
 #endif
 

@@ -1,4 +1,4 @@
-#include "sni_core.h"
+#include <nv/desktop_menu/linux/sni_core.h>
 #include "../cxx/include/nv/desktop_menu/helpers_c.h"
 
 #include <stdio.h>

@@ -1,4 +1,4 @@
-#include "NvWinWindowManager.hpp"
+#include <nv/windows/window_manager.hpp>
 
 #include <utility>
 

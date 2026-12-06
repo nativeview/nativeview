@@ -1,4 +1,4 @@
-#include "NvDesktopMenuQt.hpp"
+#include <nv/desktop_menu/qt/host.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
 

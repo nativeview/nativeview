@@ -1,7 +1,7 @@
 // `nv.date_text` Windows `PaintComponent` plugin (`nv::date_text_windows`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 #include <nv/date_text/paint_state.hpp>
 
 #include <cstdint>

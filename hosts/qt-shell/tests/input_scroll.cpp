@@ -3,7 +3,7 @@
 // submit, focus / blur), native scroll views (content extents, user scroll -> event + runtime
 // offset, programmatic scroll applied once and never echoed, overflow views), hover / pointer
 // events, cursors, links (native open vs. Press), and a node removed by its own press handler.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

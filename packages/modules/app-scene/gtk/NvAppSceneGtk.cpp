@@ -1,4 +1,4 @@
-#include "NvAppSceneGtk.hpp"
+#include <nv/app_scene/gtk/host.hpp>
 
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
 
@@ -8,7 +8,7 @@
 #include <cmath>
 #include <utility>
 
-#include <linux/NvAppSceneLinuxBadge.hpp>
+#include <nv/app_scene/linux/badge.hpp>
 
 namespace nv::app_scene {
 

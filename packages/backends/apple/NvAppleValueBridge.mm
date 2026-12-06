@@ -1,4 +1,4 @@
-#import "NvAppleValueBridge.h"
+#import <nv/apple/value_bridge.h>
 
 #import <CoreFoundation/CoreFoundation.h>
 

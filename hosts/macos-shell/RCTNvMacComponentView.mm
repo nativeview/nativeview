@@ -1,4 +1,4 @@
-#import "RCTNvMacComponentView.h"
+#import <nv/macos_shell/component_view.h>
 
 @implementation RCTNvMacComponentView
 

@@ -1,7 +1,7 @@
 // Minimal consumer compile/link check: resolves real compiled `.o` symbols from `nv::backend_gtk`
 // with zero `nv::{image,svg,canvas}_cxx`.
-#include "NvGtkHost.hpp"
-#include "NvGtkWindowManager.hpp"
+#include <nv/gtk/host.hpp>
+#include <nv/gtk/window_manager.hpp>
 
 int main() {
   auto (nv::gtk::NvGtkHost::*volatile host_pump)() = &nv::gtk::NvGtkHost::pump;

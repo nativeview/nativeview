@@ -2,14 +2,14 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 
-#import "NvAppleBlurSurfaceView.h"
-#import "NvAppleCamera.h"
-#import "NvAppleComponentHost.h"
-#import "NvAppleVideoPlayerView.h"
-#import "NvAppleWebView.h"
-#import "NativeViewVideoApple.h"
-#import "NativeViewWebViewApple.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/blur/apple/surface_view.h>
+#import <nv/camera/apple/plugin.h>
+#import <nv/apple/component_host.h>
+#import <nv/video/apple/player_view.h>
+#import <nv/webview/apple/view.h>
+#import <nv/video/apple/host.h>
+#import <nv/webview/apple/host.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/blur/nv_blur_tables.generated.h>
 #include <nv/camera/nv_camera_tables.generated.h>

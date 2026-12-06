@@ -2,7 +2,7 @@
 // and painter under `#if defined(_WIN32)`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 
 #include <nv/image/source.hpp>
 #include <nv/image/paint_state.hpp>

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NvGtkHost.hpp"
+#include <nv/gtk/host.hpp>
 
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/host/testing/scripted_app.hpp>

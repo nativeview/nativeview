@@ -4,7 +4,7 @@
 
 #include "helpers.hpp"
 
-#include "NvWinD2DInternal.hpp"
+#include <nv/windows/d2d_internal.hpp>
 
 #include <wincodec.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/testing/scratch_dir.hpp>

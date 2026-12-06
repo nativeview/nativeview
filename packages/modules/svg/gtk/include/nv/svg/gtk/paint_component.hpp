@@ -2,7 +2,7 @@
 #pragma once
 
 #include <cairo.h>
-#include <NvGtkComponent.hpp>
+#include <nv/gtk/component.hpp>
 #include <nv/svg/svg.hpp>
 
 #include <cstdint>

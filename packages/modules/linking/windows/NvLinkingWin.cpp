@@ -1,4 +1,4 @@
-#include "NvLinkingWin.hpp"
+#include <nv/linking/windows/host.hpp>
 #include "core.h"
 
 #include <string>

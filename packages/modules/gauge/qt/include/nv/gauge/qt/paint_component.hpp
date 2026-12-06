@@ -1,7 +1,7 @@
 // `nv.gauge` Qt 6 `PaintComponent` plugin (`nv::gauge_qt`, shared by Qt Widgets and Qt Quick).
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 #include <nv/gauge/paint_state.hpp>
 
 #include <QPainter>

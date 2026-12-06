@@ -3,7 +3,7 @@
 
 #include <nv/text_input/windows/component.hpp>
 
-#include "NvWinHost.hpp"
+#include <nv/windows/host.hpp>
 
 #include <nv/text_input/controlled_text.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>

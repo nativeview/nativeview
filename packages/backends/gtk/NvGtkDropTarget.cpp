@@ -1,6 +1,6 @@
 // External drag-and-drop for `NvGtkHost`: one `GtkDropTarget` per node that accepts drops
 // (files / text), mapped to `DragEnter` / `DragOver` / `DragLeave` / `Drop` in surface coordinates.
-#include "NvGtkInternal.hpp"
+#include <nv/gtk/internal.hpp>
 
 #include <nv/host/drag_events.hpp>
 

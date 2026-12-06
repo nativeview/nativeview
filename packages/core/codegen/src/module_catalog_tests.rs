@@ -32,12 +32,12 @@ fn discovers_two_part_catalog_and_emits_cmake() {
          optional = true\ncore_accessor_name = \"camera_core\"\n\
          [package.metadata.nativeview.direct_host.apple]\n\
          subdir = \"camera\"\nguard_target = \"nv_camera_cxx\"\ntarget = \"nv::camera_apple_core\"\n\
-         raw_targets = [\"nv_camera_apple_core\"]\ninclude = \"\\\"NvAppleCameraHost.hpp\\\"\"\n\
+         raw_targets = [\"nv_camera_apple_core\"]\ninclude = \"<nv/camera/apple/host.hpp>\"\n\
          core_accessor_type = \"NativeViewCameraAppleCore*\"\ncore_accessor_expr = \"camera_reg_.core()\"\n\n\
          [package.metadata.nativeview.component]\noptional = true\n\
          [package.metadata.nativeview.component.apple]\n\
          subdir = \"camera/apple\"\ntarget = \"nv::camera_apple\"\nraw_targets = [\"nv_camera_apple\"]\n\
-         header = \"\\\"NvAppleCamera.h\\\"\"\nobjc = true\n\
+         header = \"<nv/camera/apple/plugin.h>\"\nobjc = true\n\
          factory = \"nv::apple::make_camera_table_plugin\"\ndirect_host_arg = \"camera_core\"\n",
     );
     let catalog = discover_module_catalog_in(&[root.as_path()]).expect("discover");

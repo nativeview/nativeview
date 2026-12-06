@@ -1,6 +1,6 @@
-#include "NvQtShadow.hpp"
+#include <nv/qt/shadow.hpp>
 
-#include "NvQtPaint.hpp"
+#include <nv/qt/paint.hpp>
 
 #include <QByteArray>
 #include <QSvgRenderer>

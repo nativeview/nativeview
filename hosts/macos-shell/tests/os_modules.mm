@@ -4,10 +4,10 @@
 // including >16 KiB payloads, async cancel, incoming deep-link push, and retained `theme_changed`
 // replay surviving a Tier-2 `cdylib` hot reload.
 #import <AppKit/AppKit.h>
-#import "NvAppleComponentHost.h"
-#import "NvMacOsModules.h"
-#import "NvMacWindowManager.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import "../NvMacOsModules.h"
+#import "../NvMacWindowManager.h"
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/host/owned_events.hpp>
 

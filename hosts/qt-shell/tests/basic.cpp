@@ -3,7 +3,7 @@
 // reconciliation, mouse / keyboard / simulated press dispatch, outbound events, props, live
 // resize, `cdylib` loading errors, state- and focus-preserving hot reload, app-state files, app
 // switches, and queued wakes that never outlive the host.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 #include "nv_host_modules.generated.h"
 #include "helpers.hpp"
 

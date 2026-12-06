@@ -2,7 +2,7 @@
 // is a registered, object-less `QAccessibleInterface` (role / name / description / value / state,
 // press action, value + attributes) whose tree mirrors the scene. Interfaces are created lazily,
 // deleted with their node, and announce semantics and focus changes.
-#include "NvQtQuickInternal.hpp"
+#include <nv/qt/quick_internal.hpp>
 
 #include <QPointer>
 #include <QQuickWindow>

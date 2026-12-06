@@ -28,7 +28,7 @@ optional = true
 subdir = "native-component/apple"
 target = "nv::native_component_apple"
 raw_targets = ["nv_native_component_apple"]
-header = "\"NvAppleNativeComponent.h\""
+header = "<nv/native_component/apple/plugin.h>"
 objc = true
 factory = "nv::native_component::apple::make_native_component_view_component"
 

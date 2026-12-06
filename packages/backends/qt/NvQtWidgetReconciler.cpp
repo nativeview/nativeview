@@ -1,6 +1,6 @@
 // `RetainedTree` adapter of `NvQtWidget`: node views created, updated, re-parented, stacked
 // and destroyed in O(changed), plus the per-kind bindings (visuals, content, inputs, scroll).
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 
 #include <QGraphicsOpacityEffect>
 #include <QMouseEvent>

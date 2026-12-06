@@ -1,6 +1,6 @@
-#import "NvAppleSupport.h"
-#import "NvAppleComponentViewBase.h"
-#import "NvAppleTextLayout.h"
+#import <nv/apple/support.h>
+#import <nv/apple/component_view_base.h>
+#import <nv/apple/text_layout.h>
 
 #import <CoreText/CoreText.h>
 #import <nv/apple/text_core.h>

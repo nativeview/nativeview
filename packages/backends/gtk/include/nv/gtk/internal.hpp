@@ -1,0 +1,138 @@
+#pragma once
+
+#include <nv/gtk/host.hpp>
+
+#include <nv/host/ascii.hpp>
+
+#include <cmath>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace nv::gtk {
+
+/// `g_object_get_data` key of the `GtkNodeView` behind each retained widget.
+inline constexpr const char* kViewKey = "nv-gtk-view";
+/// `g_object_get_data` key of the scroll view owning a `GtkFixed` scroll content.
+inline constexpr const char* kScrollOwnerKey = "nv-gtk-scroll-owner";
+
+/// One pooled backdrop scrim of the top layer (behind a modal / `BACKDROP_SCRIM` overlay): blocks
+/// pointer and wheel input below it and paints `color` when `paint`.
+struct GtkScrimSlot {
+  GtkWidget* widget = nullptr;  // owned (ref-sunk) `GtkDrawingArea`
+  GtkEventController* scroll = nullptr;
+  host::ScrimColor color;
+  bool paint = false;
+};
+
+/// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
+enum class WidgetKind : uint32_t { Fixed, Label, Scrolled, NativeComponent };
+
+/// One retained GTK view: its widget plus every signal binding it owns (no side tables).
+struct GtkNodeView {
+  NvGtkHost* host = nullptr;
+  uint32_t id = 0u;  // packed `NodeId`
+  WidgetKind kind = WidgetKind::Fixed;
+  GtkWidget* widget = nullptr;   // owned (ref-sunk)
+  GtkWidget* content = nullptr;  // where children are placed (`GtkFixed`), null for leaves
+  NvLayoutRect local{};
+  NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
+  float css_border_width = 0.0f;
+  GtkNodeSemantics sem;
+
+  // Press / keyboard & focus / drag-and-drop.
+  GtkGesture* click = nullptr;
+  GtkDropTarget* drop_target = nullptr;
+  uint32_t drag_events = 0u;
+  uint8_t drag_accept = 0u;
+  uint8_t drop_effect = 0u;
+  uint32_t drag_session_id = 0u;
+  bool wants_press = false;
+  bool wants_key_down = false;
+  bool wants_key_up = false;
+  bool focusable = false;
+  bool captures_text_keys = false;
+  bool inert = false;  // an overlay root below the topmost modal (`NvGtkHost::set_overlay_inert`)
+  std::optional<int16_t> tab_index;
+  std::string dom_id;
+  uint32_t aria_relations_res = 0u;
+  std::unordered_map<int, std::vector<GtkWidget*>> applied_relations;
+
+  // Scroll.
+  gulong h_handler = 0u;
+  gulong v_handler = 0u;
+  GtkEventController* scroll_ctrl = nullptr;
+  uint32_t last_requested_seq = 0u;
+  uint8_t scroll_axes = NV_SCROLL_AXES_VERTICAL;
+  uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  float pending_requested_x = NAN;
+  float pending_requested_y = NAN;
+  bool request_pending = false;
+  bool scrolling_programmatically = false;
+
+  // Focus controller and sync state.
+  GtkEventController* focus = nullptr;
+  bool synced = false;
+
+  // Zero-overhead component dispatch state (updated on dirty sync, read in 1 branch on snapshot).
+  uint8_t primary_slot = NV_PRIMARY_SLOT_NONE;
+  host::SlotMask128 active_paint{};
+  bool extents_dirty = false;  // queued in `NvGtkHost::dirty_scroll_extents_`
+  uint64_t redraw_count = 0u;
+
+  [[nodiscard]] float content_width() const noexcept;
+  [[nodiscard]] float content_height() const noexcept;
+};
+
+namespace gtk_internal {
+
+[[nodiscard]] inline float positive_or(float v, float fallback) noexcept {
+  return std::isfinite(v) && v > 0.0f ? v : fallback;
+}
+
+struct MappedKey {
+  std::string key;
+  std::string code;
+  uint32_t flags = 0u;
+  uint32_t key_code = 0u;
+};
+
+/// Core widget kind for `node` (`realizing_paint` forces `WidgetKind::Fixed` so `PaintComponent`
+/// draws inside `GtkWidgetClass::snapshot` with zero extra widgets).
+[[nodiscard]] WidgetKind widget_kind(const host::NodeData& node, bool realizing_paint = false) noexcept;
+/// Construct-only in GTK4: part of the view tag, so a role change recreates the widget.
+[[nodiscard]] GtkAccessibleRole accessible_role(const host::NodeData& node) noexcept;
+[[nodiscard]] GtkNodeSemantics node_semantics(const host::NodeData& node,
+                                              std::optional<host::AriaRelations> relations = std::nullopt);
+void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& sem);
+void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets);
+[[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
+[[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,
+                                         WidgetKind kind, std::span<const host::BoxShadow> shadows);
+[[nodiscard]] std::string css_rgba(uint32_t rgba);
+/// An authored `font-family` list made safe for a CSS string and Pango (control bytes, quotes,
+/// and CSS block punctuation dropped; bounded length). The painter's CSS and the measurer's
+/// Pango description use the same string, so both resolve the same font.
+[[nodiscard]] std::string font_family_list(std::string_view authored);
+/// The same list as a CSS `font-family` value: each family a quoted CSS string, unquoted
+/// generics (`monospace`, ASCII case-insensitive) as keywords.
+[[nodiscard]] std::string font_family_css(std::string_view authored);
+/// Pango's wrap mode for a resolved `TextWrap` (`None` keeps Pango's default; callers unset the width).
+[[nodiscard]] PangoWrapMode pango_wrap(host::TextWrap wrap) noexcept;
+[[nodiscard]] std::string css_float(double value);
+[[nodiscard]] const char* cursor_name(uint8_t cursor) noexcept;
+void load_css(GtkCssProvider* provider, const std::string& css);
+void detach_from_parent(GtkWidget* widget);
+void unparent_children(GtkWidget* container);
+/// Disconnects every handler bound to `v` before dropping the widget's controller.
+void remove_controller(GtkNodeView& v, GtkEventController* controller);
+void on_focus_enter(GtkEventControllerFocus*, gpointer data);
+void on_focus_leave(GtkEventControllerFocus*, gpointer data);
+/// The `GtkNodeView` behind `widget` or its nearest ancestor (`nullptr` above every view).
+[[nodiscard]] GtkNodeView* view_at_or_above(GtkWidget* widget) noexcept;
+[[nodiscard]] int px(float v) noexcept;
+
+}  // namespace gtk_internal
+
+}  // namespace nv::gtk

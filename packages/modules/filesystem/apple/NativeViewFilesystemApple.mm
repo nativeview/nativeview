@@ -1,4 +1,4 @@
-#import "NativeViewFilesystemApple.h"
+#import <nv/filesystem/apple/host.h>
 #include "nv/filesystem/apple/core.h"
 
 #include <nv/filesystem/helpers.hpp>

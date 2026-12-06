@@ -96,11 +96,7 @@ function(nv_define_os_module)
       C_STANDARD 11 C_STANDARD_REQUIRED ON
       CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
       AUTOMOC OFF)
-    target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/windows"
-      "${CMAKE_CURRENT_SOURCE_DIR}/windows/include"
-      "${_root_cxx_include}")
+    target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/windows/include" "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE
       $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
       $<$<COMPILE_LANGUAGE:CXX>:${_warnings}>)
@@ -120,11 +116,7 @@ function(nv_define_os_module)
       C_STANDARD 11 C_STANDARD_REQUIRED ON
       CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
       AUTOMOC OFF)
-    target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
-      "${CMAKE_CURRENT_SOURCE_DIR}/linux/include"
-      "${_root_cxx_include}")
+    target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/linux/include" "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE
       $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
       $<$<COMPILE_LANGUAGE:CXX>:${_warnings}>)
@@ -148,10 +140,7 @@ function(nv_define_os_module)
     add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_GTK_SOURCES})
     add_library(nv::${ARG_NAME}_gtk ALIAS ${_t})
     set_target_properties(${_t} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC OFF)
-    target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/gtk"
-      "${_root_cxx_include}")
+    target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/gtk/include" "${_root_cxx_include}")
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} PkgConfig::GTK4)
   endif()
@@ -162,10 +151,7 @@ function(nv_define_os_module)
     add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_QT_SOURCES})
     add_library(nv::${ARG_NAME}_qt ALIAS ${_t})
     set_target_properties(${_t} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC OFF)
-    target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/qt"
-      "${_root_cxx_include}")
+    target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/qt/include" "${_root_cxx_include}")
     target_compile_definitions(${_t} PRIVATE QT_NO_KEYWORDS)
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} Qt6::Widgets)
@@ -181,9 +167,7 @@ function(nv_define_os_module)
       OBJC_STANDARD 11 OBJC_STANDARD_REQUIRED ON
       OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
       AUTOMOC OFF)
-    target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/apple")
+    target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/apple/include")
     if(ARG_APPLE_PRIVATE_INCLUDES)
       foreach(_inc IN LISTS ARG_APPLE_PRIVATE_INCLUDES)
         target_include_directories(${_t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")
@@ -235,9 +219,9 @@ function(nv_define_apple_view_module)
       OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
       AUTOMOC OFF)
     target_include_directories(${_t} PUBLIC
-      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/include"
       "${_repo_root}/packages/modules/${ARG_CAP_DIR}/cxx/include"
-      "${_repo_root}/packages/backends/apple")
+      "${_repo_root}/packages/backends/apple/include")
     if(ARG_PUBLIC_INCLUDES)
       foreach(_inc IN LISTS ARG_PUBLIC_INCLUDES)
         target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")

@@ -1,4 +1,4 @@
-#include "NvClipboardQt.hpp"
+#include <nv/clipboard/qt/host.hpp>
 
 #include <nv/clipboard/host_helpers.hpp>
 #include <nv/os_modules/ui_dispatch_qt.hpp>

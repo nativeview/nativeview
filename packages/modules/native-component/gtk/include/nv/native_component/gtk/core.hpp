@@ -6,7 +6,7 @@
 // The host parents, places and frees the returned widgets; unknown names show a placeholder label.
 #pragma once
 
-#include "NvGtkHost.hpp"
+#include <nv/gtk/host.hpp>
 
 #include <nv/native_component/core.hpp>
 

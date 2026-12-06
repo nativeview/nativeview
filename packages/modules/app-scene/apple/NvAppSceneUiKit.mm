@@ -1,4 +1,4 @@
-#import "NvAppSceneUiKit.h"
+#import <nv/app_scene/apple/uikit.h>
 
 #if !TARGET_OS_OSX || defined(NV_APP_SCENE_UIKIT_HOST_TEST)
 

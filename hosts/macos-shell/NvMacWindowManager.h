@@ -1,12 +1,12 @@
 #pragma once
 
 #import <AppKit/AppKit.h>
-#import "RCTNvMacComponentView.h"
+#import <nv/macos_shell/component_view.h>
 
 #include <cstdint>
 
 #ifdef __cplusplus
-#include "NativeViewAppSceneApple.hpp"
+#include <nv/app_scene/apple/host.hpp>
 #include <vector>
 #endif
 

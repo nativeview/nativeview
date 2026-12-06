@@ -2,7 +2,7 @@
 // `QPlainTextEdit` and optional Qt Quick `QQuickPaintedItem`).
 #pragma once
 
-#include "NvQtHost.hpp"
+#include <nv/qt/host.hpp>
 
 #include <cstdint>
 #include <memory>

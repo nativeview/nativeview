@@ -1,7 +1,7 @@
 // `nv.toggle` Windows `PaintComponent` plugin (`nv::toggle_windows`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 #include <nv/toggle/paint_state.hpp>
 
 #include <memory>

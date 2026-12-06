@@ -24,7 +24,7 @@ if(NOT TARGET nv_backend_gtk)
     CXX_STANDARD 20
     CXX_STANDARD_REQUIRED ON
   )
-  target_include_directories(nv_backend_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nv_backend_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
   nv_set_desktop_warnings(nv_backend_gtk)
   target_link_libraries(nv_backend_gtk PUBLIC
     nv::host_cxx

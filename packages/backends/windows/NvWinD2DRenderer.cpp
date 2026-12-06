@@ -2,7 +2,7 @@
 // rounded clips, borders, opacity groups, registered `WinPaintComponent` plugins, per-target
 // `D2DPaintCache`, and headless BMP export). Values arrive sealed (`read_node`,
 // `decode_box_shadows`): nothing here re-validates them.
-#include "NvWinD2DInternal.hpp"
+#include <nv/windows/d2d_internal.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -55,7 +55,7 @@ function(nv_define_desktop_component_module)
   target_compile_features(${_arg_TARGET} PUBLIC cxx_std_20)
   target_include_directories(${_arg_TARGET} PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${_backend_dir}"
+    "${_backend_dir}/include"
     "${_repo_root}/packages/core/host-cxx/include"
   )
   target_link_libraries(${_arg_TARGET} PUBLIC ${_arg_LIBS} ${_toolkit_libs})

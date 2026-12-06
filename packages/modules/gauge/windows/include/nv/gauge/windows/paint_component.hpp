@@ -1,7 +1,7 @@
 // `nv.gauge` Windows `PaintComponent` plugin (`nv::gauge_windows`).
 #pragma once
 
-#include <NvWinComponent.hpp>
+#include <nv/windows/component.hpp>
 #include <nv/gauge/paint_state.hpp>
 
 #include <memory>

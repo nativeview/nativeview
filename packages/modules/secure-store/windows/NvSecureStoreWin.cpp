@@ -1,4 +1,4 @@
-#include "NvSecureStoreWin.hpp"
+#include <nv/secure_store/windows/host.hpp>
 
 #include "core.h"
 

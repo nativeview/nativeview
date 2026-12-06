@@ -1,7 +1,7 @@
 // Standalone opt-in `nv.text_input` GTK4 `NativeViewComponent` plugin (`GtkEntry` / `GtkTextView`).
 #pragma once
 
-#include "NvGtkHost.hpp"
+#include <nv/gtk/host.hpp>
 
 #include <gtk/gtk.h>
 

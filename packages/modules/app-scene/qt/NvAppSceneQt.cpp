@@ -1,4 +1,4 @@
-#include "NvAppSceneQt.hpp"
+#include <nv/app_scene/qt/host.hpp>
 
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <utility>
 
-#include <linux/NvAppSceneLinuxBadge.hpp>
+#include <nv/app_scene/linux/badge.hpp>
 
 namespace nv::app_scene {
 

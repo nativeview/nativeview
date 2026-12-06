@@ -1,11 +1,11 @@
 // Minimal consumer compile/link check: resolves real compiled `.o` symbols from `nv::backend_qt`
 // (and `nv::backend_qt_quick` when available) with zero `nv::{svg,canvas}_cxx`.
-#include "NvQtHost.hpp"
-#include "NvQtPaint.hpp"
-#include "NvQtWidget.hpp"
-#include "NvQtWindowManager.hpp"
+#include <nv/qt/host.hpp>
+#include <nv/qt/paint.hpp>
+#include <nv/qt/widget.hpp>
+#include <nv/qt/window_manager.hpp>
 #if defined(NV_QT_HAS_QUICK)
-#include "NvQtQuickItem.hpp"
+#include <nv/qt/quick_item.hpp>
 #endif
 
 int main() {

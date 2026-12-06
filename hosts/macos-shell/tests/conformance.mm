@@ -4,8 +4,8 @@
 // `-[NSWindow sendEvent:]`, the views' `NSAccessibility` properties and a bitmap of the view.
 #import <AppKit/AppKit.h>
 
-#import "NvAppleComponentHost.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/host/owned_events.hpp>
 #include <nv/host/testing/host_conformance.generated.hpp>

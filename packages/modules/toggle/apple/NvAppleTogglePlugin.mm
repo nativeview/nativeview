@@ -1,4 +1,4 @@
-#import "NvAppleTogglePlugin.h"
+#import <nv/toggle/apple/plugin.h>
 
 #include <nv/host/apple_cg.h>
 #include <nv/host/bound_table.hpp>

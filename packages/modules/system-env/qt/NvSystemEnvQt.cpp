@@ -1,4 +1,4 @@
-#include "NvSystemEnvQt.hpp"
+#include <nv/system_env/qt/host.hpp>
 
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 #include <nv/system_env/locale_parser.hpp>

@@ -1,4 +1,4 @@
-#include "NvFilesystemGtk.hpp"
+#include <nv/filesystem/gtk/host.hpp>
 
 #include <nv/filesystem/helpers.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>

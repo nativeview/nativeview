@@ -41,7 +41,7 @@ optional = true
 subdir = "text-input/apple"
 target = "nv::text_input_apple"
 raw_targets = ["nv_text_input_apple"]
-header = "\"NvAppleTextInputPlugin.h\""
+header = "<nv/text_input/apple/plugin.h>"
 objc = true
 factory = "nv::text_input::apple::make_text_input_view_component"
 

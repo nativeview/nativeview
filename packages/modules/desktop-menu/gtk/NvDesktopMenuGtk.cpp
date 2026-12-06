@@ -1,6 +1,6 @@
-#include "NvDesktopMenuGtk.hpp"
+#include <nv/desktop_menu/gtk/host.hpp>
 #include "NvDesktopMenuGtkModel.hpp"
-#include <linux/sni_core.h>
+#include <nv/desktop_menu/linux/sni_core.h>
 
 #include <algorithm>
 #include <cmath>

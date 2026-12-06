@@ -1,4 +1,4 @@
-#include "NvQtPaint.hpp"
+#include <nv/qt/paint.hpp>
 
 #include <QPaintDevice>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#import "NvAppleSupport.h"
+#import <nv/apple/support.h>
 
 #if !TARGET_OS_OSX
 

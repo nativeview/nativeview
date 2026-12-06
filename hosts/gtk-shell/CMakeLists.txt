@@ -21,7 +21,6 @@ add_subdirectory(
 )
 
 add_executable(nv_gtk_shell main.cpp)
-target_include_directories(nv_gtk_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_gtk_shell)
 target_link_libraries(nv_gtk_shell PRIVATE nv::backend_gtk)
 nv_link_gtk_os_modules(nv_gtk_shell)
@@ -44,7 +43,6 @@ add_executable(nv_gtk_shell_test
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
 )
-target_include_directories(nv_gtk_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_gtk_shell_test)
 nv_use_app_module_fixtures(nv_gtk_shell_test nv_gtk_fixture)
 nv_use_direct_os_app_fixture(nv_gtk_shell_test nv_gtk_fixture)

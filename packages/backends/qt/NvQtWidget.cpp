@@ -1,4 +1,4 @@
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 
 #include <QEvent>
 #include <QKeyEvent>

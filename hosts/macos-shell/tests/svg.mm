@@ -5,16 +5,16 @@
 // tint changes, dirty-resource redraws, skipped-frame (`!incremental`) rewrites & pruning,
 // foreground overlay z-order over overlapping children, interactive self-hit, and off-main redraws.
 #import <AppKit/AppKit.h>
-#import "NvAppleComponentHost.h"
-#import "NvAppleNodePress.h"
-#import "NvApplePaintHostView.h"
-#import "NvAppleSvgPlugin.h"
-#import "NvAppleTopLayer.h"
-#import "RCTNvMacComponentView.h"
+#import <nv/apple/component_host.h>
+#import <nv/apple/node_press.h>
+#import <nv/apple/paint_host_view.h>
+#import <nv/svg/apple/plugin.h>
+#import <nv/apple/top_layer.h>
+#import <nv/macos_shell/component_view.h>
 
 #include <nv/host/nv02_builder.hpp>
 #include <nv/svg/svg.hpp>
-#include <native_fixture.hpp>
+#include <nv/svg/testing/native_fixture.hpp>
 
 #include <array>
 #include <cstdio>

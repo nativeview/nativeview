@@ -1,4 +1,4 @@
-#include "core.h"
+#include <nv/secure_store/linux/core.h>
 
 #include <stdlib.h>
 #include <string.h>

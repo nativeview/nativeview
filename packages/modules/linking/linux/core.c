@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "core.h"
+#include <nv/linking/linux/core.h>
 #include "../cxx/include/nv/linking/url_validate_c.h"
 
 #include <stdlib.h>

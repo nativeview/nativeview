@@ -307,6 +307,16 @@ fn no_stutter_names_repo_wide() {
     );
 }
 
+/// Enforces [INV:namespaced-includes].
+#[test]
+fn namespaced_includes_repo_wide() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Every include of a repository header is relative within its module or `nv/…` below an `include/` directory, never a module-root / platform-dir search ([INV:namespaced-includes])",
+        &hygiene::namespaced_includes::check_namespaced_includes(idx),
+    );
+}
+
 /// Enforces [INV:zero-legacy-prefix].
 #[test]
 fn zero_legacy_prefix_repo_wide() {

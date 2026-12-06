@@ -1,6 +1,6 @@
 // The widgets a `NvQtWidget` node view is made of: the painted node frame, foreground overlay,
 // and the outer-shadow sibling.
-#include "NvQtWidgetInternal.hpp"
+#include <nv/qt/widget_internal.hpp>
 
 #include <nv/host/drag_events.hpp>
 

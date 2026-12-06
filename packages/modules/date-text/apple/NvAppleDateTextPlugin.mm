@@ -1,4 +1,4 @@
-#import "NvAppleDateTextPlugin.h"
+#import <nv/date_text/apple/plugin.h>
 
 #import <CoreText/CoreText.h>
 #include <nv/date_text/nv_date_text_tables.generated.h>

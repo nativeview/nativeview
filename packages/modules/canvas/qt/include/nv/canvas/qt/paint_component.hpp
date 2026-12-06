@@ -1,7 +1,7 @@
 // `nv.canvas` Qt 6 `PaintComponent` plugin (`nv::canvas_qt`, shared by Qt Widgets and Qt Quick).
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 #include <nv/canvas/canvas.hpp>
 
 #include <QImage>

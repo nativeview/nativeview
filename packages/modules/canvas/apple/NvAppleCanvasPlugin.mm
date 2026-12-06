@@ -1,4 +1,4 @@
-#import "NvAppleCanvasPlugin.h"
+#import <nv/canvas/apple/plugin.h>
 #import "nv/canvas/apple/core.h"
 
 #include <nv/canvas/canvas.hpp>

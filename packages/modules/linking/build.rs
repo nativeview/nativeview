@@ -55,8 +55,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
         source: "linux/core.c",
-        header: "linux/core.h",
-        include_dir: "linux",
+        header: "linux/include/nv/linking/linux/core.h",
+        include_dir: "linux/include",
         extra_includes: &extra_inc,
         defines: &[
             ("NV_LINKING_LINUX_HAS_GIO", "1"),

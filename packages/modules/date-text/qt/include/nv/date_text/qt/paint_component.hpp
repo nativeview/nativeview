@@ -1,7 +1,7 @@
 // `nv.date_text` Qt 6 `PaintComponent` plugin (`nv::date_text_qt`, shared by Qt Widgets and Qt Quick).
 #pragma once
 
-#include <NvQtComponent.hpp>
+#include <nv/qt/component.hpp>
 #include <nv/date_text/paint_state.hpp>
 
 #include <QPainter>

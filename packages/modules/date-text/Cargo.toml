@@ -40,7 +40,7 @@ optional = true
 subdir = "date-text/apple"
 target = "nv::date_text_apple"
 raw_targets = ["nv_date_text_apple"]
-header = "\"NvAppleDateTextPlugin.h\""
+header = "<nv/date_text/apple/plugin.h>"
 objc = true
 factory = "nv::date_text::apple::make_date_text_paint_component"
 
