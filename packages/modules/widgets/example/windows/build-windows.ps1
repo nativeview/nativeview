@@ -26,7 +26,7 @@ if (-not $DebugBuild) { $CargoArgs += "--release" }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $DemoDir "target" }
-$StaticLib = Join-Path $TargetDir "$Profile\nve_widgets_demo.lib"
+$StaticLib = Join-Path $TargetDir "$Profile\nativeview_widgets_demo.lib"
 if (-not (Test-Path $StaticLib)) {
     throw "Missing Rust staticlib at $StaticLib"
 }
@@ -39,7 +39,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 cmake --build $BuildDir --config $CmakeCfg --parallel
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$Exe = Join-Path $BuildDir "$CmakeCfg\nve_widgets_demo_windows.exe"
+$Exe = Join-Path $BuildDir "$CmakeCfg\nv_widgets_demo_windows.exe"
 if (-not (Test-Path $Exe)) {
     $Exe = Join-Path $BuildDir "nv_widgets_demo_windows.exe"
 }

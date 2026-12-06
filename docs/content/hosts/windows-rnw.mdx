@@ -33,11 +33,11 @@ order: 5
 cmake -S hosts/windows-shell -B hosts/windows-shell/build -G Ninja
 cmake --build hosts/windows-shell/build
 cargo build -p nativeview-example-kitchen-sink
-$env:NV_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
+$env:NV_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nativeview_example_kitchen_sink.dll).Path
 ctest --test-dir hosts/windows-shell/build --output-on-failure
 
-.\hosts\windows-shell\build\nve_windows_shell.exe --dylib target\debug\nve_example_kitchen_sink.dll
-.\hosts\windows-shell\build\nve_windows_shell.exe --pair nv://127.0.0.1:8092 --pair-token dev-secret
+.\hosts\windows-shell\build\nv_windows_shell.exe --dylib target\debug\nativeview_example_kitchen_sink.dll
+.\hosts\windows-shell\build\nv_windows_shell.exe --pair nv://127.0.0.1:8092 --pair-token dev-secret
 ```
 
 The model, controller and window-manager suites also build and run on macOS and Linux.

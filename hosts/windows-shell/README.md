@@ -36,7 +36,7 @@ add `-DNV_WITH_RNW_FABRIC=ON -DRNW_GENERATED_DIR=<rnw app>\Generated Files`.
 
 ```powershell
 nv_windows_shell.exe                                  # built-in counter demo
-nv_windows_shell.exe --dylib target\debug\nve_example_kitchen_sink.dll
+nv_windows_shell.exe --dylib target\debug\nativeview_example_kitchen_sink.dll
 nv_windows_shell.exe --pair nv://127.0.0.1:7878 --pair-token <token>
 nv_windows_shell.exe --dylib app.dll --screenshot out.bmp --scale 2   # headless
 ```

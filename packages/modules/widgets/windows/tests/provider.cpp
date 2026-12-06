@@ -461,7 +461,7 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
   CHECK(provider->create_widget("win-42", "todos", WindowsWidgetSize::Large, "work", true));
   CHECK(push_count == 1u);
 
-  WindowsWidgetsHost host(make_provider_widgets_host_ops(provider, "C:\\Users\\Test\\AppData\\Local\\nve-widgets"));
+  WindowsWidgetsHost host(make_provider_widgets_host_ops(provider, "C:\\Users\\Test\\AppData\\Local\\nativeview-widgets"));
   nv::hybrid::WidgetsHostHostRegistration reg(host);
   const NvModWidgetsHostHostOps* ops = reg.ops();
   CHECK(ops != nullptr && ops->interface_id == 0x001Du);
@@ -487,7 +487,7 @@ void test_windows_widgets_host_direct_ffi_and_live_activity_unsupported() {
   nv::host::BytesSinkCollector dir_sink;
   CHECK(ops->shared_container_dir(ops->host_ctx, surface, &nv::host::BytesSinkCollector::callback, &dir_sink) ==
         NV_MOD_OK);
-  CHECK(dir_sink.take_string() == "C:\\Users\\Test\\AppData\\Local\\nve-widgets");
+  CHECK(dir_sink.take_string() == "C:\\Users\\Test\\AppData\\Local\\nativeview-widgets");
 
   // All 3 Live Activity methods honestly report NV_MOD_UNSUPPORTED.
   {

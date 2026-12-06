@@ -102,7 +102,7 @@ struct WindowsWidgetsHostOps {
   };
   ops.shared_container_dir = []() -> std::string {
     const std::string base = winrt::to_string(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
-    return base.empty() ? std::string{} : (base + "\\nve-widgets");
+    return base.empty() ? std::string{} : (base + "\\nativeview-widgets");
   };
   return ops;
 }

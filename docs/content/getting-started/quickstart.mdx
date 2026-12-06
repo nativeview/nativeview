@@ -68,8 +68,8 @@ cmake -S hosts/windows-shell -B hosts/windows-shell/build -G Ninja
 cmake --build hosts/windows-shell/build
 ctest --test-dir hosts/windows-shell/build --output-on-failure
 
-.\hosts\windows-shell\build\nve_windows_shell.exe `
-  --dylib target\debug\nve_studio_workspace.dll
+.\hosts\windows-shell\build\nv_windows_shell.exe `
+  --dylib target\debug\nativeview_studio_workspace.dll
 ```
 :::
 

@@ -167,7 +167,7 @@ mod tests {
     fn parse_cdylib_artifact_from_json_handles_custom_target_and_windows_import_libs() {
         let json = br#"
 {"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nativeview_studio_workspace"},"filenames":["/t/aarch64-apple-darwin/debug/libnativeview_studio_workspace.dylib"]}
-{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nativeview_example_kitchen_sink"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll"]}
+{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nativeview_example_kitchen_sink"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\nativeview_example_kitchen_sink.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\nativeview_example_kitchen_sink.dll"]}
 "#;
         assert_eq!(
             parse_cdylib_artifact_from_json(json, "nativeview-studio-workspace", ".dylib").unwrap(),
@@ -175,7 +175,7 @@ mod tests {
         );
         assert_eq!(
             parse_cdylib_artifact_from_json(json, "nativeview_example_kitchen_sink", ".dll").unwrap(),
-            PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\nve_example_kitchen_sink.dll")
+            PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\nativeview_example_kitchen_sink.dll")
         );
         assert!(parse_cdylib_artifact_from_json(json, "missing", ".dylib").is_err());
     }
