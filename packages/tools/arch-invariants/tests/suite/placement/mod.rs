@@ -257,7 +257,7 @@ fn host_policy_consumers_read_every_symbol() {
 fn host_policy_reads_reject_unread_symbols() {
     let live = scan_policy_consumer_sources(repo_index(), POLICIES);
     assert!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &live).is_empty());
-    let swift = "packages/modules/linking/apple/Sources/NativeViewLinkingApple/AppleLinkingHost.swift";
+    let swift = "packages/modules/linking/apple/Sources/NativeViewLinkingApple/Host.swift";
     let (_, text) = live.iter().find(|(r, _)| r == swift).expect("Swift linking leaf is a consumer source");
     let local = text.replace("NvDeepLinkPolicy.maxUrlBytes", "maxUrlBytes");
     assert_ne!(&local, text, "the leaf reads the generated cap");

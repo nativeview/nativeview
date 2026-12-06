@@ -8,7 +8,7 @@
 
 // Include module header FIRST and core headers SECOND to prove independent compilation without
 // redefinition errors and exact 13-word `nv.text_input` schema layout.
-#include <nv/text_input/controlled_text.hpp>
+#include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 #include <nv/text_input/hints.hpp>
 #include <nv/text_input/state.hpp>

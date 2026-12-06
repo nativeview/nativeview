@@ -13,7 +13,7 @@ nv_define_apple_view_module(
   NAME webview_view
   CAP_DIR webview
   SOURCES
-    NvAppleWebView.mm
+    View.mm
   PUBLIC_INCLUDES
     Sources/NativeViewWebViewAppleCore/include
   FRAMEWORKS WebKit

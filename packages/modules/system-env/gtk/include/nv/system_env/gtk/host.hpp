@@ -44,7 +44,7 @@ class GtkSystemEnvHost final : public nv::hybrid::HybridSystemEnvHost {
   nv::hybrid::RawThemeSnapshot getTheme(NvSurfaceToken surface) override;
   nv::hybrid::LocaleSnapshot getLocale(NvSurfaceToken surface) override;
 
-  struct State;  // Opaque; defined in NvSystemEnvGtk.cpp.
+  struct State;  // Opaque; defined in Core.cpp.
 
  private:
   std::shared_ptr<nv::os_modules::UiDispatchGate> gate_;

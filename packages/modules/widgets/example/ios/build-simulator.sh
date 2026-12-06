@@ -130,9 +130,9 @@ cat > "$META_TMP/appex/output-file-map.json" <<JSON
     "object": "$META_TMP/appex/DemoBridgeBootstrap.o",
     "const-values": "$META_TMP/appex/DemoBridgeBootstrap.swiftconstvalues"
   },
-  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift": {
+  "$SCRIPT_DIR/Sources/DemoExtension.swift": {
     "object": "$META_TMP/appex/NvWidgetsDemoExtension.o",
-    "const-values": "$META_TMP/appex/NvWidgetsDemoExtension.swiftconstvalues"
+    "const-values": "$META_TMP/appex/DemoExtension.swiftconstvalues"
   }
 }
 JSON
@@ -142,7 +142,7 @@ xcrun --sdk iphonesimulator swiftc \
   -module-name NvWidgetsDemo \
   -parse-as-library \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NvWidgetsDemoApp.swift" \
+  "$SCRIPT_DIR/Sources/DemoApp.swift" \
   "${SWIFT_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -framework SwiftUI \
@@ -164,7 +164,7 @@ xcrun --sdk iphonesimulator swiftc \
   -const-gather-protocols-list "$PROTO_LIST" \
   -output-file-map "$META_TMP/appex/output-file-map.json" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift"
+  "$SCRIPT_DIR/Sources/DemoExtension.swift"
 
 xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
@@ -231,7 +231,7 @@ extract_appintents_metadata \
   "$APPEX_BUNDLE" \
   "$META_TMP/appex" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NvWidgetsDemoExtension.swift"
+  "$SCRIPT_DIR/Sources/DemoExtension.swift"
 
 APPEX_ACTIONSDATA="$APPEX_BUNDLE/Metadata.appintents/extract.actionsdata"
 if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NvWidgetActionIntent" "$APPEX_ACTIONSDATA"; then

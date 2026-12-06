@@ -1,5 +1,5 @@
 // Portable `nv.text_input` Windows `WinNativeViewComponent` + Direct2D offscreen `WinPaintComponent`.
-#include "NvWinTextInputInternal.hpp"
+#include "Internal.hpp"
 
 #include <nv/text_input/hints.hpp>
 

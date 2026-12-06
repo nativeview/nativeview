@@ -8,7 +8,7 @@ nv_define_os_module(
   APPLE_SOURCES
     apple/Sources/NativeViewVideoAppleCore/core.m
     apple/Sources/NativeViewVideoAppleCore/session.m
-    apple/NativeViewVideoApple.mm
+    apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewVideoAppleCore/include
   APPLE_FRAMEWORKS       AVFoundation CoreMedia QuartzCore
   APPLE_FRAMEWORKS_IOS   UIKit

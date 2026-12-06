@@ -60,7 +60,7 @@ fn nv_prefix_outside_an_include_dir_is_flagged() {
 fn same_module_relative_includes_pass() {
     // Sibling, parent directory, and climbing out of `include/` within one module.
     let sibling = "#include \"core.h\"\n#include \"NvLinkingLinux.hpp\"\n";
-    assert_eq!(lines("packages/modules/linking/linux/NvLinkingLinux.cpp", sibling), Vec::<usize>::new());
+    assert_eq!(lines("packages/modules/linking/linux/Core.cpp", sibling), Vec::<usize>::new());
     let parent = "#include \"../DirectModules.hpp\"\n";
     assert_eq!(lines("hosts/qt-shell/tests/window_manager.cpp", parent), Vec::<usize>::new());
     let up = "#include \"../cxx/include/nv/linking/validate.hpp\"\n";

@@ -12,6 +12,6 @@ if(NOT TARGET nv_toggle_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_toggle_qt ALIAS nv::toggle_qt TOOLKIT QT
-    SOURCES NvQtToggle.cpp LIBS nv::toggle_cxx
+    SOURCES Core.cpp LIBS nv::toggle_cxx
   )
 endif()

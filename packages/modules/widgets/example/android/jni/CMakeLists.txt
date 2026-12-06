@@ -16,8 +16,8 @@ set(NV_WIDGETS_INC "${NV_REPO_ROOT}/packages/modules/widgets/include")
 set(NV_WIDGETS_JNI_DIR "${NV_REPO_ROOT}/packages/modules/widgets/android/jni")
 
 add_library(nativeview_widgets_demo SHARED
-  DemoWidgetsJni.cpp
-  "${NV_WIDGETS_JNI_DIR}/NvWidgetsJni.cpp"
+  Demo.cpp
+  "${NV_WIDGETS_JNI_DIR}/Core.cpp"
 )
 
 target_include_directories(nativeview_widgets_demo PRIVATE

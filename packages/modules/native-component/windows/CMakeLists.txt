@@ -13,5 +13,5 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_native_component_windows ALIAS nv::native_component_windows TOOLKIT WINDOWS
-  SOURCES NvWinNativeComponent.cpp LIBS nv::native_component_cxx WIN32_LIBS user32 gdi32
+  SOURCES Core.cpp LIBS nv::native_component_cxx WIN32_LIBS user32 gdi32
 )

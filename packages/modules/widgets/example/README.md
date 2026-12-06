@@ -22,5 +22,5 @@ cargo clippy --manifest-path packages/modules/widgets/example/Cargo.toml --no-de
 ./packages/modules/widgets/example/android/build-apk.sh
 
 # Windows 11 Adaptive Cards 1.5 + COM/MSIX IWidgetProvider (PowerShell on Windows 11)
-pwsh -File packages/modules/widgets/example/windows/build-windows.ps1
+pwsh -File packages/modules/widgets/example/windows/build.ps1
 ```

@@ -14,7 +14,7 @@ set(NV_HOST_JAVA_SRC "${NV_REPO_ROOT}/packages/core/host-java/src/main/java")
 set(NV_WIDGETS_JAVA_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../src/main/java")
 
 # Object library consumers (Android NDK / app shared libraries) link alongside the Rust widget provider.
-add_library(nv_widgets_jni OBJECT NvWidgetsJni.cpp)
+add_library(nv_widgets_jni OBJECT Core.cpp)
 target_include_directories(nv_widgets_jni PUBLIC
   "${NV_HOST_CXX_INC}"
   "${NV_WIDGETS_INC}"
@@ -25,7 +25,7 @@ if(NOT MSVC)
 endif()
 
 # Direct-FFI host registration (`WidgetsHost` 0x001D) linked into Android apps alongside `libnv_runtime`.
-add_library(nv_widgets_host_jni OBJECT NvWidgetsHostJni.cpp)
+add_library(nv_widgets_host_jni OBJECT Host.cpp)
 target_include_directories(nv_widgets_host_jni PUBLIC
   "${NV_HOST_CXX_INC}"
   "${NV_WIDGETS_INC}"
@@ -36,8 +36,8 @@ if(NOT MSVC)
 endif()
 
 if(ANDROID)
-  # Bundle both the widget provider JNI bridge (`NvWidgetsJni.cpp`) and the Direct-FFI host bridge
-  # (`NvWidgetsHostJni.cpp`) into `libnv_widgets_jni.so` inside `nativeview-widgets-android`'s AAR.
+  # Bundle both the widget provider JNI bridge (`Core.cpp`) and the Direct-FFI host bridge
+  # (`Host.cpp`) into `libnv_widgets_jni.so` inside `nativeview-widgets-android`'s AAR.
   # Symbols supplied by the consumer app's Rust widget provider (`nv_widget_*`) and
   # `libnv_android_shell.so` (`nv_runtime_*`) resolve dynamically at runtime.
   add_library(nv_widgets_jni_shared SHARED
@@ -57,7 +57,7 @@ if(NOT ANDROID)
   if(BUILD_TESTING)
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
 
-    # Live shared JNI library linking NvWidgetsJni.cpp against a strict C++20 mock of `nv/widgets/scene.h`.
+    # Live shared JNI library linking Core.cpp against a strict C++20 mock of `nv/widgets/scene.h`.
     add_library(nv_widgets_jni_test SHARED
       $<TARGET_OBJECTS:nv_widgets_jni>
       tests/mock_widgets_provider.cpp

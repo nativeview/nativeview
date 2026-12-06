@@ -3,7 +3,7 @@
 //! Taffy one, for every base-row and pseudo-state input Yoga supports (`@media` / `@container`
 //! are Taffy-only), across commits that flip them.
 
-#[path = "support/require_yoga.rs"]
+#[path = "support/require.rs"]
 mod require_yoga;
 
 use nativeview_abi::{InteractionEvent, SceneFact};

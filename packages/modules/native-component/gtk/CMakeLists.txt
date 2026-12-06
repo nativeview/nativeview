@@ -13,6 +13,6 @@ if(NOT TARGET nv_native_component_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_native_component_gtk ALIAS nv::native_component_gtk TOOLKIT GTK
-    SOURCES NvGtkNativeComponent.cpp LIBS nv::native_component_cxx
+    SOURCES Core.cpp LIBS nv::native_component_cxx
   )
 endif()

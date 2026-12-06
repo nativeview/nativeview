@@ -138,7 +138,7 @@ fun main(args: Array<String>) {
         override fun delete(surfaceToken: Long, service: String, account: String): Boolean = map.remove(key(service, account)) != null
     }
 
-    // The real Android Linking leaf (`LinkingNative` + C++ `NvLinkingAndroid.cpp`) with a JVM
+    // The real Android Linking leaf (`LinkingNative` + C++ `Core.cpp`) with a JVM
     // opener standing in for `Intent.ACTION_VIEW` (contract validation happens in C++ first).
     val opened = ArrayList<String>()
     val lnkOpener = object : LinkingNative.Opener {

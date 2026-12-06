@@ -8,7 +8,7 @@ and cross-language host foundations:
   `publish | no_inline_context | inherits_typography`, priority 40, `events = TextInputEvent`,
   13-word row with `value_gen: u32`), `TextInputEvent`, `InputKind`, `InputMode`, and
   `AutofillHint` (`nativeview-store` + `nativeview-abi` only).
-- **C++20 (`cxx/`, `nv::text_input_cxx`)**: header-only `controlled_text.hpp` (`ControlledText`,
+- **C++20 (`cxx/`, `nv::text_input_cxx`)**: header-only `controlled.hpp` (`ControlledText`,
   `ControlledAnswer`, `ControlledEdit`, `dispatch_controlled_edit`, explicit reset `value_gen` sync) and
   `nv/text_input/hints.hpp` consuming generated `nv_text_input_tables.generated.h`.
 - **SwiftPM (`Package.swift` + `apple/`, `NativeViewTextInputApple`)**: `NvControlledTextState` and

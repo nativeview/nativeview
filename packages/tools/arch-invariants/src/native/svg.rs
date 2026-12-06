@@ -29,11 +29,11 @@ pub const RENDERERS: &[Required] = &[
         ],
     },
     Required {
-        file: "packages/modules/svg/apple/NvAppleSvgPlugin.mm",
+        file: "packages/modules/svg/apple/Plugin.mm",
         tokens: &["svg::validated_header", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/NvSvgPictureRenderer.swift",
+        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/PictureRenderer.swift",
         tokens: &["NvSvgPicture.validate", "withCGContext", "nv_apple_cg_svg_render_bytes"],
     },
     Required {
@@ -49,15 +49,15 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NvSvgPicture.streamValidated"],
     },
     Required {
-        file: "packages/modules/svg/gtk/NvGtkSvg.cpp",
+        file: "packages/modules/svg/gtk/Core.cpp",
         tokens: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
     },
     Required {
-        file: "packages/modules/svg/qt/NvQtSvg.cpp",
+        file: "packages/modules/svg/qt/Core.cpp",
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
-        file: "packages/modules/svg/windows/NvWinD2DSvg.cpp",
+        file: "packages/modules/svg/windows/D2D.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
 ];
@@ -82,7 +82,7 @@ pub const DRIVERS: &[Required] = &[
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/backends/apple/NvAppleSceneReconciler.mm", tokens: &["NvApplePaintHostView"] },
-    Required { file: "packages/modules/svg/apple/NvAppleSvgPlugin.mm", tokens: &["svg_.bind("] },
+    Required { file: "packages/modules/svg/apple/Plugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNvComponentView.h", tokens: &["NvUiKitSurfaceView"] },
     Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required { file: "hosts/macos-shell/include/nv/macos_shell/component_view.h", tokens: &["NvAppKitSurfaceView"] },
@@ -92,7 +92,7 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["comp.component.paint("],
     },
     Required {
-        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/NvSvgPaintComponent.swift",
+        file: "packages/modules/svg/swiftui/Sources/NativeViewSvgSwiftUI/PaintComponent.swift",
         tokens: &["NvSvgPictureRenderer.draw("],
     },
     Required {
@@ -114,13 +114,13 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["NvSvgTablePainter("],
     },
     Required {
-        file: "packages/modules/svg/gtk/NvGtkSvg.cpp",
+        file: "packages/modules/svg/gtk/Core.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_cairo("],
     },
     Required { file: "packages/backends/gtk/NvGtkReconciler.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NvGtkWindowManager", "register_component_plugins("] },
     Required {
-        file: "packages/modules/svg/qt/NvQtSvg.cpp",
+        file: "packages/modules/svg/qt/Core.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "paint_svg("],
     },
     Required { file: "packages/core/host-cxx/include/nv/host/component_registry.hpp", tokens: &["pr.bind(scene, full_sync_)"] },
@@ -130,7 +130,7 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/backends/qt/NvQtPaint.cpp", tokens: &["paint_node("] },
     Required { file: "hosts/qt-shell/main.cpp", tokens: &["NvQtWindowManager", "register_component_plugins("] },
     Required {
-        file: "packages/modules/svg/windows/NvWinD2DSvg.cpp",
+        file: "packages/modules/svg/windows/D2D.cpp",
         tokens: &["NV_TABLE_SVG_DESC.key", "SvgPaintState", "render_svg_to_d2d("],
     },
     Required { file: "packages/backends/windows/include/nv/windows/visual_tree.hpp", tokens: &["host::ComponentBatchAdapterBase"] },

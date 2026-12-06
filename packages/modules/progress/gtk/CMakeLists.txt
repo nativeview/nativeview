@@ -12,6 +12,6 @@ if(NOT TARGET nv_progress_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_progress_gtk ALIAS nv::progress_gtk TOOLKIT GTK
-    SOURCES NvGtkProgress.cpp LIBS nv::progress_cxx
+    SOURCES Core.cpp LIBS nv::progress_cxx
   )
 endif()

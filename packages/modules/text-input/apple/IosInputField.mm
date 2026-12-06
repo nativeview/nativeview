@@ -1,4 +1,4 @@
-#import "NvIosInputField.h"
+#import "IosInputField.h"
 
 #if !TARGET_OS_OSX
 

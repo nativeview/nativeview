@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(nv_progress_windows LANGUAGES C CXX)
 
-# C++20 `nv.progress` Windows leaf: Direct2D `WinPaintComponent` plugin (`NvWinD2DProgress.cpp`)
+# C++20 `nv.progress` Windows leaf: Direct2D `WinPaintComponent` plugin (`D2D.cpp`)
 # plus the header-only Adaptive Cards 1.5 helper (reusing `nv::progress_cxx`).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvCodegen.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvDesktopToolkits.cmake")
@@ -13,7 +13,7 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_progress_windows ALIAS nv::progress_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DProgress.cpp LIBS nv::progress_cxx WIN32_LIBS d2d1
+  SOURCES D2D.cpp LIBS nv::progress_cxx WIN32_LIBS d2d1
 )
 
 option(NV_PROGRESS_WINDOWS_BUILD_TESTS "Build the nv_progress_windows test suite" ${PROJECT_IS_TOP_LEVEL})

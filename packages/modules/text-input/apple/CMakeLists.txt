@@ -4,15 +4,15 @@ project(nv_text_input_apple LANGUAGES C CXX OBJC OBJCXX)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 
 set(_nv_text_input_apple_sources
-  NvAppleTextInputHints.mm
-  NvAppleTextInputProps.mm
-  NvAppleTextInputState.mm
-  NvAppleTextInputPlugin.mm
+  Hints.mm
+  Props.mm
+  State.mm
+  Plugin.mm
 )
 if(IOS)
-  list(APPEND _nv_text_input_apple_sources NvIosInputField.mm)
+  list(APPEND _nv_text_input_apple_sources IosInputField.mm)
 else()
-  list(APPEND _nv_text_input_apple_sources NvMacInputField.mm)
+  list(APPEND _nv_text_input_apple_sources MacInputField.mm)
 endif()
 
 nv_define_apple_view_module(

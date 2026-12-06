@@ -63,7 +63,7 @@ fn synthetic_sources_with_every_token_pass() {
 
 #[test]
 fn a_token_only_in_comments_fails() {
-    let file = "packages/modules/svg/gtk/NvGtkSvg.cpp";
+    let file = "packages/modules/svg/gtk/Core.cpp";
     for doctored in [
         "// (void)render_svg_to_cairo(cr, w, h, pic, tint);\n",
         "/* render_svg_to_cairo(cr, w, h, pic, tint); */ int x = 0;\n",
@@ -75,7 +75,7 @@ fn a_token_only_in_comments_fails() {
             "comment-only call site must fail: {doctored:?} -> {v:?}"
         );
     }
-    let renderer = "packages/modules/svg/qt/NvQtSvg.cpp";
+    let renderer = "packages/modules/svg/qt/Core.cpp";
     let commented = all_tokens(renderer).replace("Qt::OddEvenFill", "/* Qt::OddEvenFill */");
     let v = check_sources(reader(renderer, commented), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == renderer && v.snippet == "Qt::OddEvenFill"), "{v:?}");
@@ -111,7 +111,7 @@ fn every_host_and_backend_dir_is_covered_or_exempt() {
 #[test]
 fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     let renderers = &[Required {
-        file: "packages/backends/qt/NvQtSvg.cpp",
+        file: "packages/backends/qt/Core.cpp",
         tokens: &["QPainterPath", "Qt::OddEvenFill"],
     }];
     let call_sites = &[Required {
@@ -123,7 +123,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
 
     let ok = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/Core.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
             "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
@@ -140,7 +140,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     // Comment-only token + hand-written rasterizer word under packages/backends/* fail.
     let bad = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
+            "packages/backends/qt/Core.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
             "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
@@ -158,7 +158,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
     // Covered backend listed in exempt_backends fails.
     let both = check_sources_with_tables(
         |f| match f {
-            "packages/backends/qt/NvQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/Core.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
             "packages/backends/qt/NvQtPaint.cpp" => Some("paint_svg(p);".into()),
             _ => None,
         },
@@ -254,7 +254,7 @@ fn unit_dir_of_ignores_non_backend_svg_module_subdirs() {
 
 #[test]
 fn a_missing_file_fails() {
-    let file = "packages/modules/svg/apple/NvAppleSvgPlugin.mm";
+    let file = "packages/modules/svg/apple/Plugin.mm";
     let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == file), "{v:?}");
 }

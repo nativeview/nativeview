@@ -7,6 +7,6 @@ if(NOT TARGET nv_svg_qt)
   nv_find_qt6()
   nv_define_desktop_component_module(
     TARGET nv_svg_qt ALIAS nv::svg_qt TOOLKIT QT
-    SOURCES NvQtSvg.cpp LIBS nv::svg_cxx
+    SOURCES Core.cpp LIBS nv::svg_cxx
   )
 endif()

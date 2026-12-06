@@ -1,5 +1,5 @@
 // Strict C++20 mock provider implementing all 10 `extern "C"` functions of `nv/widgets/scene.h`
-// for live JVM `-Xcheck:jni` verification of `NvWidgetsJni.cpp` + `JniFramePacker`.
+// for live JVM `-Xcheck:jni` verification of `Core.cpp` + `JniFramePacker`.
 #include <jni.h>
 
 #include <array>

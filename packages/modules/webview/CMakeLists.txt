@@ -8,7 +8,7 @@ nv_define_os_module(
   APPLE_SOURCES
     apple/Sources/NativeViewWebViewAppleCore/core.m
     apple/Sources/NativeViewWebViewAppleCore/ops.m
-    apple/NativeViewWebViewApple.mm
+    apple/Host.mm
   APPLE_PRIVATE_INCLUDES
     apple/Sources/NativeViewWebViewAppleCore/include
   APPLE_FRAMEWORKS       WebKit

@@ -12,6 +12,6 @@ if(NOT TARGET nv_progress_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_progress_qt ALIAS nv::progress_qt TOOLKIT QT
-    SOURCES NvQtProgress.cpp LIBS nv::progress_cxx
+    SOURCES Core.cpp LIBS nv::progress_cxx
   )
 endif()

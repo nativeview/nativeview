@@ -3,7 +3,7 @@
 // `TableReader`.
 #pragma once
 
-#include "nv/text_input/controlled_text.hpp"
+#include "nv/text_input/controlled.hpp"
 #include "nv/text_input/nv_text_input_tables.generated.h"
 #include "nv/text_input/hints.hpp"
 

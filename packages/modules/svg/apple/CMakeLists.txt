@@ -7,7 +7,7 @@ nv_define_apple_view_module(
   NAME svg
   SOURCES
     Sources/NativeViewSvgAppleCore/core.m
-    NvAppleSvgPlugin.mm
+    Plugin.mm
   PUBLIC_INCLUDES
     Sources/NativeViewSvgAppleCore/include
   FRAMEWORKS CoreGraphics QuartzCore

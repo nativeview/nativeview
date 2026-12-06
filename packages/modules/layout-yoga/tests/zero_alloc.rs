@@ -1,7 +1,7 @@
 //! Zero-allocation steady-state clean-frame and paint-only verification for [`YogaLayoutEngine`]
 //! with positive + cross-thread `CountingAlloc` isolation probes.
 
-#[path = "support/require_yoga.rs"]
+#[path = "support/require.rs"]
 mod require_yoga;
 
 use nativeview_engine::Viewport;

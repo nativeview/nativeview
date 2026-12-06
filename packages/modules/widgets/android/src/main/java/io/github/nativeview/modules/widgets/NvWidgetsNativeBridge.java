@@ -5,9 +5,9 @@ import java.nio.ByteBuffer;
 /**
  * JNI bridge and pluggable {@link Backend} abstraction over the 10 stateless C ABI functions in
  * {@code packages/modules/widgets/include/nv/widgets/scene.h} (implemented in
- * {@code jni/NvWidgetsJni.cpp}).
+ * {@code jni/Core.cpp}).
  *
- * <p>Production Android apps use {@link #nativeBackend()} (backed by {@code NvWidgetsJni.cpp});
+ * <p>Production Android apps use {@link #nativeBackend()} (backed by {@code Core.cpp});
  * unit and Robolectric tests can inject an in-process {@link Backend} via {@link #setBackend}.
  */
 public final class NvWidgetsNativeBridge {
@@ -53,7 +53,7 @@ public final class NvWidgetsNativeBridge {
         activeBackend = backend != null ? backend : NATIVE_BACKEND;
     }
 
-    // ---- JNI native entry points (implemented in jni/NvWidgetsJni.cpp) -----------------------
+    // ---- JNI native entry points (implemented in jni/Core.cpp) -----------------------
 
     public static native int nativeConfigureContainer(String containerDir);
 

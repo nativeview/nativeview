@@ -48,8 +48,8 @@ Every OS-level capability has **one canonical implementation per OS**, exposed t
 | :--- | :--- | :--- |
 | Image cache + decoder | `NvAppleImageCache.mm` + `Decoder.mm` (937 LOC) vs `NvImageCache.swift` + `Decoder.swift` + `Lru.swift` + `Clock.swift` (1,143 LOC) | One `NativeViewAppleImageCore` returning `CGImageRef` + natural size + C callback (tracks `BACKLOG.md` Slice 1B follow-up) |
 | CoreText layout & typography | `NvAppleTextLayout.mm` + `Support.mm` (~780 LOC) vs `NvCoreTextMeasurer.swift` + `NvTypography.swift` (872 LOC) | One `NvAppleTextCore` (`CTFramesetter` / `CTLine` measure + font resolution) |
-| TextInput hints | `NvAppleTextInputHints.mm` (299 LOC) vs `NvTextInputHints.swift` (291 LOC) | One shared C-ABI helper mapping `TextInput` table flags to AppKit/UIKit traits |
-| CoreGraphics DrawList & SVG | `NvAppleCanvasView.mm` + `SvgView.mm` (421 LOC) vs `NvDrawListRenderer.swift` + `NvSvgPictureRenderer.swift` (396 LOC) | One `NvAppleCgDrawCore` painting directly onto any `CGContextRef` |
+| TextInput hints | `Hints.mm` (299 LOC) vs `Hints.swift` (291 LOC) | One shared C-ABI helper mapping `TextInput` table flags to AppKit/UIKit traits |
+| CoreGraphics DrawList & SVG | `NvAppleCanvasView.mm` + `SvgView.mm` (421 LOC) vs `NvDrawListRenderer.swift` + `PictureRenderer.swift` (396 LOC) | One `NvAppleCgDrawCore` painting directly onto any `CGContextRef` |
 | Native views (`blur`, `webview`, `video`, `camera`) | Legacy SwiftUI native-view registry/wrappers deleted | Canonical `packages/modules/*/apple/` `NSView`/`UIView` cores remain single-sourced for `macos-shell`/`ios-shell` and future `NvTable`-driven SwiftUI mounting |
 
 ### Explicitly Kept Toolkit / Renderer-Bound (Do NOT Force OS Unification)

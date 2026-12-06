@@ -1,5 +1,5 @@
 // Zero-Kotlin Android Direct-FFI `WidgetsHost` (`0x001D`) JNI bridge mirroring
-// `packages/modules/linking/android/jni/NvLinkingAndroid.cpp`: subclasses generated
+// `packages/modules/linking/android/jni/Core.cpp`: subclasses generated
 // `nv::hybrid::HybridWidgetsHostHost` and registers it with `NvRuntimeApi`.
 #include <jni.h>
 

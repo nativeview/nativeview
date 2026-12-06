@@ -19,7 +19,7 @@ import java.util.Objects;
  * host capability ({@code interface_id = 0x001D}, {@code packages/modules/widgets/src/spec.rs}).
  *
  * <p>Routes Direct-FFI registration and wire dispatch through generated C++
- * {@code nv::hybrid::HybridWidgetsHostHost} ({@code jni/NvWidgetsHostJni.cpp}) with zero
+ * {@code nv::hybrid::HybridWidgetsHostHost} ({@code jni/Host.cpp}) with zero
  * hand-maintained wire thunks in Java.
  */
 public final class NvWidgetsHost {
@@ -36,7 +36,7 @@ public final class NvWidgetsHost {
         this.appContext = app != null ? app : context;
     }
 
-    /** Registers this host with {@code libnv_runtime} via {@code NvWidgetsHostJni.cpp}. */
+    /** Registers this host with {@code libnv_runtime} via {@code Host.cpp}. */
     public static int register(Context context) {
         registeredHost = new NvWidgetsHost(context);
         final int rc = nativeRegisterHost();
@@ -155,7 +155,7 @@ public final class NvWidgetsHost {
                 WireCodec.ModStatus.UNSUPPORTED.code, "Live Activities are unsupported on Android");
     }
 
-    // ---- JNI bridge to NvWidgetsHostJni.cpp (generated HybridWidgetsHostHost) -----------------
+    // ---- JNI bridge to Host.cpp (generated HybridWidgetsHostHost) -----------------
 
     public static native int nativeRegisterHost();
 

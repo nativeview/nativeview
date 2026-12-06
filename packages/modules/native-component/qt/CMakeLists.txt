@@ -17,7 +17,7 @@ if(NOT TARGET nv_native_component_qt)
   endif()
   nv_define_desktop_component_module(
     TARGET nv_native_component_qt ALIAS nv::native_component_qt TOOLKIT QT
-    SOURCES NvQtNativeComponent.cpp LIBS ${_libs}
+    SOURCES Core.cpp LIBS ${_libs}
   )
   if(TARGET Qt6::Quick)
     target_compile_definitions(nv_native_component_qt PUBLIC NV_QT_HAS_QUICK=1)

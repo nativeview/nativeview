@@ -6,6 +6,6 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_apple_view_module(
   NAME native_component
   CAP_DIR native-component
-  SOURCES NvAppleNativeComponent.mm
+  SOURCES Core.mm
   FRAMEWORKS QuartzCore
 )

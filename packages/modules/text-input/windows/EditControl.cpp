@@ -1,6 +1,6 @@
 // Win32 native `EDIT` control, IME composition, DPI font scaling, clipping, and UIA actions for
 // `WinTextInputComponent`.
-#include "NvWinTextInputInternal.hpp"
+#include "Internal.hpp"
 
 #if defined(_WIN32)
 

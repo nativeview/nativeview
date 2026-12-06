@@ -1,7 +1,7 @@
-#import "NvAppleTextInputState.h"
+#import "State.h"
 
 #if !TARGET_OS_OSX
-#import "NvIosInputField.h"
+#import "IosInputField.h"
 #endif
 
 #include <algorithm>

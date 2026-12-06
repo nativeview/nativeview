@@ -1,9 +1,9 @@
-#import "NvAppleTextInputState.h"
+#import "State.h"
 
 #if TARGET_OS_OSX
 #import <nv/text_input/apple/mac_input_field.h>
 #else
-#import "NvIosInputField.h"
+#import "IosInputField.h"
 #endif
 
 #include <nv/host/bound_table.hpp>

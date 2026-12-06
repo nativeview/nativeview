@@ -2,7 +2,7 @@
 
 #import <nv/text_input/apple/plugin.h>
 
-#include <nv/text_input/controlled_text.hpp>
+#include <nv/text_input/controlled.hpp>
 
 #include <cstdint>
 #include <memory>

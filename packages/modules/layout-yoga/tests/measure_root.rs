@@ -6,7 +6,7 @@
 //! - Rejects invalid constraints (`-1`, `-Inf`, `NaN`, `min > max`) and isolates panicking
 //!   `TextMeasurer` without poisoning the live `YogaLayoutEngine`.
 
-#[path = "support/require_yoga.rs"]
+#[path = "support/require.rs"]
 mod require_yoga;
 
 use std::sync::Arc;

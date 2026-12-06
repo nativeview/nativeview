@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(nv_svg_windows LANGUAGES C CXX)
 
-# C++20 `nv.svg` Windows leaf: Direct2D `WinPaintComponent` plugin (`NvWinD2DSvg.cpp`) plus the
+# C++20 `nv.svg` Windows leaf: Direct2D `WinPaintComponent` plugin (`D2D.cpp`) plus the
 # header-only Adaptive Cards 1.5 helper (reusing `nv::svg_cxx`, zero `nv::runtime` dependency).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvCodegen.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvDesktopToolkits.cmake")
@@ -15,7 +15,7 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_svg_windows ALIAS nv::svg_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DSvg.cpp LIBS nv::svg_cxx WIN32_LIBS d2d1 windowscodecs ole32
+  SOURCES D2D.cpp LIBS nv::svg_cxx WIN32_LIBS d2d1 windowscodecs ole32
 )
 
 if(NV_SVG_WINDOWS_BUILD_TESTS)

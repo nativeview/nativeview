@@ -15,7 +15,7 @@ Anyone testing `packages/modules/widgets` can build and run the colocated exampl
 ```bash
 ./packages/modules/widgets/example/ios/build-simulator.sh
 ./packages/modules/widgets/example/android/build-apk.sh
-pwsh -File packages/modules/widgets/example/windows/build-windows.ps1
+pwsh -File packages/modules/widgets/example/windows/build.ps1
 ```
 
 ## Verification

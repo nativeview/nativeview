@@ -10,7 +10,7 @@ endif()
 nv_define_apple_view_module(
   NAME video_view
   CAP_DIR video
-  SOURCES NvAppleVideoPlayerView.mm
+  SOURCES PlayerView.mm
   PUBLIC_INCLUDES Sources/NativeViewVideoAppleCore/include
   FRAMEWORKS AVFoundation CoreMedia QuartzCore
 )

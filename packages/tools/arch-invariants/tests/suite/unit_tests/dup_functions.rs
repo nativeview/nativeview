@@ -96,7 +96,7 @@ fn same_name_free_functions_across_files_are_r2() {
     assert_groups(&[("cam/NvAppleCamera.mm", camera_apple), ("cam/nv_camera_codec.hpp", camera_codec)], &[(Rule::SameNameFree, &["valid_zoom", "valid_zoom"])]);
 
     let gcallback = "template <typename Fn>\ninline GCallback to_gcallback(Fn fn) noexcept {\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wcast-function-type\"\n#endif\n  const GCallback cb = G_CALLBACK(fn);\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop  // restore\n#endif\n  return cb;\n}\n";
-    assert_groups(&[("gtk/NvGtkHost.hpp", gcallback), ("env/NvSystemEnvGtk.cpp", gcallback)], &[(Rule::SameNameFree, &["to_gcallback", "to_gcallback"])]);
+    assert_groups(&[("gtk/NvGtkHost.hpp", gcallback), ("env/Core.cpp", gcallback)], &[(Rule::SameNameFree, &["to_gcallback", "to_gcallback"])]);
 
     let finite = "fn finite(v: f32, fallback: f32) -> f32 { if v.is_finite() { v } else { fallback } }\n";
     assert_groups(&[("a/src/css.rs", finite), ("b/src/easing.rs", finite)], &[(Rule::SameNameFree, &["finite", "finite"])]);

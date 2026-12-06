@@ -12,6 +12,6 @@ if(NOT TARGET nv_text_input_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_text_input_gtk ALIAS nv::text_input_gtk TOOLKIT GTK
-    SOURCES NvGtkTextInput.cpp LIBS nv::text_input_cxx
+    SOURCES Core.cpp LIBS nv::text_input_cxx
   )
 endif()

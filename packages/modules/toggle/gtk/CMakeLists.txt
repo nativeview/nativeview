@@ -12,6 +12,6 @@ if(NOT TARGET nv_toggle_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_toggle_gtk ALIAS nv::toggle_gtk TOOLKIT GTK
-    SOURCES NvGtkToggle.cpp LIBS nv::toggle_cxx
+    SOURCES Core.cpp LIBS nv::toggle_cxx
   )
 endif()

@@ -2,7 +2,7 @@
 
 #[path = "support/rect_parity.rs"]
 mod rect_parity;
-#[path = "support/require_yoga.rs"]
+#[path = "support/require.rs"]
 mod require_yoga;
 
 use nativeview_engine::Viewport;

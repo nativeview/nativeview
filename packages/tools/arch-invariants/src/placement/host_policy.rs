@@ -53,8 +53,8 @@ const fn copy(family: &'static str, path: &'static str, count: usize, slice: Sli
 
 /// Today's copies. May only shrink.
 pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
-    copy("deep-link-queue", "packages/modules/linking/android/jni/NvLinkingAndroid.cpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/apple/Sources/NativeViewLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/android/jni/Core.cpp", 1, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/apple/Sources/NativeViewLinkingApple/Host.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/incoming_urls.hpp", 4, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/validate.hpp", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/dart/lib/src/host.dart", 3, Slice::S8),

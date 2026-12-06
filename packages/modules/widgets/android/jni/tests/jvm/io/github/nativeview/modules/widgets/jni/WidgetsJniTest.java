@@ -14,7 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Live JVM {@code -Xcheck:jni} verification of {@code NvWidgetsJni.cpp} + {@code JniFramePacker}
+ * Live JVM {@code -Xcheck:jni} verification of {@code Core.cpp} + {@code JniFramePacker}
  * against {@code mock_widgets_provider.cpp}.
  */
 public final class WidgetsJniTest {
