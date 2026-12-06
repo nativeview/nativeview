@@ -205,6 +205,7 @@ impl DomShadow {
 
     /// `id` adopted an SSR element `<tag>`: values are unknown; `ssr_inner_hash` marks plugin
     /// inner HTML the own-text sync must leave alone until a plugin claims it.
+    #[cfg(any(feature = "hydrate", test))]
     pub(crate) fn adopted(&mut self, id: NodeId, tag: &str, ssr_inner_hash: Option<u64>) {
         *self.row(id) = Row { tag: tag_key(tag), ssr_inner_hash, ..Row::unknown(id) };
     }

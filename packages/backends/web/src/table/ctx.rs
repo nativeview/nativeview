@@ -19,7 +19,7 @@ pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 /// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
 /// `data-nv-html-hash` (parsed by [`parse_ssr_inner_hash`] at adoption) matches
 /// `xxh64(html.as_bytes(), 0)`.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(target_arch = "wasm32", all(test, feature = "hydrate")))]
 #[inline]
 pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash: Option<u64>, html: &str) -> bool {
     is_retagged || (mirror != Some(html) && ssr_hash != Some(nativeview_abi::xxh64(html.as_bytes(), 0)))
@@ -27,7 +27,7 @@ pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, s
 
 /// The `data-nv-html-hash` value of an adopted SSR element; malformed hex maps to 0, which
 /// matches no real hash, so the plugin's inner HTML is written.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(all(feature = "hydrate", any(target_arch = "wasm32", test)))]
 pub(crate) fn parse_ssr_inner_hash(hex: &str) -> u64 {
     u64::from_str_radix(hex, 16).unwrap_or(0)
 }

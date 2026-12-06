@@ -27,13 +27,15 @@ mod registry;
 pub(crate) mod shadow;
 mod ssr;
 
-#[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
+#[cfg(any(feature = "ssr", test))]
 pub(crate) use ctx::INNER_HTML_HASH_ATTR;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use ctx::needs_connected_sync_on_place;
 #[cfg(test)]
-pub(crate) use ctx::{should_write_inner_html, RetagElementSink};
-#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use ctx::RetagElementSink;
+#[cfg(all(test, feature = "hydrate"))]
+pub(crate) use ctx::should_write_inner_html;
+#[cfg(all(feature = "hydrate", any(target_arch = "wasm32", test)))]
 pub(crate) use ctx::parse_ssr_inner_hash;
 pub use ctx::WebSystemCommitCtx;
 #[cfg(any(test, target_arch = "wasm32"))]
