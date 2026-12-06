@@ -414,7 +414,7 @@ impl EventBatchBuf {
         self.try_push_raw_in_place(ev.with_flags(ev.flags.union(EventFlags::POINTER_EXT)), len, |bytes| {
             let (head, samples) = bytes.split_at_mut(NV_POINTER_EXT_SIZE);
             head.copy_from_slice(&rec.to_le_bytes());
-            for (chunk, s) in samples.chunks_exact_mut(NV_POINTER_SAMPLE_SIZE).zip(coalesced) {
+            for (chunk, s) in samples.as_chunks_mut::<NV_POINTER_SAMPLE_SIZE>().0.iter_mut().zip(coalesced) {
                 chunk.copy_from_slice(&s.to_le_bytes());
             }
         })
