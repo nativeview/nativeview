@@ -155,6 +155,14 @@ function(nv_define_os_module)
     target_compile_definitions(${_t} PRIVATE QT_NO_KEYWORDS)
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} Qt6::Widgets)
+  elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/qt/include" AND TARGET Qt6::Widgets AND NOT TARGET nv_${ARG_NAME}_qt)
+    # Header-only Qt leaf (e.g. `linking/qt`'s `QEvent::FileOpen` forwarder over the OS leaf):
+    # `nv_link_qt_os_modules` links it next to whichever OS leaf the module resolves to.
+    set(_t "nv_${ARG_NAME}_qt")
+    add_library(${_t} INTERFACE)
+    add_library(nv::${ARG_NAME}_qt ALIAS ${_t})
+    target_include_directories(${_t} INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/qt/include" "${_root_cxx_include}")
+    target_link_libraries(${_t} INTERFACE ${_abi} Qt6::Widgets)
   endif()
 
   # Apple ObjC/ObjC++ leaf (`apple/`).
