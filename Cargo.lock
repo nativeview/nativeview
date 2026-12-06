@@ -3217,7 +3217,6 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-host-services",
  "nativeview-hybrid-web",
- "nativeview-test-support",
 ]
 
 [[package]]

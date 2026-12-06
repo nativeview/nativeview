@@ -17,6 +17,6 @@ Browser leaf of `nativeview-clipboard`: the generated `export_clipboard_web_host
 ## Verification
 
 ```bash
-cargo test -p nativeview-clipboard-web
+cargo bench -p nativeview-clipboard-web --no-run
 cargo test -p nativeview-codegen --test hybrid_web_host_glue --test web_host_js_typecheck
 ```
