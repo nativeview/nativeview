@@ -38,7 +38,7 @@ const Interruption = { Backgrounded: 0, InUseByAnotherClient: 1, AudioDeviceInUs
 const Lens = { Wide: 0, UltraWide: 1, Telephoto: 2, Dual: 3, DualWide: 4, Triple: 5, TrueDepth: 6, External: 7, Unknown: 8 };
 
 /** Blob URLs of photos and recordings kept until revoked or evicted (oldest first). */
-const MAX_BLOB_URLS = 64;
+const KEPT_BLOB_URLS = 64;
 
 /** @param {string} label */
 function inferFacing(label) {
@@ -264,7 +264,7 @@ class WebCameraHost {
   blobUrl(blob) {
     const url = URL.createObjectURL(blob);
     this.blobUrls.push(url);
-    while (this.blobUrls.length > MAX_BLOB_URLS) URL.revokeObjectURL(/** @type {string} */ (this.blobUrls.shift()));
+    while (this.blobUrls.length > KEPT_BLOB_URLS) URL.revokeObjectURL(/** @type {string} */ (this.blobUrls.shift()));
     return url;
   }
 

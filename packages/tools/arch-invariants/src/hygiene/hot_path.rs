@@ -102,8 +102,7 @@ pub fn scan_hot_path_ast(
 
     impl HotScan<'_> {
         fn push(&mut self, line: usize, reason: impl Into<String>) {
-            self.out
-                .push(Violation::new(self.rel, line, line_at(self.raw, line), reason));
+            self.out.push(Violation::at(self.rel, self.raw, line, reason));
         }
 
         fn check_macro(&mut self, mac: &Macro) {

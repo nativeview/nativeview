@@ -84,7 +84,25 @@ impl Rustc {
         rlib
     }
 
-    /// Ensures `nativeview-abi` is built for `wasm32-unknown-unknown` in a dedicated cache target dir
+    /// The newest `lib<crate_name>-*.rlib` among the dependency directories (e.g.
+    /// `nativeview_test_support`, built next to `nativeview-abi` by [`Self::locate_wasm32`]).
+    #[allow(dead_code)]
+    pub fn dep_rlib(&self, crate_name: &str) -> PathBuf {
+        let prefix = format!("lib{crate_name}-");
+        self.dep_dirs
+            .iter()
+            .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
+            })
+            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH))
+            .unwrap_or_else(|| panic!("no {prefix}*.rlib in {:?}", self.dep_dirs))
+    }
+
+    /// Ensures `nativeview-abi` and `nativeview-test-support` are built for `wasm32-unknown-unknown` in a dedicated cache target dir
     /// (avoiding Cargo lock contention with the enclosing `cargo test` process) and locates its
     /// rlib + dependency dirs.
     #[allow(dead_code)]
@@ -114,6 +132,8 @@ impl Rustc {
                 "--locked",
                 "-p",
                 "nativeview-abi",
+                "-p",
+                "nativeview-test-support",
                 "--target",
                 "wasm32-unknown-unknown",
                 "--target-dir",

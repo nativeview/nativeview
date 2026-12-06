@@ -141,6 +141,10 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
 #[track_caller]
 fn assert_installed() {
+    if !INSTALLED.load(Ordering::Relaxed) {
+        // A binary that has not allocated yet: one probe tells "installed" from "not yet used".
+        drop(std::hint::black_box(Box::new(0_u8)));
+    }
     assert!(
         INSTALLED.load(Ordering::Relaxed),
         "nativeview_test_support::CountingAlloc is not this binary's global allocator: add \
@@ -176,6 +180,14 @@ pub fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, AllocStats) {
         largest: after.largest,
     };
     (out, stats)
+}
+
+/// Allocations this thread made since it started: for counters read across an FFI boundary (a
+/// wasm export a JS bench samples before and after its loop), where no closure spans the window.
+#[track_caller]
+pub fn thread_allocs() -> usize {
+    assert_installed();
+    THREAD.with(|c| c.get().allocs)
 }
 
 /// Runs `f` and returns its result with the number of allocations this thread made in it.

@@ -18,7 +18,7 @@
 use syn::visit::{self, Visit};
 use syn::{ExprCall, ExprMethodCall, ImplItemFn, ItemFn, ItemMod};
 
-use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, RepoIndex, Violation};
 
 const BACKEND_SRC: &str = "packages/backends/web/src/";
 
@@ -74,6 +74,7 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/backends/web/src/wasm/mod.rs", "", "control `.value` is user input (hydration reconciles it)"),
     ("packages/backends/web/src/wasm/dom.rs", "attach_into", "reads the host-authored surface scope once at mount, before any sync"),
     ("packages/backends/web/src/wasm/inline.rs", "canonicalize_own_text", "shapes an adopted element's child nodes once"),
+    ("packages/backends/web/src/wasm/element.rs", "apply_class_diff", "write-only: `classList` add/remove apply the diff of the class strings the shadow recorded (ADR-019 custom elements keep their own tokens); no token is read back"),
     ("packages/modules/inspector/web/src/", "", "the inspector inspects the live DOM by design"),
     ("packages/modules/tv/web/src/dom.rs", "", "D-Pad navigation ranks focusable candidates of the whole document, foreign markup included"),
     ("packages/modules/web-html/web/src/overlay.rs", "", "dialog / popover open state is browser-owned (Escape, light dismiss, form submit)"),
@@ -130,7 +131,7 @@ pub fn scan_dom_access(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Viol
 
     impl Scan<'_> {
         fn push(&mut self, line: usize, reason: String) {
-            self.out.push(Violation::new(self.rel, line, line_at(self.raw, line), reason));
+            self.out.push(Violation::at(self.rel, self.raw, line, reason));
         }
 
         fn read(&mut self, name: &str, argc: usize, line: usize) {

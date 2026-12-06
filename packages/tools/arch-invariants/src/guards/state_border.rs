@@ -26,7 +26,7 @@ use quote::ToTokens;
 use syn::visit::{self, Visit};
 
 use crate::dynamic_type_guard::{literal_f64, unwrap_expr};
-use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, RepoIndex, Violation};
 
 const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 /// Identifiers of theme-level and per-instance configuration (not interaction-state) conditions.
@@ -195,7 +195,7 @@ pub fn scan_state_border_width(rel: &str, raw: &str, ast: &syn::File, out: &mut 
         }
 
         fn push(&mut self, line: usize, reason: String) {
-            self.out.push(Violation::new(self.rel, line, line_at(self.raw, line), reason));
+            self.out.push(Violation::at(self.rel, self.raw, line, reason));
         }
 
         fn in_fn_scope(&mut self, attrs: &[syn::Attribute], visit_body: impl FnOnce(&mut Self)) {

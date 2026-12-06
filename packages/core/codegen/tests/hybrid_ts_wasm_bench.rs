@@ -55,7 +55,9 @@ fn prepare(tag: &str) -> Option<(PathBuf, PathBuf)> {
     let provider = dir.join("provider.rs");
     std::fs::write(&provider, PROVIDER).expect("write provider");
     let cdylib_args = [&opt[..], &["--crate-type=cdylib"]].concat();
-    rustc.build(&dir, &cdylib_args, &[("hybrid_bench", lib.as_path())], &provider, &dir.join("bench.wasm"));
+    let test_support = rustc.dep_rlib("nativeview_test_support");
+    let externs = [("hybrid_bench", lib.as_path()), ("nativeview_test_support", test_support.as_path())];
+    rustc.build(&dir, &cdylib_args, &externs, &provider, &dir.join("bench.wasm"));
 
     std::fs::write(dir.join("package.json"), "{\"type\":\"module\"}\n").expect("write package.json");
     std::fs::write(dir.join("driver.ts"), DRIVER).expect("write driver");

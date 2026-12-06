@@ -128,6 +128,11 @@ impl Violation {
             reason: reason.into(),
         }
     }
+
+    /// A violation at 1-based `line` of `src`, with that line as its snippet.
+    pub fn at(path: impl Into<String>, src: &str, line: usize, reason: impl Into<String>) -> Self {
+        Self::new(path, line, line_at(src, line), reason)
+    }
 }
 
 /// Returns `true` ONLY for `#[cfg(test)]` and `#[cfg(all(..., test, ...))]` (direct un-negated

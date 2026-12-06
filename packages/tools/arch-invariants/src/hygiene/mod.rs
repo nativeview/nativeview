@@ -177,9 +177,10 @@ pub fn is_tracked_build_artifact_path(rel: &str) -> bool {
 
 /// The `@generated` banner line (1-based) of a file that carries one but is not named as generated
 /// output: non-Java files need `.generated.` in the name, Java lives in `io/github/nativeview/host/generated/`.
-/// Codegen templates carry the banner they emit; they are sources, not output.
+/// Codegen templates carry the banner they emit; they are sources, not output. Text goldens under `<crate>/tests/golden/` pin generator output verbatim, banner included:
+/// references, not output.
 pub fn misnamed_generated_banner<'a>(rel: &str, content: &'a str) -> Option<(usize, &'a str)> {
-    if ASKAMA_TEMPLATE_DIRS.iter().any(|dir| rel.starts_with(dir)) {
+    if ASKAMA_TEMPLATE_DIRS.iter().any(|dir| rel.starts_with(dir)) || rel.contains("/tests/golden/") {
         return None;
     }
     let (i, line) = content.lines().take(25).enumerate().find(|(_, line)| {

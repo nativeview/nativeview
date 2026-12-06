@@ -302,7 +302,7 @@ pub fn check_policy_constants(
                 }
                 continue;
             }
-            v.push(Violation::new(rel, line, crate::line_at(text, line), reason(name)));
+            v.push(Violation::at(rel, text, line, reason(name)));
         }
         for (i, n) in counts {
             used.insert(i);

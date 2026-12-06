@@ -69,7 +69,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrs::from_pairs"), ("packages/modules/web-html/src/lib.rs", "DataAttrList::from_pairs")],
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrsIter::next"), ("packages/modules/web-html/src/lib.rs", "DataAttrListIter::next")],
     &[("packages/tools/arch-invariants/src/guards/dynamic_type.rs", "unwrap_expr"), ("packages/tools/arch-invariants/src/spec_registry/ast_scan.rs", "strip_parens")],
-    &[("packages/tools/arch-invariants/src/guards/state_border.rs", "V::push"), ("packages/tools/arch-invariants/src/hygiene/hot_path.rs", "HotScan::push")],
 ];
 
 /// A group's members as a baseline entry line.

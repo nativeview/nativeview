@@ -14,7 +14,7 @@
 
 use syn::visit::{self, Visit};
 
-use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, RepoIndex, Violation};
 
 const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 
@@ -201,8 +201,7 @@ pub fn scan_dynamic_type_fixed_height(
                 let reason = format!(
                     "Fixed `.{method}(...)` in `{fn_name}` clips 150%–300% Dynamic Type ([INV:dynamic-type-no-fixed-text-height]); use `.min_height_px(theme.scaled_control_px(...))` or viewport-relative `%` with scroll instead"
                 );
-                self.out
-                    .push(Violation::new(self.rel, ln, line_at(self.raw, ln), reason));
+                self.out.push(Violation::at(self.rel, self.raw, ln, reason));
             }
             visit::visit_expr_method_call(self, call);
         }

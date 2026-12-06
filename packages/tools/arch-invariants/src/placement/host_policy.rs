@@ -58,7 +58,6 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/incoming_urls.hpp", 4, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/validate.hpp", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/dart/lib/src/host.dart", 3, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/web/src/lib.rs", 3, Slice::S8),
 ];
 
 /// Directory prefixes whose production code is scanned for host-copied policy.

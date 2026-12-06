@@ -161,6 +161,7 @@ HybridFileSpec {
             emit_wire: true,
             stateless: false,
             surface_scoped: false,
+            web_config: None,
             methods: [
                 HybridMethodSpec {
                     name: "open",
