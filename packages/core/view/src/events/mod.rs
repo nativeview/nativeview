@@ -106,6 +106,7 @@ pub struct EventCx<'a, E> {
     event: E,
     target: NodeId,
     current_target: NodeId,
+    store: &'a NodeStore,
     propagation_stopped: bool,
     default_prevented: bool,
     drag_scratch: &'a mut DragPayload,
@@ -120,12 +121,14 @@ impl<'a, E> EventCx<'a, E> {
         event: E,
         target: NodeId,
         current_target: NodeId,
+        store: &'a NodeStore,
         registry: &'a mut EventRegistry,
     ) -> Self {
         Self {
             event,
             target,
             current_target,
+            store,
             propagation_stopped: false,
             default_prevented: false,
             drag_scratch: &mut registry.drag_scratch,
@@ -133,6 +136,12 @@ impl<'a, E> EventCx<'a, E> {
             capture_requests: &mut registry.capture_requests,
             captures: &mut registry.pointer_captures,
         }
+    }
+
+    /// Borrows the surface's live [`NodeStore`] during dispatch.
+    #[inline]
+    pub fn store(&self) -> &'a NodeStore {
+        self.store
     }
 
     /// Borrows the underlying event payload.

@@ -7,15 +7,20 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use nativeview_abi::hash::HashMap;
 use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_engine::is_subtree_disabled;
 use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback,
+    on_cleanup, provide_context, try_use_context, untrack, Callback,
 };
+use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, FlexWrap, TextAlign};
+use nativeview_tables::tables::{
+    Accessibility, AriaOrientation, AriaRole, AriaTriState, Display, FlexWrap, Layout, TextAlign,
+};
 use nativeview_view::{
-    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
-    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+    component, table_fn, use_controlled_signal, use_node_ref, AnyView, AriaProps, ChildrenFn,
+    ControlledSignal, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show, View,
 };
 
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
@@ -27,23 +32,23 @@ use crate::theme::use_theme;
 #[derive(Clone)]
 struct TabsContext {
     active: ControlledSignal<String>,
-    roster: Rc<RefCell<Vec<FocusableEntry>>>,
+    /// Live mounted [`TabTrigger`] nodes mapped to their tab `value`. Order and disabled state are
+    /// derived strictly from the live [`NodeStore`] subtree at key-navigation time, so keyed
+    /// [`nativeview_view::For`] reorders, middle insertions, and unmounts stay consistent with
+    /// document order without a render-order roster.
+    tabs: Rc<RefCell<HashMap<NodeId, String>>>,
+    root_node: NodeRef,
     orientation: Orientation,
     id_prefix: String,
 }
 
 impl TabsContext {
-    fn register_tab(&self, value: &str, disabled: bool) {
-        let mut list = self.roster.borrow_mut();
-        if let Some(entry) = list.iter_mut().find(|e| e.id == value) {
-            entry.disabled = disabled;
-        } else {
-            list.push(FocusableEntry::disabled(value.to_owned(), disabled));
-        }
+    fn register_node(&self, node: NodeId, value: String) {
+        self.tabs.borrow_mut().insert(node, value);
     }
 
-    fn unregister_tab(&self, value: &str) {
-        self.roster.borrow_mut().retain(|e| e.id != value);
+    fn unregister_node(&self, node: NodeId) {
+        self.tabs.borrow_mut().remove(&node);
     }
 
     fn select(&self, next: String) {
@@ -52,8 +57,64 @@ impl TabsContext {
         }
     }
 
-    fn navigate_key(&self, key: &str) -> bool {
-        let items = self.roster.borrow().clone();
+    /// Collects live, visible [`TabTrigger`] entries owned by this `TabsContext` in exact pre-order
+    /// [`NodeStore`] tree order under the enclosing `tablist` (or `TabsRoot` fallback).
+    fn collect_live_tabs(&self, store: &NodeStore, from: NodeId) -> Vec<FocusableEntry> {
+        let mut scope_root = None;
+        let mut cur = store.parent(from);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(p) = cur else {
+                break;
+            };
+            if store
+                .try_row::<Accessibility>(p)
+                .and_then(|a| a.role())
+                == Some(AriaRole::TabList)
+            {
+                scope_root = Some(p);
+                break;
+            }
+            let next = store.parent(p);
+            if next == Some(p) {
+                break;
+            }
+            cur = next;
+        }
+        let root = scope_root
+            .or_else(|| self.root_node.get().filter(|&id| store.is_live(id)))
+            .unwrap_or(from);
+
+        let tabs = self.tabs.borrow();
+        let mut items = Vec::with_capacity(tabs.len());
+        let mut stack = Vec::with_capacity(16);
+        if store.is_live(root) && store.is_connected(root) {
+            stack.push(root);
+        }
+        while let Some(node) = stack.pop() {
+            if !store.is_live(node)
+                || store
+                    .try_row::<Layout>(node)
+                    .is_some_and(|l| l.display() == Display::None)
+            {
+                continue;
+            }
+            if let Some(val) = tabs.get(&node) {
+                items.push(FocusableEntry::disabled(
+                    val.clone(),
+                    is_subtree_disabled(store, node),
+                ));
+                continue;
+            }
+            let children = store.children(node);
+            for &child in children.iter().rev() {
+                stack.push(child);
+            }
+        }
+        items
+    }
+
+    fn navigate_key(&self, store: &NodeStore, current_node: NodeId, key: &str) -> bool {
+        let items = self.collect_live_tabs(store, current_node);
         let mut roving = RovingFocus::with_items(self.orientation, items);
         let cur = untrack(|| self.active.get());
         let _ = roving.set_active_id(&cur);
@@ -109,9 +170,11 @@ pub fn TabsRoot(
             .or(tid_str.as_deref()),
     );
 
+    let root_node = use_node_ref();
     let ctx = TabsContext {
         active,
-        roster: Rc::new(RefCell::new(Vec::new())),
+        tabs: Rc::new(RefCell::new(HashMap::default())),
+        root_node,
         orientation,
         id_prefix: prefix,
     };
@@ -120,6 +183,7 @@ pub fn TabsRoot(
     let nv_style = nv_style.into_copy();
 
     Node::new()
+        .node_ref(root_node)
         .test_id(test_id)
         .with(with)
         .style(move || {
@@ -205,21 +269,17 @@ pub fn TabTrigger(
     let disabled = disabled.into_copy();
     let nv_style = nv_style.into_copy();
 
-    if let Some(ref c) = ctx {
-        c.register_tab(&value, untrack(|| disabled.get()));
-        if disabled.is_reactive() {
-            let c_eff = c.clone();
-            let v_eff = value.clone();
-            create_effect(move || {
-                c_eff.register_tab(&v_eff, disabled.get());
+    let register_mod = ctx.as_ref().map(|c| {
+        let c_reg = c.clone();
+        let v_reg = value.clone();
+        table_fn(move |_tx, node| {
+            c_reg.register_node(node, v_reg);
+            let c_drop = c_reg;
+            on_cleanup(move || {
+                c_drop.unregister_node(node);
             });
-        }
-        let c_drop = c.clone();
-        let v_drop = value.clone();
-        on_cleanup(move || {
-            c_drop.unregister_tab(&v_drop);
-        });
-    }
+        })
+    });
 
     let controls_id = ctx
         .as_ref()
@@ -254,6 +314,7 @@ pub fn TabTrigger(
     Node::new()
         .debug_id(tab_id_default)
         .test_id(resolved_test_id)
+        .with(register_mod)
         .with(with)
         .aria(
             AriaProps::new()
@@ -331,7 +392,7 @@ pub fn TabTrigger(
                         c.select(val_key.clone());
                     }
                     _ => {
-                        if c.navigate_key(&key) {
+                        if c.navigate_key(cx.store(), cx.current_target(), &key) {
                             cx.stop_propagation();
                         }
                     }

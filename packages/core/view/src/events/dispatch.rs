@@ -218,7 +218,8 @@ impl EventRegistry {
                 if matched.is_empty() {
                     continue;
                 }
-                let (ran_any, stopped, prevented) = self.invoke_matched(target, nid, ev, &matched);
+                let (ran_any, stopped, prevented) =
+                    self.invoke_matched(store, target, nid, ev, &matched);
                 if ran_any {
                     invoked = true;
                     propagation_stopped |= stopped;
@@ -246,7 +247,7 @@ impl EventRegistry {
                         continue;
                     }
                     let (ran_any, stopped, prevented) =
-                        self.invoke_matched(target, gid, ev, &matched);
+                        self.invoke_matched(store, target, gid, ev, &matched);
                     if ran_any {
                         invoked = true;
                         propagation_stopped |= stopped;
@@ -310,12 +311,13 @@ impl EventRegistry {
 
     fn invoke_matched(
         &mut self,
+        store: &NodeStore,
         target: NodeId,
         current_target: NodeId,
         ev: ValidatedEvent<'_>,
         matched: &[(ScopeId, EventListener)],
     ) -> (bool, bool, bool) {
-        let mut cx = EventCx::new(ev, target, current_target, self);
+        let mut cx = EventCx::new(ev, target, current_target, store, self);
         let mut ran_any = false;
         for (scope, handler) in matched {
             if !is_scope_alive(*scope) || is_scope_faulted(*scope) {

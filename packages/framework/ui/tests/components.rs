@@ -757,3 +757,163 @@ fn vertical_separator_spans_its_flex_line_in_a_wrapping_centered_row() {
         "two lines (40 + 20) with no inflated line: {row:?}"
     );
 }
+
+#[derive(Clone, PartialEq)]
+struct DynTab {
+    id: String,
+    disabled: bool,
+}
+
+#[test]
+fn tabs_keyed_reorder_middle_insert_unmount_and_disabled_follow_live_tree() {
+    use nativeview_reactive::{LocalSignal, ReadSignal, Signal};
+    use nativeview_view::{For, Prop};
+
+    let mut h = UiHarness::new(|| {
+        let items = LocalSignal::new(vec![
+            DynTab { id: "a".into(), disabled: false },
+            DynTab { id: "b".into(), disabled: false },
+            DynTab { id: "c".into(), disabled: false },
+        ]);
+        let active = Signal::new("a".to_owned());
+
+        let tabs_for = For::new(
+            Prop::Derived(Box::new(move || items.get())),
+            |t: &DynTab| t.id.clone(),
+            move |row: ReadSignal<DynTab>| {
+                let id = row.peek().id;
+                let label = id.clone();
+                TabTrigger::builder()
+                    .value(id)
+                    .disabled(move || row.with(|t| t.disabled))
+                    .children(nativeview_view::AnyView::new(Text(label)))
+                    .build()
+            },
+        );
+
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                Col {
+                    TabsRoot(
+                        value: move || Some(active.get()),
+                        on_change: move |v: String| active.set(v),
+                        id_prefix: "dyn",
+                    ) {
+                        TabList(test_id: "dyn-tablist") {
+                            {tabs_for}
+                        }
+                    }
+                    Text(move || active.get(), test_id: "dyn-active")
+                    Button(
+                        test_id: "btn-reorder",
+                        on_press: move |()| {
+                            items.set(vec![
+                                DynTab { id: "c".into(), disabled: false },
+                                DynTab { id: "a".into(), disabled: false },
+                                DynTab { id: "b".into(), disabled: false },
+                            ]);
+                        },
+                    ) { Text("Reorder") }
+                    Button(
+                        test_id: "btn-insert-middle",
+                        on_press: move |()| {
+                            items.set(vec![
+                                DynTab { id: "c".into(), disabled: false },
+                                DynTab { id: "x".into(), disabled: false },
+                                DynTab { id: "a".into(), disabled: false },
+                                DynTab { id: "b".into(), disabled: false },
+                            ]);
+                        },
+                    ) { Text("InsertMiddle") }
+                    Button(
+                        test_id: "btn-unmount-and-disable",
+                        on_press: move |()| {
+                            items.set(vec![
+                                DynTab { id: "c".into(), disabled: false },
+                                DynTab { id: "a".into(), disabled: false },
+                                DynTab { id: "b".into(), disabled: true },
+                            ]);
+                        },
+                    ) { Text("UnmountDisable") }
+                }
+            }
+        }
+    });
+
+    // Initial order: [a, b, c], active = a.
+    assert_eq!(h.text_of("dyn-active"), "a");
+    let a_node_before = h.find("dyn-tab-a");
+
+    // 1. Keyed reorder to [c, a, b] — keyed node moves without remounting!
+    h.press("btn-reorder");
+    assert_eq!(
+        h.find("dyn-tab-a"),
+        a_node_before,
+        "keyed <For> must move existing TabTrigger node instead of remounting"
+    );
+    h.keydown("dyn-tab-a", "ArrowLeft", false);
+    assert_eq!(h.text_of("dyn-active"), "c", "ArrowLeft from a in [c, a, b] must select c");
+    h.keydown("dyn-tab-c", "ArrowRight", false);
+    assert_eq!(h.text_of("dyn-active"), "a", "ArrowRight from c in [c, a, b] must select a");
+    h.keydown("dyn-tab-a", "End", false);
+    assert_eq!(h.text_of("dyn-active"), "b", "End in [c, a, b] must select b");
+    h.keydown("dyn-tab-b", "Home", false);
+    assert_eq!(h.text_of("dyn-active"), "c", "Home in [c, a, b] must select c");
+
+    // 2. Insert "x" in the middle -> [c, x, a, b].
+    h.press("btn-insert-middle");
+    h.keydown("dyn-tab-c", "ArrowRight", false);
+    assert_eq!(h.text_of("dyn-active"), "x", "ArrowRight from c must hit newly inserted middle tab x");
+    h.keydown("dyn-tab-x", "ArrowRight", false);
+    assert_eq!(h.text_of("dyn-active"), "a", "ArrowRight from x must hit a");
+
+    // 3. Unmount "x" and dynamically disable "b" -> [c, a, b(disabled)].
+    h.press("btn-unmount-and-disable");
+    assert!(h.maybe_find("dyn-tab-x").is_none(), "x must be unmounted");
+    h.keydown("dyn-tab-a", "ArrowRight", false);
+    assert_eq!(
+        h.text_of("dyn-active"),
+        "c",
+        "ArrowRight from a must skip disabled b and wrap to c (never visiting unmounted x)"
+    );
+    h.keydown("dyn-tab-c", "ArrowLeft", false);
+    assert_eq!(
+        h.text_of("dyn-active"),
+        "a",
+        "ArrowLeft from c must skip disabled b and wrap to a"
+    );
+}
+
+#[test]
+fn nested_tabs_navigate_independently() {
+    let mut h = UiHarness::new(|| {
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                TabsRoot(default_value: "outer1", id_prefix: "outer") {
+                    TabList {
+                        TabTrigger(value: "outer1") { Text("Outer 1") }
+                        TabTrigger(value: "outer2") { Text("Outer 2") }
+                    }
+                    TabPanel(value: "outer1") {
+                        TabsRoot(default_value: "inner1", id_prefix: "inner") {
+                            TabList {
+                                TabTrigger(value: "inner1") { Text("Inner 1") }
+                                TabTrigger(value: "inner2") { Text("Inner 2") }
+                            }
+                            TabPanel(value: "inner1") { Text("Inner Panel 1") }
+                            TabPanel(value: "inner2") { Text("Inner Panel 2") }
+                        }
+                    }
+                    TabPanel(value: "outer2") { Text("Outer Panel 2") }
+                }
+            }
+        }
+    });
+
+    h.keydown("inner-tab-inner1", "ArrowRight", false);
+    assert_eq!(h.raw_str(h.find("inner-tab-inner2"), "ariaSelected"), Some("true"));
+    assert_eq!(h.raw_str(h.find("outer-tab-outer1"), "ariaSelected"), Some("true"));
+
+    h.keydown("outer-tab-outer1", "ArrowRight", false);
+    assert_eq!(h.raw_str(h.find("outer-tab-outer2"), "ariaSelected"), Some("true"));
+}
