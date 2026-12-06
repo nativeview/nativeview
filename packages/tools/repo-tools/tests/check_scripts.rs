@@ -158,6 +158,8 @@ fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
     cmd.arg(repo_root().join("scripts/test-affected.sh"))
         .args(args)
         .env("NV_REPO_TOOL", common::NV_REPO)
+        // The agent runner (`test_changed`) sets this and would turn "all packages" into a build only.
+        .env_remove("LAND_RUNNER")
         .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
     run_cmd(cmd, None)
 }
