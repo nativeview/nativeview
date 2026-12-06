@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Old Local Branches Retired: ux-phase0 Pass-2 Port (unverified)
+
+- **Source**: 21 local-only `t3/*` branches audited against `main` and deleted locally (kept on `origin/backup/t3/*`). 18 were fully on `main` under other SHAs or obsolete (Dioxus / `rsx!`, `nve-*`, `cxx/nve-fabric-bridge`); research branches stay cited from `docs/research/wasm-size/`.
+- **`nativeview-ui` audit**: `indicator_contrast_violations` judges a control by its own painted boundary, else its first visible painted descendant (`display: none` / faded nodes skipped, a track's thumb never judged), against the background it sits on; `pressed` toggles are audited; a control painting nothing fails at 1:1. `Polarity::index()` replaces Studio's `polarity_index`.
+- **Theme hygiene**: 4-digit `#rgba`, `from_u32(0x..)` and `.hex().to_owned()` are flagged; trailing `//` comments no longer count as code; `packages/tools/cli/src/docs` is a themed source.
+- **Examples**: docs-site chrome keeps Standard contrast unconditional (no `not all and (prefers-contrast: more)`, which browsers without the feature drop); docs e2e accepts `NV_E2E_ALLOW_FALLBACK=1` and no longer claims live WASM examples when it fell back; kitchen-sink `SHOWCASE_DATE` const and `deny(unwrap_used, expect_used)`; Studio snapshot test rejects forged legacy and future versions.
+- **Not verified**: no build, test or gate ran (see BACKLOG "Ported from old local branches (unverified)").
+
+---
+
 ## Stale Branches Merged: Web TV D-Pad Hardening Port (unverified)
 
 - **Source**: the three stale branches `t3/web-tv-dpad`, `t3/word-table-node-store-nve2` and `t3/standardize-hashing-xxh64` (1,268–1,383 commits behind, old `nve-` names) were audited change by change and deleted. NodeStore / `#[derive(NvTable)]` / NVE2 wire, `nativeview-hash`, the FNV→XXH64 sweep and XXH64 host mirrors were already on `main`. Their WIP (`cxx/nve-fabric-bridge` pair-wire / snapshot, Qt text cache, Swift pair client, NodeStore research notes) targets deleted code.

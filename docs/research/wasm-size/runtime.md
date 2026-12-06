@@ -5,7 +5,7 @@ generational-box, subsecond, tracing, anyhow, futures, parking_lot, serde/serde_
 nativeview-interop/-engine/-dioxus/-abi/-components). The JS-binding layer and compiler/toolchain flags
 belong to other tracks and are only listed under handoffs.
 
-Branch `t3/wasm-runtime-size-research`, prototype commits `0a312f4..HEAD` (see "Prototype").
+Branch `t3/wasm-runtime-size-research` (kept as `origin/backup/t3/wasm-runtime-size-research`), prototype commits `0a312f4..3c91e58` (see "Prototype").
 
 ## Protocol
 

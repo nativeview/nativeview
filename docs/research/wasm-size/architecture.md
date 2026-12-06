@@ -1,6 +1,6 @@
 # WASM size research: architecture track
 
-How small can the NV web bundle get, which architectural changes get it there, and is it worth leaving Rust? Every number below was measured on branch `t3/wasm-size-architecture`, starting from `4e046ca` (stable rustc 1.98.1, wasm-bindgen 0.2.130, binaryen 133), unless it is marked *est.* (estimate) or *cited*.
+How small can the NV web bundle get, which architectural changes get it there, and is it worth leaving Rust? Every number below was measured on branch `t3/wasm-size-architecture` (kept as `origin/backup/t3/wasm-size-architecture`), starting from `4e046ca` (stable rustc 1.98.1, wasm-bindgen 0.2.130, binaryen 133), unless it is marked *est.* (estimate) or *cited*.
 
 **Protocol.** I measure the shipped artifacts after `wasm-bindgen --target web`: the wasm as raw bytes, `gzip -9` and `brotli -q 11`, and the JS glue the same way. **total br** is wasm br plus JS br. The tooling is in [`architecture/`](architecture/):
 

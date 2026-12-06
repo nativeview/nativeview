@@ -8,9 +8,9 @@ measurements.
 | Track | Question | Report | Prototype |
 |---|---|---|---|
 | toolchain | compiler, std, flags, post-link, compression | [toolchain.md](toolchain.md) | **landed** on `main` (`2106b57`) |
-| boundary | wasm-bindgen / web-sys vs a raw ABI + JS interpreter | [boundary.md](boundary.md) | branch `t3/reduce-wasm-js-boundary` @ `149f654` (`hosts/web-raw`, `nv_dom.js`, subsecond patch) |
-| runtime | Rust code and crates inside the wasm | [runtime.md](runtime.md) | branch `t3/wasm-runtime-size-research` @ `3c91e58` (web-shell features, `nativeview_abi::{num,hash}`, dioxus patches, talc) |
-| architecture | theoretical floor, templates, splitting, other languages | [architecture.md](architecture.md) | branch `t3/wasm-size-architecture` @ `27d5cc3` (`hosts/web-min`); floors in [architecture/](architecture/) |
+| boundary | wasm-bindgen / web-sys vs a raw ABI + JS interpreter | [boundary.md](boundary.md) | `origin/backup/t3/reduce-wasm-js-boundary` @ `149f654` (`hosts/web-raw`, `nv_dom.js`, subsecond patch); the full interpreter + `WebDomMirror` parity suite is `origin/backup/t3/wasm-js-dom-interpreter` @ `e9d2e60` |
+| runtime | Rust code and crates inside the wasm | [runtime.md](runtime.md) | `origin/backup/t3/wasm-runtime-size-research` @ `3c91e58` (web-shell features, `nativeview_abi::{num,hash}`, dioxus patches, talc) |
+| architecture | theoretical floor, templates, splitting, other languages | [architecture.md](architecture.md) | `origin/backup/t3/wasm-size-architecture` @ `27d5cc3` (`hosts/web-min`); floors in [architecture/](architecture/) |
 
 ## Answer
 
@@ -84,7 +84,10 @@ How to read it:
   hand-written WAT for non-trivial apps. Native hosts benefit too, because they consume the same
   CommandBuffer. The cost is the Dioxus API: rsx, hooks, router, subsecond, and every example.
   Tier-1 `NV_HOT_PATCH` patching maps directly onto a template table, and Tier-2 state onto the existing
-  `signal_archive`.
+  `signal_archive`. The measured stage-6 prototype (own fine-grained kernel + `view!` template
+  compiler) and its design record are on `origin/backup/t3/design-fine-grained-runtime` @ `fcafc5b`
+  (`docs/design/fine-grained-runtime.md`); `main` has since dropped Dioxus for
+  `nativeview-reactive` + `view!`.
 - **Hand-written-WAT size is reachable only for trivial apps.** For studio the floor is the app's
   own logic: workspace state, CRDT codec, virtual list and palette search.
 
