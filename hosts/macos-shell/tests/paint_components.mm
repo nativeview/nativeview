@@ -572,13 +572,14 @@ void test_charts_all_seven_kinds_log10_dirty_palette_and_malformed() {
   CHECK(count_rep(swap_and_render(build_chart_spec(ChartKind::Treemap, 0u, 2u, tmOps)), 160, 100,
                   [](Rgba8 p) { return p.a > 200u && p.g > 70u && p.g > p.r; }) > 200);
 
-  // Heatmap (with labels)
+  // Heatmap (with labels): slot 2 (amber #fbbf24) cell filled at 0.28 alpha over the #09090b
+  // background, i.e. ~rgb(77,60,18).
   std::vector<uint32_t> hmOps;
   hmOps.insert(hmOps.end(), {op_u32(sc::Opcode::AxisLabel), nv::charts::kAxisX, 0u}); push_str_words(hmOps, "C0");
   hmOps.insert(hmOps.end(), {op_u32(sc::Opcode::AxisLabel), nv::charts::kAxisY, 0u}); push_str_words(hmOps, "R0");
   hmOps.insert(hmOps.end(), {op_u32(sc::Opcode::HeatmapCell), 0u, 0u, f32_bits(99.0f), 2u, 0u}); push_str_words(hmOps, "99");
   CHECK(count_rep(swap_and_render(build_chart_spec(ChartKind::Heatmap, 0u, 3u, hmOps)), 160, 100,
-                  [](Rgba8 p) { return p.a > 200u && p.r > 150u && p.g > 110u && p.b < 70u; }) > 200);
+                  [](Rgba8 p) { return p.a > 200u && p.r > 60u && p.g > 45u && p.b < 40u && p.r > p.b + 40u; }) > 200);
 
   // Log10 with y <= 0 draws ZERO phantom bar pixels!
   std::vector<uint32_t> logZeroOps;
