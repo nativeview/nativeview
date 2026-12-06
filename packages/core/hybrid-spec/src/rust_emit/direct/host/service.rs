@@ -5,7 +5,7 @@
 //! and through `box_<snake>_host_ops` (via `<Pascal>Checked`), so the module's Rust policy covers
 //! in-process callers and every platform leaf behind the C ABI exactly once.
 
-use crate::model::direct_model::mod_host_ops_name;
+use crate::model::direct::mod_host_ops_name;
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::{HybridMethodSpec, HybridModuleSpec};
 use crate::writer::CodeWriter;
