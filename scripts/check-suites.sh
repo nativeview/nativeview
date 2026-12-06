@@ -245,13 +245,58 @@ suite_rust_clippy() {
   cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
 }
 
+# The `nv_get_interface` cdylibs the native hosts load (live tests, Tier-2 hot swap). Each consumer
+# builds them itself (a no-op when fresh): an earlier stage may have been a stage-cache hit.
+build_host_cdylibs() {
+  (cd "$REPO_ROOT" && cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace)
+}
+
 suite_rust_workspace() {
   cd "$REPO_ROOT"
-  # The cdylibs the native hosts load (macOS / desktop live tests, Tier-2 hot swap).
-  cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
-  cargo test --locked --workspace --exclude nativeview-arch-invariants
+  build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
+  if [ "$QUICK_MODE" -eq 1 ] && command -v cargo-nextest >/dev/null 2>&1; then
+    quick_workspace_tests
+  else
+    cargo test --locked --workspace --exclude nativeview-arch-invariants
+  fi
   cargo test --locked -p nativeview-backend-web-runtime --all-features
   cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+}
+
+# --quick: the packages changed since this stage last passed (else since the merge-base with
+# `DIFF_BASE`) and their reverse dependencies (scripts/check_affected.py), through nextest, which
+# runs test binaries in parallel; the build stays workspace-wide, so no feature set differs from
+# Clippy's or the full gate's. Doctests (nextest skips them) of the same packages through rustdoc.
+quick_workspace_tests() {
+  local base tree affected
+  tree="${TREE_SNAPSHOT:-$(worktree_tree)}"
+  base="$(stage_last_green_tree "Rust workspace" || git -C "$REPO_ROOT" merge-base "$DIFF_BASE" HEAD 2>/dev/null || true)"
+  if [ -n "$base" ] && [ -n "$tree" ]; then
+    affected="$(python3 "$REPO_ROOT/scripts/check_affected.py" "$REPO_ROOT" "$base" "$tree")"
+  else
+    affected=ALL
+  fi
+  if [ "$affected" = ALL ]; then
+    echo "[quick] workspace tests: all packages"
+    cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast
+    cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
+    return
+  fi
+  affected="$(printf '%s\n' "$affected" | grep -vx nativeview-arch-invariants || true)"
+  if [ -z "$affected" ]; then
+    echo "[quick] workspace tests: no package affected since ${base:0:12}"
+    return 0
+  fi
+  local filter="" pkgs=() name
+  while IFS= read -r name; do
+    filter="${filter:+$filter | }package(=$name)"
+    pkgs+=(-p "$name")
+  done <<EOF
+$affected
+EOF
+  printf '[quick] workspace tests: %d affected packages since %s\n' "${#pkgs[@]}" "${base:0:12}"
+  cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
+  cargo test --locked --doc "${pkgs[@]}"
 }
 
 # Criterion runs (bench profile). Clippy `--all-targets` type-checks every bench in --quick.
@@ -276,8 +321,10 @@ suite_skia_gpu_check() {
 
 suite_abi_codegen_parity() {
   cd "$REPO_ROOT"
-  cargo run --locked -p nativeview-xtask -- codegen abi
-  cargo run --locked -p nativeview-xtask -- codegen abi --check
+  # One cargo invocation: even a no-op one fingerprints the whole xtask graph (~20 s under load).
+  cargo build --locked -p nativeview-xtask
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi
+  "$CARGO_TARGET_ROOT/debug/nativeview-xtask" codegen abi --check
 }
 
 suite_rust_abi_release() {
@@ -447,7 +494,8 @@ cmake_build_host() {
 
 suite_macos_appkit() {
   local build_dir="$BUILD_ROOT/macos-shell"
-  cmake_build_host hosts/macos-shell macos-shell  # dylibs: built by "Rust workspace" (always runs)
+  cmake_build_host hosts/macos-shell macos-shell
+  build_host_cdylibs
   if otool -L "$build_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
     echo "error: default nv_macos_shell unexpectedly linked optional module frameworks" >&2
     return 1
@@ -577,7 +625,7 @@ run_desktop_host_ctest() {
   shift
   local build_dir="$BUILD_ROOT/$name"
   cmake_build_host "hosts/$name" "$name"
-  (cd "$REPO_ROOT" && cargo build --locked -p nativeview-example-kitchen-sink)
+  build_host_cdylibs
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
     return 1

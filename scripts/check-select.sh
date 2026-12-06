@@ -119,6 +119,10 @@ BG_LOGS=()
 
 run_suite_bg() {
   local name="$1" fn="$2" note="${3:-}"
+  if stage_cached "$name"; then
+    record_result "$name" "PASS" "cached" "$note"
+    return 0
+  fi
   local slot="${#BG_NAMES[@]}"
   local log="$BUILD_ROOT/bg-$slot.log"
   (
@@ -147,6 +151,7 @@ join_bg_suites() {
     if [ "$rc" -eq 0 ]; then
       tail -n 5 "${BG_LOGS[$i]}"
       record_result "${BG_NAMES[$i]}" "PASS" "${elapsed}s" "${BG_NOTES[$i]}"
+      stage_passed "${BG_NAMES[$i]}"
     else
       cat "${BG_LOGS[$i]}"
       record_result "${BG_NAMES[$i]}" "FAIL" "${elapsed}s" "exit code $rc"

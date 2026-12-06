@@ -15,6 +15,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Quick Gate: Exact Stage Cache, Affected-Package Tests, Persistent Build Dirs
+
+- `scripts/check-cache.sh`: every gate stage that passes is recorded under an exact fingerprint (git tree of the whole worktree incl. uncommitted/untracked files, toolchain, build env, mode, stage); a re-run with the same fingerprint reports `PASS cached`. `--no-cache` forces. Codegen is never cached (its gitignored outputs feed later stages).
+- `--quick` workspace tests run through `cargo nextest` over the packages changed since the stage's last green tree plus their reverse dependencies (`scripts/check_affected.py`), with doctests; files outside every package select all. Full gate / CI unchanged.
+- CMake / SwiftPM build dirs persist in `target/nv-check-build/` (pid-symlink lock), so host-cxx and native hosts rebuild incrementally instead of from scratch.
+- Cargo / CMake / nextest jobs follow the idle CPUs the load average leaves (≥ 4).
+- Codegen builds xtask once and runs it twice (a no-op `cargo run` costs ~20 s at load 160). Host cdylibs are built by each consumer (an earlier stage may be a cache hit).
+- Tests: `scripts/tests/test_check_cache.py` (cache key, snapshot, quick/full acceptance, mid-run edits, affected closure).
+
+---
+
 ## Green `cargo test --workspace` & Gate Suites
 
 - **Security:** `is_safe_web_attr` again rejects engine-reserved `data-nv-*` attributes (`data-nv-id` hydration-id spoofing, `data-nv-ssr`, `data-nv-hydrated`, …) outside the public allowlist. The repository-wide prefix rename (`9b8aa12dc`) kept the hand-written slice length `[..9]` for an 8-byte prefix, so the check never matched. Prefix tests now use `nativeview_abi::starts_with_ignore_ascii_case` (also in `engine/drag`).

@@ -18,6 +18,8 @@ PRELUDE = f"""
 set -euo pipefail
 record_result() {{ printf 'RECORD|%s|%s|%s|%s\\n' "$@"; }}
 banner() {{ printf 'BANNER|%s\\n' "$1"; }}
+stage_cached() {{ return 1; }}
+stage_passed() {{ :; }}
 source "{SELECT}"
 """
 

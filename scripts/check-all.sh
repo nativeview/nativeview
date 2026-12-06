@@ -18,6 +18,8 @@ Options:
   --with IDS         With --quick: also run these platform suites (comma-separated ids from
                      `suite_paths`, e.g. android,swiftui; `all` = everything)
   --base REF         Diff base for --quick suite selection (default: origin/main)
+  --no-cache         Run every stage, even when it passed before for the same worktree
+                     content, toolchain and environment (scripts/check-cache.sh)
   -h, --help         Show this help message
 
 Environment:
@@ -28,11 +30,16 @@ EOF
 QUICK_MODE=0
 WITH_SUITES=""
 DIFF_BASE="origin/main"
+NO_CACHE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --quick)
       QUICK_MODE=1
+      shift
+      ;;
+    --no-cache)
+      NO_CACHE=1
       shift
       ;;
     --with|--base)
@@ -58,7 +65,28 @@ done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OS_NAME="$(uname -s)"
-BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nv-check-all.XXXXXX")"
+# Where cargo writes: a per-worktree `CARGO_TARGET_DIR` (docs/iteration-speed.md) or `<repo>/target`.
+CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
+# Build outputs (CMake / SwiftPM dirs) persist under the target dir so a re-run is incremental
+# (Ninja + ccache) instead of configuring and compiling from scratch. A second gate running in the
+# same worktree meanwhile gets a throwaway directory.
+BUILD_ROOT_PERSISTENT=0
+BUILD_LOCK="$CARGO_TARGET_ROOT/nv-check-build.lock"
+mkdir -p "$CARGO_TARGET_ROOT"
+# The lock is a symlink whose target is the holder's pid (created atomically with it), so a lock
+# whose pid is dead is one a gate left when it died without its EXIT trap (SIGKILL, power loss).
+_lock_pid="$(readlink "$BUILD_LOCK" 2>/dev/null || true)"
+if [ -n "$_lock_pid" ] && ! kill -0 "$_lock_pid" 2>/dev/null; then
+  rm -f "$BUILD_LOCK"
+fi
+if ln -s "$$" "$BUILD_LOCK" 2>/dev/null; then
+  BUILD_ROOT="$CARGO_TARGET_ROOT/nv-check-build"
+  BUILD_ROOT_PERSISTENT=1
+  mkdir -p "$BUILD_ROOT"
+else
+  echo "note: another gate holds $CARGO_TARGET_ROOT/nv-check-build; building in a temp dir" >&2
+  BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nv-check-all.XXXXXX")"
+fi
 FLUTTER_BUILD_DIRS=("$REPO_ROOT/packages/backends/flutter/build")
 for _pkg_dir in "$REPO_ROOT"/packages/packs/* "$REPO_ROOT"/packages/modules/*/flutter; do
   if [ -f "$_pkg_dir/pubspec.yaml" ]; then
@@ -87,13 +115,16 @@ cleanup_flutter_build_dirs() {
 cleanup() {
   # Background-lane suites (scripts/check-select.sh) must not outlive their BUILD_ROOT.
   [ -z "${BG_PIDS+x}" ] || [ "${#BG_PIDS[@]}" -eq 0 ] || kill "${BG_PIDS[@]}" 2>/dev/null || true
-  rm -rf "$BUILD_ROOT"
+  if [ "$BUILD_ROOT_PERSISTENT" -eq 1 ]; then
+    rm -f "$BUILD_ROOT"/bg-*.log*
+    rm -f "$BUILD_LOCK"
+  else
+    rm -rf "$BUILD_ROOT"
+  fi
   cleanup_flutter_build_dirs
 }
 trap cleanup EXIT
 
-# Where cargo writes: a per-worktree `CARGO_TARGET_DIR` (docs/iteration-speed.md) or `<repo>/target`.
-CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 case "$OS_NAME" in
   Darwin)
     KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnativeview_example_kitchen_sink.dylib"
@@ -149,6 +180,10 @@ run_suite() {
   local name="$1"
   local fn="$2"
   local note="${3:-}"
+  if stage_cached "$name"; then
+    record_result "$name" "PASS" "cached" "$note"
+    return 0
+  fi
   banner "$name"
   local start_s="$SECONDS"
   local rc=0
@@ -162,6 +197,7 @@ run_suite() {
   local elapsed=$((SECONDS - start_s))
   if [ "$rc" -eq 0 ]; then
     record_result "$name" "PASS" "${elapsed}s" "$note"
+    stage_passed "$name"
   else
     record_result "$name" "FAIL" "${elapsed}s" "exit code $rc"
   fi
@@ -179,6 +215,10 @@ skip_suite() {
 source "$REPO_ROOT/scripts/check-suites.sh"
 # shellcheck source=scripts/check-select.sh
 source "$REPO_ROOT/scripts/check-select.sh"
+# shellcheck source=scripts/check-cache.sh
+source "$REPO_ROOT/scripts/check-cache.sh"
+[ "$NO_CACHE" -eq 0 ] || USE_CACHE=0
+apply_gate_jobs
 
 # --- Execution --------------------------------------------------------------
 
@@ -187,6 +227,9 @@ printf 'NV Unified Verification Runner\n'
 printf '  Repo root  : %s\n' "$REPO_ROOT"
 printf '  Build root : %s\n' "$BUILD_ROOT"
 printf '  OS         : %s\n' "$OS_NAME"
+printf '  Jobs       : %s (cargo / CMake / nextest; idle CPUs by load average)\n' "$CARGO_BUILD_JOBS"
+cache_init
+printf '  Stage cache: %s\n' "$([ "$USE_CACHE" -eq 1 ] && printf 'on (tree %s; --no-cache to force)' "${TREE_SNAPSHOT:0:12}" || printf 'off')"
 printf '  Quick mode : %s\n' "$([ "$QUICK_MODE" -eq 1 ] && printf 'yes (--quick, diff vs %s%s)' "$DIFF_BASE" "${WITH_SUITES:+, --with $WITH_SUITES}" || printf 'no (full gate)')"
 validate_with_suites "$WITH_SUITES"
 if [ "$QUICK_MODE" -eq 1 ]; then
@@ -496,6 +539,7 @@ while [ "$idx" -lt "$total" ]; do
   idx=$((idx + 1))
 done
 
+cache_commit
 printf '%s\n' '------------------------------------------------------------------------'
 printf 'Totals: %d PASS, %d SKIP, %d FAIL in %ds wall\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT" "$((SECONDS - GATE_START_S))"
 printf '%s\n' '========================================================================'
