@@ -7,9 +7,8 @@ use nativeview_backend_web::css::{format_content_class_with, format_plugin_class
 use nativeview_backend_web::ssr_variants::ssr_style_overrides_with_naming;
 use nativeview_backend_web::state_css::format_cursor_rule_with;
 use nativeview_backend_web::{
-    ResolvedNodeStyle, StyleSheetCache, WebBackend, WebTableCaps, WebTableRegistry, WebTableSystem,
+    ResolvedNodeStyle, WebBackend, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
-use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Rgba, RowPatch, TableSlot};
 use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
 use nativeview_tables::interaction::{CursorKind, InteractionState, StateStyleRule};
@@ -225,9 +224,12 @@ fn ssr_variants_and_streaming_respect_explicit_compact_naming() {
 
 /// Native headless hydration simulator only (`hydrate/native.rs`); wasm32 hydrates a live DOM
 /// through `WebBackend::hydrate_into`.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
 #[test]
 fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
+    use nativeview_backend_web::StyleSheetCache;
+    use nativeview_engine::StoreBackend;
+
     let (store, changes) = build_rich_store(Rgba::rgb(15, 23, 42), "#38bdf8");
 
     // 1. Server renders Compact; default client (Readable in debug) hydrates and infers Compact.
