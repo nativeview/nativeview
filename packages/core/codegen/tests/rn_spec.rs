@@ -403,7 +403,7 @@ fn import_rn_switch_module_matches_its_golden() {
     let out = import_rn_source(EMBEDDED_SWITCH_SPEC).expect("import Switch");
     assert_eq!(out.rust_module.relative_path, "switch.generated.rs");
     nativeview_test_support::golden::assert_text_golden(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/import_rn_switch.generated.rs.txt"),
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/import_rn_switch.rs.txt"),
         &out.rust_module.content,
     );
 }

@@ -20,8 +20,8 @@ pub const POLICIES: &[&Policy] = &[
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: every family but
-/// the `nativeview_abi::runtime::CORE_POLICIES` that ride with `generate_all_abi_files`. That
-/// includes core-homed families declared by a module (e.g. `app-scene`): core cannot list them.
+/// the `nativeview_abi::runtime::CORE_POLICIES` that ride with `generate_all_abi_files` (module
+/// families such as `app-scene` render next to their module).
 pub fn rendered_policies() -> Vec<&'static Policy> {
     let in_core = |p: &Policy| nativeview_abi::runtime::CORE_POLICIES.iter().any(|c| c.family == p.family);
     POLICIES.iter().copied().filter(|p| !in_core(p)).collect()
@@ -45,6 +45,7 @@ mod tests {
         let rendered = rendered_policies();
         assert!(rendered.iter().all(|p| core.iter().all(|c| c.family != p.family)));
         assert_eq!(rendered.len() + core.len(), POLICIES.len());
-        assert!(rendered.iter().any(|p| p.family == "app-scene" && matches!(p.home, PolicyHome::Core)));
+        // A family a module declares renders next to that module, never with the core ABI files.
+        assert!(rendered.iter().any(|p| p.family == "app-scene" && matches!(p.home, PolicyHome::Module("app-scene"))));
     }
 }
