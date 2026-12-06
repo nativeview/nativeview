@@ -8,8 +8,8 @@ nv_define_apple_view_module(
   SOURCES
     Sources/NativeViewAppleImageCore/decoder.m
     Sources/NativeViewAppleImageCore/core.m
-    NvAppleImageCache.mm
-    NvAppleImagePlugin.mm
+    Cache.mm
+    Plugin.mm
   PUBLIC_INCLUDES
     Sources/NativeViewAppleImageCore/include
     ../cxx/include

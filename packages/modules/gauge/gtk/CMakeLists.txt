@@ -12,6 +12,6 @@ if(NOT TARGET nv_gauge_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_gauge_gtk ALIAS nv::gauge_gtk TOOLKIT GTK
-    SOURCES NvGtkGauge.cpp LIBS nv::gauge_cxx
+    SOURCES Core.cpp LIBS nv::gauge_cxx
   )
 endif()

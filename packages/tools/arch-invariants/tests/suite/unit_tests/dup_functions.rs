@@ -93,7 +93,7 @@ fn rust_swift_kotlin_renamed_locals_are_one_body() {
 fn same_name_free_functions_across_files_are_r2() {
     let camera_apple = "inline bool valid_zoom(float z) noexcept { return std::isfinite(z) && z > 0.0f; }\n";
     let camera_codec = "namespace nv {\ninline bool valid_zoom(float zoom) noexcept { return std::isfinite(zoom) && zoom > 0.0f; }\n}\n";
-    assert_groups(&[("cam/NvAppleCamera.mm", camera_apple), ("cam/nv_camera_codec.hpp", camera_codec)], &[(Rule::SameNameFree, &["valid_zoom", "valid_zoom"])]);
+    assert_groups(&[("cam/Core.mm", camera_apple), ("cam/nv_camera_codec.hpp", camera_codec)], &[(Rule::SameNameFree, &["valid_zoom", "valid_zoom"])]);
 
     let gcallback = "template <typename Fn>\ninline GCallback to_gcallback(Fn fn) noexcept {\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wcast-function-type\"\n#endif\n  const GCallback cb = G_CALLBACK(fn);\n#if defined(__GNUC__) || defined(__clang__)\n#pragma GCC diagnostic pop  // restore\n#endif\n  return cb;\n}\n";
     assert_groups(&[("gtk/NvGtkHost.hpp", gcallback), ("env/Core.cpp", gcallback)], &[(Rule::SameNameFree, &["to_gcallback", "to_gcallback"])]);

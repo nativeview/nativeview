@@ -11,5 +11,5 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_charts_windows ALIAS nv::charts_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DCharts.cpp LIBS nv::charts_cxx WIN32_LIBS d2d1 dwrite
+  SOURCES D2D.cpp LIBS nv::charts_cxx WIN32_LIBS d2d1 dwrite
 )

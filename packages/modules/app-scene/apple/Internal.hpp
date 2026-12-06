@@ -1,4 +1,4 @@
-// Private internal declarations shared between `NativeViewAppSceneApple.mm` and `NvAppSceneAppleOps.mm`.
+// Private internal declarations shared between `Core.mm` and `Ops.mm`.
 #pragma once
 
 #include <nv/app_scene/apple/host.hpp>

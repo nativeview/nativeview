@@ -35,7 +35,7 @@ fn unit_pure_os_modules_reject_gtk_and_qt_leaves() {
             "int y = 0;\n".into(),
         ),
         (
-            "packages/modules/clipboard/gtk/NvClipboardGtk.cpp".into(),
+            "packages/modules/clipboard/gtk/Core.cpp".into(),
             "// Linux display-server exception is permitted.\nint ok = 1;\n".into(),
         ),
     ];
@@ -50,7 +50,7 @@ fn unit_toolkit_leaves_reject_apple_and_win32_os_api_reimpls() {
     let files = vec![
         // Clean Qt file using Q_OS_MACOS and comments mentioning NSPasteboard must pass.
         (
-            "packages/modules/desktop-menu/qt/NvDesktopMenuQt.cpp".into(),
+            "packages/modules/desktop-menu/qt/Core.cpp".into(),
             r#"
 // Never uses NSPasteboard or #include <windows.h>
 /* SecItemCopyMatching is Apple-only */
@@ -62,7 +62,7 @@ static const bool kHasAppMenu = true;
         ),
         // Dirty GTK file with #if defined(__APPLE__), #import <AppKit/AppKit.h>, NSPasteboard.
         (
-            "packages/modules/clipboard/gtk/NvClipboardGtk.cpp".into(),
+            "packages/modules/clipboard/gtk/Core.cpp".into(),
             r#"
 #if defined(__APPLE__)
 #import <AppKit/AppKit.h>
@@ -73,7 +73,7 @@ void bad() { (void)NSPasteboard; }
         ),
         // Dirty Qt file with _WIN32 + <windows.h> + CredReadW.
         (
-            "packages/modules/filesystem/qt/NvFilesystemQt.cpp".into(),
+            "packages/modules/filesystem/qt/Core.cpp".into(),
             r#"
 #ifdef _WIN32
 #include <windows.h>

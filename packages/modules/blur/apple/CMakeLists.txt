@@ -7,7 +7,7 @@ nv_define_apple_view_module(
   NAME blur
   SOURCES
     Sources/NativeViewBlurAppleCore/core.m
-    NvAppleBlurSurfaceView.mm
+    SurfaceView.mm
   PUBLIC_INCLUDES
     Sources/NativeViewBlurAppleCore/include
   FRAMEWORKS QuartzCore

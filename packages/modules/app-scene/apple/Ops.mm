@@ -1,4 +1,4 @@
-#include "NvAppSceneAppleInternal.hpp"
+#include "Internal.hpp"
 
 #include <algorithm>
 #include <utility>

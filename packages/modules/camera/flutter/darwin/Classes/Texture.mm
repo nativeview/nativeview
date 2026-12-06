@@ -1,4 +1,4 @@
-#import "NvCameraFlutterTexture.h"
+#import "Texture.h"
 
 #import <os/lock.h>
 

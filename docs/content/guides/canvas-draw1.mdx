@@ -67,10 +67,10 @@ Every platform host decodes the exact same `nv.res.draw_list` word stream via Ru
 | :--- | :--- | :--- |
 | **Desktop Skia** | Skia `Canvas` (Metal / Vulkan / D3D12) or software `PixelBuffer` | `packages/modules/canvas/skia` |
 | **Web WASM** | HTML5 `<canvas>` 2D (`CanvasRenderingContext2D`) | `packages/modules/canvas/web` |
-| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/NvWinD2DCanvas.cpp` |
-| **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/NvGtkCanvas.cpp` |
-| **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/NvQtCanvas.cpp` |
+| **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `packages/modules/canvas/windows/D2D.cpp` |
+| **Linux GTK4** | Cairo (`cairo_t` via `GtkSnapshot`) | `packages/modules/canvas/gtk/Core.cpp` |
+| **Qt 6** | `QPainter` (Widgets & Quick texture) | `packages/modules/canvas/qt/Core.cpp` |
 | **Android JNI** | `android.graphics.Canvas` (`NvCanvasAndroidComponent` + `NvAndroidPaintView`) | `packages/modules/canvas/android/src/main/java/io/github/nativeview/modules/canvas/NvCanvasAndroidComponent.java` |
 | **Jetpack Compose** | Compose `Canvas` (`DrawScope` via `NvCanvasComposeComponent`) | `packages/modules/canvas/compose/src/main/kotlin/io/github/nativeview/modules/canvas/compose/NvDrawListPainter.kt` |
-| **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NativeViewSwiftUI/NvDrawListRenderer.swift` |
+| **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NativeViewSwiftUI/DrawListRenderer.swift` |
 | **Flutter** | Impeller / Skia `dart:ui.Canvas` (`NvCanvasTablePainter`) | `packages/modules/canvas/flutter/lib/src/draw_list_painter.dart` |

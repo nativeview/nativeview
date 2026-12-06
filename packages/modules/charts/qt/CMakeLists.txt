@@ -12,6 +12,6 @@ if(NOT TARGET nv_charts_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_charts_qt ALIAS nv::charts_qt TOOLKIT QT
-    SOURCES NvQtCharts.cpp LIBS nv::charts_cxx
+    SOURCES Core.cpp LIBS nv::charts_cxx
   )
 endif()

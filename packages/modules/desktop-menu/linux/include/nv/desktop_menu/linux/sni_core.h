@@ -1,7 +1,7 @@
 /* Canonical pure-GIO `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` D-Bus system tray
  * core for Linux (zero GTK3, zero GTK UI dependency, zero `libappindicator` — preserves
  * `[INV:desktop-zero-gtk3-muda-tray-icon]`).
- * Shared by both `gtk-shell` (`NvDesktopMenuGtk.cpp`, `own_main_loop = 0`) and `skia-shell`
+ * Shared by both `gtk-shell` (`Core.cpp`, `own_main_loop = 0`) and `skia-shell`
  * on Linux (`nativeview-desktop-menu` `build.rs` `cfg(nv_linux_gio)`, `own_main_loop = 1`). */
 #ifndef NV_DESKTOP_MENU_LINUX_SNI_CORE_H
 #define NV_DESKTOP_MENU_LINUX_SNI_CORE_H

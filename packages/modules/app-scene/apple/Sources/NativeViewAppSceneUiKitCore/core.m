@@ -1,7 +1,7 @@
 #import "nv/app_scene/apple/uikit_core.h"
 
 #if !__has_feature(objc_arc)
-#error "uikit_core.m requires Objective-C ARC (-fobjc-arc)"
+#error "core.m requires Objective-C ARC (-fobjc-arc)"
 #endif
 
 #import <Foundation/Foundation.h>

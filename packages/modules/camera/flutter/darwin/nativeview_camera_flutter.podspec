@@ -23,7 +23,7 @@ Pod::Spec.new do |s|
     'Classes/**/*.{h,mm}',
     'nv_camera_vendor/core/**/*.{h,m}',
   ]
-  s.public_header_files = 'Classes/NvCameraFlutterPlugin.h'
+  s.public_header_files = 'Classes/Plugin.h'
   s.preserve_paths = 'nv_camera_vendor/include/**/*'
 
   s.pod_target_xcconfig = {

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(nv_date_text_windows LANGUAGES C CXX)
 
 # C++20 `nv.date_text` Windows leaf: Direct2D/DirectWrite `WinPaintComponent` plugin
-# (`NvWinD2DDateText.cpp`) plus the header-only Adaptive Cards 1.5 helper (`nv::date_text_cxx`).
+# (`D2D.cpp`) plus the header-only Adaptive Cards 1.5 helper (`nv::date_text_cxx`).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvCodegen.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_ensure_abi_codegen()
@@ -13,7 +13,7 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_date_text_windows ALIAS nv::date_text_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DDateText.cpp LIBS nv::date_text_cxx WIN32_LIBS d2d1 dwrite
+  SOURCES D2D.cpp LIBS nv::date_text_cxx WIN32_LIBS d2d1 dwrite
 )
 
 option(NV_DATE_TEXT_WINDOWS_BUILD_TESTS "Build the nv_date_text_windows test suite" ${PROJECT_IS_TOP_LEVEL})

@@ -1,4 +1,4 @@
-// Host-side unit tests for `UiKitAppSceneHost` (`NvAppSceneUiKit.mm`), exercising
+// Host-side unit tests for `UiKitAppSceneHost` (`UiKit.mm`), exercising
 // ingress validation against single-source `APP_SCENE_SURFACE_POLICY`, honest capabilities,
 // hibernated singleton re-presentation, outside-dismiss handling, reanchor checks, and
 // host-scoped teardown UAF safety.

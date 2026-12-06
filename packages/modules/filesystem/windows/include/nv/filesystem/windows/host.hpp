@@ -34,7 +34,7 @@ class WinFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
       std::function<void(int32_t, std::optional<std::string>)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
-  struct State;  // Opaque; defined in NvFilesystemWin.cpp.
+  struct State;  // Opaque; defined in Core.cpp.
 
  private:
   std::atomic<void*> owner_hwnd_{nullptr};

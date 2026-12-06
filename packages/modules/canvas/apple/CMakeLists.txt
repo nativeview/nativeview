@@ -7,7 +7,7 @@ nv_define_apple_view_module(
   NAME canvas
   SOURCES
     Sources/NativeViewCanvasAppleCore/core.m
-    NvAppleCanvasPlugin.mm
+    Plugin.mm
   PUBLIC_INCLUDES
     Sources/NativeViewCanvasAppleCore/include
   FRAMEWORKS CoreGraphics QuartzCore

@@ -1,6 +1,6 @@
 // Shared C++20 chart layout math (`nv.chart`): Y-axis domain computation, locale-independent
 // axis value formatting, and 2-level nested Bruls-Huizing-van Wijk squarified treemap layout
-// matching `packages/modules/charts/apple/Sources/NativeViewChartsApple/NvChartLayout.swift`.
+// matching `packages/modules/charts/apple/Sources/NativeViewChartsApple/Layout.swift`.
 #pragma once
 
 #include <algorithm>

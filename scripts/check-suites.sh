@@ -551,7 +551,7 @@ suite_ios_simulator_sdk() {
     xcrun --sdk xrsimulator clang \
       -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
       -Ipackages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/include \
-      packages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/uikit_core.m || return 1
+      packages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/core.m || return 1
   fi
 
   # 4. UIKit app-scene host unit test on macOS.
@@ -563,7 +563,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/app-scene/cxx/include \
     -Ipackages/modules/app-scene/apple/include \
     -Ipackages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/include \
-    packages/modules/app-scene/apple/NvAppSceneUiKit.mm \
+    packages/modules/app-scene/apple/UiKit.mm \
     packages/modules/app-scene/apple/Tests/uikit_host.mm \
     -o "$uikit_test_bin" &&
   "$uikit_test_bin" &&

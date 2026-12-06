@@ -16,6 +16,6 @@ if(NOT TARGET nv_image_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_image_qt ALIAS nv::image_qt TOOLKIT QT
-    SOURCES NvQtImage.cpp LIBS nv::image_cxx nv::image_cache_cabi nv::assets_cxx
+    SOURCES Core.cpp LIBS nv::image_cxx nv::image_cache_cabi nv::assets_cxx
   )
 endif()

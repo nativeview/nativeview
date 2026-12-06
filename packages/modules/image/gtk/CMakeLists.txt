@@ -16,6 +16,6 @@ if(NOT TARGET nv_image_gtk)
 
   nv_define_desktop_component_module(
     TARGET nv_image_gtk ALIAS nv::image_gtk TOOLKIT GTK
-    SOURCES NvGtkImage.cpp LIBS nv::image_cxx nv::image_cache_cabi nv::assets_cxx
+    SOURCES Core.cpp LIBS nv::image_cxx nv::image_cache_cabi nv::assets_cxx
   )
 endif()

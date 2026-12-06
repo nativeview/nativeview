@@ -39,7 +39,7 @@ class GtkFilesystemHost final : public nv::hybrid::HybridFilesystemHost {
       std::function<void(int32_t, std::optional<std::string>)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
-  struct State;  // Opaque; defined in NvFilesystemGtk.cpp.
+  struct State;  // Opaque; defined in Core.cpp.
 
  private:
   std::shared_ptr<nv::os_modules::UiDispatchGate> gate_;

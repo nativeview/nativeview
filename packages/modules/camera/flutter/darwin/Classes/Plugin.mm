@@ -1,5 +1,5 @@
-#import "NvCameraFlutterPlugin.h"
-#import "NvCameraFlutterTexture.h"
+#import "Plugin.h"
+#import "Texture.h"
 
 #import <os/lock.h>
 #include <atomic>

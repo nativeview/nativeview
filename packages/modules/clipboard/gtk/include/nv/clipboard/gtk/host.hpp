@@ -44,7 +44,7 @@ class GtkClipboardHost final : public nv::hybrid::HybridClipboardHost {
       std::function<void(int32_t)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
-  struct State;  // Opaque; defined in NvClipboardGtk.cpp.
+  struct State;  // Opaque; defined in Core.cpp.
 
  private:
   [[nodiscard]] GdkClipboard* clipboard() const noexcept;

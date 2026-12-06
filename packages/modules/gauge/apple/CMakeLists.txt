@@ -6,6 +6,6 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_apple_view_module(
   NAME gauge
   SOURCES
-    NvAppleGaugePlugin.mm
+    Plugin.mm
   FRAMEWORKS CoreGraphics CoreText QuartzCore
 )

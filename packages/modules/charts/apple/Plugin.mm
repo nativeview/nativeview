@@ -1,5 +1,5 @@
 #import <nv/charts/apple/plugin.h>
-#import "NvAppleChartsRenderer.h"
+#import "Renderer.h"
 
 #include <array>
 #include <cstring>

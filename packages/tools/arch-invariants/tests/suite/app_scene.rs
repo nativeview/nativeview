@@ -348,7 +348,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "Win32 app-scene core must maintain an HWND_MESSAGE residency/marshaling window",
     );
     check.require_tokens(
-        "packages/modules/app-scene/gtk/NvAppSceneGtk.cpp",
+        "packages/modules/app-scene/gtk/Core.cpp",
         &["g_application_hold("],
         "GTK app-scene leaf must hold GApplication while resident",
     );
@@ -361,7 +361,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "gtk-shell must support headless controllers and resident loop lifetime",
     );
     check.require_tokens(
-        "packages/modules/app-scene/qt/NvAppSceneQt.cpp",
+        "packages/modules/app-scene/qt/Core.cpp",
         &["QApplication::setQuitOnLastWindowClosed("],
         "Qt app-scene leaf must toggle QApplication::setQuitOnLastWindowClosed for residency",
     );

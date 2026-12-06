@@ -1,4 +1,4 @@
-#import "NvAppleChartsRenderer.h"
+#import "Renderer.h"
 
 #import <CoreText/CoreText.h>
 #include <nv/host/apple_cg.h>

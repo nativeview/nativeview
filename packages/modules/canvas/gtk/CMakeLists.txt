@@ -7,6 +7,6 @@ if(NOT TARGET nv_canvas_gtk)
   nv_find_gtk4()
   nv_define_desktop_component_module(
     TARGET nv_canvas_gtk ALIAS nv::canvas_gtk TOOLKIT GTK
-    SOURCES NvGtkCanvas.cpp LIBS nv::canvas_cxx
+    SOURCES Core.cpp LIBS nv::canvas_cxx
   )
 endif()

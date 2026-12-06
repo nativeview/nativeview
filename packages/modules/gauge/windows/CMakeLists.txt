@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(nv_gauge_windows LANGUAGES C CXX)
 
-# C++20 `nv.gauge` Windows leaf: Direct2D `WinPaintComponent` plugin (`NvWinD2DGauge.cpp`) plus
+# C++20 `nv.gauge` Windows leaf: Direct2D `WinPaintComponent` plugin (`D2D.cpp`) plus
 # the header-only Adaptive Cards 1.5 helper (reusing `nv::gauge_cxx`, zero `nv::runtime` dep).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvCodegen.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvDesktopToolkits.cmake")
@@ -13,7 +13,7 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_gauge_windows ALIAS nv::gauge_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DGauge.cpp LIBS nv::gauge_cxx WIN32_LIBS d2d1 dwrite
+  SOURCES D2D.cpp LIBS nv::gauge_cxx WIN32_LIBS d2d1 dwrite
 )
 
 option(NV_GAUGE_WINDOWS_BUILD_TESTS "Build the nv_gauge_windows test suite" ${PROJECT_IS_TOP_LEVEL})

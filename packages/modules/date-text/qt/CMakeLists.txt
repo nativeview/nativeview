@@ -12,6 +12,6 @@ if(NOT TARGET nv_date_text_qt)
 
   nv_define_desktop_component_module(
     TARGET nv_date_text_qt ALIAS nv::date_text_qt TOOLKIT QT
-    SOURCES NvQtDateText.cpp LIBS nv::date_text_cxx
+    SOURCES Core.cpp LIBS nv::date_text_cxx
   )
 endif()

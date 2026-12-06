@@ -1,4 +1,4 @@
-// Internal GTK4 menu model & `GWeakRef` widget-lifetime wrappers for `NvDesktopMenuGtk.cpp`.
+// Internal GTK4 menu model & `GWeakRef` widget-lifetime wrappers for `Core.cpp`.
 #pragma once
 
 #include <cstdint>

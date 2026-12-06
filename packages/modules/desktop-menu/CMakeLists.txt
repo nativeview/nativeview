@@ -5,13 +5,13 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME desktop_menu
-  WIN_SOURCES            windows/core.c windows/NvDesktopMenuWin.cpp
+  WIN_SOURCES            windows/core.c windows/Core.cpp
   WIN_LIBS               user32 gdi32 shell32
   LINUX_SOURCES          linux/sni_core.c
   LINUX_GIO_DEFINE       NV_DESKTOP_MENU_LINUX_HAS_GIO
-  GTK_SOURCES            gtk/NvDesktopMenuGtk.cpp
-  QT_SOURCES             qt/NvDesktopMenuQt.cpp
-  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/core.m apple/NativeViewDesktopMenuApple.mm
+  GTK_SOURCES            gtk/Core.cpp
+  QT_SOURCES             qt/Core.cpp
+  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/core.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewDesktopMenuAppleCore/include
   APPLE_FRAMEWORKS_MACOS AppKit
 )
@@ -21,6 +21,6 @@ if(TARGET nv_desktop_menu_gtk AND TARGET nv_desktop_menu_linux)
 endif()
 
 if(APPLE AND NOT IOS AND TARGET nv_desktop_menu_apple)
-  target_sources(nv_desktop_menu_apple PRIVATE apple/NvQtAppleWindow.mm)
-  set_source_files_properties(apple/NvQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  target_sources(nv_desktop_menu_apple PRIVATE apple/QtAppleWindow.mm)
+  set_source_files_properties(apple/QtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()

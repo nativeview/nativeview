@@ -11,5 +11,5 @@ endif()
 
 nv_define_desktop_component_module(
   TARGET nv_canvas_windows ALIAS nv::canvas_windows TOOLKIT WINDOWS
-  SOURCES NvWinD2DCanvas.cpp LIBS nv::canvas_cxx WIN32_LIBS d2d1
+  SOURCES D2D.cpp LIBS nv::canvas_cxx WIN32_LIBS d2d1
 )

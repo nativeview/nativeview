@@ -12,7 +12,7 @@ endif()
 
 nv_define_apple_view_module(
   NAME camera
-  SOURCES NvAppleCamera.mm
+  SOURCES Core.mm
 )
 target_link_libraries(nv_camera_apple PUBLIC nv::camera_apple_core)
 

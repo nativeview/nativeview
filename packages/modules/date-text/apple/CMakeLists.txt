@@ -7,6 +7,6 @@ nv_define_apple_view_module(
   NAME date_text
   CAP_DIR date-text
   SOURCES
-    NvAppleDateTextPlugin.mm
+    Plugin.mm
   FRAMEWORKS CoreGraphics CoreText QuartzCore
 )
