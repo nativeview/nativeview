@@ -269,6 +269,37 @@ wait_for_pub_visibility() {
   done
 }
 
+# pub.dev limits first publishes ("package-created": observed 4 per few minutes, 12 per day; see
+# dart-lang/pub-dev#9388). Short-window refusals are retried after PUB_RATE_LIMIT_WAIT_SECONDS; a
+# daily refusal exits 75 (EX_TEMPFAIL) so a re-run the next day resumes (published versions skip).
+PUB_RATE_LIMIT_WAIT_SECONDS="${NV_PUB_RATE_LIMIT_WAIT_SECONDS:-240}"
+PUB_RATE_LIMIT_MAX_ATTEMPTS=6
+
+publish_with_rate_limit() {
+  local pub_tool="$1" pkg_dir="$2" pkg_name="$3"
+  local attempt=1 log
+  log="$(mktemp)"
+  while true; do
+    echo "  [publish] ${pub_tool} pub publish --force (${pkg_name}@${VERSION}, attempt ${attempt}/${PUB_RATE_LIMIT_MAX_ATTEMPTS})"
+    if (cd "$pkg_dir" && "$pub_tool" pub publish --force) 2>&1 | tee "$log"; then
+      rm -f "$log"
+      return 0
+    fi
+    if grep -q 'rate limit has been reached (.* in the last day)' "$log"; then
+      rm -f "$log"
+      echo "::error::pub.dev daily new-package limit reached at ${pkg_name}; re-run after it resets (published versions are skipped)." >&2
+      exit 75
+    fi
+    if ! grep -q 'rate limit has been reached' "$log" || [ "$attempt" -ge "$PUB_RATE_LIMIT_MAX_ATTEMPTS" ]; then
+      rm -f "$log"
+      return 1
+    fi
+    echo "  [rate-limit] pub.dev refused ${pkg_name}; sleeping ${PUB_RATE_LIMIT_WAIT_SECONDS}s before retry..." >&2
+    sleep "$PUB_RATE_LIMIT_WAIT_SECONDS"
+    attempt=$(( attempt + 1 ))
+  done
+}
+
 publish_layer() {
   local layer_num="$1"
   shift
@@ -299,8 +330,7 @@ publish_layer() {
       continue
     fi
 
-    echo "  [publish] ${pub_tool} pub publish --force (${pkg_name}@${VERSION})"
-    (cd "$pkg_dir" && "$pub_tool" pub publish --force)
+    publish_with_rate_limit "$pub_tool" "$pkg_dir" "$pkg_name"
     published+=("$pkg_name")
   done
 
