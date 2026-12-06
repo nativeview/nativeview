@@ -298,12 +298,11 @@ impl VisibilityMemoryPressureGuard {
             let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
                 return;
             };
-            if doc.hidden() || doc.visibility_state() == web_sys::VisibilityState::Hidden {
-                if let Some(sess) = weak.upgrade()
-                    && let Ok(guard) = sess.try_borrow()
-                {
-                    let _ = guard.notify_memory_pressure(nativeview_abi::MemoryPressureLevel::Background);
-                }
+            if (doc.hidden() || doc.visibility_state() == web_sys::VisibilityState::Hidden)
+                && let Some(sess) = weak.upgrade()
+                && let Ok(guard) = sess.try_borrow()
+            {
+                let _ = guard.notify_memory_pressure(nativeview_abi::MemoryPressureLevel::Background);
             }
         });
         let doc = window.document()?;

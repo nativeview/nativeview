@@ -134,19 +134,18 @@ impl RafVsyncPacer {
 
     #[cfg(target_arch = "wasm32")]
     fn ensure_browser_raf(&mut self) {
-        if let Some((surface_id, generation)) = self.browser_target {
-            if self
+        if let Some((surface_id, generation)) = self.browser_target
+            && self
                 .tick_pending
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
-            {
-                wasm_impl::arm_raf(
-                    self.id,
-                    surface_id,
-                    generation,
-                    Arc::clone(&self.tick_pending),
-                );
-            }
+        {
+            wasm_impl::arm_raf(
+                self.id,
+                surface_id,
+                generation,
+                Arc::clone(&self.tick_pending),
+            );
         }
     }
 }
