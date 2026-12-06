@@ -329,10 +329,10 @@ pub fn target_specs() -> Vec<TargetSpec> {
             public_headers_path: Some("include"),
             c_headers: Some(CHeaders {
                 include_rel: "packages/modules/widgets/include".into(),
-                headers: vec!["nv_widgets_scene.h".into()],
+                headers: vec!["nv/widgets/scene.h".into()],
                 abi_c: "/* Compiles the widgets scene C header once inside SwiftPM. */\n\
                         #include \"nv/generated/nv_abi.generated.h\"\n#include \"nv/generated/nv_runtime_abi.generated.h\"\n\
-                        #include \"nv_widgets_scene.h\"\n\nuint32_t nv_widgets_scene_abi_version(void) { return NV_ABI_VERSION; }\n"
+                        #include \"nv/widgets/scene.h\"\n\nuint32_t nv_widgets_scene_abi_version(void) { return NV_ABI_VERSION; }\n"
                     .into(),
             }),
             ..target("CNvWidgetsScene", "packages/modules/widgets/apple/Sources/CNvWidgetsScene", &["CNvAbi"])

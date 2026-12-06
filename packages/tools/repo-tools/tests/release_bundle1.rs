@@ -205,7 +205,7 @@ fn mock_swift_repo(root: &Path) {
         "packages/modules/widgets/cxx/include/nv/widgets/WidgetsHybridAbi.generated.h",
         "#pragma once\n#define NV_MOD_WIDGETS_HOST_SERVICE_ID 0x001Du\n",
     );
-    put(root, "packages/modules/widgets/include/nv_widgets_scene.h", "#pragma once\n");
+    put(root, "packages/modules/widgets/include/nv/widgets/scene.h", "#pragma once\n");
     for (l1, t) in [("webview", "Webview"), ("video", "Video"), ("canvas", "Canvas"), ("blur", "Blur")] {
         put(root, &format!("packages/modules/{l1}/apple/Sources/NativeView{t}Apple/L1.swift"), "public enum ExcludedL1 {}\n");
     }
@@ -340,7 +340,7 @@ fn swift_mirror_fails_loudly_on_missing_required_hybrid_or_m6_targets() {
     let sum = "a".repeat(64);
     let src = ["--xcframework-url", XCF_URL, "--xcframework-checksum", sum.as_str()];
     let cam = repo.join("packages/modules/camera/cxx/include/nv/camera/nv_camera_policy.generated.h");
-    let scene = repo.join("packages/modules/widgets/include/nv_widgets_scene.h");
+    let scene = repo.join("packages/modules/widgets/include/nv/widgets/scene.h");
 
     std::fs::remove_file(&cam).expect("rm");
     let r1 = swift_mirror(&repo, &d.path().join("o1"), "0.1.0", &src);
