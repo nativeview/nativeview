@@ -12,7 +12,7 @@ mod native {
     use nativeview_backend_web::{WebBackend, WebKeyDown};
     use nativeview_tv::{NodeId, SpatialFocusNode, SpatialRect, WebTvPlatform};
     use nativeview_tv_web::rules::{absent_pad_slots, ActivationFacts, FocusableFacts, TrapFacts};
-    use nativeview_tv_web::{SelectActivation, WebTvConfig, WebTvController};
+    use nativeview_tv_web::{DomFocus, SelectActivation, WebTvConfig, WebTvController};
 
     fn bench_dom_decision_rules(c: &mut Criterion) {
         let focus_samples: [FocusableFacts<'_>; 4] = [
@@ -43,13 +43,15 @@ mod native {
             aria_modal: Some("true"),
             focus_trap: None,
             inert_or_hidden: false,
-            rendered: true,
+            laid_out: true,
+            ..TrapFacts::default()
         };
         let act_sample = ActivationFacts {
             tag: "BUTTON",
             tabindex: Some("0"),
             disabled: false,
-            inert: false,
+            unavailable: false,
+            laid_out: true,
         };
 
         c.bench_function("tv_web_dom_rules_64_candidates", |b| {
@@ -70,7 +72,7 @@ mod native {
                         black_box("Enter"),
                         black_box("BUTTON"),
                         black_box(""),
-                        true,
+                        DomFocus::Target,
                         false,
                     );
                     score += usize::from(act == SelectActivation::Native);

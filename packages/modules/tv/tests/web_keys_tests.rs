@@ -534,10 +534,34 @@ fn named_non_tv_keys_never_fall_back_to_code_or_key_code() {
         keyed(WebTvPlatform::Tizen, "XF86Back", 10009),
         Some(RemoteAction::Back)
     );
+    // TV-only codes (> 255) never collide with desktop keys: they resolve on every platform,
+    // e.g. a Tizen-family remote on an HbbTV / unknown user agent.
+    for platform in [
+        WebTvPlatform::Standard,
+        WebTvPlatform::AndroidTv,
+        WebTvPlatform::PlayStation,
+    ] {
+        assert_eq!(
+            keyed(platform, "XF86RaiseChannel", 427),
+            Some(RemoteAction::ChannelUp),
+            "{platform:?}"
+        );
+        assert_eq!(
+            keyed(platform, "XF86Red", 403),
+            Some(RemoteAction::ColorRed),
+            "{platform:?}"
+        );
+    }
     assert_eq!(
-        keyed(WebTvPlatform::Standard, "XF86RaiseChannel", 427),
-        None
+        keyed(WebTvPlatform::Tizen, "XF86Unknown", 10009),
+        Some(RemoteAction::Back)
     );
+    assert_eq!(
+        keyed(WebTvPlatform::Standard, "XF86Unknown", 10009),
+        None,
+        "Tizen-only table"
+    );
+    assert_eq!(keyed(WebTvPlatform::Standard, "F15", 256), None, "unmapped");
     assert_eq!(
         keyed(WebTvPlatform::Standard, "PageUp", 33),
         None,

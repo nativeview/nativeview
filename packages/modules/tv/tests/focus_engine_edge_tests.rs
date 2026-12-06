@@ -71,6 +71,34 @@ fn ineligible_trapping_nodes_never_confine_focus() {
 }
 
 #[test]
+fn a_focused_trapping_node_that_turns_ineligible_stops_trapping() {
+    let modal = SpatialFocusGroupId(8);
+    for group in [None, Some(modal)] {
+        let trapping = |node: SpatialFocusNode| {
+            let node = node.with_traps_focus(true);
+            group.map_or(node, |g| node.with_group(g))
+        };
+        let mut engine = SpatialFocusEngine::new();
+        engine.register(trapping(card(n(1), 0, 0)));
+        engine.register(card(n(2), 1, 0));
+        assert!(engine.set_focus(n(1)));
+        assert_eq!(
+            engine.move_focus(RIGHT),
+            None,
+            "{group:?}: an eligible trap confines"
+        );
+        // The modal closes under focus: its node is disabled but still focused.
+        engine.register(trapping(card(n(1), 0, 0)).with_disabled(true));
+        assert_eq!(engine.focused(), Some(n(1)));
+        assert_eq!(
+            engine.move_focus(RIGHT),
+            Some(n(2)),
+            "{group:?}: a disabled trapping node never confines focus"
+        );
+    }
+}
+
+#[test]
 fn focus_behind_an_active_trap_is_pulled_into_it() {
     let modal = SpatialFocusGroupId(9);
     let mut engine = SpatialFocusEngine::new();
@@ -250,4 +278,31 @@ fn gamepad_stick_uses_the_dominant_axis_with_release_hysteresis() {
         |_| {},
     );
     assert!(pad.is_active());
+}
+
+#[test]
+fn non_finite_stick_axes_read_as_centered_on_either_axis() {
+    let down = RemoteAction::Move(FocusDirection::Down);
+    let right = RemoteAction::Move(RIGHT);
+    for (axis_x, axis_y, expected) in [
+        (f32::NAN, 0.9, Some(down)),
+        (0.9, f32::NAN, Some(right)),
+        (f32::NAN, f32::NAN, None),
+        (f32::INFINITY, 0.9, Some(down)),
+        (0.9, f32::NEG_INFINITY, Some(right)),
+        (f32::INFINITY, 0.0, None),
+        (0.0, f32::NEG_INFINITY, None),
+    ] {
+        let mut pad = GamepadRepeater::new();
+        let mut first = None;
+        let frame = GamepadFrame {
+            pressed: 0,
+            axis_x,
+            axis_y,
+        };
+        pad.update(frame, 0, |i| {
+            first.get_or_insert(i.action);
+        });
+        assert_eq!(first, expected, "({axis_x}, {axis_y})");
+    }
 }

@@ -3,6 +3,7 @@
 #[cfg(target_arch = "wasm32")] pub(crate) mod dom;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag;
 #[cfg(target_arch = "wasm32")] pub(crate) mod drag_targets;
+mod arrow_owner;
 pub mod keys;
 pub use keys::IME_PROCESS_KEY_CODE;
 #[cfg(test)] mod keys_tests;

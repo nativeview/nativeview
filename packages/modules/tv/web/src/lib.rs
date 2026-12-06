@@ -12,14 +12,21 @@
 //! takes the same path as a synthetic `KeyDown("GoBack")`
 //! ([`WebTvController::press_back_button`]).
 //!
-//! DOM attributes understood on `wasm32`:
+//! DOM attributes understood on `wasm32` (all inside the surface's mount root):
 //! - `data-nv-focus-group="<name>"` on a container: per-group focus memory (shelves, rails).
 //! - `data-nv-next-{up,down,left,right}="<element id>"` on a focusable: explicit neighbor.
-//! - Open modal `<dialog>` (anywhere in the document) or `[data-nv-focus-trap]`: navigation is
-//!   confined to it.
-//! - `data-nv-spatial-nav="off"` and arrow-owning ARIA widgets (`tablist`, `slider`, `listbox`,
-//!   `grid`, native `<select>`, ...): their arrows reach the widget
-//!   ([`nativeview_backend_web::ArrowAxes`]).
+//! - Focus traps confine navigation: a modal `<dialog>` (`:modal`, or open with
+//!   `aria-modal="true"`), an ARIA modal (`role="dialog"` / `"alertdialog"` with
+//!   `aria-modal="true"`), or `[data-nv-focus-trap]`. The trap holding DOM focus wins, then a
+//!   top-layer modal, then the last in document order; hidden / inert / `visibility: hidden`
+//!   traps never count. A foreign modal outside the surface keeps the browser's own keyboard
+//!   handling (its keys never reach this surface).
+//! - `[inert]`, `[hidden]`, `aria-disabled="true"`, `:disabled`, `visibility: hidden`, and
+//!   unrendered elements are neither navigated to nor activated.
+//! - Keyboard arrows a focused widget owns reach it ([`nativeview_backend_web::ArrowAxes`]):
+//!   tablists, sliders, list boxes, grids, radio groups, open comboboxes, ... and
+//!   `data-nv-spatial-nav="off"` subtrees. Collapsed pickers (drop-down `<select>`, closed
+//!   combobox) and spinbuttons own none: Select opens them, so a form column never dead-ends.
 //!
 //! Re-entrancy: no `RefCell` borrow is held while DOM focus / scroll / click run or while app
 //! code (the action handler) runs, so `focusin` listeners and handlers may use the controller.
@@ -50,7 +57,7 @@ use nativeview_tv::{
     SpatialFocusEngine, TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
 
-pub use rules::SelectActivation;
+pub use rules::{DomFocus, SelectActivation};
 
 /// App callback for non-directional actions; return `true` when handled (consumes the key).
 /// Capture a [`WeakWebTvController`], never a [`WebTvController`], to avoid an `Rc` cycle.
@@ -157,7 +164,9 @@ impl WebTvController {
 
     /// Creates a controller, registers it as `backend`'s key interceptor, and (on `wasm32`)
     /// registers platform keys and the gamepad poller as configured. The backend keeps the
-    /// controller alive until [`Self::uninstall`].
+    /// controller alive until [`Self::uninstall`]. On `wasm32` the backend should be mounted:
+    /// its mount root scopes every DOM query, also for gamepad-only sessions that never see a
+    /// keydown.
     pub fn install(backend: &mut WebBackend, config: WebTvConfig) -> Self {
         let controller = Self::new(config);
         #[cfg(target_arch = "wasm32")]
@@ -240,24 +249,25 @@ impl WebTvController {
     }
 
     /// Starts the W3C Gamepad poller (runs only while a standard-mapping gamepad is connected).
-    /// On Xbox it also switches Edge's gamepad-as-keyboard emulation off, so presses are not
-    /// delivered twice. No-op off `wasm32`.
+    /// On Xbox the poller switches Edge's gamepad-as-keyboard emulation off while it lives, so
+    /// presses are not delivered twice. No-op off `wasm32`.
     pub fn enable_gamepad(&self) {
         #[cfg(target_arch = "wasm32")]
         {
-            let poller = gamepad_poller::GamepadPoller::attach(Rc::downgrade(&self.inner));
+            // Drop the old poller first: it restores the emulation mode the new one saves.
+            self.disable_gamepad();
+            let poller = gamepad_poller::GamepadPoller::attach(
+                Rc::downgrade(&self.inner),
+                self.inner.platform,
+            );
             if let Ok(mut slot) = self.inner.gamepad.try_borrow_mut() {
-                let previous = std::mem::replace(&mut *slot, poller);
-                drop(slot);
-                drop(previous);
-            }
-            if self.inner.platform == WebTvPlatform::Xbox {
-                platform::set_xbox_gamepad_emulation(false);
+                *slot = poller;
             }
         }
     }
 
-    /// Stops the gamepad poller and removes its window listeners.
+    /// Stops the gamepad poller, removes its window listeners, and restores the page's Xbox
+    /// gamepad emulation mode.
     pub fn disable_gamepad(&self) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -267,9 +277,6 @@ impl WebTvController {
                 .try_borrow_mut()
                 .ok()
                 .and_then(|mut p| p.take());
-            if poller.is_some() && self.inner.platform == WebTvPlatform::Xbox {
-                platform::set_xbox_gamepad_emulation(true);
-            }
             drop(poller);
         }
     }
@@ -311,6 +318,10 @@ impl WebTvController {
 /// ([`DefaultAction`]).
 impl InputInterceptor<WebKeyContext> for WebTvController {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut WebKeyContext) -> Disposition {
+        // A key the page already took never moves focus.
+        if cx.page_prevented {
+            return Disposition::PassThrough;
+        }
         let Some((action, text_input)) = self.action_of(ev, cx) else {
             return Disposition::PassThrough;
         };
@@ -326,6 +337,9 @@ impl InputInterceptor<WebKeyContext> for WebTvController {
         }
         if text_input.blurs_on(action) && !ev.repeat() {
             // Back / Escape first releases the text control (closing the on-screen keyboard).
+            // DOM focus falls to `<body>`: remember the field so the next move starts from it.
+            let node = ev.node();
+            self.inner.remember_focus((!node.is_null()).then_some(node));
             #[cfg(target_arch = "wasm32")]
             dom::blur_active();
             return self.inner.settle(action, Disposition::ConsumedPreventDefault);
@@ -425,8 +439,13 @@ impl Inner {
                 if let Some(el) = target
                     && !el.focus_and_reveal()
                 {
-                    // Focus did not stick (element became inert / hidden): keep the old focus.
-                    self.restore_focus(previous);
+                    // Focus did not stick (element became inert / hidden, or a `focusin`
+                    // listener redirected it): follow DOM focus, else keep the old node.
+                    #[cfg(target_arch = "wasm32")]
+                    let redirected = dom::active_node();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let redirected: Option<NodeId> = None;
+                    self.restore_focus(redirected.or(previous));
                 }
                 Disposition::ConsumedPreventDefault
             }
@@ -436,6 +455,18 @@ impl Inner {
             FocusOutcome::Action(action) => self.dispatch_action(action, focused, key, target),
         };
         self.settle(action, disposition)
+    }
+
+    /// Syncs the engine to `node` (a text field Back is about to blur), so the next move starts
+    /// from it although DOM focus falls to `<body>`.
+    fn remember_focus(&self, node: Option<NodeId>) {
+        let (Some(node), Ok(mut guard)) = (node, self.state.try_borrow_mut()) else {
+            return;
+        };
+        let st = &mut *guard;
+        #[cfg(target_arch = "wasm32")]
+        st.dom.collect(&mut st.engine, Some(node));
+        st.engine.set_focus(node);
     }
 
     fn restore_focus(&self, previous: Option<NodeId>) {
@@ -510,6 +541,15 @@ impl Inner {
                 }
             }
         }
+        let target = target.filter(|_| action == RemoteAction::Select);
+        // A Select with nothing focused (stale engine memory) only restores focus: neither the
+        // app nor a click sees a node the user cannot see as focused.
+        if let Some(el) = &target
+            && el.activation(key) == SelectActivation::Refocus
+        {
+            el.focus_and_reveal();
+            return Disposition::ConsumedPreventDefault;
+        }
         if self.call_handler(action, focused) {
             return Disposition::ConsumedPreventDefault;
         }
@@ -520,7 +560,7 @@ impl Inner {
                 Disposition::PassThrough
             };
         }
-        let (RemoteAction::Select, Some(el)) = (action, target) else {
+        let Some(el) = target else {
             return Disposition::PassThrough;
         };
         match el.activation(key) {
@@ -534,6 +574,10 @@ impl Inner {
                 Disposition::ConsumedPreventDefault
             }
             SelectActivation::ShowPicker => Disposition::PassThrough,
+            SelectActivation::Refocus => {
+                el.focus_and_reveal();
+                Disposition::ConsumedPreventDefault
+            }
         }
     }
 

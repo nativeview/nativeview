@@ -3,8 +3,9 @@
 
 use nativeview_tv_web::rules::{
     ActivationFacts, BackDialogDismissFacts, FocusableFacts, MAX_GAMEPADS, TrapFacts,
-    absent_pad_slots, can_dismiss_popover, is_editable, is_hidden_visibility,
-    is_text_like_input_type, parse_tabindex, should_synthetically_dismiss_back,
+    UNAVAILABLE_SELECTOR, absent_pad_slots, can_dismiss_popover, is_editable,
+    is_hidden_visibility, is_laid_out, is_text_like_input_type, parse_tabindex,
+    should_synthetically_dismiss_back,
 };
 
 fn tag(tag: &str) -> FocusableFacts<'_> {
@@ -62,7 +63,36 @@ fn natively_focusable_tags_and_tabindex() {
         ..tag("BUTTON")
     };
     assert!(garbage.is_focusable(), "unparsable tabindex is ignored");
-    assert_eq!(parse_tabindex(Some(" -7")), Some(-7));
+    let px = FocusableFacts {
+        tabindex: Some("0px"),
+        ..tag("DIV")
+    };
+    assert!(
+        px.is_focusable(),
+        "the HTML integer parser stops at the first non-digit"
+    );
+}
+
+#[test]
+fn tabindex_follows_the_html_rules_for_parsing_integers() {
+    for (raw, parsed) in [
+        (" -7", Some(-7)),
+        ("0px", Some(0)),
+        ("\t\n3 4", Some(3)),
+        ("+2", Some(2)),
+        ("-1.5", Some(-1)),
+        ("007", Some(7)),
+        ("-0", Some(0)),
+        ("", None),
+        ("-", None),
+        ("+-1", None),
+        ("px0", None),
+        ("\u{a0}1", None),
+        ("99999999999", None),
+        ("-2147483648", Some(i32::MIN)),
+    ] {
+        assert_eq!(parse_tabindex(Some(raw)), parsed, "{raw:?}");
+    }
     assert_eq!(parse_tabindex(None), None);
 }
 
@@ -97,11 +127,7 @@ fn contenteditable_disabled_aria_disabled_and_inert_are_excluded() {
             ..tag("BUTTON")
         },
         FocusableFacts {
-            aria_disabled: true,
-            ..tag("BUTTON")
-        },
-        FocusableFacts {
-            inert_or_hidden: true,
+            unavailable: true,
             ..tag("BUTTON")
         },
         FocusableFacts {
@@ -114,11 +140,24 @@ fn contenteditable_disabled_aria_disabled_and_inert_are_excluded() {
     }
     assert!(is_hidden_visibility("hidden") && is_hidden_visibility("collapse"));
     assert!(!is_hidden_visibility("visible"));
+    for part in ["[inert]", "[hidden]", "[aria-disabled=true]"] {
+        assert!(UNAVAILABLE_SELECTOR.split(',').any(|p| p == part), "{part}");
+    }
+}
+
+#[test]
+fn layout_needs_a_box_and_reads_visibility_only_then() {
+    let unreachable = || -> bool { panic!("computed style read for an element without a box") };
+    assert!(!is_laid_out(0.0, 10.0, unreachable));
+    assert!(!is_laid_out(10.0, 0.0, unreachable));
+    assert!(!is_laid_out(f32::NAN, 10.0, unreachable));
+    assert!(is_laid_out(10.0, 10.0, || false));
+    assert!(!is_laid_out(10.0, 10.0, || true), "visibility: hidden");
 }
 
 fn rendered() -> TrapFacts<'static> {
     TrapFacts {
-        rendered: true,
+        laid_out: true,
         ..TrapFacts::default()
     }
 }
@@ -139,11 +178,11 @@ fn traps_must_be_rendered_non_inert_and_modal_or_explicit() {
     );
     assert!(
         !TrapFacts {
-            rendered: false,
+            laid_out: false,
             ..explicit
         }
         .is_active(),
-        "display:none trap"
+        "display:none / visibility:hidden trap"
     );
     assert!(
         !TrapFacts {
@@ -223,12 +262,78 @@ fn traps_must_be_rendered_non_inert_and_modal_or_explicit() {
         opted_out_modal.is_active(),
         "a modal dialog makes the rest inert anyway"
     );
+    assert!(
+        !TrapFacts {
+            laid_out: false,
+            ..opted_out_modal
+        }
+        .is_active(),
+        "a visibility:hidden modal never traps"
+    );
 }
 
 #[test]
-fn select_never_activates_dialogs_disabled_inert_or_programmatic_targets() {
+fn aria_modal_dialogs_trap_without_a_dialog_element() {
+    let aria = |role, aria_modal| TrapFacts {
+        role: Some(role),
+        aria_modal: Some(aria_modal),
+        ..rendered()
+    };
+    // e.g. a bottom sheet: `div[role=dialog][aria-modal=true]`.
+    assert!(aria("dialog", "true").is_active());
+    assert!(aria("alertdialog", "true").is_active());
+    assert!(aria(" dialog ", "true").is_active());
+    assert!(!aria("dialog", "false").is_active());
+    assert!(
+        !aria("region", "true").is_active(),
+        "aria-modal needs a dialog role"
+    );
+    assert!(
+        !TrapFacts {
+            laid_out: false,
+            ..aria("dialog", "true")
+        }
+        .is_active(),
+        "closed (unrendered) sheet"
+    );
+    assert!(
+        !TrapFacts {
+            inert_or_hidden: true,
+            ..aria("dialog", "true")
+        }
+        .is_active()
+    );
+}
+
+#[test]
+fn stacked_traps_prefer_focus_then_the_top_layer() {
+    let plain = rendered();
+    let top_layer = TrapFacts {
+        modal: Some(true),
+        ..plain
+    };
+    let focused = TrapFacts {
+        contains_focus: true,
+        ..plain
+    };
+    assert!(focused.rank() > top_layer.rank());
+    assert!(top_layer.rank() > plain.rank());
+    assert_eq!(
+        TrapFacts {
+            contains_focus: true,
+            ..top_layer
+        }
+        .rank(),
+        focused.rank(),
+        "among traps holding focus, document order (innermost) decides"
+    );
+}
+
+#[test]
+fn select_never_activates_what_navigation_could_not_reach() {
     let button = ActivationFacts {
         tag: "BUTTON",
+        laid_out: true,
         ..ActivationFacts::default()
     };
     assert!(button.is_activatable());
@@ -256,8 +361,14 @@ fn select_never_activates_dialogs_disabled_inert_or_programmatic_targets() {
             disabled: true,
             ..button
         },
+        // Mirrors `FocusableFacts`: inert / hidden / aria-disabled ancestors, no box,
+        // `visibility: hidden`.
         ActivationFacts {
-            inert: true,
+            unavailable: true,
+            ..button
+        },
+        ActivationFacts {
+            laid_out: false,
             ..button
         },
     ] {

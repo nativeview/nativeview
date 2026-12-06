@@ -125,6 +125,28 @@ fn select_activation_dispositions_match_contract() {
         Disposition::PassThrough
     );
     assert_eq!(picker_fail.picker_calls.get(), 1);
+
+    // Nothing holds DOM focus: Select only re-focuses; the handler never sees it.
+    let handled = Rc::new(Cell::new(0usize));
+    let seen = Rc::clone(&handled);
+    tv.set_action_handler(move |_, _| {
+        seen.set(seen.get() + 1);
+        true
+    });
+    let refocus = MockTarget::new(SelectActivation::Refocus);
+    assert_eq!(
+        tv.inner.dispatch_action_with(
+            RemoteAction::Select,
+            focus,
+            "Enter",
+            Some(&refocus),
+            |_| BackOverlayOutcome::NoOverlay,
+            |_| false,
+        ),
+        Disposition::ConsumedPreventDefault
+    );
+    assert_eq!((refocus.clicks.get(), handled.get()), (0, 0));
+    tv.clear_action_handler();
 }
 
 #[test]

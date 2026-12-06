@@ -489,10 +489,14 @@ impl SpatialFocusEngine {
         Some(initial.id)
     }
 
+    /// The trap `current` sits in. Only eligible trapping nodes trap: a hidden / disabled
+    /// trapping node (e.g. a closing modal's last item, still focused) never confines focus, in
+    /// either branch.
     fn active_trap(&self, current: &SpatialFocusNode) -> FocusTrapFilter {
+        let self_traps = current.traps_focus && current.is_eligible();
         match current.group {
             Some(g)
-                if current.traps_focus
+                if self_traps
                     || self
                         .nodes
                         .iter()
@@ -500,7 +504,7 @@ impl SpatialFocusEngine {
             {
                 FocusTrapFilter::Group(g)
             }
-            None if current.traps_focus => FocusTrapFilter::TrappingOnly,
+            None if self_traps => FocusTrapFilter::TrappingOnly,
             _ => FocusTrapFilter::None,
         }
     }

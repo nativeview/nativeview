@@ -5,6 +5,7 @@ use nativeview_backend_web::events::{
 };
 use nativeview_backend_web::key_events::{
     should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes,
+    ArrowOwnerFacts,
 };
 
 #[test]
@@ -120,12 +121,17 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     ));
 
     // 5. RadioGroup arrow axes cover BOTH by default and respect aria-orientation.
+    let radiogroup = ArrowOwnerFacts {
+        tag: "DIV",
+        role: Some("radiogroup"),
+        ..ArrowOwnerFacts::default()
+    };
+    assert_eq!(ArrowAxes::of_widget(&radiogroup), ArrowAxes::BOTH);
     assert_eq!(
-        ArrowAxes::of_widget("DIV", Some("radiogroup"), None, None),
-        ArrowAxes::BOTH
-    );
-    assert_eq!(
-        ArrowAxes::of_widget("DIV", Some("radiogroup"), Some("horizontal"), None),
+        ArrowAxes::of_widget(&ArrowOwnerFacts {
+            orientation: Some("horizontal"),
+            ..radiogroup
+        }),
         ArrowAxes::HORIZONTAL
     );
     assert!(should_prevent_default_widget_key(

@@ -10,7 +10,7 @@ use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal,
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, Display, Overflow, OverflowWrap, ScrollAxes, TextAlign,
+    AriaOrientation, AriaRole, CursorKind, Display, Overflow, OverflowWrap, ScrollAxes, TextAlign,
 };
 use nativeview_view::{
     component, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
@@ -200,6 +200,8 @@ pub fn BottomSheet(
                 AriaProps::new()
                     .role(AriaRole::Slider)
                     .label("Sheet height")
+                    // Up / Down snap the detents (a slider is horizontal by default).
+                    .orientation(AriaOrientation::Vertical)
                     .value_now(move || Some((state.with(|s| s.height_fraction()) * 100.0).round()))
                     .value_min(move || Some((state.with(|s| s.min_fraction()) * 100.0).round()))
                     .value_max(move || Some((state.with(|s| s.max_fraction()) * 100.0).round())),

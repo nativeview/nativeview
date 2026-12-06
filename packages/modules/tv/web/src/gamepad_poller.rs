@@ -1,11 +1,14 @@
 //! Opt-in W3C Gamepad poller: a `requestAnimationFrame` loop that runs only while a
 //! standard-mapping gamepad is connected (zero idle CPU), feeding [`nativeview_tv::GamepadRepeater`]
 //! edges into the controller. Zero Rust heap traffic per frame once warm.
+//!
+//! On Xbox it switches Edge's gamepad-as-keyboard emulation off for its own lifetime (one press
+//! is never dispatched twice) and restores the page's previous mode when dropped.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nativeview_tv::{GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput};
+use nativeview_tv::{GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput, WebTvPlatform};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -37,10 +40,12 @@ pub(crate) struct GamepadPoller {
     state: Rc<LoopState>,
     connected: EventCallback,
     disconnected: EventCallback,
+    /// `navigator.gamepadInputEmulation` before attach (Xbox only), restored on drop.
+    previous_emulation: Option<String>,
 }
 
 impl GamepadPoller {
-    pub(crate) fn attach(controller: Weak<Inner>) -> Option<Self> {
+    pub(crate) fn attach(controller: Weak<Inner>, platform: WebTvPlatform) -> Option<Self> {
         let window = web_sys::window()?;
         let state = Rc::new(LoopState {
             controller,
@@ -75,11 +80,16 @@ impl GamepadPoller {
         if any_connected() {
             start(&state);
         }
+        // Only once the poller exists: a failed attach leaves the page's emulation alone.
+        let previous_emulation = (platform == WebTvPlatform::Xbox)
+            .then(|| crate::platform::swap_gamepad_input_emulation("gamepad"))
+            .flatten();
         Some(Self {
             window,
             state,
             connected,
             disconnected,
+            previous_emulation,
         })
     }
 }
@@ -105,6 +115,9 @@ impl Drop for GamepadPoller {
             // Dropped from inside this very callback (e.g. an action handler disabled the
             // gamepad): hand the running closure to the JS GC instead of freeing it.
             let _ = frame.into_js_value();
+        }
+        if let Some(previous) = self.previous_emulation.take() {
+            let _ = crate::platform::swap_gamepad_input_emulation(&previous);
         }
     }
 }

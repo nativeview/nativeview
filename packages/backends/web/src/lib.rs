@@ -105,7 +105,8 @@ pub use hydrate::{HydrationMismatch, HydrationReport};
 pub use table_system::{DomOverlayCommitCtx, DomOverlayLayer};
 pub use key_events::{
     is_text_like_input_type, parse_dom_node_id, should_prevent_default_close_key, ArrowAxes,
-    WebKeyContext, WebKeyDispatcher, WebKeyDown, ARROW_OWNER_SELECTOR,
+    ArrowOwner, ArrowOwnerFacts, WebKeyContext, WebKeyDispatcher, WebKeyDown,
+    ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
 pub use native_events::{BridgedEvent, NativeEventBridge, NativeEventMap, NativeEventSweep};

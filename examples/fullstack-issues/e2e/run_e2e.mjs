@@ -118,7 +118,7 @@ async function runTvControllerProbe(cdp, probeCall) {
   await focusId("tv-tab1");
   await press("ArrowRight", "tv-tab1", false);
   await press("ArrowDown", "tv-select", true);
-  // Native <select> owns Up / Down; Right leaves it.
+  // An in-page list box (<select size=3>) owns Up / Down; Right leaves it.
   await press("ArrowDown", "tv-select", false);
   await press("ArrowRight", "tv-open", true);
   // Enter on the focused button: native activation (not prevented) opens the modal dialog.
@@ -140,9 +140,20 @@ async function runTvControllerProbe(cdp, probeCall) {
   const escape = await sendKey("Escape");
   const open = await evalJs(cdp, `document.getElementById("tv-dialog").open`);
   assert(!open && !escape.last.prevented, `TV Escape must close the dialog natively: ${JSON.stringify({ open, escape })}`);
+  // A single-column form never dead-ends: a drop-down <select>, a collapsed combobox and a
+  // number field own no arrows (Select opens pickers); the number value never spins.
+  await focusId("tv-form-select");
+  await press("ArrowDown", "tv-form-combo", true);
+  await press("ArrowDown", "tv-form-number", true);
+  await press("ArrowDown", "tv-form-button", true);
+  await press("ArrowUp", "tv-form-number", true);
+  await press("ArrowUp", "tv-form-combo", true);
+  await press("ArrowUp", "tv-form-select", true);
+  const numberValue = await evalJs(cdp, `document.getElementById("tv-form-number").value`);
+  assert(numberValue === "5", `TV: number field must not spin under the D-Pad, got ${numberValue}`);
   await probeCall("nv_probe_tv_reentrancy");
   await probeCall("nv_probe_tv_unmount");
-  console.log("  PASS: live WebTvController (next-* after click focus, skips, tablist/select arrows, native Enter, modal trap, Select click, Escape, re-entrancy, uninstall).");
+  console.log("  PASS: live WebTvController (next-* after click focus, skips, tablist / list-box / form-column arrows, native Enter, modal trap, Select click, Escape, re-entrancy, uninstall).");
 }
 
 function assertStrictCsp(headers, where) {

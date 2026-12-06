@@ -8,7 +8,7 @@ use nativeview_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
 use nativeview_abi::EventBatchBuf;
 use nativeview_engine::ext::input::{Disposition, InputInterceptor};
 use nativeview_tv::{NodeId, RemoteAction, SpatialFocusNode, SpatialRect, WebTvPlatform};
-use nativeview_tv_web::{SelectActivation, WebTvConfig, WebTvController};
+use nativeview_tv_web::{DomFocus, SelectActivation, WebTvConfig, WebTvController};
 
 const CONSUMED: Disposition = Disposition::ConsumedPreventDefault;
 const PASS: Disposition = Disposition::PassThrough;
@@ -319,6 +319,34 @@ fn text_inputs_ime_and_shortcuts_pass_through_and_back_releases_the_input() {
 }
 
 #[test]
+fn keys_the_page_already_prevented_never_move_focus() {
+    let (backend, tv) = setup(WebTvPlatform::Standard);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    let taken = WebKeyDown {
+        cx: WebKeyContext { page_prevented: true, ..WebKeyContext::default() },
+        ..key("ArrowRight", 39)
+    };
+    assert_eq!(backend.run_key_down(&taken, || Some(true)), PASS);
+    assert_eq!(focused(&tv), Some(n(1)), "focus stays where the page left it");
+}
+
+#[test]
+fn back_blur_remembers_the_field_so_the_next_move_starts_there() {
+    let (backend, tv) = setup(WebTvPlatform::Standard);
+    assert_eq!(focused(&tv), None);
+    let back_in_field = WebKeyDown {
+        in_text_input: true,
+        target_node: Some(n(3)),
+        ..key("Escape", 27)
+    };
+    assert_eq!(backend.run_key_down(&back_in_field, || Some(true)), CONSUMED);
+    assert_eq!(focused(&tv), Some(n(3)), "engine synced to the blurred field");
+    // DOM focus is now `<body>` (no target node): the move continues from the field.
+    assert_eq!(backend.run_key_down(&key("ArrowLeft", 37), || Some(true)), CONSUMED);
+    assert_eq!(focused(&tv), Some(n(2)));
+}
+
+#[test]
 fn widgets_that_own_arrows_receive_them_on_their_axes() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
     assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
@@ -589,17 +617,18 @@ fn controllers_never_leak_through_their_handler_and_uninstall_releases_everythin
 
 #[test]
 fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_elements() {
-    use SelectActivation::{Native, PassThrough, ShowPicker, SyntheticClick};
+    use DomFocus::{Elsewhere, Nothing, Target};
+    use SelectActivation::{Native, PassThrough, Refocus, ShowPicker, SyntheticClick};
     let focused_target =
-        |key, tag, input_type| SelectActivation::for_target(key, tag, input_type, true, false);
+        |key, tag, input_type| SelectActivation::for_target(key, tag, input_type, Target, false);
     assert_eq!(focused_target("Enter", "BUTTON", ""), Native);
     assert_eq!(
-        SelectActivation::for_target("Enter", "BUTTON", "", true, true),
+        SelectActivation::for_target("Enter", "BUTTON", "", Target, true),
         PassThrough,
         "expanded composite button keeps KeyDown(Enter) for menu selection"
     );
     assert_eq!(
-        SelectActivation::for_target("GamepadA", "BUTTON", "", true, true),
+        SelectActivation::for_target("GamepadA", "BUTTON", "", Target, true),
         SyntheticClick
     );
     assert_eq!(focused_target("Enter", "A", ""), Native);
@@ -614,13 +643,20 @@ fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_el
         "gamepad poller"
     );
     assert_eq!(
-        SelectActivation::for_target("Enter", "BUTTON", "", false, false),
+        SelectActivation::for_target("Enter", "BUTTON", "", Elsewhere, false),
         SyntheticClick,
-        "DOM focus drifted to <body>: the browser would activate nothing"
+        "a non-NV child holds focus: the browser would activate the child, not the node"
     );
-    for (key, holds) in [("Enter", true), ("Enter", false), ("", false)] {
+    for (key, tag) in [("Enter", "BUTTON"), ("", "SELECT"), ("Enter", "DIV")] {
         assert_eq!(
-            SelectActivation::for_target(key, "SELECT", "", holds, false),
+            SelectActivation::for_target(key, tag, "", Nothing, false),
+            Refocus,
+            "{key:?} {tag}: nothing focused (<body>), only the engine remembers the node"
+        );
+    }
+    for (key, focus) in [("Enter", Target), ("Enter", Elsewhere), ("", Elsewhere)] {
+        assert_eq!(
+            SelectActivation::for_target(key, "SELECT", "", focus, false),
             ShowPicker
         );
     }
@@ -631,7 +667,10 @@ fn select_activation_is_native_only_for_enter_on_focused_natively_activatable_el
     assert!(!nativeview_tv_web::platform::exit_to_platform(
         WebTvPlatform::WebOs
     ));
-    assert!(!nativeview_tv_web::platform::set_xbox_gamepad_emulation(false));
+    assert_eq!(
+        nativeview_tv_web::platform::swap_gamepad_input_emulation("gamepad"),
+        None
+    );
     assert_eq!(
         nativeview_tv_web::platform::detect_platform(),
         WebTvPlatform::Standard

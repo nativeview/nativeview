@@ -376,3 +376,16 @@ fn local_norm_reads_the_geometry_box() {
     let dyn_geometry: &dyn PointerGeometry = &Boxes;
     assert_eq!(local_norm(dyn_geometry, NodeId::ROOT, 10.0, 20.0), Some((0.0, 0.0)));
 }
+
+#[test]
+fn hook_ids_are_unique_across_chains() {
+    let log = Log::default();
+    let (mut a, mut b) = (InterceptorChain::<u32>::new(), InterceptorChain::<u32>::new());
+    let a_id = a.push(KEYS, probe("a", Disposition::PassThrough, &log));
+    let b_id = b.push(KEYS, probe("b", Disposition::PassThrough, &log));
+    assert_ne!(a_id, b_id);
+    assert!(b.remove(a_id).is_none(), "another chain's id removes nothing");
+    assert!(matches!(b.remove(b_id), Some(Some(_))));
+    assert!(matches!(a.remove(a_id), Some(Some(_))));
+    assert!(a.is_empty() && b.is_empty());
+}

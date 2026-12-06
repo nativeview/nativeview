@@ -18,10 +18,12 @@ use wasm_bindgen::prelude::*;
 use crate::wasm_dom_probe::report;
 
 /// Rows (two focus groups, one explicit `data-nv-next-down`, a disabled and an invisible
-/// button), an ARIA tablist, a native `<select>` beside a button, a modal `<dialog>` with
-/// `tabindex=-1` (never Select-clicked), and a hidden focus trap that must not shadow the page.
+/// button), an ARIA tablist, an in-page list-box `<select size>` beside a button, a modal
+/// `<dialog>` with `tabindex=-1` (never Select-clicked), a single-column form (drop-down
+/// `<select>`, collapsed combobox, number field, button: none may dead-end the D-Pad), and a
+/// hidden focus trap that must not shadow the page.
 const FIXTURE: &str = r#"<div data-nv-id="100" style="padding:8px">
-<style>#nv-tv-probe button,#nv-tv-probe select{width:90px;height:36px;margin:4px}</style>
+<style>#nv-tv-probe button,#nv-tv-probe select,#nv-tv-probe input,#nv-tv-probe [role=combobox]{box-sizing:border-box;width:90px;height:36px;margin:4px}</style>
 <div data-nv-focus-group="row1" style="display:flex">
   <button data-nv-id="101" id="tv-a">A</button>
   <button data-nv-id="102" id="tv-b" data-nv-next-down="tv-f">B</button>
@@ -39,13 +41,19 @@ const FIXTURE: &str = r#"<div data-nv-id="100" style="padding:8px">
   <button data-nv-id="122" id="tv-tab2" role="tab">T2</button>
 </div>
 <div style="display:flex">
-  <select data-nv-id="131" id="tv-select"><option>1</option><option>2</option><option>3</option></select>
+  <select data-nv-id="131" id="tv-select" size="3" style="height:60px"><option>1</option><option>2</option><option>3</option></select>
   <button data-nv-id="141" id="tv-open">Open</button>
 </div>
 <dialog data-nv-id="150" id="tv-dialog" tabindex="-1">
   <button data-nv-id="151" id="tv-ok">OK</button>
   <button data-nv-id="152" id="tv-cancel">Cancel</button>
 </dialog>
+<div style="display:flex;flex-direction:column">
+  <select data-nv-id="171" id="tv-form-select"><option>1</option><option>2</option></select>
+  <div data-nv-id="172" id="tv-form-combo" role="combobox" aria-expanded="false" tabindex="0">Pick</div>
+  <input data-nv-id="173" id="tv-form-number" type="number" value="5">
+  <button data-nv-id="174" id="tv-form-button">Save</button>
+</div>
 <div data-nv-focus-trap hidden><button data-nv-id="160">hidden trap</button></div>
 </div>"#;
 

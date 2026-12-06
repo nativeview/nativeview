@@ -13,9 +13,9 @@ use nativeview_tv::{
 use wasm_bindgen::{JsCast, JsValue};
 
 use crate::rules::{
-    ActivationFacts, BackDialogDismissFacts, BackOverlayOutcome, FocusableFacts, TrapFacts,
-    can_dismiss_popover, is_hidden_visibility, is_text_like_input_type,
-    should_synthetically_dismiss_back,
+    ActivationFacts, BackDialogDismissFacts, BackOverlayOutcome, DomFocus, FocusableFacts,
+    TrapFacts, UNAVAILABLE_SELECTOR, can_dismiss_popover, is_hidden_visibility, is_laid_out,
+    is_text_like_input_type, should_synthetically_dismiss_back,
 };
 use crate::{ActivationTarget, SelectActivation};
 
@@ -24,10 +24,11 @@ use crate::{ActivationTarget, SelectActivation};
 const FOCUSABLE_SELECTOR: &str = "a[href][data-nv-id],button[data-nv-id],input[data-nv-id],\
     select[data-nv-id],textarea[data-nv-id],summary[data-nv-id],[tabindex][data-nv-id],\
     [contenteditable][data-nv-id]";
-/// Searched in the whole document: modal dialogs may be portalled outside the surface.
+/// Open dialogs, searched in the whole document by Back overlay dismissal.
 const DIALOG_TRAP_SELECTOR: &str = "dialog[open]";
-/// Searched inside the surface.
-const EXPLICIT_TRAP_SELECTOR: &str = "[data-nv-focus-trap]";
+/// Navigation focus-trap candidates, searched inside the surface only: a foreign modal outside
+/// it (e.g. a third-party consent `<dialog>`) keeps the browser's own keyboard handling.
+const TRAP_SELECTOR: &str = "dialog[open],[aria-modal=true],[data-nv-focus-trap]";
 const GROUP_ATTR: &str = "data-nv-focus-group";
 const GROUP_SELECTOR: &str = "[data-nv-focus-group]";
 const NEXT_ATTRS: [(FocusDirection, &str); 4] = [
@@ -45,15 +46,12 @@ pub(crate) struct DomFocusables {
 }
 
 impl DomFocusables {
+    /// The surface root (seeded at install from the mount root, refreshed per key). Without one
+    /// (an unmounted backend) nothing is navigable: never the whole document.
     pub(crate) fn set_root(&mut self, root: &web_sys::Element) {
         if self.root.as_ref() != Some(root) {
             self.root = Some(root.clone());
         }
-    }
-
-    /// Surface root, else the document element (before the first mount / keydown).
-    fn root(&self) -> Option<web_sys::Element> {
-        self.root.clone().or_else(|| document()?.document_element())
     }
 
     /// Replaces the engine's nodes with the current layout of every eligible focusable inside
@@ -76,14 +74,28 @@ impl DomFocusables {
         }));
     }
 
-    /// Topmost active modal `<dialog>` in the document, else the topmost active
-    /// `[data-nv-focus-trap]` in the surface, else the surface root.
+    /// The highest-[`TrapFacts::rank`]ed active trap in the surface (ties: the later one in
+    /// document order), else the surface root.
     fn scope(&self) -> Option<web_sys::Element> {
-        let root = self.root()?;
-        let dialogs = document().and_then(|d| d.query_selector_all(DIALOG_TRAP_SELECTOR).ok());
-        topmost_trap(dialogs)
-            .or_else(|| topmost_trap(root.query_selector_all(EXPLICIT_TRAP_SELECTOR).ok()))
-            .or(Some(root))
+        let root = self.root.clone()?;
+        let traps = root.query_selector_all(TRAP_SELECTOR).ok();
+        let (window, focused) = (web_sys::window(), focused_element());
+        let mut best: Option<(u8, web_sys::Element)> = None;
+        for i in 0..traps.as_ref().map_or(0, web_sys::NodeList::length) {
+            let Some(el) = traps
+                .as_ref()
+                .and_then(|l| l.item(i))
+                .and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+            else {
+                continue;
+            };
+            if let Some(rank) = active_trap_rank(&el, window.as_ref(), focused.as_ref())
+                && best.as_ref().is_none_or(|(top, _)| rank >= *top)
+            {
+                best = Some((rank, el));
+            }
+        }
+        Some(best.map_or(root, |(_, el)| el))
     }
 
     pub(crate) fn element(&self, node: NodeId) -> Option<web_sys::Element> {
@@ -91,11 +103,12 @@ impl DomFocusables {
             .iter()
             .find(|(id, _)| *id == node)
             .map(|(_, el)| el.clone())
-            .or_else(|| element_for_node(&self.root()?, node))
+            .or_else(|| element_for_node(self.root.as_ref()?, node))
     }
 
     /// The element a Select on `node` activates: looked up inside the active scope (never
-    /// behind a modal) and only when [`ActivationFacts::is_activatable`].
+    /// behind a modal) and only when [`ActivationFacts::is_activatable`] (the same
+    /// availability and layout rules as navigation).
     pub(crate) fn activation_target(&self, node: NodeId) -> Option<web_sys::Element> {
         let el = element_for_node(&self.scope()?, node)?;
         let (tag, tabindex) = (el.tag_name(), el.get_attribute("tabindex"));
@@ -103,7 +116,8 @@ impl DomFocusables {
             tag: &tag,
             tabindex: tabindex.as_deref(),
             disabled: el.has_attribute("disabled") || el.matches(":disabled").unwrap_or(false),
-            inert: has_ancestor(&el, "[inert]"),
+            unavailable: has_ancestor(&el, UNAVAILABLE_SELECTOR),
+            laid_out: web_sys::window().is_some_and(|w| laid_out(&el, &w)),
         };
         facts.is_activatable().then_some(el)
     }
@@ -111,6 +125,33 @@ impl DomFocusables {
 
 fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
+}
+
+/// `document.activeElement`, `None` when nothing (or only `<body>` / `<html>`) holds focus.
+fn focused_element() -> Option<web_sys::Element> {
+    let doc = document()?;
+    let active = doc.active_element()?;
+    let document_level = doc.body().is_some_and(|b| {
+        let body: &web_sys::Element = b.as_ref();
+        *body == active
+    }) || doc.document_element().as_ref() == Some(&active);
+    (!document_level).then_some(active)
+}
+
+fn is_visibility_hidden(el: &web_sys::Element, window: &web_sys::Window) -> bool {
+    window
+        .get_computed_style(el)
+        .ok()
+        .flatten()
+        .and_then(|s| s.get_property_value("visibility").ok())
+        .is_some_and(|v| is_hidden_visibility(&v))
+}
+
+fn laid_out(el: &web_sys::Element, window: &web_sys::Window) -> bool {
+    let r = el.get_bounding_client_rect();
+    is_laid_out(r.width() as f32, r.height() as f32, || {
+        is_visibility_hidden(el, window)
+    })
 }
 
 fn has_ancestor(el: &web_sys::Element, selector: &str) -> bool {
@@ -128,29 +169,36 @@ fn viewport() -> Option<SpatialRect> {
     ))
 }
 
+/// Last active trap of `list` in document order (Back overlay dismissal).
 fn topmost_trap(list: Option<web_sys::NodeList>) -> Option<web_sys::Element> {
     let list = list?;
+    let window = web_sys::window();
     (0..list.length())
         .rev()
         .filter_map(|i| list.item(i)?.dyn_into::<web_sys::Element>().ok())
-        .find(is_active_trap)
+        .find(|el| active_trap_rank(el, window.as_ref(), None).is_some())
 }
 
-fn is_active_trap(el: &web_sys::Element) -> bool {
-    let (aria_modal, focus_trap) = (
-        el.get_attribute("aria-modal"),
-        el.get_attribute("data-nv-focus-trap"),
-    );
-    let rect = el.get_bounding_client_rect();
-    TrapFacts {
+/// [`TrapFacts::rank`] of `el`, `None` when it is not an active trap.
+fn active_trap_rank(
+    el: &web_sys::Element,
+    window: Option<&web_sys::Window>,
+    focused: Option<&web_sys::Element>,
+) -> Option<u8> {
+    let attr = |name| el.get_attribute(name);
+    let (role, aria_modal, focus_trap) =
+        (attr("role"), attr("aria-modal"), attr("data-nv-focus-trap"));
+    let facts = TrapFacts {
         open_dialog: el.tag_name() == "DIALOG" && el.has_attribute("open"),
         modal: el.matches(":modal").ok(),
+        role: role.as_deref(),
         aria_modal: aria_modal.as_deref(),
         focus_trap: focus_trap.as_deref(),
         inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
-        rendered: rect.width() > 0.0 || rect.height() > 0.0,
-    }
-    .is_active()
+        laid_out: window.is_some_and(|w| laid_out(el, w)),
+        contains_focus: focused.is_some_and(|f| el.contains(Some(f))),
+    };
+    facts.is_active().then(|| facts.rank())
 }
 
 fn focusable_node(
@@ -175,8 +223,7 @@ fn focusable_node(
         tabindex: tabindex.as_deref(),
         contenteditable: contenteditable.as_deref(),
         disabled: el.matches(":disabled").unwrap_or(false),
-        aria_disabled: has_ancestor(el, "[aria-disabled=true]"),
-        inert_or_hidden: has_ancestor(el, "[inert],[hidden]"),
+        unavailable: has_ancestor(el, UNAVAILABLE_SELECTOR),
     };
     if !facts.is_focusable() {
         return None;
@@ -190,12 +237,7 @@ fn focusable_node(
     );
     // `display: none` / collapsed (0x0) and `visibility: hidden` never take focus.
     if !rect.is_valid()
-        || window
-            .get_computed_style(el)
-            .ok()
-            .flatten()
-            .and_then(|s| s.get_property_value("visibility").ok())
-            .is_some_and(|v| is_hidden_visibility(&v))
+        || !is_laid_out(rect.width, rect.height, || is_visibility_hidden(el, window))
     {
         return None;
     }
@@ -363,6 +405,14 @@ fn holds_dom_focus(el: &web_sys::Element) -> bool {
     document().and_then(|d| d.active_element()).as_ref() == Some(el)
 }
 
+fn dom_focus_of(el: &web_sys::Element) -> DomFocus {
+    match focused_element() {
+        None => DomFocus::Nothing,
+        Some(active) if active == *el => DomFocus::Target,
+        Some(_) => DomFocus::Elsewhere,
+    }
+}
+
 /// `scrollIntoView` options and CSSOM `scroll-behavior` shipped together (Chromium 61); older
 /// TV engines (Tizen 3-4: Chromium 47-56) coerce the options object to `true` (align to top).
 fn supports_scroll_into_view_options() -> bool {
@@ -411,7 +461,7 @@ impl ActivationTarget for web_sys::Element {
             key,
             &self.tag_name(),
             &input_type,
-            holds_dom_focus(self),
+            dom_focus_of(self),
             aria_expanded,
         )
     }

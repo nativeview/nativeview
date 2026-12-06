@@ -64,13 +64,16 @@ pub struct GamepadFrame {
 impl GamepadFrame {
     /// D-Pad bits pressed by the left stick: only the dominant axis counts (a diagonal never
     /// fires two moves), and a direction the stick already holds (`stick_held`) stays pressed
-    /// until it falls below [`GAMEPAD_AXIS_RELEASE`].
+    /// until it falls below [`GAMEPAD_AXIS_RELEASE`]. A non-finite axis (NaN / infinite from a
+    /// glitching driver) reads as centered, so it never masks the other, finite axis.
     #[inline]
     fn stick_mask(&self, stick_held: u32) -> u32 {
-        let (value, neg, pos) = if self.axis_x.abs() >= self.axis_y.abs() {
-            (self.axis_x, DPAD_LEFT, DPAD_RIGHT)
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let (x, y) = (finite(self.axis_x), finite(self.axis_y));
+        let (value, neg, pos) = if x.abs() >= y.abs() {
+            (x, DPAD_LEFT, DPAD_RIGHT)
         } else {
-            (self.axis_y, DPAD_UP, DPAD_DOWN)
+            (y, DPAD_UP, DPAD_DOWN)
         };
         let bit = if value < 0.0 { 1 << neg } else { 1 << pos };
         let threshold = if stick_held & bit != 0 {

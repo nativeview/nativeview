@@ -1,10 +1,10 @@
 //! Zero-heap guards for the TV input hot paths, counted per thread so parallel tests never skew
 //! the result: every `map_web_tv_key` call and every warm `move_focus` / `handle_input` on a
-//! 200-node grid performs exactly 0 allocations.
+//! 200-node grid performs exactly 0 allocations, including the group-memory LRU eviction.
 
 
 use nativeview_tv::{
-    FocusDirection, FocusOutcome, GamepadFrame, GamepadRepeater, NodeId, RemoteAction, RemoteInput,
+    FocusDirection, FocusOutcome, GROUP_MEMORY_CAPACITY, GamepadFrame, GamepadRepeater, NodeId, RemoteAction, RemoteInput,
     RemoteTimestampUs,
     SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, TextInputContext,
     WebKeyInput, WebTvPlatform, map_web_tv_key,
@@ -193,4 +193,50 @@ fn warm_replace_nodes_snapshots_with_override_and_wrap_hits_allocate_nothing() {
     );
     assert!(moved > 400, "moved {moved}");
     assert_eq!(allocs, 0, "warm replace_nodes + move_focus must not allocate");
+}
+
+#[test]
+fn group_memory_lru_eviction_allocates_nothing() {
+    // One focusable per group, stacked: twice the memory capacity of distinct groups.
+    let groups = 2 * GROUP_MEMORY_CAPACITY as u32;
+    let mut engine = SpatialFocusEngine::new();
+    for row in 0..groups {
+        let rect = SpatialRect::new(0.0, row as f32 * 90.0, 110.0, 80.0);
+        engine.register(
+            SpatialFocusNode::new(NodeId::new(row + 1, 0), rect)
+                .with_group(SpatialFocusGroupId(row)),
+        );
+    }
+    // Warm-up: fill the memory to capacity (its buffer reaches full size once).
+    assert!(engine.set_focus(NodeId::new(1, 0)));
+    for _ in 0..GROUP_MEMORY_CAPACITY {
+        let _ = engine.move_focus(FocusDirection::Down);
+    }
+    let (evicting_moves, allocs) = count_allocs(|| {
+        let mut moves = 0usize;
+        for _ in GROUP_MEMORY_CAPACITY..groups as usize - 1 {
+            moves += usize::from(
+                engine
+                    .move_focus(std::hint::black_box(FocusDirection::Down))
+                    .is_some(),
+            );
+        }
+        moves
+    });
+    assert_eq!(
+        evicting_moves,
+        groups as usize - 1 - GROUP_MEMORY_CAPACITY,
+        "every move enters a new group and evicts the oldest"
+    );
+    assert_eq!(engine.focused(), Some(NodeId::new(groups, 0)));
+    assert_eq!(
+        engine.last_focused_in_group(SpatialFocusGroupId(0)),
+        None,
+        "the oldest group was evicted"
+    );
+    assert_eq!(
+        engine.last_focused_in_group(SpatialFocusGroupId(groups - 1)),
+        Some(NodeId::new(groups, 0))
+    );
+    assert_eq!(allocs, 0, "LRU eviction must not allocate");
 }

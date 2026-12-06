@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_abi::ValidatedEvent;
 
@@ -25,10 +26,15 @@ impl Default for InputPriority {
     }
 }
 
-/// Handle of a registered hook (for [`InputChain::remove`]); ids grow with registration order.
+/// Handle of a registered hook (for [`InputChain::remove`]); ids grow with registration order
+/// and are unique across every chain in the process, so one surface's (or chain's) id never
+/// removes another's hook.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct InputHookId(u64);
+
+/// Next [`InputHookId`]: process-wide and monotonic, so each chain's ids ascend too.
+static NEXT_HOOK_ID: AtomicU64 = AtomicU64::new(0);
 
 struct Slot<T: ?Sized> {
     id: InputHookId,
@@ -41,8 +47,6 @@ struct Slot<T: ?Sized> {
 /// Hooks ordered stably by `(priority DESC, id ASC)`. Steady-state dispatch never allocates: an
 /// empty chain or non-matching event kind exits in O(1) via the cached [`Self::kinds_mask`].
 pub struct InputChain<T: ?Sized> {
-    /// The id the next [`InputChain::push`] / [`InputChain::push_with_priority`] hands out.
-    next_id: InputHookId,
     /// Cached union of every registered slot's `kinds` mask (recomputed on push/remove).
     combined_kinds: InputKinds,
     slots: Vec<Slot<T>>,
@@ -57,7 +61,6 @@ impl<T: ?Sized> Default for InputChain<T> {
 impl<T: ?Sized> InputChain<T> {
     pub const fn new() -> Self {
         Self {
-            next_id: InputHookId(0),
             combined_kinds: InputKinds::EMPTY,
             slots: Vec::new(),
         }
@@ -106,8 +109,7 @@ impl<T: ?Sized> InputChain<T> {
         priority: InputPriority,
         hook: Box<T>,
     ) -> InputHookId {
-        let id = self.next_id;
-        self.next_id = InputHookId(id.0 + 1);
+        let id = InputHookId(NEXT_HOOK_ID.fetch_add(1, Ordering::Relaxed));
         let key = Self::order_key(priority, id);
         let pos = self
             .slots

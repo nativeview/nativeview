@@ -12,7 +12,7 @@ use nativeview_reactive::{
     create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, TextAlign};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, AriaTriState, FlexWrap, TextAlign};
 use nativeview_view::{
     component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
     ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
@@ -153,9 +153,15 @@ pub fn TabList(
         .test_id(test_id)
         .with(with)
         .aria(
+            // `aria-orientation`: assistive tech and TV spatial navigation (arrow ownership)
+            // hand the matching arrows to the tabs.
             AriaProps::new()
                 .role(AriaRole::TabList)
-                .label(accessibility_label),
+                .label(accessibility_label)
+                .orientation(match orientation {
+                    Orientation::Horizontal => AriaOrientation::Horizontal,
+                    Orientation::Vertical => AriaOrientation::Vertical,
+                }),
         )
         .with(InteractionProps::new().roving_focus_group(true))
         .style(move || {

@@ -24,18 +24,19 @@ pub fn register_platform_keys(platform: WebTvPlatform) -> usize {
 }
 
 /// Xbox Edge / WebView2 deliver gamepad presses as keyboard events too
-/// (`navigator.gamepadInputEmulation = "keyboard"`): `false` switches that off while the Gamepad
-/// API poller runs, so one press is not dispatched twice. Returns `false` where the property
-/// does not exist (every other browser, native).
-pub fn set_xbox_gamepad_emulation(keyboard: bool) -> bool {
+/// (`navigator.gamepadInputEmulation = "keyboard"`). Sets it to `mode` (`"gamepad"` while the
+/// Gamepad API poller runs, so one press is not dispatched twice) and returns the previous value
+/// to restore later; `None` where the property does not exist or refuses the write (every other
+/// browser, native).
+pub fn swap_gamepad_input_emulation(mode: &str) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
-        wasm::set_gamepad_input_emulation(if keyboard { "keyboard" } else { "gamepad" })
+        wasm::swap_gamepad_input_emulation(mode)
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = keyboard;
-        false
+        let _ = mode;
+        None
     }
 }
 
@@ -86,13 +87,16 @@ mod wasm {
         method(&app, "exit")?.call0(&app).ok()
     }
 
-    pub(super) fn set_gamepad_input_emulation(mode: &str) -> bool {
-        let Some(navigator) = global_path(&["navigator"]) else {
-            return false;
-        };
+    pub(super) fn swap_gamepad_input_emulation(mode: &str) -> Option<String> {
+        let navigator = global_path(&["navigator"])?;
         let property = JsValue::from_str("gamepadInputEmulation");
-        Reflect::has(&navigator, &property).unwrap_or(false)
-            && Reflect::set(&navigator, &property, &JsValue::from_str(mode)).unwrap_or(false)
+        if !Reflect::has(&navigator, &property).unwrap_or(false) {
+            return None;
+        }
+        let previous = Reflect::get(&navigator, &property).ok()?.as_string()?;
+        Reflect::set(&navigator, &property, &JsValue::from_str(mode))
+            .unwrap_or(false)
+            .then_some(previous)
     }
 
     /// `registerKeyBatch` (Tizen 4+), else one `registerKey` per name (Tizen 2.3-3).

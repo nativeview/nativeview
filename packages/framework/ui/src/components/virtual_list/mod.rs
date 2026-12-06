@@ -249,8 +249,10 @@ pub fn VirtualList(
             Node::new()
                 .test_id(row_tid)
                 .with(
+                    // Selectable rows driven by Up / Down: a `listbox` of `option`s (`aria-selected`
+                    // is invalid on `listitem`; TV spatial navigation hands it the vertical arrows).
                     AriaProps::new()
-                        .role(AriaRole::ListItem)
+                        .role(AriaRole::Option)
                         .selected(move || {
                             Some(if is_selected.get() {
                                 AriaTriState::True
@@ -326,7 +328,7 @@ pub fn VirtualList(
         .with(InteractionProps::new().tab_index(Some(0i16)))
         .with(
             AriaProps::new()
-                .role(AriaRole::List)
+                .role(AriaRole::ListBox)
                 .label(accessibility_label),
         )
         .with(

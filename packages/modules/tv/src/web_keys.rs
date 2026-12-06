@@ -9,7 +9,7 @@
 //! 3. Platform-scoped legacy `keyCode` tables, so ambiguous codes resolve per vendor (Android
 //!    `19` is `DPAD_UP`, everywhere else it is CE-HTML `VK_PAUSE`). Same `Unidentified` gate,
 //!    except for vendor-named keys (webOS `PageUp` / `PageDown` channel keys, Xbox `Gamepad*`,
-//!    Tizen `XF86*`).
+//!    Tizen `XF86*`) and TV-only `keyCode`s above 255 (desktop virtual keys are bytes).
 //!
 //! Pure Rust (no `web-sys`): browser glue lives in `nativeview-tv-web`.
 
@@ -17,6 +17,10 @@ use crate::action::{DecimalDigit, FocusDirection, RemoteAction};
 
 /// `keyCode` reported while an IME is processing a key.
 pub const IME_PROCESS_KEY_CODE: u32 = 229;
+
+/// Highest `keyCode` a desktop keyboard reports (Windows virtual keys are bytes); every code
+/// above it comes from a TV remote.
+const TV_ONLY_KEY_CODE_FLOOR: u32 = 0xFF;
 
 /// TV browser / WebView family selecting the tier-3 legacy `keyCode` table.
 #[repr(u8)]
@@ -56,8 +60,10 @@ impl WebTvPlatform {
         }
     }
 
-    /// Tier 3 for a named `key` the W3C table does not know: only this platform's own key
-    /// names fall back to its `keyCode` table.
+    /// Tier 3 for a named `key` the W3C table does not know. A `keyCode` above 255 only exists
+    /// on TV remotes, so it always falls back to the table (e.g. a Tizen-family remote on an
+    /// HbbTV / unknown user agent); ambiguous byte codes (`PageUp` 33 is webOS ChannelUp, `F15`
+    /// 126 is Android Play) do only for this platform's own key names.
     fn map_named_key(self, key: &str, key_code: u32) -> Option<RemoteAction> {
         let vendor_named = match self {
             Self::WebOs => matches!(key, "PageUp" | "PageDown" | "Foxtrot"),
@@ -65,7 +71,7 @@ impl WebTvPlatform {
             Self::Tizen => key.starts_with("XF86") || key == "Return",
             Self::Standard | Self::AndroidTv | Self::PlayStation => false,
         };
-        if vendor_named {
+        if vendor_named || key_code > TV_ONLY_KEY_CODE_FLOOR {
             self.map_key_code(key_code)
         } else {
             None

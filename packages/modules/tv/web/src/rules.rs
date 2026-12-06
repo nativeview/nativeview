@@ -14,17 +14,19 @@ pub struct FocusableFacts<'a> {
     pub contenteditable: Option<&'a str>,
     /// Matches `:disabled` (own `disabled`, or inside `fieldset[disabled]`).
     pub disabled: bool,
-    /// Self or an ancestor has `aria-disabled="true"`.
-    pub aria_disabled: bool,
-    /// Self or an ancestor has `[inert]` / `[hidden]`.
-    pub inert_or_hidden: bool,
+    /// Self or an ancestor matches [`UNAVAILABLE_SELECTOR`].
+    pub unavailable: bool,
 }
+
+/// `[inert]`, `[hidden]`, or `aria-disabled="true"` on the element or an ancestor: never
+/// navigable or activatable. One `closest()` call per candidate.
+pub const UNAVAILABLE_SELECTOR: &str = "[inert],[hidden],[aria-disabled=true]";
 
 impl FocusableFacts<'_> {
     /// Whether D-Pad navigation may land on the element (layout and `visibility` are checked
-    /// separately, only for candidates that pass).
+    /// separately, only for candidates that pass: [`is_laid_out`]).
     pub fn is_focusable(&self) -> bool {
-        if self.disabled || self.aria_disabled || self.inert_or_hidden {
+        if self.disabled || self.unavailable {
             return false;
         }
         match parse_tabindex(self.tabindex) {
@@ -43,9 +45,17 @@ impl FocusableFacts<'_> {
     }
 }
 
-/// `tabindex` as the HTML integer parser reads it (`" -1 "` is `-1`; garbage is absent).
+/// `tabindex` as the HTML "rules for parsing integers" read it: leading ASCII whitespace, an
+/// optional sign, then the longest digit run (`" -1 "` is `-1`, `"0px"` is `0`); no digits or
+/// an `i32` overflow is absent.
 pub fn parse_tabindex(tabindex: Option<&str>) -> Option<i32> {
-    tabindex.and_then(|t| t.trim().parse().ok())
+    let t = tabindex?.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
+    let sign = usize::from(t.starts_with(['-', '+']));
+    let digits = t[sign..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    t[..sign + digits].parse().ok()
 }
 
 /// `contenteditable` present with any value but `"false"`.
@@ -58,27 +68,38 @@ pub fn is_hidden_visibility(visibility: &str) -> bool {
     matches!(visibility, "hidden" | "collapse")
 }
 
-/// Facts about a focus-trap candidate: an open `<dialog>` anywhere in the document, or a
-/// `[data-nv-focus-trap]` container inside the surface.
+/// A non-empty layout box (`display: none` / collapsed boxes are 0x0) that is not hidden by
+/// computed `visibility`: the layout half of focusability, activation, and trap activity.
+/// `visibility_hidden` (a computed-style read) runs only for elements with a box.
+pub fn is_laid_out(width: f32, height: f32, visibility_hidden: impl FnOnce() -> bool) -> bool {
+    width > 0.0 && height > 0.0 && !visibility_hidden()
+}
+
+/// Facts about a focus-trap candidate: an open `<dialog>`, an ARIA modal (`[aria-modal=true]`,
+/// e.g. a `role="dialog"` bottom sheet), or a `[data-nv-focus-trap]` container.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TrapFacts<'a> {
     /// An open `<dialog>`.
     pub open_dialog: bool,
     /// `matches(":modal")`; `None` where the engine lacks `:modal` (Chromium < 105, i.e. most TVs).
     pub modal: Option<bool>,
+    pub role: Option<&'a str>,
     pub aria_modal: Option<&'a str>,
     pub focus_trap: Option<&'a str>,
     /// Self or an ancestor has `[inert]` / `[hidden]`.
     pub inert_or_hidden: bool,
-    /// Has a non-empty layout box.
-    pub rendered: bool,
+    /// [`is_laid_out`].
+    pub laid_out: bool,
+    /// Contains `document.activeElement`.
+    pub contains_focus: bool,
 }
 
 impl TrapFacts<'_> {
-    /// A rendered, non-inert explicit trap (`data-nv-focus-trap` other than `"false"`), or a
-    /// modal dialog (`:modal`, else `aria-modal="true"`, which NV writes for modal dialogs).
+    /// A laid-out, non-inert explicit trap (`data-nv-focus-trap` other than `"false"`), a modal
+    /// dialog (`:modal`, else `aria-modal="true"`, which NV writes for modal dialogs), or an ARIA
+    /// modal `role="dialog"` / `"alertdialog"` with `aria-modal="true"`.
     pub fn is_active(&self) -> bool {
-        if self.inert_or_hidden || !self.rendered {
+        if self.inert_or_hidden || !self.laid_out {
             return false;
         }
         if self
@@ -87,27 +108,47 @@ impl TrapFacts<'_> {
         {
             return true;
         }
-        self.open_dialog && (self.modal == Some(true) || self.aria_modal == Some("true"))
+        let aria_modal = self.aria_modal == Some("true");
+        if self.open_dialog {
+            return self.modal == Some(true) || aria_modal;
+        }
+        aria_modal && matches!(self.role.map(str::trim), Some("dialog" | "alertdialog"))
+    }
+
+    /// Stacking preference among active traps (higher wins; ties go to the later one in
+    /// document order, i.e. the innermost or last-opened): the trap holding focus, then a
+    /// top-layer `:modal` dialog, then the rest.
+    pub fn rank(&self) -> u8 {
+        if self.contains_focus {
+            2
+        } else {
+            u8::from(self.modal == Some(true))
+        }
     }
 }
 
 /// Facts about the element a Select would activate, resolved inside the active focus scope.
+/// Mirrors [`FocusableFacts`]: Select never reaches what navigation could not.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ActivationFacts<'a> {
     pub tag: &'a str,
     pub tabindex: Option<&'a str>,
     /// `disabled` / `:disabled`.
     pub disabled: bool,
-    /// Self or an ancestor has `[inert]`.
-    pub inert: bool,
+    /// Self or an ancestor matches [`UNAVAILABLE_SELECTOR`].
+    pub unavailable: bool,
+    /// [`is_laid_out`].
+    pub laid_out: bool,
 }
 
 impl ActivationFacts<'_> {
-    /// Never synthesize clicks on disabled / inert elements, programmatic-only focus targets
-    /// (`tabindex < 0`), or a `<dialog>` itself (a click at `0,0` reads as a backdrop click).
+    /// Never synthesize clicks on disabled / inert / hidden / `aria-disabled` or unrendered
+    /// elements, programmatic-only focus targets (`tabindex < 0`), or a `<dialog>` itself (a
+    /// click at `0,0` reads as a backdrop click).
     pub fn is_activatable(&self) -> bool {
         !self.disabled
-            && !self.inert
+            && !self.unavailable
+            && self.laid_out
             && !self.tag.eq_ignore_ascii_case("DIALOG")
             && parse_tabindex(self.tabindex).is_none_or(|i| i >= 0)
     }
@@ -199,6 +240,18 @@ impl BackDialogDismissFacts<'_> {
     }
 }
 
+/// Where DOM focus is, relative to a Select's target element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DomFocus {
+    /// The target is `document.activeElement`.
+    Target,
+    /// Another element holds focus (e.g. a non-NV child of the target).
+    Elsewhere,
+    /// Nothing does (`<body>`, e.g. after Back blurred a text field): the target is only the
+    /// controller's memory of the last focused node.
+    Nothing,
+}
+
 /// How a Select activates the focused element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectActivation {
@@ -212,24 +265,30 @@ pub enum SelectActivation {
     /// receives `KeyDown("Enter")` to select its active item.
     PassThrough,
     /// Dispatch a synthetic `click()` (remote OK keys, gamepad A, non-native focusables, and
-    /// elements that do not hold DOM focus) and return
+    /// elements whose focused child is not an NV node) and return
     /// `Disposition::ConsumedPreventDefault`.
     SyntheticClick,
     /// Open a native `<select>` picker (`showPicker()`).
     ShowPicker,
+    /// Nothing visibly holds focus ([`DomFocus::Nothing`]): re-focus the remembered element
+    /// instead of activating something the user cannot see as focused.
+    Refocus,
 }
 
 impl SelectActivation {
-    /// `tag_name` is the uppercase DOM tag; `input_type` the `<input type>` (else empty);
-    /// `holds_dom_focus` whether the element is `document.activeElement` (only then does the
-    /// browser's own Enter activation reach it); `aria_expanded` whether `aria-expanded="true"`.
+    /// `tag_name` is the uppercase DOM tag; `input_type` the `<input type>` (else empty); only a
+    /// [`DomFocus::Target`] receives the browser's own Enter activation; `aria_expanded` whether
+    /// `aria-expanded="true"`.
     pub fn for_target(
         key: &str,
         tag_name: &str,
         input_type: &str,
-        holds_dom_focus: bool,
+        focus: DomFocus,
         aria_expanded: bool,
     ) -> Self {
+        if focus == DomFocus::Nothing {
+            return Self::Refocus;
+        }
         let enter_activates = match tag_name {
             "SELECT" => return Self::ShowPicker,
             "A" | "BUTTON" | "SUMMARY" => true,
@@ -238,7 +297,7 @@ impl SelectActivation {
                 .any(|t| input_type.eq_ignore_ascii_case(t)),
             _ => false,
         };
-        if key == "Enter" && enter_activates && holds_dom_focus {
+        if key == "Enter" && enter_activates && focus == DomFocus::Target {
             if aria_expanded && tag_name == "BUTTON" {
                 Self::PassThrough
             } else {

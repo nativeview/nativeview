@@ -1,7 +1,7 @@
 //! Public key-hook API (`nativeview_engine::ext::input` on the Web): interceptor / default-action ids
 //! and removal, the live listener's order run headlessly ([`WebBackend::run_key_down`], the same
 //! `WebKeyHooks::run` the listener and [`nativeview_backend_web::WebKeyDispatcher`] take),
-//! and the per-role arrow ownership table that spatial navigation defers to.
+//! (the per-widget arrow ownership table lives in `arrow_owner_tests.rs`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -136,92 +136,6 @@ fn replay_events_carry_every_listener_fact() {
     let untargeted = facts.borrow_mut().take().expect("ran");
     assert_eq!((untargeted.3, untargeted.4, untargeted.7), (false, false, NodeId::NULL));
     assert_eq!(WebKeyDown::new("a", "", 65).cx.owned_arrows, ArrowAxes::NONE);
-}
-
-#[test]
-fn arrow_ownership_follows_the_wai_aria_keyboard_model_per_role() {
-    use ArrowAxes as A;
-    let role = |r: &str| ArrowAxes::of_widget("DIV", Some(r), None, None);
-    for (r, axes) in [
-        ("slider", A::HORIZONTAL),
-        ("tablist", A::HORIZONTAL),
-        ("menubar", A::HORIZONTAL),
-        ("listbox", A::VERTICAL),
-        ("menu", A::VERTICAL),
-        ("combobox", A::VERTICAL),
-        ("spinbutton", A::VERTICAL),
-        ("grid", A::BOTH),
-        ("treegrid", A::BOTH),
-        ("tree", A::BOTH),
-        ("button", A::NONE),
-        ("tab", A::NONE),
-        ("", A::NONE),
-    ] {
-        assert_eq!(role(r), axes, "{r}");
-    }
-    let oriented = |r: &str, o: &str| ArrowAxes::of_widget("DIV", Some(r), Some(o), None);
-    assert_eq!(
-        oriented("tablist", "vertical"),
-        A::VERTICAL,
-        "vertical tab rail"
-    );
-    assert_eq!(oriented("slider", "vertical"), A::VERTICAL);
-    assert_eq!(oriented("listbox", "horizontal"), A::HORIZONTAL);
-    assert_eq!(oriented("menu", "horizontal"), A::HORIZONTAL);
-    assert_eq!(
-        oriented("grid", "horizontal"),
-        A::BOTH,
-        "grids ignore orientation"
-    );
-    assert_eq!(oriented("combobox", "horizontal"), A::VERTICAL);
-    // Native <select>: Up / Down change the value, Left / Right still leave it.
-    let select = ArrowAxes::of_widget("SELECT", None, None, None);
-    assert!(select.owns_vertical() && !select.owns_horizontal());
-    assert_eq!(
-        ArrowAxes::of_widget("select", None, None, None),
-        A::VERTICAL
-    );
-    // Declarative opt-out / opt-in wins over role and tag.
-    assert_eq!(
-        ArrowAxes::of_widget("DIV", None, None, Some("off")),
-        A::BOTH
-    );
-    assert_eq!(
-        ArrowAxes::of_widget("DIV", None, None, Some("OFF")),
-        A::BOTH
-    );
-    assert_eq!(
-        ArrowAxes::of_widget("DIV", Some("grid"), None, Some("on")),
-        A::NONE
-    );
-    assert_eq!(
-        ArrowAxes::of_widget("SELECT", None, None, Some("")),
-        A::NONE
-    );
-    assert!(A::BOTH.owns_horizontal() && A::BOTH.owns_vertical());
-    assert!(!A::NONE.owns_horizontal() && !A::NONE.owns_vertical());
-}
-
-#[test]
-fn arrow_owner_selector_lists_every_classified_widget() {
-    let selector = nativeview_backend_web::ARROW_OWNER_SELECTOR;
-    for part in [
-        "[data-nv-spatial-nav]",
-        "select",
-        "[role=slider]",
-        "[role=tablist]",
-        "[role=menubar]",
-        "[role=listbox]",
-        "[role=menu]",
-        "[role=combobox]",
-        "[role=spinbutton]",
-        "[role=grid]",
-        "[role=treegrid]",
-        "[role=tree]",
-    ] {
-        assert!(selector.split(',').any(|s| s == part), "{part}");
-    }
-    assert!(!selector.contains(":is("), "Chromium 56-79 TVs lack :is()");
 }
 
 #[test]

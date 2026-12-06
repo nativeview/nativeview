@@ -58,8 +58,6 @@ web-sys = { workspace = true, features = [
     "NodeList",
     "Performance",
     "PointerEvent",
-    "ScrollIntoViewOptions",
-    "ScrollLogicalPosition",
     "ShadowRoot",
     "ShadowRootInit",
     "ShadowRootMode",

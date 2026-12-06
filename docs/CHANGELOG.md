@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Stale Branches Merged: Web TV D-Pad Hardening Port (unverified)
+
+- **Source**: the three stale branches `t3/web-tv-dpad`, `t3/word-table-node-store-nve2` and `t3/standardize-hashing-xxh64` (1,268–1,383 commits behind, old `nve-` names) were audited change by change and deleted. NodeStore / `#[derive(NvTable)]` / NVE2 wire, `nativeview-hash`, the FNV→XXH64 sweep and XXH64 host mirrors were already on `main`. Their WIP (`cxx/nve-fabric-bridge` pair-wire / snapshot, Qt text cache, Swift pair client, NodeStore research notes) targets deleted code.
+- **TV core** (`nativeview-tv`): TV-only `keyCode`s above 255 resolve on every platform (a Tizen-family remote on an HbbTV / unknown UA); non-finite stick axes read as centered; a focused trapping node that turns ineligible stops trapping.
+- **TV web** (`nativeview-tv-web`): traps are searched inside the surface only and ranked (focus holder > top-layer modal > document order), including ARIA `role=dialog|alertdialog` + `aria-modal` sheets; `[inert]` / `[hidden]` / `aria-disabled` in one `closest()` (`UNAVAILABLE_SELECTOR`); Select mirrors navigation's availability and layout rules (`is_laid_out`); `tabindex` follows the HTML integer rules; `SelectActivation::Refocus` when nothing holds DOM focus (`DomFocus`); Back-blur syncs the engine to the field; a failed focus follows a `focusin` redirect; Xbox `gamepadInputEmulation` is saved and restored by the poller (`platform::swap_gamepad_input_emulation`); keys a page handler already `preventDefault()`ed pass through (`WebKeyContext::page_prevented`).
+- **Arrow ownership** (`nativeview-backend-web` `events/arrow_owner.rs`): `ArrowOwnerFacts` → `ArrowOwner` → `ArrowAxes::of_ancestors` unions every owner up to the nearest `data-nv-spatial-nav` boundary. A drop-down `<select>`, a collapsed `combobox` and a `spinbutton` own nothing, so a single-column form never dead-ends the D-Pad. `toolbar`, focusable `separator` and `<input type=range>` are now classified.
+- **Engine**: `InputHookId`s are process-unique, so one chain's (surface's) id never removes another's hook.
+- **nv-ui**: `TabList` writes `aria-orientation`, the `BottomSheet` handle is a vertical slider, and `VirtualList` is a `listbox` of `option`s (`aria-selected` is invalid on `listitem`).
+- **Not verified**: no build, test or gate ran (see BACKLOG "Ported from stale branches (unverified)").
+
+---
+
 ## Windows Branch Merge: Widgets Board Polish + Overlay Scrollbar Thumbs (unverified, see BACKLOG)
 
 - **`t3/widgets-windows-verify`**: `f2d314a62` (MSVC `/W4 /WX` constexpr scene facts, toggle C4305, date-text C4244, `synchronization.lib`, `*.java` LF) was already on `main`. `05af63418` ported as `85dadd4bb` onto `packages/modules/widgets/example`: GUI-subsystem COM server without console window, native `Action.Execute` buttons with `positive` / `destructive` style, `ON_ACCENT` → `default` foreground, `emphasis` checked toggles with a green checkmark, no double chrome on `container_relative_shape` roots, SpaceAround / SpaceEvenly / Center column distribution, VCLibs + WindowsAppRuntime 1.8 manifest dependencies.

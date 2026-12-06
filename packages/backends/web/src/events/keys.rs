@@ -21,75 +21,7 @@ use crate::events::EventSinks;
 /// Standard W3C UI Events `keyCode` for IME composition keystrokes (`Process` key).
 pub const IME_PROCESS_KEY_CODE: u32 = 229;
 
-/// Arrow-key axes a focused composite widget consumes itself (WAI-ARIA keyboard models), so
-/// spatial navigation must let them through.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct ArrowAxes(u8);
-
-impl ArrowAxes {
-    pub const NONE: Self = Self(0);
-    /// Left / Right.
-    pub const HORIZONTAL: Self = Self(1);
-    /// Up / Down.
-    pub const VERTICAL: Self = Self(2);
-    pub const BOTH: Self = Self(3);
-
-    #[inline]
-    pub const fn owns_horizontal(self) -> bool {
-        self.0 & Self::HORIZONTAL.0 != 0
-    }
-
-    #[inline]
-    pub const fn owns_vertical(self) -> bool {
-        self.0 & Self::VERTICAL.0 != 0
-    }
-
-    /// Axes owned by the nearest element matching [`ARROW_OWNER_SELECTOR`]:
-    /// - `data-nv-spatial-nav="off"` owns both; any other value opts a widget back into spatial
-    ///   navigation (owns none).
-    /// - Native `<select>` owns Up / Down (Left / Right still leave it).
-    /// - Roles: `slider`, `tablist`, `menubar` horizontal; `listbox`, `menu`, `combobox`,
-    ///   `spinbutton` vertical; `grid`, `treegrid`, `tree` both. `aria-orientation` overrides
-    ///   the axis of `slider` / `tablist` / `menubar` / `listbox` / `menu`.
-    ///
-    /// `tag_name` is the uppercase DOM tag; absent attributes are `None`.
-    pub fn of_widget(
-        tag_name: &str,
-        role: Option<&str>,
-        orientation: Option<&str>,
-        spatial_nav: Option<&str>,
-    ) -> Self {
-        if let Some(mode) = spatial_nav {
-            return if mode.eq_ignore_ascii_case("off") {
-                Self::BOTH
-            } else {
-                Self::NONE
-            };
-        }
-        if tag_name.eq_ignore_ascii_case("SELECT") {
-            return Self::VERTICAL;
-        }
-        let (axes, oriented) = match role.unwrap_or_default() {
-            "slider" | "tablist" | "menubar" => (Self::HORIZONTAL, true),
-            "listbox" | "menu" => (Self::VERTICAL, true),
-            "radiogroup" | "radio" => (Self::BOTH, true),
-            "combobox" | "spinbutton" => (Self::VERTICAL, false),
-            "grid" | "treegrid" | "tree" => (Self::BOTH, false),
-            _ => return Self::NONE,
-        };
-        match orientation.filter(|_| oriented) {
-            Some("horizontal") => Self::HORIZONTAL,
-            Some("vertical") => Self::VERTICAL,
-            _ => axes,
-        }
-    }
-}
-
-/// `Element.closest` selector of the elements [`ArrowAxes::of_widget`] classifies.
-pub const ARROW_OWNER_SELECTOR: &str = "[data-nv-spatial-nav],select,[role=slider],\
-    [role=tablist],[role=menubar],[role=listbox],[role=menu],[role=radiogroup],[role=radio],\
-    [role=combobox],[role=spinbutton],[role=grid],[role=treegrid],[role=tree]";
+pub use super::arrow_owner::{ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts};
 
 /// Pure decision determining whether the Web host should call synchronous `ev.prevent_default()`
 /// for an ARIA widget navigation / activation key (`Space`, `Enter` on `<summary>`, `Arrow*`,
@@ -175,12 +107,15 @@ pub fn should_prevent_default_close_key(
 pub struct WebKeyContext {
     /// Target is a multi-line text control (`<textarea>`, contenteditable).
     pub is_multiline_input: bool,
-    /// Arrow axes the focused widget handles itself (see [`ArrowAxes::of_widget`]).
+    /// Arrow axes the focused element's widgets handle themselves ([`ArrowAxes::of_ancestors`]).
     pub owned_arrows: ArrowAxes,
     /// Set by an interceptor that passes on a key its platform uses as a close request (a TV
     /// remote's vendor Back): the app consuming it then suppresses the browser default, like
     /// `Escape` ([`should_prevent_default_close_key`]).
     pub close_request: bool,
+    /// A page handler already `preventDefault()`ed this key before the surface saw it: navigation
+    /// interceptors (TV spatial focus) stand back instead of fighting the page.
+    pub page_prevented: bool,
     /// Set by a pass-through interceptor (e.g. `nativeview-shortcuts-web`) that wants the browser's
     /// default action suppressed synchronously (`ev.prevent_default()`) while still dispatching
     /// `KeyDown` to the app.
@@ -398,8 +333,9 @@ mod wasm {
     use wasm_bindgen::JsCast;
 
     use super::{
-        ARROW_OWNER_SELECTOR, ArrowAxes, WebKeyContext, WebKeyDown, WebKeyHooks,
-        is_text_like_input_type, routed_key_disposition, should_prevent_default_widget_key,
+        ARROW_OWNER_SELECTOR, ArrowAxes, ArrowOwner, ArrowOwnerFacts, WebKeyContext, WebKeyDown,
+        WebKeyHooks, is_text_like_input_type, routed_key_disposition,
+        should_prevent_default_widget_key,
     };
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
     use crate::events::{collect_ancestors, now_us};
@@ -420,18 +356,40 @@ mod wasm {
         (editable, editable)
     }
 
+    fn closest_owner(el: &web_sys::Element) -> Option<web_sys::Element> {
+        el.closest(ARROW_OWNER_SELECTOR).ok().flatten()
+    }
+
+    fn classify(el: &web_sys::Element) -> ArrowOwner {
+        let attr = |name| el.get_attribute(name);
+        let (role, orientation, expanded, spatial_nav) = (
+            attr("role"),
+            attr("aria-orientation"),
+            attr("aria-expanded"),
+            attr("data-nv-spatial-nav"),
+        );
+        let input_type = el
+            .dyn_ref::<web_sys::HtmlInputElement>()
+            .map(web_sys::HtmlInputElement::type_);
+        ArrowOwner::of(&ArrowOwnerFacts {
+            tag: &el.tag_name(),
+            input_type: input_type.as_deref().unwrap_or_default(),
+            role: role.as_deref(),
+            orientation: orientation.as_deref(),
+            expanded: expanded.as_deref(),
+            list_box: el
+                .dyn_ref::<web_sys::HtmlSelectElement>()
+                .is_some_and(|s| s.multiple() || s.size() > 1),
+            spatial_nav: spatial_nav.as_deref(),
+        })
+    }
+
+    /// Arrow axes the widgets around `el` (the key target) handle themselves, unioned up to the
+    /// nearest `data-nv-spatial-nav` boundary ([`ArrowAxes::of_ancestors`]).
     fn owned_arrows(el: &web_sys::Element) -> ArrowAxes {
-        el.closest(ARROW_OWNER_SELECTOR)
-            .ok()
-            .flatten()
-            .map_or(ArrowAxes::NONE, |w| {
-                ArrowAxes::of_widget(
-                    &w.tag_name(),
-                    w.get_attribute("role").as_deref(),
-                    w.get_attribute("aria-orientation").as_deref(),
-                    w.get_attribute("data-nv-spatial-nav").as_deref(),
-                )
-            })
+        let owners =
+            std::iter::successors(closest_owner(el), |w| closest_owner(&w.parent_element()?));
+        ArrowAxes::of_ancestors(owners.map(|w| classify(&w)))
     }
 
     /// Registers this surface with its document's child-first key dispatcher
@@ -494,6 +452,7 @@ mod wasm {
             cx: WebKeyContext {
                 is_multiline_input,
                 owned_arrows,
+                page_prevented: ke.default_prevented(),
                 close_request: false,
                 prevent_default: false,
                 surface_root: Some(Rc::clone(surface)),
