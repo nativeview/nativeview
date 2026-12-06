@@ -7,23 +7,33 @@ use std::collections::BTreeSet;
 pub const PROJECT: &str = "nv";
 /// Canonical form of `test` / `tests` (`Tests` for SwiftPM).
 pub const TEST: &str = "test";
-/// Canonical words a stem may not end with inside a directory of the same word: `tests/x_tests.rs`,
-/// `benches/x_bench.rs`.
-pub const ROLE_SUFFIXES: &[&str] = &[TEST, "bench"];
-/// Domain terms whose last word is a role suffix: `tests/hit_test.mm` tests hit testing, so its
-/// `test` is part of the term, not a stutter of `tests/`.
-const ROLE_SUFFIX_TERMS: &[[&str; 2]] = &[["hit", TEST]];
+/// Two-word domain terms whose last word is also a directory word: `tests/hit_test.mm` tests hit
+/// testing, so its `test` is part of the term, not a stutter of `tests/`.
+const SUFFIX_TERMS: &[[&str; 2]] = &[["hit", TEST]];
 
-/// Whether `prev` + `last` (canonical words) form one domain term ending in a role suffix.
-pub fn is_role_suffix_term(prev: &str, last: &str) -> bool {
-    ROLE_SUFFIX_TERMS.iter().any(|[p, l]| *p == prev && *l == last)
+/// Whether `prev` + `last` (canonical words) form one domain term, so `last` stays.
+pub fn is_suffix_term(prev: &str, last: &str) -> bool {
+    SUFFIX_TERMS.iter().any(|[p, l]| *p == prev && *l == last)
 }
+
+/// Source-layout directories a build tool dictates (Cargo / Gradle `src/main/`, SwiftPM
+/// `Sources/`, Dart `lib/`): they name no content, so their words are no context
+/// (`Sources/NativeViewImageApple/ImageSource.swift` keeps its `Source`).
+pub const LAYOUT_DIRS: &[&str] = &["src", "main", "Sources", "lib"];
+
+/// Extensions whose CamelCase stems are judged too: C, C++, Objective-C(++), and Swift, where a
+/// file name is free. Java and Kotlin stay exempt: the JVM dictates `<PublicClass>.java` / `.kt`.
+pub const CAMEL_EXTS: &[&str] = &[".h", ".hh", ".hpp", ".c", ".cc", ".cpp", ".m", ".mm", ".swift"];
+
+/// Names of one word that CamelCase spells as several: the project and the UI frameworks whose
+/// acronym would otherwise split off (`UIKit` → `UI` `Kit`, `NativeView` → `Native` `View`).
+const COMPOUNDS: &[&str] = &["nativeview", "uikit", "appkit", "swiftui", "winui", "webkit"];
 
 /// Platform directory names a public header namespace keeps (`include/nv/<module>/<platform>/`).
 pub const PLATFORMS: &[&str] = &["apple", "android", "linux", "windows", "web", "gtk", "qt"];
 
-/// One word of a snake/kebab stem: its byte span in the stem (to rebuild the stem with its own
-/// separators) and its canonical form.
+/// One word of a stem: its byte span in the stem (to rebuild the stem with its own separators and
+/// casing) and its canonical form.
 #[derive(Clone, Debug)]
 pub struct Token {
     pub start: usize,
@@ -31,11 +41,12 @@ pub struct Token {
     pub canon: String,
 }
 
-/// Words of a `snake_case` / `kebab-case` stem. `None` for stems this rule does not judge: an
-/// uppercase letter (CamelCase type-named files: Java, Kotlin, Swift, `NvLinuxCameraHost.hpp`)
-/// or an empty word (`__init__`, `_partial`, `a--b`: names with tool-defined underscores).
-pub fn stem_tokens(stem: &str) -> Option<Vec<Token>> {
-    if stem.is_empty() || stem.chars().any(|c| c.is_ascii_uppercase()) {
+/// Words of a stem split on `_` / `-` and, with `camel`, on CamelCase boundaries ([`camel_spans`]).
+/// `None` for stems this rule does not judge: an uppercase letter without `camel` (type-named
+/// Java / Kotlin files, `README`, `CMakeLists`) or an empty word (`__init__`, `_partial`, `a--b`:
+/// names with tool-defined underscores).
+pub fn stem_tokens(stem: &str, camel: bool) -> Option<Vec<Token>> {
+    if stem.is_empty() || (!camel && stem.bytes().any(|c| c.is_ascii_uppercase())) {
         return None;
     }
     let mut tokens = Vec::new();
@@ -45,45 +56,61 @@ pub fn stem_tokens(stem: &str) -> Option<Vec<Token>> {
             if i == start {
                 return None;
             }
-            tokens.push(Token { start, end: i, canon: canon(&stem[start..i]) });
+            let part = &stem[start..i];
+            tokens.extend(camel_spans(part).into_iter().map(|(s, e)| Token {
+                start: start + s,
+                end: start + e,
+                canon: canon(&part[s..e].to_ascii_lowercase()),
+            }));
             start = i + 1;
         }
     }
     Some(tokens)
 }
 
-/// Canonical words of a path component or package name, split on `_`, `-`, `.`, and CamelCase
-/// boundaries (`NativeViewCameraAppleCore` → native, view, camera, apple, core, plus `nv` for the
-/// adjacent `Native` `View`; `CNvHostTestABI` → c, nv, host, test, abi).
+/// Canonical words of a path component or package name, split on `_`, `-`, `.`, ` `, and
+/// CamelCase boundaries like a stem (`NativeViewCameraAppleCore` → nv, camera, apple, core;
+/// `CNvHostTestABI` → c, nv, host, test, abi).
 pub fn component_words(component: &str, out: &mut BTreeSet<String>) {
-    let mut words: Vec<String> = Vec::new();
     for part in component.split(['_', '-', '.', ' ']).filter(|p| !p.is_empty()) {
-        let chars: Vec<char> = part.chars().collect();
-        let mut word = String::new();
-        for (i, &c) in chars.iter().enumerate() {
-            let prev = i.checked_sub(1).map(|p| chars[p]);
-            let next = chars.get(i + 1);
-            let boundary = c.is_ascii_uppercase()
-                && prev.is_some_and(|p| {
-                    p.is_ascii_lowercase()
-                        || p.is_ascii_digit()
-                        || (p.is_ascii_uppercase() && next.is_some_and(char::is_ascii_lowercase))
-                });
-            if boundary && !word.is_empty() {
-                words.push(std::mem::take(&mut word));
-            }
-            word.push(c.to_ascii_lowercase());
-        }
-        if !word.is_empty() {
-            words.push(word);
+        out.extend(camel_spans(part).into_iter().map(|(s, e)| canon(&part[s..e].to_ascii_lowercase())));
+    }
+}
+
+/// Byte spans of the words of a separator-free `part`. A word starts at an uppercase letter after
+/// a lowercase one (`cameraHost`), after a digit that follows a lowercase one (`Key64Tests`), or
+/// after an acronym when a lowercase letter follows (`ABIReader` → `ABI` `Reader`), so acronyms
+/// stay whole (`JNI`, `D2D`, `A11y`). Adjacent words spelling one of [`COMPOUNDS`] merge.
+fn camel_spans(part: &str) -> Vec<(usize, usize)> {
+    let b = part.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for i in 1..b.len() {
+        let digits_from = b[..i].iter().rposition(|c| !c.is_ascii_digit()).map_or(0, |p| p + 1);
+        let before_digits = digits_from.checked_sub(1).map(|p| b[p]);
+        let boundary = b[i].is_ascii_uppercase()
+            && (b[i - 1].is_ascii_lowercase()
+                || (b[i - 1].is_ascii_digit() && before_digits.is_some_and(|c| c.is_ascii_lowercase()))
+                || (b[i - 1].is_ascii_uppercase() && b.get(i + 1).is_some_and(u8::is_ascii_lowercase)));
+        if boundary {
+            spans.push((start, i));
+            start = i;
         }
     }
-    for pair in words.windows(2) {
-        if pair[0] == "native" && pair[1] == "view" {
-            out.insert(PROJECT.to_owned());
-        }
+    if !part.is_empty() {
+        spans.push((start, part.len()));
     }
-    out.extend(words.iter().map(|w| canon(w)));
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(spans.len());
+    let mut i = 0;
+    while i < spans.len() {
+        let last = (i + 1..spans.len())
+            .rev()
+            .find(|&j| COMPOUNDS.iter().any(|c| c.eq_ignore_ascii_case(&part[spans[i].0..spans[j].1])))
+            .unwrap_or(i);
+        merged.push((spans[i].0, spans[last].1));
+        i = last + 1;
+    }
+    merged
 }
 
 /// The one spelling every synonym of a word compares as:
@@ -145,10 +172,13 @@ const TOOL_NAMES: &[&str] = &[
 /// every jar on the classpath; names must be unique per artifact).
 const SHARED_NAMESPACE_DIRS: &[&str] = &["res", "META-INF"];
 
+/// Directories whose file names a tool writes: ast-grep's `__snapshots__/<rule-id>-snapshot.yml`.
+const TOOL_DIRS: &[&str] = &["__snapshots__"];
+
 /// Whether the file `file` in directory components `dirs` is exempt: dotfiles, generated outputs
 /// (`*.generated.*`, regenerated by `cargo xtask codegen abi`), clang module maps
 /// (`module.modulemap`, name fixed by clang / SwiftPM), CocoaPods specs (`<pod>.podspec`, named
-/// after the pod), [`TOOL_NAMES`], and [`SHARED_NAMESPACE_DIRS`]. Uppercase names (`README*`,
+/// after the pod), [`TOOL_NAMES`], [`SHARED_NAMESPACE_DIRS`], and [`TOOL_DIRS`]. Uppercase names (`README*`,
 /// `Cargo.toml`, `CMakeLists.txt`, `Package.swift`) and one-word names (`build.rs`, `mod.rs`,
 /// `pubspec.yaml`) never stutter by construction.
 pub fn is_exempt_file(dirs: &[&str], file: &str) -> bool {
@@ -157,5 +187,5 @@ pub fn is_exempt_file(dirs: &[&str], file: &str) -> bool {
         || file.ends_with(".modulemap")
         || file.ends_with(".podspec")
         || TOOL_NAMES.contains(&file)
-        || dirs.iter().any(|d| SHARED_NAMESPACE_DIRS.contains(d))
+        || dirs.iter().any(|d| SHARED_NAMESPACE_DIRS.contains(d) || TOOL_DIRS.contains(d))
 }

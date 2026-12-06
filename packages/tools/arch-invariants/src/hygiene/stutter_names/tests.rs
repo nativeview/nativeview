@@ -35,7 +35,7 @@ fn prefix_words_of_the_path_are_stripped() {
         ("examples/studio-workspace/tests/studio_direct_filesystem_tests.rs", "direct_filesystem.rs"),
         // Kebab stems keep their own separators; only the leading run counts.
         ("packages/web/runtime/src/web-runtime-mount-point.ts", "mount-point.ts"),
-        ("packages/core/scene/src/scene_reader_scene.rs", "reader_scene.rs"),
+        ("packages/core/scene/src/scene_reader_scene_cache.rs", "reader_scene_cache.rs"),
     ] {
         assert_eq!(renamed(path), Some(in_dir(path, expected)), "{path}");
     }
@@ -53,9 +53,10 @@ fn clean_names_pass() {
             "packages/modules/camera/src/lib.rs",
             "packages/modules/camera/build.rs",
             "packages/modules/camera/pubspec.yaml",
-            // Repeats that do not lead the stem are fine.
-            "packages/modules/camera/linux/capture_linux.c",
-            "packages/core/scene/src/reader_scene.rs",
+            // Repeats inside the stem are fine.
+            "packages/modules/camera/linux/capture_linux_frame.c",
+            "packages/core/scene/src/reader_scene_cache.rs",
+            "packages/modules/camera/apple/CaptureAppleFrame.mm",
             // `window` (GUI) is not `windows` (OS): the platform is never stemmed.
             "packages/modules/camera/windows/window_host.cpp",
             // A test suffix outside a tests directory is a module name, not a stutter.
@@ -66,11 +67,15 @@ fn clean_names_pass() {
 }
 
 #[test]
-fn camel_case_and_tool_dictated_names_are_exempt() {
+fn jvm_and_tool_dictated_names_are_exempt() {
     assert_eq!(
         renames(&[
-            "packages/modules/camera/linux/NvLinuxCameraHost.hpp",
+            // The JVM dictates `<PublicClass>.java` / `.kt`.
             "packages/modules/camera/android/src/main/java/CameraModule.java",
+            "packages/modules/camera/android/src/main/kotlin/NvCameraAndroidModule.kt",
+            "packages/modules/camera/android/src/main/kotlin/CameraHost.kt",
+            // Other CamelCase stems outside C / C++ / ObjC / Swift are tool-dictated names.
+            "packages/modules/camera/docs/CameraNotes.md",
             "packages/modules/camera/Cargo.toml",
             "packages/modules/camera/README.md",
             "packages/modules/camera/linux/CMakeLists.txt",
@@ -86,6 +91,8 @@ fn camel_case_and_tool_dictated_names_are_exempt() {
             // Shared namespaces need their prefix: Android resources, jar metadata.
             "packages/modules/gauge/android/src/main/res/layout/nv_w_gauge_linear.xml",
             "packages/core/host-java/src/main/resources/META-INF/proguard/nativeview-host-java.pro",
+            // ast-grep names its test snapshots.
+            "lints/ast-grep/tests/__snapshots__/no-fnv1a-constants-rust-snapshot.yml",
         ]),
         []
     );
@@ -137,7 +144,7 @@ fn test_suffix_is_stripped_below_tests_directories() {
         // A `test_` prefix repeats the `tests` directory.
         ("packages/core/scene/tests/test_helpers.rs", "helpers.rs"),
         // The bench role works the same way.
-        ("packages/core/codec/benches/codec_bench.rs", "codec.rs"),
+        ("packages/core/codec/benches/codec_frame_bench.rs", "frame.rs"),
         ("packages/core/host-cxx/bench/frame_bench.cpp", "frame.cpp"),
         ("examples/studio-workspace/benches/studio_style_bench.rs", "style.rs"),
     ] {
@@ -250,7 +257,7 @@ fn flat_include_headers_move_into_the_namespace() {
         ("packages/modules/widgets/include/nv_widgets_scene.h", "nv/widgets/scene.h"),
         ("packages/modules/nitro-bridge/include/nv_nitro_promise.hpp", "nv/nitro_bridge/promise.hpp"),
         ("packages/backends/apple/Sources/NativeViewAppleCore/include/nv_apple_text_core.h", "nv/apple/text_core.h"),
-        ("packages/modules/accessibility/windows/include/nv_a11y_win.h", "nv/accessibility/windows/a11y_win.h"),
+        ("packages/modules/accessibility/windows/include/nv_a11y_win.h", "nv/accessibility/windows/a11y.h"),
         // Flat without any repeated word still moves.
         ("hosts/qt-shell/include/bridge.h", "nv/qt_shell/bridge.h"),
     ] {
@@ -302,12 +309,18 @@ fn stuttering_header_templates_suggest_the_generated_namespace() {
 
 #[test]
 fn fully_stripped_stems_become_core() {
-    for path in ["packages/modules/camera/linux/nv_camera_linux.c", "packages/core/host-services/tests/host_services_tests.rs"] {
-        assert_eq!(renamed(path), Some(in_dir(path, "core") + &path[path.find('.').unwrap_or(0)..]), "{path}");
+    for (path, expected) in [
+        ("packages/modules/camera/linux/nv_camera_linux.c", "core.c"),
+        ("packages/core/host-services/tests/host_services_tests.rs", "core.rs"),
+        // Leading and trailing runs meet: every word repeats the path.
+        ("packages/modules/camera/tests/camera_tests.rs", "core.rs"),
+        ("packages/core/codec/benches/codec_bench.rs", "core.rs"),
+        // A CamelCase stem falls back to `Core`.
+        ("packages/modules/clipboard/windows/NvClipboardWin.hpp", "Core.hpp"),
+        ("packages/backends/swiftui/Tests/NativeViewSwiftUITests/NativeViewSwiftUITests.swift", "Core.swift"),
+    ] {
+        assert_eq!(renamed(path), Some(in_dir(path, expected)), "{path}");
     }
-    // After a dropped suffix, a one-word body stays.
-    let path = "packages/modules/camera/tests/camera_tests.rs";
-    assert_eq!(renamed(path), Some(in_dir(path, "camera.rs")));
 }
 
 #[test]
@@ -344,4 +357,166 @@ fn message_names_words_invariant_and_suggestion() {
     let v = scan(&["hosts/qt-shell/tests/qt_backend_consumer_check.cpp"])[0].violation();
     assert_eq!(v.path, "hosts/qt-shell/tests/qt_backend_consumer_check.cpp");
     assert_eq!(v.reason, "name repeats `qt` from its path ([INV:no-stutter-names]); rename to `backend_consumer_check.cpp`");
+}
+
+#[test]
+fn trailing_path_words_are_stripped() {
+    for (path, expected) in [
+        ("packages/modules/camera/linux/capture_linux.c", "capture.c"),
+        ("packages/core/scene/src/reader_scene.rs", "reader.rs"),
+        ("packages/modules/camera/windows/capture_win.cpp", "capture.cpp"),
+        // Leading and trailing runs together.
+        ("packages/modules/camera/linux/nv_camera_capture_linux.c", "capture.c"),
+        ("packages/modules/camera/apple/NvCameraSessionApple.mm", "Session.mm"),
+        // Before Dart's kept `_test` suffix.
+        ("packages/modules/camera/dart/test/capture_camera_test.dart", "capture_test.dart"),
+    ] {
+        assert_eq!(renamed(path), Some(in_dir(path, expected)), "{path}");
+    }
+    let hit = &scan(&["packages/modules/camera/linux/nv_camera_capture_linux.c"])[0];
+    assert_eq!(hit.words, ["nv", "camera", "linux"], "dropped words in stem order");
+    // A trailing word that ends a domain term stays.
+    assert_eq!(renamed("packages/modules/camera/tests/capture_hit_test.rs"), None);
+}
+
+#[test]
+fn camel_case_stems_strip_leading_and_trailing_words() {
+    for (path, expected) in [
+        ("packages/modules/camera/linux/NvLinuxCameraHost.hpp", "Host.hpp"),
+        ("packages/modules/camera/linux/NvCameraHostLinux.cpp", "Host.cpp"),
+        ("packages/backends/windows/NvWinD2DRenderer.cpp", "D2DRenderer.cpp"),
+        ("packages/modules/gauge/apple/Tests/NativeViewGaugeAppleTests/NvGaugePaintComponentTests.swift", "PaintComponent.swift"),
+        // `NativeView` is the project prefix; acronyms stay one word.
+        ("packages/core/host-java/src/main/cpp/NativeViewJNIBridge.cpp", "JNIBridge.cpp"),
+        // A framework name is one word: it matches its directory whole.
+        ("packages/backends/uikit/NvUIKitSurfaceView.mm", "SurfaceView.mm"),
+        ("packages/backends/swiftui/Sources/NativeViewSwiftUI/NvSwiftUIHost.swift", "Host.swift"),
+        // Adjacent words match a directory word spelled as one, and drop together.
+        ("packages/modules/webview/apple/NvAppleWebViewHost.mm", "Host.mm"),
+        ("packages/modules/text-input/linux/text_input_linux_view.c", "view.c"),
+        ("packages/modules/datetext/apple/date_text_field.c", "field.c"),
+        // Tool-dictated layout directories are no context.
+        ("packages/modules/image/apple/Sources/NativeViewImageApple/NvImageSource.swift", "Source.swift"),
+        // A lowercase-first camelCase stem keeps the casing of its rest.
+        ("packages/modules/camera/linux/cameraFrameQueue.c", "FrameQueue.c"),
+    ] {
+        assert_eq!(renamed(path), Some(in_dir(path, expected)), "{path}");
+    }
+    let hit = &scan(&["packages/modules/camera/linux/NvLinuxCameraHost.hpp"])[0];
+    assert_eq!(hit.words, ["Nv", "Linux", "Camera"]);
+    assert_eq!(hit.violation().reason, "name repeats `Nv`, `Linux`, `Camera` from its path ([INV:no-stutter-names]); rename to `Host.hpp`");
+    assert_eq!(
+        renames(&[
+            // `UI` alone is not `UIKit`, nor `Kit` `AppKit`.
+            "packages/modules/ui/NvUIKitSurfaceView.mm",
+            "packages/modules/kit/apple/AppKitView.mm",
+        ]),
+        [("packages/modules/ui/NvUIKitSurfaceView.mm".to_owned(), "packages/modules/ui/UIKitSurfaceView.mm".to_owned())]
+    );
+}
+
+#[test]
+fn camel_tokens_keep_acronyms_and_compounds_whole() {
+    use super::words::stem_tokens;
+    let words = |stem: &str| -> Vec<(String, String)> {
+        stem_tokens(stem, true)
+            .unwrap()
+            .into_iter()
+            .map(|t| (stem[t.start..t.end].to_owned(), t.canon))
+            .collect()
+    };
+    let spelled = |stem: &str| words(stem).into_iter().map(|(w, _)| w).collect::<Vec<_>>();
+    assert_eq!(spelled("NvUIKitJNIHost"), ["Nv", "UIKit", "JNI", "Host"]);
+    assert_eq!(spelled("NvWinD2DRenderer"), ["Nv", "Win", "D2D", "Renderer"]);
+    assert_eq!(spelled("ABIReader"), ["ABI", "Reader"]);
+    assert_eq!(spelled("CNvAbiTests"), ["C", "Nv", "Abi", "Tests"]);
+    assert_eq!(spelled("Xxh64Tests"), ["Xxh64", "Tests"]);
+    assert_eq!(spelled("NvGtkStyleA11y"), ["Nv", "Gtk", "Style", "A11y"]);
+    assert_eq!(spelled("NvAppKitSurfaceView"), ["Nv", "AppKit", "Surface", "View"]);
+    assert_eq!(spelled("Nv_FooBar"), ["Nv", "Foo", "Bar"]);
+    assert_eq!(words("NativeViewSwiftUI"), [("NativeView".to_owned(), "nv".to_owned()), ("SwiftUI".to_owned(), "swiftui".to_owned())]);
+    // Without `camel` an uppercase letter exempts the stem; empty words always do.
+    assert!(stem_tokens("CameraModule", false).is_none());
+    assert!(stem_tokens("__init__", true).is_none());
+    // Directories split the same way.
+    let mut ctx = std::collections::BTreeSet::new();
+    super::words::component_words("NativeViewUIKitHost", &mut ctx);
+    assert_eq!(ctx.into_iter().collect::<Vec<_>>(), ["host", "nv", "uikit"]);
+}
+
+#[test]
+fn category_files_judge_the_class_part() {
+    for (path, expected) in [
+        ("packages/backends/apple/NvAppleComponentHost+Session.mm", "ComponentHost+Session.mm"),
+        ("packages/backends/swiftui/Sources/NativeViewSwiftUI/NvRuntimeSession+Tick.swift", "RuntimeSession+Tick.swift"),
+        // The category names a facet: it is never stripped, also when it repeats the path.
+        ("packages/backends/apple/NvAppleView+Apple.mm", "View+Apple.mm"),
+        ("packages/modules/clipboard/apple/NvClipboard+Pasteboard.m", "Clipboard+Pasteboard.m"),
+    ] {
+        assert_eq!(renamed(path), Some(in_dir(path, expected)), "{path}");
+    }
+    assert_eq!(renamed("packages/backends/apple/NSView+Apple.mm"), None);
+}
+
+#[test]
+fn swift_suggestions_are_unique_in_their_target() {
+    const T: &str = "packages/core/host-swift/Sources/NativeViewHost";
+    let p = |rel: &str| format!("{T}/{rel}");
+    let files = [
+        p("Apple/NvAppleSurface.swift"),
+        p("Linux/NvLinuxSurface.swift"),
+        // A clean name blocks the stripped one; restoring every word keeps the name.
+        p("Session.swift"),
+        p("Sub/NvSession.swift"),
+        // A sibling target is another module.
+        "packages/core/host-swift/Sources/NativeViewOther/NvOtherSurface.swift".to_owned(),
+        // Same suggestion, other extension: only Swift names share the module.
+        p("NvHostFrame.swift"),
+        p("Native/frame.c"),
+    ];
+    let refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    let found: Vec<(String, String, bool)> = scan(&refs).into_iter().map(|s| (s.path, s.new_path, s.collision)).collect();
+    assert_eq!(
+        found,
+        [
+            (p("Apple/NvAppleSurface.swift"), p("Apple/AppleSurface.swift"), false),
+            (p("Linux/NvLinuxSurface.swift"), p("Linux/LinuxSurface.swift"), false),
+            (p("NvHostFrame.swift"), p("Frame.swift"), false),
+            (
+                "packages/core/host-swift/Sources/NativeViewOther/NvOtherSurface.swift".to_owned(),
+                "packages/core/host-swift/Sources/NativeViewOther/Surface.swift".to_owned(),
+                false
+            ),
+        ]
+    );
+    let apple = scan(&refs).into_iter().find(|s| s.path.ends_with("NvAppleSurface.swift")).unwrap();
+    assert_eq!((apple.words, apple.suggestion), (vec!["Nv".to_owned()], "AppleSurface.swift".to_owned()));
+}
+
+#[test]
+fn swift_duplicates_in_a_target_are_violations() {
+    const T: &str = "packages/backends/swiftui/Tests/NativeViewSwiftUITests";
+    let found = scan(&[
+        &format!("{T}/A/Tick.swift"),
+        &format!("{T}/B/Tick.swift"),
+        // Duplicate names whose every suggestion collides too keep the shortest, marked.
+        &format!("{T}/A/NvSwiftUITestsClock.swift"),
+        &format!("{T}/B/NvSwiftUITestsClock.swift"),
+        // Another target may reuse the name.
+        "packages/backends/swiftui/Sources/NativeViewSwiftUI/Tick.swift",
+    ]);
+    let rows: Vec<(String, super::Kind, bool, String)> =
+        found.iter().map(|s| (s.path.clone(), s.kind, s.collision, s.suggestion.clone())).collect();
+    assert_eq!(
+        rows,
+        [
+            (format!("{T}/A/NvSwiftUITestsClock.swift"), Kind::Name, true, "Clock.swift".to_owned()),
+            (format!("{T}/A/Tick.swift"), Kind::SwiftDuplicate, true, "Tick.swift".to_owned()),
+            (format!("{T}/B/NvSwiftUITestsClock.swift"), Kind::Name, true, "Clock.swift".to_owned()),
+            (format!("{T}/B/Tick.swift"), Kind::SwiftDuplicate, true, "Tick.swift".to_owned()),
+        ]
+    );
+    let dup = &found[1];
+    assert_eq!(dup.tsv_line(), format!("{T}/A/Tick.swift\t{T}/A/Tick.swift\tcollision"));
+    assert!(dup.violation().reason.contains("Swift rejects a file name used twice in a module"));
 }

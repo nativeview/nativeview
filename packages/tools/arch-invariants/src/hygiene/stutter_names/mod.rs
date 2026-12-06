@@ -1,16 +1,28 @@
 //! `[INV:no-stutter-names]`: a file name never repeats words its directory path or owning package
 //! already gives, across every tracked file under `packages/`, `hosts/`, and `examples/`.
 //!
-//! Only `snake_case` / `kebab-case` stems (the name before the first `.`) are judged; CamelCase
-//! type-named files and tool-dictated names are exempt ([`words::is_exempt_file`]). Words compare
-//! by canonical form ([`words::canon`]: synonyms, plurals). A stem stutters when:
-//! 1. **project prefix**: it starts with `nv_` / `nativeview_` (redundant inside the repository;
-//!    below `include/` only when the namespace path already holds `nv`);
-//! 2. **prefix**: it has `>= 2` words and starts with words of its directory path or owning
-//!    Cargo / pub package (`camera/linux/nv_camera_linux_capture.c` → `capture.c`);
-//! 3. **role suffix**: it ends in `test(s)` / `bench(es)` below a directory of that role
-//!    (`tests/foo_tests.rs` → `foo.rs`, `benches/foo_bench.rs` → `foo.rs`), except Dart's
-//!    `*_test.dart` the Dart test runner requires;
+//! The stem (the name before the first `.`) splits into words on `_` / `-`; CamelCase stems of C,
+//! C++, Objective-C(++), and Swift files ([`words::CAMEL_EXTS`]) also on case boundaries, with
+//! acronyms and framework names kept whole (`NvUIKitJNIHost` → Nv, UIKit, JNI, Host). Other
+//! CamelCase stems are type names a tool dictates (Java / Kotlin public classes, `README`,
+//! `CMakeLists`) and stay exempt like the other tool-dictated names
+//! ([`words::is_exempt_file`]). An Objective-C / Swift category file `Class+Category.m` is judged
+//! by its class part only: it renames with its class's file, the category names a facet. Words
+//! compare by canonical form ([`words::canon`]: synonyms, plurals). A stem stutters when:
+//! 1. **project prefix**: it starts with `nv_` / `Nv` / `nativeview_` / `NativeView` (redundant
+//!    inside the repository; below `include/` only when the namespace path already holds `nv`);
+//! 2. **leading / trailing words**: it has `>= 2` words and starts or ends with words of its
+//!    directory path or owning Cargo / pub package (`camera/linux/nv_camera_linux_capture.c` →
+//!    `capture.c`, `camera/linux/NvLinuxCameraHost.hpp` → `Host.hpp`, `linux/capture_linux.c` →
+//!    `capture.c`, `tests/foo_tests.rs` → `foo.rs`). Dart's `*_test.dart` suffix the Dart test
+//!    runner requires is kept, and a trailing word that ends a domain term stays
+//!    (`tests/hit_test.mm`, [`words::is_suffix_term`]). Adjacent words may match one context
+//!    word (`webview/NvWebViewHost.mm` → `Host.mm`); tool-dictated layout directories give no
+//!    words ([`words::LAYOUT_DIRS`]). Remaining words keep their casing;
+//! 3. **Swift module scope**: Swift rejects two files of one name in a module, so inside a SwiftPM
+//!    target (`Sources/<Target>/`, `Tests/<Target>/`) suggestions stay unique across the whole
+//!    target tree by restoring path words where stripping would collide, and existing duplicate
+//!    names are violations ([`swift`]);
 //! 4. **flat public header**: it sits directly in an `include/` directory instead of the
 //!    `include/nv/<module>/<platform>/` namespace. Below `include/` only the namespace directories
 //!    count as context, the include path a consumer writes (`#include "nv/camera/linux/core.h"`).
@@ -20,25 +32,31 @@
 //! ([`GENERATED_HEADER_NAMESPACE`]: `templates/c/nv_abi.h` → `templates/c/nv/generated/abi.h`)
 //! instead of a bare name that would land flat on the include path.
 //!
-//! Stripping everything leaves `core`; a suggestion that collides with an existing sibling or
-//! another suggestion is still reported, marked as a collision to merge or rename by hand.
+//! Stripping everything leaves `core` (`Core` for a CamelCase stem); a suggestion that collides
+//! with an existing sibling or another suggestion is still reported, marked as a collision to
+//! merge or rename by hand.
 
+mod swift;
 pub mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use crate::dag::workspace_rel_dir;
 use crate::{RepoIndex, Violation};
 
-use words::{Token, PLATFORMS, PROJECT, ROLE_SUFFIXES, TEST};
+use words::{Token, CAMEL_EXTS, PLATFORMS, PROJECT, TEST};
 
 /// Every tracked file in a directory is judged, except tool-owned dot-directories (`.github/`,
 /// `.cargo/`, `.pi/`): their names belong to the tools that read them.
 fn scanned(rel: &str) -> bool {
     rel.contains('/') && !rel.starts_with('.')
 }
-/// Stem left when every word repeats the path.
+/// Stem left when every word repeats the path (`Core` for a CamelCase stem).
 const EMPTY_STEM: &str = "core";
+const EMPTY_CAMEL_STEM: &str = "Core";
+/// Most adjacent tokens one context word may span.
+const MAX_JOINED: usize = 3;
 /// Include namespace of generated C / C++ headers (`nv codegen abi` writes them to
 /// `packages/core/host-cxx/include/nv/generated/`).
 const GENERATED_HEADER_NAMESPACE: &str = "nv/generated";
@@ -53,6 +71,8 @@ pub enum Kind {
     FlatHeader,
     /// A header template: drop the repeated words into the generated-header namespace directory.
     HeaderTemplate,
+    /// A Swift file whose name another file of its SwiftPM target already has.
+    SwiftDuplicate,
 }
 
 /// One stuttering file and its proposed repository-relative path.
@@ -82,20 +102,22 @@ impl Stutter {
         let what = match (self.kind, words.is_empty()) {
             (Kind::FlatHeader, true) => "public header sits flat in `include/`".to_owned(),
             (Kind::FlatHeader, false) => format!("public header sits flat in `include/` and its name repeats {words}"),
+            (Kind::SwiftDuplicate, _) => "another file of its Swift target has the same name".to_owned(),
             (_, _) => format!("name repeats {words} from its path"),
         };
-        let namespace = match self.kind {
-            Kind::Name => "",
-            Kind::FlatHeader => "; move it into the `include/nv/<module>/<platform>/` namespace",
-            Kind::HeaderTemplate => "; its rendered header is public, so mirror the `nv/generated/` include namespace",
+        let fix = match (self.kind, self.collision) {
+            (Kind::SwiftDuplicate, _) => "Swift rejects a file name used twice in a module: merge or choose a distinct name".to_owned(),
+            (kind, collision) => {
+                let namespace = match kind {
+                    Kind::FlatHeader => "move it into the `include/nv/<module>/<platform>/` namespace; ",
+                    Kind::HeaderTemplate => "its rendered header is public, so mirror the `nv/generated/` include namespace; ",
+                    Kind::Name | Kind::SwiftDuplicate => "",
+                };
+                let collision = if collision { " (collides with a sibling: merge or choose a distinct name)" } else { "" };
+                format!("{namespace}rename to `{}`{collision}", self.suggestion)
+            }
         };
-        let collision = if self.collision { " (collides with a sibling: merge or choose a distinct name)" } else { "" };
-        Violation::new(
-            &self.path,
-            0,
-            &self.new_path,
-            format!("{what} ([INV:no-stutter-names]){namespace}; rename to `{}`{collision}", self.suggestion),
-        )
+        Violation::new(&self.path, 0, &self.new_path, format!("{what} ([INV:no-stutter-names]); {fix}"))
     }
 }
 
@@ -132,27 +154,34 @@ pub fn stutter_names(idx: &RepoIndex) -> Vec<Stutter> {
 /// [`stutter_names`] over explicit `files` (repository-relative) and owning `packages`
 /// (package directory → package name).
 pub fn scan_stutter_names(files: &[String], packages: &BTreeMap<String, String>) -> Vec<Stutter> {
-    let mut found: Vec<Stutter> = files.iter().filter_map(|path| judge(path, packages)).collect();
+    let judged: Vec<(Stutter, Plan)> = files.iter().filter_map(|path| judge(path, packages)).collect();
+    let mut found = swift::unique_in_targets(files, judged);
     let existing: BTreeSet<&str> = files.iter().map(String::as_str).collect();
     let mut targets: BTreeMap<String, usize> = BTreeMap::new();
     for s in &found {
         *targets.entry(s.new_path.clone()).or_default() += 1;
     }
     for s in &mut found {
-        s.collision = targets[&s.new_path] > 1 || (s.new_path != s.path && existing.contains(s.new_path.as_str()));
+        s.collision |= targets[&s.new_path] > 1 || (s.new_path != s.path && existing.contains(s.new_path.as_str()));
     }
     found.sort_by(|a, b| a.path.cmp(&b.path));
     found
 }
 
-fn judge(path: &str, packages: &BTreeMap<String, String>) -> Option<Stutter> {
+fn judge(path: &str, packages: &BTreeMap<String, String>) -> Option<(Stutter, Plan)> {
     let (dir, file) = path.rsplit_once('/')?;
     let comps: Vec<&str> = dir.split('/').collect();
     if words::is_exempt_file(&comps, file) {
         return None;
     }
     let (stem, ext) = file.split_at(file.find('.').unwrap_or(file.len()));
-    let tokens = words::stem_tokens(stem)?;
+    let camel = CAMEL_EXTS.contains(&ext.strip_suffix(".tmpl").unwrap_or(ext));
+    // `Class+Category`: only the class part is judged, the category rides along.
+    let (base, category) = match stem.split_once('+') {
+        Some((class, _)) if camel => (class, &stem[class.len()..]),
+        _ => (stem, ""),
+    };
+    let tokens = words::stem_tokens(base, camel)?;
     let package = owning_package(path, packages);
     // Dart's library entry point is `lib/<package>.dart`, imported as `package:<package>/<package>.dart`.
     if ext == ".dart" && comps.last() == Some(&"lib") && package == Some(stem) {
@@ -163,16 +192,18 @@ fn judge(path: &str, packages: &BTreeMap<String, String>) -> Option<Stutter> {
     if include == Some(comps.len() - 1) {
         let namespace = header_namespace(&comps[..comps.len() - 1]);
         let ctx = context(namespace.iter().map(String::as_str), None);
-        let renamed = strip(stem, &tokens, &ctx, true, &[], ext);
+        let plan = Plan::new(base, format!("{category}{ext}"), tokens, &ctx, true);
+        let renamed = plan.render(0);
         let suggestion = format!("{}/{}", namespace.join("/"), renamed.name);
-        return Some(Stutter {
+        let stutter = Stutter {
             path: path.to_owned(),
             new_path: format!("{dir}/{suggestion}"),
             suggestion,
             words: renamed.dropped,
             kind: Kind::FlatHeader,
             collision: false,
-        });
+        };
+        return Some((stutter, plan));
     }
 
     let (ctx, project_redundant) = match include {
@@ -183,8 +214,8 @@ fn judge(path: &str, packages: &BTreeMap<String, String>) -> Option<Stutter> {
         }
         None => (context(comps.iter().copied(), package), true),
     };
-    let roles: Vec<String> = comps.iter().map(|c| words::canon(&c.to_ascii_lowercase())).filter(|c| ROLE_SUFFIXES.contains(&c.as_str())).collect();
-    let renamed = strip(stem, &tokens, &ctx, project_redundant, &roles, ext);
+    let plan = Plan::new(base, format!("{category}{ext}"), tokens, &ctx, project_redundant);
+    let renamed = plan.render(0);
     if renamed.dropped.is_empty() {
         return None;
     }
@@ -203,7 +234,7 @@ fn judge(path: &str, packages: &BTreeMap<String, String>) -> Option<Stutter> {
         Kind::HeaderTemplate => format!("{dir}/{suggestion}"),
         _ => format!("{dir}/{}", renamed.name),
     };
-    Some(Stutter { path: path.to_owned(), new_path, suggestion, words: renamed.dropped, kind, collision: false })
+    Some((Stutter { path: path.to_owned(), new_path, suggestion, words: renamed.dropped, kind, collision: false }, plan))
 }
 
 /// `include/nv/<module>/<platforms…>` for a header in `<above>/include/`: the module is the
@@ -233,61 +264,83 @@ fn owning_package<'a>(path: &str, packages: &'a BTreeMap<String, String>) -> Opt
 
 fn context<'a>(comps: impl Iterator<Item = &'a str>, package: Option<&'a str>) -> BTreeSet<String> {
     let mut ctx = BTreeSet::new();
-    for comp in comps.chain(package) {
+    for comp in comps.filter(|c| !words::LAYOUT_DIRS.contains(c)).chain(package) {
         words::component_words(comp, &mut ctx);
     }
     ctx
 }
 
 struct Renamed {
+    /// The new file name.
     name: String,
+    /// The dropped words as written, in stem order.
     dropped: Vec<String>,
 }
 
-/// `stem` without its stuttering words: a leading project prefix, then the leading words in
-/// `ctx`, and a trailing role word (`test`, `bench`) below a directory in `roles`. A trailing Dart
-/// `test` is kept and stays out of the prefix scan. A one-word body is never stripped
-/// (`camera/camera.rs`, `camera_test.dart`); a fully stripped one becomes [`EMPTY_STEM`].
-fn strip(stem: &str, tokens: &[Token], ctx: &BTreeSet<String>, project_redundant: bool, roles: &[String], ext: &str) -> Renamed {
-    let word = |t: &Token| stem[t.start..t.end].to_owned();
-    let mut dropped = Vec::new();
-    let mut body = tokens;
-    let mut kept_suffix: Option<&Token> = None;
-    let mut dropped_suffix: Option<&Token> = None;
-    if let [rest @ .., last] = body
-        && !rest.is_empty()
-    {
-        if ext == ".dart" && last.canon == TEST {
-            kept_suffix = Some(last);
-            body = rest;
-        } else if roles.contains(&last.canon) && !rest.last().is_some_and(|prev| words::is_role_suffix_term(&prev.canon, &last.canon)) {
-            dropped_suffix = Some(last);
-            body = rest;
+/// A stem's stuttering words and how to rename it with some of them restored (the Swift module
+/// scope restores words where stripping would collide).
+struct Plan {
+    stem: String,
+    /// What follows the judged stem: a `+Category` and the extension.
+    tail: String,
+    tokens: Vec<Token>,
+    /// The dropped words, each a token range (one context word may span several tokens), in
+    /// restore order: the leading run innermost first, the trailing run innermost first, then the
+    /// project prefix.
+    dropped: Vec<Range<usize>>,
+    /// Dart's `_test` suffix: kept, and outside the stripped body.
+    kept_suffix: Option<usize>,
+}
+
+impl Plan {
+    /// Drops a project prefix (when `project_redundant`), then the leading and trailing runs of
+    /// words in `ctx`; up to [`MAX_JOINED`] adjacent tokens match a context word spelled as one
+    /// (`Web` `View` in `webview/`), longest first. A one-word body is never stripped
+    /// (`camera/camera.rs`, `camera_test.dart`).
+    fn new(stem: &str, tail: String, tokens: Vec<Token>, ctx: &BTreeSet<String>, project_redundant: bool) -> Self {
+        let n = tokens.len();
+        let kept_suffix = (tail.ends_with(".dart") && n >= 2 && tokens[n - 1].canon == TEST).then_some(n - 1);
+        let body_end = kept_suffix.unwrap_or(n);
+        let prefix = project_redundant && body_end >= 2 && tokens[0].canon == PROJECT;
+        let in_ctx = |r: Range<usize>| match r.len() {
+            1 => ctx.contains(&tokens[r.start].canon),
+            _ => ctx.contains(&words::canon(&tokens[r].iter().map(|t| stem[t.start..t.end].to_ascii_lowercase()).collect::<String>())),
+        };
+        let (mut lo, mut hi) = (usize::from(prefix), body_end);
+        let (mut leading, mut trailing) = (Vec::new(), Vec::new());
+        if hi - lo >= 2 {
+            while let Some(len) = (1..=MAX_JOINED.min(hi - lo)).rev().find(|&len| in_ctx(lo..lo + len)) {
+                leading.push(lo..lo + len);
+                lo += len;
+            }
+            while let Some(len) = (1..=MAX_JOINED.min(hi - lo)).rev().find(|&len| in_ctx(hi - len..hi))
+                && !(len == 1 && hi >= 2 && words::is_suffix_term(&tokens[hi - 2].canon, &tokens[hi - 1].canon))
+            {
+                trailing.push(hi - len..hi);
+                hi -= len;
+            }
         }
+        let dropped = leading.into_iter().rev().chain(trailing.into_iter().rev()).chain(prefix.then_some(0..1)).collect();
+        Plan { stem: stem.to_owned(), tail, tokens, dropped, kept_suffix }
     }
-    if let [first, rest @ ..] = body
-        && !rest.is_empty()
-        && first.canon == PROJECT
-        && project_redundant
-    {
-        dropped.push(word(first));
-        body = rest;
+
+    /// The file name with the first `restore` dropped words back; a fully stripped body becomes
+    /// [`EMPTY_STEM`] / [`EMPTY_CAMEL_STEM`].
+    fn render(&self, restore: usize) -> Renamed {
+        let gone = &self.dropped[restore.min(self.dropped.len())..];
+        let word = |i: usize| &self.stem[self.tokens[i].start..self.tokens[i].end];
+        let body_end = self.kept_suffix.unwrap_or(self.tokens.len());
+        let kept: Vec<usize> = (0..body_end).filter(|i| !gone.iter().any(|r| r.contains(i))).collect();
+        let suffix = self.kept_suffix.map_or("", |s| &self.stem[self.tokens[s - 1].end..self.tokens[s].end]);
+        let body = match (kept.first(), kept.last()) {
+            (Some(&a), Some(&b)) => &self.stem[self.tokens[a].start..self.tokens[b].end],
+            _ if self.stem.bytes().any(|c| c.is_ascii_uppercase()) => EMPTY_CAMEL_STEM,
+            _ => EMPTY_STEM,
+        };
+        let mut dropped: Vec<usize> = gone.iter().flat_map(Clone::clone).collect();
+        dropped.sort_unstable();
+        Renamed { name: format!("{body}{suffix}{}", self.tail), dropped: dropped.into_iter().map(|i| word(i).to_owned()).collect() }
     }
-    if body.len() >= 2 {
-        let run = body.iter().take_while(|t| ctx.contains(&t.canon)).count();
-        dropped.extend(body[..run].iter().map(word));
-        body = &body[run..];
-    }
-    dropped.extend(dropped_suffix.map(word));
-    let name_stem = match (body, kept_suffix) {
-        ([], None) => EMPTY_STEM.to_owned(),
-        ([], Some(suffix)) => format!("{EMPTY_STEM}_{}", word(suffix)),
-        ([first, ..], suffix) => {
-            let end = suffix.map_or(body[body.len() - 1].end, |s| s.end);
-            stem[first.start..end].to_owned()
-        }
-    };
-    Renamed { name: format!("{name_stem}{ext}"), dropped }
 }
 
 #[cfg(test)]
