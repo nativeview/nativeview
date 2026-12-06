@@ -494,6 +494,7 @@ mod tests {
         // Wrong magic with valid checksum rejected.
         let mut bad_magic = bytes.clone();
         bad_magic[0] = b'X';
+        let len = bad_magic.len();
         let bad_magic_crc = xxh64(&bad_magic[..len - 8], 0);
         bad_magic[len - 8..].copy_from_slice(&bad_magic_crc.to_le_bytes());
         assert!(WorkspaceState::from_bytes(&bad_magic).is_none());

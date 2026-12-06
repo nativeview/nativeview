@@ -308,7 +308,7 @@ static void test_photo_paths_orientation_surface_and_ops_abi(void) {
   nv_camera_win_resolve_photo_paths(
       "", "C:\\Temp\\", "nv-snapshot-1", NV_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG,
       main_buf, sizeof(main_buf), raw_buf, sizeof(raw_buf));
-  CHECK(strcmp(main_buf, "C:\\Temp\\nve-snapshot-1.jpg") == 0 && raw_buf[0] == '\0');
+  CHECK(strcmp(main_buf, "C:\\Temp\\nv-snapshot-1.jpg") == 0 && raw_buf[0] == '\0');
 }
 
 int main(void) {

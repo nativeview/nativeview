@@ -416,7 +416,7 @@
         "summary": "Typed Routable, stack/tab navigation, guards, query params, deep-link matching, binary NavPacket codec, and wasm32 web_sys::History + popstate support.",
         "gaps": [
           "RouterProvider/TabRouterProvider does not yet automatically drain nativeview-linking pending deep links on mount.",
-          "Zero in-crate wasm32 browser tests (web_history_tests exercises MemoryHistoryBackend)."
+          "Zero in-crate wasm32 browser tests (web_history exercises MemoryHistoryBackend)."
         ]
       },
       {
