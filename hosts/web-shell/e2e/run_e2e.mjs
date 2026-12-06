@@ -20,6 +20,7 @@ import { onlySuite } from "./only_suites.mjs";
 import { runCameraWebSuite } from "./camera_web_e2e.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
 import { runCloseRequestSuite } from "./close_request_e2e.mjs";
+import { runLinkingWebSuite } from "./linking_web_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -2638,6 +2639,8 @@ async function main() {
       "WebSystemEnv cached contrast restored to Standard after clearing forced-colors",
       () => window.__nvWasmMod.host_services_cached_contrast_high(1) === false
     );
+
+    await runLinkingWebSuite({ cdp, evalJs, waitForCondition });
 
     const slice1cQaDir = process.env.NV_KS_QA_DIR || "";
     const captureSlice1cPng = async (client, dir, name) => {

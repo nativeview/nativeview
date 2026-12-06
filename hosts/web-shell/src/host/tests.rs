@@ -163,7 +163,8 @@ mod suite {
         clip_client.clear().unwrap();
         assert!(!clip_client.has_text().unwrap());
 
-        // Linking allowlist + rejection over Direct-FFI.
+        // Linking over Direct-FFI (native `WebLinking` is the shared `MemoryLinking`; the browser
+        // allowlist runs in the `NV_E2E_ONLY=linking` E2E).
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let linking = unsafe {
             DirectLinkingClient::from_env(direct_env, Arc::clone(&local_async))
@@ -173,8 +174,10 @@ mod suite {
         assert!(!linking.can_open_url("javascript:alert(1)").unwrap());
         assert_eq!(
             linking.open_url("file:///etc/passwd"),
-            Err(NvModStatus::InvalidArg)
+            Err(NvModStatus::Unsupported)
         );
+        assert_eq!(linking.open_url(" "), Err(NvModStatus::InvalidArg));
+        assert_eq!(linking.take_pending_url(), Ok(None));
 
         // Haptics resolves over Direct-FFI (`WebHaptics` is the shared `MemoryHaptics` off wasm32).
         // SAFETY: `web_host` stays alive for the duration of these client calls.

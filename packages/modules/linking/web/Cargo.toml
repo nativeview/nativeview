@@ -3,18 +3,18 @@ name = "nativeview-linking-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Browser Web Linking provider (NV_MOD_LINKING_SERVICE_ID) with strict scheme allowlist and safe window.open"
+description = "Browser Linking provider (NV_MOD_LINKING_SERVICE_ID): generated web host binding over window.open plus the nv.link DOM/SSR table system"
 publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-host-services = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

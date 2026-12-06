@@ -1,4 +1,5 @@
-//! Criterion micro-benchmark for `nativeview-linking-web` URL allowlist validation.
+//! Criterion micro-benchmark for `nativeview-linking-web`: the per-link `nv.link` SSR attribute
+//! emission of [`LinkWebSystem`] (sanitized `href`, `target`, `rel`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -8,27 +9,29 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nativeview_linking_web::{is_allowed_web_url_scheme, validate_web_url};
+    use nativeview_backend_web::WebTableSystem;
+    use nativeview_linking::{Link, LinkRel, LinkTarget};
+    use nativeview_linking_web::LinkWebSystem;
+    use nativeview_store::{NodeId, NodeStore};
 
     fn bench_linking_web(c: &mut Criterion) {
-        let urls = [
-            "https://nv.dev/docs",
-            "http://localhost:8080",
-            "mailto:dev@nv.dev",
-            "tel:+15551234567",
-            "javascript:alert(1)",
-            "data:text/html,hi",
-            "file:///etc/passwd",
-        ];
-        c.bench_function("linking_web_allowlist_batch", |b| {
+        let mut store = NodeStore::new();
+        let node = {
+            let mut tx = store.tx();
+            let node = tx.create();
+            tx.set_children(NodeId::ROOT, &[node]);
+            tx.edit::<Link>(node)
+                .href("https://nv.dev/docs")
+                .target(LinkTarget::Blank)
+                .rel(LinkRel::NOFOLLOW);
+            node
+        };
+        let mut out = String::with_capacity(256);
+        c.bench_function("linking_web_link_ssr_attrs", |b| {
             b.iter(|| {
-                let mut ok = 0usize;
-                for &u in black_box(&urls) {
-                    if is_allowed_web_url_scheme(u) && validate_web_url(u).is_ok() {
-                        ok += 1;
-                    }
-                }
-                black_box(ok)
+                out.clear();
+                LinkWebSystem.write_ssr_attrs(black_box(&store), black_box(node), None, &mut out);
+                black_box(out.len())
             });
         });
     }

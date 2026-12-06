@@ -21,8 +21,8 @@ use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, Ho
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
-use nativeview_linking::{LinkingBackend, box_linking_backend_host_ops};
-use nativeview_linking_web::WebLinking;
+use nativeview_linking::LinkingBackend;
+use nativeview_linking_web::{WebLinking, web_linking_host_ops};
 use nativeview_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
 use nativeview_system_env_web::{WebSystemEnv, WebThemeWatcher};
 use nativeview_video::{VideoBackend, box_video_host_ops};
@@ -61,7 +61,7 @@ impl WebHostServices {
 
     fn with_components(surface: SurfaceToken, app_scene: Arc<WebAppScene>, camera: Arc<WebCamera>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         let (linking, haptics, desktop_menu, webview, video) = (
-            Arc::new(WebLinking::new()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
+            Arc::new(WebLinking::default()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
             Arc::new(WebWebView::new()), Arc::new(WebVideo::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
@@ -69,13 +69,16 @@ impl WebHostServices {
             Box::new(box_camera_host_ops(Arc::clone(&camera))),
             Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
-            Box::new(box_linking_backend_host_ops(Arc::clone(&linking))),
+            Box::new(web_linking_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
             Box::new(box_web_view_host_ops(Arc::clone(&webview))),
             Box::new(box_video_host_ops(Arc::clone(&video))),
         ];
         let direct = WebDirectState::new(surface, ops);
+        // A recreated runtime gets a fresh linking host that replays the page's launch URL once.
+        #[cfg(target_arch = "wasm32")]
+        let _ = WebLinking::install(direct.event_sink());
         let sink = Some(direct.event_sink());
         app_scene.set_event_sink(sink);
         camera.set_event_sink(sink);

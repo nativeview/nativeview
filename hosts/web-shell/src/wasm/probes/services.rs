@@ -48,6 +48,33 @@ pub fn host_services_cached_contrast_high(surface_id: u32) -> bool {
     .unwrap_or(false)
 }
 
+/// Calls the active host's `ServiceSlots` linking backend (the generated web host behind the
+/// contract policy): `op` is `open` / `can` (`url`), `take`, or `reinstall` (a fresh JS host, as a
+/// recreated runtime gets). Returns `true` / the bool / the URL or `null`, or the negative
+/// `NvModStatus` code of an error; `undefined` without an active host or for an unknown `op`.
+#[wasm_bindgen]
+pub fn host_services_linking(surface_id: u32, op: &str, url: &str) -> JsValue {
+    use nativeview_linking::LinkingBackend;
+    let status = |e: nativeview_host_services::ServiceError| {
+        JsValue::from(nativeview_abi::NvModStatus::from(e).as_i32())
+    };
+    with_active_host_guard(surface_id, |g| {
+        let services = g.backend().services();
+        let Some(linking) = services.service_slots().get::<dyn LinkingBackend>() else {
+            return JsValue::UNDEFINED;
+        };
+        match op {
+            "open" => linking.open_url(url).map_or_else(status, |()| JsValue::TRUE),
+            "can" => linking.can_open_url(url).map_or_else(status, JsValue::from),
+            "take" => linking.take_pending_url().map_or_else(status, |u| u.map_or(JsValue::NULL, JsValue::from)),
+            "reinstall" => nativeview_linking_web::WebLinking::install(services.direct_event_sink())
+                .map_or_else(|s| JsValue::from(s.as_i32()), |_| JsValue::TRUE),
+            _ => JsValue::UNDEFINED,
+        }
+    })
+    .unwrap_or(JsValue::UNDEFINED)
+}
+
 /// Returns how many times the live re-arming `matchMedia("(resolution: <dpr>dppx)")` change
 /// listener (excluding `resize` fallbacks) has fired.
 #[wasm_bindgen]

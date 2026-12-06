@@ -4004,11 +4004,11 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-linking",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
- "wasm-bindgen",
 ]
 
 [[package]]

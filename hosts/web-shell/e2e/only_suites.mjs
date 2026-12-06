@@ -10,6 +10,7 @@ import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
+import { runLinkingWebSuite } from "./linking_web_e2e.mjs";
 import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nvController?.app_name === "KitchenSinkApp";
@@ -64,6 +65,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runCanvasLiveDprSuite(ctx),
+  },
+  linking: {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runLinkingWebSuite(ctx),
   },
   camera: {
     ...KITCHEN_SINK,
