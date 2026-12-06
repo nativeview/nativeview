@@ -163,12 +163,10 @@ impl WebTableSystem for NativeComponentWebSystem {
                 let mut html = String::new();
                 push_attr_escaped(&label, &mut html);
                 ctx.set_inner_html(node, html);
-                ctx.set_inline_css(node, placeholder_css());
             }
             None => {
                 ctx.remove_attr(node, UNREGISTERED_ATTR);
                 ctx.clear_inner_html(node);
-                ctx.set_inline_css(node, String::new());
                 #[cfg(target_arch = "wasm32")]
                 if let Some(el) = ctx.live_element {
                     let props = store

@@ -4,7 +4,7 @@
 
 use core::fmt::Write as _;
 
-use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{WebTableCaps, WebTableSystem};
 use nativeview_blur::BlurSurface;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
@@ -43,17 +43,5 @@ impl WebTableSystem for BlurWebSystem {
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
         Self::format_css(store, node, out);
-    }
-
-    fn commit_node(
-        &self,
-        ctx: &mut WebSystemCommitCtx<'_>,
-        store: &NodeStore,
-        node: NodeId,
-        _dirty_words: u32,
-    ) {
-        let mut css = String::new();
-        Self::format_css(store, node, &mut css);
-        ctx.set_inline_css(node, css);
     }
 }

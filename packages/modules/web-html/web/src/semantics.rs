@@ -109,9 +109,6 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         let Some(row) = store.try_row::<HtmlSemantics>(node) else {
             return;
         };
-        let mut backdrop_css = String::new();
-        write_backdrop_css(store, node, &mut backdrop_css);
-        ctx.set_inline_css(node, backdrop_css);
         // A `<dialog>`'s `open` state is owned by `show()` / `showModal()` / `close()`: toggling
         // the attribute would bypass the top layer (no `:modal`, no backdrop, no inert), and a
         // stale mirrored `open` (e.g. from a retagged `<details open>`) must never be replayed.

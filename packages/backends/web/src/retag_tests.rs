@@ -254,8 +254,8 @@ struct OpenHint {
     value: u32,
 }
 
-/// A second plugin that mirrors `open="hint"`, plus optional `inline_css` / `inner_html` when
-/// `value >= 10` (so tests can cover all three mirror channels on retag).
+/// A second plugin that mirrors `open="hint"`, plus optional `inner_html` when
+/// `value >= 10` (so tests can cover both mirror channels on retag).
 struct OpenHintSys;
 impl WebTableSystem for OpenHintSys {
     fn slot(&self) -> TableSlot {
@@ -266,7 +266,6 @@ impl WebTableSystem for OpenHintSys {
         if let Some(row) = store.try_row::<OpenHint>(node)
             && row.value() >= 10
         {
-            ctx.set_inline_css(node, format!("--v:{};", row.value()));
             ctx.set_inner_html(node, format!("<span>{}</span>", row.value()));
         }
     }
@@ -369,10 +368,10 @@ fn retag_replay_skips_values_written_by_this_commit() {
     );
 }
 
-/// Retag replay gates `inline_css` and `inner_html` by `write_seq` alongside `attrs`: older
+/// Retag replay gates `inner_html` by `write_seq` alongside `attrs`: older
 /// mirrors replay once onto the fresh element; writes made during the same commit are skipped.
 #[test]
-fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
+fn retag_replay_gates_inner_html_by_write_seq() {
     static WATCHED: AtomicU32 = AtomicU32::new(0);
     let mut store = NodeStore::new();
     let mut renderer = WebStoreRenderer::new()
@@ -392,7 +391,7 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
     });
     renderer.commit(&store, &changes).unwrap();
 
-    // Retag both; only `b` re-writes `OpenHint` (`attr` + `inline_css` + `inner_html`) in this commit.
+    // Retag both; only `b` re-writes `OpenHint` (`attr` + `inner_html`) in this commit.
     let changes = frame(&mut store, |tx| {
         tx.edit::<Disclosure>(a).imperative(true);
         tx.edit::<Disclosure>(b).imperative(true);
@@ -413,11 +412,8 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
     );
     assert_eq!(
         *live[&a].attrs.borrow(),
-        [
-            ("open".to_owned(), "hint".to_owned()),
-            ("data-nv-mod-style".to_owned(), "--v:10;".to_owned()),
-        ],
-        "older attr and inline_css replay once on retag"
+        [("open".to_owned(), "hint".to_owned())],
+        "older attr replays once on retag"
     );
     assert_eq!(
         *live[&a].inner_html.borrow(),
@@ -426,7 +422,7 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
     );
     assert!(
         live[&b].attrs.borrow().is_empty(),
-        "same-commit attr and inline_css must not replay twice"
+        "same-commit attr must not replay twice"
     );
     assert!(
         live[&b].inner_html.borrow().is_empty(),

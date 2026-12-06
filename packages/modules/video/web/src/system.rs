@@ -147,7 +147,6 @@ impl WebTableSystem for VideoWebSystem {
         } else {
             ctx.remove_attr(node, "poster");
         }
-        ctx.set_inline_css(node, video_inline_css(row.fit(), row.sampling()).to_owned());
         ctx.request_connected_sync(node);
     }
 
@@ -228,10 +227,9 @@ mod sampling_tests {
         let mut web = WebBackend::new();
         web.table_registry_mut().register(VideoWebSystem::default());
         web.commit(&store, &changes).expect("commit nearest");
-        assert_eq!(
-            web.renderer().plugin_inline_css(node),
-            Some("object-fit:contain;image-rendering:pixelated;")
-        );
+        let mut css = String::new();
+        VideoWebSystem::default().write_inline_css(&store, node, &mut css);
+        assert_eq!(css, "object-fit:contain;image-rendering:pixelated;");
         let html = web.render_html(&store);
         assert!(html.contains("image-rendering:pixelated;"), "{html}");
     }

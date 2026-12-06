@@ -149,10 +149,6 @@ impl WebStoreRenderer {
         self.slot_data.inner_html(id)
     }
 
-    pub fn plugin_inline_css(&self, id: NodeId) -> Option<&str> {
-        self.slot_data.effective_inline_css(id)
-    }
-
     /// Enables or disables recording [`WebSystemCommitCtx::request_connected_sync`] calls on
     /// non-wasm32 targets (for native plugin tests simulating a mounted DOM).
     #[cfg(not(target_arch = "wasm32"))]

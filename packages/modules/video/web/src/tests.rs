@@ -3,7 +3,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 
 use nativeview_abi::{HostServiceId, SurfaceId};
-use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::{WebBackend, WebTableSystem};
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_video::{VideoEvent, VideoPlayer, VideoResizeMode, NV_MOD_VIDEO_SERVICE_ID};
@@ -81,10 +81,9 @@ fn commit_node_never_writes_src_attribute() {
         .any(|(k, v)| k == "poster" && v == "https://cdn.nv.dev/p.png"));
     assert!(attrs.iter().any(|(k, _)| k == "playsinline"));
     assert!(attrs.iter().any(|(k, _)| k == "controls"));
-    assert_eq!(
-        web.renderer().plugin_inline_css(node),
-        Some("object-fit:contain;")
-    );
+    let mut css = String::new();
+    video.table_system().write_inline_css(&store, node, &mut css);
+    assert_eq!(css, "object-fit:contain;");
     let syncs = web.renderer_mut().drain_connected_sync_requests();
     assert_eq!(syncs, vec![(VideoPlayer::slot(), node)]);
 }

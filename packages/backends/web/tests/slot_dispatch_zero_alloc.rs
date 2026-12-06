@@ -348,7 +348,7 @@ fn web_registry_register_panics_on_out_of_range_slot() {
 }
 
 #[test]
-fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() {
+fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_or_html_leak() {
     struct FullMirrorSys;
     impl WebTableSystem for FullMirrorSys {
         fn slot(&self) -> TableSlot { WPlug2::slot() }
@@ -356,7 +356,6 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _dirty_words: u32) {
             if let Some(row) = store.try_row::<WPlug2>(node) {
                 ctx.set_attr(node, "data-gen", &row.val().to_string());
-                ctx.set_inline_css(node, format!("opacity:0.{};", row.val()));
                 ctx.set_inner_html(node, format!("<span>{}</span>", row.val()));
             }
         }
@@ -376,7 +375,6 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
     };
     renderer.commit(&store, &changes).expect("commit n1");
     assert_eq!(renderer.plugin_attrs(n1), &[("data-gen".to_owned(), "1".to_owned())]);
-    assert_eq!(renderer.plugin_inline_css(n1), Some("opacity:0.1;"));
     assert_eq!(renderer.plugin_inner_html(n1), Some("<span>1</span>"));
 
     // Remove n1 and immediately allocate n2 at the recycled NodeIndex with bumped generation.
@@ -387,7 +385,6 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
     }
     renderer.commit(&store, &changes).expect("remove n1");
     assert!(renderer.plugin_attrs(n1).is_empty());
-    assert!(renderer.plugin_inline_css(n1).is_none());
     assert!(renderer.plugin_inner_html(n1).is_none());
 
     let n2 = {
@@ -401,7 +398,6 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
     assert_ne!(n2, n1, "recycled NodeId must carry bumped generation");
     renderer.commit(&store, &changes).expect("commit plain n2");
     assert!(renderer.plugin_attrs(n2).is_empty(), "zero stale attr leak onto recycled index");
-    assert!(renderer.plugin_inline_css(n2).is_none(), "zero stale CSS leak onto recycled index");
     assert!(renderer.plugin_inner_html(n2).is_none(), "zero stale innerHTML leak onto recycled index");
 
     // Attaching WPlug2 onto n2 writes fresh state without resurrecting n1.
@@ -412,10 +408,8 @@ fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() 
     }
     renderer.commit(&store, &changes).expect("commit plugin n2");
     assert_eq!(renderer.plugin_attrs(n2), &[("data-gen".to_owned(), "9".to_owned())]);
-    assert_eq!(renderer.plugin_inline_css(n2), Some("opacity:0.9;"));
     assert_eq!(renderer.plugin_inner_html(n2), Some("<span>9</span>"));
     assert!(renderer.plugin_attrs(n1).is_empty(), "old generation n1 must remain empty");
-    assert!(renderer.plugin_inline_css(n1).is_none());
     assert!(renderer.plugin_inner_html(n1).is_none());
 }
 

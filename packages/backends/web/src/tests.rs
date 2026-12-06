@@ -459,7 +459,7 @@ fn web_typography_explicit_default_color_and_empty_font_family_reset_emit_css() 
 }
 
 #[test]
-fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_css() {
+fn plugin_table_detach_automatically_clears_owned_attrs_and_inner_html() {
     use nativeview_store::{NvTable, TableSlot};
     use crate::{WebSystemCommitCtx, WebTableSystem};
 
@@ -479,7 +479,6 @@ fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_cs
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _: &NodeStore, node: NodeId, _: u32) {
             ctx.set_attr(node, "data-plug", "on");
             ctx.set_inner_html(node, "<b>hi</b>".into());
-            ctx.set_inline_css(node, "backdrop-filter:blur(4px);".into());
         }
     }
 
@@ -498,7 +497,6 @@ fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_cs
     web.commit(&store, &changes).unwrap();
     assert_eq!(web.renderer().plugin_attrs(n), &[("data-plug".to_string(), "on".to_string())]);
     assert_eq!(web.renderer().plugin_inner_html(n), Some("<b>hi</b>"));
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("backdrop-filter:blur(4px);"));
 
     // Detaching the plugin table without a custom remove_node impl must still clear all owned state.
     {
@@ -509,7 +507,6 @@ fn plugin_table_detach_automatically_clears_owned_attrs_inner_html_and_inline_cs
     web.commit(&store, &changes).unwrap();
     assert!(web.renderer().plugin_attrs(n).is_empty());
     assert!(web.renderer().plugin_inner_html(n).is_none());
-    assert!(web.renderer().plugin_inline_css(n).is_none());
 }
 
 #[test]
@@ -566,7 +563,7 @@ fn css_visibility_emits_visible_hidden_and_omits_inherit() {
 }
 
 #[test]
-fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
+fn cross_slot_plugin_ownership_protects_other_slot_attrs() {
     use nativeview_store::{NvTable, TableSlot};
     use crate::{WebSystemCommitCtx, WebTableSystem};
 
@@ -591,10 +588,8 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _: u32) {
             if store.row::<OwnerA>(node).v() == 1 {
                 ctx.set_attr(node, "data-shared", "a");
-                ctx.set_inline_css(node, "filter:blur(2px);".into());
             } else {
                 ctx.remove_attr(node, "data-shared");
-                ctx.set_inline_css(node, String::new());
             }
         }
     }
@@ -604,10 +599,8 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _: u32) {
             if store.row::<OwnerB>(node).v() == 1 {
                 ctx.set_attr(node, "data-shared", "b");
-                ctx.set_inline_css(node, "backdrop-filter:blur(4px);".into());
             } else {
                 ctx.remove_attr(node, "data-shared");
-                ctx.set_inline_css(node, String::new());
             }
         }
     }
@@ -635,7 +628,6 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
     }
     web.commit(&store, &changes).unwrap();
     assert_eq!(web.renderer().plugin_attrs(n), &[("data-shared".to_string(), "a".to_string())]);
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(2px);"));
 
     {
         let mut tx = store.tx();
@@ -647,11 +639,6 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
         web.renderer().plugin_attrs(n),
         &[("data-shared".to_string(), "b".to_string())],
         "removing attr from SysA must restore SysB's exact value"
-    );
-    assert_eq!(
-        web.renderer().plugin_inline_css(n),
-        Some("backdrop-filter:blur(4px);"),
-        "clearing inline_css from SysA must restore SysB's exact inline CSS"
     );
 
     // Order 2: SysA sets again, then SysB detaches -> SysA's exact values restore!
@@ -668,7 +655,6 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
     }
     web.commit(&store, &changes).unwrap();
     assert_eq!(web.renderer().plugin_attrs(n), &[("data-shared".to_string(), "a".to_string())]);
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(2px);"));
 
     // Detaching SysA too cleans everything.
     {
@@ -678,7 +664,6 @@ fn cross_slot_plugin_ownership_protects_other_slot_attrs_and_inline_css() {
     }
     web.commit(&store, &changes).unwrap();
     assert!(web.renderer().plugin_attrs(n).is_empty());
-    assert!(web.renderer().plugin_inline_css(n).is_none());
 }
 
 #[test]
@@ -716,11 +701,9 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
                 1 => {
                     ctx.set_attr(node, "data-shared", "a");
                     ctx.set_attr(node, "aria-label", "plugin-a-label");
-                    ctx.set_inline_css(node, "filter:blur(1px);".into());
                 }
                 2 => {
                     ctx.set_attr(node, "data-shared", "a2");
-                    ctx.set_inline_css(node, "filter:blur(10px);".into());
                 }
                 3 => {
                     ctx.set_attr(node, "data-k1", "a1");
@@ -729,7 +712,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
                 _ => {
                     ctx.remove_attr(node, "data-shared");
                     ctx.remove_attr(node, "aria-label");
-                    ctx.set_inline_css(node, String::new());
                 }
             }
         }
@@ -741,14 +723,12 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
             match store.row::<SeqB>(node).v() {
                 1 => {
                     ctx.set_attr(node, "data-shared", "b");
-                    ctx.set_inline_css(node, "filter:blur(2px);".into());
                 }
                 2 => {
-                    // Non-owner removal attempts on another plugin's attrs and inline CSS.
+                    // Non-owner removal attempts on another plugin's attrs.
                     ctx.remove_attr(node, "data-shared");
                     ctx.remove_attr(node, "aria-label");
                     ctx.remove_attr(node, "data-unowned");
-                    ctx.set_inline_css(node, String::new());
                 }
                 3 => {
                     ctx.set_attr(node, "data-k1", "b1");
@@ -771,18 +751,15 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
             match store.row::<SeqC>(node).v() {
                 1 => {
                     ctx.set_attr(node, "data-shared", "c");
-                    ctx.set_inline_css(node, "filter:blur(3px);".into());
                 }
                 2 => {
                     ctx.set_attr(node, "data-shared", "c2");
-                    ctx.set_inline_css(node, "filter:blur(4px);".into());
                 }
                 3 => {
                     ctx.set_attr(node, "data-k1", "c1");
                 }
                 _ => {
                     ctx.remove_attr(node, "data-shared");
-                    ctx.set_inline_css(node, String::new());
                 }
             }
         }
@@ -795,7 +772,7 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
     web.register_table_system(SysSeqB);
     web.register_table_system(SysSeqC);
 
-    // 1. A writes "a" + "aria-label", C writes "c"; non-owner B remove_attr / set_inline_css("")
+    // 1. A writes "a" + "aria-label", C writes "c"; non-owner B remove_attr
     //    must leave both plugin-owned attrs and C's live values completely untouched.
     let n = {
         let mut tx = store.tx();
@@ -826,7 +803,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
         ],
         "non-owner B remove_attr must leave C's data-shared and A's aria-label exact and leak-free"
     );
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(3px);"));
 
     // 2. Real 3-plugin max-seq tiebreak (all three live: A < B < C):
     //    detaching C must restore B (NOT registry-first A!), then detaching B restores A.
@@ -849,7 +825,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
             ("aria-label".to_string(), "plugin-a-label".to_string()),
         ]
     );
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(4px);"));
 
     {
         let mut tx = store.tx();
@@ -864,11 +839,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
             ("aria-label".to_string(), "plugin-a-label".to_string()),
         ],
         "detaching C with A < B < C must restore B (max seq), not registry-first A"
-    );
-    assert_eq!(
-        web.renderer().plugin_inline_css(n),
-        Some("filter:blur(2px);"),
-        "detaching C with A < B < C must restore B's inline CSS"
     );
 
     // 3. Non-registry write order (B < A2 < C): detaching C must restore A2 (max seq), not B!
@@ -905,7 +875,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
         ],
         "detaching C with B < A2 < C must restore A2 (max seq), not B"
     );
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(10px);"));
 
     // Detaching older owner B must leave newer owner A2 intact; detaching A cleans everything.
     {
@@ -921,7 +890,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
             ("aria-label".to_string(), "plugin-a-label".to_string()),
         ]
     );
-    assert_eq!(web.renderer().plugin_inline_css(n), Some("filter:blur(10px);"));
     {
         let mut tx = store.tx();
         tx.detach::<SeqA>(n);
@@ -929,7 +897,6 @@ fn three_plugin_write_sequence_precedence_and_non_owner_guard() {
     }
     web.commit(&store, &changes).unwrap();
     assert!(web.renderer().plugin_attrs(n).is_empty());
-    assert!(web.renderer().plugin_inline_css(n).is_none());
 
     // 4. `retain_slot_attrs` across 3 plugins (A < B < C on data-k1, A < B on data-k2):
     let n2 = {
@@ -1058,7 +1025,6 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
         fn slot(&self) -> TableSlot { RetagDetach::slot() }
         fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _store: &NodeStore, node: NodeId, _: u32) {
             ctx.set_attr(node, "data-webview", "1");
-            ctx.set_inline_css(node, "filter:blur(8px);".into());
             ctx.set_inner_html(node, "<p>stale</p>".into());
         }
     }
@@ -1123,9 +1089,9 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
 
     let el = live.get(&n).unwrap();
     let replayed = el.attrs.borrow();
-    // 1) Detached plugin's attr, inline CSS, and innerHTML MUST NOT touch the fresh retagged element.
+    // 1) Detached plugin's attr and innerHTML MUST NOT touch the fresh retagged element.
     assert!(
-        !replayed.iter().any(|(k, _)| k == "data-webview" || k == "data-nv-mod-style"),
+        !replayed.iter().any(|(k, _)| k == "data-webview"),
         "detached plugin must be purged before mirror replay: {replayed:?}"
     );
     assert_eq!(

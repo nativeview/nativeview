@@ -135,10 +135,6 @@ impl WebTableSystem for ToggleWebSystem {
         } else {
             ctx.remove_attr(node, "data-nv-toggle-disabled");
         }
-
-        let mut css = String::new();
-        Self::write_tint_var(row.tint(), &mut css);
-        ctx.set_inline_css(node, css);
     }
 }
 

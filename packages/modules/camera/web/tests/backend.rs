@@ -6,7 +6,7 @@
 use std::sync::Mutex;
 
 use nativeview_abi::{EventSet, NvDirectEventSink, NvModStatus, SurfaceToken};
-use nativeview_backend_web::{WebBackend, WebStoreRenderer};
+use nativeview_backend_web::{WebBackend, WebStoreRenderer, WebTableSystem};
 use nativeview_camera::{
     CameraDimensions, CameraEvent, CameraFlashMode, CameraLensKind,
     CameraMirrorMode, CameraOrientationLock, CameraPhotoQualityPrioritization, CameraPosition,
@@ -25,6 +25,13 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
 nativeview_test_support::install_counting_allocator!();
+
+/// The inline CSS `CameraWebSystem` contributes to `node`'s `style` (SSR and live path alike).
+fn inline_css(store: &NodeStore, node: NodeId) -> String {
+    let mut out = String::new();
+    CameraWebSystem::new().write_inline_css(store, node, &mut out);
+    out
+}
 
 fn config() -> CameraSessionConfig {
     CameraSessionConfig {
@@ -106,8 +113,8 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     let mut renderer = WebStoreRenderer::new().with_table_system(CameraWebSystem::new());
     renderer.commit(&store, &changes).unwrap();
     assert_eq!(
-        renderer.plugin_inline_css(n),
-        Some("object-fit:cover;scale:-1 1;")
+        inline_css(&store, n),
+        "object-fit:cover;scale:-1 1;"
     );
 
     // 1. Events-only word change (Word 0) must skip attr/CSS writes with 0 allocations.
@@ -154,7 +161,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
         tx.commit_into(&mut changes);
     }
     renderer.commit(&store, &changes).unwrap();
-    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:contain;scale:none;"));
+    assert_eq!(inline_css(&store, n), "object-fit:contain;scale:none;");
 
     // 4. Setting `ImageSampling::Nearest` emits `image-rendering:pixelated;`; other modes omit it.
     {
@@ -165,8 +172,8 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     }
     renderer.commit(&store, &changes).unwrap();
     assert_eq!(
-        renderer.plugin_inline_css(n),
-        Some("object-fit:contain;scale:none;image-rendering:pixelated;")
+        inline_css(&store, n),
+        "object-fit:contain;scale:none;image-rendering:pixelated;"
     );
     {
         let mut tx = store.tx();
@@ -175,7 +182,7 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
         tx.commit_into(&mut changes);
     }
     renderer.commit(&store, &changes).unwrap();
-    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:contain;scale:none;"));
+    assert_eq!(inline_css(&store, n), "object-fit:contain;scale:none;");
 }
 
 #[test]
@@ -192,7 +199,7 @@ fn auto_mirror_is_left_to_the_host_and_session_changes_stay_zero_alloc() {
     };
     let mut renderer = WebStoreRenderer::new().with_table_system(CameraWebSystem::new());
     renderer.commit(&store, &changes).unwrap();
-    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:cover;"), "auto never writes scale");
+    assert_eq!(inline_css(&store, n), "object-fit:cover;", "auto never writes scale");
     let attrs = renderer.plugin_attrs(n);
     assert!(attrs.iter().any(|(k, v)| k == MIRROR_ATTR && v == "auto"), "{attrs:?}");
     assert!(attrs.iter().any(|(k, v)| k == SESSION_ATTR && v == "3"), "{attrs:?}");
@@ -206,7 +213,7 @@ fn auto_mirror_is_left_to_the_host_and_session_changes_stay_zero_alloc() {
     let (res, allocs) = count_allocs(|| renderer.commit(&store, &changes));
     res.unwrap();
     assert_eq!(allocs, 0, "auto-mirror session switch must allocate 0 bytes");
-    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:cover;"));
+    assert_eq!(inline_css(&store, n), "object-fit:cover;");
 }
 
 #[test]

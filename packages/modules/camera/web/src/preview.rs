@@ -168,11 +168,6 @@ impl WebTableSystem for CameraWebSystem {
                 "data-nv-camera-orientation",
                 row.orientation_lock().as_str(),
             );
-            ctx.set_inline_css(
-                node,
-                preview_inline_css(row.fit(), row.mirror(), row.sampling())
-                    .to_owned(),
-            );
         }
         ctx.request_connected_sync(node);
     }

@@ -6,8 +6,7 @@ use nativeview_store::{EventBatchBuf, NodeId, TableSlot};
 
 use crate::table_system::WebStoreRenderer;
 use super::registry::{
-    DenseNodeSlotStore, NodeSlotAttrs, NodeSlotInlineCss, OwnedAttr, OwnedInlineCss,
-    WebTableRegistry,
+    DenseNodeSlotStore, NodeSlotAttrs, OwnedAttr, WebTableRegistry,
 };
 
 /// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
@@ -231,29 +230,6 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
-    #[inline]
-    fn restore_or_remove_inline_css(&mut self, node: NodeId, removed_seq: u64) {
-        match self.slot_data.find_latest_other_inline_css(node, self.current_slot) {
-            Some((_, max_seq)) if max_seq > removed_seq => {}
-            Some((fallback, _)) => {
-                #[cfg(target_arch = "wasm32")]
-                if let Some(el) = self.live_element {
-                    let _ = el.set_attribute("data-nv-mod-style", &fallback);
-                }
-                self.slot_data.entry_mut(node).effective_inline_css = Some(fallback);
-            }
-            None => {
-                if let Some(d) = self.slot_data.get_mut(node) {
-                    d.effective_inline_css = None;
-                }
-                #[cfg(target_arch = "wasm32")]
-                if let Some(el) = self.live_element {
-                    let _ = el.remove_attribute("data-nv-mod-style");
-                }
-            }
-        }
-    }
-
     pub fn set_attr(&mut self, node: NodeId, name: &str, value: &str) {
         // Short-circuit unchanged steady-state writes ONLY for NV-owned `data-*` attributes on
         // non-retagged elements when this slot already holds the newest `OwnedAttr::seq` for
@@ -377,29 +353,6 @@ impl<'a> WebSystemCommitCtx<'a> {
         }
     }
 
-    pub fn set_inline_css(&mut self, node: NodeId, css: String) {
-        if css.is_empty() {
-            let Some(removed) = self.slot_data.remove_inline_css(node, self.current_slot) else {
-                return;
-            };
-            self.restore_or_remove_inline_css(node, removed.seq);
-        } else {
-            let seq = self.next_seq();
-            #[cfg(target_arch = "wasm32")]
-            if let Some(el) = self.live_element {
-                let _ = el.set_attribute("data-nv-mod-style", &css);
-            }
-            let d = self.slot_data.entry_mut(node);
-            let owned_css = OwnedInlineCss { css: css.clone(), seq };
-            if let Some(e) = d.inline_css.iter_mut().find(|e| e.slot == self.current_slot) {
-                e.css = owned_css;
-            } else {
-                d.inline_css.push(NodeSlotInlineCss { slot: self.current_slot, css: owned_css });
-            }
-            d.effective_inline_css = Some(css);
-        }
-    }
-
     /// Queues [`super::WebTableSystem::sync_connected`] for `node` (current slot), run in Step 6
     /// once child reconciliation has connected and placed every element (a Step-5 move would
     /// otherwise evict state applied earlier, e.g. `:modal`). Duplicate requests coalesce at
@@ -455,8 +408,8 @@ impl<'a> WebSystemCommitCtx<'a> {
         self.registry.resolve_tag(store, node).0
     }
 
-    /// Automatic cleanup when `current_slot` detaches from `node`: clears all attrs, `inner_html`,
-    /// and `inline_css` owned by `current_slot` and restores any values still owned by other slots.
+    /// Automatic cleanup when `current_slot` detaches from `node`: clears all attrs and
+    /// `inner_html` owned by `current_slot` and restores any values still owned by other slots.
     pub(crate) fn cleanup_current_slot(&mut self, node: NodeId) {
         if let Some(owned) = self.slot_data.remove_attrs(node, self.current_slot) {
             for attr in owned {
@@ -464,9 +417,6 @@ impl<'a> WebSystemCommitCtx<'a> {
             }
         }
         self.clear_inner_html(node);
-        if let Some(removed) = self.slot_data.remove_inline_css(node, self.current_slot) {
-            self.restore_or_remove_inline_css(node, removed.seq);
-        }
     }
 }
 
@@ -492,7 +442,7 @@ impl RetagElementSink for web_sys::Element {
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl crate::table_system::WebStoreRenderer {
-    /// Replays authoritative resolved plugin mirrors (`attrs`, `inline_css`, `inner_html`) onto
+    /// Replays authoritative resolved plugin mirrors (`attrs`, `inner_html`) onto
     /// freshly retagged DOM elements without disturbing `write_seq` or per-slot ownership.
     /// Effective values whose winning write has `seq > written_after` were written by this
     /// commit's Steps 1-2 straight onto the (already fresh) live element and are skipped.
@@ -513,12 +463,6 @@ impl crate::table_system::WebStoreRenderer {
                 if d.latest_attr_seq(k) <= written_after {
                     el.set_attr(k, v);
                 }
-            }
-            if let Some(css) = d.effective_inline_css.as_deref()
-                && !css.is_empty()
-                && d.latest_inline_css_seq() <= written_after
-            {
-                el.set_attr("data-nv-mod-style", css);
             }
             if let Some((html, _, seq)) = d.inner_html.as_ref()
                 && *seq <= written_after

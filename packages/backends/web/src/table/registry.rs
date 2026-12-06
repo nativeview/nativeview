@@ -469,18 +469,14 @@ impl WebTableRegistry {
 }
 
 pub(crate) struct OwnedAttr { pub(crate) name: String, pub(crate) value: String, pub(crate) seq: u64 }
-pub(crate) struct OwnedInlineCss { pub(crate) css: String, pub(crate) seq: u64 }
 pub(crate) struct NodeSlotAttrs { pub(crate) slot: TableSlot, pub(crate) attrs: Vec<OwnedAttr> }
-pub(crate) struct NodeSlotInlineCss { pub(crate) slot: TableSlot, pub(crate) css: OwnedInlineCss }
 
 #[derive(Default)]
 pub(crate) struct NodeSlotData {
     pub(crate) owner: NodeId,
     pub(crate) effective_attrs: Vec<(String, String)>,
     pub(crate) inner_html: Option<(String, TableSlot, u64)>,
-    pub(crate) effective_inline_css: Option<String>,
     pub(crate) attrs: Vec<NodeSlotAttrs>,
-    pub(crate) inline_css: Vec<NodeSlotInlineCss>,
 }
 
 impl NodeSlotData {
@@ -489,9 +485,7 @@ impl NodeSlotData {
         self.owner = owner;
         self.effective_attrs.clear();
         self.inner_html = None;
-        self.effective_inline_css = None;
         self.attrs.clear();
-        self.inline_css.clear();
     }
 
     #[inline]
@@ -515,12 +509,6 @@ impl NodeSlotData {
     #[inline]
     pub(crate) fn latest_attr_seq(&self, name: &str) -> u64 {
         self.attrs.iter().flat_map(|e| e.attrs.iter().filter(|a| a.name == name)).map(|a| a.seq).max().unwrap_or(0)
-    }
-
-    #[cfg(any(target_arch = "wasm32", test))]
-    #[inline]
-    pub(crate) fn latest_inline_css_seq(&self) -> u64 {
-        self.inline_css.iter().map(|e| e.css.seq).max().unwrap_or(0)
     }
 }
 
@@ -559,8 +547,6 @@ impl DenseNodeSlotStore {
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub(crate) fn has_inner_html_owner(&self, node: NodeId) -> bool { self.get(node).is_some_and(|d| d.inner_html.is_some()) }
-    #[inline]
-    pub(crate) fn effective_inline_css(&self, node: NodeId) -> Option<&str> { self.get(node).and_then(|d| d.effective_inline_css.as_deref()) }
 
     #[inline]
     pub(crate) fn entry_mut(&mut self, node: NodeId) -> &mut NodeSlotData {
@@ -614,22 +600,10 @@ impl DenseNodeSlotStore {
     }
 
     #[inline]
-    pub(crate) fn remove_inline_css(&mut self, node: NodeId, slot: TableSlot) -> Option<OwnedInlineCss> {
-        let d = self.get_mut(node)?;
-        Some(d.inline_css.swap_remove(d.inline_css.iter().position(|e| e.slot == slot)?).css)
-    }
-
-    #[inline]
     pub(crate) fn find_latest_other_attr(&self, node: NodeId, cur: TableSlot, name: &str) -> Option<(String, u64)> {
         self.get(node)?.attrs.iter().filter(|e| e.slot != cur)
             .filter_map(|e| e.attrs.iter().find(|a| a.name == name))
             .max_by_key(|a| a.seq).map(|a| (a.value.clone(), a.seq))
-    }
-
-    #[inline]
-    pub(crate) fn find_latest_other_inline_css(&self, node: NodeId, cur: TableSlot) -> Option<(String, u64)> {
-        self.get(node)?.inline_css.iter().filter(|e| e.slot != cur && !e.css.css.is_empty())
-            .max_by_key(|e| e.css.seq).map(|e| (e.css.css.clone(), e.css.seq))
     }
 
     #[cfg(test)]
