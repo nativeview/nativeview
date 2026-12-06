@@ -170,9 +170,10 @@ void test_scene_graph_pixels_and_retention() {
 }
 
 void test_qml_api_modules_hot_reload_and_state() {
+  // Declared before the harness: the item emits `sceneChanged` while the harness tears down.
+  int loaded_signals = 0, path_signals = 0, scene_signals = 0;
   QuickHarness q;
   ProbeItem& item = *q.item;
-  int loaded_signals = 0, path_signals = 0, scene_signals = 0;
   QObject::connect(&item, &NvQtQuickItem::appLoadedChanged, [&] { ++loaded_signals; });
   QObject::connect(&item, &NvQtQuickItem::dylibPathChanged, [&] { ++path_signals; });
   QObject::connect(&item, &NvQtQuickItem::sceneChanged, [&] { ++scene_signals; });

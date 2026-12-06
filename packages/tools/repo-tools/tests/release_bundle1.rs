@@ -10,12 +10,11 @@ use common::{get, nv_repo, put, repo_root, run_cmd, script, tmp, Run};
 use nativeview_repo_tools::util::sha256_hex;
 use regex::Regex;
 
-const CNV_ABI_HEADERS: [&str; 5] = [
+const CNV_ABI_HEADERS: [&str; 4] = [
     "nv_abi.generated.h",
     "nv_tables.generated.h",
     "nv_runtime_abi.generated.h",
     "nv_wire_c11.generated.h",
-    "nv_app_scene_policy.generated.h",
 ];
 
 const WAVE1_SWIFT_PRODUCTS: [&str; 33] = [

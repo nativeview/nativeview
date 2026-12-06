@@ -7,7 +7,7 @@ use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
 nativeview_abi::nv_policy! {
     /// Multi-surface flyout geometry, tray debounce, and tray icon caps (`nativeview_app_scene::policy`).
-    pub policy APP_SCENE_POLICY = "app-scene" in PolicyHome::Core, consumers [
+    pub policy APP_SCENE_POLICY = "app-scene" in PolicyHome::Module("app-scene"), consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/app-scene/cxx/include/" },
     ];
     /// Minimum gap in logical pixels between an anchored flyout and display work-area edges.

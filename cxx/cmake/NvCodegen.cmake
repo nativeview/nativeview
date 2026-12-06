@@ -57,7 +57,6 @@ function(nv_ensure_abi_codegen)
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_tables.generated.h"
-      "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_app_scene_policy.generated.h"
       "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_scene_facts.generated.hpp"
     )
     set(_nv_missing_prebuilt)
@@ -134,7 +133,7 @@ function(nv_ensure_abi_codegen)
     "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/CameraHybridSpec.generated.hpp"
     "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/CameraHybridWire.generated.h"
     "${_nv_repo_root}/packages/modules/camera/cxx/include/nv/camera/nv_camera_policy.generated.h"
-    "${_nv_repo_root}/packages/core/host-cxx/include/nv/generated/nv_app_scene_policy.generated.h"
+    "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/nv_app_scene_policy.generated.h"
     "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridAbi.generated.h"
     "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridSpec.generated.hpp"
     "${_nv_repo_root}/packages/modules/app-scene/cxx/include/nv/app_scene/AppSceneHybridWire.generated.h"

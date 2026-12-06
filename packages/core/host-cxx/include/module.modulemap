@@ -7,6 +7,5 @@ module CNvAbi [system] {
     header "nv/generated/nv_tables.generated.h"
     header "nv/generated/nv_runtime_abi.generated.h"
     header "nv/generated/nv_wire_c11.generated.h"
-    header "nv/generated/nv_app_scene_policy.generated.h"
     export *
 }

@@ -7,7 +7,6 @@ pub const CNV_ABI_HEADERS: &[&str] = &[
     "nv_tables.generated.h",
     "nv_runtime_abi.generated.h",
     "nv_wire_c11.generated.h",
-    "nv_app_scene_policy.generated.h",
 ];
 
 /// The 33 Wave 1 library products (docs/design/release-pipeline.md §7.2), in product order.

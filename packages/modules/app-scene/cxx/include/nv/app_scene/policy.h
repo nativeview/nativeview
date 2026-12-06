@@ -5,15 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(__clang__) && defined(__has_feature) && defined(__has_include)
-#if __has_feature(modules) && !__has_include(<nv/generated/nv_app_scene_policy.generated.h>)
-#pragma clang module import CNvAbi
-#else
-#include <nv/generated/nv_app_scene_policy.generated.h>
-#endif
-#else
-#include <nv/generated/nv_app_scene_policy.generated.h>
-#endif
+#include "nv_app_scene_policy.generated.h"
 #include "nv_app_scene_surface_policy.generated.h"
 
 static inline uint32_t nv_app_scene_flyout_screen_margin_px(void) {

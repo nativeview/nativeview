@@ -380,12 +380,11 @@ Add a workspace invariant in `packages/tools/arch-invariants` asserting:
 Because SwiftPM resolves one root `Package.swift` per Git repository tag (while the monorepo holds 22 per-module `Package.swift` files with relative `.package(path: "../../...")` references), Stage 4c materializes a clean release tree into `github.com/nativeview/nativeview-swift` and tags it `0.1.0`:
 
 - **Single `module CNvAbi` ownership (zero duplicate-module collision):**
-  - `Sources/CNvAbi/include/` in the SwiftPM mirror is the **sole** definition of `module CNvAbi`, exporting **all 5** materialized ABI headers via one `module.modulemap`:
+  - `Sources/CNvAbi/include/` in the SwiftPM mirror is the **sole** definition of `module CNvAbi`, exporting **all 4** materialized ABI headers via one `module.modulemap`:
     1. `nv_abi.generated.h`
     2. `nv_tables.generated.h`
     3. `nv_runtime_abi.generated.h`
     4. `nv_wire_c11.generated.h`
-    5. `nv_app_scene_policy.generated.h`
   - `NvRuntime.xcframework.zip` ships **only the static `libnv_runtime.a` slices** (zero embedded `CNvAbi` `module.modulemap` inside `.xcframework` slices), guaranteeing SwiftPM never hits a `redefinition of module 'CNvAbi'` compiler error.
 - **Root `Package.swift` (`// swift-tools-version: 6.0`):**
   - **`platforms: [.iOS(.v16), .macOS(.v13)]`** — strictly matching the exact slices built into `NvRuntime.xcframework.zip` (`ios-arm64`, `ios-arm64_x86_64-simulator`, `macos-arm64_x86_64`). Tier-3 platforms (tvOS, watchOS, visionOS) remain available via `nv xcframework` and defer to Wave 2 once Tier-3 slices are added to the release matrix.
@@ -409,7 +408,7 @@ Because SwiftPM resolves one root `Package.swift` per Git repository tag (while 
 | Layer | Product Name | Monorepo Source | Notes |
 |---|---|---|---|
 | **Binary (1)** | `NvRuntime` | GitHub Release `NvRuntime.xcframework.zip` | Static `libnv_runtime.a` slices (`ios-arm64`, `ios-sim` universal, `macos` universal; zero conflicting modulemap) |
-| **Core & Backends (5)** | `CNvAbi` | `packages/core/host-swift` + all 5 materialized ABI headers | Sole `module CNvAbi` definition |
+| **Core & Backends (5)** | `CNvAbi` | `packages/core/host-swift` + all 4 materialized ABI headers | Sole `module CNvAbi` definition |
 | | `NativeViewHost` | `packages/core/host-swift` | Pure Swift `SceneReader`, `XXH64`, `NvBinValue`, `WireCodec` |
 | | `NativeViewHostAbi` | `packages/core/host-swift` | `NvRuntime` FFI wrappers, `WindowManagerHost`, `DirectHybridHost` (depends on `CNvAbi` + `NvRuntime`) |
 | | `NativeViewAppleCore` | `packages/backends/apple` | ARC ObjC CoreText, Frame-0, shared Apple surface core |
@@ -710,7 +709,7 @@ flowchart LR
   - **Source-side Apple fixes required right after flag-day:**
     1. `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/internal.h`: remove the `#include "../../../..."` relative fallback and include `<nv/camera/nv_camera_policy.generated.h>` unconditionally (staged by `CameraHybridAbi` in `cargo repo release swift-mirror`).
     2. `packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple/*.swift`: add `@available(iOS 17, macOS 14, *)` guards on iOS 17 / macOS 14 WidgetKit APIs so the unified SwiftPM mirror builds cleanly under `platforms: [.iOS(.v16), .macOS(.v13)]`.
-  - `cargo repo release swift-mirror` (`packages/tools/repo-tools/src/release/swift_mirror/`): generates the unified root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`, 33 library products + 1 `.binaryTarget`), places all 5 materialized ABI headers + single `module.modulemap` in `Sources/CNvAbi/include/`, fails loudly if any required Wave 1 target or dependency is missing, and copies Wave 1 Apple/SwiftUI/module sources + materialized `*.generated.{swift,h}` into a clean staging directory.
+  - `cargo repo release swift-mirror` (`packages/tools/repo-tools/src/release/swift_mirror/`): generates the unified root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`, 33 library products + 1 `.binaryTarget`), places all 4 materialized ABI headers + single `module.modulemap` in `Sources/CNvAbi/include/`, fails loudly if any required Wave 1 target or dependency is missing, and copies Wave 1 Apple/SwiftUI/module sources + materialized `*.generated.{swift,h}` into a clean staging directory.
   - `build-logic/` *(new)* & `gradle/publish-settings.gradle.kts` *(new)*: unified Gradle multi-project publish root applying `com.vanniktech.maven.publish` (`0.35.0`, Gradle 8.13 `-c` compatible) with `publishToMavenCentral(automaticRelease = true)` and `signAllPublications()`.
   - All 33 publishable `build.gradle.kts` files (including `packages/packs/standard-android/build.gradle.kts` trimming L1 `canvas-{android,compose}` while retaining M5/M6 `media-fit`, `image`, `text-input`, and Compose leaves): migrate `group = "io.github.nativeview"`, rename `camera` artifact to `nativeview-camera-android`, add `group` to `tv`, add `nativeview-android-runtime` AAR packaging 4-ABI `libnv_android_shell.so`, and configure `nativeview-widgets-android` to build/bundle its own 4-ABI `libnv_widgets_jni.so` via `externalNativeBuild`.
 - **Verification:**
