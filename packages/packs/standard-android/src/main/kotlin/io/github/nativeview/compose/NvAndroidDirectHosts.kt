@@ -35,7 +35,7 @@ class NvAndroidDirectHosts(
     )
     val secureStore = AndroidSecureStoreHost(context)
     val systemEnv = AndroidSystemEnvHost(context)
-    val haptics = AndroidHapticsHost(context)
+    val haptics = AndroidHapticsHost(context, activity)
 
     private val regs = ArrayList<AutoCloseable>(6)
 
@@ -69,10 +69,18 @@ class NvAndroidDirectHosts(
         systemEnv.onConfigurationChanged(newConfig, targetToken)
     }
 
+    internal fun bindActivity(activity: ComponentActivity, picker: ActivityDocumentPickerDelegate?) {
+        filesystem.attachPicker(picker)
+        appScene.attachActivity(activity)
+        haptics.attachActivity(activity)
+    }
+
     override fun close() {
         appScene.close()
         systemEnv.detachEventSink()
         filesystem.attachPicker(null)
+        haptics.attachPerformer(null)
+        haptics.attachActivity(null)
         for (i in regs.lastIndex downTo 0) regs[i].close()
         regs.clear()
     }
@@ -128,8 +136,7 @@ class NvAndroidDirectHosts(
                 activeActivities.remove(activity)
                 activeActivities.add(activity)
                 activityPickers[activity] = picker
-                hosts.filesystem.attachPicker(picker)
-                hosts.appScene.attachActivity(activity)
+                hosts.bindActivity(activity, picker)
             }
             if (newlyCreated) {
                 try {
@@ -152,8 +159,7 @@ class NvAndroidDirectHosts(
                 val current = sharedHosts ?: return
                 val fallback = activeActivities.lastOrNull()
                 if (fallback != null) {
-                    current.filesystem.attachPicker(activityPickers[fallback])
-                    current.appScene.attachActivity(fallback)
+                    current.bindActivity(fallback, activityPickers[fallback])
                     hostsToClose = null
                 } else {
                     sharedHosts = null
@@ -164,14 +170,9 @@ class NvAndroidDirectHosts(
             hostsToClose?.close()
         }
 
-        fun createAndRegister(activity: ComponentActivity): NvAndroidDirectHosts {
-            val hosts = NvAndroidDirectHosts(activity, activity)
-            try {
-                hosts.register()
-            } catch (_: UnsatisfiedLinkError) {
-                // Unit/Robolectric environments without native `libnv_android_shell.so` stay runnable.
+        fun createAndRegister(activity: ComponentActivity): NvAndroidDirectHosts =
+            NvAndroidDirectHosts(activity, activity).also {
+                try { it.register() } catch (_: UnsatisfiedLinkError) {}
             }
-            return hosts
-        }
     }
 }

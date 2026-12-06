@@ -35,6 +35,7 @@ if (gradle.parent == null) {
     includeBuild("../../modules/gauge/android") { name = "nativeview-gauge-android" }
     includeBuild("../../modules/gauge/compose") { name = "nativeview-gauge-compose" }
     includeBuild("../../modules/haptics/android") { name = "nativeview-haptics-android" }
+    includeBuild("../../modules/haptics/compose") { name = "nativeview-haptics-compose" }
     includeBuild("../../modules/image/android") { name = "nativeview-image-android" }
     includeBuild("../../modules/image/compose") { name = "nativeview-image-compose" }
     includeBuild("../../modules/linking/android") { name = "nativeview-linking-android" }

@@ -54,6 +54,7 @@ val wave1Artifacts = linkedMapOf(
     "nativeview-gauge-android" to "packages/modules/gauge/android",
     "nativeview-gauge-compose" to "packages/modules/gauge/compose",
     "nativeview-haptics-android" to "packages/modules/haptics/android",
+    "nativeview-haptics-compose" to "packages/modules/haptics/compose",
     "nativeview-image-android" to "packages/modules/image/android",
     "nativeview-image-compose" to "packages/modules/image/compose",
     "nativeview-linking-android" to "packages/modules/linking/android",

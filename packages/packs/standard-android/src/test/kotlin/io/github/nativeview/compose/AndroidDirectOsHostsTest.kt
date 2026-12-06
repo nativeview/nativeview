@@ -12,16 +12,23 @@ import android.os.LocaleList
 import android.os.Vibrator
 import android.provider.Settings
 import android.text.format.DateFormat
+import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.clipboard.AndroidClipboardHost
 import io.github.nativeview.filesystem.AndroidFilesystemHost
 import io.github.nativeview.filesystem.DocumentPickerDelegate
 import io.github.nativeview.haptics.AndroidHapticsHost
+import io.github.nativeview.haptics.compose.composeHapticPerformer
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.FileFilter
 import io.github.nativeview.hybrid.FilePickerOptions
+import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.ImpactStyle
+import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.NotificationHaptic
 import io.github.nativeview.hybrid.RawColorScheme
@@ -499,9 +506,13 @@ class AndroidDirectOsHostsTest {
         val shadowVibrator = shadowOf(vibrator)
 
         shadowVibrator.setHasVibrator(true)
+        host.prepare(0L, HapticStyle.ImpactMedium)
         host.impact(0L, ImpactStyle.Medium)
         host.notification(0L, NotificationHaptic.Success)
         host.selection(0L)
+        host.interaction(0L, InteractionHaptic.ToggleOn)
+        host.interaction(0L, InteractionHaptic.ToggleOff)
+        host.interaction(0L, InteractionHaptic.LongPress)
         assertTrue("expected Robolectric vibrator to be triggered", shadowVibrator.isVibrating || Build.VERSION.SDK_INT >= 29)
 
         shadowVibrator.setHasVibrator(false)
@@ -511,6 +522,121 @@ class AndroidDirectOsHostsTest {
         } catch (e: WireCodec.DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
+        try {
+            host.prepare(0L, HapticStyle.Selection)
+            fail("expected UNSUPPORTED on prepare when device has no view or vibrator")
+        } catch (e: WireCodec.DirectException) {
+            assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
+        }
+    }
+
+    @Test
+    fun hapticsHostUsesViewPerformHapticFeedbackOnApi34AndComposePerformer() {
+        val recordedConstants = ArrayList<Int>()
+        val probeView = object : View(app) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                recordedConstants.add(feedbackConstant)
+                return true
+            }
+        }
+        val host = AndroidHapticsHost(app)
+        host.attachView(42L, probeView)
+
+        host.selection(42L)
+        host.impact(42L, ImpactStyle.Light)
+        host.impact(42L, ImpactStyle.Soft)
+        host.impact(42L, ImpactStyle.Medium)
+        host.impact(42L, ImpactStyle.Heavy)
+        host.impact(42L, ImpactStyle.Rigid)
+        host.notification(42L, NotificationHaptic.Success)
+        host.notification(42L, NotificationHaptic.Warning)
+        host.notification(42L, NotificationHaptic.Error)
+        host.interaction(42L, InteractionHaptic.ToggleOn)
+        host.interaction(42L, InteractionHaptic.ToggleOff)
+        host.interaction(42L, InteractionHaptic.LongPress)
+        host.prepare(42L, HapticStyle.ToggleOn)
+
+        assertEquals(
+            listOf(
+                AndroidHapticsHost.HAPTIC_SEGMENT_TICK,
+                HapticFeedbackConstants.KEYBOARD_TAP,
+                HapticFeedbackConstants.KEYBOARD_TAP,
+                HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.LONG_PRESS,
+                HapticFeedbackConstants.LONG_PRESS,
+                AndroidHapticsHost.HAPTIC_CONFIRM,
+                AndroidHapticsHost.HAPTIC_REJECT,
+                AndroidHapticsHost.HAPTIC_REJECT,
+                AndroidHapticsHost.HAPTIC_TOGGLE_ON,
+                AndroidHapticsHost.HAPTIC_TOGGLE_OFF,
+                HapticFeedbackConstants.LONG_PRESS,
+            ),
+            recordedConstants,
+        )
+
+        // Compose `HapticFeedback` bridge takes priority when attached.
+        val composeTypes = ArrayList<HapticFeedbackType>()
+        val fakeCompose = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                composeTypes.add(hapticFeedbackType)
+            }
+        }
+        host.attachPerformer(composeHapticPerformer(fakeCompose))
+        host.selection(42L)
+        host.interaction(42L, InteractionHaptic.ToggleOn)
+        host.interaction(42L, InteractionHaptic.ToggleOff)
+        host.interaction(42L, InteractionHaptic.LongPress)
+        host.notification(42L, NotificationHaptic.Success)
+        host.notification(42L, NotificationHaptic.Error)
+        assertEquals(
+            listOf(
+                HapticFeedbackType.SegmentTick,
+                HapticFeedbackType.ToggleOn,
+                HapticFeedbackType.ToggleOff,
+                HapticFeedbackType.LongPress,
+                HapticFeedbackType.Confirm,
+                HapticFeedbackType.Reject,
+            ),
+            composeTypes,
+        )
+        host.attachPerformer(null)
+        host.detachView(42L)
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun hapticsHostFallsBackCleanlyOnApi29ForToggleSegmentAndNotification() {
+        val recordedConstants = ArrayList<Int>()
+        val probeView = object : View(app) {
+            override fun performHapticFeedback(feedbackConstant: Int): Boolean {
+                recordedConstants.add(feedbackConstant)
+                return true
+            }
+        }
+        @Suppress("DEPRECATION")
+        val vibrator = app.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        shadowOf(vibrator).setHasVibrator(true)
+
+        val host = AndroidHapticsHost(app)
+        host.attachView(7L, probeView)
+        host.selection(7L)
+        host.interaction(7L, InteractionHaptic.ToggleOn)
+        host.interaction(7L, InteractionHaptic.ToggleOff)
+        host.interaction(7L, InteractionHaptic.LongPress)
+        // Notifications fall back to Vibrator on API < 30 because CONFIRM/REJECT didn't exist yet.
+        host.notification(7L, NotificationHaptic.Success)
+        host.notification(7L, NotificationHaptic.Warning)
+        host.notification(7L, NotificationHaptic.Error)
+
+        assertEquals(
+            listOf(
+                HapticFeedbackConstants.CLOCK_TICK,
+                HapticFeedbackConstants.VIRTUAL_KEY,
+                HapticFeedbackConstants.CLOCK_TICK,
+                HapticFeedbackConstants.LONG_PRESS,
+            ),
+            recordedConstants,
+        )
     }
 
     @Test

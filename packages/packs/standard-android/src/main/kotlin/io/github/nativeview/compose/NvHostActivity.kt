@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import io.github.nativeview.haptics.compose.BindComposeHaptics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import java.util.concurrent.Executor
@@ -57,6 +58,7 @@ open class NvHostActivity : ComponentActivity() {
             ),
         )
         setContent {
+            BindComposeHaptics(directHosts?.hosts?.haptics)
             Box(Modifier.fillMaxSize()) {
                 NvSurface(c, Modifier.fillMaxSize())
                 c.error?.let { BasicText(it, Modifier.padding(20.dp), style = TextStyle(color = Color.White)) }
