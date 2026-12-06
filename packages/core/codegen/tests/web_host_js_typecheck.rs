@@ -43,18 +43,23 @@ fn every_web_host_module_type_checks_against_its_generated_interface() {
     let mut hosts = 0;
     for module in std::fs::read_dir(root.join("packages/modules")).expect("read modules").flatten() {
         let js_dir = module.path().join("web/js");
-        let Ok(entries) = std::fs::read_dir(&js_dir) else { continue };
+        if !js_dir.join("host.js").is_file() {
+            continue;
+        }
+        hosts += 1;
         let cap = module.file_name().to_string_lossy().into_owned();
-        for entry in entries.flatten() {
+        // `host.js` plus the extra host modules it imports (`files = [..]`).
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(&js_dir).expect("read web/js").flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name != "host.js" {
+            if !name.ends_with(".js") {
                 continue;
             }
-            hosts += 1;
             let src = std::fs::read_to_string(entry.path()).expect("read host js");
             assert!(src.starts_with("// @ts-check"), "{cap}/web/js/{name} must start with `// @ts-check`");
-            stage_module(&dir, &cap, &module.path(), &name, &src);
+            files.push((name, src));
         }
+        stage_module(&dir, &cap, &module.path(), &files);
     }
     assert!(hosts >= 1, "expected at least the clipboard web host");
     std::fs::write(dir.join("tsconfig.json"), TSCONFIG).expect("write tsconfig");
@@ -91,9 +96,9 @@ fn every_web_host_module_passes_its_node_tests() {
     );
 }
 
-/// `<dir>/<cap>/js/<host>.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the
-/// module's `web/js` + `web/ts` layout the host's JSDoc imports resolve against.
-fn stage_module(dir: &Path, cap: &str, module: &Path, host: &str, src: &str) {
+/// `<dir>/<cap>/js/*.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the
+/// module's `web/js` + `web/ts` layout the host's imports and JSDoc imports resolve against.
+fn stage_module(dir: &Path, cap: &str, module: &Path, files: &[(String, String)]) {
     let spec_src = std::fs::read_to_string(module.join("src/spec.rs"))
         .unwrap_or_else(|e| panic!("{cap}: web host without src/spec.rs: {e}"));
     let spec = parse_hybrid_rust_spec(&spec_src).unwrap_or_else(|e| panic!("{cap}: parse spec: {e}"));
@@ -101,5 +106,7 @@ fn stage_module(dir: &Path, cap: &str, module: &Path, host: &str, src: &str) {
     let out = dir.join(cap);
     std::fs::create_dir_all(out.join("js")).expect("create js dir");
     ts.write_to_dir(&out.join("ts")).expect("write generated TS");
-    std::fs::write(out.join("js").join(host), src).expect("write host js");
+    for (name, src) in files {
+        std::fs::write(out.join("js").join(name), src).expect("write host js");
+    }
 }

@@ -91,6 +91,8 @@ class WebCameraHost {
     this.previews = new Previews(config, (id) => this.sessions.get(id));
     /** @type {Array<() => void>} */
     this.cleanups = [];
+    /** Thrown for every unknown or foreign session: built once (an `Error` captures a stack, ~4 µs). */
+    this.noSession = status.fail(status.NotFound, 'no such camera session');
     this.acquireCtx = {
       status,
       /** @param {Session} s */
@@ -150,9 +152,7 @@ class WebCameraHost {
    */
   owned(surface, sessionId) {
     const s = this.sessions.get(sessionId);
-    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) {
-      throw this.status.fail(this.status.NotFound, `no camera session ${sessionId}`);
-    }
+    if (!s || (surface !== 0n && s.owner !== 0n && s.owner !== surface)) throw this.noSession;
     return s;
   }
 

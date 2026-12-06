@@ -275,7 +275,7 @@ mod suite {
         let open = |surface: SurfaceToken| {
             let sid = Arc::new(std::sync::Mutex::new(None));
             let slot = Arc::clone(&sid);
-            let _ = cam_client.open_session(surface, CameraSessionConfig::default(), Box::new(move |r| *slot.lock().unwrap() = Some(r)));
+            let _ = CameraAsyncBackend::open_session(&cam_client, surface, CameraSessionConfig::default(), Box::new(move |r| *slot.lock().unwrap() = Some(r)));
             let opened = sid.lock().unwrap().take();
             opened.expect("in-memory open completes inline").expect("open")
         };
