@@ -142,7 +142,9 @@ if expected_version:
             sys.stderr.write(f"  - {name}: {ver}\n")
         sys.exit(1)
 
-# Build DAG over normal & build dependencies between publishable workspace crates.
+# Build DAG over the dependencies `cargo publish` resolves against crates.io: normal, build, and
+# dev-dependencies that carry a version requirement. Cargo strips path-only dev-dependencies
+# (req `*`) from the published manifest, but keeps versioned ones, so those must be published first.
 in_degree = {name: 0 for name in publishable}
 dependents = collections.defaultdict(set)
 closure_violations = []
@@ -151,7 +153,7 @@ for name, pkg in publishable.items():
     seen_deps = set()
     for dep in pkg.get("dependencies", []):
         kind = dep.get("kind")
-        if kind == "dev":
+        if kind == "dev" and dep.get("req", "*") == "*":
             continue
         dep_name = dep["name"]
         if dep_name == name:
