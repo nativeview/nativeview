@@ -3,9 +3,9 @@
 library;
 
 export 'src/camera_hybrid.generated.dart';
-export 'src/camera_platform_adapter.dart';
-export 'src/camera_preview_node.dart';
-export 'src/dart_camera_host.dart';
-export 'src/in_memory_camera_adapter.dart';
+export 'src/platform_adapter.dart';
+export 'src/preview_node.dart';
+export 'src/host.dart';
+export 'src/in_memory_adapter.dart';
 export 'src/nv_camera_policy.generated.dart';
 export 'src/nv_camera_tables.generated.dart';

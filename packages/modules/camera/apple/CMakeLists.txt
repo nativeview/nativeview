@@ -19,7 +19,7 @@ target_link_libraries(nv_camera_apple PUBLIC nv::camera_apple_core)
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   add_executable(nv_apple_camera_test
-    tests/apple_camera_test.mm
+    tests/host.mm
     "${NV_APPLE_BACKEND_DIR}/NvAppleValueBridge.mm"
   )
   set_target_properties(nv_apple_camera_test PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)

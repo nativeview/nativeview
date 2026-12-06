@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <nv/camera/CameraHybridWire.generated.h>
-#include <nv_camera_apple_core.h>
+#include <nv/camera/apple/core.h>
 
 namespace {
 struct NvFlutterCallbackBox;

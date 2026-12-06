@@ -1,7 +1,7 @@
 #pragma once
 
 #import "NvAppleTablePlugin.h"
-#include "nv_camera_apple_core.h"
+#include "nv/camera/apple/core.h"
 
 #include <nv/host/bound_table.hpp>
 

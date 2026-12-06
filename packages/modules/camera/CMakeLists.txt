@@ -8,20 +8,20 @@ nv_define_cxx_abi_target(NAME camera)
 get_property(_nv_cam_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
 if(APPLE AND "OBJC" IN_LIST _nv_cam_langs AND NOT TARGET nv_camera_apple_core)
   add_library(nv_camera_apple_core STATIC EXCLUDE_FROM_ALL
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_ops.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_continuity.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_effects.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_discovery.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_format.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_session.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_controls.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_preview.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_photo.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_photo_exif.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_snapshot.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_recorder.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_recorder_api.m
-    apple/Sources/NativeViewCameraAppleCore/nv_camera_apple_frame.m
+    apple/Sources/NativeViewCameraAppleCore/ops.m
+    apple/Sources/NativeViewCameraAppleCore/continuity.m
+    apple/Sources/NativeViewCameraAppleCore/effects.m
+    apple/Sources/NativeViewCameraAppleCore/discovery.m
+    apple/Sources/NativeViewCameraAppleCore/format.m
+    apple/Sources/NativeViewCameraAppleCore/session.m
+    apple/Sources/NativeViewCameraAppleCore/controls.m
+    apple/Sources/NativeViewCameraAppleCore/preview.m
+    apple/Sources/NativeViewCameraAppleCore/photo.m
+    apple/Sources/NativeViewCameraAppleCore/photo_exif.m
+    apple/Sources/NativeViewCameraAppleCore/snapshot.m
+    apple/Sources/NativeViewCameraAppleCore/recorder.m
+    apple/Sources/NativeViewCameraAppleCore/recorder_api.m
+    apple/Sources/NativeViewCameraAppleCore/frame.m
   )
   add_library(nv::camera_apple_core ALIAS nv_camera_apple_core)
   set_target_properties(nv_camera_apple_core PROPERTIES
@@ -57,17 +57,17 @@ endif()
 
 if(WIN32 AND NOT TARGET nv_camera_win_core)
   add_library(nv_camera_win_core STATIC EXCLUDE_FROM_ALL
-    windows/nv_camera_win_logic.c
-    windows/nv_camera_win_core_state.c
-    windows/nv_camera_win_ops.c
-    windows/nv_camera_win_discovery.c
-    windows/nv_camera_win_d3d11.c
-    windows/nv_camera_win_frame.c
-    windows/nv_camera_win_format.c
-    windows/nv_camera_win_session.c
-    windows/nv_camera_win_controls.c
-    windows/nv_camera_win_capture.c
-    windows/nv_camera_win_recorder.c
+    windows/logic.c
+    windows/core_state.c
+    windows/ops.c
+    windows/discovery.c
+    windows/d3d11.c
+    windows/frame.c
+    windows/format.c
+    windows/session.c
+    windows/controls.c
+    windows/capture.c
+    windows/recorder.c
   )
   add_library(nv::camera_win_core ALIAS nv_camera_win_core)
   set_target_properties(nv_camera_win_core PROPERTIES
@@ -109,20 +109,20 @@ endif()
 
 if(UNIX AND NOT APPLE AND NOT TARGET nv_camera_linux_core)
   add_library(nv_camera_linux_core STATIC EXCLUDE_FROM_ALL
-    linux/nv_camera_linux_logic.c
-    linux/nv_camera_linux_policy.c
-    linux/nv_camera_linux_discovery.c
-    linux/nv_camera_linux_ops.c
-    linux/nv_camera_linux_session.c
-    linux/nv_camera_linux_frame.c
-    linux/nv_camera_linux_controls.c
-    linux/nv_camera_linux_portal.c
-    linux/nv_camera_linux_pipewire_discovery.c
-    linux/nv_camera_linux_pipewire.c
-    linux/nv_camera_linux_v4l2.c
-    linux/nv_camera_linux_v4l2_controls.c
-    linux/nv_camera_linux_jpeg.c
-    linux/nv_camera_linux_capture.c
+    linux/logic.c
+    linux/policy.c
+    linux/discovery.c
+    linux/ops.c
+    linux/session.c
+    linux/frame.c
+    linux/controls.c
+    linux/portal.c
+    linux/pipewire_discovery.c
+    linux/pipewire.c
+    linux/v4l2.c
+    linux/v4l2_controls.c
+    linux/jpeg.c
+    linux/capture.c
   )
   add_library(nv::camera_linux_core ALIAS nv_camera_linux_core)
   set_target_properties(nv_camera_linux_core PROPERTIES

@@ -25,7 +25,7 @@ nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [[bench]]
-name = "camera_web_bench"
+name = "bench"
 harness = false
 
 [lints]

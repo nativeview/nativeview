@@ -2,7 +2,7 @@
 
 // Thin RAII registration helper binding `NvCameraWinCore`'s codegen'd `NvModCameraHostOps`
 // directly to `NvRuntimeApi` (zero per-method C++ wrapper methods).
-#include <nv_camera_win_core.h>
+#include <nv/camera/windows/core.h>
 
 #include <nv/camera/CameraHybridSpec.generated.hpp>
 #include <nv/generated/nv_runtime_abi.generated.h>

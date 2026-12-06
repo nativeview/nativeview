@@ -35,7 +35,7 @@ if(PROJECT_IS_TOP_LEVEL)
     endif()
   endif()
 
-  add_executable(nv_camera_test tests/camera_test.cpp)
+  add_executable(nv_camera_test tests/abi.cpp)
   if(MSVC)
     target_compile_options(nv_camera_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX /DWIN32_LEAN_AND_MEAN)
   else()
@@ -45,7 +45,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_link_libraries(nv_camera_test PRIVATE nv_camera_cxx)
   add_test(NAME camera_test COMMAND nv_camera_test)
 
-  add_executable(nv_camera_c11_wire_test tests/camera_c11_wire_test.c)
+  add_executable(nv_camera_c11_wire_test tests/c11_wire.c)
   set_target_properties(nv_camera_c11_wire_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(nv_camera_c11_wire_test PRIVATE /utf-8 /W4 /WX)
@@ -57,8 +57,8 @@ if(PROJECT_IS_TOP_LEVEL)
   add_test(NAME camera_c11_wire_test COMMAND nv_camera_c11_wire_test)
 
   add_executable(nv_camera_win_logic_test
-    ../windows/nv_camera_win_logic.c
-    ../windows/tests/camera_win_logic_test.c
+    ../windows/logic.c
+    ../windows/tests/logic.c
   )
   set_target_properties(nv_camera_win_logic_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(nv_camera_win_logic_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../windows/include")
@@ -77,21 +77,21 @@ if(PROJECT_IS_TOP_LEVEL)
   if(UNIX)
     set(_nv_cam_linux_dir "${CMAKE_CURRENT_SOURCE_DIR}/../linux")
     add_executable(nv_camera_linux_logic_test
-      "${_nv_cam_linux_dir}/tests/camera_linux_logic_test.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_logic.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_policy.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_discovery.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_ops.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_session.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_frame.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_controls.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_portal.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_pipewire_discovery.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_pipewire.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_v4l2.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_v4l2_controls.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_jpeg.c"
-      "${_nv_cam_linux_dir}/nv_camera_linux_capture.c"
+      "${_nv_cam_linux_dir}/tests/logic.c"
+      "${_nv_cam_linux_dir}/logic.c"
+      "${_nv_cam_linux_dir}/policy.c"
+      "${_nv_cam_linux_dir}/discovery.c"
+      "${_nv_cam_linux_dir}/ops.c"
+      "${_nv_cam_linux_dir}/session.c"
+      "${_nv_cam_linux_dir}/frame.c"
+      "${_nv_cam_linux_dir}/controls.c"
+      "${_nv_cam_linux_dir}/portal.c"
+      "${_nv_cam_linux_dir}/pipewire_discovery.c"
+      "${_nv_cam_linux_dir}/pipewire.c"
+      "${_nv_cam_linux_dir}/v4l2.c"
+      "${_nv_cam_linux_dir}/v4l2_controls.c"
+      "${_nv_cam_linux_dir}/jpeg.c"
+      "${_nv_cam_linux_dir}/capture.c"
     )
     set_target_properties(nv_camera_linux_logic_test PROPERTIES
       C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

@@ -10,6 +10,6 @@ library;
 
 export 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
 
-export 'src/camera_texture_layer_painter.dart';
-export 'src/camera_texture_registry.dart';
-export 'src/flutter_camera_channel_adapter.dart';
+export 'src/texture_layer_painter.dart';
+export 'src/texture_registry.dart';
+export 'src/channel_adapter.dart';

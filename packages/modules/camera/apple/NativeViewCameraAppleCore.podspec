@@ -14,7 +14,7 @@ Pod::Spec.new do |s|
   s.osx.frameworks   = 'AVFoundation', 'CoreMedia', 'CoreVideo', 'Foundation', 'QuartzCore', 'AppKit', 'ImageIO', 'VideoToolbox'
 
   s.source_files        = 'Sources/NativeViewCameraAppleCore/**/*.{h,m}'
-  s.public_header_files = 'Sources/NativeViewCameraAppleCore/include/*.h'
+  s.public_header_files = 'Sources/NativeViewCameraAppleCore/include/**/*.h'
 
   s.pod_target_xcconfig = {
     'CLANG_ENABLE_OBJC_ARC' => 'YES',

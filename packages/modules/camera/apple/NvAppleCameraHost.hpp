@@ -2,7 +2,7 @@
 
 // Thin RAII registration helper binding `NativeViewCameraAppleCore`'s codegen'd `NvModCameraHostOps`
 // directly to `NvRuntimeApi` v8 (zero per-method C++ wrapper methods).
-#include "nv_camera_apple_core.h"
+#include "nv/camera/apple/core.h"
 
 #include <nv/camera/CameraHybridSpec.generated.hpp>
 #include <nv/generated/nv_runtime_abi.generated.h>

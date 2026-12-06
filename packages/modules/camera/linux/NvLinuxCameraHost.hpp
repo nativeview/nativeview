@@ -2,7 +2,7 @@
 
 // Thin RAII registration helper binding `NvCameraLinuxCore`'s codegen'd `NvModCameraHostOps`
 // directly to `NvRuntimeApi` v8 (zero per-method C++ wrapper methods, shared by GTK and Qt hosts).
-#include "include/nv_camera_linux_core.h"
+#include "include/nv/camera/linux/core.h"
 
 #include <nv/camera/CameraHybridSpec.generated.hpp>
 #include <nv/generated/nv_runtime_abi.generated.h>
