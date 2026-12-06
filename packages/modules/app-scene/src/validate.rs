@@ -222,3 +222,97 @@ pub fn validate_flyout_reanchor_spec(spec: &FlyoutReanchorSpec) -> Result<Surfac
     }
     Ok(sid)
 }
+
+/// AppScene's spec contract (`contract = "crate::AppSceneRules"`): enforces shared ingress
+/// validation once in Rust across every platform leaf and every in-process caller.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppSceneRules;
+
+impl crate::spec::AppSceneContract for AppSceneRules {
+    fn set_app_badge(
+        label: Option<String>,
+        mut next: impl FnMut(Option<String>) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_badge(label.as_deref())?;
+        next(label)
+    }
+
+    fn open_surface(
+        spec: SurfaceOpenSpec,
+        mut next: impl FnMut(SurfaceOpenSpec) -> Result<u32, nativeview_abi::NvModStatus>,
+    ) -> Result<u32, nativeview_abi::NvModStatus> {
+        validate_surface_open_spec(&spec)?;
+        next(spec)
+    }
+
+    fn toggle_surface(
+        spec: SurfaceOpenSpec,
+        mut next: impl FnMut(SurfaceOpenSpec) -> Result<Option<u32>, nativeview_abi::NvModStatus>,
+    ) -> Result<Option<u32>, nativeview_abi::NvModStatus> {
+        validate_surface_open_spec(&spec)?;
+        next(spec)
+    }
+
+    fn close_surface(
+        surface_id: u32,
+        force: bool,
+        mut next: impl FnMut(u32, bool) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        next(surface_id, force)
+    }
+
+    fn focus_surface(
+        surface_id: u32,
+        mut next: impl FnMut(u32) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        next(surface_id)
+    }
+
+    fn set_surface_title(
+        surface_id: u32,
+        title: &str,
+        mut next: impl FnMut(u32, &str) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        validate_title(title)?;
+        next(surface_id, title)
+    }
+
+    fn set_surface_bounds(
+        surface_id: u32,
+        bounds: ScreenRect,
+        mut next: impl FnMut(u32, ScreenRect) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        validate_screen_rect(bounds, true, "bounds")?;
+        next(surface_id, bounds)
+    }
+
+    fn set_surface_state(
+        surface_id: u32,
+        state: crate::SceneState,
+        mut next: impl FnMut(u32, crate::SceneState) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        next(surface_id, state)
+    }
+
+    fn reanchor_flyout(
+        spec: FlyoutReanchorSpec,
+        mut next: impl FnMut(FlyoutReanchorSpec) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_flyout_reanchor_spec(&spec)?;
+        next(spec)
+    }
+
+    fn respond_close_request(
+        surface_id: u32,
+        allow: bool,
+        mut next: impl FnMut(u32, bool) -> Result<(), nativeview_abi::NvModStatus>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_surface_id(surface_id)?;
+        next(surface_id, allow)
+    }
+}

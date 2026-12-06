@@ -298,11 +298,11 @@ impl MemoryState {
 }
 
 impl AppSceneBackend for MemoryAppScene {
-    fn capabilities(&self) -> Result<AppSceneCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<AppSceneCapabilities, nativeview_abi::NvModStatus> {
         Ok(self.lock().capabilities)
     }
 
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), ServiceError> {
+    fn set_app_presence(&self, presence: AppPresence) -> Result<(), nativeview_abi::NvModStatus> {
         let mut st = self.lock();
         st.wm.set_presence(presence_to_interop(presence));
         let _ = st.wm.drain_events();
@@ -310,22 +310,28 @@ impl AppSceneBackend for MemoryAppScene {
         Ok(())
     }
 
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), ServiceError> {
+    fn set_app_badge(&self, label: Option<String>) -> Result<(), nativeview_abi::NvModStatus> {
         validate_badge(label.as_deref())?;
         self.lock().badge = label;
         Ok(())
     }
 
-    fn request_app_quit(&self) -> Result<(), ServiceError> {
+    fn request_app_quit(&self) -> Result<(), nativeview_abi::NvModStatus> {
         self.lock().quit_requests += 1;
         Ok(())
     }
 
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<SurfaceId, ServiceError> {
-        self.lock().open_or_reuse(spec)
+    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, nativeview_abi::NvModStatus> {
+        self.lock()
+            .open_or_reuse(spec)
+            .map(SurfaceId::raw)
+            .map_err(Into::into)
     }
 
-    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<SurfaceId>, ServiceError> {
+    fn toggle_surface(
+        &self,
+        spec: SurfaceOpenSpec,
+    ) -> Result<Option<u32>, nativeview_abi::NvModStatus> {
         validate_surface_open_spec(&spec)?;
         let mut st = self.lock();
         let anchor_point = spec
@@ -351,14 +357,20 @@ impl AppSceneBackend for MemoryAppScene {
         }
         let mut singleton_spec = spec;
         singleton_spec.singleton = true;
-        st.open_or_reuse(singleton_spec).map(Some)
+        st.open_or_reuse(singleton_spec)
+            .map(|id| Some(id.raw()))
+            .map_err(Into::into)
     }
 
-    fn close_surface(&self, surface_id: SurfaceId, force: bool) -> Result<(), ServiceError> {
-        self.lock().close_or_hibernate(surface_id, force)
+    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
+        self.lock()
+            .close_or_hibernate(surface_id, force)
+            .map_err(Into::into)
     }
 
-    fn focus_surface(&self, surface_id: SurfaceId) -> Result<(), ServiceError> {
+    fn focus_surface(&self, surface_id: u32) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         let mut st = self.lock();
         st.wm.focus_window(surface_id).map_err(map_wm_error)?;
         let _ = st.wm.drain_events();
@@ -369,19 +381,23 @@ impl AppSceneBackend for MemoryAppScene {
         Ok(())
     }
 
-    fn set_surface_title(&self, surface_id: SurfaceId, title: String) -> Result<(), ServiceError> {
-        validate_title(&title)?;
+    fn set_surface_title(&self, surface_id: u32, title: &str) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
+        validate_title(title)?;
         let mut st = self.lock();
-        st.wm.set_title(surface_id, title).map_err(map_wm_error)?;
+        st.wm
+            .set_title(surface_id, title.to_owned())
+            .map_err(map_wm_error)?;
         let _ = st.wm.drain_events();
         Ok(())
     }
 
     fn set_surface_bounds(
         &self,
-        surface_id: SurfaceId,
+        surface_id: u32,
         bounds: ScreenRect,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         validate_screen_rect(bounds, true, "bounds")?;
         let mut st = self.lock();
         st.wm
@@ -408,9 +424,10 @@ impl AppSceneBackend for MemoryAppScene {
 
     fn set_surface_state(
         &self,
-        surface_id: SurfaceId,
+        surface_id: u32,
         state: SceneState,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         let mut st = self.lock();
         let target = scene_state_to_interop(state);
         let unchanged = st
@@ -428,20 +445,14 @@ impl AppSceneBackend for MemoryAppScene {
         Ok(())
     }
 
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), ServiceError> {
+    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), nativeview_abi::NvModStatus> {
         let sid = validate_flyout_reanchor_spec(&spec)?;
         let mut st = self.lock();
         let Some(entry) = st.surfaces.get(&sid) else {
-            return Err(ServiceError::InvalidArg(format!(
-                "surface {} not found",
-                sid.raw()
-            )));
+            return Err(nativeview_abi::NvModStatus::InvalidArg);
         };
         if entry.role != SurfaceRole::AnchoredFlyout {
-            return Err(ServiceError::InvalidArg(format!(
-                "surface {} is not an AnchoredFlyout",
-                sid.raw()
-            )));
+            return Err(nativeview_abi::NvModStatus::InvalidArg);
         }
         let (anchor, edge) = reanchor_to_interop(&spec)?;
         let work = st
@@ -465,7 +476,8 @@ impl AppSceneBackend for MemoryAppScene {
         Ok(())
     }
 
-    fn respond_close_request(&self, surface_id: SurfaceId, allow: bool) -> Result<(), ServiceError> {
+    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         let mut st = self.lock();
         let closed = st
             .wm
@@ -486,7 +498,7 @@ impl AppSceneBackend for MemoryAppScene {
         Ok(())
     }
 
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> {
+    fn list_displays(&self) -> Result<Vec<DisplayInfo>, nativeview_abi::NvModStatus> {
         Ok(self.lock().displays.clone())
     }
 }

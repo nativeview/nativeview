@@ -6,15 +6,15 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use nativeview_abi::{NvDirectEventSink, SurfaceId, SurfaceToken};
-use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
 use nativeview_app_scene::{
-    box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
+    box_app_scene_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, validate_badge, validate_flyout_reanchor_spec,
     validate_surface_key, validate_surface_open_spec, validate_title, AppPresence, AppSceneBackend,
-    AppSceneCommand, AppSceneEvent, DirectAppSceneClient, FlyoutAnchorKind, FlyoutEdge,
-    FlyoutReanchorSpec, HostAppScene, MemoryAppScene, NativeAppScenePlatform, OsCloseAction,
-    SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec, EVENT_PRESENCE_CHANGED,
-    EVENT_SURFACE_LIFECYCLE, MAX_SURFACE_KEY_BYTES, MAX_WINDOW_TITLE_BYTES,
+    AppSceneCommand, AppSceneEvent, AppSceneService, DirectAppSceneClient, FlyoutAnchorKind,
+    FlyoutEdge, FlyoutReanchorSpec, HostAppScene, MemoryAppScene, NativeAppScenePlatform,
+    OsCloseAction, SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec,
+    EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, MAX_SURFACE_KEY_BYTES,
+    MAX_WINDOW_TITLE_BYTES,
 };
 use nativeview_interop::SurfacePresentation;
 use nativeview_codec::{ByteWriter, NvEncode};
@@ -24,10 +24,10 @@ use nativeview_host_services::{ServiceSlotsBuilder, SLOT_APP_SCENE};
 fn service_slots_and_direct_client_roundtrip() {
     let backend = Arc::new(MemoryAppScene::new());
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn AppSceneBackend>(backend.clone())
+        .set_value(AppSceneService::new(backend.clone()))
         .build();
     let svc = slots
-        .get::<dyn AppSceneBackend>()
+        .get::<AppSceneService>()
         .expect("SLOT_APP_SCENE registered");
     assert_eq!(SLOT_APP_SCENE.raw(), 9);
 
@@ -37,7 +37,7 @@ fn service_slots_and_direct_client_roundtrip() {
     assert!(caps.supports_anchored_flyout);
 
     // Direct-FFI client round-trip against the same backend.
-    let owned_ops = box_app_scene_backend_host_ops(backend.clone());
+    let owned_ops = box_app_scene_host_ops(backend.clone());
     let direct =
         DirectAppSceneClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("valid ops");
 
@@ -446,13 +446,14 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     );
 
     // Secondary window + modal sheet: modal blocking + close-veto + cascade close!
-    let sec = scene
+    let sec_raw = scene
         .open_surface(SurfaceOpenSpec::secondary_singleton(
             "settings", "Settings", 400.0, 300.0,
         ))
         .expect("open settings");
+    let sec = SurfaceId::from_raw(sec_raw).unwrap();
     assert_eq!(scene.effective_presence(), AppPresence::Standard);
-    let sheet = scene
+    let sheet_raw = scene
         .open_surface(SurfaceOpenSpec::sheet(
             "confirm",
             sec,
@@ -460,6 +461,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
             Size2f::new(280.0, 160.0),
         ))
         .expect("open sheet");
+    let sheet = SurfaceId::from_raw(sheet_raw).unwrap();
     assert_eq!(scene.active_modal_blocker(sec), Some(sheet));
     assert_eq!(scene.on_os_surface_focused(sec, true), Err(sheet));
     assert_eq!(scene.request_os_close(sec), OsCloseAction::BlockedByModal(sheet));
@@ -468,14 +470,14 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     assert_eq!(scene.request_os_close(sheet), OsCloseAction::CloseRequested);
     assert!(scene.is_close_pending(sheet));
     scene
-        .respond_close_request(sheet, false)
+        .respond_close_request(sheet_raw, false)
         .expect("veto sheet close");
     assert!(!scene.is_close_pending(sheet));
     assert!(scene.is_surface_open(sheet));
 
     assert_eq!(scene.request_os_close(sheet), OsCloseAction::CloseRequested);
     scene
-        .respond_close_request(sheet, true)
+        .respond_close_request(sheet_raw, true)
         .expect("allow sheet close");
     assert!(!scene.is_surface_open(sheet));
     assert_eq!(scene.active_modal_blocker(sec), None);

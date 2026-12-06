@@ -24,19 +24,18 @@ pub mod native;
 pub mod policy;
 pub mod validate;
 
-use std::sync::Arc;
-
 pub use spec::{
     box_app_scene_host_ops, decode_app_scene_displays_changed, decode_app_scene_presence_changed,
     decode_app_scene_surface_bounds_changed, decode_app_scene_surface_lifecycle,
     decode_app_scene_surface_state_changed, emit_app_scene_displays_changed,
     emit_app_scene_presence_changed, emit_app_scene_surface_bounds_changed,
     emit_app_scene_surface_lifecycle, emit_app_scene_surface_state_changed,
-    register_app_scene_wire_bridge, AppPresence, AppSceneCapabilities,
-    AppSceneDisplaysChangedEvent, AppScenePresenceChangedEvent, AppSceneSurfaceBoundsChangedEvent,
-    AppSceneSurfaceLifecycleEvent, AppSceneSurfaceStateChangedEvent, DirectAppSceneClient,
-    DismissPolicy, DisplayInfo, FlyoutAnchorKind, FlyoutChrome, FlyoutEdge, FlyoutReanchorSpec,
-    FlyoutSizing, NvModAppSceneHostOps, SceneState, ScreenRect, Size2f, SurfaceBoundsUpdate,
+    register_app_scene_wire_bridge, AppPresence, AppSceneBackend, AppSceneCapabilities,
+    AppSceneContract, AppSceneDisplaysChangedEvent, AppScenePresenceChangedEvent, AppSceneProvider,
+    AppSceneService, AppSceneSurfaceBoundsChangedEvent, AppSceneSurfaceLifecycleEvent,
+    AppSceneSurfaceStateChangedEvent, DirectAppSceneClient, DismissPolicy, DisplayInfo,
+    FlyoutAnchorKind, FlyoutChrome, FlyoutEdge, FlyoutReanchorSpec, FlyoutSizing,
+    NvModAppSceneHostOps, SceneState, ScreenRect, Size2f, SurfaceBoundsUpdate,
     SurfaceLifecycleKind, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
     NV_MOD_APP_SCENE_SCHEMA_HASH, NV_MOD_APP_SCENE_SERVICE_ID,
 };
@@ -56,10 +55,11 @@ pub use policy::{
 pub use validate::{
     validate_badge, validate_flyout_reanchor_spec, validate_screen_rect, validate_size2f,
     validate_surface_id, validate_surface_key, validate_surface_open_spec, validate_title,
+    AppSceneRules,
 };
 
-use nativeview_abi::{NvModStatus, OwnedHostOps, SurfaceId};
-use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_APP_SCENE};
+use nativeview_abi::SurfaceId;
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_APP_SCENE};
 use nativeview_interop::WindowFlags;
 
 pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_APP_SCENE_METHOD_CAPABILITIES;
@@ -383,121 +383,6 @@ impl SurfaceOpenSpec {
     }
 }
 
-/// Direct typed in-process backend for multi-surface app scene lifecycle & displays.
-pub trait AppSceneBackend: Send + Sync {
-    fn capabilities(&self) -> Result<AppSceneCapabilities, ServiceError>;
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), ServiceError>;
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), ServiceError>;
-    fn request_app_quit(&self) -> Result<(), ServiceError>;
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<SurfaceId, ServiceError>;
-    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<SurfaceId>, ServiceError>;
-    fn close_surface(&self, surface_id: SurfaceId, force: bool) -> Result<(), ServiceError>;
-    fn focus_surface(&self, surface_id: SurfaceId) -> Result<(), ServiceError>;
-    fn set_surface_title(&self, surface_id: SurfaceId, title: String) -> Result<(), ServiceError>;
-    fn set_surface_bounds(
-        &self,
-        surface_id: SurfaceId,
-        bounds: ScreenRect,
-    ) -> Result<(), ServiceError>;
-    fn set_surface_state(&self, surface_id: SurfaceId, state: SceneState)
-        -> Result<(), ServiceError>;
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), ServiceError>;
-    fn respond_close_request(&self, surface_id: SurfaceId, allow: bool)
-        -> Result<(), ServiceError>;
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError>;
-}
-
-impl ServiceSlot for dyn AppSceneBackend {
+impl ServiceSlot for AppSceneService {
     const SLOT: ServiceSlotId = SLOT_APP_SCENE;
-}
-
-struct OwnedBackendAdapter<B: AppSceneBackend + ?Sized>(Arc<B>);
-
-impl<B: AppSceneBackend + ?Sized> spec::AppSceneBackend for OwnedBackendAdapter<B> {
-    fn capabilities(&self) -> Result<AppSceneCapabilities, NvModStatus> {
-        self.0.capabilities().map_err(NvModStatus::from)
-    }
-
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), NvModStatus> {
-        self.0
-            .set_app_presence(presence)
-            .map_err(NvModStatus::from)
-    }
-
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus> {
-        self.0.set_app_badge(label).map_err(NvModStatus::from)
-    }
-
-    fn request_app_quit(&self) -> Result<(), NvModStatus> {
-        self.0.request_app_quit().map_err(NvModStatus::from)
-    }
-
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus> {
-        self.0
-            .open_surface(spec)
-            .map(SurfaceId::raw)
-            .map_err(NvModStatus::from)
-    }
-
-    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus> {
-        self.0
-            .toggle_surface(spec)
-            .map(|opt| opt.map(SurfaceId::raw))
-            .map_err(NvModStatus::from)
-    }
-
-    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0
-            .close_surface(sid, force)
-            .map_err(NvModStatus::from)
-    }
-
-    fn focus_surface(&self, surface_id: u32) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0.focus_surface(sid).map_err(NvModStatus::from)
-    }
-
-    fn set_surface_title(&self, surface_id: u32, title: &str) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0
-            .set_surface_title(sid, title.to_owned())
-            .map_err(NvModStatus::from)
-    }
-
-    fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0
-            .set_surface_bounds(sid, bounds)
-            .map_err(NvModStatus::from)
-    }
-
-    fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0
-            .set_surface_state(sid, state)
-            .map_err(NvModStatus::from)
-    }
-
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NvModStatus> {
-        self.0.reanchor_flyout(spec).map_err(NvModStatus::from)
-    }
-
-    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NvModStatus> {
-        let sid = validate_surface_id(surface_id).map_err(NvModStatus::from)?;
-        self.0
-            .respond_close_request(sid, allow)
-            .map_err(NvModStatus::from)
-    }
-
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, NvModStatus> {
-        self.0.list_displays().map_err(NvModStatus::from)
-    }
-}
-
-/// Wraps an [`Arc<B>`] implementing [`AppSceneBackend`] into a Direct-FFI [`OwnedHostOps`].
-pub fn box_app_scene_backend_host_ops<B: AppSceneBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NvModAppSceneHostOps> {
-    box_app_scene_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }

@@ -9,8 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_app_scene::{
-    box_app_scene_backend_host_ops, AppSceneBackend, HostAppScene, OsCloseAction,
-    ResolvedStatusAnchor, ScreenRect,
+    AppSceneService, HostAppScene, OsCloseAction, ResolvedStatusAnchor, ScreenRect,
 };
 use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, A11yWindowAdapter, CoreHostServices, DebugOverlayHost,
@@ -133,7 +132,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
         register_camera_wire_bridge();
         guards.push(register_guard(cam.to_owned_host_ops()));
     }
-    if let Some(b) = slots.get_arc::<dyn AppSceneBackend>() { guards.push(register_guard(box_app_scene_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<AppSceneService>() { guards.push(register_guard(s.host_ops())); }
     guards
 }
 
@@ -223,7 +222,7 @@ impl SkiaHostServices {
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
             .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)
-            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
+            .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
         Self::assemble(
             CoreHostServices::new(), slots, app_scene, cached_env,

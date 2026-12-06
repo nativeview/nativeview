@@ -1,18 +1,17 @@
 //! `AppSceneBackend` (the `ServiceSlots` trait) of [`WebAppScene`]: shared validation and the
 //! state machine in Rust, browser realization through the generated host.
 
-use nativeview_abi::SurfaceId;
+use nativeview_abi::{NvModStatus, SurfaceId};
 use nativeview_app_scene::convert::{
     compute_reanchored_flyout_bounds, map_wm_error, reanchor_to_interop, scene_state_to_interop,
     surface_bounds_in,
 };
 use nativeview_app_scene::{
-    validate_badge, validate_flyout_reanchor_spec, validate_screen_rect, validate_surface_open_spec,
-    validate_title, AppPresence, AppSceneBackend, AppSceneCapabilities, DisplayInfo,
-    FlyoutAnchorKind, FlyoutReanchorSpec, SceneState, ScreenRect, SurfaceLifecycleKind,
+    validate_badge, validate_flyout_reanchor_spec, validate_screen_rect, validate_surface_id,
+    validate_surface_open_spec, validate_title, AppPresence, AppSceneBackend, AppSceneCapabilities,
+    DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec, SceneState, ScreenRect, SurfaceLifecycleKind,
     SurfaceOpenSpec, SurfaceRole,
 };
-use nativeview_host_services::ServiceError;
 use nativeview_interop::WindowRect;
 
 use crate::popup::clamp_extension_popup_size;
@@ -20,30 +19,33 @@ use crate::WebAppScene;
 
 impl AppSceneBackend for WebAppScene {
     #[inline]
-    fn capabilities(&self) -> Result<AppSceneCapabilities, ServiceError> {
-        Ok(self.inner.browser.capabilities()?)
+    fn capabilities(&self) -> Result<AppSceneCapabilities, NvModStatus> {
+        self.inner.browser.capabilities()
     }
 
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), ServiceError> {
-        Ok(self.inner.browser.set_app_presence(presence)?)
+    fn set_app_presence(&self, presence: AppPresence) -> Result<(), NvModStatus> {
+        self.inner.browser.set_app_presence(presence)
     }
 
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), ServiceError> {
+    fn set_app_badge(&self, label: Option<String>) -> Result<(), NvModStatus> {
         validate_badge(label.as_deref())?;
         self.inner.browser.set_app_badge(label.clone())?;
         self.inner.lock().badge = label;
         Ok(())
     }
 
-    fn request_app_quit(&self) -> Result<(), ServiceError> {
-        Ok(self.inner.browser.request_app_quit()?)
+    fn request_app_quit(&self) -> Result<(), NvModStatus> {
+        self.inner.browser.request_app_quit()
     }
 
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<SurfaceId, ServiceError> {
-        self.inner.open_or_reuse(spec)
+    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, NvModStatus> {
+        self.inner
+            .open_or_reuse(spec)
+            .map(SurfaceId::raw)
+            .map_err(Into::into)
     }
 
-    fn toggle_surface(&self, mut spec: SurfaceOpenSpec) -> Result<Option<SurfaceId>, ServiceError> {
+    fn toggle_surface(&self, mut spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus> {
         validate_surface_open_spec(&spec)?;
         let visible = {
             let mut st = self.inner.lock();
@@ -66,14 +68,21 @@ impl AppSceneBackend for WebAppScene {
             return Ok(None);
         }
         spec.singleton = true;
-        self.inner.open_or_reuse(spec).map(Some)
+        self.inner
+            .open_or_reuse(spec)
+            .map(|id| Some(id.raw()))
+            .map_err(Into::into)
     }
 
-    fn close_surface(&self, surface_id: SurfaceId, force: bool) -> Result<(), ServiceError> {
-        self.inner.close_or_hibernate(surface_id, force)
+    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
+        self.inner
+            .close_or_hibernate(surface_id, force)
+            .map_err(Into::into)
     }
 
-    fn focus_surface(&self, surface_id: SurfaceId) -> Result<(), ServiceError> {
+    fn focus_surface(&self, surface_id: u32) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
         let sink = {
             let mut st = self.inner.lock();
             st.entry(surface_id)?;
@@ -86,18 +95,22 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
-    fn set_surface_title(&self, surface_id: SurfaceId, title: String) -> Result<(), ServiceError> {
-        validate_title(&title)?;
+    fn set_surface_title(&self, surface_id: u32, title: &str) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
+        validate_title(title)?;
         {
             let mut st = self.inner.lock();
             st.entry(surface_id)?;
-            st.wm.set_title(surface_id, title.clone()).map_err(map_wm_error)?;
+            st.wm
+                .set_title(surface_id, title.to_owned())
+                .map_err(map_wm_error)?;
             let _ = st.wm.drain_events();
         }
-        Ok(self.inner.browser.set_surface_title(surface_id.raw(), &title)?)
+        self.inner.browser.set_surface_title(surface_id.raw(), title)
     }
 
-    fn set_surface_bounds(&self, surface_id: SurfaceId, bounds: ScreenRect) -> Result<(), ServiceError> {
+    fn set_surface_bounds(&self, surface_id: u32, bounds: ScreenRect) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
         validate_screen_rect(bounds, true, "bounds")?;
         let (applied, sink) = {
             let mut st = self.inner.lock();
@@ -119,7 +132,8 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
-    fn set_surface_state(&self, surface_id: SurfaceId, state: SceneState) -> Result<(), ServiceError> {
+    fn set_surface_state(&self, surface_id: u32, state: SceneState) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
         let target = scene_state_to_interop(state);
         let (was_hibernated, unchanged, sink) = {
             let st = self.inner.lock();
@@ -149,12 +163,12 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), ServiceError> {
+    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), NvModStatus> {
         let sid = validate_flyout_reanchor_spec(&spec)?;
         if spec.anchor_kind == FlyoutAnchorKind::StatusItem
             && !self.inner.browser.capabilities()?.supports_status_item_anchor
         {
-            return Err(ServiceError::Unsupported);
+            return Err(NvModStatus::Unsupported);
         }
         let (anchor, edge) = reanchor_to_interop(&spec)?;
         let work = self.inner.work_area();
@@ -162,7 +176,7 @@ impl AppSceneBackend for WebAppScene {
             let mut st = self.inner.lock();
             let entry = st.entry(sid)?.clone();
             if entry.role != SurfaceRole::AnchoredFlyout {
-                return Err(ServiceError::InvalidArg(format!("surface {} is not an AnchoredFlyout", sid.raw())));
+                return Err(NvModStatus::InvalidArg);
             }
             let r = compute_reanchored_flyout_bounds(&mut st.wm, sid, anchor, edge, work)?;
             (ScreenRect::new(r.x, r.y, r.width, r.height), entry.is_extension_popup_surface, st.event_sink)
@@ -175,7 +189,8 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
-    fn respond_close_request(&self, surface_id: SurfaceId, allow: bool) -> Result<(), ServiceError> {
+    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), NvModStatus> {
+        let surface_id = validate_surface_id(surface_id)?;
         let (sink, closed) = {
             let mut st = self.inner.lock();
             let ids = st.wm.respond_close_request(surface_id, allow).map_err(map_wm_error)?;
@@ -190,7 +205,7 @@ impl AppSceneBackend for WebAppScene {
         Ok(())
     }
 
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> {
-        Ok(self.inner.browser.list_displays()?)
+    fn list_displays(&self) -> Result<Vec<DisplayInfo>, NvModStatus> {
+        self.inner.browser.list_displays()
     }
 }

@@ -25,7 +25,7 @@ use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, OwnedHostOps
 use nativeview_app_scene::convert::{record_flyout_dismissal_in, surface_bounds_in};
 use nativeview_app_scene::spec::AppSceneBackend as Browser;
 use nativeview_app_scene::{
-    box_app_scene_backend_host_ops, validate_size2f, AppSceneEvent, NvModAppSceneHostOps, ScreenRect,
+    box_app_scene_host_ops, validate_size2f, AppSceneEvent, NvModAppSceneHostOps, ScreenRect,
     Size2f, SurfaceLifecycleKind,
 };
 use nativeview_host_services::ServiceError;
@@ -115,7 +115,7 @@ impl WebAppScene {
     /// Boxes this [`Arc<WebAppScene>`] into Direct-FFI [`OwnedHostOps<NvModAppSceneHostOps>`].
     #[must_use]
     pub fn into_host_ops(self: Arc<Self>) -> OwnedHostOps<NvModAppSceneHostOps> {
-        box_app_scene_backend_host_ops(self)
+        box_app_scene_host_ops(self)
     }
 
     /// Attaches or clears the Direct-FFI event sink used to emit lifecycle/bounds/state events.

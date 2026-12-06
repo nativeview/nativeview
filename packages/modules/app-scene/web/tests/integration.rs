@@ -192,21 +192,20 @@ fn ssr_headless_reports_all_false_capabilities_and_unsupported_without_panics() 
     assert!(!caps.supports_pip && !caps.supports_backdrop_material && !caps.supports_app_badge);
 
     assert!(matches!(scene.set_app_presence(AppPresence::Standard), Err(ServiceError::Unsupported)));
-    assert!(matches!(scene.set_app_badge(Some("3".into())), Err(ServiceError::Unsupported)));
+    assert_eq!(scene.set_app_badge(Some("3".into())), Err(NvModStatus::Unsupported));
     assert_eq!(scene.badge(), None, "a rejected badge is not recorded");
-    assert!(matches!(scene.request_app_quit(), Err(ServiceError::Unsupported)));
-    assert!(matches!(
+    assert_eq!(scene.request_app_quit(), Err(NvModStatus::Unsupported));
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::primary("main", "App", 800.0, 600.0)),
-        Err(ServiceError::Unsupported)
-    ));
-    assert!(matches!(
+        Err(NvModStatus::Unsupported)
+    );
+    assert_eq!(
         scene.toggle_surface(SurfaceOpenSpec::status_flyout("tray", 1, None, Size2f::new(300.0, 200.0))),
-        Err(ServiceError::Unsupported)
-    ));
+        Err(NvModStatus::Unsupported)
+    );
     assert_eq!(scene.open_surface_count(), 0);
-    assert!(matches!(scene.list_displays(), Err(ServiceError::Unsupported)));
-    let unknown = SurfaceId::from_raw(7).expect("sid");
-    assert!(matches!(scene.close_surface(unknown, true), Err(ServiceError::InvalidArg(_))));
+    assert_eq!(scene.list_displays(), Err(NvModStatus::Unsupported));
+    assert_eq!(scene.close_surface(7, true), Err(NvModStatus::InvalidArg));
 }
 
 #[test]
@@ -225,22 +224,23 @@ fn extension_mode_caps_badge_and_800x600_intrinsic_popup_clamping() {
 
     let mut spec = SurfaceOpenSpec::status_flyout("popup", 1, None, Size2f::new(1200.0, 900.0));
     spec.min_size = Some(Size2f::new(240.0, 180.0));
-    let sid = scene.open_surface(spec).unwrap();
+    let sid_raw = scene.open_surface(spec).unwrap();
+    let sid = SurfaceId::from_raw(sid_raw).unwrap();
     let full = ScreenRect::new(0.0, 0.0, EXTENSION_POPUP_MAX_WIDTH_PX, EXTENSION_POPUP_MAX_HEIGHT_PX);
     assert_eq!(scene.surface_bounds(sid), Some(full));
     assert_eq!(browser.calls().opened[0].3, full, "the browser realizes the clamped popup document");
 
     assert_eq!(scene.apply_intrinsic_popup_size(sid, Size2f::new(120.0, 80.0)).unwrap(), Size2f::new(240.0, 180.0));
     assert_eq!(scene.apply_intrinsic_popup_size(sid, Size2f::new(950.0, 720.0)).unwrap(), Size2f::new(800.0, 600.0));
-    assert_eq!(browser.calls().bounds.last().unwrap(), &(sid.raw(), full));
-    scene.set_surface_bounds(sid, ScreenRect::new(40.0, 40.0, 100.0, 100.0)).unwrap();
+    assert_eq!(browser.calls().bounds.last().unwrap(), &(sid_raw, full));
+    scene.set_surface_bounds(sid_raw, ScreenRect::new(40.0, 40.0, 100.0, 100.0)).unwrap();
     assert_eq!(scene.surface_bounds(sid), Some(ScreenRect::new(0.0, 0.0, 240.0, 180.0)));
 
     // Reanchoring the popup document itself never moves it (the browser places it at its action).
     let before = browser.calls().bounds.len();
     scene
         .reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: sid.raw(),
+            surface_id: sid_raw,
             anchor_kind: FlyoutAnchorKind::StatusItem,
             anchor_id: 1,
             anchor_rect: Some(ScreenRect::new(10.0, 0.0, 20.0, 20.0)),
@@ -260,19 +260,19 @@ fn document_pip_supported_vs_unsupported_and_initial_props_reach_the_browser() {
     {
         let calls = with_pip.calls();
         let (id, role, title, _, _, props) = &calls.opened[0];
-        assert_eq!((*id, *role, title.as_str(), props.as_slice()), (sid.raw(), SurfaceRole::PictureInPicture, "Player", &[1u8, 2, 3][..]));
+        assert_eq!((*id, *role, title.as_str(), props.as_slice()), (sid, SurfaceRole::PictureInPicture, "Player", &[1u8, 2, 3][..]));
     }
     scene.close_surface(sid, true).unwrap();
     assert_eq!(scene.open_surface_count(), 0);
-    assert_eq!(with_pip.calls().closed, vec![sid.raw()]);
+    assert_eq!(with_pip.calls().closed, vec![sid]);
 
     let no_pip = MockBrowser::new(PWA);
     let scene = no_pip.scene();
     assert!(!scene.capabilities().unwrap().supports_pip);
-    assert!(matches!(
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::picture_in_picture("p", "P", 320.0, 180.0)),
-        Err(ServiceError::Unsupported)
-    ));
+        Err(NvModStatus::Unsupported)
+    );
     assert_eq!(scene.open_surface_count(), 0, "an unsupported surface never enters the window manager");
 }
 
@@ -281,23 +281,25 @@ fn standard_web_popup_blocker_popover_placement_titles_and_displays() {
     let browser = MockBrowser::new(PWA);
     let scene = browser.scene();
     assert!(scene.set_app_presence(AppPresence::Standard).is_ok());
-    assert!(matches!(scene.set_app_presence(AppPresence::Accessory), Err(ServiceError::Unsupported)));
-    assert!(matches!(
+    assert_eq!(scene.set_app_presence(AppPresence::Accessory), Err(NvModStatus::Unsupported));
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::status_flyout("tray", 1, None, Size2f::new(300.0, 200.0))),
-        Err(ServiceError::Unsupported)
-    ));
-    let primary = scene.open_surface(SurfaceOpenSpec::primary("root", "PWA", 1200.0, 800.0)).unwrap();
-    assert!(matches!(
+        Err(NvModStatus::Unsupported)
+    );
+    let primary_raw = scene.open_surface(SurfaceOpenSpec::primary("root", "PWA", 1200.0, 800.0)).unwrap();
+    let primary = SurfaceId::from_raw(primary_raw).unwrap();
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::sheet("s", primary, "S", Size2f::new(200.0, 100.0))),
-        Err(ServiceError::Unsupported)
-    ));
+        Err(NvModStatus::Unsupported)
+    );
     let flyout_spec = SurfaceOpenSpec::surface_flyout(
         "menu",
         primary,
         ScreenRect::new(1380.0, 20.0, 40.0, 24.0),
         Size2f::new(260.0, 180.0),
     );
-    let flyout = scene.open_surface(flyout_spec).unwrap();
+    let flyout_raw = scene.open_surface(flyout_spec).unwrap();
+    let flyout = SurfaceId::from_raw(flyout_raw).unwrap();
     let (_, role, _, rect, transient, _) = browser.calls().opened[1].clone();
     assert_eq!(role, SurfaceRole::AnchoredFlyout);
     assert!(transient);
@@ -305,7 +307,7 @@ fn standard_web_popup_blocker_popover_placement_titles_and_displays() {
 
     scene
         .reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: flyout.raw(),
+            surface_id: flyout_raw,
             anchor_kind: FlyoutAnchorKind::ScreenRect,
             anchor_id: 0,
             anchor_rect: Some(ScreenRect::new(100.0, 100.0, 40.0, 20.0)),
@@ -313,41 +315,41 @@ fn standard_web_popup_blocker_popover_placement_titles_and_displays() {
         })
         .unwrap();
     assert_eq!(browser.calls().bounds.last().unwrap().1, scene.surface_bounds(flyout).unwrap());
-    assert!(matches!(
+    assert_eq!(
         scene.reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: flyout.raw(),
+            surface_id: flyout_raw,
             anchor_kind: FlyoutAnchorKind::StatusItem,
             anchor_id: 1,
             anchor_rect: None,
             preferred_edge: FlyoutEdge::Bottom,
         }),
-        Err(ServiceError::Unsupported)
-    ));
+        Err(NvModStatus::Unsupported)
+    );
 
     browser.calls().block_popups = true;
     let before = scene.open_surface_count();
     let blocked = scene.open_surface(SurfaceOpenSpec::secondary_singleton("settings", "Settings", 640.0, 480.0));
-    assert!(matches!(blocked, Err(ServiceError::PermissionDenied)));
+    assert_eq!(blocked, Err(NvModStatus::PermissionDenied));
     assert_eq!(scene.open_surface_count(), before, "a blocked popup leaves no window-manager entry");
 
     browser.calls().block_popups = false;
     let settings = SurfaceOpenSpec::secondary_singleton("settings", "Settings", 640.0, 480.0);
     let secondary = scene.open_surface(settings.clone()).unwrap();
     assert_eq!(scene.open_surface(settings).unwrap(), secondary, "singleton reuse");
-    assert_eq!(browser.calls().focused, vec![secondary.raw()]);
-    scene.set_surface_title(secondary, "Preferences".into()).unwrap();
-    assert_eq!(browser.calls().titles, vec![(secondary.raw(), "Preferences".to_owned())]);
-    assert!(scene.set_surface_title(secondary, "a\0b".into()).is_err(), "validated in Rust");
+    assert_eq!(browser.calls().focused, vec![secondary]);
+    scene.set_surface_title(secondary, "Preferences").unwrap();
+    assert_eq!(browser.calls().titles, vec![(secondary, "Preferences".to_owned())]);
+    assert!(scene.set_surface_title(secondary, "a\0b").is_err(), "validated in Rust");
     scene.set_surface_state(secondary, SceneState::Minimized).unwrap();
     assert!(browser.calls().states.is_empty(), "the browser only sees hibernation changes");
     scene.set_surface_state(secondary, SceneState::Hibernated).unwrap();
     scene.set_surface_state(secondary, SceneState::Normal).unwrap();
     assert_eq!(
         browser.calls().states,
-        vec![(secondary.raw(), SceneState::Hibernated), (secondary.raw(), SceneState::Normal)]
+        vec![(secondary, SceneState::Hibernated), (secondary, SceneState::Normal)]
     );
     scene.close_surface(secondary, true).unwrap();
-    assert_eq!(browser.calls().closed, vec![secondary.raw()]);
+    assert_eq!(browser.calls().closed, vec![secondary]);
 
     let displays = scene.list_displays().unwrap();
     assert_eq!((displays[0].work_width, displays[0].scale_factor), (1440.0, 2.0));
@@ -363,8 +365,10 @@ fn browser_closes_route_to_the_owning_scene_hibernate_close_children_and_drop() 
     let mut primary_spec = SurfaceOpenSpec::primary("main", "Main", 600.0, 400.0);
     primary_spec.initial_bounds.x = 100.0;
     primary_spec.initial_bounds.y = 50.0;
-    let primary = s1.open_surface(primary_spec).unwrap();
-    let other = s2.open_surface(SurfaceOpenSpec::primary("main", "Other", 600.0, 400.0)).unwrap();
+    let primary_raw = s1.open_surface(primary_spec).unwrap();
+    let primary = SurfaceId::from_raw(primary_raw).unwrap();
+    let other_raw = s2.open_surface(SurfaceOpenSpec::primary("main", "Other", 600.0, 400.0)).unwrap();
+    let other = SurfaceId::from_raw(other_raw).unwrap();
 
     let mut menu = SurfaceOpenSpec::surface_flyout(
         "menu",
@@ -374,13 +378,14 @@ fn browser_closes_route_to_the_owning_scene_hibernate_close_children_and_drop() 
     );
     menu.singleton = true;
     menu.hibernate_on_dismiss = true;
-    let flyout = s1.open_surface(menu.clone()).unwrap();
+    let flyout_raw = s1.open_surface(menu.clone()).unwrap();
+    let flyout = SurfaceId::from_raw(flyout_raw).unwrap();
     assert!(matches!(s1.apply_intrinsic_popup_size(flyout, Size2f::new(300.0, 200.0)), Err(ServiceError::Unsupported)));
 
     let reanchor = FlyoutReanchorSpec {
-        surface_id: flyout.raw(),
+        surface_id: flyout_raw,
         anchor_kind: FlyoutAnchorKind::SurfaceRect,
-        anchor_id: primary.raw(),
+        anchor_id: primary_raw,
         anchor_rect: Some(ScreenRect::new(20.0, 30.0, 40.0, 20.0)),
         preferred_edge: FlyoutEdge::Bottom,
     };
@@ -396,27 +401,29 @@ fn browser_closes_route_to_the_owning_scene_hibernate_close_children_and_drop() 
     assert_eq!(browser_closes(flyout, SurfaceLifecycleKind::DismissedOutside), NvModStatus::Ok);
     assert_eq!(s1.open_surface_count(), 2);
     assert!(d1.calls().closed.is_empty(), "the host already tore the popover down");
-    assert_eq!(s1.open_surface(menu).unwrap(), flyout);
-    assert_eq!(d1.calls().states, vec![(flyout.raw(), SceneState::Normal)]);
-    s1.close_surface(flyout, false).unwrap();
-    assert_eq!(d1.calls().states.last().unwrap(), &(flyout.raw(), SceneState::Hibernated));
+    assert_eq!(s1.open_surface(menu).unwrap(), flyout_raw);
+    assert_eq!(d1.calls().states, vec![(flyout_raw, SceneState::Normal)]);
+    s1.close_surface(flyout_raw, false).unwrap();
+    assert_eq!(d1.calls().states.last().unwrap(), &(flyout_raw, SceneState::Hibernated));
 
     // min/max clamping happens before the browser sees the bounds.
     let mut bounded = SurfaceOpenSpec::secondary_singleton("bounded", "Bounded", 300.0, 200.0);
     bounded.min_size = Some(Size2f::new(200.0, 150.0));
     bounded.max_size = Some(Size2f::new(400.0, 300.0));
-    let bsid = s1.open_surface(bounded).unwrap();
-    s1.set_surface_bounds(bsid, ScreenRect::new(0.0, 0.0, 900.0, 50.0)).unwrap();
+    let bsid_raw = s1.open_surface(bounded).unwrap();
+    let bsid = SurfaceId::from_raw(bsid_raw).unwrap();
+    s1.set_surface_bounds(bsid_raw, ScreenRect::new(0.0, 0.0, 900.0, 50.0)).unwrap();
     let sent = d1.calls().bounds.last().copied().unwrap().1;
     assert_eq!((sent.width, sent.height), (400.0, 150.0));
 
     // A browser-closed window closes the browser side of the flyout anchored in it too.
     let child = SurfaceOpenSpec::surface_flyout("child", bsid, ScreenRect::new(5.0, 5.0, 10.0, 10.0), Size2f::new(50.0, 40.0));
-    let csid = s1.open_surface(child).unwrap();
+    let csid_raw = s1.open_surface(child).unwrap();
+    let csid = SurfaceId::from_raw(csid_raw).unwrap();
     assert_eq!(browser_closes(bsid, SurfaceLifecycleKind::Closed), NvModStatus::Ok);
     assert!(s1.surface_bounds(bsid).is_none() && s1.surface_bounds(csid).is_none());
     let closed = d1.calls().closed.clone();
-    assert!(closed.contains(&bsid.raw()) && closed.contains(&csid.raw()), "{closed:?}");
+    assert!(closed.contains(&bsid_raw) && closed.contains(&csid_raw), "{closed:?}");
 
     // Unknown ids and non-close lifecycle kinds are rejected, the other scene is untouched.
     assert_eq!(browser_closes(bsid, SurfaceLifecycleKind::Closed), NvModStatus::NotFound);
@@ -424,7 +431,7 @@ fn browser_closes_route_to_the_owning_scene_hibernate_close_children_and_drop() 
     assert_eq!(s2.open_surface_count(), 1);
 
     // Dropping a scene closes every surface it realized, and only those.
-    let open = [primary.raw(), flyout.raw()];
+    let open = [primary_raw, flyout_raw];
     drop(s1);
     let closed = d1.calls().closed.clone();
     assert!(open.iter().all(|id| closed.contains(id)), "{closed:?}");
@@ -437,16 +444,17 @@ fn browser_ids_that_cannot_be_tracked_are_internal_errors() {
     let browser = MockBrowser::new(PWA);
     let scene = browser.scene();
     browser.calls().returned_id = Some(0);
-    assert!(matches!(
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::primary("a", "A", 10.0, 10.0)),
-        Err(ServiceError::InternalError(_))
-    ));
+        Err(NvModStatus::InternalError)
+    );
     browser.calls().returned_id = Some(NEXT_ID.fetch_add(1, Ordering::Relaxed));
-    let sid = scene.open_surface(SurfaceOpenSpec::primary("a", "A", 10.0, 10.0)).unwrap();
-    assert!(matches!(
+    let sid_raw = scene.open_surface(SurfaceOpenSpec::primary("a", "A", 10.0, 10.0)).unwrap();
+    let sid = SurfaceId::from_raw(sid_raw).unwrap();
+    assert_eq!(
         scene.open_surface(SurfaceOpenSpec::primary("b", "B", 10.0, 10.0)),
-        Err(ServiceError::InternalError(_))
-    ));
+        Err(NvModStatus::InternalError)
+    );
     assert_eq!(scene.open_surface_count(), 1);
     assert!(browser.calls().closed.is_empty(), "a reused id never closes the surface that owns it");
     assert!(scene.surface_bounds(sid).is_some());

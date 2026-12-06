@@ -269,7 +269,8 @@ pub mod ffi {
         name = "AppScene",
         binding = "direct",
         impl = "host",
-        interface_id = 0x001A
+        interface_id = 0x001A,
+        contract = "crate::AppSceneRules"
     )]
     pub trait AppSceneSpec {
         fn capabilities(&self) -> Result<AppSceneCapabilities, NvModStatus>;

@@ -21,7 +21,7 @@ use nativeview_app::{ReactiveMultiSurfaceApp, ReactiveMultiSurfaceNvApp};
 use nativeview_app_scene::{
     AppPresence, AppSceneBackend, AppSceneCapabilities, AppSceneCommand, DisplayInfo, FlyoutChrome,
     HostAppScene, MemoryAppScene, SurfaceLifecycleKind, SurfaceRole,
-    box_app_scene_backend_host_ops, emit_app_scene_displays_changed,
+    box_app_scene_host_ops, emit_app_scene_displays_changed,
     emit_app_scene_presence_changed, emit_app_scene_surface_lifecycle,
 };
 use nativeview_desktop_menu::{
@@ -91,7 +91,7 @@ fn default_surface_key_is_popover_and_controller_falls_back_without_desktop_menu
         reserved1: 0,
         reserved2: 0,
     });
-    let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
+    let scene_ops = box_app_scene_host_ops(Arc::clone(&scene));
     assert!(scene_ops.register_global().is_ok());
 
     let (binding, _) = DirectSurfaceBinding::new(
@@ -128,7 +128,7 @@ fn memory_app_scene_and_desktop_menu_full_lifecycle() {
     let menu = Arc::new(MemoryDesktopMenu::new());
     let scene = Arc::new(MemoryAppScene::new());
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&menu) as _);
-    let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
+    let scene_ops = box_app_scene_host_ops(Arc::clone(&scene));
     assert!(menu_ops.register_global().is_ok());
     assert!(scene_ops.register_global().is_ok());
 
@@ -329,7 +329,7 @@ fn close_veto_blocks_settings_while_sibling_windows_remain_closable() {
     let menu = Arc::new(MemoryDesktopMenu::new());
     let scene = Arc::new(MemoryAppScene::new());
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&menu) as _);
-    let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
+    let scene_ops = box_app_scene_host_ops(Arc::clone(&scene));
     assert!(menu_ops.register_global().is_ok());
     assert!(scene_ops.register_global().is_ok());
 
@@ -444,7 +444,7 @@ fn tray_unavailable_fallback_and_recovery() {
     ));
     let scene = Arc::new(MemoryAppScene::new());
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&no_tray_menu) as _);
-    let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
+    let scene_ops = box_app_scene_host_ops(Arc::clone(&scene));
     assert!(menu_ops.register_global().is_ok());
     assert!(scene_ops.register_global().is_ok());
 
@@ -473,7 +473,7 @@ fn tray_unavailable_fallback_and_recovery() {
     let tray_menu = Arc::new(MemoryDesktopMenu::new());
     let scene2 = Arc::new(MemoryAppScene::new());
     let menu_ops2 = box_desktop_menu_backend_host_ops(Arc::clone(&tray_menu) as _);
-    let scene_ops2 = box_app_scene_backend_host_ops(Arc::clone(&scene2) as _);
+    let scene_ops2 = box_app_scene_host_ops(Arc::clone(&scene2));
     assert!(menu_ops2.register_global().is_ok());
     assert!(scene_ops2.register_global().is_ok());
 
@@ -521,7 +521,7 @@ fn host_app_scene_and_shared_atom_cross_surface_wake() {
     let menu = Arc::new(MemoryDesktopMenu::new());
     let scene = HostAppScene::new(sink);
     let menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&menu) as _);
-    let scene_ops = box_app_scene_backend_host_ops(Arc::clone(&scene) as _);
+    let scene_ops = box_app_scene_host_ops(Arc::clone(&scene));
     assert!(menu_ops.register_global().is_ok());
     assert!(scene_ops.register_global().is_ok());
 

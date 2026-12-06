@@ -283,13 +283,12 @@ mod suite {
 
     #[test]
     fn web_host_services_wires_app_scene_slot_and_direct_ops() {
-        use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
-        use nativeview_app_scene::{AppPresence, AppSceneBackend, DirectAppSceneClient};
+        use nativeview_app_scene::{AppPresence, AppSceneBackend, AppSceneService, DirectAppSceneClient};
 
         let services = WebHostServices::new();
         let slot_backend = services
             .service_slots()
-            .get::<dyn AppSceneBackend>()
+            .get::<AppSceneService>()
             .expect("SLOT_APP_SCENE registered on WebHostServices");
         let slot_caps = slot_backend.capabilities().expect("slot capabilities");
         assert!(!slot_caps.supports_accessory_mode);

@@ -11,7 +11,7 @@ use nativeview_abi::{
     NodeId, NvHostCallbacks, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nativeview_accessibility::{AccessKitTreeBridge, ResolvedA11yAction as ModResolvedA11yAction};
-use nativeview_app_scene::{AppSceneBackend, HostAppScene, ResolvedStatusAnchor, ScreenRect};
+use nativeview_app_scene::{AppSceneService, HostAppScene, ResolvedStatusAnchor, ScreenRect};
 pub(crate) use nativeview_backend_skia_desktop::{
     physical_size, write_pixel_buffer_png, write_pixel_buffer_ppm,
     write_pixel_buffer_screenshot, CoreHostServices, DesktopApp, DesktopHostBridge,
@@ -228,8 +228,8 @@ impl SkiaHostServices {
             })));
         }
         let mut slots = slots.with_override(Arc::new(SystemEnvService::new(Arc::clone(&cached_env))));
-        if slots.get_arc::<dyn AppSceneBackend>().is_none() {
-            slots = slots.with_override::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _);
+        if slots.get::<AppSceneService>().is_none() {
+            slots = slots.with_override(Arc::new(AppSceneService::new(Arc::clone(&app_scene))));
         }
         Self::assemble(
             CoreHostServices::with_provider(inner),
@@ -247,7 +247,7 @@ impl SkiaHostServices {
         let app_scene = HostAppScene::new(nv_runtime_direct_event_sink());
         let slots = ServiceSlots::builder()
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
-            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
+            .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
         Self::assemble(
             CoreHostServices::with_provider(inner),

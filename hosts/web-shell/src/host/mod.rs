@@ -6,7 +6,7 @@ use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{METHOD_WINDOW_SET_INSPECTOR, NvDirectEventSink, NvDirectHostEnv, SERVICE_WINDOW, SurfaceId, SurfaceToken};
-use nativeview_app_scene::{AppSceneBackend, box_app_scene_backend_host_ops};
+use nativeview_app_scene::{AppSceneService, box_app_scene_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
 use nativeview_camera::CameraBackend;
@@ -71,7 +71,7 @@ impl WebHostServices {
             Arc::new(WebWebView::new()), Arc::new(WebVideo::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
-            Box::new(box_app_scene_backend_host_ops(Arc::clone(&app_scene))),
+            Box::new(box_app_scene_host_ops(Arc::clone(&app_scene))),
             Box::new(web_camera_host_ops(Arc::clone(&camera))),
             Box::new(web_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(web_system_env_host_ops(Arc::clone(&system_env))),
@@ -88,7 +88,7 @@ impl WebHostServices {
         webview.set_event_sink(sink);
         video.set_event_sink(sink);
         let slots = ServiceSlots::builder()
-            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as Arc<dyn AppSceneBackend>)
+            .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set_value(SystemEnvService::new(Arc::clone(&system_env)))

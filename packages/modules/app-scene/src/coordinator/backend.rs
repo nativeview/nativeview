@@ -237,11 +237,11 @@ impl HostAppScene {
 
 
 impl AppSceneBackend for HostAppScene {
-    fn capabilities(&self) -> Result<AppSceneCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<AppSceneCapabilities, nativeview_abi::NvModStatus> {
         Ok(self.platform.capabilities())
     }
 
-    fn set_app_presence(&self, presence: AppPresence) -> Result<(), ServiceError> {
+    fn set_app_presence(&self, presence: AppPresence) -> Result<(), nativeview_abi::NvModStatus> {
         let (effective, has_promo) = {
             let mut st = self.lock();
             st.requested_presence = presence;
@@ -255,7 +255,7 @@ impl AppSceneBackend for HostAppScene {
         };
         match self.platform.set_app_presence(presence, has_promo) {
             Ok(()) | Err(ServiceError::Unsupported) => {}
-            Err(err) => return Err(err),
+            Err(err) => return Err(err.into()),
         }
         self.dispatch_command(AppSceneCommand::SetPresence {
             requested: presence,
@@ -265,22 +265,27 @@ impl AppSceneBackend for HostAppScene {
         Ok(())
     }
 
-    fn set_app_badge(&self, label: Option<String>) -> Result<(), ServiceError> {
+    fn set_app_badge(&self, label: Option<String>) -> Result<(), nativeview_abi::NvModStatus> {
         validate_badge(label.as_deref())?;
-        self.platform.set_app_badge(label.as_deref())
+        self.platform.set_app_badge(label.as_deref()).map_err(Into::into)
     }
 
-    fn request_app_quit(&self) -> Result<(), ServiceError> {
+    fn request_app_quit(&self) -> Result<(), nativeview_abi::NvModStatus> {
         self.lock().quit_requested = true;
         self.dispatch_command(AppSceneCommand::RequestAppQuit);
         Ok(())
     }
 
-    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<SurfaceId, ServiceError> {
+    fn open_surface(&self, spec: SurfaceOpenSpec) -> Result<u32, nativeview_abi::NvModStatus> {
         self.open_or_reuse_internal(spec)
+            .map(SurfaceId::raw)
+            .map_err(Into::into)
     }
 
-    fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<SurfaceId>, ServiceError> {
+    fn toggle_surface(
+        &self,
+        spec: SurfaceOpenSpec,
+    ) -> Result<Option<u32>, nativeview_abi::NvModStatus> {
         validate_surface_open_spec(&spec)?;
         let resolved_rect = if spec.anchor_kind == FlyoutAnchorKind::StatusItem && spec.anchor_id != 0
         {
@@ -316,14 +321,19 @@ impl AppSceneBackend for HostAppScene {
         }
         let mut singleton_spec = spec;
         singleton_spec.singleton = true;
-        self.open_or_reuse_internal(singleton_spec).map(Some)
+        self.open_or_reuse_internal(singleton_spec)
+            .map(|id| Some(id.raw()))
+            .map_err(Into::into)
     }
 
-    fn close_surface(&self, surface_id: SurfaceId, force: bool) -> Result<(), ServiceError> {
+    fn close_surface(&self, surface_id: u32, force: bool) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         self.close_or_hibernate_internal(surface_id, force)
+            .map_err(Into::into)
     }
 
-    fn focus_surface(&self, surface_id: SurfaceId) -> Result<(), ServiceError> {
+    fn focus_surface(&self, surface_id: u32) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         {
             let mut st = self.lock();
             st.wm.focus_window(surface_id).map_err(map_wm_error)?;
@@ -334,24 +344,29 @@ impl AppSceneBackend for HostAppScene {
         Ok(())
     }
 
-    fn set_surface_title(&self, surface_id: SurfaceId, title: String) -> Result<(), ServiceError> {
-        validate_title(&title)?;
+    fn set_surface_title(&self, surface_id: u32, title: &str) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
+        validate_title(title)?;
         {
             let mut st = self.lock();
             st.wm
-                .set_title(surface_id, title.clone())
+                .set_title(surface_id, title.to_owned())
                 .map_err(map_wm_error)?;
             st.drain_wm_events();
         }
-        self.dispatch_command(AppSceneCommand::SetTitle { surface_id, title });
+        self.dispatch_command(AppSceneCommand::SetTitle {
+            surface_id,
+            title: title.to_owned(),
+        });
         Ok(())
     }
 
     fn set_surface_bounds(
         &self,
-        surface_id: SurfaceId,
+        surface_id: u32,
         bounds: ScreenRect,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         validate_screen_rect(bounds, true, "bounds")?;
         let (actual, scale_factor) = {
             let mut st = self.lock();
@@ -392,9 +407,10 @@ impl AppSceneBackend for HostAppScene {
 
     fn set_surface_state(
         &self,
-        surface_id: SurfaceId,
+        surface_id: u32,
         state: SceneState,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         let (changed, promo) = {
             let mut st = self.lock();
             let target = scene_state_to_interop(state);
@@ -416,22 +432,16 @@ impl AppSceneBackend for HostAppScene {
         Ok(())
     }
 
-    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), ServiceError> {
+    fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), nativeview_abi::NvModStatus> {
         let sid = validate_flyout_reanchor_spec(&spec)?;
         let (anchor, edge) = reanchor_to_interop(&spec)?;
         let (candidate_spec, cur_w, cur_h, parent_bounds) = {
             let mut st = self.lock();
             let Some(entry) = st.surfaces.get(&sid) else {
-                return Err(ServiceError::InvalidArg(format!(
-                    "surface {} not found",
-                    sid.raw()
-                )));
+                return Err(nativeview_abi::NvModStatus::InvalidArg);
             };
             if entry.role != SurfaceRole::AnchoredFlyout {
-                return Err(ServiceError::InvalidArg(format!(
-                    "surface {} is not an AnchoredFlyout",
-                    sid.raw()
-                )));
+                return Err(nativeview_abi::NvModStatus::InvalidArg);
             }
             let mut next_spec = entry.spec.clone();
             next_spec.anchor_kind = spec.anchor_kind;
@@ -484,7 +494,8 @@ impl AppSceneBackend for HostAppScene {
         Ok(())
     }
 
-    fn respond_close_request(&self, surface_id: SurfaceId, allow: bool) -> Result<(), ServiceError> {
+    fn respond_close_request(&self, surface_id: u32, allow: bool) -> Result<(), nativeview_abi::NvModStatus> {
+        let surface_id = crate::validate_surface_id(surface_id)?;
         let (closed, promo) = {
             let mut st = self.lock();
             let closed = st
@@ -513,7 +524,7 @@ impl AppSceneBackend for HostAppScene {
         Ok(())
     }
 
-    fn list_displays(&self) -> Result<Vec<DisplayInfo>, ServiceError> {
-        self.platform.list_displays()
+    fn list_displays(&self) -> Result<Vec<DisplayInfo>, nativeview_abi::NvModStatus> {
+        self.platform.list_displays().map_err(Into::into)
     }
 }

@@ -77,33 +77,33 @@ pub fn scene_open(kind: &str, key: &str, title: &str, parent: u32, transient: bo
     spec.dismiss = if transient { nativeview_app_scene::DismissPolicy::Transient } else { nativeview_app_scene::DismissPolicy::Manual };
     spec.singleton = true;
     spec.hibernate_on_dismiss = hibernate;
-    format!("{:?}", scene().open_surface(spec).map(SurfaceId::raw))
+    format!("{:?}", scene().open_surface(spec))
 }
 
 #[wasm_bindgen]
 pub fn scene_close(id: u32, force: bool) -> String {
-    format!("{:?}", scene().close_surface(sid(id), force))
+    format!("{:?}", scene().close_surface(id, force))
 }
 
 #[wasm_bindgen]
 pub fn scene_focus(id: u32) -> String {
-    format!("{:?}", scene().focus_surface(sid(id)))
+    format!("{:?}", scene().focus_surface(id))
 }
 
 #[wasm_bindgen]
 pub fn scene_title(id: u32, title: &str) -> String {
-    format!("{:?}", scene().set_surface_title(sid(id), title.to_owned()))
+    format!("{:?}", scene().set_surface_title(id, title))
 }
 
 #[wasm_bindgen]
 pub fn scene_bounds(id: u32, x: f32, y: f32, w: f32, h: f32) -> String {
-    format!("{:?}", scene().set_surface_bounds(sid(id), ScreenRect::new(x, y, w, h)))
+    format!("{:?}", scene().set_surface_bounds(id, ScreenRect::new(x, y, w, h)))
 }
 
 #[wasm_bindgen]
 pub fn scene_hibernate(id: u32, hibernate: bool) -> String {
     let state = if hibernate { SceneState::Hibernated } else { SceneState::Normal };
-    format!("{:?}", scene().set_surface_state(sid(id), state))
+    format!("{:?}", scene().set_surface_state(id, state))
 }
 
 #[wasm_bindgen]
@@ -137,7 +137,7 @@ pub fn scene_count() -> usize {
 #[wasm_bindgen]
 pub fn scene_open_with_props() -> String {
     let spec = SurfaceOpenSpec::primary("props", "Props", 10.0, 10.0).with_initial_props(vec![1u8, 2, 3, 4]);
-    let opened = scene().open_surface(spec).map(SurfaceId::raw);
+    let opened = scene().open_surface(spec);
     let _churn: Vec<Vec<u8>> = (0..64).map(|i| vec![0xAA; 1024 + i]).collect();
     format!("{opened:?}")
 }
@@ -196,7 +196,7 @@ pub fn caps_inline_loop(n: u32) -> u32 {
 #[wasm_bindgen]
 pub fn bounds_scene_loop(n: u32, id: u32) -> u32 {
     let s = scene();
-    (0..n).filter(|i| s.set_surface_bounds(sid(id), ScreenRect::new(*i as f32 % 50.0, 5.0, 200.0, 120.0)).is_ok()).count() as u32
+    (0..n).filter(|i| s.set_surface_bounds(id, ScreenRect::new(*i as f32 % 50.0, 5.0, 200.0, 120.0)).is_ok()).count() as u32
 }
 
 /// `n` popover bounds updates through the generated glue alone.

@@ -317,9 +317,9 @@ fn app_scene_queues_typed_commands_before_sink_and_flushes_fifo_into_sink() {
 
     use nativeview_app_scene::AppSceneBackend;
     scene
-        .set_surface_title(SurfaceId::ROOT, "First".to_string())
+        .set_surface_title(SurfaceId::ROOT.raw(), "First")
         .unwrap();
-    scene.focus_surface(SurfaceId::ROOT).unwrap();
+    scene.focus_surface(SurfaceId::ROOT.raw()).unwrap();
 
     let forwarded = Arc::new(Mutex::new(Vec::<nativeview_app_scene::AppSceneCommand>::new()));
     let fwd_clone = Arc::clone(&forwarded);

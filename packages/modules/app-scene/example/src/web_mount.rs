@@ -22,7 +22,7 @@ use nativeview_abi::{
     OwnedHostOps, SERVICE_WINDOW, SurfaceId, SurfaceToken, sink_bytes,
 };
 use nativeview_app::ReactiveMultiSurfaceNvApp;
-use nativeview_app_scene::{NvModAppSceneHostOps, box_app_scene_backend_host_ops};
+use nativeview_app_scene::{NvModAppSceneHostOps, box_app_scene_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web::WebBackend;
 use nativeview_desktop_menu::{NvModDesktopMenuHostOps, box_desktop_menu_backend_host_ops};
@@ -299,7 +299,7 @@ pub fn start_app_scene_demo(
     let desktop_menu = Arc::new(WebDesktopMenu::new());
     let raw_ops = Box::into_raw(Box::new(DemoWebOps {
         app_scene_backend: Arc::clone(&app_scene),
-        app_scene: box_app_scene_backend_host_ops(Arc::clone(&app_scene)),
+        app_scene: box_app_scene_host_ops(Arc::clone(&app_scene)),
         desktop_menu: box_desktop_menu_backend_host_ops(desktop_menu),
         pending_events: RefCell::new(VecDeque::new()),
         session_weak: RefCell::new(Weak::new()),

@@ -10,7 +10,7 @@ use nativeview_abi::{HostServiceId, NvModStatus, SurfaceId, SurfaceToken};
 use nativeview_app_scene::spec::wire::WireAppSceneClient;
 use nativeview_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
 use nativeview_app_scene::{
-    box_app_scene_backend_host_ops, box_app_scene_host_ops, decode_app_scene_presence_changed,
+    box_app_scene_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, emit_app_scene_presence_changed,
     emit_app_scene_surface_lifecycle, AppPresence, DirectAppSceneClient, MemoryAppScene,
     SurfaceLifecycleKind, SurfaceOpenSpec, NV_MOD_APP_SCENE_SERVICE_ID,
@@ -54,7 +54,7 @@ fn pair_loopback_tunnels_desktop_menu_app_scene_and_haptics_rpc() {
     assert!(device_menu_ops.register_global().is_ok());
 
     let device_scene = Arc::new(MemoryAppScene::new());
-    let device_scene_ops = box_app_scene_backend_host_ops(Arc::clone(&device_scene));
+    let device_scene_ops = box_app_scene_host_ops(Arc::clone(&device_scene));
     assert!(device_scene_ops.register_global().is_ok());
 
     let device_haptics = Arc::new(MemoryHaptics::new());
