@@ -3804,6 +3804,7 @@ dependencies = [
  "criterion",
  "js-sys",
  "nativeview-abi",
+ "nativeview-test-support",
  "wasm-bindgen",
 ]
 

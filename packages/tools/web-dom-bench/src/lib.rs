@@ -6,6 +6,7 @@
 //! [`nv_dom_bench_commit`] commits it, so the driver times and counts the JS<->wasm string
 //! crossings of the DOM sync alone. [`nv_dom_bench_verify`] checks the DOM against the store
 //! after every scenario; [`edge::nv_dom_sync_edge_cases`] covers the sync contract's edge cases.
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 #![cfg(target_arch = "wasm32")]
 

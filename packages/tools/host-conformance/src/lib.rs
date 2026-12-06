@@ -4,6 +4,7 @@
 //! frames by a replay app), input steps, and expected observations. Geometry is computed by the
 //! reference layout; behaviour is declared once. Rust hosts run [`run`] with their [`Probe`];
 //! `nv codegen abi` renders the same cases, probe interface and loop for the C++ and Java hosts.
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod builder;
 mod cases;

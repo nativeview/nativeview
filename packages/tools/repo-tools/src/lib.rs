@@ -4,6 +4,7 @@
 //! - `npm` / `pub` / `crates` — registry helpers for `scripts/publish-*.sh`.
 //! - `json` — read one value from JSON on stdin (shell glue).
 //! - `seed` / `wasm` / `wasip2-e2e` / `lock-fd` — developer-loop helpers (`dev`).
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod dev;
 pub mod release;
