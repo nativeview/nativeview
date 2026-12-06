@@ -142,7 +142,10 @@ fn emitted_routes(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
         if p.is_dir() {
             emitted_routes(root, &p, out);
         } else if p.file_name().is_some_and(|n| n == "index.html") {
-            let rel = p.parent().unwrap().strip_prefix(root).unwrap();
+            let rel = p
+                .parent()
+                .and_then(|d| d.strip_prefix(root).ok())
+                .expect("index.html lies under the output root");
             out.insert(rel.to_string_lossy().replace('\\', "/"));
         }
     }
