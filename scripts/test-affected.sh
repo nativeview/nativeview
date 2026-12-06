@@ -21,6 +21,13 @@ case "${1:-}" in
 esac
 # The cdylibs the native-host tests load: their leaves have `test = false`, only a build links them.
 cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+if [ "$affected" = ALL ] && [ "${LAND_RUNNER:-}" = test_changed ]; then
+  # An agent never runs the whole workspace (a lockfile or toolchain change selects ALL): build every
+  # test binary; the land verifier runs them all on main after the landing.
+  echo "[affected] every package is affected: building the workspace's tests; the land verifier runs them on main"
+  cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-run
+  exit
+fi
 if [ "$affected" = ALL ]; then
   echo "[affected] workspace tests: all packages"
   cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast

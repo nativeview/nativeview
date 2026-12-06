@@ -23,7 +23,7 @@
     { "match": ["lints/ast-grep/**", "sgconfig.yml"], "run": ["ast-grep test", "ast-grep scan"] },
     {
       "match": ["**/*.{rs,c,h,cc,cpp,hpp,m,mm,swift,kt,java,dart,ts,tsx,js,mjs,cjs}"],
-      "run": ["set -- {files}; for f; do shift; [ ! -e \"$f\" ] || set -- \"$@\" \"$f\"; done; [ $# -eq 0 ] || ast-grep scan \"$@\""]
+      "run": ["ast-grep scan {files}"]
     },
     { "match": ["Cargo.lock", "deny.toml"], "run": ["cargo deny check"] },
     { "match": ["packages/core/host-{rt}/**"], "exclude": ["packages/core/host-services/**"], "run": ["scripts/check-all.sh --only host-{rt}"] },
@@ -58,7 +58,7 @@
       "match": ["packages/backends/flutter/**", "packages/modules/*/{dart,flutter}/**", "packages/packs/standard-flutter/**", "packages/core/host-dart/**", "packages/core/codegen/templates/dart/**", "cxx/os-modules/**"],
       "run": ["scripts/check-all.sh --only flutter"]
     },
-    { "match": ["**/*.sh"], "run": ["for f in {files}; do [ ! -e \"$f\" ] || bash -n \"$f\" || exit 1; done"] },
+    { "match": ["**/*.sh"], "run": ["for f in {files}; do bash -n \"$f\" || exit 1; done"] },
     { "match": ["scripts/**", ".github/**"], "run": ["cargo nextest run --locked -p nativeview-repo-tools --no-fail-fast"] },
     { "match": ["docs/content/**"], "run": ["cargo xtask docs-site check"] }
   ],
