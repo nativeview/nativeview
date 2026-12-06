@@ -125,12 +125,12 @@ fn zero_python_sources_or_invocations() {
     );
 }
 
-/// Enforces [INV:web-no-dom-readback].
+/// Enforces [INV:web-no-dom-readback] and [INV:web-plugin-dom-ownership].
 #[test]
 fn web_live_dom_sync_never_reads_dom_back() {
     assert_no_violations(
-        "Web live DOM sync reads no DOM state back (compares against `DomShadow`)",
-        &dom_readback::check_web_no_dom_readback(repo_index()),
+        "Web backend and module systems read no DOM state back and modules write no core-owned element state",
+        &dom_readback::check_web_dom_access(repo_index()),
     );
 }
 

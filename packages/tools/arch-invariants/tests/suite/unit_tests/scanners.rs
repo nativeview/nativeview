@@ -3,28 +3,43 @@
 use super::*;
 
 #[test]
-fn unit_dom_readback_scanner_flags_dom_getters_only() {
+fn unit_dom_access_scanner_flags_reads_ufcs_macros_inline_js_and_module_core_writes() {
     let src = r#"
+#[wasm_bindgen(inline_js = "export function f(el) { return el.getAttribute('x'); }")]
+extern "C" { fn f(el: &web_sys::Element) -> String; }
 fn sync(el: &web_sys::Element, node: &web_sys::Node) {
     let _ = el.get_attribute("class");
     let _ = el.has_attribute("x");
     let _ = node.node_value();
     let _ = el.tag_name();
     let _ = el.class_list();
-    let _ = el.text_content();
+    let _ = node.first_child();
+    let _ = web_sys::Element::get_attribute(el, "y");
+    let _ = format!("{:?}", el.text_content());
     el.set_attribute("class", "a");
     let _ = slot_data.inner_html(node_id);
     let _ = sys.tag_name(store, node_id);
+    let _ = store.first_child(node_id);
+    let _ = row.id();
 }
-fn mount(el: &web_sys::Element) { let _ = el.get_attribute("scope"); }
+fn attach_into(el: &web_sys::Element) { let _ = el.get_attribute("scope"); }
 #[cfg(test)]
 mod tests { fn t(el: &web_sys::Element) { let _ = el.get_attribute("x"); } }
 "#;
     let ast = syn::parse_file(src).unwrap();
-    let mut v = Vec::new();
-    dom_readback::scan_dom_readback("a.rs", src, &ast, &["mount"], &mut v);
-    let lines: Vec<usize> = v.iter().map(|x| x.line).collect();
-    assert_eq!(lines, vec![3, 4, 5, 6, 7, 8], "{v:?}");
+    let lines = |rel: &str| {
+        let mut v = Vec::new();
+        dom_readback::scan_dom_access(rel, src, &ast, &mut v);
+        v.into_iter().map(|x| x.line).collect::<Vec<_>>()
+    };
+    // `attach_into` is an allowed read in wasm/dom.rs only.
+    assert_eq!(lines("packages/backends/web/src/wasm/dom.rs"), vec![2, 5, 6, 7, 8, 9, 10, 11, 12]);
+    assert_eq!(lines("packages/backends/web/src/wasm/element.rs"), vec![2, 5, 6, 7, 8, 9, 10, 11, 12, 19]);
+    // Module systems additionally may not write core-owned names (`class` here, line 9 twice).
+    let module = lines("packages/modules/x/web/src/lib.rs");
+    assert_eq!(module, vec![2, 5, 6, 7, 8, 9, 9, 10, 11, 12, 13, 19]);
+    // Hydration and event code read browser state by design.
+    assert!(lines("packages/backends/web/src/hydrate/wasm.rs").is_empty());
 }
 
 #[test]
