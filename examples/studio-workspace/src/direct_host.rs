@@ -15,7 +15,9 @@ use nativeview_desktop_menu::{
     DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
+use nativeview_haptics::{
+    DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, NotificationHaptic,
+};
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{
@@ -247,7 +249,7 @@ pub fn drain_pending_urls(host: Option<&DirectHostHandle>, slots: Option<&Servic
 
 #[inline]
 pub fn haptic_selection(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) {
-    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.selection());
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => value HapticsService, |b| b.selection());
 }
 
 #[inline]
@@ -256,7 +258,7 @@ pub fn haptic_impact(
     slots: Option<&ServiceSlots>,
     style: ImpactStyle,
 ) {
-    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.impact(style));
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => value HapticsService, |b| b.impact(style));
 }
 
 #[inline]
@@ -265,7 +267,7 @@ pub fn haptic_notification(
     slots: Option<&ServiceSlots>,
     kind: NotificationHaptic,
 ) {
-    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.notification(kind));
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => value HapticsService, |b| b.notification(kind));
 }
 
 /// Fires a compound `#[batchable]` stack-first haptic (`selection + Success`, 0 heap allocs).
@@ -276,7 +278,7 @@ pub fn haptic_confirm_batch(host: Option<&DirectHostHandle>, slots: Option<&Serv
             b.selection();
             b.notification(NotificationHaptic::Success);
         });
-    } else if let Some(b) = slots.and_then(|s| s.get::<dyn HapticsBackend>()) {
+    } else if let Some(b) = slots.and_then(|s| s.get::<HapticsService>()) {
         let _ = b.selection();
         let _ = b.notification(NotificationHaptic::Success);
     }

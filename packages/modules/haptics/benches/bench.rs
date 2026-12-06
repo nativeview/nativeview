@@ -20,7 +20,8 @@ mod native {
     use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
     use nativeview_haptics::{
         box_haptics_host_ops, dispatch_haptic_event, pack_haptic_trigger, DirectHapticsClient,
-        Haptic, HapticStyle, HapticTrigger, HapticsBackend, HapticsBatch, ImpactStyle,
+        Haptic, HapticStyle, HapticTrigger, HapticsBackend, HapticsBatch, HapticsService,
+        ImpactStyle,
         InteractionHaptic, MemoryHaptics, NotificationHaptic, PressHaptic,
     };
     use nativeview_host_services::ServiceSlotsBuilder;
@@ -95,9 +96,9 @@ mod native {
     fn bench_haptics(c: &mut Criterion) {
         let backend = Arc::new(BenchHaptics::default());
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn HapticsBackend>(backend.clone())
+            .set::<HapticsService>(Arc::new(HapticsService::new(backend.clone())))
             .build();
-        let cached = slots.get::<dyn HapticsBackend>().expect("slot");
+        let cached = slots.get::<HapticsService>().expect("slot");
         let owned_ops = box_haptics_host_ops(backend.clone());
         let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
@@ -112,7 +113,7 @@ mod native {
         });
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn HapticsBackend>().expect("slot");
+                let svc = slots.get::<HapticsService>().expect("slot");
                 svc.impact(black_box(ImpactStyle::Medium)).expect("impact");
                 black_box(backend.pulses.load(Ordering::Relaxed))
             });
@@ -140,7 +141,7 @@ mod native {
         });
         g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn HapticsBackend>().expect("slot");
+                let svc = slots.get::<HapticsService>().expect("slot");
                 svc.selection().expect("selection");
                 black_box(backend.pulses.load(Ordering::Relaxed))
             });

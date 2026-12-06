@@ -24,9 +24,9 @@ pub use press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS};
 pub use press::{install_haptics_runtime, HapticPressInterceptor};
 pub use spec::{
     box_haptics_host_ops, default_execute_haptics_batch, DirectHapticsClient, HapticStyle,
-    HapticsBackend, HapticsBatch, HapticsBatchIter, HapticsBatchOpRef, ImpactStyle,
-    InteractionHaptic, NotificationHaptic, NvModHapticsHostOps, NV_MOD_HAPTICS_SCHEMA_HASH,
-    NV_MOD_HAPTICS_SERVICE_ID,
+    HapticsBackend, HapticsBatch, HapticsBatchIter, HapticsBatchOpRef, HapticsContract,
+    HapticsProvider, HapticsService, ImpactStyle, InteractionHaptic, NotificationHaptic,
+    NvModHapticsHostOps, NV_MOD_HAPTICS_SCHEMA_HASH, NV_MOD_HAPTICS_SERVICE_ID,
 };
 pub use table::{
     node_haptic_for, node_haptic_packed, pack_haptic_trigger, unpack_haptic_trigger, Haptic,
@@ -56,7 +56,7 @@ pub enum RecordedHaptic {
     Prepare(HapticStyle),
 }
 
-impl ServiceSlot for dyn HapticsBackend {
+impl ServiceSlot for HapticsService {
     const SLOT: ServiceSlotId = SLOT_HAPTICS;
 }
 

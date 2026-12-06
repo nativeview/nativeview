@@ -15,7 +15,7 @@ use nativeview_clipboard::ClipboardService;
 use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
 use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
-use nativeview_haptics::{HapticsBackend, box_haptics_host_ops};
+use nativeview_haptics::{HapticsService, box_haptics_host_ops};
 use nativeview_haptics_web::WebHaptics;
 use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry, InvokeResult, ServiceError, ServiceSlots, TypedEventBus};
 
@@ -93,7 +93,7 @@ impl WebHostServices {
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .set_value(LinkingService::new(linking))
-            .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
+            .set::<HapticsService>(Arc::new(HapticsService::new(haptics)))
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
             .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)
             .set::<dyn VideoBackend>(Arc::clone(&video) as Arc<dyn VideoBackend>)

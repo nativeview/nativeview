@@ -30,7 +30,7 @@ use nativeview_filesystem::{
     box_filesystem_backend_host_ops, register_standard_path_assets, FilesystemBackend, NativeFilesystem,
 };
 use nativeview_gauge_skia::GaugeSkiaSystem;
-use nativeview_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
+use nativeview_haptics::{HapticsService, NativeHaptics};
 use nativeview_image_skia::ImageSkiaSystem;
 use nativeview_host_services::{ServiceError, ServiceSlots};
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
@@ -126,7 +126,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     if let Some(b) = slots.get_arc::<dyn SecureStoreBackend>() { guards.push(register_guard(box_secure_store_backend_host_ops(b))); }
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
-    if let Some(b) = slots.get_arc::<dyn HapticsBackend>() { guards.push(register_guard(box_haptics_host_ops(b))); }
+    if let Some(s) = slots.get::<HapticsService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn DesktopMenuBackend>() { guards.push(register_guard(box_desktop_menu_backend_host_ops(b))); }
     if let Some(cam) = native_camera {
         register_camera_wire_bridge();
@@ -220,7 +220,7 @@ impl SkiaHostServices {
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
-            .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
+            .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(NativeHaptics::new()))))
             .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();

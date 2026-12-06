@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{NvHostBatchError, NvHostCallbacks};
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
-use nativeview_haptics::{HapticsBackend, MemoryHaptics};
+use nativeview_haptics::{HapticsService, MemoryHaptics};
 use nativeview_host_services::{
     FfiHostServices, HostChannelEvent, HostEvent, HostServiceProvider, InvokeResult,
     MemoryHostServices, ServiceError, ServiceSlots, TypedEventBus,
@@ -66,7 +66,7 @@ fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
             env.theme, env.locale,
         ))))
         .set_value(LinkingService::new(Arc::new(MemoryLinking::new())))
-        .set::<dyn HapticsBackend>(Arc::new(MemoryHaptics::new()))
+        .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(MemoryHaptics::new()))))
         .build()
 }
 

@@ -24,7 +24,8 @@ use nativeview_engine::{Viewport, WakeBridge};
 use nativeview_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
 use nativeview_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
 use nativeview_haptics::{
-    DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
+    DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, MemoryHaptics,
+    NotificationHaptic,
 };
 use nativeview_host_services::{
     FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError, ServiceSlots,
@@ -94,7 +95,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
         .set_value(LinkingService::new(Arc::clone(&linking)))
         .set_value(SystemEnvService::new(sys_env))
-        .set::<dyn HapticsBackend>(Arc::clone(&haptics) as _)
+        .set::<HapticsService>(Arc::new(HapticsService::new(Arc::clone(&haptics))))
         .set::<dyn DesktopMenuBackend>(Arc::clone(&desktop_menu) as _)
         .build();
 

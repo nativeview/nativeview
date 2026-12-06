@@ -10,6 +10,7 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nativeview_haptics::{
     box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+    HapticsService,
     ImpactStyle, InteractionHaptic, NotificationHaptic,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
@@ -83,7 +84,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let backend = Arc::new(NoAllocHaptics::default());
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn HapticsBackend>(backend.clone())
+        .set::<HapticsService>(Arc::new(HapticsService::new(backend.clone())))
         .build();
     let owned_ops = box_haptics_host_ops(backend.clone());
     let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
@@ -92,7 +93,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn HapticsBackend>().unwrap();
+            let svc = slots.get::<HapticsService>().unwrap();
             svc.impact(black_box(ImpactStyle::Medium)).unwrap();
             svc.notification(black_box(NotificationHaptic::Success))
                 .unwrap();

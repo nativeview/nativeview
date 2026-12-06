@@ -5,6 +5,7 @@ use nativeview_abi::{BatchError, NvModStatus, SurfaceToken};
 use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nativeview_haptics::{
     box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+    HapticsService,
     ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic, RecordedHaptic,
     METHOD_IMPACT, METHOD_INTERACTION, METHOD_NOTIFICATION, METHOD_PREPARE, METHOD_SELECTION,
     NV_MOD_HAPTICS_SERVICE_ID,
@@ -44,9 +45,9 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
 
     // ServiceSlots single-binary dispatch.
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn HapticsBackend>(haptics_mem.clone())
+        .set::<HapticsService>(Arc::new(HapticsService::new(haptics_mem.clone())))
         .build();
-    let handle = slots.get::<dyn HapticsBackend>().expect("haptics slot");
+    let handle = slots.get::<HapticsService>().expect("haptics slot");
     handle.impact(ImpactStyle::Heavy).unwrap();
     handle.notification(NotificationHaptic::Success).unwrap();
     handle.selection().unwrap();
