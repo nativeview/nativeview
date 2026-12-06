@@ -50,6 +50,7 @@ pub enum ModuleLeaf {
     KotlinSources,
     Jni,
     WebTs,
+    WebJs,
     DartLib,
 }
 
@@ -121,6 +122,7 @@ impl ModuleLayout {
                     format!("{root}/ts")
                 }
             }
+            ModuleLeaf::WebJs => format!("{root}/web/js"),
             ModuleLeaf::DartLib => format!("{root}/dart/lib/src"),
         })
     }

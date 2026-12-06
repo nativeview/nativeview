@@ -27,12 +27,21 @@ pub enum PolicyLang {
     Java,
     Kotlin,
     TypeScript,
+    JavaScript,
     Dart,
 }
 
 impl PolicyLang {
     /// Every language, in emission order.
-    pub const ALL: [Self; 6] = [Self::C, Self::Swift, Self::Java, Self::Kotlin, Self::TypeScript, Self::Dart];
+    pub const ALL: [Self; 7] = [
+        Self::C,
+        Self::Swift,
+        Self::Java,
+        Self::Kotlin,
+        Self::TypeScript,
+        Self::JavaScript,
+        Self::Dart,
+    ];
 
     /// Source extensions whose files read this language's generated symbols.
     pub const fn source_exts(self) -> &'static [&'static str] {
@@ -42,6 +51,7 @@ impl PolicyLang {
             Self::Java => &["java"],
             Self::Kotlin => &["kt"],
             Self::TypeScript => &["ts", "tsx"],
+            Self::JavaScript => &["js", "mjs"],
             Self::Dart => &["dart"],
         }
     }

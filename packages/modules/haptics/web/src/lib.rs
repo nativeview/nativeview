@@ -9,7 +9,11 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-nativeview_haptics::export_haptics_web_host!(nativeview_haptics::spec, "/js/host.js");
+nativeview_haptics::export_haptics_web_host!(
+    nativeview_haptics::spec,
+    "/js/host.js",
+    files = ["/js/nv_haptics_web_policy.generated.js"]
+);
 
 // Hand-written target alias; delete once the generator emits it with the binding.
 /// The browser haptics backend of this target.

@@ -4,9 +4,10 @@ use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{BatchError, NvModStatus, SurfaceToken};
 use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nativeview_haptics::{
-    box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
-    MemoryHaptics, NotificationHaptic, RecordedHaptic, METHOD_IMPACT, METHOD_NOTIFICATION,
-    METHOD_SELECTION, NV_MOD_HAPTICS_SERVICE_ID,
+    box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+    ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic, RecordedHaptic,
+    METHOD_IMPACT, METHOD_INTERACTION, METHOD_NOTIFICATION, METHOD_PREPARE, METHOD_SELECTION,
+    NV_MOD_HAPTICS_SERVICE_ID,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -49,12 +50,20 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
     handle.impact(ImpactStyle::Heavy).unwrap();
     handle.notification(NotificationHaptic::Success).unwrap();
     handle.selection().unwrap();
+    handle.interaction(InteractionHaptic::ToggleOn).unwrap();
+    handle.interaction(InteractionHaptic::ToggleOff).unwrap();
+    handle.interaction(InteractionHaptic::LongPress).unwrap();
+    handle.prepare(HapticStyle::ToggleOn).unwrap();
     assert_eq!(
         haptics_mem.log(),
         vec![
             RecordedHaptic::Impact(ImpactStyle::Heavy),
             RecordedHaptic::Notification(NotificationHaptic::Success),
             RecordedHaptic::Selection,
+            RecordedHaptic::Interaction(InteractionHaptic::ToggleOn),
+            RecordedHaptic::Interaction(InteractionHaptic::ToggleOff),
+            RecordedHaptic::Interaction(InteractionHaptic::LongPress),
+            RecordedHaptic::Prepare(HapticStyle::ToggleOn),
         ]
     );
 
@@ -66,13 +75,17 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
     direct.impact(ImpactStyle::Rigid).unwrap();
     direct.notification(NotificationHaptic::Error).unwrap();
     direct.selection().unwrap();
+    direct.interaction(InteractionHaptic::LongPress).unwrap();
+    direct.prepare(HapticStyle::ImpactMedium).unwrap();
 
     // Wire ByteTransport loopback.
     let wire = WireHapticsClient::new(DirectWireLoopback(haptics_mem.clone()));
     wire.impact(ImpactStyle::Light).unwrap();
     wire.notification(NotificationHaptic::Warning).unwrap();
     wire.selection().unwrap();
-    assert_eq!(haptics_mem.log().len(), 9);
+    wire.interaction(InteractionHaptic::ToggleOff).unwrap();
+    wire.prepare(HapticStyle::Selection).unwrap();
+    assert_eq!(haptics_mem.log().len(), 17);
 
     let mut seed: u64 = 0x4A97_1C50_5EED_0007;
     let mut next_u8 = || {
@@ -84,7 +97,14 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
     for i in 0..256 {
         let len = i % 16;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        for method in [METHOD_IMPACT, METHOD_NOTIFICATION, METHOD_SELECTION, 99] {
+        for method in [
+            METHOD_IMPACT,
+            METHOD_NOTIFICATION,
+            METHOD_SELECTION,
+            METHOD_INTERACTION,
+            METHOD_PREPARE,
+            99,
+        ] {
             let _ = dispatch_haptics_wire(&haptics_mem, method, &buf, |_| {});
         }
     }

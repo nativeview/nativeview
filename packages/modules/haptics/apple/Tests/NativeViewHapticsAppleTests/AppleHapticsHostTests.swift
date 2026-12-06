@@ -14,6 +14,16 @@ final class AppleHapticsHostTests: XCTestCase {
             try host.notification(surface: surface, kind: kind)
         }
         try host.selection(surface: surface)
+        for kind in [InteractionHaptic.toggleOn, .toggleOff, .longPress] {
+            try host.interaction(surface: surface, kind: kind)
+        }
+        for style in [
+            HapticStyle.selection, .impactLight, .impactMedium, .impactHeavy,
+            .impactSoft, .impactRigid, .notificationSuccess, .notificationWarning,
+            .notificationError, .toggleOn, .toggleOff, .longPress,
+        ] {
+            try host.prepare(surface: surface, style: style)
+        }
     }
 
     func testBackgroundThreadDispatchIsSafe() {

@@ -33,6 +33,7 @@ import io.github.nativeview.hybrid.DisplayInfo
 import io.github.nativeview.hybrid.FilePickerOptions
 import io.github.nativeview.hybrid.FilesystemHostBridge
 import io.github.nativeview.hybrid.FlyoutReanchorSpec
+import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HapticsHostBridge
 import io.github.nativeview.hybrid.HybridAppSceneHost
 import io.github.nativeview.hybrid.HybridCameraHost
@@ -42,6 +43,7 @@ import io.github.nativeview.hybrid.HybridHapticsHost
 import io.github.nativeview.hybrid.HybridSecureStoreHost
 import io.github.nativeview.hybrid.HybridSystemEnvHost
 import io.github.nativeview.hybrid.ImpactStyle
+import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.LocaleSnapshot
 import io.github.nativeview.hybrid.NotificationHaptic
 import io.github.nativeview.hybrid.PhotoCaptureOptions
@@ -173,6 +175,8 @@ fun main(args: Array<String>) {
         override fun selection(surfaceToken: Long) {
             throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "selection unsupported")
         }
+        override fun interaction(surfaceToken: Long, kind: InteractionHaptic) { hapticsCalls.incrementAndGet() }
+        override fun prepare(surfaceToken: Long, style: HapticStyle) { hapticsCalls.incrementAndGet() }
     }
 
     val appSceneImpl = object : HybridAppSceneHost {

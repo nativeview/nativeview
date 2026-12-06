@@ -10,6 +10,7 @@ nativeview_abi::nv_policy! {
         PolicyConsumer { lang: PolicyLang::Swift, path: "s/" },
         PolicyConsumer { lang: PolicyLang::Kotlin, path: "k/" },
         PolicyConsumer { lang: PolicyLang::TypeScript, path: "t/" },
+        PolicyConsumer { lang: PolicyLang::JavaScript, path: "j/" },
         PolicyConsumer { lang: PolicyLang::C, path: "c2/" },
     ];
     /// Queue cap.
@@ -43,7 +44,7 @@ fn macro_declares_consts_and_descriptor() {
     assert_eq!(SAMPLE.constants[0].doc, " Queue cap.\n Second line.\n");
     assert_eq!(SAMPLE.constants[0].value, PolicyValue::Int { ty: "usize", value: 16 });
     assert_eq!(SAMPLE.constants[1].value, PolicyValue::Table { elem: "u16", values: &[8, 24, 4096] });
-    assert_eq!(policy_langs(&SAMPLE), [PolicyLang::C, PolicyLang::Swift, PolicyLang::Kotlin, PolicyLang::TypeScript, PolicyLang::Dart]);
+    assert_eq!(policy_langs(&SAMPLE), [PolicyLang::C, PolicyLang::Swift, PolicyLang::Kotlin, PolicyLang::TypeScript, PolicyLang::JavaScript, PolicyLang::Dart]);
 }
 
 #[test]
@@ -57,6 +58,7 @@ fn renders_every_consumer_language_at_its_module_leaf() {
             "packages/modules/sample/apple/Sources/NativeViewSampleApple/NvSampleCachePolicy.generated.swift",
             "packages/modules/sample/android/src/main/kotlin/io/github/nativeview/hybrid/NvSampleCachePolicy.generated.kt",
             "packages/modules/sample/web/ts/nv_sample_cache_policy.generated.ts",
+            "packages/modules/sample/web/js/nv_sample_cache_policy.generated.js",
             "packages/modules/sample/dart/lib/src/nv_sample_cache_policy.generated.dart",
         ]
     );
@@ -80,6 +82,11 @@ fn renders_every_consumer_language_at_its_module_leaf() {
     let ts = file(&files, ".ts");
     assert!(ts.contains("export const NvSampleCachePolicy = {\n"));
     assert!(ts.contains("  maxItems: 16,\n") && ts.contains("  itemSizes: [8, 24, 4096],\n") && ts.ends_with("} as const;\n"));
+    let js = file(&files, ".js");
+    assert!(js.starts_with("// @ts-check\n"));
+    assert!(js.contains("export const NvSampleCachePolicy = Object.freeze({\n"));
+    assert!(js.contains("  maxItems: 16,\n") && js.contains("  itemSizes: /** @type {number[]} */ (Object.freeze([8, 24, 4096])),\n"));
+    assert!(js.contains("export function nvHostModule() {}"));
     let dart = file(&files, ".dart");
     assert!(dart.contains("abstract final class NvSampleCachePolicy {\n  /// Queue cap.\n"));
     assert!(dart.contains("  static const int maxItems = 16;\n") && dart.contains("  static const List<int> itemSizes = [8, 24, 4096];\n"));

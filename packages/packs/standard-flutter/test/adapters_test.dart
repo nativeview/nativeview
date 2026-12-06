@@ -125,6 +125,10 @@ void main() {
       haptics.notification(kind);
     }
     haptics.selection();
+    for (final kind in InteractionHaptic.values) {
+      haptics.interaction(kind);
+    }
+    haptics.prepare(HapticStyle.toggleOn);
     await haptics.flushPending();
 
     final hapticArgs = platformCalls
@@ -141,6 +145,9 @@ void main() {
       'HapticFeedbackType.mediumImpact',
       null, // HapticFeedback.vibrate()
       'HapticFeedbackType.selectionClick',
+      'HapticFeedbackType.lightImpact',
+      'HapticFeedbackType.selectionClick',
+      'HapticFeedbackType.heavyImpact',
     ]);
   });
 

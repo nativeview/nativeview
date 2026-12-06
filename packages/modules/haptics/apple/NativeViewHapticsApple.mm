@@ -13,6 +13,11 @@ static_assert(static_cast<uint8_t>(nv::hybrid::ImpactStyle::Rigid) == NV_HAPTICS
 static_assert(static_cast<uint8_t>(nv::hybrid::NotificationHaptic::Success) == NV_HAPTICS_NOTIFY_SUCCESS);
 static_assert(static_cast<uint8_t>(nv::hybrid::NotificationHaptic::Warning) == NV_HAPTICS_NOTIFY_WARNING);
 static_assert(static_cast<uint8_t>(nv::hybrid::NotificationHaptic::Error) == NV_HAPTICS_NOTIFY_ERROR);
+static_assert(static_cast<uint8_t>(nv::hybrid::InteractionHaptic::ToggleOn) == NV_HAPTICS_INTERACTION_TOGGLE_ON);
+static_assert(static_cast<uint8_t>(nv::hybrid::InteractionHaptic::ToggleOff) == NV_HAPTICS_INTERACTION_TOGGLE_OFF);
+static_assert(static_cast<uint8_t>(nv::hybrid::InteractionHaptic::LongPress) == NV_HAPTICS_INTERACTION_LONG_PRESS);
+static_assert(static_cast<uint8_t>(nv::hybrid::HapticStyle::Selection) == NV_HAPTICS_STYLE_SELECTION);
+static_assert(static_cast<uint8_t>(nv::hybrid::HapticStyle::LongPress) == NV_HAPTICS_STYLE_LONG_PRESS);
 
 namespace nv::haptics::apple {
 
@@ -36,6 +41,16 @@ void AppleHapticsHost::notification(NvSurfaceToken /*surface*/, nv::hybrid::Noti
 
 void AppleHapticsHost::selection(NvSurfaceToken /*surface*/) {
   throw_if_error(nv_haptics_apple_selection(), "Apple haptics selection failed");
+}
+
+void AppleHapticsHost::interaction(NvSurfaceToken /*surface*/, nv::hybrid::InteractionHaptic kind) {
+  throw_if_error(nv_haptics_apple_interaction(static_cast<uint8_t>(kind)),
+                 "Apple haptics interaction failed");
+}
+
+void AppleHapticsHost::prepare(NvSurfaceToken /*surface*/, nv::hybrid::HapticStyle style) {
+  throw_if_error(nv_haptics_apple_prepare(static_cast<uint8_t>(style)),
+                 "Apple haptics prepare failed");
 }
 
 }  // namespace nv::haptics::apple

@@ -20,6 +20,33 @@ pub mod ffi {
         Error = 3,
     }
 
+    /// Semantic interaction feedback style for toggle transitions and long-press recognition.
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum InteractionHaptic {
+        ToggleOn = 1,
+        ToggleOff = 2,
+        LongPress = 3,
+    }
+
+    /// Flat haptic style identifier for `HapticsSpec::prepare` and declarative `nv.haptic` rows.
+    #[repr(u8)]
+    #[nv_hybrid_enum]
+    pub enum HapticStyle {
+        Selection = 1,
+        ImpactLight = 2,
+        ImpactMedium = 3,
+        ImpactHeavy = 4,
+        ImpactSoft = 5,
+        ImpactRigid = 6,
+        NotificationSuccess = 7,
+        NotificationWarning = 8,
+        NotificationError = 9,
+        ToggleOn = 10,
+        ToggleOff = 11,
+        LongPress = 12,
+    }
+
     /// Tactile haptic feedback host capability (`interface_id = 0x0016`).
     #[nv_hybrid_module(
         name = "Haptics",
@@ -35,6 +62,10 @@ pub mod ffi {
         fn notification(&self, kind: NotificationHaptic) -> Result<(), NvModStatus>;
         /// Triggers a lightweight selection-tick haptic.
         fn selection(&self) -> Result<(), NvModStatus>;
+        /// Triggers a semantic interaction haptic (`ToggleOn`, `ToggleOff`, or `LongPress`).
+        fn interaction(&self, kind: InteractionHaptic) -> Result<(), NvModStatus>;
+        /// Pre-warms the platform haptic generator for `style` (e.g. on `PointerDown`) to cut first-tap latency.
+        fn prepare(&self, style: HapticStyle) -> Result<(), NvModStatus>;
     }
 }
 pub use ffi::*;

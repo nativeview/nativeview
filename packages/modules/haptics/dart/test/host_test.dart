@@ -16,11 +16,19 @@ final class _RecordingHapticsAdapter implements HapticsPlatformAdapter {
 
   @override
   void selection() => calls.add('selection');
+
+  @override
+  void interaction(InteractionHaptic kind) => calls.add('interaction:${kind.name}');
+
+  @override
+  void prepare(HapticStyle style) => calls.add('prepare:${style.name}');
 }
 
 typedef _ImpactDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
 typedef _NotificationDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
 typedef _SelectionDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken);
+typedef _InteractionDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
+typedef _PrepareDart = int Function(ffi.Pointer<ffi.Void>, NvSurfaceToken, int);
 
 void main() {
   test('default DartHapticsHost reports honest Unsupported when unbound', () {
@@ -37,6 +45,14 @@ void main() {
       () => host.selection(nvSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
+    expect(
+      () => host.interaction(nvSurfaceToken(), InteractionHaptic.toggleOn),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+    );
+    expect(
+      () => host.prepare(nvSurfaceToken(), HapticStyle.selection),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+    );
   });
 
   test('HapticsHostRegistration dispatches all variants and rejects invalid enum discriminants', () {
@@ -47,6 +63,8 @@ void main() {
       final impactFn = ops.impact.asFunction<_ImpactDart>();
       final notifFn = ops.notification.asFunction<_NotificationDart>();
       final selectFn = ops.selection.asFunction<_SelectionDart>();
+      final interactionFn = ops.interaction.asFunction<_InteractionDart>();
+      final prepareFn = ops.prepare.asFunction<_PrepareDart>();
       final surface = nvSurfaceToken(surfaceId: 3, reloadGen: 1);
 
       for (final style in ImpactStyle.values) {
@@ -56,10 +74,16 @@ void main() {
         expect(notifFn(ops.hostCtx, surface, kind.rawValue), ModStatus.ok.code);
       }
       expect(selectFn(ops.hostCtx, surface), ModStatus.ok.code);
+      for (final kind in InteractionHaptic.values) {
+        expect(interactionFn(ops.hostCtx, surface, kind.rawValue), ModStatus.ok.code);
+      }
+      expect(prepareFn(ops.hostCtx, surface, HapticStyle.toggleOn.rawValue), ModStatus.ok.code);
 
       // Invalid discriminants return ModStatus.invalidArg (-4).
       expect(impactFn(ops.hostCtx, surface, 99), ModStatus.invalidArg.code);
       expect(notifFn(ops.hostCtx, surface, 0), ModStatus.invalidArg.code);
+      expect(interactionFn(ops.hostCtx, surface, 99), ModStatus.invalidArg.code);
+      expect(prepareFn(ops.hostCtx, surface, 0), ModStatus.invalidArg.code);
 
       expect(recorder.calls, [
         'impact:light',
@@ -71,6 +95,10 @@ void main() {
         'notification:warning',
         'notification:error',
         'selection',
+        'interaction:toggleOn',
+        'interaction:toggleOff',
+        'interaction:longPress',
+        'prepare:toggleOn',
       ]);
     } finally {
       reg.close();

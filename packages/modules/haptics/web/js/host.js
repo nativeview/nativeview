@@ -4,26 +4,44 @@
  * bound to Rust by the generated `nativeview_haptics::export_haptics_web_host!` glue and
  * type-checked against the generated `HybridHapticsHost` ([INV:web-host-generated-bindings]).
  *
- * Every style plays a static `navigator.vibrate` pattern in milliseconds. A call fails with
- * `Unsupported` when the API is missing (Safari, desktop Firefox) or the browser refuses the
- * pattern (`vibrate` returns `false`, e.g. without user activation) or throws. `vibrate` replaces
- * a running pattern, so a `#[batchable]` batch (one call per op) plays its last op.
+ * Every style plays a single-sourced PWM `navigator.vibrate` pattern in milliseconds imported
+ * from `./nv_haptics_web_policy.generated.js` (`HAPTICS_WEB_POLICY`, [INV:host-policy-single-source]).
+ * A call fails with `Unsupported` when the API is missing (Safari, desktop Firefox) or the browser
+ * refuses the pattern (`vibrate` returns `false`, e.g. without user activation) or throws.
+ * `prepare` validates the style and checks API availability without vibrating.
  */
+
+import { NvHapticsWebPolicy } from './nv_haptics_web_policy.generated.js';
 
 /** @typedef {import('../ts/haptics_hybrid.generated.ts').ImpactStyle} ImpactStyle */
 /** @typedef {import('../ts/haptics_hybrid.generated.ts').NotificationHaptic} NotificationHaptic */
-
-/**
- * A frozen pattern, passed to `vibrate` as is (browsers copy it; a mutating polyfill throws).
- * @param {number[]} pattern
- */
-const ms = (...pattern) => /** @type {number[]} */ (Object.freeze(pattern));
+/** @typedef {import('../ts/haptics_hybrid.generated.ts').InteractionHaptic} InteractionHaptic */
+/** @typedef {import('../ts/haptics_hybrid.generated.ts').HapticStyle} HapticStyle */
 
 /** Light, Medium, Heavy, Soft, Rigid. @type {Readonly<Record<ImpactStyle, number[]>>} */
-const IMPACT_MS = Object.freeze({ 1: ms(10), 2: ms(20), 3: ms(35), 4: ms(8), 5: ms(25) });
+const IMPACT_MS = Object.freeze({
+  1: NvHapticsWebPolicy.impactLightMs,
+  2: NvHapticsWebPolicy.impactMediumMs,
+  3: NvHapticsWebPolicy.impactHeavyMs,
+  4: NvHapticsWebPolicy.impactSoftMs,
+  5: NvHapticsWebPolicy.impactRigidMs,
+});
 /** Success, Warning, Error. @type {Readonly<Record<NotificationHaptic, number[]>>} */
-const NOTIFICATION_MS = Object.freeze({ 1: ms(12, 40, 18), 2: ms(20, 40, 20), 3: ms(30, 30, 30, 30, 40) });
-const SELECTION_MS = ms(6);
+const NOTIFICATION_MS = Object.freeze({
+  1: NvHapticsWebPolicy.notificationSuccessMs,
+  2: NvHapticsWebPolicy.notificationWarningMs,
+  3: NvHapticsWebPolicy.notificationErrorMs,
+});
+/** ToggleOn, ToggleOff, LongPress. @type {Readonly<Record<InteractionHaptic, number[]>>} */
+const INTERACTION_MS = Object.freeze({
+  1: NvHapticsWebPolicy.interactionToggleOnMs,
+  2: NvHapticsWebPolicy.interactionToggleOffMs,
+  3: NvHapticsWebPolicy.interactionLongPressMs,
+});
+const SELECTION_MS = NvHapticsWebPolicy.selectionMs;
+
+/** @param {number} style */
+const isValidStyle = (style) => Number.isInteger(style) && style >= 1 && style <= 12;
 
 /** @type {import('../ts/haptics_hybrid.generated.ts').CreateHapticsHost} */
 export const createHapticsHost = (_events, status) => {
@@ -47,5 +65,11 @@ export const createHapticsHost = (_events, status) => {
     impact: (style) => play(IMPACT_MS[style]),
     notification: (kind) => play(NOTIFICATION_MS[kind]),
     selection: () => play(SELECTION_MS),
+    interaction: (kind) => play(INTERACTION_MS[kind]),
+    prepare: (style) => {
+      if (!isValidStyle(style)) throw status.fail(status.InvalidArg, 'unknown haptic style');
+      const hasVibrate = typeof navigator === 'object' && navigator !== null && typeof navigator.vibrate === 'function';
+      if (!hasVibrate) throw unsupported;
+    },
   };
 };

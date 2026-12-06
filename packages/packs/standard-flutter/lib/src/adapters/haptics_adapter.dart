@@ -53,4 +53,20 @@ final class FlutterHapticsAdapter implements HapticsPlatformAdapter {
     _requireBinding();
     trackPendingAdapterOp(_pending, services.HapticFeedback.selectionClick(), onAsyncError);
   }
+
+  @override
+  void interaction(InteractionHaptic kind) {
+    _requireBinding();
+    final op = switch (kind) {
+      InteractionHaptic.toggleOn => services.HapticFeedback.lightImpact(),
+      InteractionHaptic.toggleOff => services.HapticFeedback.selectionClick(),
+      InteractionHaptic.longPress => services.HapticFeedback.heavyImpact(),
+    };
+    trackPendingAdapterOp(_pending, op, onAsyncError);
+  }
+
+  @override
+  void prepare(HapticStyle style) {
+    _requireBinding();
+  }
 }

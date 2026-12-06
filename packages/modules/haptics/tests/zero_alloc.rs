@@ -9,8 +9,8 @@ use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nativeview_haptics::{
-    box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
-    NotificationHaptic,
+    box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+    ImpactStyle, InteractionHaptic, NotificationHaptic,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -35,6 +35,16 @@ impl HapticsBackend for NoAllocHaptics {
 
     fn selection(&self) -> Result<(), NvModStatus> {
         self.pulses.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn interaction(&self, kind: InteractionHaptic) -> Result<(), NvModStatus> {
+        self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn prepare(&self, style: HapticStyle) -> Result<(), NvModStatus> {
+        self.pulses.fetch_add(style as usize, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -87,17 +97,23 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             svc.notification(black_box(NotificationHaptic::Success))
                 .unwrap();
             svc.selection().unwrap();
+            svc.interaction(black_box(InteractionHaptic::ToggleOn)).unwrap();
+            svc.prepare(black_box(HapticStyle::ToggleOn)).unwrap();
 
             direct.impact(black_box(ImpactStyle::Medium)).unwrap();
             direct
                 .notification(black_box(NotificationHaptic::Success))
                 .unwrap();
             direct.selection().unwrap();
+            direct.interaction(black_box(InteractionHaptic::ToggleOn)).unwrap();
+            direct.prepare(black_box(HapticStyle::ToggleOn)).unwrap();
 
             wire.impact(black_box(ImpactStyle::Medium)).unwrap();
             wire.notification(black_box(NotificationHaptic::Success))
                 .unwrap();
             wire.selection().unwrap();
+            wire.interaction(black_box(InteractionHaptic::ToggleOn)).unwrap();
+            wire.prepare(black_box(HapticStyle::ToggleOn)).unwrap();
         }
     });
     assert_eq!(

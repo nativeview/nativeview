@@ -4,7 +4,7 @@
 
 use nativeview_abi::NvModStatus;
 
-use crate::{HapticsBackend, ImpactStyle, NotificationHaptic};
+use crate::{HapticStyle, HapticsBackend, ImpactStyle, InteractionHaptic, NotificationHaptic};
 
 /// Native OS [`HapticsBackend`] (macOS/iOS via `NativeViewHapticsAppleCore`, honest `Unsupported` elsewhere).
 #[derive(Debug, Default, Clone, Copy)]
@@ -28,13 +28,21 @@ impl HapticsBackend for NativeHaptics {
     fn selection(&self) -> Result<(), NvModStatus> {
         platform::selection()
     }
+
+    fn interaction(&self, kind: InteractionHaptic) -> Result<(), NvModStatus> {
+        platform::interaction(kind)
+    }
+
+    fn prepare(&self, style: HapticStyle) -> Result<(), NvModStatus> {
+        platform::prepare(style)
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod platform {
     use nativeview_abi::NvModStatus;
 
-    use crate::{ImpactStyle, NotificationHaptic};
+    use crate::{HapticStyle, ImpactStyle, InteractionHaptic, NotificationHaptic};
 
     const STATUS_OK: i32 = 0;
 
@@ -48,12 +56,19 @@ mod platform {
         assert!(NotificationHaptic::Success as u8 == 1);
         assert!(NotificationHaptic::Warning as u8 == 2);
         assert!(NotificationHaptic::Error as u8 == 3);
+        assert!(InteractionHaptic::ToggleOn as u8 == 1);
+        assert!(InteractionHaptic::ToggleOff as u8 == 2);
+        assert!(InteractionHaptic::LongPress as u8 == 3);
+        assert!(HapticStyle::Selection as u8 == 1);
+        assert!(HapticStyle::LongPress as u8 == 12);
     };
 
     unsafe extern "C" {
         fn nv_haptics_apple_rs_impact(style: u8) -> i32;
         fn nv_haptics_apple_rs_notification(kind: u8) -> i32;
         fn nv_haptics_apple_rs_selection() -> i32;
+        fn nv_haptics_apple_rs_interaction(kind: u8) -> i32;
+        fn nv_haptics_apple_rs_prepare(style: u8) -> i32;
     }
 
     fn map_haptics_status(rc: i32) -> Result<(), NvModStatus> {
@@ -83,13 +98,23 @@ mod platform {
         // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore`.
         map_haptics_status(unsafe { nv_haptics_apple_rs_selection() })
     }
+
+    pub fn interaction(kind: InteractionHaptic) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore` with validated `InteractionHaptic` byte.
+        map_haptics_status(unsafe { nv_haptics_apple_rs_interaction(kind as u8) })
+    }
+
+    pub fn prepare(style: HapticStyle) -> Result<(), NvModStatus> {
+        // SAFETY: Pure C-ABI call into `NativeViewHapticsAppleCore` with validated `HapticStyle` byte.
+        map_haptics_status(unsafe { nv_haptics_apple_rs_prepare(style as u8) })
+    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod platform {
     use nativeview_abi::NvModStatus;
 
-    use crate::{ImpactStyle, NotificationHaptic};
+    use crate::{HapticStyle, ImpactStyle, InteractionHaptic, NotificationHaptic};
 
     pub fn impact(_style: ImpactStyle) -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
@@ -102,11 +127,22 @@ mod platform {
     pub fn selection() -> Result<(), NvModStatus> {
         Err(NvModStatus::Unsupported)
     }
+
+    pub fn interaction(_kind: InteractionHaptic) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
+
+    pub fn prepare(_style: HapticStyle) -> Result<(), NvModStatus> {
+        Err(NvModStatus::Unsupported)
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod apple_core_tests {
-    use crate::{HapticsBackend, ImpactStyle, NativeHaptics, NotificationHaptic};
+    use crate::{
+        HapticStyle, HapticsBackend, ImpactStyle, InteractionHaptic, NativeHaptics,
+        NotificationHaptic,
+    };
 
     #[test]
     fn rust_apple_haptics_core_dispatches_all_variants() {
@@ -128,5 +164,28 @@ mod apple_core_tests {
             h.notification(kind).unwrap();
         }
         h.selection().unwrap();
+        for kind in [
+            InteractionHaptic::ToggleOn,
+            InteractionHaptic::ToggleOff,
+            InteractionHaptic::LongPress,
+        ] {
+            h.interaction(kind).unwrap();
+        }
+        for style in [
+            HapticStyle::Selection,
+            HapticStyle::ImpactLight,
+            HapticStyle::ImpactMedium,
+            HapticStyle::ImpactHeavy,
+            HapticStyle::ImpactSoft,
+            HapticStyle::ImpactRigid,
+            HapticStyle::NotificationSuccess,
+            HapticStyle::NotificationWarning,
+            HapticStyle::NotificationError,
+            HapticStyle::ToggleOn,
+            HapticStyle::ToggleOff,
+            HapticStyle::LongPress,
+        ] {
+            h.prepare(style).unwrap();
+        }
     }
 }

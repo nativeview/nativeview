@@ -6,8 +6,10 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.HapticStyle
 import io.github.nativeview.hybrid.HybridHapticsHost
 import io.github.nativeview.hybrid.ImpactStyle
+import io.github.nativeview.hybrid.InteractionHaptic
 import io.github.nativeview.hybrid.NotificationHaptic
 
 /**
@@ -77,5 +79,17 @@ class AndroidHapticsHost(context: Context) : HybridHapticsHost {
 
     override fun selection(surfaceToken: Long) {
         playPredefinedOrOneShot(VibrationEffect.EFFECT_TICK, 8L, 64)
+    }
+
+    override fun interaction(surfaceToken: Long, kind: InteractionHaptic) {
+        when (kind) {
+            InteractionHaptic.ToggleOn -> playPredefinedOrOneShot(VibrationEffect.EFFECT_CLICK, 14L, 128)
+            InteractionHaptic.ToggleOff -> playPredefinedOrOneShot(VibrationEffect.EFFECT_TICK, 10L, 80)
+            InteractionHaptic.LongPress -> playPredefinedOrOneShot(VibrationEffect.EFFECT_HEAVY_CLICK, 30L, 220)
+        }
+    }
+
+    override fun prepare(surfaceToken: Long, style: HapticStyle) {
+        requireVibrator()
     }
 }

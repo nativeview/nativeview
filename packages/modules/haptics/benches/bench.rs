@@ -16,8 +16,8 @@ mod native {
     use nativeview_abi::{NvModStatus, SurfaceToken};
     use nativeview_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
     use nativeview_haptics::{
-        box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
-        MemoryHaptics, NotificationHaptic,
+        box_haptics_host_ops, DirectHapticsClient, HapticStyle, HapticsBackend, HapticsBatch,
+        ImpactStyle, InteractionHaptic, MemoryHaptics, NotificationHaptic,
     };
     use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -42,6 +42,18 @@ mod native {
         #[inline(never)]
         fn selection(&self) -> Result<(), NvModStatus> {
             self.pulses.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+
+        #[inline(never)]
+        fn interaction(&self, kind: InteractionHaptic) -> Result<(), NvModStatus> {
+            self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
+            Ok(())
+        }
+
+        #[inline(never)]
+        fn prepare(&self, style: HapticStyle) -> Result<(), NvModStatus> {
+            self.pulses.fetch_add(style as usize, Ordering::Relaxed);
             Ok(())
         }
     }

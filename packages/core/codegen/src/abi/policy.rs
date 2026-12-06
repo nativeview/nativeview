@@ -58,7 +58,9 @@ pub fn policy_read_symbols(policy: &Policy, lang: PolicyLang) -> Vec<PolicySymbo
                 PolicyLang::C => (None, format!("NV_{}", c.name)),
                 PolicyLang::Java if table => (Some(container.clone()), camel(c.name)),
                 PolicyLang::Java | PolicyLang::Kotlin => (Some(container.clone()), c.name.to_owned()),
-                PolicyLang::Swift | PolicyLang::TypeScript | PolicyLang::Dart => (Some(container.clone()), camel(c.name)),
+                PolicyLang::Swift | PolicyLang::TypeScript | PolicyLang::JavaScript | PolicyLang::Dart => {
+                    (Some(container.clone()), camel(c.name))
+                }
             };
             PolicySymbol { constant: c.name, container, member }
         })
@@ -117,8 +119,8 @@ fn validate(policy: &Policy, langs: &[PolicyLang]) -> Result<(), CodegenError> {
         if jvm && !jvm_long(c) && max > i32::MAX as u64 {
             return fail(c, &format!("a `{ty}` renders as a Java / Kotlin `int` (<= i32::MAX); declare it `u64` for `long`"));
         }
-        if langs.contains(&PolicyLang::TypeScript) && max > (1 << 53) {
-            return fail(c, "TypeScript numbers are exact only up to 2^53");
+        if (langs.contains(&PolicyLang::TypeScript) || langs.contains(&PolicyLang::JavaScript)) && max > (1 << 53) {
+            return fail(c, "JavaScript / TypeScript numbers are exact only up to 2^53");
         }
         if max > i64::MAX as u64 {
             return fail(c, "Swift / Kotlin / Dart integers are signed 64-bit");
@@ -140,6 +142,7 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
         PolicyLang::Java => format!("{container}.java"),
         PolicyLang::Kotlin => format!("{container}.generated.kt"),
         PolicyLang::TypeScript => format!("nv_{snake}_policy.generated.ts"),
+        PolicyLang::JavaScript => format!("nv_{snake}_policy.generated.js"),
         PolicyLang::Dart => format!("nv_{snake}_policy.generated.dart"),
     };
     let unsupported = |home: &str| CodegenError::validation(format!("nv_policy `{}`: {home} has no {lang:?} runtime", policy.family));
@@ -150,7 +153,7 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
             PolicyLang::Java => "packages/core/host-java/src/main/java/io/github/nativeview/host/generated".to_owned(),
             PolicyLang::TypeScript => "packages/core/host-ts/src/generated".to_owned(),
             PolicyLang::Dart => "packages/core/host-dart/lib/src/generated".to_owned(),
-            PolicyLang::Kotlin => return Err(unsupported("the core")),
+            PolicyLang::Kotlin | PolicyLang::JavaScript => return Err(unsupported("the core")),
         },
         PolicyHome::Module(cap) => {
             let layout = modules.iter().find(|m| m.cap_dir == cap).ok_or_else(|| {
@@ -165,6 +168,7 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
                 PolicyLang::Java => ModuleLeaf::JavaGenerated,
                 PolicyLang::Kotlin => ModuleLeaf::KotlinSources,
                 PolicyLang::TypeScript => ModuleLeaf::WebTs,
+                PolicyLang::JavaScript => ModuleLeaf::WebJs,
                 PolicyLang::Dart => ModuleLeaf::DartLib,
             };
             layout.leaf_dir(leaf)?
@@ -329,6 +333,23 @@ fn render_ts(p: &Policy) -> String {
     o
 }
 
+fn render_js(p: &Policy) -> String {
+    let mut o = format!("// @ts-check\n// {}\n\n", header(p));
+    block_doc(&mut o, "", "/**", p.doc);
+    let _ = writeln!(o, "export const {} = Object.freeze({{", policy_container(p));
+    for c in p.constants {
+        block_doc(&mut o, "  ", "/**", c.doc);
+        let _ = match c.value {
+            PolicyValue::Int { value, .. } => writeln!(o, "  {}: {value},", camel(c.name)),
+            PolicyValue::Table { values, .. } => {
+                writeln!(o, "  {}: /** @type {{number[]}} */ (Object.freeze([{}])),", camel(c.name), list(values))
+            }
+        };
+    }
+    o.push_str("});\n\n/** Marker the generated glue calls so `wasm-bindgen` ships this module beside `host.js`. */\nexport function nvHostModule() {}\n");
+    o
+}
+
 fn render_dart(p: &Policy) -> String {
     let mut o = format!("// {}\n\n", header(p));
     line_doc(&mut o, "", "///", p.doc);
@@ -376,6 +397,7 @@ pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> 
                 PolicyLang::Java => render_java(p, &java_package_for(p, modules)?),
                 PolicyLang::Kotlin => render_kotlin(p),
                 PolicyLang::TypeScript => render_ts(p),
+                PolicyLang::JavaScript => render_js(p),
                 PolicyLang::Dart => render_dart(p),
             };
             out.push(GeneratedFile { relative_path: path(p, lang, modules)?, content });

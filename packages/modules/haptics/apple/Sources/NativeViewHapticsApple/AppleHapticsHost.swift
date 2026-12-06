@@ -26,4 +26,18 @@ public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
             throw DirectError.status(rc)
         }
     }
+
+    public func interaction(surface _: NvSurfaceToken, kind: InteractionHaptic) throws {
+        let rc = nv_haptics_apple_interaction(kind.rawValue)
+        if rc != NV_HAPTICS_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
+
+    public func prepare(surface _: NvSurfaceToken, style: HapticStyle) throws {
+        let rc = nv_haptics_apple_prepare(style.rawValue)
+        if rc != NV_HAPTICS_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+    }
 }
