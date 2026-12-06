@@ -5,53 +5,15 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_clipboard::spec::wire::{
     dispatch_clipboard_wire, dispatch_clipboard_wire_async, WireClipboardClient,
 };
-use nativeview_clipboard::spec::{
-    ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
-};
 use nativeview_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient, MemoryClipboard,
-    METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT,
-    METHOD_WRITE_TEXT_ASYNC, NV_MOD_CLIPBOARD_SERVICE_ID,
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardService,
+    DirectClipboardClient, MemoryClipboard, METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT,
+    METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT, METHOD_WRITE_TEXT_ASYNC,
+    NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 
-struct GenAdapter(Arc<MemoryClipboard>);
-
-impl GeneratedClipboardBackend for GenAdapter {
-    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.read_text().map_err(NvModStatus::from)
-    }
-    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
-        self.0.write_text(text).map_err(NvModStatus::from)
-    }
-    fn has_text(&self) -> Result<bool, NvModStatus> {
-        self.0.has_text().map_err(NvModStatus::from)
-    }
-    fn clear(&self) -> Result<(), NvModStatus> {
-        self.0.clear().map_err(NvModStatus::from)
-    }
-}
-
-impl ClipboardAsyncBackend for GenAdapter {
-    fn read_text_async(
-        &self,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.read_text().map_err(NvModStatus::from));
-        None
-    }
-
-    fn write_text_async(
-        &self,
-        text: &str,
-        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.write_text(text).map_err(NvModStatus::from));
-        None
-    }
-}
-
-struct DirectWireLoopback(GenAdapter);
+struct DirectWireLoopback(Arc<MemoryClipboard>);
 
 impl ByteTransport for DirectWireLoopback {
     fn call_sync(
@@ -64,7 +26,7 @@ impl ByteTransport for DirectWireLoopback {
         if service_id != NV_MOD_CLIPBOARD_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_clipboard_wire(&self.0, method_id, req, on_reply)
+        dispatch_clipboard_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -78,7 +40,7 @@ impl ByteTransport for DirectWireLoopback {
             on_done(Err(TransportError::Unsupported));
             return;
         }
-        dispatch_clipboard_wire_async(&self.0, method_id, req, on_done);
+        dispatch_clipboard_wire_async(&*self.0, method_id, req, on_done);
     }
 }
 
@@ -88,17 +50,18 @@ fn clipboard_direct_host_ops_large_payload_async_and_service_slots() {
 
     // ServiceSlots lock-free single-binary dispatch.
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn ClipboardBackend>(backend.clone())
+        .set_value(ClipboardService::new(backend.clone()))
         .build();
-    let handle = slots.get::<dyn ClipboardBackend>().expect("clipboard slot");
+    let handle = slots.get::<ClipboardService>().expect("clipboard slot");
     assert!(!handle.has_text().unwrap());
     assert_eq!(handle.read_text().unwrap(), None);
     handle.write_text("Hello NV 🚀").unwrap();
     assert!(handle.has_text().unwrap());
     assert_eq!(handle.read_text().unwrap().as_deref(), Some("Hello NV 🚀"));
+    assert_eq!(handle.write_text("bad\0nul"), Err(NvModStatus::InvalidArg));
 
     // Wire-free Direct C-ABI client over boxed host ops (handles >256 KiB in single pass!).
-    let owned_ops = box_clipboard_backend_host_ops(backend.clone());
+    let owned_ops = handle.host_ops();
     let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     assert!(direct.has_text().unwrap());
@@ -145,7 +108,7 @@ fn clipboard_direct_host_ops_large_payload_async_and_service_slots() {
 #[test]
 fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
     let backend = Arc::new(MemoryClipboard::new());
-    let wire = WireClipboardClient::new(DirectWireLoopback(GenAdapter(backend.clone())));
+    let wire = WireClipboardClient::new(DirectWireLoopback(backend.clone()));
 
     wire.write_text("via-remote-wire").unwrap();
     assert!(wire.has_text().unwrap());
@@ -181,20 +144,21 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
     // Error propagation across Direct C-ABI.
     struct DeniedClipboard;
     impl ClipboardBackend for DeniedClipboard {
-        fn read_text(&self) -> Result<Option<String>, ServiceError> {
-            Err(ServiceError::PermissionDenied)
+        fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
         }
-        fn write_text(&self, _: &str) -> Result<(), ServiceError> {
-            Err(ServiceError::PermissionDenied)
+        fn write_text(&self, _: &str) -> Result<(), NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
         }
-        fn has_text(&self) -> Result<bool, ServiceError> {
-            Err(ServiceError::PermissionDenied)
+        fn has_text(&self) -> Result<bool, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
         }
-        fn clear(&self) -> Result<(), ServiceError> {
-            Err(ServiceError::PermissionDenied)
+        fn clear(&self) -> Result<(), NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
         }
     }
-    let denied_ops = box_clipboard_backend_host_ops(Arc::new(DeniedClipboard));
+    impl ClipboardAsyncBackend for DeniedClipboard {}
+    let denied_ops = box_clipboard_host_ops(Arc::new(DeniedClipboard));
     let denied = DirectClipboardClient::from_owned_ops(&denied_ops, SurfaceToken::NULL).unwrap();
     assert_eq!(denied.read_text(), Err(NvModStatus::PermissionDenied));
     let async_err = Arc::new(Mutex::new(None));
@@ -220,7 +184,7 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
     );
 
     // Adversarial wire fuzz across all sync + async methods never panics.
-    let adapter = GenAdapter(backend);
+    let adapter = backend;
     let mut seed: u64 = 0xC11B_0A4D_5EED_0001;
     let mut next_u8 = || {
         seed ^= seed << 13;

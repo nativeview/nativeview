@@ -436,6 +436,9 @@ pub struct HybridModuleSpec {
     pub surface_scoped: bool,
     /// Spec struct handed to a browser host as `create<Pascal>Host`'s third argument (ADR-018).
     pub web_config: Option<String>,
+    /// Path of the module's `<Pascal>Contract` impl (`contract = "crate::LinkingContract"`): its
+    /// hooks wrap every call through `<Pascal>Service` and `box_<snake>_host_ops`, on all platforms.
+    pub contract: Option<String>,
     pub methods: Vec<HybridMethodSpec>,
     pub events: Vec<HybridEventSpec>,
     pub doc: Option<String>,
@@ -458,6 +461,7 @@ impl Default for HybridModuleSpec {
             stateless: false,
             surface_scoped: false,
             web_config: None,
+            contract: None,
             methods: Vec::new(),
             events: Vec::new(),
             doc: None,

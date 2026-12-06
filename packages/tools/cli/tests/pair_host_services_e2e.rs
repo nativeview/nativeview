@@ -67,19 +67,19 @@ impl PendingCancelClipboard {
 
 impl DirectClipboardOps for PendingCancelClipboard {
     fn read_text(&self) -> Result<Option<String>, NvModStatus> {
-        nativeview_clipboard::ClipboardBackend::read_text(&self.mem).map_err(NvModStatus::from)
+        self.mem.read_text()
     }
 
     fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
-        nativeview_clipboard::ClipboardBackend::write_text(&self.mem, text).map_err(NvModStatus::from)
+        self.mem.write_text(text)
     }
 
     fn has_text(&self) -> Result<bool, NvModStatus> {
-        nativeview_clipboard::ClipboardBackend::has_text(&self.mem).map_err(NvModStatus::from)
+        self.mem.has_text()
     }
 
     fn clear(&self) -> Result<(), NvModStatus> {
-        nativeview_clipboard::ClipboardBackend::clear(&self.mem).map_err(NvModStatus::from)
+        self.mem.clear()
     }
 }
 
@@ -102,10 +102,7 @@ impl ClipboardAsyncBackend for PendingCancelClipboard {
         text: &str,
         on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(
-            nativeview_clipboard::ClipboardBackend::write_text(&self.mem, text)
-                .map_err(NvModStatus::from),
-        );
+        on_done(self.mem.write_text(text));
         None
     }
 

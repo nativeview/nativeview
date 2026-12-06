@@ -10,23 +10,18 @@ mod app_scene;
 nativeview_clipboard::export_clipboard_web_host!(
     nativeview_clipboard::spec,
     "/clipboard_host.js",
-    contract = nativeview_clipboard::ClipboardContract
 );
 nativeview_system_env::export_system_env_web_host!(nativeview_system_env::spec, "/system_env_host.js");
 glue_fixture::export_probe_web_host!(
     glue_fixture::spec,
     "/probe.js",
     files = ["/extra.js"],
-    contract = crate::ProbeContract,
     config = glue_fixture::ProbeConfig { name: "cfg".to_owned(), scale: 3 }
 );
 
-/// Transforming contract: clamps the volume before the JS host sees it.
-pub struct ProbeContract;
-impl glue_fixture::ProbeWebContract for ProbeContract {
-    fn pre_volume<'a>(_surface: nativeview_abi::SurfaceToken, v: f32) -> Result<(f32,), NvModStatus> {
-        Ok((v.clamp(0.0, 1.0),))
-    }
+/// Clipboard through its service: the spec contract (`ClipboardRules`) wraps the browser host.
+fn clip() -> nativeview_clipboard::ClipboardService {
+    nativeview_clipboard::ClipboardService::new(std::sync::Arc::new(WebClipboardHost))
 }
 
 thread_local! {
@@ -53,36 +48,36 @@ pub fn take_log() -> Vec<String> {
 
 #[wasm_bindgen]
 pub fn clip_write(text: &str) -> i32 {
-    WebClipboardHost.write_text(text).err().map_or(0, NvModStatus::as_i32)
+    clip().write_text(text).err().map_or(0, NvModStatus::as_i32)
 }
 
 #[wasm_bindgen]
 pub fn clip_read() -> String {
-    format!("{:?}", WebClipboardHost.read_text())
+    format!("{:?}", clip().read_text())
 }
 
 #[wasm_bindgen]
 pub fn clip_has() -> String {
-    format!("{:?}", WebClipboardHost.has_text())
+    format!("{:?}", clip().has_text())
 }
 
 #[wasm_bindgen]
 pub fn clip_read_async() -> Option<f64> {
-    WebClipboardHost
+    clip()
         .read_text_async(Box::new(|r| log(format!("read_async {r:?}"))))
         .map(|id| id as f64)
 }
 
 #[wasm_bindgen]
 pub fn clip_write_async(text: &str) -> Option<f64> {
-    WebClipboardHost
+    clip()
         .write_text_async(text, Box::new(|r| log(format!("write_async {r:?}"))))
         .map(|id| id as f64)
 }
 
 #[wasm_bindgen]
 pub fn clip_cancel(id: f64) {
-    WebClipboardHost.cancel(id as u64);
+    clip().cancel(id as u64);
 }
 
 #[wasm_bindgen]
@@ -186,7 +181,7 @@ pub fn probe_keep_then_overwrite() -> String {
 
 #[wasm_bindgen]
 pub fn probe_volume(v: f32) -> String {
-    format!("{:?}", glue_fixture::ProbeBackend::volume(&WebProbeHost, surface(), v))
+    format!("{:?}", glue_fixture::ProbeService::new(std::sync::Arc::new(WebProbeHost)).volume(surface(), v))
 }
 
 #[wasm_bindgen]

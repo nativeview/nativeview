@@ -16,9 +16,10 @@ use nativeview_camera::{
     DEFAULT_SNAPSHOT_QUALITY, MAX_ZOOM_RAMP_RATE, MIN_ZOOM_RAMP_RATE,
 };
 use nativeview_camera_web::preview::{MIRROR_ATTR, SESSION_ATTR};
-use nativeview_camera::spec::CameraWebContract;
+use nativeview_camera::spec::CameraContract;
+use nativeview_camera::CameraRules;
 use nativeview_camera_web::{
-    subscribe_web_camera, web_camera, web_camera_host_ops, CameraWebSystem, WebCameraContract,
+    subscribe_web_camera, web_camera, web_camera_host_ops, CameraWebSystem,
 };
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
@@ -218,49 +219,100 @@ fn auto_mirror_is_left_to_the_host_and_session_changes_stay_zero_alloc() {
 
 #[test]
 fn contract_validates_and_applies_the_camera_policy() {
-    type C = WebCameraContract;
+    type C = CameraRules;
     const S: SurfaceToken = SurfaceToken::NULL;
     let bad = NvModStatus::InvalidArg;
     let mut cfg = config();
-    assert_eq!(C::pre_open_session(S, cfg.clone()), Ok((cfg.clone(),)));
-    assert_eq!(C::pre_configure_session(S, 4, cfg.clone()), Ok((4, cfg.clone())));
+
+    let run_open = |c: CameraSessionConfig| -> Result<CameraSessionConfig, NvModStatus> {
+        let out = Arc::new(Mutex::new(None));
+        let out_c = Arc::clone(&out);
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        C::open_session(
+            S,
+            c,
+            Box::new(move |r| *out_c.lock().unwrap() = Some(r)),
+            move |passed, done| {
+                *seen_c.lock().unwrap() = Some(passed);
+                done(Ok(1));
+                None
+            },
+        );
+        out.lock().unwrap().take().unwrap()?;
+        Ok(seen.lock().unwrap().take().unwrap())
+    };
+    let run_cfg = |sid: u32, c: CameraSessionConfig| -> Result<(u32, CameraSessionConfig), NvModStatus> {
+        let out = Arc::new(Mutex::new(None));
+        let out_c = Arc::clone(&out);
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        C::configure_session(
+            S,
+            sid,
+            c,
+            Box::new(move |r| *out_c.lock().unwrap() = Some(r)),
+            move |id, passed, done| {
+                *seen_c.lock().unwrap() = Some((id, passed));
+                done(Ok(()));
+                None
+            },
+        );
+        out.lock().unwrap().take().unwrap()?;
+        Ok(seen.lock().unwrap().take().unwrap())
+    };
+
+    assert_eq!(run_open(cfg.clone()), Ok(cfg.clone()));
+    assert_eq!(run_cfg(4, cfg.clone()), Ok((4, cfg.clone())));
     for dims in [CameraDimensions { width: 0, height: 480 }, CameraDimensions { width: 640, height: 0 }] {
         cfg.max_photo_dimensions = Some(dims);
-        assert_eq!(C::pre_open_session(S, cfg.clone()), Err(bad));
-        assert_eq!(C::pre_configure_session(S, 4, cfg.clone()), Err(bad));
+        assert_eq!(run_open(cfg.clone()), Err(bad));
+        assert_eq!(run_cfg(4, cfg.clone()), Err(bad));
     }
 
-    assert_eq!(C::pre_set_zoom(S, 1, 2.5), Ok((1, 2.5)));
+    let mut zoom_seen = None;
+    assert_eq!(C::set_zoom(S, 1, 2.5, |id, z| { zoom_seen = Some((id, z)); Ok(()) }), Ok(()));
+    assert_eq!(zoom_seen, Some((1, 2.5)));
     for z in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-        assert_eq!(C::pre_set_zoom(S, 1, z), Err(bad), "{z}");
+        assert_eq!(C::set_zoom(S, 1, z, |_, _| Ok(())), Err(bad), "{z}");
     }
 
-    assert_eq!(C::pre_ramp_zoom(S, 1, 2.0, 1.0), Ok((1, 2.0, 1.0)));
-    assert_eq!(C::pre_ramp_zoom(S, 1, 2.0, 1e-6), Ok((1, 2.0, MIN_ZOOM_RAMP_RATE)));
-    assert_eq!(C::pre_ramp_zoom(S, 1, 2.0, 1e9), Ok((1, 2.0, MAX_ZOOM_RAMP_RATE)));
+    let ramp = |z, r| {
+        let mut seen = None;
+        C::ramp_zoom(S, 1, z, r, |id, zz, rr| { seen = Some((id, zz, rr)); Ok(()) })?;
+        Ok(seen.unwrap())
+    };
+    assert_eq!(ramp(2.0, 1.0), Ok((1, 2.0, 1.0)));
+    assert_eq!(ramp(2.0, 1e-6), Ok((1, 2.0, MIN_ZOOM_RAMP_RATE)));
+    assert_eq!(ramp(2.0, 1e9), Ok((1, 2.0, MAX_ZOOM_RAMP_RATE)));
     for (z, r) in [(0.0, 1.0), (2.0, 0.0), (f32::NAN, 1.0), (2.0, f32::INFINITY), (-2.0, 1.0)] {
-        assert_eq!(C::pre_ramp_zoom(S, 1, z, r), Err(bad), "{z} {r}");
+        assert_eq!(ramp(z, r), Err(bad), "{z} {r}");
     }
 
-    assert_eq!(C::pre_focus_point(S, 1, 0.0, 1.0), Ok((1, 0.0, 1.0)));
+    let focus = |x, y| {
+        let mut seen = None;
+        C::focus_point(S, 1, x, y, |id, xx, yy| { seen = Some((id, xx, yy)); Ok(()) })?;
+        Ok(seen.unwrap())
+    };
+    assert_eq!(focus(0.0, 1.0), Ok((1, 0.0, 1.0)));
     for (x, y) in [(1.5, 0.5), (0.5, -0.01), (f32::NAN, 0.5), (0.5, f32::INFINITY)] {
-        assert_eq!(C::pre_focus_point(S, 1, x, y), Err(bad), "{x} {y}");
+        assert_eq!(focus(x, y), Err(bad), "{x} {y}");
     }
 
-    assert_eq!(C::pre_set_exposure_bias(S, 1, -2.0), Ok((1, -2.0)));
-    assert_eq!(C::pre_set_exposure_bias(S, 1, f32::NAN), Err(bad));
+    assert_eq!(C::set_exposure_bias(S, 1, -2.0, |_, _| Ok(())), Ok(()));
+    assert_eq!(C::set_exposure_bias(S, 1, f32::NAN, |_, _| Ok(())), Err(bad));
 
-    assert_eq!(C::pre_set_manual_exposure(S, 1, 100.0, 1), Ok((1, 100.0, 1)));
-    assert_eq!(C::pre_set_manual_exposure(S, 1, 0.0, 1_000_000), Err(bad));
-    assert_eq!(C::pre_set_manual_exposure(S, 1, 100.0, 0), Err(bad));
-    assert_eq!(C::pre_set_manual_exposure(S, 1, f32::INFINITY, 1), Err(bad));
+    assert_eq!(C::set_manual_exposure(S, 1, 100.0, 1, |_, _, _| Ok(())), Ok(()));
+    assert_eq!(C::set_manual_exposure(S, 1, 0.0, 1_000_000, |_, _, _| Ok(())), Err(bad));
+    assert_eq!(C::set_manual_exposure(S, 1, 100.0, 0, |_, _, _| Ok(())), Err(bad));
+    assert_eq!(C::set_manual_exposure(S, 1, f32::INFINITY, 1, |_, _, _| Ok(())), Err(bad));
 
     let (manual, auto) = (CameraWhiteBalanceMode::Manual, CameraWhiteBalanceMode::Auto);
-    assert_eq!(C::pre_set_white_balance(S, 1, manual, 5500.0, -10.0), Ok((1, manual, 5500.0, -10.0)));
-    assert_eq!(C::pre_set_white_balance(S, 1, manual, 0.0, 0.0), Err(bad), "manual needs a temperature");
-    assert_eq!(C::pre_set_white_balance(S, 1, auto, 0.0, 0.0), Ok((1, auto, 0.0, 0.0)));
-    assert_eq!(C::pre_set_white_balance(S, 1, CameraWhiteBalanceMode::Locked, f32::NAN, 0.0), Err(bad));
-    assert_eq!(C::pre_set_white_balance(S, 1, auto, 5500.0, f32::NAN), Err(bad));
+    assert_eq!(C::set_white_balance(S, 1, manual, 5500.0, -10.0, |_, _, _, _| Ok(())), Ok(()));
+    assert_eq!(C::set_white_balance(S, 1, manual, 0.0, 0.0, |_, _, _, _| Ok(())), Err(bad), "manual needs a temperature");
+    assert_eq!(C::set_white_balance(S, 1, auto, 0.0, 0.0, |_, _, _, _| Ok(())), Ok(()));
+    assert_eq!(C::set_white_balance(S, 1, CameraWhiteBalanceMode::Locked, f32::NAN, 0.0, |_, _, _, _| Ok(())), Err(bad));
+    assert_eq!(C::set_white_balance(S, 1, auto, 5500.0, f32::NAN, |_, _, _, _| Ok(())), Err(bad));
 
     let photo = |quality| PhotoCaptureOptions {
         flash: CameraFlashMode::Off,
@@ -271,12 +323,58 @@ fn contract_validates_and_applies_the_camera_policy() {
         format: PhotoCaptureFormat::Jpeg,
         preserve_exif: false,
     };
-    assert_eq!(C::pre_take_photo(S, 1, photo(100)), Ok((1, photo(100))));
-    assert_eq!(C::pre_take_photo(S, 1, photo(0)), Ok((1, photo(0))), "0 is the browser default");
-    assert_eq!(C::pre_take_photo(S, 1, photo(101)), Err(bad));
+    let run_photo = |opts: PhotoCaptureOptions| -> Result<PhotoCaptureOptions, NvModStatus> {
+        let out = Arc::new(Mutex::new(None));
+        let out_c = Arc::clone(&out);
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        C::take_photo(
+            S,
+            1,
+            opts,
+            Box::new(move |r| *out_c.lock().unwrap() = Some(r)),
+            move |_id, passed, done| {
+                *seen_c.lock().unwrap() = Some(passed);
+                done(Ok(CapturedPhoto {
+                    bytes: Vec::new(),
+                    mime_type: String::new(),
+                    width: 0,
+                    height: 0,
+                    saved_path: None,
+                }));
+                None
+            },
+        );
+        out.lock().unwrap().take().unwrap()?;
+        Ok(seen.lock().unwrap().take().unwrap())
+    };
+    assert_eq!(run_photo(photo(100)), Ok(photo(100)));
+    assert_eq!(run_photo(photo(0)), Ok(photo(0)), "0 is the platform default");
+    assert_eq!(run_photo(photo(101)), Err(bad));
 
     let snap = |quality| SnapshotOptions { quality, output_path: None, format: PhotoCaptureFormat::Jpeg };
-    let quality = |q| C::pre_take_snapshot(S, 1, snap(q)).map(|(_, o)| o.quality);
+    let quality = |q| -> Result<u8, NvModStatus> {
+        let seen = Arc::new(Mutex::new(None));
+        let seen_c = Arc::clone(&seen);
+        C::take_snapshot(
+            S,
+            1,
+            snap(q),
+            Box::new(|_| {}),
+            move |_id, passed, done| {
+                *seen_c.lock().unwrap() = Some(passed.quality);
+                done(Ok(CapturedPhoto {
+                    bytes: Vec::new(),
+                    mime_type: String::new(),
+                    width: 0,
+                    height: 0,
+                    saved_path: None,
+                }));
+                None
+            },
+        );
+        Ok(seen.lock().unwrap().take().unwrap())
+    };
     assert_eq!(quality(0), Ok(DEFAULT_SNAPSHOT_QUALITY));
     assert_eq!(quality(200), Ok(100));
     assert_eq!(quality(42), Ok(42));

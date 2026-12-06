@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use nativeview_host_services::ServiceError;
 
-use crate::ClipboardBackend;
+use nativeview_abi::NvModStatus;
+
+use crate::{ClipboardAsyncBackend, ClipboardBackend};
 
 /// Platform display handle supplied by desktop windowing hosts (e.g. `winit`) to bind OS
 /// clipboards that require the active display connection (Linux Wayland `wl_display*` or X11).
@@ -92,8 +94,8 @@ impl NativeClipboard {
     }
 }
 
-impl ClipboardBackend for NativeClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+impl NativeClipboard {
+    fn os_read_text(&self) -> Result<Option<String>, ServiceError> {
         #[cfg(target_os = "linux")]
         {
             self.linux.read_text()
@@ -104,7 +106,7 @@ impl ClipboardBackend for NativeClipboard {
         }
     }
 
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+    fn os_write_text(&self, text: &str) -> Result<(), ServiceError> {
         #[cfg(target_os = "linux")]
         {
             self.linux.write_text(text)
@@ -115,7 +117,7 @@ impl ClipboardBackend for NativeClipboard {
         }
     }
 
-    fn has_text(&self) -> Result<bool, ServiceError> {
+    fn os_has_text(&self) -> Result<bool, ServiceError> {
         #[cfg(target_os = "linux")]
         {
             self.linux.has_text()
@@ -126,7 +128,7 @@ impl ClipboardBackend for NativeClipboard {
         }
     }
 
-    fn clear(&self) -> Result<(), ServiceError> {
+    fn os_clear(&self) -> Result<(), ServiceError> {
         #[cfg(target_os = "linux")]
         {
             self.linux.clear()
@@ -137,6 +139,26 @@ impl ClipboardBackend for NativeClipboard {
         }
     }
 }
+
+impl ClipboardBackend for NativeClipboard {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
+        self.os_read_text().map_err(NvModStatus::from)
+    }
+
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        self.os_write_text(text).map_err(NvModStatus::from)
+    }
+
+    fn has_text(&self) -> Result<bool, NvModStatus> {
+        self.os_has_text().map_err(NvModStatus::from)
+    }
+
+    fn clear(&self) -> Result<(), NvModStatus> {
+        self.os_clear().map_err(NvModStatus::from)
+    }
+}
+
+impl ClipboardAsyncBackend for NativeClipboard {}
 
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 fn map_c_core_status(rc: i32, op: &str) -> ServiceError {

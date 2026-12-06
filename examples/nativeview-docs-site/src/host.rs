@@ -13,7 +13,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_clipboard::DirectClipboardClient;
-use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_clipboard::{ClipboardAsyncBackend, ClipboardBackend, ClipboardService, MemoryClipboard};
 use nativeview_docs::{
     DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource,
     ThemeModeCell, create_docs_surface_with_state, docs_theme_config, system_appearance,
@@ -67,39 +67,42 @@ impl DirectOrMemoryClipboard {
     fn with_direct<T>(
         &self,
         f: impl FnOnce(&DirectClipboardClient) -> Result<T, NvModStatus>,
-    ) -> Option<Result<T, ServiceError>> {
+    ) -> Option<Result<T, NvModStatus>> {
         let guard = self.bound.lock().unwrap_or_else(|e| e.into_inner());
         let env = (*guard)?;
         // SAFETY: `env` was supplied by the host in `bind_direct_host(Some(env))` and remains
         // live while `guard` prevents `bind_direct_host(None)` or `DocsHost::drop` from clearing
         // it concurrently.
         let client = unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) }?;
-        Some(f(&client).map_err(ServiceError::from))
+        Some(f(&client))
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl ClipboardBackend for DirectOrMemoryClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         self.with_direct(|c| c.read_text())
             .unwrap_or_else(|| self.fallback.read_text())
     }
 
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         self.with_direct(|c| c.write_text(text))
             .unwrap_or_else(|| self.fallback.write_text(text))
     }
 
-    fn has_text(&self) -> Result<bool, ServiceError> {
+    fn has_text(&self) -> Result<bool, NvModStatus> {
         self.with_direct(|c| c.has_text())
             .unwrap_or_else(|| self.fallback.has_text())
     }
 
-    fn clear(&self) -> Result<(), ServiceError> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         self.with_direct(|c| c.clear())
             .unwrap_or_else(|| self.fallback.clear())
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ClipboardAsyncBackend for DirectOrMemoryClipboard {}
 
 #[cfg(target_arch = "wasm32")]
 type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
@@ -129,7 +132,7 @@ impl DocsHost {
     pub fn new(theme: ThemeSnapshot, mode: ThemeMode, default_dark: bool) -> Self {
         let system_env = Arc::new(MemorySystemEnv::with_initial(theme, LocaleSnapshot::default()));
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+            .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
             .build();
         let services = DocsHostServices::from_slots(slots);
@@ -176,7 +179,7 @@ impl DocsHost {
             ));
             let clipboard = Arc::new(DirectOrMemoryClipboard::new());
             let slots = ServiceSlots::builder()
-                .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
+                .set_value(ClipboardService::new(Arc::clone(&clipboard)))
                 .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
                 .build();
             let services = DocsHostServices::from_slots(slots);
@@ -213,7 +216,7 @@ impl DocsHost {
         let web_env = Arc::new(nativeview_system_env_web::WebSystemEnv::default());
         let typed_events = Arc::new(TypedEventBus::new());
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(nativeview_clipboard_web::web_clipboard())
+            .set_value(nativeview_clipboard_web::web_clipboard_service())
             .set::<dyn SystemEnvBackend>(Arc::clone(&web_env) as _)
             .build();
         let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events));

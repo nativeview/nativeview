@@ -13,15 +13,16 @@ pub use linux::proto as linux_proto;
 #[cfg(feature = "native")]
 pub mod native;
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-pub use contract::{has_non_empty_text, validate_clipboard_text, ClipboardContract};
+pub use contract::{has_non_empty_text, validate_clipboard_text, ClipboardRules};
 pub use spec::{
-    box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NvModClipboardHostOps,
-    NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardContract, ClipboardProvider,
+    ClipboardService, DirectClipboardClient, NvModClipboardHostOps, NV_MOD_CLIPBOARD_SCHEMA_HASH,
+    NV_MOD_CLIPBOARD_SERVICE_ID,
 };
-use nativeview_abi::{NvModStatus, OwnedHostOps};
-use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
+use nativeview_abi::NvModStatus;
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
 #[cfg(feature = "native")]
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
@@ -33,34 +34,8 @@ pub const METHOD_WRITE_TEXT_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_TEX
 pub const METHOD_HAS_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_HAS_TEXT;
 pub const METHOD_CLEAR: u32 = spec::NV_MOD_CLIPBOARD_METHOD_CLEAR;
 
-/// Direct zero-serialization in-process backend trait for clipboard operations.
-pub trait ClipboardBackend: Send + Sync {
-    fn read_text(&self) -> Result<Option<String>, ServiceError>;
-    fn write_text(&self, text: &str) -> Result<(), ServiceError>;
-    fn has_text(&self) -> Result<bool, ServiceError>;
-    fn clear(&self) -> Result<(), ServiceError>;
-}
-
-impl<T: ClipboardBackend + ?Sized> ClipboardBackend for Arc<T> {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
-        (**self).read_text()
-    }
-
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        (**self).write_text(text)
-    }
-
-    fn has_text(&self) -> Result<bool, ServiceError> {
-        (**self).has_text()
-    }
-
-    fn clear(&self) -> Result<(), ServiceError> {
-        (**self).clear()
-    }
-}
-
 /// Wraps a [`ClipboardBackend`] with an in-process [`MemoryClipboard`] fallback whenever the
-/// underlying OS backend returns [`ServiceError::Unsupported`].
+/// underlying OS backend reports [`NvModStatus::Unsupported`].
 #[derive(Debug)]
 pub struct FallbackClipboard<B> {
     backend: B,
@@ -77,91 +52,39 @@ impl<B> FallbackClipboard<B> {
 }
 
 impl<B: ClipboardBackend> ClipboardBackend for FallbackClipboard<B> {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
-        match self.backend.read_text() {
-            Err(ServiceError::Unsupported) => self.fallback.read_text(),
-            other => other,
-        }
-    }
-
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        match self.backend.write_text(text) {
-            Err(ServiceError::Unsupported) => self.fallback.write_text(text),
-            other => other,
-        }
-    }
-
-    fn has_text(&self) -> Result<bool, ServiceError> {
-        match self.backend.has_text() {
-            Err(ServiceError::Unsupported) => self.fallback.has_text(),
-            other => other,
-        }
-    }
-
-    fn clear(&self) -> Result<(), ServiceError> {
-        match self.backend.clear() {
-            Err(ServiceError::Unsupported) => self.fallback.clear(),
-            other => other,
-        }
-    }
-}
-
-impl ServiceSlot for dyn ClipboardBackend {
-    const SLOT: ServiceSlotId = SLOT_CLIPBOARD;
-}
-
-struct OwnedBackendAdapter<B: ClipboardBackend + ?Sized>(Arc<B>);
-
-impl<B: ClipboardBackend + ?Sized> spec::ClipboardBackend for OwnedBackendAdapter<B> {
-    #[inline]
     fn read_text(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.read_text().map_err(NvModStatus::from)
+        match self.backend.read_text() {
+            Err(NvModStatus::Unsupported) => self.fallback.read_text(),
+            other => other,
+        }
     }
 
-    #[inline]
     fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
-        self.0.write_text(text).map_err(NvModStatus::from)
+        match self.backend.write_text(text) {
+            Err(NvModStatus::Unsupported) => self.fallback.write_text(text),
+            other => other,
+        }
     }
 
-    #[inline]
     fn has_text(&self) -> Result<bool, NvModStatus> {
-        self.0.has_text().map_err(NvModStatus::from)
+        match self.backend.has_text() {
+            Err(NvModStatus::Unsupported) => self.fallback.has_text(),
+            other => other,
+        }
     }
 
-    #[inline]
     fn clear(&self) -> Result<(), NvModStatus> {
-        self.0.clear().map_err(NvModStatus::from)
+        match self.backend.clear() {
+            Err(NvModStatus::Unsupported) => self.fallback.clear(),
+            other => other,
+        }
     }
 }
 
-impl<B: ClipboardBackend + ?Sized> spec::ClipboardAsyncBackend for OwnedBackendAdapter<B> {
-    #[inline]
-    fn read_text_async(
-        &self,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.read_text().map_err(NvModStatus::from));
-        None
-    }
+impl<B: ClipboardBackend> ClipboardAsyncBackend for FallbackClipboard<B> {}
 
-    #[inline]
-    fn write_text_async(
-        &self,
-        text: &str,
-        on_done: Box<dyn FnOnce(Result<(), NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.write_text(text).map_err(NvModStatus::from));
-        None
-    }
-}
-
-/// Boxes any synchronous [`ClipboardBackend`] into a Direct-First C-ABI
-/// [`NvModClipboardHostOps`] table (`read_text_async` and `write_text_async` complete inline with
-/// zero thread spawn).
-pub fn box_clipboard_backend_host_ops<B: ClipboardBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NvModClipboardHostOps> {
-    box_clipboard_host_ops(Arc::new(OwnedBackendAdapter(backend)))
+impl ServiceSlot for ClipboardService {
+    const SLOT: ServiceSlotId = SLOT_CLIPBOARD;
 }
 
 /// Deterministic in-memory [`ClipboardBackend`] for tests and headless environments.
@@ -185,17 +108,16 @@ impl MemoryClipboard {
 }
 
 impl ClipboardBackend for MemoryClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         Ok(self.text.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        let valid = validate_clipboard_text(text)?;
-        *self.text.lock().unwrap_or_else(|e| e.into_inner()) = Some(valid.to_owned());
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
+        *self.text.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_owned());
         Ok(())
     }
 
-    fn has_text(&self) -> Result<bool, ServiceError> {
+    fn has_text(&self) -> Result<bool, NvModStatus> {
         Ok(has_non_empty_text(
             self.text
                 .lock()
@@ -204,9 +126,11 @@ impl ClipboardBackend for MemoryClipboard {
         ))
     }
 
-    fn clear(&self) -> Result<(), ServiceError> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         *self.text.lock().unwrap_or_else(|e| e.into_inner()) = None;
         Ok(())
     }
 }
+
+impl ClipboardAsyncBackend for MemoryClipboard {}
 

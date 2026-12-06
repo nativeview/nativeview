@@ -12,13 +12,9 @@
 use std::sync::Arc;
 
 use nativeview_abi::OwnedHostOps;
-use nativeview_clipboard::NvModClipboardHostOps;
+use nativeview_clipboard::{ClipboardService, NvModClipboardHostOps};
 
-nativeview_clipboard::export_clipboard_web_host!(
-    nativeview_clipboard::spec,
-    "/js/host.js",
-    contract = nativeview_clipboard::ClipboardContract
-);
+nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, "/js/host.js");
 
 /// The browser clipboard backend of this target.
 #[cfg(target_arch = "wasm32")]
@@ -42,34 +38,12 @@ pub fn web_clipboard() -> Arc<WebClipboard> {
     }
 }
 
-/// Boxes [`WebClipboard`] into the Direct-FFI `NvModClipboardHostOps` table.
-pub fn web_clipboard_host_ops(clipboard: Arc<WebClipboard>) -> OwnedHostOps<NvModClipboardHostOps> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        nativeview_clipboard::box_clipboard_host_ops(clipboard)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        nativeview_clipboard::box_clipboard_backend_host_ops(clipboard)
-    }
+/// The page's clipboard service (`ClipboardService` for `ServiceSlots` and `host_ops()`).
+pub fn web_clipboard_service() -> ClipboardService {
+    ClipboardService::new(web_clipboard())
 }
 
-/// `ServiceSlots` view (`dyn nativeview_clipboard::ClipboardBackend`) of the generated backend.
-#[cfg(target_arch = "wasm32")]
-impl nativeview_clipboard::ClipboardBackend for WebClipboardHost {
-    fn read_text(&self) -> Result<Option<String>, nativeview_host_services::ServiceError> {
-        nativeview_clipboard::spec::ClipboardBackend::read_text(self).map_err(Into::into)
-    }
-
-    fn write_text(&self, text: &str) -> Result<(), nativeview_host_services::ServiceError> {
-        nativeview_clipboard::spec::ClipboardBackend::write_text(self, text).map_err(Into::into)
-    }
-
-    fn has_text(&self) -> Result<bool, nativeview_host_services::ServiceError> {
-        nativeview_clipboard::spec::ClipboardBackend::has_text(self).map_err(Into::into)
-    }
-
-    fn clear(&self) -> Result<(), nativeview_host_services::ServiceError> {
-        nativeview_clipboard::spec::ClipboardBackend::clear(self).map_err(Into::into)
-    }
+/// Boxes [`WebClipboard`] into the Direct-FFI `NvModClipboardHostOps` table.
+pub fn web_clipboard_host_ops(clipboard: Arc<WebClipboard>) -> OwnedHostOps<NvModClipboardHostOps> {
+    nativeview_clipboard::box_clipboard_host_ops(clipboard)
 }

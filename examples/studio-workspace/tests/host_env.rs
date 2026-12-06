@@ -14,7 +14,7 @@ use nativeview_abi::{
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
+    box_clipboard_host_ops, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
     NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
@@ -96,7 +96,7 @@ fn pure_spec_entry_point_uses_defaults_pre_bind_and_syncs_host_env_on_frame_1() 
     };
     let host_env = Arc::new(MemorySystemEnv::with_initial(host_theme, host_locale.clone()));
     let direct_ctx = Box::new(LocalDirectEnv {
-        clip_ops: box_clipboard_backend_host_ops(host_clip),
+        clip_ops: box_clipboard_host_ops(host_clip),
         env_ops: box_system_env_backend_host_ops(host_env),
     });
 
@@ -136,7 +136,7 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
         },
     ));
     let direct_ctx = Box::new(LocalDirectEnv {
-        clip_ops: box_clipboard_backend_host_ops(Arc::clone(&host_clip)),
+        clip_ops: box_clipboard_host_ops(Arc::clone(&host_clip)),
         env_ops: box_system_env_backend_host_ops(Arc::clone(&host_env)),
     });
 

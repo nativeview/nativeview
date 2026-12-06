@@ -173,26 +173,19 @@ fn module_unsupported(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Option<Str
 pub(crate) fn emit_web_host_macro(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridFileSpec) {
     let pascal = to_pascal_case(&m.name);
     let snake = to_snake_case(&m.name);
-    emit_contract_trait(out, m, &pascal);
     let config = if m.web_config.is_some() { ", config = $config:expr" } else { "" };
     let config_fwd = if m.web_config.is_some() { "[$config]" } else { "[]" };
     writeln!(out, "/// Binds `{pascal}` to a browser JS host module exporting `create{pascal}Host(events, rt{})`", if m.web_config.is_some() { ", config" } else { "" });
     writeln!(out, "/// (ADR-018) and defines `Web{pascal}Host` implementing the backend traits on `wasm32`:");
-    writeln!(out, "/// `export_{snake}_web_host!(<spec module path>, \"/js/host.js\" [, files = [\"/js/x.js\", ..]] [, contract = <impl of {pascal}WebContract>]{})`.", if m.web_config.is_some() { ", config = <expr>" } else { "" });
-    writeln!(out, "/// `files` ships extra host modules `host.js` imports; `contract` runs the module's shared Rust");
-    writeln!(out, "/// validation / normalization before each JS call.");
+    writeln!(out, "/// `export_{snake}_web_host!(<spec module path>, \"/js/host.js\" [, files = [\"/js/x.js\", ..]]{})`.", if m.web_config.is_some() { ", config = <expr>" } else { "" });
+    writeln!(out, "/// `files` ships extra host modules `host.js` imports. The spec's contract wraps the host through");
+    writeln!(out, "/// `{pascal}Service` / `box_{snake}_host_ops` like every other platform leaf.");
     writeln!(out, "#[macro_export]");
     writeln!(out, "macro_rules! export_{snake}_web_host {{");
-    writeln!(out, "    ($($spec:ident)::+, $module:tt $(, files = [$($file:tt),* $(,)?])? $(, contract = $contract:ty)?{config} $(,)?) => {{");
-    writeln!(out, "        $crate::export_{snake}_web_host!(@go [$($spec)::+] $module [$($($file),*)?] [$($contract)?] {config_fwd});");
+    writeln!(out, "    ($($spec:ident)::+, $module:tt $(, files = [$($file:tt),* $(,)?])?{config} $(,)?) => {{");
+    writeln!(out, "        $crate::export_{snake}_web_host!(@body [$($spec)::+] $module [$($($file),*)?] {config_fwd});");
     writeln!(out, "    }};");
-    writeln!(out, "    (@go [$($spec:ident)::+] $module:tt [$($file:tt),*] [] [$($config:expr)?]) => {{");
-    writeln!(out, "        $crate::export_{snake}_web_host!(@body [$($spec)::+] $module [$($file),*] [$($spec)::+::{pascal}NoContract] [$($config)?]);");
-    writeln!(out, "    }};");
-    writeln!(out, "    (@go [$($spec:ident)::+] $module:tt [$($file:tt),*] [$contract:ty] [$($config:expr)?]) => {{");
-    writeln!(out, "        $crate::export_{snake}_web_host!(@body [$($spec)::+] $module [$($file),*] [$contract] [$($config)?]);");
-    writeln!(out, "    }};");
-    writeln!(out, "    (@body [$($spec:ident)::+] $module:tt [$($file:tt),*] [$contract:ty] [$($config:expr)?]) => {{");
+    writeln!(out, "    (@body [$($spec:ident)::+] $module:tt [$($file:tt),*] [$($config:expr)?]) => {{");
     if let Some(reason) = module_unsupported(m, spec) {
         writeln!(out, "        ::core::compile_error!(\"export_{snake}_web_host!: {reason}\");");
     } else {
@@ -201,55 +194,6 @@ pub(crate) fn emit_web_host_macro(out: &mut CodeWriter, m: &HybridModuleSpec, sp
     writeln!(out, "    }};");
     writeln!(out, "}}");
     writeln!(out);
-}
-
-/// `<Pascal>WebContract`: per method an identity-default `pre_<method>` the web binding runs before
-/// the JS call, so the module's shared Rust validation / normalization also covers its browser
-/// leaf; `<Pascal>NoContract` is the zero-cost default.
-fn emit_contract_trait(out: &mut CodeWriter, m: &HybridModuleSpec, pascal: &str) {
-    writeln!(out, "/// Rust pre-call hooks of `{pascal}`'s browser binding (`export_*_web_host!(.., contract = T)`):");
-    writeln!(out, "/// each may validate or transform its arguments; the defaults pass them through at zero cost.");
-    writeln!(out, "pub trait {pascal}WebContract {{");
-    for method in m.methods.iter().filter(|mt| !mt.params.is_empty()) {
-        let (params, tys, names) = contract_parts(m, method);
-        writeln!(
-            out,
-            "    #[inline(always)] fn pre_{}<'a>({}) -> ::core::result::Result<({}), nativeview_abi::NvModStatus> {{ ::core::result::Result::Ok(({})) }}",
-            rust_ident(&method.name),
-            params.join(", "),
-            tys.iter().map(|t| format!("{t},")).collect::<String>(),
-            names.iter().map(|n| format!("{n},")).collect::<String>()
-        );
-    }
-    writeln!(out, "}}");
-    writeln!(out, "/// The identity `{pascal}WebContract`.");
-    writeln!(out, "#[derive(Debug, Clone, Copy, Default)]");
-    writeln!(out, "pub struct {pascal}NoContract;");
-    writeln!(out, "impl {pascal}WebContract for {pascal}NoContract {{}}");
-    writeln!(out);
-}
-
-/// `(hook parameters, returned types, argument names)` of a method's `pre_` hook (borrowed strings
-/// and bytes keep lifetime `'a`; `surface` is passed for context, not returned).
-pub(super) fn contract_parts(m: &HybridModuleSpec, method: &HybridMethodSpec) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let mut params = Vec::new();
-    if m.surface_scoped {
-        params.push("_surface: nativeview_abi::SurfaceToken".to_owned());
-    }
-    let mut tys = Vec::new();
-    let mut names = Vec::new();
-    for p in &method.params {
-        let ty = match &p.ty {
-            HybridType::String => "&'a str".to_owned(),
-            HybridType::Bytes => "&'a [u8]".to_owned(),
-            other => rust_owned_type_with_prefix(other, ""),
-        };
-        let name = rust_ident(&p.name);
-        params.push(format!("{name}: {ty}"));
-        tys.push(ty);
-        names.push(name);
-    }
-    (params, tys, names)
 }
 
 pub(super) struct Sig {

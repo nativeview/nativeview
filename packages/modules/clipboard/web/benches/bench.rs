@@ -11,17 +11,16 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{Criterion, criterion_group};
-    use nativeview_clipboard::ClipboardContract;
-    use nativeview_clipboard::spec::ClipboardWebContract;
+    use nativeview_clipboard::{ClipboardContract, ClipboardRules};
 
     fn bench_contract(c: &mut Criterion) {
         let short = "clipboard payload";
         let long = "x".repeat(64 * 1024);
         c.bench_function("clipboard_web_contract_write_text_16b", |b| {
-            b.iter(|| black_box(ClipboardContract::pre_write_text(black_box(short))).is_ok());
+            b.iter(|| black_box(ClipboardRules::write_text(black_box(short), |t| { black_box(t); Ok(()) })).is_ok());
         });
         c.bench_function("clipboard_web_contract_write_text_64kib", |b| {
-            b.iter(|| black_box(ClipboardContract::pre_write_text(black_box(&long))).is_ok());
+            b.iter(|| black_box(ClipboardRules::write_text(black_box(&long), |t| { black_box(t); Ok(()) })).is_ok());
         });
     }
 

@@ -24,8 +24,7 @@ use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
 use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, FallbackClipboard, NativeClipboard,
-    NativeDisplayHandle,
+    ClipboardService, FallbackClipboard, NativeClipboard, NativeDisplayHandle,
 };
 use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
 use nativeview_filesystem::{
@@ -123,7 +122,7 @@ fn register_guard<T: Send + Sync + 'static>(ops: OwnedHostOps<T>) -> Box<dyn Any
 
 fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera>) -> Vec<Box<dyn Any + Send + Sync>> {
     let mut guards = Vec::with_capacity(9);
-    if let Some(b) = slots.get_arc::<dyn ClipboardBackend>() { guards.push(register_guard(box_clipboard_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<ClipboardService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn FilesystemBackend>() { guards.push(register_guard(box_filesystem_backend_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn SecureStoreBackend>() { guards.push(register_guard(box_secure_store_backend_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn LinkingBackend>() { guards.push(register_guard(box_linking_backend_host_ops(b))); }
@@ -217,7 +216,7 @@ impl SkiaHostServices {
         }
         let _ = nativeview_assets::register_bundle_assets();
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
+            .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<dyn FilesystemBackend>(native_fs)
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)

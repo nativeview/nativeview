@@ -6,10 +6,10 @@
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
-use crate::naming::{rust_ident, to_snake_case};
+use crate::naming::to_snake_case;
 use crate::rust_emit::type_map::rust_owned_type_with_prefix;
 
-use super::{EventParts, contract_parts, event_parts, method_sig, module_structs, result_conv};
+use super::{EventParts, event_parts, method_sig, module_structs, result_conv};
 
 const I: &str = "        ";
 /// The `wasm-bindgen` attribute prefix pointing the macro at the re-exported crate.
@@ -193,7 +193,6 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
             let (conv, err_map) = result_conv(method, spec);
             let status_err = if is_string_err(method) { "::std::format!(\"{_s:?}\")" } else { "_s" };
             writeln!(out, "{I}        fn {}(&self{}) -> {ret} {{", sig.rust_name, sig.trait_params.iter().map(|p| format!(", {p}")).collect::<String>());
-            emit_contract_call(out, m, method, &format!("return ::core::result::Result::Err({status_err})"));
             writeln!(out, "{I}            match with(|h| h.js_{}({})) {{", sig.rust_name, sig.call_args.join(", "));
             writeln!(out, "{I}                ::core::result::Result::Err(_s) => ::core::result::Result::Err({status_err}),");
             writeln!(out, "{I}                ::core::result::Result::Ok(::core::result::Result::Err(_e)) => ::core::result::Result::Err({err_map}),");
@@ -229,7 +228,6 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
             sig.rust_name,
             sig.trait_params.iter().map(|p| format!(", {p}")).collect::<String>()
         );
-        emit_contract_call(out, m, method, &format!("{{ on_done(::core::result::Result::Err({status_err})); return ::core::option::Option::None; }}"));
         writeln!(out, "{I}            let _id = ::nativeview_hybrid_web::next_request_id();");
         writeln!(out, "{I}            let _started = match with(|h| h.js_{}({})) {{", sig.rust_name, args.join(", "));
         writeln!(out, "{I}                ::core::result::Result::Ok(_r) => _r,");
@@ -250,22 +248,3 @@ fn emit_backend_impls(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &HybridF
     writeln!(out, "{I}    }}");
 }
 
-/// `let (args..,) = <$contract as XWebContract>::pre_<m>([surface,] args..)?` (`on_err` with `_s`).
-fn emit_contract_call(out: &mut CodeWriter, m: &HybridModuleSpec, method: &HybridMethodSpec, on_err: &str) {
-    if method.params.is_empty() {
-        return;
-    }
-    let (_, _, names) = contract_parts(m, method);
-    let pascal = crate::naming::to_pascal_case(&m.name);
-    let mut args = names.clone();
-    if m.surface_scoped {
-        args.insert(0, "surface".to_owned());
-    }
-    writeln!(
-        out,
-        "{I}            let ({},) = match <$contract as $($spec)::+::{pascal}WebContract>::pre_{}({}) {{ ::core::result::Result::Ok(_a) => _a, ::core::result::Result::Err(_s) => {on_err} }};",
-        names.join(", "),
-        rust_ident(&method.name),
-        args.join(", ")
-    );
-}

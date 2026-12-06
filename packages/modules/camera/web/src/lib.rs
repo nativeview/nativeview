@@ -2,7 +2,7 @@
 //! the generated `export_camera_web_host!` binding (ADR-018) over `js/host.js` (+ `session.js`,
 //! `capture.js`, `controls.js`, `previews.js`), whose `getUserMedia` sessions, `ImageCapture` /
 //! canvas stills, `MediaRecorder` recordings, `applyConstraints` controls and preview binding
-//! implement `HybridCameraHost`; the [`WebCameraContract`] pre-call hooks; and the
+//! implement `HybridCameraHost`; and the
 //! [`CameraWebSystem`] DOM / SSR adapter of `CameraPreviewTable`.
 //!
 //! [`WebCamera`] is `WebCameraHost` on `wasm32` and the shared in-memory
@@ -12,12 +12,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod contract;
 pub mod preview;
 #[cfg(target_arch = "wasm32")]
 mod slots;
 
-pub use contract::WebCameraContract;
 pub use preview::CameraWebSystem;
 
 use std::sync::Arc;
@@ -29,7 +27,6 @@ nativeview_camera::export_camera_web_host!(
     nativeview_camera::spec,
     "/js/host.js",
     files = ["/js/session.js", "/js/capture.js", "/js/controls.js", "/js/previews.js"],
-    contract = crate::WebCameraContract,
     config = crate::preview::host_config()
 );
 

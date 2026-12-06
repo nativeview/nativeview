@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
-use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
 use nativeview_host_services::ServiceSlots;
 use nativeview_studio_workspace_app::theme::{author_tone, studio_theme, task_status_tone};
@@ -43,7 +43,7 @@ const POLARITIES: [(ColorScheme, ContrastLevel); 4] = [
 fn services(scheme: ColorScheme, contrast: ContrastLevel) -> Arc<StudioHostServices> {
     let env = StudioSystemEnv::default();
     let slots = ServiceSlots::builder()
-        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
         .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
             ThemeSnapshot {
                 color_scheme: Some(scheme),

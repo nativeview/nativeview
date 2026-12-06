@@ -13,21 +13,30 @@
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::spec::ClipboardWebContract;
+use crate::spec::ClipboardContract;
 
-/// The shared contract run by the browser leaf before each JS call
-/// (`export_clipboard_web_host!(.., contract = ClipboardContract)`), so the web leaf validates
-/// exactly like every native leaf.
+/// Clipboard's spec contract (`contract = "crate::ClipboardRules"`): every write is validated once,
+/// in Rust, for every platform leaf and every in-process caller.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ClipboardContract;
+pub struct ClipboardRules;
 
-impl ClipboardWebContract for ClipboardContract {
-    fn pre_write_text<'a>(text: &'a str) -> Result<(&'a str,), NvModStatus> {
-        validate_clipboard_text(text).map(|t| (t,)).map_err(NvModStatus::from)
+type Done = Box<dyn FnOnce(Result<(), NvModStatus>) + Send>;
+
+impl ClipboardContract for ClipboardRules {
+    #[inline]
+    fn write_text(text: &str, mut next: impl FnMut(&str) -> Result<(), NvModStatus>) -> Result<(), NvModStatus> {
+        next(validate_clipboard_text(text)?)
     }
 
-    fn pre_write_text_async<'a>(text: &'a str) -> Result<(&'a str,), NvModStatus> {
-        validate_clipboard_text(text).map(|t| (t,)).map_err(NvModStatus::from)
+    #[inline]
+    fn write_text_async(text: &str, on_done: Done, next: impl FnOnce(&str, Done) -> Option<u64>) -> Option<u64> {
+        match validate_clipboard_text(text) {
+            Ok(text) => next(text, on_done),
+            Err(e) => {
+                on_done(Err(e.into()));
+                None
+            }
+        }
     }
 }
 

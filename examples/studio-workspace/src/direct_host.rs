@@ -8,7 +8,7 @@ use std::sync::Arc;
 use nativeview_abi::HostServiceId;
 use nativeview_app::{DirectHostHandle, use_direct_event, use_direct_host};
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient};
+use nativeview_clipboard::{ClipboardService, DirectClipboardClient};
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
@@ -84,6 +84,15 @@ macro_rules! direct_client {
 /// `ServiceSlots` backend (`$b` names whichever is resolved), mapping both error types into
 /// [`ServiceError`] (`Unsupported` when neither exists). Expands to a `Result<_, ServiceError>`.
 macro_rules! direct_or_slots {
+    ($host:expr, $slots:expr, $client:ty => value $service:ty, |$b:ident| $call:expr) => {
+        match direct_client!($host, $client) {
+            Some($b) => ($call).map_err(ServiceError::from),
+            None => match $slots.and_then(|s: &ServiceSlots| s.get::<$service>()) {
+                Some($b) => ($call).map_err(ServiceError::from),
+                None => Err(ServiceError::Unsupported),
+            },
+        }
+    };
     ($host:expr, $slots:expr, $client:ty => $backend:path, |$b:ident| $call:expr) => {
         match direct_client!($host, $client) {
             Some($b) => ($call).map_err(ServiceError::from),
@@ -102,14 +111,14 @@ pub fn copy_text(
     slots: Option<&ServiceSlots>,
     text: &str,
 ) -> Result<(), ServiceError> {
-    direct_or_slots!(host, slots, DirectClipboardClient => ClipboardBackend, |b| b.write_text(text))
+    direct_or_slots!(host, slots, DirectClipboardClient => value ClipboardService, |b| b.write_text(text))
 }
 
 pub fn read_clipboard_text(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<String>, ServiceError> {
-    direct_or_slots!(host, slots, DirectClipboardClient => ClipboardBackend, |b| b.read_text())
+    direct_or_slots!(host, slots, DirectClipboardClient => value ClipboardService, |b| b.read_text())
 }
 
 pub fn fetch_system_env(

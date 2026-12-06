@@ -24,6 +24,16 @@ pub(crate) fn rust_batch_err_type(err: &DirectErrKind, prefix: &str) -> String {
     }
 }
 
+/// The synchronous method `x` an async `x_async` mirrors (same parameters and result), whose
+/// `AsyncBackend` default then completes inline through it.
+fn sync_twin<'a>(method: &HybridMethodSpec, sync_methods: &[&'a HybridMethodSpec]) -> Option<&'a HybridMethodSpec> {
+    let name = method.name.strip_suffix("_async")?;
+    sync_methods
+        .iter()
+        .find(|s| s.name == name && s.params == method.params && s.return_type == method.return_type)
+        .copied()
+}
+
 pub(crate) fn emit_host_traits(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
@@ -135,24 +145,42 @@ pub(crate) fn emit_host_traits(
     }
     if !async_methods.is_empty() {
         emit_doc_comments(out, "", m.doc.as_deref());
+        let twins: Vec<Option<&HybridMethodSpec>> = async_methods.iter().map(|mt| sync_twin(mt, sync_methods)).collect();
+        let needs_sync = twins.iter().any(Option::is_some);
         writeln!(
             out,
-            "pub trait {pascal}AsyncBackend: ::core::marker::Send + ::core::marker::Sync {{"
+            "pub trait {pascal}AsyncBackend: ::core::marker::Send + ::core::marker::Sync{} {{",
+            if needs_sync { format!(" + {pascal}Backend") } else { String::new() }
         );
-        for method in async_methods {
+        for (method, twin) in async_methods.iter().zip(&twins) {
             emit_doc_comments(out, "    ", method.doc.as_deref());
+            if twin.is_some() {
+                writeln!(out, "    /// Defaults to completing inline with the synchronous twin.");
+            }
             write!(out, "    fn {}(&self", rust_ident(&method.name));
+            let mut args = Vec::new();
             if m.surface_scoped {
                 write!(out, ", surface: nativeview_abi::SurfaceToken");
+                args.push("surface".to_owned());
             }
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
+                args.push(rust_ident(&p.name));
             }
-            writeln!(
+            write!(
                 out,
-                ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({}) + ::core::marker::Send>) -> ::core::option::Option<u64>;",
+                ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({}) + ::core::marker::Send>) -> ::core::option::Option<u64>",
                 rust_owned_type(&method.return_type)
             );
+            match twin {
+                Some(t) => writeln!(
+                    out,
+                    " {{ on_done(<Self as {pascal}Backend>::{}(self{})); ::core::option::Option::None }}",
+                    rust_ident(&t.name),
+                    args.iter().map(|a| format!(", {a}")).collect::<String>()
+                ),
+                None => writeln!(out, ";"),
+            }
         }
         writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
         if m.surface_scoped && sync_methods.is_empty() {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use nativeview_abi::ColorRgba;
-use nativeview_clipboard::ClipboardBackend;
+use nativeview_clipboard::ClipboardService;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
 use nativeview_mdx::{CalloutKind, MdxTokenKind};
 use nativeview_system_env::{SystemEnvBackend, ThemeSnapshot};
@@ -48,8 +48,8 @@ impl DocsHostServices {
     }
 
     #[inline]
-    pub fn clipboard(&self) -> Option<&dyn ClipboardBackend> {
-        self.slots.get::<dyn ClipboardBackend>()
+    pub fn clipboard(&self) -> Option<&ClipboardService> {
+        self.slots.get::<ClipboardService>()
     }
 
     #[inline]

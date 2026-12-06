@@ -19,7 +19,7 @@ use nativeview_docs::{
     DocsHostServices, DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta,
     PlaygroundRegistry, create_docs_surface_with_viewport, default_component_registry,
 };
-use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_host_services::ServiceSlots;
 use nativeview_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site_with_validation};
 use nativeview_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
@@ -207,7 +207,7 @@ impl DocsHarness {
         let clipboard = Arc::new(MemoryClipboard::new());
         let sys_env = Arc::new(MemorySystemEnv::new());
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
+            .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
             .build();
         let services = DocsHostServices::from_slots(slots);

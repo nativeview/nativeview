@@ -19,7 +19,7 @@ pub use nativeview_abi::{
 };
 pub use nativeview_backend_headless::HeadlessBackend;
 pub use nativeview_clipboard::{
-    box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, MemoryClipboard, NvModClipboardHostOps,
     NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
 };
 pub use nativeview_desktop_menu::spec::emit_desktop_menu_menu_action;
@@ -234,25 +234,27 @@ impl ControllableClipboard {
 }
 
 impl ClipboardBackend for ControllableClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         self.inner.read_text()
     }
 
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         if self.fail_write.load(Ordering::Acquire) {
-            return Err(ServiceError::Unsupported);
+            return Err(NvModStatus::Unsupported);
         }
         self.inner.write_text(text)
     }
 
-    fn has_text(&self) -> Result<bool, ServiceError> {
+    fn has_text(&self) -> Result<bool, NvModStatus> {
         self.inner.has_text()
     }
 
-    fn clear(&self) -> Result<(), ServiceError> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         self.inner.clear()
     }
 }
+
+impl ClipboardAsyncBackend for ControllableClipboard {}
 
 pub struct CountingSecureStore {
     pub inner: MemorySecureStore,
@@ -334,7 +336,7 @@ impl FullMockDirectEnv {
         let fs = Arc::new(ControllableAsyncFs::deferred());
         let secure = Arc::new(CountingSecureStore::new());
         Box::new(Self {
-            clip_ops: box_clipboard_backend_host_ops(Arc::clone(&clip)),
+            clip_ops: box_clipboard_host_ops(Arc::clone(&clip)),
             env_ops: box_system_env_backend_host_ops(Arc::clone(&env)),
             menu_ops: box_desktop_menu_backend_host_ops(Arc::clone(&menu)),
             linking_ops: box_linking_backend_host_ops(Arc::clone(&linking)),

@@ -19,7 +19,7 @@ use nativeview_abi::{
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::traits::{
@@ -62,7 +62,7 @@ impl StudioHarness {
             LocaleSnapshot::default(),
         ));
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
+            .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set::<dyn SystemEnvBackend>(sys_env)
             .build();
         let host_services = Arc::new(StudioHostServices::with_slots(slots));

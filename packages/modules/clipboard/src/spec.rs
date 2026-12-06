@@ -5,7 +5,8 @@ pub mod ffi {
         name = "Clipboard",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0010
+        interface_id = 0x0010,
+        contract = "crate::ClipboardRules"
     )]
     pub trait ClipboardSpec {
         /// Reads the current UTF-8 text from the system clipboard (`Ok(None)` when empty).

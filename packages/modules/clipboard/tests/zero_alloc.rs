@@ -8,9 +8,11 @@ use std::sync::Arc;
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
-use nativeview_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
-use nativeview_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient};
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_clipboard::{
+    box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardService,
+    DirectClipboardClient,
+};
+use nativeview_host_services::ServiceSlotsBuilder;
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -21,43 +23,28 @@ struct NoAllocClipboard {
 }
 
 impl ClipboardBackend for NoAllocClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
         Ok(None)
     }
 
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
         self.has.store(!text.is_empty(), Ordering::Relaxed);
         Ok(())
     }
 
-    fn has_text(&self) -> Result<bool, ServiceError> {
+    fn has_text(&self) -> Result<bool, NvModStatus> {
         Ok(self.has.load(Ordering::Relaxed))
     }
 
-    fn clear(&self) -> Result<(), ServiceError> {
+    fn clear(&self) -> Result<(), NvModStatus> {
         self.has.store(false, Ordering::Relaxed);
         Ok(())
     }
 }
 
-struct GenAdapter(Arc<NoAllocClipboard>);
+impl ClipboardAsyncBackend for NoAllocClipboard {}
 
-impl GeneratedClipboardBackend for GenAdapter {
-    fn read_text(&self) -> Result<Option<String>, NvModStatus> {
-        self.0.read_text().map_err(NvModStatus::from)
-    }
-    fn write_text(&self, text: &str) -> Result<(), NvModStatus> {
-        self.0.write_text(text).map_err(NvModStatus::from)
-    }
-    fn has_text(&self) -> Result<bool, NvModStatus> {
-        self.0.has_text().map_err(NvModStatus::from)
-    }
-    fn clear(&self) -> Result<(), NvModStatus> {
-        self.0.clear().map_err(NvModStatus::from)
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocClipboard>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -67,7 +54,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_clipboard_wire(&self.0, method_id, req, on_reply)
+        dispatch_clipboard_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -91,16 +78,16 @@ fn clipboard_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let backend = Arc::new(NoAllocClipboard::default());
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn ClipboardBackend>(backend.clone())
+        .set_value(ClipboardService::new(backend.clone()))
         .build();
-    let owned_ops = box_clipboard_backend_host_ops(backend.clone());
+    let owned_ops = box_clipboard_host_ops(backend.clone());
     let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireClipboardClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireClipboardClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn ClipboardBackend>().unwrap();
+            let svc = slots.get::<ClipboardService>().unwrap();
             svc.write_text(black_box("hello")).unwrap();
             assert!(svc.has_text().unwrap());
             assert_eq!(svc.read_text().unwrap(), None);

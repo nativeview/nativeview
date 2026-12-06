@@ -10,7 +10,7 @@ pub mod spec {
         pub scale: u32,
     }
 
-    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true, web_config = "ProbeConfig")]
+    #[nv_hybrid_module(name = "Probe", binding = "direct", impl = "host", surface_scoped = true, web_config = "ProbeConfig", contract = "crate::ProbeRules")]
     pub trait ProbeSpec {
         fn keep_bytes(&self, data: &[u8]) -> Result<(), NvModStatus>;
         fn kept_sum(&self) -> Result<u32, NvModStatus>;
@@ -46,3 +46,11 @@ pub mod spec {
     }
 }
 pub use spec::*;
+
+/// Transforming contract: clamps the volume before any backend sees it.
+pub struct ProbeRules;
+impl ProbeContract for ProbeRules {
+    fn volume(_surface: nativeview_abi::SurfaceToken, v: f32, mut next: impl FnMut(f32) -> Result<f32, nativeview_abi::NvModStatus>) -> Result<f32, nativeview_abi::NvModStatus> {
+        next(v.clamp(0.0, 1.0))
+    }
+}

@@ -14,7 +14,7 @@ use nativeview_tables::tables::register_core_tables;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
-use nativeview_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
+use nativeview_clipboard::{ClipboardService, DirectClipboardClient, MemoryClipboard};
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
@@ -89,7 +89,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         },
     ));
     let slots = ServiceSlots::builder()
-        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
         .set::<dyn FilesystemBackend>(fs)
         .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
         .set::<dyn LinkingBackend>(Arc::clone(&linking) as _)

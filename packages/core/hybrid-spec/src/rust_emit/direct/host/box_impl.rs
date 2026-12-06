@@ -46,9 +46,19 @@ pub(crate) fn emit_box_host_ops(
         "/// hosts bridge services to hot-reloaded `cdylib` apps without crossing `ServiceSlots`)."
     );
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
+    if m.contract.is_some() {
+        writeln!(out, "/// Every call runs through the spec's contract (`{pascal}Checked`).");
+        writeln!(
+            out,
+            "pub fn box_{snake}_host_ops<B: {trait_bound}>(backend: ::std::sync::Arc<B>) -> nativeview_abi::OwnedHostOps<{ops}> {{ box_{snake}_host_ops_unchecked(::std::sync::Arc::new({pascal}Checked(backend))) }}"
+        );
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
+    }
+    let box_name = if m.contract.is_some() { format!("box_{snake}_host_ops_unchecked") } else { format!("box_{snake}_host_ops") };
+    let vis = if m.contract.is_some() { "" } else { "pub " };
     writeln!(
         out,
-        "pub fn box_{snake}_host_ops<B: {trait_bound}>(backend: ::std::sync::Arc<B>) -> nativeview_abi::OwnedHostOps<{ops}> {{"
+        "{vis}fn {box_name}<B: {trait_bound}>(backend: ::std::sync::Arc<B>) -> nativeview_abi::OwnedHostOps<{ops}> {{"
     );
 
     for method in &m.methods {

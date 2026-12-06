@@ -13,6 +13,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod backend;
+pub mod contract;
 pub mod spec;
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
@@ -79,6 +80,7 @@ pub use lifecycle::{
     MAX_WB_TEMPERATURE_K, MAX_WB_TINT, MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT,
     MIN_ZOOM_RAMP_RATE,
 };
+pub use contract::CameraRules;
 pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 #[cfg(feature = "native")]

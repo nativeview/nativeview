@@ -11,7 +11,7 @@ use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web_runtime::{DirectOpsEntry, OwnedHostBridge, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned, next_web_surface_gen};
 use nativeview_camera::CameraBackend;
 use nativeview_camera_web::{WebCamera, WebCameraEvents, subscribe_web_camera, web_camera, web_camera_host_ops};
-use nativeview_clipboard::ClipboardBackend;
+use nativeview_clipboard::ClipboardService;
 use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
 use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
@@ -90,7 +90,7 @@ impl WebHostServices {
         let slots = ServiceSlots::builder()
             .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as Arc<dyn AppSceneBackend>)
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
-            .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
+            .set_value(ClipboardService::new(Arc::clone(&clipboard)))
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
             .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
             .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)

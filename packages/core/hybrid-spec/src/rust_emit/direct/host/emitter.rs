@@ -37,6 +37,7 @@ pub(crate) fn emit_direct_host_module(
     emit_host_ops_struct(out, m, !async_methods.is_empty(), spec);
     emit_direct_client(out, m, &sync_methods, &async_methods, spec);
     emit_box_host_ops(out, m, &sync_methods, &async_methods, spec);
+    super::service::emit_service(out, m, &sync_methods, &async_methods);
     emit_wire_to_direct_bridge(out, m, &sync_methods, &async_methods, spec);
     super::web::emit_web_host_macro(out, m, spec);
 }

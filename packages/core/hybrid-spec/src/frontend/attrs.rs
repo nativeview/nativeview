@@ -46,6 +46,7 @@ pub(super) mod keys {
         "stateless",
         "surface_scoped",
         "web_config",
+        "contract",
         "interface_id",
         "c_name",
     ];

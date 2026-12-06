@@ -401,7 +401,8 @@ pub mod ffi {
         impl = "host",
         interface_id = 0x0019,
         surface_scoped = true,
-        web_config = "CameraWebConfig"
+        web_config = "CameraWebConfig",
+        contract = "crate::CameraRules"
     )]
     pub trait CameraSpec {
         /// Returns the host's native camera capability flags (8-byte POD, 0-alloc).

@@ -8,7 +8,7 @@ use std::any::{Any, TypeId};
 use std::sync::Arc;
 
 use nativeview_abi::{NvHostBatchError, NvHostCallbacks};
-use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_haptics::{HapticsBackend, MemoryHaptics};
 use nativeview_host_services::{
     FfiHostServices, HostChannelEvent, HostEvent, HostServiceProvider, InvokeResult,
@@ -61,7 +61,7 @@ impl HostEventSyncReport {
 /// honestly report those OS capabilities as unavailable unless a host or test registers them.
 fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
     ServiceSlots::builder()
-        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
         .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
             env.theme, env.locale,
         )))

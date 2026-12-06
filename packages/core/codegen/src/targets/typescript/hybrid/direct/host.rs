@@ -48,15 +48,11 @@ pub(crate) fn emit_ts_web_host_interface(
     m: &HybridModuleSpec,
 ) {
     let pascal = to_pascal_case(&m.name);
-    let surface = if m.surface_scoped { "surface: bigint, " } else { "" };
     writeln!(out, "/** Browser host of `{pascal}`: implemented by `web/js/host.js`, called by the generated Rust glue. */");
     writeln!(out, "export interface Hybrid{pascal}Host {{");
     for method in &m.methods {
-        let mut params: Vec<String> = method
-            .params
-            .iter()
-            .map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports)))
-            .collect();
+        let mut params: Vec<String> = m.surface_scoped.then(|| "surface: bigint".to_owned()).into_iter().collect();
+        params.extend(method.params.iter().map(|p| format!("{}: {}", ts_param_ident(&p.name), ts_type(&p.ty, imports))));
         let ok = ts_ok_type(method, imports);
         let ret = if method.is_async {
             params.push("requestId: number".to_owned());
@@ -64,7 +60,7 @@ pub(crate) fn emit_ts_web_host_interface(
         } else {
             ok
         };
-        writeln!(out, "  {}({surface}{}): {ret};", to_camel_case(&method.name), params.join(", "));
+        writeln!(out, "  {}({}): {ret};", to_camel_case(&method.name), params.join(", "));
     }
     if m.methods.iter().any(|mt| mt.is_async) {
         writeln!(out, "  cancel?(requestId: number): void;");

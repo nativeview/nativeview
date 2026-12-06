@@ -177,7 +177,7 @@ fn native_module_routes_clipboard_and_theme_through_direct_host_with_memory_fall
         InterfaceId, NvDirectHostEnv, OwnedHostOps, SurfaceToken, NV_DIRECT_ABI_VERSION,
     };
     use nativeview_clipboard::{
-        box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard,
+        box_clipboard_host_ops, ClipboardBackend, MemoryClipboard,
         NvModClipboardHostOps, NV_MOD_CLIPBOARD_SCHEMA_HASH, NV_MOD_CLIPBOARD_SERVICE_ID,
     };
     use nativeview_system_env::{
@@ -233,7 +233,7 @@ fn native_module_routes_clipboard_and_theme_through_direct_host_with_memory_fall
         LocaleSnapshot::default(),
     ));
     let direct_ctx = Box::new(LocalDirectEnv {
-        clip_ops: box_clipboard_backend_host_ops(Arc::clone(&host_clip)),
+        clip_ops: box_clipboard_host_ops(Arc::clone(&host_clip)),
         env_ops: box_system_env_backend_host_ops(host_env),
     });
     let raw_env = NvDirectHostEnv {
