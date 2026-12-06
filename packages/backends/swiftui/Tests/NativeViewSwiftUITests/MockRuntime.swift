@@ -42,6 +42,8 @@ final class MockRuntime: @unchecked Sendable {
     var dispatched: [[NativeViewSwiftUI.NvEvent]] = []
     var dispatchExChanged: UInt32 = 1
     var dispatchExDisposition: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
+    var gestureSettings: NvGestureSettings?
+    var gestureSettingsCalls = 0
     var tickExCalls: [(Float, UInt64)] = []
     var tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
     var viewports: [(Float, Float, Float)] = []
@@ -468,6 +470,12 @@ final class MockRuntime: @unchecked Sendable {
             m.ticks += 1
             m.tickExCalls.append((dt, nowMs))
             outOutcome?.pointee = m.tickExOutcome
+            return m.status()
+        }
+        a.set_gesture_settings = { _, settings in
+            let m = MockRuntime.shared
+            m.gestureSettingsCalls += 1
+            m.gestureSettings = settings?.pointee
             return m.status()
         }
         a.notify_memory_pressure = { _, level, outReport in

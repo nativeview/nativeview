@@ -103,8 +103,24 @@ struct AlignedAllocator {
 }
 /// Pointer device kind (`0 = mouse`, `1 = pen`, `2 = touch`) packed into `payload[3]` bits 16..=23.
 [[nodiscard]] constexpr uint8_t event_pointer_type(const NvEvent& ev) noexcept {
-  return static_cast<uint8_t>((ev.payload[3] >> 16u) & 0xFFu);
+  return static_cast<uint8_t>((ev.payload[3] >> NV_POINTER_TYPE_SHIFT) & 0xFFu);
 }
+/// W3C `isPrimary` (`payload[3]` bit 24).
+[[nodiscard]] constexpr bool event_pointer_is_primary(const NvEvent& ev) noexcept {
+  return (ev.payload[3] & NV_POINTER_PRIMARY_BIT) != 0u;
+}
+/// An untargeted host sample the core resolves (`RAW_POINTER`).
+[[nodiscard]] constexpr bool event_is_raw_pointer(const NvEvent& ev) noexcept {
+  return (ev.flags & NV_EVENT_FLAG_RAW_POINTER) != 0u;
+}
+/// `payload[3]`: `buttons | type << 16 | isPrimary << 24`.
+[[nodiscard]] constexpr uint32_t pointer_word3(uint16_t buttons, uint8_t pointer_type, bool is_primary) noexcept {
+  return static_cast<uint32_t>(buttons) | (static_cast<uint32_t>(pointer_type) << NV_POINTER_TYPE_SHIFT) |
+         (is_primary ? NV_POINTER_PRIMARY_BIT : 0u);
+}
+/// Flags only the pointer builders set (norm, raw, extension record).
+inline constexpr uint32_t kPointerBuilderBits =
+    NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_POINTER_EXT;
 
 [[nodiscard]] inline std::span<const NvEvent> batch_events(NvEventBatch batch) noexcept {
   return batch.events != nullptr && batch.event_count != 0u
@@ -123,6 +139,15 @@ struct AlignedAllocator {
   if (ev.bytes.len == 0u || batch.bytes == nullptr) return {};
   if (ev.bytes.offset > batch.bytes_len || ev.bytes.len > batch.bytes_len - ev.bytes.offset) return {};
   return {batch.bytes + ev.bytes.offset, ev.bytes.len};
+}
+
+/// The `NvPointerExt` record of a `POINTER_EXT` pointer event.
+[[nodiscard]] inline std::optional<NvPointerExt> event_pointer_ext(const NvEvent& ev, NvEventBatch batch) noexcept {
+  const std::span<const uint8_t> b = event_bytes(ev, batch);
+  if ((ev.flags & NV_EVENT_FLAG_POINTER_EXT) == 0u || b.size() < NV_POINTER_EXT_SIZE) return std::nullopt;
+  NvPointerExt rec{};
+  std::memcpy(&rec, b.data(), NV_POINTER_EXT_SIZE);
+  return rec;
 }
 
 /// Canonicalizes a generational handle (`SurfaceId` / `NodeId`): index 0 with any generation -> 0.
@@ -338,8 +363,8 @@ class OwnedEvents {
                             {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), 0u, 0u, 0u, 0u});
   }
 
-  bool push_long_press(uint32_t surface, uint32_t node, uint64_t ts, float x, float y) {
-    return push_interaction(surface, node, ts, NV_INTERACTION_EVENT_LONG_PRESS, 0u,
+  bool push_context_menu(uint32_t surface, uint32_t node, uint64_t ts, float x, float y) {
+    return push_interaction(surface, node, ts, NV_INTERACTION_EVENT_CONTEXT_MENU, 0u,
                             {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), 0u, 0u, 0u, 0u});
   }
 
@@ -351,11 +376,40 @@ class OwnedEvents {
     return push_interaction(surface, node, ts, NV_INTERACTION_EVENT_BLUR, 0u, {});
   }
 
+  /// A targeted pointer event; `is_primary` is W3C `isPrimary`.
   bool push_pointer(uint32_t surface, uint32_t node, uint64_t ts, NvInteractionEvent kind, float x, float y,
-                    uint32_t pointer_id = 0u, uint32_t flags = 0u, uint16_t buttons = 0u, uint8_t pointer_type = 0u) {
-    const uint32_t p3 = static_cast<uint32_t>(buttons) | (static_cast<uint32_t>(pointer_type) << 16u);
-    return push_interaction(surface, node, ts, kind, flags & ~kEventInternalFramingMask,
-                            {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), pointer_id, p3, 0u, 0u});
+                    uint32_t pointer_id = 0u, uint32_t flags = 0u, uint16_t buttons = 0u, uint8_t pointer_type = 0u,
+                    bool is_primary = false) {
+    return push_interaction(surface, node, ts, kind, flags & ~(kEventInternalFramingMask | kPointerBuilderBits),
+                            {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), pointer_id,
+                             pointer_word3(buttons, pointer_type, is_primary), 0u, 0u});
+  }
+
+  /// An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` /
+  /// `try_push_pointer_raw_ext`) the core resolves against the laid-out scene: hit test, W3C
+  /// capture, `isPrimary`, `:hover` / `:active`. `ext` adds the `NvPointerExt` record followed by
+  /// `coalesced` (its `coalesced_count` is set from them); ingress validates the ranges.
+  bool push_pointer_raw(uint32_t surface, uint64_t ts, NvInteractionEvent kind, float x, float y,
+                        uint32_t pointer_id, uint32_t flags = 0u, uint16_t buttons = 0u, uint8_t pointer_type = 0u,
+                        const NvPointerExt* ext = nullptr, std::span<const NvPointerSample> coalesced = {}) {
+    static_assert(std::endian::native == std::endian::little, "NvPointerExt bytes are little-endian");
+    static_assert(sizeof(NvPointerExt) == NV_POINTER_EXT_SIZE && sizeof(NvPointerSample) == NV_POINTER_SAMPLE_SIZE);
+    NvEvent ev = make_base(NV_TABLE_INTERACTION, surface, 0u, ts, static_cast<uint32_t>(kind));
+    ev.flags = (flags & ~(kEventInternalFramingMask | kPointerBuilderBits)) | NV_EVENT_FLAG_RAW_POINTER;
+    const uint32_t payload[6] = {std::bit_cast<uint32_t>(x), std::bit_cast<uint32_t>(y), pointer_id,
+                                 pointer_word3(buttons, pointer_type, false), 0u, 0u};
+    std::memcpy(ev.payload, payload, sizeof(payload));
+    if (ext == nullptr) return push_raw(ev);
+    if (coalesced.size() > NV_POINTER_MAX_COALESCED) return false;
+    std::array<uint8_t, NV_POINTER_EXT_SIZE + NV_POINTER_MAX_COALESCED * NV_POINTER_SAMPLE_SIZE> bytes{};
+    NvPointerExt rec = *ext;
+    rec.coalesced_count = static_cast<uint32_t>(coalesced.size());
+    std::memcpy(bytes.data(), &rec, NV_POINTER_EXT_SIZE);
+    if (!coalesced.empty()) {
+      std::memcpy(bytes.data() + NV_POINTER_EXT_SIZE, coalesced.data(), coalesced.size_bytes());
+    }
+    ev.flags |= NV_EVENT_FLAG_POINTER_EXT;
+    return push_raw(ev, std::span<const uint8_t>(bytes.data(), NV_POINTER_EXT_SIZE + coalesced.size_bytes()));
   }
 
   bool push_wheel(uint32_t surface, uint32_t node, uint64_t ts, float dx, float dy, uint32_t flags = 0u) {

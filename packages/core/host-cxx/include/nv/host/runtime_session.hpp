@@ -397,17 +397,20 @@ class RuntimeSession {
   }
 
   /// Dispatches `batch` through runtime interceptors, attached app, and default actions, writing
-  /// `out_changed` and aggregate `NV_INPUT_DISPOSITION_*` to `out_disposition` (both nullable).
+  /// `out_changed`, the aggregate `NV_INPUT_DISPOSITION_*` to `out_disposition` and the raw-pointer
+  /// `NV_POINTER_OUTCOME_*` bits to `out_pointer_outcome` (all nullable).
   [[nodiscard]] NvRuntimeStatus dispatch_events_ex(NvEventBatch batch,
                                                     bool* out_changed = nullptr,
-                                                    uint32_t* out_disposition = nullptr) noexcept {
+                                                    uint32_t* out_disposition = nullptr,
+                                                    uint32_t* out_pointer_outcome = nullptr) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     uint32_t changed = 0u;
     uint32_t disp = NV_INPUT_DISPOSITION_PASS_THROUGH;
     const auto st = static_cast<NvRuntimeStatus>(
         api_->dispatch_events_ex(handle_, batch, &changed, &disp));
     if (out_changed != nullptr) *out_changed = (changed != 0u);
-    if (out_disposition != nullptr) *out_disposition = disp;
+    if (out_disposition != nullptr) *out_disposition = disp & NV_INPUT_DISPOSITION_MASK;
+    if (out_pointer_outcome != nullptr) *out_pointer_outcome = disp & ~NV_INPUT_DISPOSITION_MASK;
     return st;
   }
 
@@ -489,6 +492,13 @@ class RuntimeSession {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;
     return static_cast<NvRuntimeStatus>(
         api_->notify_memory_pressure(handle_, static_cast<uint8_t>(level), out_report));
+  }
+
+  /// Owner thread; live OS gesture settings (touch slop, long-press / double-tap timeouts, fling
+  /// threshold, pointer bound). A `0` field keeps the `GESTURE_POLICY` default; `nullptr` resets all.
+  [[nodiscard]] NvRuntimeStatus set_gesture_settings(const NvGestureSettings* settings) noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(api_->set_gesture_settings(handle_, settings));
   }
 
   [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri,

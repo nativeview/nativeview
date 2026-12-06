@@ -154,14 +154,15 @@ void runRuntimeIngress(Check c) {
   c.eq(reportOffset((r) => r.participantsNotified = 1, 4), 0, 'report.participants_notified @0');
   c.eq(reportOffset((r) => r.bytesFreed = 1), 8, 'report.bytes_freed @8');
   c.eq(reportOffset((r) => r.entriesEvicted = 1), 16, 'report.entries_evicted @16');
-  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 12) * _ptr, 'api.direct_surface_token');
-  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 11) * _ptr, 'api.hit_test_painted');
-  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 6) * _ptr, 'api.module_reload');
-  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 5) * _ptr, 'api.load_app_module_symbol');
-  c.eq(apiOffset((a) => a.focusTraverse = p.cast()), 16 + (nvRuntimeApiSlotCount - 4) * _ptr, 'api.focus_traverse');
-  c.eq(apiOffset((a) => a.dispatchEventsEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 3) * _ptr, 'api.dispatch_events_ex');
-  c.eq(apiOffset((a) => a.tickEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.tick_ex');
-  c.eq(apiOffset((a) => a.notifyMemoryPressure = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.notify_memory_pressure is last');
+  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nvRuntimeApiSlotCount - 13) * _ptr, 'api.direct_surface_token');
+  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nvRuntimeApiSlotCount - 12) * _ptr, 'api.hit_test_painted');
+  c.eq(apiOffset((a) => a.moduleReload = p.cast()), 16 + (nvRuntimeApiSlotCount - 7) * _ptr, 'api.module_reload');
+  c.eq(apiOffset((a) => a.loadAppModuleSymbol = p.cast()), 16 + (nvRuntimeApiSlotCount - 6) * _ptr, 'api.load_app_module_symbol');
+  c.eq(apiOffset((a) => a.focusTraverse = p.cast()), 16 + (nvRuntimeApiSlotCount - 5) * _ptr, 'api.focus_traverse');
+  c.eq(apiOffset((a) => a.dispatchEventsEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 4) * _ptr, 'api.dispatch_events_ex');
+  c.eq(apiOffset((a) => a.tickEx = p.cast()), 16 + (nvRuntimeApiSlotCount - 3) * _ptr, 'api.tick_ex');
+  c.eq(apiOffset((a) => a.notifyMemoryPressure = p.cast()), 16 + (nvRuntimeApiSlotCount - 2) * _ptr, 'api.notify_memory_pressure');
+  c.eq(apiOffset((a) => a.setGestureSettings = p.cast()), 16 + (nvRuntimeApiSlotCount - 1) * _ptr, 'api.set_gesture_settings is last');
   final api = NativeHeap.zeroed<NvRuntimeApi>(apiSize);
   try {
     c.eq(runtimeApiSlotsComplete(ffi.nullptr), false, 'NULL vtable is incomplete');

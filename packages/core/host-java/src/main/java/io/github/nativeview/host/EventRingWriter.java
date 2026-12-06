@@ -147,8 +147,8 @@ public final class EventRingWriter {
                 Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), 0, 0, 0, 0, 0, 0);
     }
 
-    public EventRingWriter longPress(int nodeId, long timestampUs, float x, float y) {
-        return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_LONG_PRESS, nodeId, timestampUs, 0,
+    public EventRingWriter contextMenu(int nodeId, long timestampUs, float x, float y) {
+        return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_CONTEXT_MENU, nodeId, timestampUs, 0,
                 Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), 0, 0, 0, 0, 0, 0);
     }
 
@@ -205,10 +205,55 @@ public final class EventRingWriter {
     public EventRingWriter pointer(
             int interactionEvent, int nodeId, long timestampUs, float x, float y,
             int pointerId, int buttons, int pointerType, int flags) {
-        final int p3 = (buttons & 0xFFFF) | ((pointerType & 0xFF) << 16);
-        return writeEvent(TABLE_INTERACTION, interactionEvent, nodeId, timestampUs, flags & ~INTERNAL_FRAMING_MASK,
-                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), pointerId, p3, 0, 0, 0, 0);
+        return pointer(interactionEvent, nodeId, timestampUs, x, y, pointerId, buttons, pointerType, false, flags);
     }
+
+    /** Targeted pointer event carrying W3C {@code isPrimary} ({@code payload[3]} bit 24). */
+    public EventRingWriter pointer(
+            int interactionEvent, int nodeId, long timestampUs, float x, float y,
+            int pointerId, int buttons, int pointerType, boolean isPrimary, int flags) {
+        return writeEvent(TABLE_INTERACTION, interactionEvent, nodeId, timestampUs,
+                flags & ~(INTERNAL_FRAMING_MASK | POINTER_BUILDER_BITS),
+                Float.floatToRawIntBits(x), Float.floatToRawIntBits(y), pointerId,
+                pointerWord3(buttons, pointerType, isPrimary), 0, 0, 0, 0);
+    }
+
+    /**
+     * Untargeted OS pointer sample ({@code RAW_POINTER}, Rust {@code push_pointer_raw} /
+     * {@code try_push_pointer_raw_ext}) the core resolves against the laid-out scene: hit test, W3C
+     * capture, {@code isPrimary}, {@code :hover} / {@code :active}. A non-null {@code ext} ({@code
+     * [pressure, tangentialPressure, tiltX, tiltY, twist, width, height]}) adds the {@code NvPointerExt}
+     * record; ingress validates its ranges.
+     */
+    public EventRingWriter pointerRaw(
+            int interactionEvent, long timestampUs, float x, float y,
+            int pointerId, int buttons, int pointerType, int flags, float[] ext) {
+        final int base = (flags & ~(INTERNAL_FRAMING_MASK | POINTER_BUILDER_BITS)) | NvAbi.EVENT_FLAG_RAW_POINTER;
+        final int p0 = Float.floatToRawIntBits(x);
+        final int p1 = Float.floatToRawIntBits(y);
+        final int p3 = pointerWord3(buttons, pointerType, false);
+        if (ext == null) {
+            return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base, p0, p1, pointerId, p3, 0, 0, 0, 0);
+        }
+        if (ext.length != 7) throw new IllegalArgumentException("NvPointerExt takes 7 floats, got " + ext.length);
+        final byte[] rec = new byte[NvAbi.POINTER_EXT_SIZE];
+        final ByteBuffer le = ByteBuffer.wrap(rec).order(ByteOrder.LITTLE_ENDIAN);
+        for (final float v : ext) le.putFloat(v);
+        requireRoom(rec.length);
+        final int off = appendBytes(rec, rec.length);
+        return writeEvent(TABLE_INTERACTION, interactionEvent, 0, timestampUs, base | NvAbi.EVENT_FLAG_POINTER_EXT,
+                p0, p1, pointerId, p3, 0, 0, off, rec.length);
+    }
+
+    /** {@code payload[3]}: {@code buttons | type << 16 | isPrimary << 24}. */
+    static int pointerWord3(int buttons, int pointerType, boolean isPrimary) {
+        return (buttons & 0xFFFF) | ((pointerType & 0xFF) << NvAbi.POINTER_TYPE_SHIFT)
+                | (isPrimary ? NvAbi.POINTER_PRIMARY_BIT : 0);
+    }
+
+    /** Flags only the pointer builders set (norm, raw sample, extension record). */
+    private static final int POINTER_BUILDER_BITS =
+            NvAbi.EVENT_FLAG_TARGET_LOCAL_NORM | NvAbi.EVENT_FLAG_RAW_POINTER | NvAbi.EVENT_FLAG_POINTER_EXT;
 
     public EventRingWriter wheel(int nodeId, long timestampUs, float deltaX, float deltaY, int flags) {
         return writeEvent(TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_WHEEL, nodeId, timestampUs, flags & ~INTERNAL_FRAMING_MASK,

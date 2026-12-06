@@ -152,7 +152,7 @@ final class EventBatch {
       } else if (e.table == nvTableInteraction) {
         switch (NvInteractionEvent.fromCode(e.event)) {
           case NvInteractionEvent.press:
-          case NvInteractionEvent.longPress:
+          case NvInteractionEvent.contextMenu:
           case NvInteractionEvent.wheel:
             p0 = f32ToBits(e.x);
             p1 = f32ToBits(e.y);
@@ -162,10 +162,21 @@ final class EventBatch {
           case NvInteractionEvent.pointerEnter:
           case NvInteractionEvent.pointerLeave:
           case NvInteractionEvent.pointerCancel:
+          case NvInteractionEvent.gotPointerCapture:
+          case NvInteractionEvent.lostPointerCapture:
             p0 = f32ToBits(e.x);
             p1 = f32ToBits(e.y);
             p2 = e.pointerId & 0xFFFFFFFF;
-            p3 = (e.pointerButtons & 0xFFFF) | ((e.pointerType & 0xFF) << 16);
+            p3 = (e.pointerButtons & 0xFFFF) |
+                ((e.pointerType & 0xFF) << nvPointerTypeShift) |
+                (e.isPrimary && !e.isRawPointer ? nvPointerPrimaryBit : 0);
+            flags &= ~nvEventFlagPointerExt;
+            if (e.pointerExt case final ext?) {
+              flags |= nvEventFlagPointerExt;
+              byteOff = arena.length;
+              arena.writeBytes(ext.toBytes());
+              byteLen = nvPointerExtSize;
+            }
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
@@ -350,6 +361,8 @@ final class EventBatch {
 
       var x = 0.0, y = 0.0, width = 0.0, height = 0.0;
       var pointerId = 0, pointerButtons = 0, pointerType = 0, keyCode = 0;
+      var isPrimary = false;
+      PointerExt? pointerExt;
       var key = '', code = '', text = '', name = '';
       Uint8List? data;
       Object? value;
@@ -383,7 +396,7 @@ final class EventBatch {
       if (table == nvTableInteraction) {
         switch (NvInteractionEvent.fromCode(event)) {
           case NvInteractionEvent.press:
-          case NvInteractionEvent.longPress:
+          case NvInteractionEvent.contextMenu:
           case NvInteractionEvent.wheel:
             x = f32FromBits(p0);
             y = f32FromBits(p1);
@@ -393,11 +406,17 @@ final class EventBatch {
           case NvInteractionEvent.pointerEnter:
           case NvInteractionEvent.pointerLeave:
           case NvInteractionEvent.pointerCancel:
+          case NvInteractionEvent.gotPointerCapture:
+          case NvInteractionEvent.lostPointerCapture:
             x = f32FromBits(p0);
             y = f32FromBits(p1);
             pointerId = p2;
-            pointerButtons = p3 & 0xFFFF;
-            pointerType = (p3 >>> 16) & 0xFF;
+            pointerButtons = p3 & nvPointerButtonsMask;
+            pointerType = (p3 >>> nvPointerTypeShift) & 0xFF;
+            isPrimary = (p3 & nvPointerPrimaryBit) != 0;
+            if ((flags & nvEventFlagPointerExt) != 0 && data != null) {
+              pointerExt = PointerExt.fromBytes(data);
+            }
           case NvInteractionEvent.focus:
           case NvInteractionEvent.blur:
           case NvInteractionEvent.keyDown:
@@ -427,6 +446,8 @@ final class EventBatch {
         pointerId: pointerId,
         pointerButtons: pointerButtons,
         pointerType: pointerType,
+        isPrimary: isPrimary,
+        pointerExt: pointerExt,
         keyCode: keyCode,
         key: key,
         code: code,

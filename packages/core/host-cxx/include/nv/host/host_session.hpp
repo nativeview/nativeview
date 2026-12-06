@@ -68,7 +68,7 @@ struct EventFactory {
     return ev;
   }
 
-  /// Pointer event (`Press`, `LongPress`, `Pointer*`) at node-local `(x, y)`.
+  /// Pointer event (`Press`, `ContextMenu`, `Pointer*`) at node-local `(x, y)`.
   [[nodiscard]] NvEvent pointer(uint32_t node, NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 0u,
                                  uint32_t flags = 0u) const noexcept {
     NvEvent ev = base(NV_TABLE_INTERACTION, node, static_cast<uint32_t>(kind), flags & ~kEventInternalFramingMask);
@@ -82,8 +82,8 @@ struct EventFactory {
     return pointer(node, NV_INTERACTION_EVENT_PRESS, x, y);
   }
 
-  [[nodiscard]] NvEvent long_press(uint32_t node, float x, float y) const noexcept {
-    return pointer(node, NV_INTERACTION_EVENT_LONG_PRESS, x, y);
+  [[nodiscard]] NvEvent context_menu(uint32_t node, float x, float y) const noexcept {
+    return pointer(node, NV_INTERACTION_EVENT_CONTEXT_MENU, x, y);
   }
 
   [[nodiscard]] NvEvent focus(uint32_t node, bool focused) const noexcept {
@@ -158,6 +158,11 @@ class HostSession {
   [[nodiscard]] std::string last_error() const { return runtime_.last_error(); }
   [[nodiscard]] const NvTickOutcome& last_tick_outcome() const noexcept { return last_tick_outcome_; }
   [[nodiscard]] FrameClock& frame_clock() noexcept { return frame_clock_; }
+
+  /// Live OS gesture settings; a `0` field keeps the `GESTURE_POLICY` default, `nullptr` resets all.
+  [[nodiscard]] NvRuntimeStatus set_gesture_settings(const NvGestureSettings* settings) noexcept {
+    return runtime_.set_gesture_settings(settings);
+  }
 
   /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's `MemoryPressureHub`.
   [[nodiscard]] NvRuntimeStatus notify_memory_pressure(

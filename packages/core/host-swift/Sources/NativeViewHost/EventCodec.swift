@@ -165,6 +165,12 @@ public struct EventBatchReader {
         return UnsafeRawBufferPointer(rebasing: arena[start..<(start + Int(rec.bytesLen))])
     }
 
+    /// The `NvPointerExt` record of pointer event `index` (`nil` without `POINTER_EXT`).
+    public func pointerExt(at index: Int) -> PointerExt? {
+        guard let rec = record(at: index), rec.flags.contains(.pointerExt) else { return nil }
+        return PointerExt(bytes: bytes(at: index))
+    }
+
     /// Pre-validated UTF-8 text payload slice (`nil` if not a plain `UTF8_BYTES` event).
     public func textBytes(at index: Int) -> UnsafeRawBufferPointer? {
         guard let rec = record(at: index),
@@ -400,10 +406,10 @@ public struct EventBatchBuilder: Sendable {
         )
     }
 
-    public mutating func pushLongPress(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float) {
+    public mutating func pushContextMenu(surface: UInt32, node: UInt32, timestamp: UInt64, x: Float, y: Float) {
         pushTableEvent(
             table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: InteractionEventId.longPress.rawValue, p0: x.bitPattern, p1: y.bitPattern
+            event: InteractionEventId.contextMenu.rawValue, p0: x.bitPattern, p1: y.bitPattern
         )
     }
 
@@ -480,16 +486,42 @@ public struct EventBatchBuilder: Sendable {
                 key: key, code: code, flags: flags, keyCode: keyCode)
     }
 
+    /// A targeted pointer event; `isPrimary` is W3C `isPrimary` (`payload[3]` bit 24).
     public mutating func pushPointer(
         surface: UInt32, node: UInt32, timestamp: UInt64, event: InteractionEventId,
         x: Float, y: Float, pointerId: UInt32 = 0, flags: EventFlags = [],
-        buttons: UInt16 = 0, pointerType: UInt8 = 0
+        buttons: UInt16 = 0, pointerType: UInt8 = 0, isPrimary: Bool = false
     ) {
-        let p3 = UInt32(buttons) | (UInt32(pointerType) << 16)
         pushTableEvent(
             table: Key64(nvTableInteraction), surface: surface, node: node, timestamp: timestamp,
-            event: event.rawValue, flags: flags, p0: x.bitPattern, p1: y.bitPattern, p2: pointerId, p3: p3
+            event: event.rawValue, flags: flags.subtracting(.pointerBuilderBits), p0: x.bitPattern, p1: y.bitPattern,
+            p2: pointerId, p3: Self.pointerWord3(buttons, pointerType, isPrimary)
         )
+    }
+
+    /// An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` /
+    /// `try_push_pointer_raw_ext`) the core resolves against the laid-out scene: hit test, W3C
+    /// capture, `isPrimary`, `:hover` / `:active`. `ext` adds the `NvPointerExt` record.
+    public mutating func pushPointerRaw(
+        surface: UInt32, timestamp: UInt64, event: InteractionEventId, x: Float, y: Float,
+        pointerId: UInt32, flags: EventFlags = [], buttons: UInt16 = 0, pointerType: UInt8 = 0,
+        ext: PointerExt? = nil
+    ) {
+        var f = flags.subtracting(.pointerBuilderBits).union(.rawPointer)
+        let words = ext?.words ?? []
+        if ext != nil { f.insert(.pointerExt) }
+        words.withUnsafeBytes {
+            pushTableEvent(
+                table: Key64(nvTableInteraction), surface: surface, node: 0, timestamp: timestamp,
+                event: event.rawValue, flags: f, p0: x.bitPattern, p1: y.bitPattern, p2: pointerId,
+                p3: Self.pointerWord3(buttons, pointerType, false), data: $0
+            )
+        }
+    }
+
+    /// `payload[3]`: `buttons | type << 16 | isPrimary << 24`.
+    static func pointerWord3(_ buttons: UInt16, _ pointerType: UInt8, _ isPrimary: Bool) -> UInt32 {
+        UInt32(buttons) | (UInt32(pointerType) << nvPointerTypeShift) | (isPrimary ? nvPointerPrimaryBit : 0)
     }
 
     public mutating func pushWheel(

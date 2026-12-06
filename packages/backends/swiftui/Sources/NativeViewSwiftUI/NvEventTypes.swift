@@ -8,7 +8,7 @@ import NativeViewHostAbi
 /// High-level SwiftUI event kind bridged over `NativeViewHost` uniform 64-byte `NvEvent` batches.
 public enum NvEventKind: UInt8, Sendable, Hashable {
     case press = 1
-    case longPress = 2
+    case contextMenu = 2
     case scroll = 3
     case tableEvent = 4
     case focus = 5
@@ -108,9 +108,9 @@ public extension EventBatchBuilder {
         case .press:
             let (x, y) = pointPayload(event.payload)
             pushPress(surface: s, node: n, timestamp: ts, x: x, y: y)
-        case .longPress:
+        case .contextMenu:
             let (x, y) = pointPayload(event.payload)
-            pushLongPress(surface: s, node: n, timestamp: ts, x: x, y: y)
+            pushContextMenu(surface: s, node: n, timestamp: ts, x: x, y: y)
         case .focus:
             pushFocus(surface: s, node: n, timestamp: ts)
         case .blur:
@@ -215,8 +215,8 @@ public extension EventBatchReader {
             case .press:
                 kind = .press
                 payload = .point(x: rec.x, y: rec.y)
-            case .longPress:
-                kind = .longPress
+            case .contextMenu:
+                kind = .contextMenu
                 payload = .point(x: rec.x, y: rec.y)
             case .focus:
                 kind = .focus

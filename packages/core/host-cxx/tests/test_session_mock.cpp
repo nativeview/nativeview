@@ -40,6 +40,7 @@ void test_scene_reader_and_session_mock() {
     int direct_reg = 0;
     int direct_unreg = 0;
     int direct_emits = 0;
+    uint32_t max_pointers = 0u;
     bool corrupt_view = false;
     NvSceneView view{};
   };
@@ -220,7 +221,10 @@ void test_scene_reader_and_session_mock() {
   mock_api.dispatch_events_ex = [](NvRuntimeHandle, NvEventBatch, uint32_t* out_changed,
                                    uint32_t* out_disposition) -> int32_t {
     if (out_changed != nullptr) *out_changed = 1u;
-    if (out_disposition != nullptr) *out_disposition = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT;
+    if (out_disposition != nullptr) {
+      *out_disposition = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT | NV_POINTER_OUTCOME_TARGETED |
+                         NV_POINTER_OUTCOME_CLAIMED;
+    }
     return NV_RUNTIME_OK;
   };
   mock_api.tick_ex = [](NvRuntimeHandle, float, uint64_t now_ms, NvTickOutcome* out) -> int32_t {
@@ -243,6 +247,11 @@ void test_scene_reader_and_session_mock() {
       out->bytes_freed = static_cast<uint64_t>(level) * 1024u;
       out->entries_evicted = 3u;
     }
+    return NV_RUNTIME_OK;
+  };
+
+  mock_api.set_gesture_settings = [](NvRuntimeHandle, const NvGestureSettings* s) -> int32_t {
+    g_mock->max_pointers = s == nullptr ? 0u : s->max_pointers;
     return NV_RUNTIME_OK;
   };
 
@@ -338,8 +347,10 @@ void test_scene_reader_and_session_mock() {
     CHECK(sess->publish_host_channel(9u, 1u, payload) == NV_RUNTIME_OK);
     bool ex_changed = false;
     uint32_t ex_disp = 0u;
-    CHECK(sess->dispatch_events_ex(NvEventBatch{}, &ex_changed, &ex_disp) == NV_RUNTIME_OK);
+    uint32_t ex_outcome = 0u;
+    CHECK(sess->dispatch_events_ex(NvEventBatch{}, &ex_changed, &ex_disp, &ex_outcome) == NV_RUNTIME_OK);
     CHECK(ex_changed && ex_disp == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT);
+    CHECK(ex_outcome == (NV_POINTER_OUTCOME_TARGETED | NV_POINTER_OUTCOME_CLAIMED));
     NvTickOutcome tick_out{};
     CHECK(sess->tick_ex(0.016f, 1000u, &tick_out) == NV_RUNTIME_OK);
     CHECK(tick_out.changed == 1u && tick_out.demand == NV_TICK_DEMAND_AFTER_MS &&
@@ -350,6 +361,9 @@ void test_scene_reader_and_session_mock() {
     CHECK(trim_report.participants_notified == 2u && trim_report.bytes_freed == 2048u &&
           trim_report.entries_evicted == 3u);
     CHECK(sess->notify_memory_pressure(NV_MEMORY_PRESSURE_CRITICAL, nullptr) == NV_RUNTIME_OK);
+    const NvGestureSettings gesture{8.0f, 0.0f, 0u, 0u, 0.0f, 4u};
+    CHECK(sess->set_gesture_settings(&gesture) == NV_RUNTIME_OK && state.max_pointers == 4u);
+    CHECK(sess->set_gesture_settings(nullptr) == NV_RUNTIME_OK && state.max_pointers == 0u);
     CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);

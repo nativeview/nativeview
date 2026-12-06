@@ -114,6 +114,21 @@ void main() {
       ]),
     );
     expect(changed, isTrue, reason: 'a tap reaches the app and changes the painted text');
+    final down = seen.firstWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
+    expect(down.pointerType, nvPointerTypeTouch, reason: 'tapAt is a touch contact');
+    expect(down.isPrimary, isTrue, reason: 'a lone contact is W3C isPrimary');
+    expect(down.pointerId, isNot(0), reason: 'the Flutter pointer id is forwarded');
+    expect(down.pointerExt, isNotNull, reason: 'touch carries its pressure / contact size');
+
+    // An OS cancel is a W3C pointercancel (never an up, never a press).
+    seen.clear();
+    final cancelled = TestPointer(7, PointerDeviceKind.touch);
+    await tester.sendEventToBinding(cancelled.down(targets.first));
+    await tester.sendEventToBinding(cancelled.cancel());
+    await settle(tester, c);
+    expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]));
+    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.pointerUp)));
+    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.press)));
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
 
@@ -149,6 +164,8 @@ void main() {
     await settle(tester, c);
     expect(shiftY(), greaterThan(afterWheel), reason: 'drag past slop scrolls content up');
     expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.press)), reason: 'a drag is no tap');
+    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.pointerUp)),
+        reason: 'the scroll took the pointer over: its press target saw a cancel, not an up');
 
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, -1e6)));
     await settle(tester, c);

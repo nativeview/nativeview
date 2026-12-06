@@ -5,7 +5,8 @@
 use std::fmt::Write as _;
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, SurfaceId, TimestampUs,
+    EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, NvPointerExt, SurfaceId, TimestampUs,
+    NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
 };
 
 use crate::error::CodegenError;
@@ -33,7 +34,7 @@ pub const VECTOR_TABLE: Key64 = Key64::of("nv.vector_table");
 pub fn golden_events() -> EventBatchBuf {
     let (s, node, ts) = (VECTOR_SURFACE, |i| NodeId::new(i, 1), TimestampUs);
     let mods = EventFlags::MOD_META | EventFlags::MOD_SHIFT;
-    let mut b = EventBatchBuf::with_capacity(13, 128);
+    let mut b = EventBatchBuf::with_capacity(15, 160);
     b.push_focus(s, node(1), ts(10));
     b.push_press(s, node(2), ts(11), 1.5, -2.0);
     b.push_scroll(s, node(3), ts(12), 0.0, 30.0, 300.0, 900.0);
@@ -47,6 +48,10 @@ pub fn golden_events() -> EventBatchBuf {
     b.push_wheel(s, node(9), ts(20), 0.0, -12.5, EventFlags::MOD_CTRL);
     b.push_table_event(VECTOR_TABLE, s, node(10), ts(21), EventId(3), EventFlags::EMPTY, [1, 2, 3, 4, 5, 6], &[1, 2]);
     b.push_custom_with_flags(s, node(11), ts(22), "close", &[], EventFlags::NO_BUBBLE);
+    b.push_pointer_ex_norm(s, node(12), ts(23), InteractionEvent::PointerUp, 5.0, 6.0, 3, 0, NV_POINTER_TYPE_TOUCH, true, EventFlags::EMPTY, None);
+    let ext = NvPointerExt { pressure: 0.5, tilt_x: 30.0, twist: 90.0, width: 4.0, height: 6.0, ..NvPointerExt::default() };
+    let pushed = b.try_push_pointer_raw_ext(s, ts(24), InteractionEvent::PointerMove, 7.0, 8.0, 4, 1, NV_POINTER_TYPE_PEN, EventFlags::MOD_ALT, Some(ext), &[]);
+    debug_assert!(pushed.is_ok());
     b
 }
 
@@ -58,7 +63,8 @@ pub fn java_event_ring_vectors() -> GeneratedFile {
         &mut out,
         "{@code nativeview_abi::EventBatchBuf} {@code NV0V} v2 frame of the golden events (see abi/java_host.rs): Focus, Press, \
          Scroll, two UTF-8 module-table text events, Layout, Custom, inline-key KeyDown, split-key KeyUp, PointerDown, Wheel, \
-         a module-table event with raw bytes, and a target-only ({@code NO_BUBBLE}) Custom event.",
+         a module-table event with raw bytes, a target-only ({@code NO_BUBBLE}) Custom event, a primary touch PointerUp \
+         and a raw pen PointerMove with an {@code NvPointerExt} record.",
         "EventRingVectors",
     );
     let _ = writeln!(out, "\n    public static final int SURFACE = 0x{:08X};", VECTOR_SURFACE.raw());
@@ -86,7 +92,7 @@ mod tests {
     #[test]
     fn golden_frame_round_trips_and_covers_every_framing() {
         let events = golden_events();
-        assert_eq!(events.len(), 13, "a push was dropped");
+        assert_eq!(events.len(), 15, "a push was dropped");
         assert_eq!(EventBatchBuf::decode_wire(&events.to_wire_bytes()).unwrap(), events);
         let flags = |i: usize| events.events()[i].flags;
         assert!(flags(3).contains(EventFlags::UTF8_BYTES));
@@ -98,6 +104,9 @@ mod tests {
                 && flags(12).contains(EventFlags::NO_BUBBLE)
                 && !flags(12).bubbles()
         );
+        let v = events.as_validated();
+        assert!(v.get(13).is_some_and(|e| e.is_primary() && !e.is_raw_pointer()));
+        assert!(v.get(14).is_some_and(|e| e.is_raw_pointer() && e.pointer_ext().is_some_and(|x| x.pressure == 0.5)));
     }
 
     #[test]

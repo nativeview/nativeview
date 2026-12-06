@@ -463,9 +463,17 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int sendEx(EventWriter writer, int[] outDisposition) {
         if (outDisposition != null && outDisposition.length > 0) {
             outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
+            if (outDisposition.length > 1) outDisposition[1] = 0;
         }
         if (writer == null) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        return sendInternal(writer, true, outDisposition);
+        final int st = sendInternal(writer, true, outDisposition);
+        if (outDisposition != null && outDisposition.length > 0) {
+            // The C ABI word carries the disposition in its low byte and `POINTER_OUTCOME_*` above it.
+            final int word = outDisposition[0];
+            outDisposition[0] = word & NvRuntimeAbi.INPUT_DISPOSITION_MASK;
+            if (outDisposition.length > 1) outDisposition[1] = word & ~NvRuntimeAbi.INPUT_DISPOSITION_MASK;
+        }
+        return st;
     }
 
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {

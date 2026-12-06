@@ -234,9 +234,14 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
   final Set<int>? suppressedOverlayNodes;
   final FocusNode focusNode;
 
+  /// The device touch slop Flutter reports, else the shared policy default.
+  static double _touchSlop(BuildContext context) =>
+      MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble();
+
   @override
   RenderNvCanvas createRenderObject(BuildContext context) => RenderNvCanvas(
         controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+        touchSlop: _touchSlop(context),
         backgroundColor: backgroundColor, painter: painter, tablePainters: tablePainters,
         layerPainters: layerPainters, suppressedOverlayNodes: suppressedOverlayNodes, focusNode: focusNode,
       );
@@ -246,6 +251,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
     renderObject
       ..controller = controller
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
+      ..touchSlop = _touchSlop(context)
       ..backgroundColor = backgroundColor
       ..suppressedOverlayNodes = suppressedOverlayNodes
       ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
@@ -254,11 +260,15 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
 }
 
 final class _Gesture {
-  _Gesture(this.target, this.scroller, this.start, {this.primary = false});
+  _Gesture(this.target, this.scroller, this.start, {this.primary = false, this.isPrimary = false, this.mouse = false});
 
   final int? target;
   final int? scroller;
   final Offset start;
+
+  /// W3C `isPrimary`: a mouse, or the first contact of a multi-touch / pen interaction.
+  final bool isPrimary;
+  final bool mouse;
 
   /// Started as a primary press: only it ends in a `Press` (a click is button 0 only).
   final bool primary;
@@ -266,17 +276,31 @@ final class _Gesture {
 }
 
 class RenderNvCanvas extends RenderBox {
-  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, this.focusNode})
+  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, this.focusNode})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
+        _touchSlop = touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble(),
         _suppressedOverlayNodes = suppressedOverlayNodes,
         _painter = painter ?? NvScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),
         _ownsPainter = painter == null;
 
-  /// Drag distance before a press turns into a scroll (Flutter's touch slop).
-  static const double dragSlop = kTouchSlop;
-
   NvCanvasController _controller;
+
+  /// Drag distance before a touch / pen press turns into a scroll (the device touch slop; a
+  /// mouse uses `NvGesturePolicy.mouseDragSlopPx`). Reported to the core pointer stage too.
+  double _touchSlop;
+  set touchSlop(double value) {
+    if (value != _touchSlop) {
+      _touchSlop = value;
+      _reportGestureSettings();
+    }
+  }
+
+  void _reportGestureSettings() {
+    if (!_controller.isDisposed) {
+      _controller.setGestureSettings(touchSlop: _touchSlop);
+    }
+  }
   double _dpr;
   Color? _background;
   Set<int>? _suppressedOverlayNodes;
@@ -306,6 +330,7 @@ class RenderNvCanvas extends RenderBox {
     }
     _controller = value;
     _gestures.clear();
+    _reportGestureSettings();
     markNeedsLayout();
     markNeedsSemanticsUpdate();
   }
@@ -394,6 +419,7 @@ class RenderNvCanvas extends RenderBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _controller.addListener(_onFrame);
+    _reportGestureSettings();
     _bindRepaints(true);
   }
 
@@ -467,7 +493,11 @@ class RenderNvCanvas extends RenderBox {
         }
       case PointerPanZoomEndEvent(:final pointer):
         _gestures.remove(pointer);
-      case PointerDownEvent(:final pointer, :final buttons):
+      case PointerDownEvent(:final pointer, :final buttons, :final kind):
+        // The core `PointerTable` bound: a contact beyond it is ignored, as the core refuses it.
+        if (_gestures.length >= NvGesturePolicy.maxActivePointers) {
+          return;
+        }
         focusNode?.requestFocus();
         // Light dismiss and focus move only on a primary press (W3C `isPrimary` with button 0, the
         // Skia / Web rule): the first pointer of a gesture with the primary button alone. One
@@ -476,6 +506,8 @@ class RenderNvCanvas extends RenderBox {
         // (focus, `pointerDown`) unless a modal stopped it, so a dismissing press is not swallowed.
         // An unknown hit (the runtime could not answer) skips the policy and press focus rather
         // than reading as "outside every overlay".
+        final mouse = kind == PointerDeviceKind.mouse;
+        final isPrimary = mouse || _gestures.isEmpty;
         final primary = buttons == kPrimaryButton && _gestures.isEmpty;
         if (c.pressHit(p) case final pressHit?) {
           _dismissed.clear();
@@ -490,43 +522,75 @@ class RenderNvCanvas extends RenderBox {
             c.focusOnPress(pressHit);
           }
         }
-        final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary);
+        final g = _gestures[pointer] =
+            _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary, isPrimary: isPrimary, mouse: mouse);
         if (g.target case final target?) {
-          c.dispatch([
-            RuntimeEvent.pointer(NvInteractionEvent.pointerDown, target, p.dx, p.dy,
-                button: _button(buttons), timestampUs: ts)
-          ]);
+          c.dispatch([_pointer(NvInteractionEvent.pointerDown, target, event, g, button: _button(buttons))]);
         }
       case PointerMoveEvent(:final pointer, :final delta):
         final g = _gestures[pointer];
         if (g == null) {
           return;
         }
-        if (!g.dragging && g.scroller != null && (p - g.start).distance >= dragSlop) {
+        final slop = g.mouse ? NvGesturePolicy.mouseDragSlopPx.toDouble() : _touchSlop;
+        if (!g.dragging && g.scroller != null && (p - g.start).distance >= slop) {
           g.dragging = true;
+          // The scroll takes the pointer over: the press target sees a cancel, not an up.
+          if (g.target case final target?) {
+            c.dispatch([_pointer(NvInteractionEvent.pointerCancel, target, event, g)]);
+          }
         }
         if (g.dragging) {
           c.scrollBy(g.scroller!, -delta);
         } else if (g.target case final target?) {
-          c.dispatch([RuntimeEvent.pointer(NvInteractionEvent.pointerMove, target, p.dx, p.dy, timestampUs: ts)]);
+          c.dispatch([_pointer(NvInteractionEvent.pointerMove, target, event, g)]);
         }
       case PointerUpEvent(:final pointer):
         final g = _gestures.remove(pointer);
         final target = g?.target;
-        if (g == null || target == null) {
+        if (g == null || target == null || g.dragging) {
           return;
         }
         c.dispatch([
-          RuntimeEvent.pointer(NvInteractionEvent.pointerUp, target, p.dx, p.dy, timestampUs: ts),
-          if (g.primary && !g.dragging && c.hitTest(p) == target) RuntimeEvent.press(target, p.dx, p.dy, timestampUs: ts),
+          _pointer(NvInteractionEvent.pointerUp, target, event, g),
+          if (g.primary && c.hitTest(p) == target) RuntimeEvent.press(target, p.dx, p.dy, timestampUs: ts),
         ]);
       case PointerCancelEvent(:final pointer):
         final g = _gestures.remove(pointer);
-        if (g?.target case final target?) {
-          c.dispatch([RuntimeEvent.pointer(NvInteractionEvent.pointerUp, target, p.dx, p.dy, timestampUs: ts)]);
+        if (g != null && !g.dragging && g.target != null) {
+          c.dispatch([_pointer(NvInteractionEvent.pointerCancel, g.target!, event, g)]);
         }
       default:
     }
+  }
+
+  /// One targeted pointer event with the OS pointer id, kind, W3C `isPrimary` and, for touch /
+  /// stylus, the normalized pressure and contact size.
+  static RuntimeEvent _pointer(NvInteractionEvent kind, int target, PointerEvent e, _Gesture g, {int button = 0}) {
+    final p = e.localPosition;
+    return RuntimeEvent.pointer(kind, target, p.dx, p.dy,
+        pointerId: e.pointer,
+        button: button,
+        pointerButtons: e.buttons,
+        pointerType: _pointerType(e.kind),
+        isPrimary: g.isPrimary,
+        pointerExt: g.mouse ? null : _ext(e),
+        timestampUs: e.timeStamp.inMicroseconds);
+  }
+
+  static int _pointerType(PointerDeviceKind kind) => switch (kind) {
+        PointerDeviceKind.touch => nvPointerTypeTouch,
+        PointerDeviceKind.stylus || PointerDeviceKind.invertedStylus => nvPointerTypePen,
+        _ => nvPointerTypeMouse,
+      };
+
+  static PointerExt _ext(PointerEvent e) {
+    final range = e.pressureMax - e.pressureMin;
+    return PointerExt(
+      pressure: range > 0 ? (e.pressure - e.pressureMin) / range : 0,
+      width: e.radiusMajor * 2,
+      height: e.radiusMinor * 2,
+    );
   }
 
   static int _button(int buttons) => buttons & kSecondaryButton != 0 ? 2 : (buttons & kMiddleMouseButton != 0 ? 1 : 0);

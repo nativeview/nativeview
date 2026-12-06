@@ -157,6 +157,33 @@ void test_owned_events_builders_and_copy() {
 
 /// `NV0V` v2 wire round-trip and hostile-frame rejection (magic, version, truncation, trailing,
 /// conflicting flags, invalid UTF-8 in inline/split/custom/text payloads).
+void test_raw_pointer_samples() {
+  OwnedEvents src;
+  CHECK(src.push_pointer(2u, 8u, 1u, NV_INTERACTION_EVENT_POINTER_DOWN, 1.0f, 2.0f, 9u, NV_EVENT_FLAG_RAW_POINTER, 1u,
+                         NV_POINTER_TYPE_TOUCH, true));
+  const NvPointerExt ext{0.5f, 0.0f, 30.0f, -10.0f, 90.0f, 4.0f, 6.0f, 99u};
+  const std::array<NvPointerSample, 2> samples{NvPointerSample{1u, 1.0f, 2.0f, 0.25f, 0u},
+                                               NvPointerSample{2u, 3.0f, 4.0f, 0.5f, 0u}};
+  CHECK(src.push_pointer_raw(2u, 2u, NV_INTERACTION_EVENT_POINTER_MOVE, 5.0f, 6.0f, 4u, 0u, 1u, NV_POINTER_TYPE_PEN,
+                             &ext, samples));
+  CHECK(src.push_pointer_raw(2u, 3u, NV_INTERACTION_EVENT_POINTER_CANCEL, 0.0f, 0.0f, NV_POINTER_ID_ALL,
+                             NV_EVENT_FLAG_POINTER_EXT));
+  std::array<NvPointerSample, NV_POINTER_MAX_COALESCED + 1u> too_many{};
+  CHECK(!src.push_pointer_raw(2u, 4u, NV_INTERACTION_EVENT_POINTER_MOVE, 0.0f, 0.0f, 4u, 0u, 0u, 0u, &ext, too_many));
+  const std::optional<OwnedEvents> dec = OwnedEvents::decode_wire(src.to_wire_bytes());
+  CHECK(dec.has_value() && dec->size() == 3u);
+  if (!dec) return;
+  const NvEventBatch b = dec->batch();
+  CHECK(b.events[0].node == 8u && event_pointer_is_primary(b.events[0]) && !event_is_raw_pointer(b.events[0]));
+  CHECK(event_pointer_type(b.events[0]) == NV_POINTER_TYPE_TOUCH);
+  CHECK(b.events[1].node == 0u && event_is_raw_pointer(b.events[1]) && !event_pointer_is_primary(b.events[1]));
+  CHECK(event_bytes(b.events[1], b).size() == NV_POINTER_EXT_SIZE + 2u * NV_POINTER_SAMPLE_SIZE);
+  const std::optional<NvPointerExt> got = event_pointer_ext(b.events[1], b);
+  CHECK(got.has_value() && got->pressure == 0.5f && got->tilt_y == -10.0f && got->coalesced_count == 2u);
+  CHECK(b.events[2].payload[2] == NV_POINTER_ID_ALL && event_is_raw_pointer(b.events[2]));
+  CHECK(!event_pointer_ext(b.events[2], b).has_value() && (b.events[2].flags & NV_EVENT_FLAG_POINTER_EXT) == 0u);
+}
+
 void test_nv0v_v2_wire_codec() {
   OwnedEvents src;
   CHECK(src.push_press(2u, 3u, 55u, 1.0f, 2.0f));
@@ -633,6 +660,7 @@ void test_table_event_and_table_event_text_roundtrip() {
 int main() {
   test_owned_events_builders_and_copy();
   test_nv0v_v2_wire_codec();
+  test_raw_pointer_samples();
   test_owned_events_reuse_allocates_nothing();
   test_steady_state_pump_allocates_nothing();
   test_sink_destroying_the_session();

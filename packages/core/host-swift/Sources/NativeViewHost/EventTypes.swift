@@ -20,6 +20,13 @@ public struct EventFlags: OptionSet, Hashable, Sendable {
     public static let inlineKeyUtf8 = EventFlags(rawValue: nvEventFlagInlineKeyUtf8)
     public static let customNamed = EventFlags(rawValue: nvEventFlagCustomNamed)
     public static let keySplitBytes = EventFlags(rawValue: nvEventFlagKeySplitBytes)
+    public static let targetLocalNorm = EventFlags(rawValue: nvEventFlagTargetLocalNorm)
+    /// An untargeted host pointer sample the core resolves (`push_pointer_raw`).
+    public static let rawPointer = EventFlags(rawValue: nvEventFlagRawPointer)
+    /// `bytes` holds an `NvPointerExt` record (+ coalesced samples).
+    public static let pointerExt = EventFlags(rawValue: nvEventFlagPointerExt)
+    /// Flags only the pointer builders set.
+    static let pointerBuilderBits: EventFlags = [.targetLocalNorm, .rawPointer, .pointerExt]
 
     private static let internalFramingMask: UInt32 =
         nvEventFlagUtf8Bytes | nvEventFlagInlineKeyUtf8 | nvEventFlagCustomNamed | nvEventFlagKeySplitBytes
@@ -62,7 +69,7 @@ public struct EventFlags: OptionSet, Hashable, Sendable {
 
 /// Table-scoped event discriminant for `nv.interaction` (`NvInteractionEvent`).
 public enum InteractionEventId: UInt32, Sendable, CaseIterable {
-    case press = 0, longPress = 1, focus = 2, blur = 3, keyDown = 4, keyUp = 5
+    case press = 0, contextMenu = 1, focus = 2, blur = 3, keyDown = 4, keyUp = 5
     case pointerDown = 6, pointerMove = 7, pointerUp = 8, pointerEnter = 9, pointerLeave = 10, wheel = 11
     case pointerCancel = 12
 
@@ -183,6 +190,48 @@ public struct EventRecord: Equatable, Sendable {
     public var height: Float { Float(bitPattern: p3) }
     public var pointerId: UInt32 { p2 }
     public var pointerButtons: UInt16 { UInt16(truncatingIfNeeded: p3 & 0xFFFF) }
-    public var pointerType: UInt8 { UInt8(truncatingIfNeeded: (p3 >> 16) & 0xFF) }
+    public var pointerType: UInt8 { UInt8(truncatingIfNeeded: (p3 >> nvPointerTypeShift) & 0xFF) }
+    /// W3C `isPrimary` (`payload[3]` bit 24).
+    public var isPrimary: Bool { p3 & nvPointerPrimaryBit != 0 }
+    public var isRawPointer: Bool { flags.contains(.rawPointer) }
     public var keyCode: UInt32 { p0 }
+}
+
+/// The `NvPointerExt` record: pressure `[0, 1]`, tangential pressure `[-1, 1]`, tilt `[-90, 90]`°,
+/// twist `[0, 359]`°, contact size (logical px). Encoding clamps into these ranges.
+public struct PointerExt: Equatable, Sendable {
+    public var pressure: Float
+    public var tangentialPressure: Float
+    public var tiltX: Float
+    public var tiltY: Float
+    public var twist: Float
+    public var width: Float
+    public var height: Float
+
+    public init(pressure: Float = 0, tangentialPressure: Float = 0, tiltX: Float = 0, tiltY: Float = 0,
+                twist: Float = 0, width: Float = 0, height: Float = 0) {
+        self.pressure = pressure
+        self.tangentialPressure = tangentialPressure
+        self.tiltX = tiltX
+        self.tiltY = tiltY
+        self.twist = twist
+        self.width = width
+        self.height = height
+    }
+
+    /// The record's little-endian words (`coalesced_count = 0`), clamped.
+    var words: [UInt32] {
+        func fit(_ v: Float, _ lo: Float, _ hi: Float) -> Float { v.isFinite ? min(hi, max(lo, v)) : 0 }
+        return [
+            fit(pressure, 0, 1), fit(tangentialPressure, -1, 1), fit(tiltX, -90, 90), fit(tiltY, -90, 90),
+            fit(twist, 0, 359), fit(width, 0, .greatestFiniteMagnitude), fit(height, 0, .greatestFiniteMagnitude),
+        ].map { $0.bitPattern.littleEndian } + [0]
+    }
+
+    /// Decodes the record at the start of `bytes` (`nil` when too short).
+    init?(bytes: UnsafeRawBufferPointer) {
+        guard bytes.count >= Int(nvPointerExtSize) else { return nil }
+        func f(_ o: Int) -> Float { Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: o, as: UInt32.self))) }
+        self.init(pressure: f(0), tangentialPressure: f(4), tiltX: f(8), tiltY: f(12), twist: f(16), width: f(20), height: f(24))
+    }
 }

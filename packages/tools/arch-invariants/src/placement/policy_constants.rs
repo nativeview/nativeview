@@ -63,6 +63,13 @@ pub struct PolicyConstantException {
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     PolicyConstantException {
+        path: "packages/core/host-swift/Sources/NativeViewHost/EventTypes.swift",
+        name: "MAX_ACTIVE_POINTERS",
+        count: 1,
+        retired_by: None,
+        why: "`InteractionEventId.pointerLeave = 10` is the NvInteractionEvent wire discriminant, unrelated to the PointerTable capacity",
+    },
+    PolicyConstantException {
         path: "packages/modules/svg/windows/include/nv/svg/windows/adaptive_card.hpp",
         name: "VIDEO_MAX_URI_BYTES",
         count: 1,
@@ -96,8 +103,10 @@ fn stems(ident: &str) -> BTreeSet<String> {
     identifier_words(ident).iter().map(|w| stem(w)).collect()
 }
 
+/// The stems that identify a policy: not generic and longer than one letter (a unit suffix such as
+/// the `S` of `MIN_FLING_DP_S` would otherwise match every `s` / `S` variable).
 fn distinctive(stems: &BTreeSet<String>) -> BTreeSet<String> {
-    stems.iter().filter(|s| !GENERIC_STEMS.contains(&s.as_str())).cloned().collect()
+    stems.iter().filter(|s| s.len() > 1 && !GENERIC_STEMS.contains(&s.as_str())).cloned().collect()
 }
 
 /// Identifiers and integer literals of a stripped code line.

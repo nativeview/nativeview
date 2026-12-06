@@ -17,7 +17,7 @@ void runEventBatch(Check c) {
 
   final events = <RuntimeEvent>[
     const RuntimeEvent.press(10, 12.5, 34.25, timestampUs: 100),
-    const RuntimeEvent.longPress(11, 1.0, 2.0, timestampUs: 101),
+    const RuntimeEvent.contextMenu(11, 1.0, 2.0, timestampUs: 101),
     const RuntimeEvent.focus(12, focused: true, timestampUs: 102),
     const RuntimeEvent.focus(12, focused: false, timestampUs: 103),
     RuntimeEvent.pointer(
@@ -137,10 +137,10 @@ void runEventBatch(Check c) {
   final decoded = EventBatch.fromWireBytes(wire).decodeEvents();
   c.eq(decoded.length, events.length, 'decoded count');
 
-  // Press / longPress / focus / blur.
+  // Press / contextMenu / focus / blur.
   c.eq(decoded[0].interaction, NvInteractionEvent.press, 'press enum');
   c.eq((decoded[0].surfaceId, decoded[0].nodeId, decoded[0].x, decoded[0].y), (4, 10, 12.5, 34.25), 'press fields');
-  c.eq(decoded[1].interaction, NvInteractionEvent.longPress, 'longPress enum');
+  c.eq(decoded[1].interaction, NvInteractionEvent.contextMenu, 'contextMenu enum');
   c.eq(decoded[2].interaction, NvInteractionEvent.focus, 'focus enum');
   c.eq(decoded[3].interaction, NvInteractionEvent.blur, 'blur enum');
 
@@ -350,4 +350,36 @@ void runEventBatch(Check c) {
     final rt = EventBatch.fromWireBytes(EventBatch.encode([ev]).toWireBytes()).decodeEvents().single;
     c.eq(rt.flags, ev.flags, 'custom flags ($label) matches wire-decoded u32 flags');
   }
+  _runPointerRecords(c);
+}
+
+/// `isPrimary`, `RAW_POINTER` samples, `POINTER_EXT` records and the capture kinds round-trip.
+void _runPointerRecords(Check c) {
+  const ext = PointerExt(pressure: 0.5, tiltX: 30, twist: 90, width: 4, height: 6);
+  final events = [
+    RuntimeEvent.pointer(NvInteractionEvent.pointerDown, 3, 1, 2,
+        pointerId: 9, pointerType: nvPointerTypeTouch, isPrimary: true, pointerExt: ext),
+    RuntimeEvent.pointerRaw(NvInteractionEvent.pointerMove, 5, 6,
+        pointerId: 4, pointerButtons: 1, pointerType: nvPointerTypePen,
+        pointerExt: const PointerExt(pressure: 2, tiltY: double.nan)),
+    RuntimeEvent.pointerRaw(NvInteractionEvent.pointerCancel, 0, 0, pointerId: nvPointerIdAll),
+    RuntimeEvent.pointer(NvInteractionEvent.gotPointerCapture, 3, 1, 2, pointerId: 9, isPrimary: true),
+    RuntimeEvent.pointer(NvInteractionEvent.lostPointerCapture, 3, 1, 2, pointerId: 9),
+  ];
+  final batch = EventBatch.encode(events, defaultSurfaceId: 1);
+  final view = ByteData.sublistView(batch.records);
+  c.eq(view.getUint32(44, Endian.little) & nvPointerPrimaryBit, nvPointerPrimaryBit, 'isPrimary is word3 bit 24');
+  c.eq(view.getUint32(nvEventSize + 20, Endian.little), 0, 'raw sample is untargeted');
+  final rt = EventBatch.fromWireBytes(batch.toWireBytes()).decodeEvents();
+  c.that(rt[0].isPrimary && !rt[0].isRawPointer, 'targeted primary touch');
+  c.eq(rt[0].pointerType, nvPointerTypeTouch, 'touch type');
+  c.eq(rt[0].pointerExt, ext, 'ext record round-trips');
+  c.that(rt[1].isRawPointer && !rt[1].isPrimary, 'raw sample: the core decides isPrimary');
+  c.eq(rt[1].pointerExt, const PointerExt(pressure: 1), 'out-of-range ext values are clamped / zeroed');
+  c.eq(rt[1].pointerButtons, 1, 'raw buttons');
+  c.eq(rt[2].pointerId, nvPointerIdAll, 'cancel-all id');
+  c.that(rt[2].pointerExt == null && (rt[2].flags & nvEventFlagPointerExt) == 0, 'no ext without a record');
+  c.eq(rt[3].interaction, NvInteractionEvent.gotPointerCapture, 'got capture kind');
+  c.that(rt[3].isPrimary && rt[3].pointerId == 9, 'got capture pointer fields');
+  c.eq(rt[4].interaction, NvInteractionEvent.lostPointerCapture, 'lost capture kind');
 }

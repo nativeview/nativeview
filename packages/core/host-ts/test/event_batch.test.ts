@@ -17,6 +17,8 @@ import {
   NV_EVENT_FLAG_MOD_CTRL,
   NV_EVENT_FLAG_MOD_META,
   NV_EVENT_FLAG_NO_BUBBLE,
+  NV_EVENT_FLAG_POINTER_EXT,
+  NV_EVENT_FLAG_RAW_POINTER,
   NV_EVENT_FLAG_UTF8_BYTES,
   NV_EVENT_LAYOUT,
   NV_EVENT_SIZE,
@@ -24,6 +26,10 @@ import {
   NV_EVENT_WIRE_MAGIC,
   NV_EVENT_WIRE_VERSION,
   NV_INTERACTION_EVENT,
+  NV_POINTER_EXT_SIZE,
+  NV_POINTER_ID_ALL,
+  NV_POINTER_TYPE_PEN,
+  NV_POINTER_TYPE_TOUCH,
   NV_LAYOUT_EVENT,
   NV_SCROLL_EVENT,
   NV_TABLE_CUSTOM,
@@ -59,7 +65,7 @@ test('EventBatchBuilder + NV0V v2 wire round-trip (inline/split keys, custom, ra
   const tsBig = new Key64(0x1234_5678, 0xf00d_cafe); // > 2^53
 
   b.pushPress(surface, node, new Key64(10, 0), 12.5, 24.5);
-  b.pushLongPress(surface, node, new Key64(15, 0), 3.0, 4.0);
+  b.pushContextMenu(surface, node, new Key64(15, 0), 3.0, 4.0);
   b.pushFocus(surface, node, new Key64(16, 0));
   b.pushBlur(surface, node, new Key64(17, 0));
   b.pushScroll(surface, node, new Key64(20, 0), 1.0, 2.0, 300.0, 900.0);
@@ -381,4 +387,28 @@ test('adversarial NV0V v2 wire frames, validation errors, handle canonicalizatio
   assert.deepEqual([0, 1, 2, 3, 4, 5].map((i) => t2.payloadU32(i)), [1, 2, 3, 4, 5, 6]);
   assert.equal(t2.bytes().byteLength, 0);
   assert.equal(t2.text(), '');
+});
+
+test('raw pointer samples, isPrimary and NvPointerExt round-trip', () => {
+  const b = new EventBatchBuilder();
+  const ts = new Key64(7, 0);
+  b.pushPointer(1, 5, ts, NV_INTERACTION_EVENT.POINTER_DOWN, 1, 2, 9, NV_EVENT_FLAG_RAW_POINTER, 1, NV_POINTER_TYPE_TOUCH, true);
+  b.pushPointerRaw(1, ts, NV_INTERACTION_EVENT.POINTER_MOVE, 3, 4, 4, 0, 1, NV_POINTER_TYPE_PEN, {
+    pressure: 2, tangentialPressure: 0, tiltX: 30, tiltY: Number.NaN, twist: 90, width: 4, height: 6,
+  });
+  b.pushPointerRaw(1, ts, NV_INTERACTION_EVENT.POINTER_CANCEL, 0, 0, NV_POINTER_ID_ALL, NV_EVENT_FLAG_POINTER_EXT);
+  const r = EventBatchReader.decodeWire(b.encodeWire());
+  const down = r.get(0);
+  assert.ok(down.isPrimary && !down.isRawPointer, 'a targeted event never carries RAW_POINTER');
+  assert.equal(down.node, 5);
+  assert.equal(down.pointerType, NV_POINTER_TYPE_TOUCH);
+  assert.equal(down.pointerExt(), null);
+  const mv = r.get(1);
+  assert.ok(mv.isRawPointer && !mv.isPrimary && mv.node === 0);
+  assert.equal(mv.pointerButtons, 1);
+  assert.equal(mv.bytes().byteLength, NV_POINTER_EXT_SIZE);
+  assert.deepEqual(mv.pointerExt(), { pressure: 1, tangentialPressure: 0, tiltX: 30, tiltY: 0, twist: 90, width: 4, height: 6 });
+  const cancel = r.get(2);
+  assert.equal(cancel.pointerId, NV_POINTER_ID_ALL);
+  assert.ok(cancel.isRawPointer && (cancel.flags & NV_EVENT_FLAG_POINTER_EXT) === 0, 'no record, no POINTER_EXT');
 });

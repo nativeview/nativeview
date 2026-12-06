@@ -141,9 +141,19 @@ final class NvRuntimeHostTests: XCTestCase {
 
         m.dispatchExChanged = 1
         m.dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT)
+            | UInt32(NV_POINTER_OUTCOME_TARGETED) | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER)
         let r2 = try session.dispatchEx(empty)
         XCTAssertTrue(r2.changed)
         XCTAssertEqual(r2.disposition, UInt32(NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT))
+        XCTAssertEqual(r2.pointerOutcome, UInt32(NV_POINTER_OUTCOME_TARGETED) | UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER))
+
+        try session.setGestureSettings(NvGestureSettings(
+            touch_slop_dp: 9, mouse_drag_slop_px: 0, long_press_ms: 0, double_tap_ms: 0, min_fling_dp_s: 0, max_pointers: 2
+        ))
+        XCTAssertEqual(m.gestureSettings?.max_pointers, 2)
+        try session.setGestureSettings(nil)
+        XCTAssertNil(m.gestureSettings)
+        XCTAssertEqual(m.gestureSettingsCalls, 2)
 
         m.failNextWith = Int32(NV_RUNTIME_INVALID_ARG.rawValue)
         m.lastError = "bad batch"
@@ -328,7 +338,7 @@ final class NvRuntimeHostTests: XCTestCase {
             XCTAssertFalse(t.clipsChildren(ids.card.index))
             XCTAssertTrue(t.isInteractive(ids.card.index))
             XCTAssertTrue(t.hasInteractionEvent(ids.card.index, bit: NvInteractionEventSet.press))
-            XCTAssertFalse(t.hasInteractionEvent(ids.card.index, bit: NvInteractionEventSet.longPress))
+            XCTAssertFalse(t.hasInteractionEvent(ids.card.index, bit: NvInteractionEventSet.contextMenu))
             XCTAssertEqual(t.interactionEvents(ids.card.index), NvInteractionEventSet.press)
             XCTAssertEqual(t.interactionEvents(ids.title.index), 0)
             // Paint order: z_index 1 card moves after the z 0 siblings, which keep source order.

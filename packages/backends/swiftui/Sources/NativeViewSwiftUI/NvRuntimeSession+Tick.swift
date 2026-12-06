@@ -29,13 +29,25 @@ extension NvRuntimeSession {
         return changed != 0
     }
 
-    /// Dispatches host input via `dispatch_events_ex`, returning `(changed, NV_INPUT_DISPOSITION_*)`.
+    /// Dispatches host input via `dispatch_events_ex`, returning `(changed, NV_INPUT_DISPOSITION_*,
+    /// NV_POINTER_OUTCOME_* bits of the batch's raw pointer samples)`.
     @discardableResult
-    public func dispatchEx(_ batch: NvEventBatch) throws -> (changed: Bool, disposition: UInt32) {
+    public func dispatchEx(_ batch: NvEventBatch) throws -> (changed: Bool, disposition: UInt32, pointerOutcome: UInt32) {
         var changed: UInt32 = 0
         var disp: UInt32 = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
         try check(api.pointee.dispatch_events_ex(handle, batch, &changed, &disp))
-        return (changed != 0, disp)
+        let mask = UInt32(NV_INPUT_DISPOSITION_MASK)
+        return (changed != 0, disp & mask, disp & ~mask)
+    }
+
+    /// Owner thread; live OS gesture settings (touch slop, long-press / double-tap timeouts, fling
+    /// threshold, pointer bound). A `0` field keeps the `GESTURE_POLICY` default; `nil` resets all.
+    public func setGestureSettings(_ settings: NvGestureSettings?) throws {
+        if var s = settings {
+            try check(api.pointee.set_gesture_settings(handle, &s))
+        } else {
+            try check(api.pointee.set_gesture_settings(handle, nil))
+        }
     }
 
     /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's

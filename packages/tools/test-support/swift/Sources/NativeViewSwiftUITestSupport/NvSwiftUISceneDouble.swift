@@ -392,6 +392,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
             outOutcome?.pointee = NvTickOutcome(changed: 0, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
             return 0
         }
+        a.set_gesture_settings = { _, _ in 0 }
         a.notify_memory_pressure = { _, _, outReport in
             outReport?.pointee = NvMemoryTrimReport()
             return 0

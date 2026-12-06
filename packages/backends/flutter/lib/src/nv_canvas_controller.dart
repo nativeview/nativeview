@@ -197,6 +197,26 @@ class NvCanvasController extends ChangeNotifier {
     scheduleTick();
   }
 
+  double? _touchSlop;
+
+  /// Reports the gesture settings the core pointer stage uses: Flutter's device touch slop
+  /// (`MediaQuery.gestureSettings`); Flutter exposes no OS value for the rest, so they are the
+  /// shared `NvGesturePolicy` defaults. No-op when unchanged.
+  void setGestureSettings({required double touchSlop}) {
+    if (touchSlop == _touchSlop) {
+      return;
+    }
+    session.setGestureSettings(
+      touchSlopDp: touchSlop,
+      mouseDragSlopPx: NvGesturePolicy.mouseDragSlopPx.toDouble(),
+      longPressMs: NvGesturePolicy.longPressMs,
+      doubleTapMs: NvGesturePolicy.doubleTapMs,
+      minFlingDpS: NvGesturePolicy.minFlingDpS.toDouble(),
+      maxPointers: NvGesturePolicy.maxActivePointers,
+    );
+    _touchSlop = touchSlop;
+  }
+
   /// Dispatches [events] in order and schedules the follow-up tick.
   void dispatch(List<RuntimeEvent> events) {
     if (events.isEmpty || isDisposed) {

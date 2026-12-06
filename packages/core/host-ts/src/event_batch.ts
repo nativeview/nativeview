@@ -10,7 +10,9 @@ import {
   NV_EVENT_BATCH_LAYOUT, NV_EVENT_FLAG_BUTTON_MASK, NV_EVENT_FLAG_BUTTON_SHIFT, NV_EVENT_FLAG_CAPTURE,
   NV_EVENT_FLAG_COMPOSING, NV_EVENT_FLAG_CUSTOM_NAMED, NV_EVENT_FLAG_INLINE_KEY_UTF8, NV_EVENT_FLAG_KEY_SPLIT_BYTES,
   NV_EVENT_FLAG_MOD_ALT, NV_EVENT_FLAG_MOD_CTRL, NV_EVENT_FLAG_MOD_META, NV_EVENT_FLAG_MOD_REPEAT,
-  NV_EVENT_FLAG_MOD_SHIFT, NV_EVENT_FLAG_NO_BUBBLE, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP,
+  NV_EVENT_FLAG_MOD_SHIFT, NV_EVENT_FLAG_NO_BUBBLE, NV_EVENT_FLAG_POINTER_EXT, NV_EVENT_FLAG_RAW_POINTER,
+  NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_POINTER_EXT_SIZE,
+  NV_POINTER_PRIMARY_BIT, NV_POINTER_TYPE_SHIFT,
   NV_EVENT_LAYOUT, NV_EVENT_SIZE,
   NV_INTERACTION_EVENT, NV_LAYOUT_EVENT, NV_SCROLL_EVENT, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT,
   NV_TABLE_SCROLL, RAW_EVENT_BYTES_LAYOUT,
@@ -19,6 +21,38 @@ import type { NvInteractionEvent } from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
 import { NODE_INDEX_MASK, f32FromBits, f64FromBits, isIntIn } from './table_reader.ts';
 import { UTF8_DECODER, isValidUtf8, requireWellFormed } from './utf8.ts';
+
+/** The `NvPointerExt` record: pressure `[0, 1]`, tangential pressure `[-1, 1]`, tilt `[-90, 90]` deg, twist `[0, 359]`, contact size (logical px). */
+export interface PointerExt {
+  pressure: number;
+  tangentialPressure: number;
+  tiltX: number;
+  tiltY: number;
+  twist: number;
+  width: number;
+  height: number;
+}
+
+/** Flags only the pointer builders set (norm, raw, extension). */
+const POINTER_BUILDER_BITS = NV_EVENT_FLAG_TARGET_LOCAL_NORM | NV_EVENT_FLAG_RAW_POINTER | NV_EVENT_FLAG_POINTER_EXT;
+
+/** `payload[3]`: `buttons | type << 16 | isPrimary << 24`. */
+function pointerWord3(buttons: number, pointerType: number, isPrimary: boolean): number {
+  return ((buttons & 0xffff) | ((pointerType & 0xff) << NV_POINTER_TYPE_SHIFT) | (isPrimary ? NV_POINTER_PRIMARY_BIT : 0)) >>> 0;
+}
+
+/** `ext` as its 32 little-endian bytes (`coalesced_count = 0`), clamped into the accepted ranges. */
+function pointerExtBytes(ext: PointerExt): Uint8Array {
+  const out = new Uint8Array(NV_POINTER_EXT_SIZE);
+  const v = new DataView(out.buffer);
+  const fit = (x: number, lo: number, hi: number): number => (Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : 0);
+  const fields = [
+    fit(ext.pressure, 0, 1), fit(ext.tangentialPressure, -1, 1), fit(ext.tiltX, -90, 90), fit(ext.tiltY, -90, 90),
+    fit(ext.twist, 0, 359), fit(ext.width, 0, 3.4e38), fit(ext.height, 0, 3.4e38),
+  ];
+  fields.forEach((x, i) => v.setFloat32(i * 4, x, true));
+  return out;
+}
 
 /** Little-endian `"NV0V"` magic word for binary event batch frames. */
 export const NV_EVENT_WIRE_MAGIC = 0x5630_564e;
@@ -168,7 +202,19 @@ export class EventView {
   get height(): number { return this.payloadF32(3); }
   get pointerId(): number { return this.payloadU32(2); }
   get pointerButtons(): number { return this.payloadU32(3) & 0xffff; }
-  get pointerType(): number { return (this.payloadU32(3) >>> 16) & 0xff; }
+  get pointerType(): number { return (this.payloadU32(3) >>> NV_POINTER_TYPE_SHIFT) & 0xff; }
+  /** W3C `isPrimary` (`payload[3]` bit 24). */
+  get isPrimary(): boolean { return (this.payloadU32(3) & NV_POINTER_PRIMARY_BIT) !== 0; }
+  /** An untargeted host sample the core resolves (`RAW_POINTER`). */
+  get isRawPointer(): boolean { return (this.flags & NV_EVENT_FLAG_RAW_POINTER) !== 0; }
+  /** The `NvPointerExt` record (`POINTER_EXT`), or `null`. */
+  pointerExt(): PointerExt | null {
+    const b = this.bytes();
+    if ((this.flags & NV_EVENT_FLAG_POINTER_EXT) === 0 || b.byteLength < NV_POINTER_EXT_SIZE) return null;
+    const v = new DataView(b.buffer, b.byteOffset, NV_POINTER_EXT_SIZE);
+    const f = (o: number): number => v.getFloat32(o, true);
+    return { pressure: f(0), tangentialPressure: f(4), tiltX: f(8), tiltY: f(12), twist: f(16), width: f(20), height: f(24) };
+  }
   get keyCode(): number { return this.payloadU32(0); }
 
   get meta(): boolean { return (this.flags & NV_EVENT_FLAG_MOD_META) !== 0; }
@@ -390,8 +436,8 @@ export class EventBatchBuilder {
   pushPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
     this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.PRESS, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
   }
-  pushLongPress(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.LONG_PRESS, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
+  pushContextMenu(surface: number, node: number, timestamp: Key64, x: number, y: number): void {
+    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.CONTEXT_MENU, 0, [f32ToBits(x), f32ToBits(y), 0, 0, 0, 0]);
   }
   pushFocus(surface: number, node: number, timestamp: Key64): void {
     this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.FOCUS, 0);
@@ -422,12 +468,26 @@ export class EventBatchBuilder {
   pushKeyUp(surface: number, node: number, timestamp: Key64, key: string, code: string, flags: number, keyCode: number): void {
     this.pushKey(surface, node, timestamp, NV_INTERACTION_EVENT.KEY_UP, key, code, flags, keyCode);
   }
+  /** A targeted pointer event; `isPrimary` is W3C `isPrimary` (`payload[3]` bit 24). */
   pushPointer(
     surface: number, node: number, timestamp: Key64, event: NvInteractionEvent,
-    x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0,
+    x: number, y: number, pointerId: number, flags: number, buttons = 0, pointerType = 0, isPrimary = false,
   ): void {
-    const p3 = ((buttons & 0xffff) | ((pointerType & 0xff) << 16)) >>> 0;
-    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, event, flags, [f32ToBits(x), f32ToBits(y), pointerId >>> 0, p3, 0, 0]);
+    const p3 = pointerWord3(buttons, pointerType, isPrimary);
+    this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, event, flags & ~POINTER_BUILDER_BITS, [f32ToBits(x), f32ToBits(y), pointerId >>> 0, p3, 0, 0]);
+  }
+  /**
+   * An untargeted OS pointer sample (`RAW_POINTER`, Rust `push_pointer_raw` / `try_push_pointer_raw_ext`)
+   * the core resolves against the laid-out scene; `isPrimary` is decided by the core. `ext` adds the
+   * `NvPointerExt` record (values clamped into the ranges ingress accepts).
+   */
+  pushPointerRaw(
+    surface: number, timestamp: Key64, event: NvInteractionEvent, x: number, y: number, pointerId: number,
+    flags: number, buttons = 0, pointerType = 0, ext: PointerExt | null = null,
+  ): void {
+    const f = ((flags & ~POINTER_BUILDER_BITS) | NV_EVENT_FLAG_RAW_POINTER | (ext ? NV_EVENT_FLAG_POINTER_EXT : 0)) >>> 0;
+    const payload = [f32ToBits(x), f32ToBits(y), pointerId >>> 0, pointerWord3(buttons, pointerType, false), 0, 0] as const;
+    this.pushSealedPair(NV_TABLE_INTERACTION, surface, 0, timestamp, event, (f & ~INTERNAL_FRAMING_MASK) >>> 0, payload, ext ? pointerExtBytes(ext) : EMPTY_BYTES, EMPTY_BYTES);
   }
   pushWheel(surface: number, node: number, timestamp: Key64, deltaX: number, deltaY: number, flags: number): void {
     this.pushTableEvent(NV_TABLE_INTERACTION, surface, node, timestamp, NV_INTERACTION_EVENT.WHEEL, flags, [f32ToBits(deltaX), f32ToBits(deltaY), 0, 0, 0, 0]);

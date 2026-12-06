@@ -9,6 +9,7 @@ export 'src/close_key_press.dart';
 export 'src/direct_hybrid.dart';
 export 'src/event_batch.dart';
 export 'src/generated/nv_abi_const.generated.dart';
+export 'src/generated/nv_gesture_policy.generated.dart';
 export 'src/generated/nv_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';
 export 'src/hybrid_runtime.dart';

@@ -27,6 +27,8 @@ final class RuntimeEvent {
     this.pointerId = 0,
     this.pointerButtons = 0,
     this.pointerType = 0,
+    this.isPrimary = false,
+    this.pointerExt,
     this.keyCode = 0,
     this.key = '',
     this.code = '',
@@ -80,10 +82,10 @@ final class RuntimeEvent {
           timestamp: timestamp,
         );
 
-  const RuntimeEvent.longPress(int nodeId, double x, double y, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
+  const RuntimeEvent.contextMenu(int nodeId, double x, double y, {int surfaceId = 0, int timestampUs = 0, Key64? timestamp})
       : this(
           table: nvTableInteraction,
-          event: 1, // NvInteractionEvent.longPress
+          event: 1, // NvInteractionEvent.contextMenu
           surfaceId: surfaceId,
           nodeId: nodeId,
           x: x,
@@ -103,8 +105,9 @@ final class RuntimeEvent {
         );
 
   /// Pointer down / move / up / enter / leave / cancel; [button] is `0..=7` (bits 8..=10 of
-  /// `flags`), [pointerButtons] is the pressed-button bitmask (`payload[3]` low 16 bits), and
-  /// [pointerType] is `0 = mouse`, `1 = pen`, `2 = touch` (`payload[3]` bits 16..=23).
+  /// `flags`), [pointerButtons] is the pressed-button bitmask (`payload[3]` low 16 bits),
+  /// [pointerType] is `0 = mouse`, `1 = pen`, `2 = touch` (`payload[3]` bits 16..=23), [isPrimary]
+  /// is W3C `isPrimary` (bit 24) and [pointerExt] the optional pen / touch record.
   RuntimeEvent.pointer(
     NvInteractionEvent kind,
     int nodeId,
@@ -114,6 +117,8 @@ final class RuntimeEvent {
     int button = 0,
     int pointerButtons = 0,
     int pointerType = 0,
+    bool isPrimary = false,
+    PointerExt? pointerExt,
     int modifiers = 0,
     bool capture = false,
     int surfaceId = 0,
@@ -129,9 +134,45 @@ final class RuntimeEvent {
           pointerId: pointerId,
           pointerButtons: pointerButtons & 0xFFFF,
           pointerType: pointerType & 0xFF,
+          isPrimary: isPrimary,
+          pointerExt: pointerExt,
           flags: (modifiers & _modMask) |
               (((button & 7) << nvEventFlagButtonShift) & nvEventFlagButtonMask) |
               (capture ? nvEventFlagCapture : 0),
+          timestampUs: timestampUs,
+          timestamp: timestamp,
+        );
+
+  /// An untargeted OS pointer sample (`RAW_POINTER`, `push_pointer_raw(_ext)`) the core resolves
+  /// against the laid-out scene: hit test, W3C capture, `isPrimary`, `:hover` / `:active`.
+  /// [kind] is `pointerDown` / `pointerMove` / `pointerUp` / `pointerLeave` / `pointerCancel`
+  /// (a cancel with `pointerId: nvPointerIdAll` cancels every pointer).
+  RuntimeEvent.pointerRaw(
+    NvInteractionEvent kind,
+    double x,
+    double y, {
+    int pointerId = 0,
+    int button = 0,
+    int pointerButtons = 0,
+    int pointerType = 0,
+    PointerExt? pointerExt,
+    int modifiers = 0,
+    int surfaceId = 0,
+    int timestampUs = 0,
+    Key64? timestamp,
+  }) : this(
+          table: nvTableInteraction,
+          event: kind.code,
+          surfaceId: surfaceId,
+          x: x,
+          y: y,
+          pointerId: pointerId,
+          pointerButtons: pointerButtons & 0xFFFF,
+          pointerType: pointerType & 0xFF,
+          pointerExt: pointerExt,
+          flags: (modifiers & _modMask) |
+              (((button & 7) << nvEventFlagButtonShift) & nvEventFlagButtonMask) |
+              nvEventFlagRawPointer,
           timestampUs: timestampUs,
           timestamp: timestamp,
         );
@@ -290,6 +331,10 @@ final class RuntimeEvent {
   final int pointerId;
   final int pointerButtons;
   final int pointerType;
+  /// W3C `isPrimary` (`payload[3]` bit 24).
+  final bool isPrimary;
+  /// Pen / touch properties (`POINTER_EXT`), when present.
+  final PointerExt? pointerExt;
   final int keyCode;
   final String key;
   final String code;
@@ -319,4 +364,63 @@ final class RuntimeEvent {
   bool get isCapture => (flags & nvEventFlagCapture) != 0;
   bool get isComposing => (flags & nvEventFlagComposing) != 0;
   bool get bubbles => (flags & nvEventFlagNoBubble) == 0;
+  bool get isRawPointer => (flags & nvEventFlagRawPointer) != 0;
+}
+
+/// The `NvPointerExt` record (pressure in `[0, 1]`, tangential pressure in `[-1, 1]`, tilt in
+/// degrees `[-90, 90]`, twist in `[0, 359]`, contact size in logical px). Coalesced samples are not
+/// carried from Dart. Out-of-range values are clamped when encoded.
+final class PointerExt {
+  const PointerExt({
+    this.pressure = 0,
+    this.tangentialPressure = 0,
+    this.tiltX = 0,
+    this.tiltY = 0,
+    this.twist = 0,
+    this.width = 0,
+    this.height = 0,
+  });
+
+  final double pressure, tangentialPressure, tiltX, tiltY, twist, width, height;
+
+  static double _fit(double v, double lo, double hi) => v.isFinite ? v.clamp(lo, hi).toDouble() : 0;
+
+  /// The record's `nvPointerExtSize` little-endian bytes (`coalesced_count = 0`).
+  Uint8List toBytes() {
+    final out = Uint8List(nvPointerExtSize);
+    ByteData.sublistView(out)
+      ..setFloat32(0, _fit(pressure, 0, 1), Endian.little)
+      ..setFloat32(4, _fit(tangentialPressure, -1, 1), Endian.little)
+      ..setFloat32(8, _fit(tiltX, -90, 90), Endian.little)
+      ..setFloat32(12, _fit(tiltY, -90, 90), Endian.little)
+      ..setFloat32(16, _fit(twist, 0, 359), Endian.little)
+      ..setFloat32(20, _fit(width, 0, double.maxFinite), Endian.little)
+      ..setFloat32(24, _fit(height, 0, double.maxFinite), Endian.little);
+    return out;
+  }
+
+  /// Decodes the record at the start of [bytes] (`null` when too short).
+  static PointerExt? fromBytes(Uint8List bytes) {
+    if (bytes.length < nvPointerExtSize) {
+      return null;
+    }
+    final v = ByteData.sublistView(bytes);
+    double f(int o) => v.getFloat32(o, Endian.little);
+    return PointerExt(
+      pressure: f(0), tangentialPressure: f(4), tiltX: f(8), tiltY: f(12), twist: f(16), width: f(20), height: f(24));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PointerExt &&
+      other.pressure == pressure &&
+      other.tangentialPressure == tangentialPressure &&
+      other.tiltX == tiltX &&
+      other.tiltY == tiltY &&
+      other.twist == twist &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(pressure, tangentialPressure, tiltX, tiltY, twist, width, height);
 }

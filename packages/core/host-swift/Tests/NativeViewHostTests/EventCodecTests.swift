@@ -19,7 +19,7 @@ final class EventCodecTests: XCTestCase {
     func testUniform64BEventBuilderAndNv0vV2RoundTrip() throws {
         var b = EventBatchBuilder(eventCapacity: 12, byteCapacity: 256)
         b.pushPress(surface: 1, node: 10, timestamp: 100, x: 12.5, y: 34.25)
-        b.pushLongPress(surface: 1, node: 11, timestamp: 101, x: -2, y: 99)
+        b.pushContextMenu(surface: 1, node: 11, timestamp: 101, x: -2, y: 99)
         b.pushFocus(surface: 1, node: 12, timestamp: 102)
         b.pushBlur(surface: 1, node: 12, timestamp: 103)
         // Inline UTF-8 key (<= 16 B, including multi-byte emoji) + physical code in arena.
@@ -121,6 +121,32 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(e15.flags, [.noBubble, .customNamed])
             XCTAssertEqual(r.customName(at: 15), "close")
             XCTAssertTrue(r.customData(at: 15).isEmpty)
+        }
+    }
+
+    func testRawPointerSamplesIsPrimaryAndPointerExtRoundTrip() throws {
+        var b = EventBatchBuilder(eventCapacity: 4, byteCapacity: 64)
+        b.pushPointer(surface: 1, node: 5, timestamp: 1, event: .pointerDown, x: 1, y: 2, pointerId: 9,
+                      flags: .rawPointer, buttons: 1, pointerType: UInt8(nvPointerTypeTouch), isPrimary: true)
+        b.pushPointerRaw(surface: 1, timestamp: 2, event: .pointerMove, x: 3, y: 4, pointerId: 4, buttons: 1,
+                         pointerType: UInt8(nvPointerTypePen),
+                         ext: PointerExt(pressure: 2, tiltX: 30, tiltY: .nan, twist: 90, width: 4, height: 6))
+        b.pushPointerRaw(surface: 1, timestamp: 3, event: .pointerCancel, x: 0, y: 0, pointerId: nvPointerIdAll,
+                         flags: .pointerExt)
+        try EventBatchReader.withValidatedWire(b.toWireBytes()) { r in
+            let down = try XCTUnwrap(r.record(at: 0))
+            XCTAssertTrue(down.isPrimary && !down.isRawPointer, "a targeted event never carries RAW_POINTER")
+            XCTAssertEqual(down.node, 5)
+            XCTAssertEqual(down.pointerType, UInt8(nvPointerTypeTouch))
+            let move = try XCTUnwrap(r.record(at: 1))
+            XCTAssertTrue(move.isRawPointer && !move.isPrimary)
+            XCTAssertEqual(move.node, 0)
+            XCTAssertEqual(r.bytes(at: 1).count, Int(nvPointerExtSize))
+            XCTAssertEqual(r.pointerExt(at: 1), PointerExt(pressure: 1, tiltX: 30, twist: 90, width: 4, height: 6))
+            let cancel = try XCTUnwrap(r.record(at: 2))
+            XCTAssertEqual(cancel.pointerId, nvPointerIdAll)
+            XCTAssertFalse(cancel.flags.contains(.pointerExt))
+            XCTAssertNil(r.pointerExt(at: 2))
         }
     }
 

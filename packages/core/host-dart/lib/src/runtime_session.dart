@@ -132,7 +132,8 @@ final class RuntimeSession {
   static final int _atSurfaceToken = _atTickOutcome + _align8(ffi.sizeOf<NvTickOutcome>());
   static final int _atMemoryTrimReport = _atSurfaceToken + _align8(ffi.sizeOf<NvSurfaceToken>());
   static final int _atU64 = _atMemoryTrimReport + _align8(ffi.sizeOf<NvMemoryTrimReport>());
-  static final int _atF32 = _atU64 + 8;
+  static final int _atGesture = _atU64 + 8;
+  static final int _atF32 = _atGesture + _align8(ffi.sizeOf<NvGestureSettings>());
   static final int _atU32 = _atF32 + 8;
   static final int _scratchBytes = _atU32 + 8;
 
@@ -148,6 +149,7 @@ final class RuntimeSession {
   late final ffi.Pointer<NvSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
   late final ffi.Pointer<NvMemoryTrimReport> _memoryTrimReport = (_scratch + _atMemoryTrimReport).cast();
   late final ffi.Pointer<ffi.Uint64> _outU64 = (_scratch + _atU64).cast();
+  late final ffi.Pointer<NvGestureSettings> _gesture = (_scratch + _atGesture).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
   late final ffi.Pointer<ffi.Uint32> _outU32 = (_scratch + _atU32).cast();
   final NativeBlock _bytes = NativeBlock();
@@ -192,6 +194,31 @@ final class RuntimeSession {
 
   void setViewport(double width, double height, double scaleFactor) =>
       api.check(api.setViewport(_live, width, height, scaleFactor), 'set_viewport');
+
+  /// Installs the OS gesture settings (`set_gesture_settings`); a `0` keeps the
+  /// `NvGesturePolicy` default and `maxPointers` is clamped to `NvGesturePolicy.maxActivePointers`.
+  /// Call once and again whenever the OS value changes; [resetGestureSettings] restores defaults.
+  void setGestureSettings({
+    double touchSlopDp = 0,
+    double mouseDragSlopPx = 0,
+    int longPressMs = 0,
+    int doubleTapMs = 0,
+    double minFlingDpS = 0,
+    int maxPointers = 0,
+  }) {
+    _gesture.ref
+      ..touchSlopDp = touchSlopDp
+      ..mouseDragSlopPx = mouseDragSlopPx
+      ..longPressMs = longPressMs
+      ..doubleTapMs = doubleTapMs
+      ..minFlingDpS = minFlingDpS
+      ..maxPointers = maxPointers;
+    api.check(api.setGestureSettings(_live, _gesture), 'set_gesture_settings');
+  }
+
+  /// Restores every `NvGesturePolicy` default.
+  void resetGestureSettings() =>
+      api.check(api.setGestureSettings(_live, ffi.nullptr), 'set_gesture_settings');
 
   /// Attaches the module behind [getInterface] (a `nv_get_interface` symbol); replaces any app.
   void attachApp(ffi.Pointer<ffi.NativeFunction<NvGetInterfaceNative>> getInterface, {ffi.DynamicLibrary? keepAlive}) {
@@ -423,16 +450,16 @@ final class RuntimeSession {
 
   /// Dispatches [events] via `dispatch_events_ex`, returning `(changed, disposition)` where
   /// `disposition` is one of `nvInputDisposition*`.
-  ({bool changed, int disposition}) dispatchEventsEx(List<RuntimeEvent> events) {
+  ({bool changed, int disposition, int pointerOutcome}) dispatchEventsEx(List<RuntimeEvent> events) {
     final handle = _live;
     if (events.isEmpty) {
-      return (changed: false, disposition: nvInputDispositionPassThrough);
+      return (changed: false, disposition: nvInputDispositionPassThrough, pointerOutcome: 0);
     }
     return _dispatchBatchEx(handle, EventBatch.encode(events, defaultSurfaceId: surfaceId));
   }
 
   /// Dispatches an already-encoded [EventBatch] directly across `dispatch_events_ex`.
-  ({bool changed, int disposition}) dispatchEventBatchEx(EventBatch batch) =>
+  ({bool changed, int disposition, int pointerOutcome}) dispatchEventBatchEx(EventBatch batch) =>
       _dispatchBatchEx(_live, batch);
 
   void _stageBatch(EventBatch batch) {
@@ -458,13 +485,18 @@ final class RuntimeSession {
     return _outU32.value != 0;
   }
 
-  ({bool changed, int disposition}) _dispatchBatchEx(NvRuntimeHandle handle, EventBatch batch) {
+  ({bool changed, int disposition, int pointerOutcome}) _dispatchBatchEx(NvRuntimeHandle handle, EventBatch batch) {
     if (batch.eventCount == 0) {
-      return (changed: false, disposition: nvInputDispositionPassThrough);
+      return (changed: false, disposition: nvInputDispositionPassThrough, pointerOutcome: 0);
     }
     _stageBatch(batch);
     api.check(api.dispatchEventsEx(handle, _batch.ref, _outU32, _outU32 + 1), 'dispatch_events_ex');
-    return (changed: _outU32[0] != 0, disposition: _outU32[1]);
+    final word = _outU32[1];
+    return (
+      changed: _outU32[0] != 0,
+      disposition: word & nvInputDispositionMask,
+      pointerOutcome: word & ~nvInputDispositionMask,
+    );
   }
 
   /// Raw `NodeId` of the deepest event target under `(x, y)`, or `null`.

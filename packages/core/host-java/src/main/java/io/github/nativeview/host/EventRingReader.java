@@ -196,7 +196,17 @@ public final class EventRingReader {
 
     /** Pointer device kind ({@code 0=mouse, 1=pen, 2=touch}) packed into {@code payload[3]} bits 16..23. */
     public int pointerType(int i) {
-        return (payloadU32(i, 3) >>> 16) & 0xFF;
+        return (payloadU32(i, 3) >>> NvAbi.POINTER_TYPE_SHIFT) & 0xFF;
+    }
+
+    /** W3C {@code isPrimary} ({@code payload[3]} bit 24). */
+    public boolean isPrimary(int i) {
+        return (payloadU32(i, 3) & NvAbi.POINTER_PRIMARY_BIT) != 0;
+    }
+
+    /** An untargeted host pointer sample the core resolves ({@code RAW_POINTER}). */
+    public boolean isRawPointer(int i) {
+        return (flags(i) & NvAbi.EVENT_FLAG_RAW_POINTER) != 0;
     }
 
     public int bytesOffset(int i) {

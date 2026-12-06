@@ -76,7 +76,8 @@ final class RuntimeApi {
         directAsyncDone = vtable.ref.directAsyncDone.asFunction(),
         directEventEmit = vtable.ref.directEventEmit.asFunction(),
         directSurfaceToken = vtable.ref.directSurfaceToken.asFunction(),
-        notifyMemoryPressure = vtable.ref.notifyMemoryPressure.asFunction();
+        notifyMemoryPressure = vtable.ref.notifyMemoryPressure.asFunction(),
+        setGestureSettings = vtable.ref.setGestureSettings.asFunction();
 
   /// Resolves `nv_runtime_get_interface` from [library] and validates the returned vtable.
   ///
@@ -174,6 +175,7 @@ final class RuntimeApi {
   final NvRuntimeDirectEventEmitDart directEventEmit;
   final NvRuntimeDirectSurfaceTokenDart directSurfaceToken;
   final NvRuntimeNotifyMemoryPressureDart notifyMemoryPressure;
+  final NvRuntimeSetGestureSettingsDart setGestureSettings;
 
   /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
   NvDirectEventSink get directEventSink => ffi.Struct.create<NvDirectEventSink>()
