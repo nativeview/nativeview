@@ -48,6 +48,10 @@ enum Cmd {
     Wasip2E2e { component: PathBuf },
     /// The workspace packages a change to FILES affects: `ALL`, or `<package>\t<doctests 0|1>` lines.
     Affected {
+        /// Revision the Cargo files are compared with (default `$LAND_BASE`, else the merge base
+        /// with the `.pi/land.json` target).
+        #[arg(long)]
+        base: Option<String>,
         #[arg(required = true)]
         files: Vec<String>,
     },
@@ -308,8 +312,8 @@ fn run(cmd: Cmd) -> Res<()> {
         Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
         Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
         Cmd::LockFd { fd } => check(dev::lock_fd(fd)),
-        Cmd::Affected { files } => {
-            print!("{}", dev::affected::report(&nativeview_repo_tools::util::repo_root()?, &files)?);
+        Cmd::Affected { base, files } => {
+            print!("{}", dev::affected::report(&nativeview_repo_tools::util::repo_root()?, &files, base.as_deref())?);
             Ok(())
         }
         Cmd::Json(Json::Get { pointer }) => {

@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::Command;
 
-use super::{affected, normpath, Workspace};
+use super::cargo::{changed_lock_packages, delta, member_delta, root_delta, CargoDelta};
+use super::{affected, external_key, normpath, CargoFile, Workspace};
 
 const DIRS: [(&str, &str); 6] = [
     ("crates/core", "core"),
@@ -15,11 +18,11 @@ fn ws(sources: &[(&str, &str)]) -> Workspace {
     let mut ws = Workspace::default();
     for (dir, name) in DIRS {
         ws.dirs.insert(dir.into(), name.into());
-        ws.deps.insert(name.into(), Default::default());
+        ws.keys.entry(name.into()).or_default().insert(name.into());
         ws.doctests.insert(name.into(), name != "app");
     }
-    ws.deps.insert("ui".into(), ["core".to_string()].into());
-    ws.deps.insert("app".into(), ["ui".to_string()].into());
+    ws.add_edge("ui", "core", false);
+    ws.add_edge("app", "ui", false);
     let pkg_dir: BTreeMap<&str, &str> = DIRS.iter().map(|(d, n)| (*n, *d)).collect();
     for (path, text) in sources {
         let name = ws.owner(path).expect("owner").to_string();
@@ -30,9 +33,51 @@ fn ws(sources: &[(&str, &str)]) -> Workspace {
 }
 
 fn run(files: &[&str], sources: &[(&str, &str)]) -> Option<Vec<String>> {
-    let files: Vec<String> = files.iter().map(|f| (*f).to_string()).collect();
-    affected(&files, &ws(sources))
+    run_with(files, &ws(sources), &CargoDelta::default())
 }
+
+fn run_with(files: &[&str], ws: &Workspace, cargo: &CargoDelta) -> Option<Vec<String>> {
+    let files: Vec<String> = files.iter().map(|f| (*f).to_string()).collect();
+    affected(&files, ws, cargo)
+}
+
+const REG: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// [`ws`] plus external crates: `core` uses `serde 1.0.1` (normal, through `serde_core`), `tool`
+/// dev-depends on `criterion`, `gen` builds with `cc`, and `tool` dev-depends on `core`.
+fn ws_with_externals() -> Workspace {
+    let mut w = ws(&[]);
+    let serde = external_key("serde", "1.0.1", REG);
+    let serde_core = external_key("serde_core", "1.0.1", REG);
+    for (from, to, dev) in [
+        ("core", serde.as_str(), false),
+        (serde.as_str(), serde_core.as_str(), false),
+        ("tool", "criterion 0.8.0 r", true),
+        ("gen", "cc 1.2.0 r", false),
+        ("tool", "core", true),
+    ] {
+        w.add_edge(from, to, dev);
+    }
+    for key in [&serde, &serde_core] {
+        w.keys.entry(key.split(' ').next().unwrap_or_default().into()).or_default().insert(key.clone());
+    }
+    w
+}
+
+fn lock(entries: &[(&str, &str, &str, &[&str])]) -> String {
+    let mut out = String::from("version = 4\n");
+    for (name, version, source, deps) in entries {
+        out += &format!("\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\n");
+        if !source.is_empty() {
+            out += &format!("source = \"{source}\"\nchecksum = \"{name}{version}\"\n");
+        }
+        let deps: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+        out += &format!("dependencies = [{}]\n", deps.join(", "));
+    }
+    out
+}
+
+const MEMBER: &str = "[package]\nname = \"ui\"\nversion = \"0.1.0\"\n\n[dependencies]\ncore = { path = \"../core\" }\n\n[dev-dependencies]\ntempfile = \"3\"\n";
 
 fn some(names: &[&str]) -> Option<Vec<String>> {
     Some(names.iter().map(|n| (*n).to_string()).collect())
@@ -51,11 +96,142 @@ fn deepest_package_owns_a_file() {
 }
 
 #[test]
-fn any_manifest_or_lock_change_selects_all() {
-    // Feature unification: a dependency's manifest can change how unrelated packages build.
-    for f in ["crates/tool/Cargo.toml", "Cargo.lock", "Cargo.toml"] {
+fn cargo_files_are_the_lock_the_root_and_member_manifests() {
+    let w = ws(&[]);
+    assert_eq!(w.cargo_file("Cargo.lock"), Some(CargoFile::Lock));
+    assert_eq!(w.cargo_file("Cargo.toml"), Some(CargoFile::Root));
+    assert_eq!(w.cargo_file("crates/ui/Cargo.toml"), Some(CargoFile::Member("ui".into())));
+    // A fixture manifest inside a member is an ordinary file of that member.
+    assert_eq!(w.cargo_file("crates/ui/tests/fixture/Cargo.toml"), None);
+    assert_eq!(run(&["crates/ui/tests/fixture/Cargo.toml"], &[]), some(&["app", "ui"]));
+}
+
+#[test]
+fn workspace_wide_settings_select_all() {
+    for f in ["rust-toolchain.toml", ".cargo/config.toml", "clippy.toml"] {
         assert_eq!(run(&[f], &[]), None, "{f}");
     }
+    let all = CargoDelta { all: true, ..CargoDelta::default() };
+    assert_eq!(run_with(&["Cargo.toml"], &ws(&[]), &all), None);
+}
+
+#[test]
+fn dev_dependency_change_selects_only_the_owner() {
+    let mut d = CargoDelta::default();
+    let dev_only = MEMBER.replace("tempfile = \"3\"", "tempfile = \"3\"\ncriterion = \"0.8\"");
+    member_delta("ui", Some(MEMBER), Some(&dev_only), &mut d).expect("delta");
+    assert_eq!((d.dirty_members.len(), d.test_members.len()), (0, 1));
+    // The lock gains criterion, which only `tool` (dev) already used: `tool`'s tests rebuild.
+    d.changed_packages.insert(("criterion".into(), "0.8.0".into(), "r".into()));
+    assert_eq!(run_with(&["crates/ui/Cargo.toml", "Cargo.lock"], &ws_with_externals(), &d), some(&["tool", "ui"]));
+    // `target.<cfg>.dev-dependencies` and test targets are test-only too.
+    let mut d = CargoDelta::default();
+    let target_dev = format!("{MEMBER}\n[target.'cfg(unix)'.dev-dependencies]\nlibc = \"0.2\"\n\n[[test]]\nname = \"t\"\n");
+    member_delta("ui", Some(MEMBER), Some(&target_dev), &mut d).expect("delta");
+    assert_eq!(d, CargoDelta { test_members: ["ui".to_string()].into(), ..CargoDelta::default() });
+}
+
+#[test]
+fn normal_dependency_on_a_leaf_selects_the_leaf_and_its_dependents() {
+    let mut d = CargoDelta::default();
+    let added = MEMBER.replace("[dependencies]\n", "[dependencies]\nitoa = \"1\"\n");
+    member_delta("ui", Some(MEMBER), Some(&added), &mut d).expect("delta");
+    let base = lock(&[("ui", "0.1.0", "", &["core"])]);
+    let head = lock(&[("ui", "0.1.0", "", &["core", "itoa"]), ("itoa", "1.0.0", REG, &[])]);
+    d.changed_packages = changed_lock_packages(&base, &head).expect("lock");
+    assert_eq!(d.changed_packages, [("itoa".to_string(), "1.0.0".to_string(), REG.to_string())].into());
+    // `itoa` is new: nothing else reaches it; `ui` changed, so `app` (normal) rebuilds.
+    assert_eq!(run_with(&["crates/ui/Cargo.toml", "Cargo.lock"], &ws_with_externals(), &d), some(&["app", "ui"]));
+    // A feature or package-field change is a library change too.
+    let mut d = CargoDelta::default();
+    member_delta("ui", Some(MEMBER), Some(&format!("{MEMBER}\n[features]\nfast = []\n")), &mut d).expect("delta");
+    assert_eq!(d.dirty_members, ["ui".to_string()].into());
+}
+
+#[test]
+fn version_bump_of_a_shared_crate_selects_everything_reaching_it() {
+    let base = lock(&[("serde", "1.0.1", REG, &["serde_core"]), ("serde_core", "1.0.1", REG, &[]), ("cc", "1.2.0", REG, &[])]);
+    let head = lock(&[("serde", "1.0.1", REG, &["serde_core"]), ("serde_core", "1.0.2", REG, &[]), ("cc", "1.2.0", REG, &[])]);
+    let changed = changed_lock_packages(&base, &head).expect("lock");
+    assert_eq!(changed, [("serde_core".to_string(), "1.0.2".to_string(), REG.to_string())].into());
+    // The graph is the worktree's: `serde 1.0.1` now resolves to `serde_core 1.0.2`.
+    let mut w = ws_with_externals();
+    w.add_edge(&external_key("serde", "1.0.1", REG), &external_key("serde_core", "1.0.2", REG), false);
+    let d = CargoDelta { changed_packages: changed, ..CargoDelta::default() };
+    // serde_core -> serde -> core -> ui -> app (normal); `tool` dev-depends on `core`: tests only.
+    assert_eq!(run_with(&["Cargo.lock"], &w, &d), some(&["app", "core", "tool", "ui"]));
+    // Unchanged lock: nothing.
+    assert_eq!(changed_lock_packages(&base, &base).expect("lock").len(), 0);
+}
+
+#[test]
+fn dev_edges_do_not_propagate() {
+    // `tool` dev-depends on `core`; a package depending on `tool` does not see `core`.
+    let mut w = ws_with_externals();
+    w.dirs.insert("crates/cli".into(), "cli".into());
+    w.add_edge("cli", "tool", false);
+    let none = CargoDelta::default();
+    assert_eq!(run_with(&["crates/core/src/lib.rs"], &w, &none), some(&["app", "core", "tool", "ui"]));
+    assert_eq!(run_with(&["crates/tool/src/lib.rs"], &w, &none), some(&["cli", "tool"]));
+    // An edge declared both normal and dev is normal.
+    w.add_edge("cli", "core", true);
+    w.add_edge("cli", "core", false);
+    assert_eq!(w.rdeps["core"]["cli"], false);
+}
+
+#[test]
+fn root_manifest_changes() {
+    let base = "[workspace]\nmembers = [\"crates/*\"]\n\n[workspace.dependencies]\nserde = \"1\"\ncc = \"1\"\nfoo = { package = \"bar\", version = \"1\" }\n\n[profile.dev]\nopt-level = 0\n";
+    let mut d = CargoDelta::default();
+    root_delta(Some(base), Some(&base.replace("opt-level = 0", "opt-level = 1")), &mut d).expect("profile");
+    assert!(d.all, "[profile] is workspace-wide");
+    let mut d = CargoDelta::default();
+    let bumped = base.replace("serde = \"1\"", "serde = { version = \"1\", features = [\"derive\"] }").replace("bar\", version = \"1\"", "bar\", version = \"2\"");
+    root_delta(Some(base), Some(&bumped), &mut d).expect("deps");
+    assert!(!d.all);
+    assert_eq!(d.changed_names, ["bar".to_string(), "serde".to_string()].into());
+    // A changed workspace dependency selects every package of that name and what reaches it.
+    assert_eq!(run_with(&["Cargo.toml"], &ws_with_externals(), &d), some(&["app", "core", "tool", "ui"]));
+    let mut d = CargoDelta::default();
+    root_delta(Some(base), Some(&base.replace("crates/*", "crates/*\", \"tools/*")), &mut d).expect("members");
+    assert_eq!(d, CargoDelta::default(), "new members bring their own files");
+    let mut d = CargoDelta::default();
+    root_delta(None, Some(base), &mut d).expect("new root");
+    assert!(d.all);
+}
+
+/// `delta` against a real git base: the root, a member and the lock compared with `HEAD`.
+#[test]
+fn delta_compares_the_worktree_with_the_base_revision() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let sh = |args: &[&str]| {
+        let ok = Command::new("git").arg("-C").arg(root).args(args).output().expect("git").status.success();
+        assert!(ok, "git {args:?}");
+    };
+    let put = |path: &str, text: &str| {
+        let p = root.join(path);
+        std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+        std::fs::write(p, text).expect("write");
+    };
+    put("Cargo.toml", "[workspace]\nmembers = [\"crates/ui\"]\n");
+    put("crates/ui/Cargo.toml", MEMBER);
+    put("Cargo.lock", &lock(&[("ui", "0.1.0", "", &["core"])]));
+    sh(&["init", "-q"]);
+    sh(&["add", "."]);
+    sh(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]);
+    put("crates/ui/Cargo.toml", &MEMBER.replace("tempfile = \"3\"", "tempfile = \"3\"\nitoa = \"1\""));
+    put("Cargo.lock", &lock(&[("ui", "0.1.0", "", &["core", "itoa"]), ("itoa", "1.0.0", REG, &[])]));
+    let w = ws(&[]);
+    let files: Vec<String> = ["Cargo.lock", "crates/ui/Cargo.toml", "crates/ui/src/lib.rs"].map(String::from).to_vec();
+    let d = delta(Path::new(root), &files, &w, Some("HEAD")).expect("delta");
+    assert!(!d.all);
+    assert_eq!(d.test_members, ["ui".to_string()].into());
+    assert_eq!(d.changed_packages.len(), 1);
+    // An unknown base revision cannot be compared with: all.
+    assert!(delta(Path::new(root), &files, &w, Some("no-such-rev")).expect("delta").all);
+    // No Cargo file in the diff: no base needed.
+    assert_eq!(delta(Path::new(root), &files[2..], &w, None).expect("delta"), CargoDelta::default());
 }
 
 #[test]

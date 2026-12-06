@@ -143,25 +143,47 @@ fn land_rules_only_name_known_suites_and_existing_scripts() {
     assert_eq!(config["full"][0], "./scripts/check-all.sh");
 }
 
-/// `scripts/test-affected.sh ARGS` with a fake `cargo` that prints its arguments (and forwards
+/// `scripts/<script> ARGS` with a fake `cargo` that prints its arguments (and forwards
 /// `cargo metadata`, which `nv-repo affected` reads, to the cargo running this test: `$CARGO`, not
 /// the first `cargo` on PATH, which may be a wrapper's shim that would find the fake again). An
 /// invocation matching one of the `fail` shell `case` patterns (no spaces) on its arguments exits with its code after
 /// printing (nextest: 100 tests failed, 101 the build failed).
 fn test_affected(args: &[&str], fail: &[(&str, u8)]) -> Run {
+    fake_cargo("test-affected.sh", args, fail)
+}
+
+fn fake_cargo(script: &str, args: &[&str], fail: &[(&str, u8)]) -> Run {
     let real = std::env::var("CARGO").expect("cargo sets CARGO for tests");
     let bin = tmp();
     let fails: String = fail.iter().map(|(p, code)| format!("case \"$*\" in {p}) exit {code};; esac\n")).collect();
     put(bin.path(), "cargo", format!("#!/bin/sh\n[ \"$1\" = metadata ] && exec '{real}' \"$@\"\necho \"cargo $*\"\n{fails}"));
     Command::new("chmod").arg("+x").arg(bin.path().join("cargo")).status().expect("chmod");
     let mut cmd = Command::new("bash");
-    cmd.arg(repo_root().join("scripts/test-affected.sh"))
+    cmd.arg(repo_root().join("scripts").join(script))
         .args(args)
         .env("NV_REPO_TOOL", common::NV_REPO)
         // The agent runner (`test_changed`) sets this and would turn "all packages" into a build only.
         .env_remove("LAND_RUNNER")
+        .env_remove("LAND_BASE")
         .env("PATH", format!("{}:{}", bin.path().display(), std::env::var("PATH").unwrap_or_default()));
     run_cmd(cmd, None)
+}
+
+#[test]
+fn cargo_affected_runs_one_subcommand_over_the_affected_packages() {
+    let leaf = ["--files", "packages/modules/svg/skia/src/lib.rs", "--", "clippy", "--locked", "--", "-D", "warnings"];
+    let out = fake_cargo("cargo-affected.sh", &leaf, &[]);
+    assert_eq!(out.code, 0, "{}", out.all());
+    let line = out.stdout.lines().find(|l| l.starts_with("cargo clippy")).expect("clippy line");
+    assert!(line.starts_with("cargo clippy -p ") && line.contains("-p nativeview-svg-skia"), "{line}");
+    assert!(line.ends_with("--locked -- -D warnings") && !line.contains("--workspace"), "{line}");
+    let all = fake_cargo("cargo-affected.sh", &["--files", "rust-toolchain.toml", "--", "check", "--all-targets"], &[]);
+    assert!(all.stdout.contains("cargo check --workspace --all-targets"), "{}", all.all());
+    // A failing cargo fails the script.
+    assert_eq!(fake_cargo("cargo-affected.sh", &["--files", "rust-toolchain.toml", "--", "check"], &[("check*", 101)]).code, 101);
+    for bad in [&["--files", "x"][..], &["--files", "--", "check"], &["--files", "x", "--"], &[]] {
+        assert_eq!(fake_cargo("cargo-affected.sh", bad, &[]).code, 2, "{bad:?}");
+    }
 }
 
 #[test]
@@ -178,7 +200,12 @@ fn affected_lists_owners_dependents_and_readers_of_the_real_workspace() {
     assert!(names.contains("nativeview-arch-invariants"), "computed-path readers are always selected: {}", out.stdout);
     assert!(!names.contains("nativeview-abi"), "dependencies of the owner are not affected: {}", out.stdout);
     assert!(out.stdout.lines().all(|l| l.ends_with("\t0") || l.ends_with("\t1")), "{}", out.stdout);
-    assert_eq!(common::nv_repo(&["affected", "Cargo.lock"], None).stdout, "ALL\n");
+    // A workspace-wide setting selects everything; an unchanged lock selects only its readers.
+    assert_eq!(common::nv_repo(&["affected", "rust-toolchain.toml"], None).stdout, "ALL\n");
+    let lock = common::nv_repo(&["affected", "--base", "HEAD", "Cargo.lock"], None);
+    assert_eq!(lock.code, 0, "{}", lock.stderr);
+    assert!(!lock.stdout.contains("nativeview-svg-skia"), "{}", lock.stdout);
+    assert_eq!(common::nv_repo(&["affected", "--base", "no-such-rev", "Cargo.lock"], None).stdout, "ALL\n");
     assert_ne!(common::nv_repo(&["affected"], None).code, 0, "at least one file is required");
 }
 
@@ -191,7 +218,7 @@ fn test_affected_runs_nextest_and_doctests_for_the_affected_packages() {
     let nextest = out.stdout.lines().find(|l| l.starts_with("cargo nextest run")).expect("nextest line");
     assert!(nextest.contains("package(=nativeview-svg-skia)"), "{nextest}");
     assert!(!nextest.contains("package(=nativeview-arch-invariants)"), "arch invariants run in their own rule: {nextest}");
-    let all = test_affected(&["--files", "Cargo.lock"], &[]);
+    let all = test_affected(&["--files", "rust-toolchain.toml"], &[]);
     assert!(all.stdout.contains("workspace tests: all packages"), "{}", all.all());
     assert!(all.stdout.contains("cargo nextest run --locked --workspace --exclude nativeview-arch-invariants"), "{}", all.stdout);
     for bad in [&["--files"][..], &["--diff", "a", "b"], &["--all", "x"], &[]] {
@@ -221,7 +248,7 @@ fn test_affected_runs_every_stage_and_retries_a_broken_workspace_build_with_the_
     assert_eq!(lone.code, 1, "{}", lone.all());
     assert!(lone.stderr.contains("1 failed stage(s)") && lone.stderr.contains("affected doctests"), "{}", lone.stderr);
     // ALL under test_changed: a failed cdylib build does not skip the test build.
-    let all = test_affected(&["--files", "Cargo.lock"], &[("build*", 101)]);
+    let all = test_affected(&["--files", "rust-toolchain.toml"], &[("build*", 101)]);
     assert_eq!(all.code, 1, "{}", all.all());
     assert!(all.stdout.contains("cargo nextest run --locked --workspace"), "{}", all.stdout);
 }

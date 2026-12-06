@@ -2,13 +2,19 @@
 //!
 //! [`affected`] returns `None` (test every package) when:
 //! - no file is given;
-//! - a manifest or lock file changed (`Cargo.toml` / `Cargo.lock` anywhere: feature unification
-//!   can change any package's build);
-//! - a changed file lies outside every workspace package and no package declares reading it.
+//! - a workspace-wide Cargo setting changed, or a lock / manifest changed and the base revision is
+//!   unknown ([`cargo`]);
+//! - a changed file lies outside every workspace package and no package declares reading it
+//!   (`rust-toolchain.toml`, `.cargo/config.toml`, `clippy.toml`, …).
 //!
-//! Otherwise the sorted affected packages:
-//! - packages owning a changed file, plus everything that depends on them (normal, dev and build
-//!   edges, transitively);
+//! Otherwise the sorted affected packages. A *dirty* package is one whose library changed; the
+//! packages depending on it through normal or build edges are dirty too (transitively, through
+//! external crates as well), and a package dev-depending on a dirty one is affected (its tests)
+//! without becoming dirty itself. Dirty are:
+//! - packages owning a changed file;
+//! - what the lock and manifest changes name ([`cargo::CargoDelta`]): changed external packages,
+//!   members whose manifest changed outside their test-only tables (a change confined to
+//!   `dev-dependencies` / test targets affects that member alone);
 //! - packages whose Rust sources read a changed file outside their own directory: a relative
 //!   literal (`include_str!("../../x")`, `"../fixtures"`, `rerun-if-changed=../x`) resolved
 //!   against the source file (`include_*!`) or the manifest dir (runtime reads, build scripts),
@@ -27,7 +33,9 @@ use serde_json::Value;
 
 use crate::util::{fail, git, io, rel_posix, Res};
 
-const MANIFESTS: [&str; 2] = ["Cargo.toml", "Cargo.lock"];
+pub mod cargo;
+
+use cargo::CargoDelta;
 
 /// `"../x"`, `"/../x"` (the tail of `concat!(env!("CARGO_MANIFEST_DIR"), "/../x")`) or
 /// `"cargo:rerun-if-changed=../x"` (relative to the manifest dir), optionally the argument of
@@ -47,8 +55,11 @@ static PATH_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\\{}#?*\s]").e
 pub struct Workspace {
     /// Package dir (repo-relative, `.` for the root) -> name.
     pub dirs: BTreeMap<String, String>,
-    /// Name -> workspace packages it depends on.
-    pub deps: BTreeMap<String, BTreeSet<String>>,
+    /// Package key (a member's name, an external package's [`external_key`]) -> the packages
+    /// depending on it, `true` for a dev-only edge.
+    pub rdeps: BTreeMap<String, BTreeMap<String, bool>>,
+    /// Package name -> its keys (one per resolved version of an external crate).
+    pub keys: BTreeMap<String, BTreeSet<String>>,
     /// Name -> has a lib target with doctests.
     pub doctests: BTreeMap<String, bool>,
     /// Name -> repo-relative paths it reads outside its dir.
@@ -71,6 +82,11 @@ pub fn normpath(path: &str) -> String {
     if out.is_empty() { ".".into() } else { out.join("/") }
 }
 
+/// The graph key of an external package, as the lock names it.
+pub fn external_key(name: &str, version: &str, source: &str) -> String {
+    format!("{name} {version} {source}")
+}
+
 fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(p, _)| p)
 }
@@ -85,6 +101,12 @@ pub fn under(path: &str, prefix: &str) -> bool {
 }
 
 impl Workspace {
+    /// Records that `from` depends on `to`; an edge is dev-only when every declaration of it is.
+    pub fn add_edge(&mut self, from: &str, to: &str, dev_only: bool) {
+        let edge = self.rdeps.entry(to.into()).or_default().entry(from.into()).or_insert(dev_only);
+        *edge &= dev_only;
+    }
+
     /// The package whose directory most deeply contains `path`.
     pub fn owner(&self, path: &str) -> Option<&str> {
         let mut p = parent(path);
@@ -121,20 +143,29 @@ impl Workspace {
         let root = Path::new(meta["workspace_root"].as_str().unwrap_or(""));
         let members: BTreeSet<&str> =
             meta["workspace_members"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        let pkgs: BTreeMap<&str, &Value> = meta["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| Some((p["id"].as_str()?, p)))
-            .filter(|(id, _)| members.contains(id))
-            .collect();
+        let all: BTreeMap<&str, &Value> =
+            meta["packages"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str()?, p))).collect();
         let name = |p: &Value| p["name"].as_str().unwrap_or("").to_string();
+        // Members by name, external packages by `name version source` (what the lock records).
+        let key: BTreeMap<&str, String> = all
+            .iter()
+            .map(|(id, p)| {
+                let k = if members.contains(id) {
+                    name(p)
+                } else {
+                    external_key(&name(p), p["version"].as_str().unwrap_or(""), p["source"].as_str().unwrap_or(""))
+                };
+                (*id, k)
+            })
+            .collect();
         let mut ws = Workspace::default();
-        for p in pkgs.values() {
+        for (id, k) in &key {
+            ws.keys.entry(name(all[id])).or_default().insert(k.clone());
+        }
+        for p in all.iter().filter(|(id, _)| members.contains(*id)).map(|(_, p)| *p) {
             let manifest = Path::new(p["manifest_path"].as_str().unwrap_or(""));
             let dir = rel_posix(manifest.parent().unwrap_or(root), root);
             ws.dirs.insert(if dir.is_empty() { ".".into() } else { dir }, name(p));
-            ws.deps.insert(name(p), BTreeSet::new());
             let doctest = p["targets"].as_array().into_iter().flatten().any(|t| {
                 t["doctest"].as_bool() == Some(true)
                     && t["kind"].as_array().into_iter().flatten().any(|k| matches!(k.as_str(), Some("lib" | "rlib" | "proc-macro")))
@@ -142,9 +173,12 @@ impl Workspace {
             ws.doctests.insert(name(p), doctest);
         }
         for node in meta["resolve"]["nodes"].as_array().into_iter().flatten() {
-            let Some(p) = node["id"].as_str().and_then(|id| pkgs.get(id)) else { continue };
-            let deps = node["dependencies"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            ws.deps.insert(name(p), deps.filter_map(|d| pkgs.get(d)).map(|d| name(d)).collect());
+            let Some(from) = node["id"].as_str().and_then(|id| key.get(id)) else { continue };
+            for dep in node["deps"].as_array().into_iter().flatten() {
+                let Some(to) = dep["pkg"].as_str().and_then(|id| key.get(id)) else { continue };
+                let dev_only = dep["dep_kinds"].as_array().into_iter().flatten().all(|k| k["kind"].as_str() == Some("dev"));
+                ws.add_edge(from, to, dev_only);
+            }
         }
         ws
     }
@@ -179,47 +213,78 @@ impl Workspace {
     }
 }
 
-/// See the module docs.
-pub fn affected(files: &[String], ws: &Workspace) -> Option<Vec<String>> {
-    if files.is_empty() || files.iter().any(|f| MANIFESTS.contains(&f.rsplit('/').next().unwrap_or(""))) {
+/// What a Cargo file of the diff is to [`cargo::CargoDelta`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CargoFile {
+    Lock,
+    Root,
+    Member(String),
+}
+
+impl Workspace {
+    /// `Cargo.lock`, the root `Cargo.toml`, or a member's own `Cargo.toml` (any other manifest,
+    /// a fixture or template, is an ordinary file of its owner).
+    pub fn cargo_file(&self, path: &str) -> Option<CargoFile> {
+        match path {
+            "Cargo.lock" => Some(CargoFile::Lock),
+            "Cargo.toml" if !self.dirs.contains_key(".") => Some(CargoFile::Root),
+            _ => {
+                let dir = path.strip_suffix("/Cargo.toml").or((path == "Cargo.toml").then_some("."))?;
+                self.dirs.get(dir).map(|name| CargoFile::Member(name.clone()))
+            }
+        }
+    }
+}
+
+/// See the module docs; `cargo` is what the diff's Cargo files changed.
+pub fn affected(files: &[String], ws: &Workspace, cargo: &CargoDelta) -> Option<Vec<String>> {
+    if files.is_empty() || cargo.all {
         return None;
     }
-    let mut roots = BTreeSet::new();
-    for path in files {
+    let mut dirty: BTreeSet<String> = cargo.dirty_members.clone();
+    dirty.extend(cargo.changed_packages.iter().map(|(n, v, s)| external_key(n, v, s)));
+    for name in &cargo.changed_names {
+        dirty.extend(ws.keys.get(name).into_iter().flatten().cloned());
+    }
+    for path in files.iter().filter(|f| ws.cargo_file(f).is_none()) {
         let readers: BTreeSet<&String> =
             ws.reads.iter().filter(|(_, targets)| targets.iter().any(|t| under(path, t))).map(|(n, _)| n).collect();
         let owner = ws.owner(path);
         if owner.is_none() && readers.is_empty() {
             return None;
         }
-        roots.extend(readers.into_iter().cloned());
-        roots.extend(owner.map(str::to_string));
+        dirty.extend(readers.into_iter().cloned());
+        dirty.extend(owner.map(str::to_string));
     }
-    let mut rdeps: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (name, deps) in &ws.deps {
-        for d in deps {
-            rdeps.entry(d).or_default().push(name);
-        }
-    }
-    let mut seen = roots.clone();
-    let mut stack: Vec<String> = roots.into_iter().collect();
+    let mut stack: Vec<String> = dirty.iter().cloned().collect();
     while let Some(n) = stack.pop() {
-        for r in rdeps.get(n.as_str()).into_iter().flatten() {
-            if seen.insert((*r).to_string()) {
-                stack.push((*r).to_string());
+        for (dependent, dev_only) in ws.rdeps.get(&n).into_iter().flatten() {
+            if !dev_only && dirty.insert(dependent.clone()) {
+                stack.push(dependent.clone());
             }
         }
     }
-    seen.extend(ws.reads_anything.iter().cloned());
-    Some(seen.into_iter().collect())
+    let members: BTreeSet<&String> = ws.dirs.values().collect();
+    let mut out: BTreeSet<String> = cargo.test_members.clone();
+    for key in &dirty {
+        if members.contains(key) {
+            out.insert(key.clone());
+        }
+        let dev_dependents = ws.rdeps.get(key).into_iter().flatten().filter(|(d, dev)| **dev && members.contains(d));
+        out.extend(dev_dependents.map(|(d, _)| d.clone()));
+    }
+    out.extend(ws.reads_anything.iter().cloned());
+    Some(out.into_iter().collect())
 }
 
 /// `ALL`, or one `<package>\t<has doctests 0|1>` line per affected package. `files` may be
-/// repo-relative or absolute.
-pub fn report(root: &Path, files: &[String]) -> Res<String> {
+/// repo-relative or absolute; `base` is the revision the Cargo files are compared with
+/// ([`cargo::base_rev`] when `None`).
+pub fn report(root: &Path, files: &[String], base: Option<&str>) -> Res<String> {
     let ws = Workspace::load(root)?;
     let files: Vec<String> = files.iter().map(|f| rel_posix(Path::new(f), root)).collect();
-    Ok(match affected(&files, &ws) {
+    let delta = cargo::delta(root, &files, &ws, base)?;
+    Ok(match affected(&files, &ws, &delta) {
         None => "ALL\n".into(),
         Some(names) => names.iter().map(|n| format!("{n}\t{}\n", u8::from(ws.doctests.get(n) == Some(&true)))).collect(),
     })

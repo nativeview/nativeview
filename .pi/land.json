@@ -6,7 +6,11 @@
   "timeoutMinutes": 30,
   "rules": [
     { "match": ["**/*.rs", "**/Cargo.toml", "Cargo.lock", ".cargo/**", "rust-toolchain.toml", "clippy.toml"], "run": ["scripts/test-affected.sh --files {files}"] },
-    { "match": ["packages/core/**/*.rs", "packages/core/*/Cargo.toml"], "run": ["cargo check --locked --workspace --all-targets"] },
+    { "match": ["packages/core/**/*.rs"], "run": ["cargo check --locked --workspace --all-targets"] },
+    {
+      "match": ["Cargo.lock", "**/Cargo.toml"],
+      "run": ["scripts/cargo-affected.sh --files {files} -- check --locked --all-targets", "scripts/cargo-affected.sh --files {files} -- clippy --locked --all-targets -- -D warnings"]
+    },
     {
       "match": ["packages/**", "hosts/**", "examples/**", "cxx/**", "lints/**", "scripts/**", "benchmarks/**", "docs/architecture.md", "docs/BACKLOG.md", "docs/progress.json", "README.md", "AGENTS.md"],
       "run": ["cargo nextest run --locked -p nativeview-arch-invariants --no-fail-fast -E 'not binary(module_scaffold_roundtrip)'"]
@@ -74,7 +78,7 @@
     { "match": ["docs/content/**"], "run": ["cargo xtask docs-site check"] }
   ],
   "everything": {
-    "match": ["Cargo.lock", "Cargo.toml", ".cargo/**", "rust-toolchain.toml", "clippy.toml"],
+    "match": [".cargo/**", "rust-toolchain.toml", "clippy.toml"],
     "run": ["cargo clippy --locked --workspace --all-targets -- -D warnings"]
   },
   "full": ["./scripts/check-all.sh"],
