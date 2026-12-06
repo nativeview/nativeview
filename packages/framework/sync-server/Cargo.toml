@@ -55,7 +55,7 @@ criterion = { workspace = true }
 name = "zero_alloc"
 
 [[bench]]
-name = "sync_server_bench"
+name = "perf"
 harness = false
 
 [lints]

@@ -251,7 +251,7 @@ suite_rust_workspace() {
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
   cargo test --locked --workspace --exclude nativeview-arch-invariants
   cargo test --locked -p nativeview-backend-web-runtime --all-features
-  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+  cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
 }
 
 # Criterion runs (bench profile).

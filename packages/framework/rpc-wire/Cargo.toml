@@ -36,11 +36,11 @@ criterion = { workspace = true }
 nativeview-http-hyper = { workspace = true }
 
 [[test]]
-name = "live_rpc_wire_tests"
+name = "live"
 required-features = ["client", "server"]
 
 [[bench]]
-name = "rpc_wire_bench"
+name = "perf"
 harness = false
 required-features = ["client", "server"]
 

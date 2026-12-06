@@ -8,7 +8,7 @@ Developer CLI binary `nv` (`packages/tools/cli`, **Tools layer**) providing `new
 - Declarative `nativeview.toml` schema & platform manifest emitters (`src/manifest/`)
 - Shared Cargo metadata / `AppContext` / `NvSdkRoot` / `sdk-manifest.json` resolver (`src/cargo_env/`) honoring `CARGO_TARGET_DIR` and external app projects
 - Portable cross-platform Rust `nativeview-web-shell` dev WASM builder (`src/web_shell.rs`)
-- Integration tests: `tests/docs_cli_tests.rs`, `tests/pair_live_ws.rs` (workspace architectural invariants live in `packages/tools/arch-invariants`)
+- Integration tests: `tests/docs.rs`, `tests/pair_live_ws.rs` (workspace architectural invariants live in `packages/tools/arch-invariants`)
 
 ```bash
 cargo xtask codegen abi --check

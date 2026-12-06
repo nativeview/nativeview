@@ -20,7 +20,7 @@ js-sys = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "timer_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

@@ -2,7 +2,7 @@ import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-import 'src/test_support.dart';
+import 'src/support.dart';
 
 /// The top-layer policy on a fixture press at [p]: the hit is the deepest node under it (these
 /// fixtures carry no `pointer-events`, `visibility` or transforms; live hosts ask the runtime).

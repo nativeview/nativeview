@@ -1,4 +1,4 @@
-part of 'nv_canvas_view.dart';
+part of 'canvas_view.dart';
 
 /// The canvas's member of Flutter's gesture arena: every contact on the canvas is forwarded to
 /// the core pointer stage as raw samples (hit testing, capture, `:hover` / `:active`, `Press`,

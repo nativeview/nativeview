@@ -7,7 +7,7 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_rpc::{ProcId, ReplyKind, Tag64};
-use nativeview_rpc_wire::wire_codec::{
+use nativeview_rpc_wire::codec::{
     encode_push_invalidate_into, encode_push_subscribe_into, encode_push_sync_into,
     encode_push_unsubscribe_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_reply_into,
     frame_push_payload_into, frame_rpc_payload_into, PushInvalidateView, PushMessageView,

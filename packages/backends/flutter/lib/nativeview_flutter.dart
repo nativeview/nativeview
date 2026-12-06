@@ -15,9 +15,9 @@ export 'package:nativeview_host/nativeview_host.dart';
 export 'package:nativeview_host/nv_host_ffi.dart';
 
 export 'src/canvas_semantics.dart';
-export 'src/nv_canvas_controller.dart';
-export 'src/nv_canvas_view.dart';
-export 'src/nv_paired_surface.dart';
+export 'src/canvas_controller.dart';
+export 'src/canvas_view.dart';
+export 'src/paired_surface.dart';
 export 'src/scene_painter.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';

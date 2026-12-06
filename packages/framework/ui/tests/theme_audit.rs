@@ -1,6 +1,6 @@
 //! Rendered contract: a showcase of every stateful `nativeview-ui` component, mounted in each polarity,
 //! keeps every text run readable (WCAG 1.4.3) and every checked/selected indicator visible
-//! (WCAG 1.4.11). Complements the pure role-pairing matrix in `theme_contrast_tests.rs`.
+//! (WCAG 1.4.11). Complements the pure role-pairing matrix in `theme_contrast.rs`.
 
 mod common;
 

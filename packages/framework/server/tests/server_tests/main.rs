@@ -1,11 +1,11 @@
 //! Shared harness, test procedures, and `CountingAlloc` global allocator for `nativeview-server`
-//! integration tests (split across `csrf_auth_tests` and `dispatch_tests` to stay well under
+//! integration tests (split across `csrf_auth` and `dispatch` to stay well under
 //! the 650-line file cap).
 
-mod cors_regression_tests;
-mod csrf_auth_tests;
-mod dispatch_tests;
-mod raw_rpc_hook_tests;
+mod cors_regression;
+mod csrf_auth;
+mod dispatch;
+mod raw_rpc_hook;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

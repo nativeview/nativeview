@@ -31,7 +31,6 @@ pub use date::{
 #[cfg(feature = "overlays")]
 pub use overlays::{bottom_sheet, bottom_sheet_state, dropdown, sheet};
 #[cfg(feature = "overlays")]
-pub(crate) use overlays::overlay_close;
 pub use feedback::{error_boundary, tooltip};
 #[cfg(feature = "overlays")]
 pub use feedback::{toast, tooltip_state};

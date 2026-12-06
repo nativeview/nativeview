@@ -4,7 +4,7 @@
 //! flutter}`) stay strictly consistent between their manifests (`Package.swift`,
 //! `settings.gradle.kts` + `build.gradle.kts`, `pubspec.yaml`), on-disk module leaf paths, and
 //! component registration / export entrypoints (`NvStandardComponents.swift`,
-//! `NvStandardAndroidComponents.kt`, `nativeview_standard_flutter.dart` + `standard_painters.dart`),
+//! `NvStandardAndroidComponents.kt`, `nativeview_standard_flutter.dart` + `painters.dart`),
 //! and that no unguarded pack directory exists under `packages/packs/`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +29,7 @@ const ANDROID_REG: &str =
 
 const FLUTTER_PUBSPEC: &str = "packages/packs/standard-flutter/pubspec.yaml";
 const FLUTTER_LIB: &str = "packages/packs/standard-flutter/lib/nativeview_standard_flutter.dart";
-const FLUTTER_PAINTERS: &str = "packages/packs/standard-flutter/lib/src/standard_painters.dart";
+const FLUTTER_PAINTERS: &str = "packages/packs/standard-flutter/lib/src/painters.dart";
 
 fn push_sync(out: &mut Vec<Violation>, path: &str, snippet: &str, msg: impl Into<String>) {
     out.push(Violation::new(path, 0, snippet, format!("{} ([INV:pack-manifest-sync])", msg.into())));
@@ -376,7 +376,7 @@ pub fn validate_android_pack(
 }
 
 /// Validates `packages/packs/standard-flutter` (`pubspec.yaml` <-> `nativeview_standard_flutter.dart` +
-/// `standard_painters.dart`).
+/// `painters.dart`).
 pub fn validate_flutter_pack(
     pubspec: &str,
     lib_dart: &str,
@@ -500,11 +500,11 @@ pub fn validate_flutter_pack(
 
     for pkg in &component_pkgs {
         if !imported_painters.contains(*pkg) {
-            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not imported in standard_painters.dart"));
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not imported in painters.dart"));
         }
         let stem = normalize_stem(pkg.strip_prefix("nativeview_").and_then(|s| s.strip_suffix("_flutter")).unwrap_or(pkg));
         if !registered_painters.contains(&stem) {
-            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter in standard_painters.dart"));
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` is not registered as a TablePainter/TableLayerPainter in painters.dart"));
         }
         if let Some(mod_path) = deps.get(*pkg) {
             let lib_prefix = format!("packages/modules/{mod_path}/lib/");
@@ -512,13 +512,13 @@ pub fn validate_flutter_pack(
                 .iter()
                 .any(|p| p.starts_with(&lib_prefix) && p.ends_with("_flutter_overlay.dart"));
             if ships_overlay && !registered_overlays.contains(&stem) {
-                push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` ships a FlutterOverlay under `{lib_prefix}` that is not registered in standard_painters.dart"));
+                push_sync(out, FLUTTER_PAINTERS, pkg, format!("Declared component `{pkg}` ships a FlutterOverlay under `{lib_prefix}` that is not registered in painters.dart"));
             }
         }
     }
     for pkg in &imported_painters {
         if !deps.contains_key(pkg) {
-            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Imported `{pkg}` in standard_painters.dart is missing from pubspec.yaml"));
+            push_sync(out, FLUTTER_PAINTERS, pkg, format!("Imported `{pkg}` in painters.dart is missing from pubspec.yaml"));
         }
     }
     let declared_stems: BTreeSet<String> = component_pkgs

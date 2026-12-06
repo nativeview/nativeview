@@ -8,7 +8,7 @@
 /// static `offsetof` / `__builtin_offsetof` assertions pending migration to `packages/core/abi`.
 pub const RULE_A_LEGACY_FILES: &[&str] = &[
     // Pre-existing ObjC layout parity locks comparing `NvAppleText*` to generated `NvText*`.
-    "packages/backends/apple/Sources/NativeViewAppleCore/nv_apple_text_core.m",
+    "packages/backends/apple/Sources/NativeViewAppleCore/text_core.m",
     // Pre-existing ObjC layout parity locks comparing `NvDmAppleItem` to `NvDmCItemView`.
     "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
     // Pre-existing C layout parity locks comparing `NvDmWinItem` to `NvDmCItemView`.

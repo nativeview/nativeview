@@ -13,7 +13,7 @@ use nativeview_wire::{NvWireRpcHandle, NvWireTransportError};
 use tokio::sync::Notify;
 
 use crate::hub::{TagAuthorizer, TagInvalidationHubConfig, CATCHUP_RING_LEN};
-use crate::wire_codec::{
+use crate::codec::{
     encode_push_invalidate_into, frame_push_payload_into, MAX_PUSH_INVALIDATE_TAGS,
     MAX_PUSH_SYNC_TAGS,
 };

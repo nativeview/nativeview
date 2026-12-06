@@ -1,4 +1,4 @@
-#import "nv_apple_text_core.h"
+#import "nv/apple/text_core.h"
 
 #include <nv/generated/nv_abi.generated.h>
 #include <nv/generated/nv_runtime_abi.generated.h>
@@ -9,7 +9,7 @@
 #include <string.h>
 
 #if !__has_feature(objc_arc)
-#error "nv_apple_text_core.m requires ARC (-fobjc-arc)"
+#error "text_core.m requires ARC (-fobjc-arc)"
 #endif
 
 _Static_assert(sizeof(NvAppleStrSlice) == sizeof(NvStrSlice), "NvAppleStrSlice size");

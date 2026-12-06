@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use nativeview_wire_core::NvWireFrame;
 use tokio::sync::Notify;
 
-use crate::wire_codec::PushInvalidateView;
+use crate::codec::PushInvalidateView;
 
 pub(crate) const PUSH_MAILBOX_CAP: usize = 1024;
 

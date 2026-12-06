@@ -1,5 +1,5 @@
 //! Pure theme → component color pairings. Every `(bg, fg)` a component paints comes from here so
-//! `tests/theme_contrast_tests.rs` can check each variant in every polarity, brand, and accent.
+//! `tests/theme_contrast.rs` can check each variant in every polarity, brand, and accent.
 //!
 //! Rule: a [`Tone`]'s `solid` is only a fill or a non-text indicator; text on it is `on_solid`,
 //! and tone-colored text on a surface is `text`.

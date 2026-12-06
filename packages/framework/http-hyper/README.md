@@ -32,5 +32,5 @@ let _svc = NvHyperService::new(server);
 
 ```bash
 cargo test -p nativeview-http-hyper
-cargo bench -p nativeview-http-hyper --bench http_hyper_bench -- --quick
+cargo bench -p nativeview-http-hyper --bench perf -- --quick
 ```

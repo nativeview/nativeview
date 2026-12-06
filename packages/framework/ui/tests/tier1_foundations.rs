@@ -219,7 +219,7 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
     // Frame 1 immediately renders fallback on BOTH HeadlessBackend and WebBackend.
     assert!(h.maybe_find("healthy-child").is_none());
     assert_eq!(h.text_of("fb-msg"), "checkout cart parse failed");
-    assert!(h.text_of("fb-loc").contains("tier1_foundations_tests.rs:"));
+    assert!(h.text_of("fb-loc").contains("tier1_foundations.rs:"));
     assert_eq!(h.text_of("fb-resets"), "0");
 
     let ssr_err = h.web.render_ssr(h.surface.store()).html;
@@ -237,7 +237,7 @@ fn error_boundary_isolates_result_and_throw_errors_preserves_sibling_and_resets_
         assert!(log[0]
             .source_location
             .as_deref()
-            .is_some_and(|s| s.contains("tier1_foundations_tests.rs:")));
+            .is_some_and(|s| s.contains("tier1_foundations.rs:")));
         assert_eq!(log[0].reset_count, 0);
         assert!(!log[0].is_panic);
     });

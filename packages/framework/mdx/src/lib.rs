@@ -10,7 +10,7 @@ mod directive;
 pub mod frontmatter;
 pub mod highlight;
 pub mod inline;
-mod mdx_tag;
+mod tag;
 mod meta_toml;
 pub mod nav;
 pub mod parser;

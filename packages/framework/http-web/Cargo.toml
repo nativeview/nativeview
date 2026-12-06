@@ -23,7 +23,7 @@ js-sys = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "http_web_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

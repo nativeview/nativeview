@@ -5,7 +5,7 @@ pub mod bottom_sheet;
 pub mod bottom_sheet_state;
 pub mod dialog;
 pub mod dropdown;
-pub(crate) mod overlay_close;
+pub(crate) mod close;
 pub mod sheet;
 
 use std::borrow::Cow;
@@ -27,7 +27,7 @@ pub use self::dialog::{Dialog, Modal};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
-use crate::components::overlay_close::use_close_latch;
+use crate::components::overlays::close::use_close_latch;
 pub use crate::components::tooltip::Tooltip;
 use crate::focus::FocusScope;
 use crate::positioning::{

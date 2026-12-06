@@ -7,7 +7,7 @@ library;
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
-import 'nv_canvas_controller.dart';
+import 'canvas_controller.dart';
 import 'scene_painter.dart' show NvSceneResources;
 import 'scene_style.dart';
 import 'scene_tree.dart';

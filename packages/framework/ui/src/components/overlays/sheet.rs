@@ -17,7 +17,7 @@ use nativeview_view::{
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::components::layout::Separator;
-use crate::components::overlay_close::use_modal_close_latch_with;
+use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::components::overlays::{register_trap_cleanup, TrapCleanupState};
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusTrap, FocusTrapAction,

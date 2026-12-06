@@ -110,7 +110,7 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["SvgTable.key", "SvgTable.picture", "SvgTable.tint", "_painter.paint("],
     },
     Required {
-        file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+        file: "packages/packs/standard-flutter/lib/src/painters.dart",
         tokens: &["NvSvgTablePainter("],
     },
     Required {

@@ -46,7 +46,7 @@ criterion = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [[bench]]
-name = "web_runtime_bench"
+name = "perf"
 harness = false
 
 [lints]

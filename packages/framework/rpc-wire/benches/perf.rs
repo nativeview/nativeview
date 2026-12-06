@@ -1,5 +1,5 @@
 //! Criterion latency benchmarks for `nativeview-rpc-wire`:
-//! - Binary `wire_codec` encode/decode hot paths (`RpcOp::{Call, Reply}`, `PushOp::Invalidate`)
+//! - Binary `codec` encode/decode hot paths (`RpcOp::{Call, Reply}`, `PushOp::Invalidate`)
 //! - `TagInvalidationHub::collect_targets_into` fan-out across 64 subscribed peers
 //! - Live loopback QUIC (`nv-wire-2` dedicated stream 1) and WSS CBOR RPC round-trips
 

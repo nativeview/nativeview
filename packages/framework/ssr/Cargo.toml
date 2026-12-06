@@ -35,7 +35,7 @@ nativeview-tables = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
 [[bench]]
-name = "ssr_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

@@ -1,7 +1,7 @@
 //! Multiplexed binary RPC transport and server-push `Tag64` invalidation hub over `nativeview-wire`.
 //!
 //! Feature split:
-//! - `--no-default-features`: sans-I/O [`wire_codec`] (`wasm32-unknown-unknown` & `wasm32-wasip2` clean).
+//! - `--no-default-features`: sans-I/O [`codec`] (`wasm32-unknown-unknown` & `wasm32-wasip2` clean).
 //! - `client`: [`WireTransport`], [`WireTransportConfig`], and [`attach_query_client`].
 //! - `server`: [`TagInvalidationHub`], [`TagAuthorizer`], and [`WireRpcServer`].
 
@@ -10,8 +10,8 @@
 
 use core::fmt;
 
-pub mod wire_codec;
-mod wire_codec_rpc;
+pub mod codec;
+mod codec_calls;
 
 #[cfg(feature = "client")]
 pub mod client;
@@ -27,7 +27,7 @@ mod hub_index;
 #[cfg(feature = "server")]
 pub mod server;
 
-pub use wire_codec::{
+pub use codec::{
     encode_push_invalidate_into, encode_push_subscribe_into, encode_push_sync_into,
     encode_push_unsubscribe_into, encode_rpc_call_into, encode_rpc_cancel, encode_rpc_cancel_into,
     encode_rpc_reply_into, frame_push_payload_into, frame_rpc_payload_into,

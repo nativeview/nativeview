@@ -157,7 +157,7 @@ fn backend_kind_distinguishes_rust_and_native_backends() {
             ("packages/backends/compose/build.gradle.kts", "plugins { id(\"com.android.library\") }\n"),
             ("packages/backends/compose/src/main/kotlin/NvSurface.kt", "// doc\nfun draw() {}\nfun measure() {}\n"),
             ("packages/backends/compose/src/test/kotlin/NvSurfaceTest.kt", "fun t() {}\n"),
-            ("packages/backends/compose/src/test/resources/export-specs/nv_counter_card.rs", "fn fixture() {}\n"),
+            ("packages/backends/compose/src/test/resources/export-specs/counter_card.rs", "fn fixture() {}\n"),
             ("packages/backends/flutter/pubspec.yaml", "name: nativeview_flutter\n"),
             ("packages/backends/flutter/lib/src/scene.dart", "void paint() {}\n"),
             ("packages/backends/flutter/lib/src/abi.generated.dart", "const int v = 1;\n"),

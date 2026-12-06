@@ -9,7 +9,7 @@ if(NOT TARGET nv_backend_apple)
   set(_nv_apple_core_dir "${CMAKE_CURRENT_SOURCE_DIR}/Sources/NativeViewAppleCore")
 
   set(_nv_apple_sources
-    "${_nv_apple_core_dir}/nv_apple_text_core.m"
+    "${_nv_apple_core_dir}/text_core.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/NvAppleValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NvAppleSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NvAppleTextLayout.mm"

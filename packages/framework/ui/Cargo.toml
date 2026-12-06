@@ -72,98 +72,98 @@ nativeview-backend-skia = { workspace = true }
 accesskit = { workspace = true }
 
 [[test]]
-name = "close_request_tests"
+name = "close_request"
 required-features = ["overlays"]
 
 [[test]]
-name = "core_controls_alloc_tests"
+name = "core_controls_alloc"
 required-features = ["overlays"]
 
 [[test]]
-name = "date_picker_tests"
+name = "date_picker"
 required-features = ["overlays"]
 
 [[test]]
-name = "dynamic_type_reflow_tests"
+name = "dynamic_type_reflow"
 required-features = ["overlays", "motion"]
 
 [[test]]
-name = "m4a_review_fixes_tests"
+name = "m4a_review_fixes"
 required-features = ["overlays", "motion", "web-html"]
 
 [[test]]
-name = "modal_shortcut_barrier_tests"
+name = "modal_shortcut_barrier"
 required-features = ["overlays"]
 
 [[test]]
-name = "overlay_key_parity_tests"
+name = "overlay_key_parity"
 required-features = ["overlays"]
 
 [[test]]
-name = "overlay_native_close_tests"
+name = "overlay_native_close"
 required-features = ["overlays", "web-html"]
 
 [[test]]
-name = "positioning_form_history_tests"
+name = "positioning_form_history"
 required-features = ["overlays"]
 
 [[test]]
-name = "production_controls_tests"
+name = "production_controls"
 required-features = ["overlays", "web-html"]
 
 [[test]]
-name = "select_tooltip_tests"
+name = "select_tooltip"
 required-features = ["overlays"]
 
 [[test]]
-name = "shortcuts_and_focus_tests"
+name = "shortcuts_and_focus"
 required-features = ["overlays"]
 
 [[test]]
-name = "slice2c_regression_tests"
+name = "slice2c_regression"
 required-features = ["overlays", "motion", "virtual-list"]
 
 [[test]]
-name = "spatial_focus_tests"
+name = "spatial_focus"
 required-features = ["spatial-focus"]
 
 [[test]]
-name = "theme_audit_tests"
+name = "theme_audit"
 required-features = ["overlays", "motion"]
 
 [[test]]
-name = "theme_contrast_tests"
+name = "theme_contrast"
 required-features = ["overlays"]
 
 [[test]]
-name = "theme_toast_style_tests"
+name = "theme_toast_style"
 required-features = ["overlays"]
 
 [[test]]
-name = "table_component_tests"
+name = "table_component"
 
 [[test]]
-name = "ui_components_tests"
+name = "components"
 required-features = ["overlays", "virtual-list", "web-html"]
 
 [[test]]
-name = "virtual_list_geometry_tests"
+name = "virtual_list_geometry"
 required-features = ["virtual-list"]
 
 [[test]]
-name = "virtual_list_perf_tests"
+name = "virtual_list_perf"
 required-features = ["virtual-list"]
 
 [[test]]
-name = "virtual_list_prepend_tests"
+name = "virtual_list_prepend"
 required-features = ["virtual-list"]
 
 [[test]]
-name = "wave_s1_native_web_form_tests"
+name = "wave_s1_native_web_form"
 required-features = ["overlays", "motion", "web-html"]
 
 [[bench]]
-name = "virtual_list_bench"
+name = "virtual_list"
 harness = false
 required-features = ["virtual-list"]
 
@@ -171,9 +171,9 @@ required-features = ["virtual-list"]
 workspace = true
 
 [[bench]]
-name = "theme_bench"
+name = "theme"
 harness = false
 
 [[bench]]
-name = "core_controls_bench"
+name = "core_controls"
 harness = false

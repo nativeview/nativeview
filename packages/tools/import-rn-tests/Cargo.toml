@@ -22,7 +22,7 @@ criterion = { workspace = true }
 nativeview-codegen = { workspace = true }
 
 [[bench]]
-name = "import_rn_bench"
+name = "perf"
 harness = false
 
 [lints]

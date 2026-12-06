@@ -1,10 +1,10 @@
 //! Zero-allocation RPC call/reply/cancel views and reusable-buffer encoders backing
-//! [`crate::wire_codec`].
+//! [`crate::codec`].
 
 use nativeview_codec::{write_fixed, ByteReader, ByteSink, ByteWriter, CodecError};
 use nativeview_rpc::{ProcId, ReplyKind, Tag64};
 
-use crate::wire_codec::{
+use crate::codec::{
     RpcOp, TagIter, WireCodecError, MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES,
     MAX_RPC_HEADER_VALUE_BYTES, MAX_RPC_REPLY_TAGS, RPC_CALL_HEADER_SIZE, RPC_CANCEL_SIZE,
     RPC_REPLY_FLAG_HAS_MORE_CHUNKS, RPC_REPLY_FLAG_INVALIDATE_ALL, RPC_REPLY_HEADER_SIZE,

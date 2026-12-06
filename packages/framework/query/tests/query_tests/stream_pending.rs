@@ -17,7 +17,7 @@ use nativeview_rpc::{
     Transport, TransportError,
 };
 
-use crate::ssr_stream_tests::{ErrorMatrixTransport, WakeCount};
+use crate::ssr_stream::{ErrorMatrixTransport, WakeCount};
 use crate::{block_on, DemoErr, GetItem, Item, RenameInput, RenameItem};
 
 /// [`ErrorMatrixTransport`] that counts calls and can be switched to fail with a network error.

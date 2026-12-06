@@ -3,7 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
-import 'src/test_support.dart';
+import 'src/support.dart';
 
 final class _FakeTextureLayerPainter implements NvTableLayerPainter {
   _FakeTextureLayerPainter({this.repaint});

@@ -23,7 +23,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::push_mailbox::PushMailbox;
-use crate::wire_codec::{
+use crate::codec::{
     encode_rpc_call_into, encode_rpc_cancel, frame_rpc_payload_into, RpcReplyView, WireCodecError,
     MAX_RPC_CALL_HEADERS, MAX_RPC_HEADER_NAME_BYTES, MAX_RPC_HEADER_VALUE_BYTES,
 };

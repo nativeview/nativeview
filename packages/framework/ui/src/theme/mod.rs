@@ -4,7 +4,7 @@
 //! time ([`Theme::preset`]): Light / Dark / High-Contrast Light / High-Contrast Dark ×
 //! [`AppBrand::Default`] / [`AppBrand::Docs`] / [`AppBrand::Studio`]. [`ThemeConfig`] follows the
 //! OS [`Appearance`] by default ([`ThemeMode::System`]) and accepts a runtime accent override.
-//! Contrast of every role pair is verified by `tests/theme_contrast_tests.rs` (WCAG 2.1 + APCA).
+//! Contrast of every role pair is verified by `tests/theme_contrast.rs` (WCAG 2.1 + APCA).
 
 mod lch;
 mod presets;

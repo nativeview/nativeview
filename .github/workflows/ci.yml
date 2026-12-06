@@ -90,7 +90,7 @@ jobs:
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
           cargo test --workspace --exclude nativeview-arch-invariants
           cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia --features skia-vulkan -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-vulkan -- -D warnings
@@ -329,7 +329,7 @@ jobs:
           # Also runs every golden suite (see the Linux job).
           cargo test --workspace --exclude nativeview-arch-invariants
           cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia --features skia-metal -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-metal -- -D warnings
@@ -506,7 +506,7 @@ jobs:
           # Also runs every golden suite (see the Linux job).
           cargo test --workspace --exclude nativeview-arch-invariants
           cargo test --locked -p nativeview-backend-web-runtime --all-features
-          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
+          cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
           cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia --features skia-d3d -- -D warnings
           cargo clippy --locked -p nativeview-backend-skia-desktop --features skia-d3d -- -D warnings

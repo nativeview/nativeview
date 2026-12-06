@@ -1,5 +1,5 @@
 //! Zero-allocation guards ([INV:bench-and-alloc-guards]) for the Tier-1 Core Controls hot paths
-//! measured in `benches/core_controls_bench.rs`: slider quantization / pointer mapping / key
+//! measured in `benches/core_controls.rs`: slider quantization / pointer mapping / key
 //! stepping / formatting-free comparisons, Unicode typeahead push + match over a warmed buffer,
 //! radio navigation, the `Select` keyboard map, and the steady-state form sync comparison.
 

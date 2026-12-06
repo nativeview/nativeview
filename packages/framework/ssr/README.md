@@ -43,6 +43,6 @@ let _plan = StreamPlan::default();
 cargo test --locked -p nativeview-ssr
 cargo clippy --locked -p nativeview-ssr --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps -p nativeview-ssr
-cargo bench --locked -p nativeview-ssr --bench ssr_bench -- --quick
+cargo bench --locked -p nativeview-ssr --bench perf -- --quick
 cargo test --locked -p nativeview-arch-invariants
 ```

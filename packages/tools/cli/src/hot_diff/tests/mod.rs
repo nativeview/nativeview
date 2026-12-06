@@ -1,8 +1,8 @@
 //! `hot_diff` tests: shared helpers plus one module per concern.
 
-mod eval_tests;
-mod lexer_tests;
-mod lowering_tests;
+mod eval;
+mod lexer;
+mod lowering;
 
 use super::eval::{EvalError, TypedAttrValue, evaluate};
 use super::lexer::{Lex, tokenize};

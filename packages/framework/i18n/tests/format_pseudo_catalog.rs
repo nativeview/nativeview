@@ -4,7 +4,7 @@
 //!
 //! Exact golden strings are asserted against `BuiltinI18nBackend` explicitly so
 //! these tests never flake across OS ICU data updates; OS-native Apple
-//! `CoreFoundation` ICU coverage lives in `tests/native_backend_tests.rs`.
+//! `CoreFoundation` ICU coverage lives in `tests/native_backend.rs`.
 
 use nativeview_i18n::{
     BuiltinI18nBackend, CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, I18nError,

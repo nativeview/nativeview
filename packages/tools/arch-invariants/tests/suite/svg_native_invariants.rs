@@ -183,7 +183,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
         tokens: &["quadraticBezierTo", "PathFillType.evenOdd"],
     }];
     let call_sites = &[Required {
-        file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+        file: "packages/packs/standard-flutter/lib/src/painters.dart",
         tokens: &["NvSvgTablePainter("],
     }];
     let backend_dirs = vec!["flutter".to_owned(), "skia".to_owned()];
@@ -194,7 +194,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
             "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); p.fillType = PathFillType.evenOdd;".into())
             }
-            "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
+            "packages/packs/standard-flutter/lib/src/painters.dart" => {
                 Some("target.add(NvSvgTablePainter());".into())
             }
             _ => None,
@@ -214,7 +214,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
             "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); // PathFillType.evenOdd\nint scanline = 0;".into())
             }
-            "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
+            "packages/packs/standard-flutter/lib/src/painters.dart" => {
                 Some("target.add(NvSvgTablePainter());".into())
             }
             _ => None,

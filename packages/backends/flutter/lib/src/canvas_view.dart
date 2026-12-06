@@ -11,12 +11,12 @@ import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'canvas_semantics.dart';
-import 'nv_canvas_controller.dart';
+import 'canvas_controller.dart';
 import 'scene_painter.dart';
 import 'scene_tree.dart';
 import 'table_overlay.dart';
 
-part 'nv_canvas_arena.dart';
+part 'canvas_arena.dart';
 
 class NvCanvasView extends StatefulWidget {
   const NvCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false})

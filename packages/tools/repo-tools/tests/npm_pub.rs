@@ -84,7 +84,7 @@ fn kit_repo(root: &Path) {
     for (rel, body) in [
         ("packages/backends/apple/NvUiKitSurfaceView.h", "#pragma once\n"),
         ("packages/backends/apple/NvAppleComponentViewBase.h", "#pragma once\n"),
-        ("packages/backends/apple/Sources/NativeViewAppleCore/nv_apple_text_core.m", "// ok\n"),
+        ("packages/backends/apple/Sources/NativeViewAppleCore/text_core.m", "// ok\n"),
         ("hosts/ios-shell/RCTNvComponentView.h", "#pragma once\n"),
         ("hosts/ios-shell/RCTNvComponentView.mm", "// ok\n"),
         ("packages/core/host-cxx/include/nv/host/api.h", "#pragma once\n"),

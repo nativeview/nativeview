@@ -13,7 +13,7 @@ use nativeview_wire_core::{
     NV_WIRE_HEADER_SIZE, NV_WIRE_TRAILER_SIZE, NV_WIRE_XXH64_SEED,
 };
 
-pub use crate::wire_codec_rpc::{
+pub use crate::codec_calls::{
     encode_rpc_call_into, encode_rpc_cancel, encode_rpc_cancel_into, encode_rpc_reply_into,
     HeaderIter, RpcCallView, RpcMessageView, RpcReplyView,
 };
@@ -77,7 +77,7 @@ pub enum PushOp {
     Invalidate = 4,
 }
 
-/// Errors returned by `wire_codec` encoding and decoding routines.
+/// Errors returned by `codec` encoding and decoding routines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireCodecError {
     Codec(CodecError),

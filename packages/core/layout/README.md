@@ -32,5 +32,5 @@ assert_eq!(layout.name(), "taffy");
 
 ```bash
 cargo test -p nativeview-layout
-cargo bench -p nativeview-bench --bench taffy_hoisted_bench -- --test
+cargo bench -p nativeview-bench --bench taffy_hoisted -- --test
 ```

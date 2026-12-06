@@ -16,7 +16,7 @@ use tokio::task::AbortHandle;
 use crate::hub_index::{
     run_backpressure_flusher, HubShared, HubState, PeerSubState, NONE_IDX,
 };
-use crate::wire_codec::{MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS};
+use crate::codec::{MAX_PUSH_INVALIDATE_TAGS, MAX_PUSH_SYNC_TAGS};
 
 /// Fixed length of the `(server_epoch, seq)` catch-up ring buffer.
 pub const CATCHUP_RING_LEN: usize = 1024;

@@ -24,7 +24,7 @@ wasm-bindgen = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "i18n_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

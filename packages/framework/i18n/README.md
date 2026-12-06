@@ -26,5 +26,5 @@ let _tr = Translator::with_backend(catalog, en, BuiltinI18nBackend);
 
 ```bash
 cargo test --locked -p nativeview-i18n
-cargo bench --locked -p nativeview-i18n --bench i18n_bench -- --quick
+cargo bench --locked -p nativeview-i18n --bench perf -- --quick
 ```

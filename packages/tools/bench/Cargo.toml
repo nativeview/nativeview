@@ -82,35 +82,35 @@ name = "skia_plugins"
 harness = false
 
 [[bench]]
-name = "writer_bench"
+name = "writer"
 harness = false
 
 [[bench]]
-name = "http_wasip2_bench"
+name = "http_wasip2"
 harness = false
 
 [[bench]]
-name = "container_query_bench"
+name = "container_query"
 harness = false
 
 [[bench]]
-name = "layout_incremental_bench"
+name = "layout_incremental"
 harness = false
 
 [[bench]]
-name = "overlay_portal_bench"
+name = "overlay_portal"
 harness = false
 
 [[bench]]
-name = "taffy_hoisted_bench"
+name = "taffy_hoisted"
 harness = false
 
 [[bench]]
-name = "input_dispatch_bench"
+name = "input_dispatch"
 harness = false
 
 [[bench]]
-name = "view_diff_bench"
+name = "view_diff"
 harness = false
 
 [lints]

@@ -277,7 +277,7 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
     let (live_20k, allocs_20k) = measure_boot(&path_20k);
     let _ = std::fs::remove_file(&path_1k);
     let _ = std::fs::remove_file(&path_20k);
-    eprintln!("[frame0_boot_tests] Full Frame-0 boot (read + validate + NV02 decode + Taffy layout) allocs: 1k={allocs_1k}, 20k={allocs_20k}");
+    eprintln!("[frame0_boot] Full Frame-0 boot (read + validate + NV02 decode + Taffy layout) allocs: 1k={allocs_1k}, 20k={allocs_20k}");
 
     assert_eq!(live_1k, 1_001);
     assert_eq!(live_20k, 20_001);

@@ -22,8 +22,8 @@ pub const SPEC_DOCS: &[&str] = &["AGENTS.md", "docs/BACKLOG.md", "docs/architect
 /// Files (or directories, ending in `/`) whose `[INV:...]` tags are synthetic test inputs.
 const NON_GUARD_TEST_PATHS: &[&str] = &[
     "packages/tools/arch-invariants/tests/suite/unit_tests/",
-    "packages/tools/arch-invariants/tests/suite/rpc_server_purity_tests.rs",
-    "packages/tools/arch-invariants/tests/suite/spec_registry_tests.rs",
+    "packages/tools/arch-invariants/tests/suite/rpc_server_purity.rs",
+    "packages/tools/arch-invariants/tests/suite/spec_registry.rs",
     "packages/tools/arch-invariants/src/spec_registry/mod.rs",
     "packages/tools/arch-invariants/src/spec_registry/ast_scan.rs",
 ];

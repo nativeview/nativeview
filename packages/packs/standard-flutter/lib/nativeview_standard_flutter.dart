@@ -28,5 +28,5 @@ export 'src/adapters/haptics_adapter.dart';
 export 'src/adapters/linking_adapter.dart';
 export 'src/adapters/system_env_adapter.dart';
 export 'src/native_os_modules_ffi.dart';
-export 'src/nv_direct_os_modules.dart';
-export 'src/standard_painters.dart';
+export 'src/direct_os_modules.dart';
+export 'src/painters.dart';

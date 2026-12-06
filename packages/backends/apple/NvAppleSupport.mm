@@ -3,7 +3,7 @@
 #import "NvAppleTextLayout.h"
 
 #import <CoreText/CoreText.h>
-#import <nv_apple_text_core.h>
+#import <nv/apple/text_core.h>
 
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>

@@ -24,7 +24,7 @@ web-sys = { workspace = true, features = ["BinaryType", "CloseEvent", "Document"
 criterion = { workspace = true }
 
 [[bench]]
-name = "sync_web_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

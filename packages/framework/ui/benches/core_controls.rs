@@ -5,7 +5,7 @@
 //! - `core_controls/typeahead_match_1k_unicode`: Unicode-folded prefix search over 1k labels.
 //! - `core_controls/radio_nav_1k`: wrapping `radio_nav_index` across 1k options (½ disabled).
 //!
-//! Allocation counts for the same paths are asserted in `tests/core_controls_alloc_tests.rs`.
+//! Allocation counts for the same paths are asserted in `tests/core_controls_alloc.rs`.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}

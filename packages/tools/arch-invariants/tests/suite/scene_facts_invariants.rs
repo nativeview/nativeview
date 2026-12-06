@@ -130,7 +130,7 @@ fn scene_fact_guard_mutations() {
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/apple/NativeViewAppleHost.mm"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/skia-desktop/src/window.rs"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NvSurface.kt"));
-    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/standard_painters.dart"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/painters.dart"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NativeViewStandardSwift/NvStandardComponents.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/backends/apple/SceneFacts.generated.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/foo.generated.dart"));
@@ -146,7 +146,7 @@ fn scene_fact_guard_mutations() {
     );
     assert_eq!(
         scene_facts_guard::host_fact_literal_violations(
-            "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+            "packages/packs/standard-flutter/lib/src/painters.dart",
             &format!("const idLo = 0x{:x};", id & 0xFFFF_FFFF),
             &entries,
         )

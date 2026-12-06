@@ -7,24 +7,24 @@
 //! `tier1_focus_shortcut_invariants`) and the slow `module_scaffold_roundtrip` stay separate.
 
 mod app_scene_invariants;
-mod arch_invariants;
+mod crate_dag;
 mod close_request_invariants;
-mod direct_ffi_guard_tests;
+mod direct_ffi_guard;
 mod drag_drop_invariants;
 mod effective_display_invariants;
 mod extension_point_invariants;
-mod handle_hygiene_tests;
+mod handle_hygiene;
 mod host_runtime_and_service_invariants;
-mod host_runtimes_tests;
+mod host_runtimes;
 mod hygiene_invariants;
 mod linking_android_packaging;
 mod os_unification_invariants;
 mod paragraph_invariants;
 mod placement;
-mod rpc_server_purity_tests;
+mod rpc_server_purity;
 mod scene_facts_invariants;
 mod skia_native_invariants;
-mod spec_registry_tests;
+mod spec_registry;
 mod svg_native_invariants;
 mod tier1_ui_invariants;
 mod tier2_maturity_invariants;
@@ -32,4 +32,4 @@ mod top_layer_conformance_invariants;
 mod top_layer_invariants;
 mod unit_tests;
 mod web_multi_surface_invariants;
-mod widgets_guard_tests;
+mod widgets_guard;

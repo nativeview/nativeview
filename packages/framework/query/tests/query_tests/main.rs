@@ -1,11 +1,11 @@
 //! Multi-file integration, adversarial, property, and zero-allocation test suite for `nativeview-query`.
 
-mod adversarial_tests;
-mod core_tests;
-mod regression_tests;
-mod ssr_stream_tests;
-mod stream_pending_tests;
-mod tag_interest_tests;
+mod adversarial;
+mod cache;
+mod regression;
+mod ssr_stream;
+mod stream_pending;
+mod tag_interest;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};

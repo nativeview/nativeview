@@ -26,7 +26,7 @@ assert_eq!(heights.len(), tree.len());
 
 ```bash
 cargo test -p nativeview-ui --all-features
-cargo test -p nativeview-ui --features spatial-focus --test spatial_focus_tests
-cargo test -p nativeview-ui --test virtual_list_perf_tests
-cargo bench -p nativeview-ui --bench virtual_list_bench
+cargo test -p nativeview-ui --features spatial-focus --test spatial_focus
+cargo test -p nativeview-ui --test virtual_list_perf
+cargo bench -p nativeview-ui --bench virtual_list
 ```

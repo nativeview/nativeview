@@ -30,7 +30,7 @@ nativeview-web-html-web = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "sync_view_bench"
+name = "perf"
 harness = false
 
 [lints]

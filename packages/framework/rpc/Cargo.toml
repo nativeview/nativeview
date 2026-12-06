@@ -22,7 +22,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [[bench]]
-name = "rpc_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

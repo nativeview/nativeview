@@ -7,7 +7,7 @@ use crate::ast::{
 use crate::directive::{parse_directive_block, parse_directive_open};
 use crate::highlight::highlight_code;
 use crate::inline::{inline_plain_text, parse_inlines};
-use crate::mdx_tag::{parse_open_tag, starts_with_component_tag};
+use crate::tag::{parse_open_tag, starts_with_component_tag};
 mod blocks;
 
 use self::blocks::{

@@ -20,7 +20,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "module_build_bench"
+name = "perf"
 harness = false
 
 [lints]

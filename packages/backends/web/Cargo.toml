@@ -74,7 +74,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "web_bench"
+name = "perf"
 harness = false
 required-features = ["ssr"]
 

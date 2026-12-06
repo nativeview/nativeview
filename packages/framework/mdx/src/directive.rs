@@ -3,7 +3,7 @@
 use crate::ast::{
     Block, CalloutKind, CardItem, DirectiveBlock, IslandTrigger, StepItem, TabItem,
 };
-use crate::mdx_tag::parse_directive_attrs;
+use crate::tag::parse_directive_attrs;
 use crate::parser::ParseCtx;
 
 /// Header parsed from a `:::name{...}` line.

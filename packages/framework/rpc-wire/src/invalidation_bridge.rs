@@ -12,7 +12,7 @@ use tokio::task::AbortHandle;
 
 use crate::client::WireTransport;
 use crate::push_mailbox::{PushBridgeEvent, PushMailbox};
-use crate::wire_codec::{
+use crate::codec::{
     encode_push_subscribe_into, encode_push_sync_into, encode_push_unsubscribe_into,
     frame_push_payload_into, PushInvalidateView, MAX_PUSH_DELTA_TAGS, MAX_PUSH_SYNC_TAGS,
 };

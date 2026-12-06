@@ -24,7 +24,7 @@ use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{
     active_bg, custom_event_f64, hover_bg, monotonic_now_ms, use_instance_id, InteractionProps,
 };
-use crate::components::overlay_close::use_modal_close_latch_with;
+use crate::components::overlays::close::use_modal_close_latch_with;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 

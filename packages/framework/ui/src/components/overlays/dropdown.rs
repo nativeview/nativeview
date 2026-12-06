@@ -18,7 +18,7 @@ use nativeview_view::{
 
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
-use crate::components::overlay_close::{use_close_latch_with, CloseLatch};
+use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
 use crate::components::overlays::{anchored_position_data, resolve_anchored_position};
 use crate::components::roles::error_text;
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};

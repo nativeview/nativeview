@@ -1,8 +1,8 @@
-//! Integration tests for `nativeview-rpc` split across `codec_tests` and `protocol_tests` to stay
+//! Integration tests for `nativeview-rpc` split across `codec` and `protocol` to stay
 //! focused and well below the 650-line file limit while sharing a single `CountingAlloc` binary.
 
-mod codec_tests;
-mod protocol_tests;
+mod codec;
+mod protocol;
 
 
 use nativeview_rpc::{procedures, DomainStatus, FieldErrors, RpcStatus, Tag64};

@@ -1,7 +1,7 @@
 //! Public key-hook API (`nativeview_engine::ext::input` on the Web): interceptor / default-action ids
 //! and removal, the live listener's order run headlessly ([`WebBackend::run_key_down`], the same
 //! `WebKeyHooks::run` the listener and [`nativeview_backend_web::WebKeyDispatcher`] take),
-//! (the per-widget arrow ownership table lives in `arrow_owner_tests.rs`).
+//! (the per-widget arrow ownership table lives in `arrow_owner.rs`).
 
 use std::cell::RefCell;
 use std::rc::Rc;

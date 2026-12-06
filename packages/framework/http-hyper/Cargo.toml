@@ -49,11 +49,11 @@ criterion = { workspace = true }
 minicbor = { workspace = true }
 
 [[test]]
-name = "hyper_axum_tests"
+name = "axum_adapter"
 required-features = ["server", "client"]
 
 [[bench]]
-name = "http_hyper_bench"
+name = "perf"
 harness = false
 required-features = ["server", "client"]
 

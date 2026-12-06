@@ -23,7 +23,7 @@ use crate::hub::{
     TagAuthorizer, TagInvalidationHub, TagInvalidationHubConfig,
     DEFAULT_MAX_SUBSCRIBED_TAGS_PER_PEER,
 };
-use crate::wire_codec::{
+use crate::codec::{
     encode_rpc_reply_into, frame_rpc_payload_limited_into, PushMessageView, RpcMessageView,
 };
 use crate::WireRpcError;

@@ -19,7 +19,7 @@ nativeview-island = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "mdx_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]

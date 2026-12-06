@@ -1,7 +1,7 @@
 //! Pure-Rust inline Markdown + GFM + `{frontmatter.*}` interpolation parser.
 
 use crate::ast::{Frontmatter, Inline, SourcePos};
-use crate::mdx_tag::parse_inline_component;
+use crate::tag::parse_inline_component;
 
 const MAX_INLINE_DEPTH: usize = 32;
 

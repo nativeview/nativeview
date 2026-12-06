@@ -23,7 +23,7 @@ bytes = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "sync_bench"
+name = "perf"
 harness = false
 
 [dev-dependencies]
