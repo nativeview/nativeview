@@ -383,17 +383,17 @@ mod tests {
 
     #[test]
     fn element_with_generics_is_not_direct_root_patchable() {
-        let block = parse_view_body("Column(gap: 8.0) Column::<i32>(gap: 8.0) ::Column(gap: 8.0)")
+        let block = parse_view_body("Node(gap: 8.0) Node::<i32>(gap: 8.0) ::Node(gap: 8.0)")
             .expect("parse elements");
         assert_eq!(block.children.len(), 3);
         let ViewNode::Element(plain) = &block.children[0] else {
-            panic!("expected plain Column");
+            panic!("expected plain Node");
         };
         let ViewNode::Element(generic) = &block.children[1] else {
-            panic!("expected generic Column");
+            panic!("expected generic Node");
         };
         let ViewNode::Element(leading) = &block.children[2] else {
-            panic!("expected ::Column");
+            panic!("expected ::Node");
         };
         assert!(plain.is_direct_root_patchable());
         assert!(generic.generics.is_some());

@@ -70,7 +70,6 @@ pub struct LexTables {
     line_starts: Vec<usize>,
     /// Delimiter stack scratch reused across [`Self::tokenize_into`] calls.
     stack: Vec<(u8, usize, usize)>,
-    src_len: usize,
 }
 
 impl LexTables {
@@ -84,7 +83,11 @@ impl LexTables {
     /// Borrowed [`Lex`] view of these tables over the `src` they were lexed from.
     #[inline]
     pub fn lex<'a>(&'a self, src: &'a str) -> Lex<'a> {
-        debug_assert_eq!(src.len(), self.src_len, "LexTables paired with a different source");
+        debug_assert!(
+            self.line_starts.last().is_none_or(|&s| s <= src.len())
+                && self.tokens.last().is_none_or(|t| t.end <= src.len()),
+            "LexTables paired with a different source"
+        );
         Lex {
             src,
             tokens: &self.tokens,
@@ -99,13 +102,11 @@ impl LexTables {
         if result.is_err() {
             self.tokens.clear();
             self.line_starts.clear();
-            self.src_len = 0;
         }
         result
     }
 
     fn fill(&mut self, src: &str) -> Result<(), LexError> {
-        self.src_len = src.len();
         let bytes = src.as_bytes();
         let line_starts = &mut self.line_starts;
         line_starts.clear();

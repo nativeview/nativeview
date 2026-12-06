@@ -16,7 +16,7 @@ fn compute_anchor_key_and_allowlist_are_zero_alloc() {
         for ord in 0..100u32 {
             last_a = compute_anchor_key("./examples/embed-card/src/lib.rs", ord, &[0, 2, 1, 5]);
             last_b = AnchorKey::compute(r".\examples\embed-card\src\lib.rs", ord, &[0, 2, 1, 5]);
-            ok &= is_direct_root_patchable("Column") && !is_direct_root_patchable("Button");
+            ok &= is_direct_root_patchable("Node") && !is_direct_root_patchable("Column");
         }
         (last_a, last_b, ok)
     });

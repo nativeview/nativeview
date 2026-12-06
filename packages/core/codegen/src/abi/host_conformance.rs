@@ -4,6 +4,7 @@
 //! evaluates the spec and passes plain data, so this crate stays layout-free.
 
 use askama::Template;
+use nativeview_abi::NodeId;
 
 use super::top_layer_vectors::F;
 use super::{CXX, JAVA, render_with_cap};
@@ -39,7 +40,7 @@ pub struct ConformanceCheck {
     /// `frame`, `expect_frame`, `expect_absent`, `expect_hit`, `click`, `key`, `expect_events`,
     /// `expect_a11y`, `expect_pixel`.
     pub kind: &'static str,
-    pub node: u32,
+    pub node: NodeId,
     pub x: f32,
     pub y: f32,
     /// `[x, y, width, height]` (`expect_frame`).
@@ -81,7 +82,7 @@ impl CheckView<'_> {
         format!("0x{v:08X}")
     }
     pub fn node_hex(&self) -> String {
-        Self::hex(self.c.node)
+        Self::hex(self.c.node.raw())
     }
     pub fn value_hex(&self) -> String {
         Self::hex(self.c.value)

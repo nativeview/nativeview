@@ -2,6 +2,7 @@
 //! [INV:host-conformance-single-source]) into the plain data `nativeview-codegen` renders for the C++
 //! and Java host runners. Nothing here decides a verdict.
 
+use nativeview_abi::NodeId;
 use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
 use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
 
@@ -27,17 +28,20 @@ pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
 
 fn flatten(check: &Check) -> ConformanceCheck {
     let base = ConformanceCheck { kind: check.kind(), ..ConformanceCheck::default() };
+    let node = NodeId::from_raw_or_null;
     match *check {
         Check::Frame(i) => ConformanceCheck { value: i, ..base },
-        Check::ExpectFrame { node, rect } => {
-            ConformanceCheck { node, rect: [rect.x, rect.y, rect.width, rect.height], ..base }
+        Check::ExpectFrame { node: n, rect } => {
+            ConformanceCheck { node: node(n), rect: [rect.x, rect.y, rect.width, rect.height], ..base }
         }
-        Check::ExpectAbsent { node } => ConformanceCheck { node, ..base },
-        Check::ExpectHit { x, y, node } => ConformanceCheck { node, x, y, ..base },
+        Check::ExpectAbsent { node: n } => ConformanceCheck { node: node(n), ..base },
+        Check::ExpectHit { x, y, node: n } => ConformanceCheck { node: node(n), x, y, ..base },
         Check::Click { x, y } => ConformanceCheck { x, y, ..base },
-        Check::Key { node, key } => ConformanceCheck { node, text: key, ..base },
+        Check::Key { node: n, key } => ConformanceCheck { node: node(n), text: key, ..base },
         Check::ExpectEvents(ref events) => ConformanceCheck { events: events.clone(), ..base },
-        Check::ExpectA11y { node, role, label } => ConformanceCheck { node, value: u32::from(role), text: label, ..base },
+        Check::ExpectA11y { node: n, role, label } => {
+            ConformanceCheck { node: node(n), value: u32::from(role), text: label, ..base }
+        }
         Check::ExpectPixel { x, y, rgba } => ConformanceCheck { x, y, value: rgba, ..base },
     }
 }
