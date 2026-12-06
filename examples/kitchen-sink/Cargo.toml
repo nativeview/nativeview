@@ -39,7 +39,7 @@ nativeview-tv = { workspace = true, optional = true }
 nativeview-tv-web = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
-nativeview-app = { version = "0.1.0", path = "../../packages/core/app", features = ["hot-reload"] }
+nativeview-app = { version = "0.1.0-rc.1", path = "../../packages/core/app", features = ["hot-reload"] }
 nativeview-canvas = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-svg-macros = { workspace = true }
@@ -48,7 +48,7 @@ nativeview-engine = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-style = { workspace = true }
-nativeview-view = { version = "0.1.0", path = "../../packages/core/view", features = ["hot-reload"] }
+nativeview-view = { version = "0.1.0-rc.1", path = "../../packages/core/view", features = ["hot-reload"] }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true, features = ["reactive"] }
 nativeview-motion = { workspace = true }

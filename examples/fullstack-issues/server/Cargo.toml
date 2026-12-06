@@ -13,7 +13,7 @@ nativeview-example-issues-client = { workspace = true, features = ["web"] }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
 nativeview-query-view = { workspace = true }
-nativeview-ssr = { version = "0.1.0", path = "../../../packages/framework/ssr" }
+nativeview-ssr = { version = "0.1.0-rc.1", path = "../../../packages/framework/ssr" }
 nativeview-ui = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-rpc = { workspace = true }
@@ -33,7 +33,7 @@ nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-web-html = { workspace = true }
 # The browser shell's issues session, to prove client and server register one plugin set.
-nativeview-web-shell = { version = "0.1.0", path = "../../../hosts/web-shell", default-features = false, features = ["app-issues"] }
+nativeview-web-shell = { version = "0.1.0-rc.1", path = "../../../hosts/web-shell", default-features = false, features = ["app-issues"] }
 axum = { workspace = true, features = ["http1", "tokio"] }
 minicbor = { workspace = true }
 http-body-util = { workspace = true }

@@ -1,6 +1,6 @@
 name: nativeview_blur_dart
 description: Pure-Dart nv.blur_surface table mirror (BlurSurfaceTable, NvBlurMaterial) and sigma resolver.
-version: 0.1.0
+version: 0.1.0-rc.1
 publish_to: none
 
 environment:
@@ -8,7 +8,7 @@ environment:
 resolution: workspace
 
 dependencies:
-  nativeview_host: ^0.1.0
+  nativeview_host: ^0.1.0-rc.1
 
 dev_dependencies:
   test: ^1.25.0

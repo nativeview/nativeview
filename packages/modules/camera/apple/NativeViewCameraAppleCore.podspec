@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'NativeViewCameraAppleCore'
-  s.version          = '0.1.0'
+  s.version          = '0.1.0-rc.1'
   s.summary          = 'Canonical Apple (iOS & macOS AVFoundation) C11/ObjC camera core for NV.'
   s.homepage         = 'https://github.com/nativeview/nativeview'
   s.license          = { :type => 'MIT' }

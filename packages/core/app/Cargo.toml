@@ -19,10 +19,10 @@ nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
+nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
 nativeview-codec = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
-nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../interop", default-features = false, features = ["reactive"] }
 nativeview-hot-reload = { workspace = true, optional = true }
 
 [dev-dependencies]

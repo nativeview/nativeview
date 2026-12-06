@@ -26,8 +26,8 @@ nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
 nativeview-hot-reload = { workspace = true }
 
 [lints]

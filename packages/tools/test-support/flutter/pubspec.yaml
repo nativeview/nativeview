@@ -2,7 +2,7 @@ name: nativeview_flutter_test_support
 description: >-
   Shared Flutter test helpers for NativeView backend, module, and pack tests
   (SceneBuilder, TableShape, InMemorySceneResources, rasterize, pixelAt).
-version: 0.1.0
+version: 0.1.0-rc.1
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues
@@ -19,5 +19,5 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_flutter: ^0.1.0
-  nativeview_host: ^0.1.0
+  nativeview_flutter: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0-rc.1

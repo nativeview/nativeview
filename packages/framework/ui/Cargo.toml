@@ -39,10 +39,10 @@ nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-toggle = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-i18n = { workspace = true, optional = true }
-nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }

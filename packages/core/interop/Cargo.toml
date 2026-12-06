@@ -35,7 +35,7 @@ reactive = ["dep:nativeview-reactive", "traits"]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-tables = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
 nativeview-reactive = { workspace = true, optional = true }
 serde = { workspace = true }
 

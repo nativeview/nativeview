@@ -2,7 +2,7 @@ name: nativeview_date_text_flutter
 description: >-
   NativeView Flutter nv.date_text leaf: NvDateTextTablePainter painting formatted
   date and timer text via dart:ui Canvas.
-version: 0.1.0
+version: 0.1.0-rc.1
 repository: https://github.com/nativeview/nativeview
 homepage: https://nativeview.github.io/nativeview
 issue_tracker: https://github.com/nativeview/nativeview/issues
@@ -21,11 +21,11 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_date_text_dart: ^0.1.0
-  nativeview_flutter: ^0.1.0
-  nativeview_host: ^0.1.0
+  nativeview_date_text_dart: ^0.1.0-rc.1
+  nativeview_flutter: ^0.1.0-rc.1
+  nativeview_host: ^0.1.0-rc.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nativeview_flutter_test_support: ^0.1.0
+  nativeview_flutter_test_support: ^0.1.0-rc.1

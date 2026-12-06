@@ -12,7 +12,7 @@ categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 
 [dev-dependencies]

@@ -21,9 +21,9 @@ nativeview-reactive = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-style = { workspace = true }
-nativeview-abi = { version = "0.1.0", path = "../abi", default-features = false }
-nativeview-engine = { version = "0.1.0", path = "../engine", default-features = false }
-nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["reactive"] }
+nativeview-abi = { version = "0.1.0-rc.1", path = "../abi", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../interop", default-features = false, features = ["reactive"] }
 nativeview-hash = { workspace = true }
 nativeview-view-macros = { workspace = true, optional = true }
 smallvec = "1"

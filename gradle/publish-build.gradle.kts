@@ -7,7 +7,7 @@ plugins {
     id("nativeview.maven-publish") apply false
 }
 
-val nvVersion = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
+val nvVersion = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
 val subprojectNames = subprojects.map { it.name }.toSet()
 
 subprojects {

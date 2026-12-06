@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'nativeview_camera_flutter'
-  s.version          = '0.1.0'
+  s.version          = '0.1.0-rc.1'
   s.summary          = 'Opt-in Darwin (iOS & macOS) Flutter camera plugin delegating to NativeViewCameraAppleCore via zero-copy FlutterTexture.'
   s.homepage         = 'https://nativeview.github.io/nativeview'
   s.license          = { :type => 'MIT', :file => '../LICENSE' }

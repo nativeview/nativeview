@@ -18,7 +18,7 @@ hydrate = ["ssr", "dep:nativeview-interop"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reconcile"], optional = true }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../../core/interop", default-features = false, features = ["reconcile"], optional = true }
 nativeview-layout = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }

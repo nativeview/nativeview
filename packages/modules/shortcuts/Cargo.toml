@@ -19,7 +19,7 @@ runtime = ["dep:nativeview-engine", "dep:nativeview-runtime"]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-engine = { workspace = true, optional = true }
-nativeview-runtime = { version = "0.1.0", path = "../../core/runtime", default-features = false, optional = true }
+nativeview-runtime = { version = "0.1.0-rc.1", path = "../../core/runtime", default-features = false, optional = true }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

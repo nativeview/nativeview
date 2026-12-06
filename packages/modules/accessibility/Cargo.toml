@@ -20,7 +20,7 @@ nativeview-hash = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
-nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../../core/engine", default-features = false }
 accesskit = { workspace = true }
 
 [dev-dependencies]

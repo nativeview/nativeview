@@ -13,7 +13,7 @@ categories = ["gui"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
-nativeview-interop = { version = "0.1.0", path = "../interop", default-features = false, features = ["channel"] }
+nativeview-interop = { version = "0.1.0-rc.1", path = "../interop", default-features = false, features = ["channel"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
