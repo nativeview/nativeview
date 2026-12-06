@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-06",
+  "updated": "2026-12-07",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -765,6 +765,15 @@
         },
         "disposition": "keep",
         "summary": "Standalone pure-spec nv.gauge NvTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nativeview_gauge_dart/nativeview_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::gauge_apple) + SwiftUI PaintComponent (NativeViewGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
+      },
+      {
+        "id": "graph-layout",
+        "category": "layout",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep",
+        "summary": "Pure-Rust deterministic hierarchical graph layout engine (flat SoA Graph with typed #[repr(transparent)] handles, cycle-safe Forest, nested hex/Barnes-Hut force overview layout with exact non-overlap separation, layered Sugiyama k-hop focus layout with edge-kind filtering, CSR adjacency & shortest-path routing, cluster LOD edge bundling, and XXH64 binary cache codec)."
       },
       {
         "id": "haptics",

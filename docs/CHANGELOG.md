@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Generic Hierarchical Graph Layout Module (`packages/modules/graph-layout`)
+
+- **Pure-Rust domain-agnostic engine (`nativeview-graph-layout`)**: zero OS/platform dependencies (`nativeview-hash` only, `wasm32`-clean), flat SoA `Graph` input with typed `#[repr(transparent)]` handles (`NodeIndex`, `EdgeIndex`, `EdgeKind`), and cycle-safe `Forest` hierarchy resolution.
+- **Nested overview layout (`overview`)**: hexagonal disc leaf packing (`pack::hex`), Barnes–Hut quadtree force-directed sibling layout (`force`, compile-time `XXH64` seed), exact sweep-and-prune non-overlap separation, rim compaction for isolated nodes, and parent enclosing circles.
+- **Layered focus layout & graph queries (`focus`, `adjacency`, `bundle`)**: deterministic k-hop Sugiyama layout with edge-kind filtering, DFS cycle breaking, longest-path layering + source tightening, dummy waypoint routing, barycenter crossing minimization, sub-column hub wrapping, CSR `Adjacency`, directed/undirected `shortest_path`, and cluster-level LOD edge `bundles`.
+- **Deterministic binary cache codec (`codec`)**: compact little-endian layout encoding with trailing 64-bit `XXH64` integrity checksum (`nativeview-hash`, `[INV:zero-fnv1a]`) and `layout_digest`.
+- **Tests & benchmarks**: integration suites (`overview`, `focus`, `codec`) plus Criterion benchmark (`benches/bench.rs`).
+
+---
+
 ## Declarative Press Haptics Across Every Platform (`nv.haptic`, S0–S6)
 
 - **Spec & single-sourced PWM policy (S1)**: extended `HapticsSpec` (`#[batchable]`) with `InteractionHaptic { ToggleOn, ToggleOff, LongPress }`, `HapticStyle` (`1..=12`), `interaction()`, and `prepare()`; extended `nv_policy!` / `PolicyLang::JavaScript` to emit `packages/modules/haptics/web/js/nv_haptics_web_policy.generated.js` (single-sourced Pulsar-style PWM `navigator.vibrate` timing for all 12 styles); updated Apple (singleton `NvIosHapticCache` + `prepare` + macOS Force Touch performer), Flutter (`HapticFeedback` + `standard-flutter` adapter), C++ `UnsupportedHapticsHost`, and Web `host.js`.

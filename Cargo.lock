@@ -3642,6 +3642,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-graph-layout"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-hash",
+]
+
+[[package]]
 name = "nativeview-haptics"
 version = "0.1.0-rc.1"
 dependencies = [

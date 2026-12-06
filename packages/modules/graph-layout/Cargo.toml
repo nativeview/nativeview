@@ -1,0 +1,25 @@
+[package]
+name = "nativeview-graph-layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust deterministic hierarchical graph layout (nested hex/Barnes-Hut overview, layered Sugiyama k-hop focus, shortest-path routing, LOD edge bundling, and XXH64 binary cache codec)."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "graph", "layout", "sugiyama", "barnes-hut"]
+categories = ["algorithms", "graphics", "visualization"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[dependencies]
+nativeview-hash = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[lints]
+workspace = true
