@@ -781,7 +781,7 @@ class PublishCratesTopoSortTest(unittest.TestCase):
             check=False,
         )
 
-    def test_diamond_dag_ignores_dev_deps_and_unpublished_crates(self) -> None:
+    def test_diamond_dag_ignores_path_only_dev_deps_and_unpublished_crates(self) -> None:
         metadata = {
             "workspace_members": ["id-a", "id-b", "id-c", "id-d", "id-internal"],
             "packages": [
@@ -790,10 +790,10 @@ class PublishCratesTopoSortTest(unittest.TestCase):
                     "name": "nativeview-a",
                     "version": "0.1.0",
                     "publish": None,
-                    # Dev-dependency cycle back to D and unpublished dev-dep must be ignored
+                    # Path-only dev-deps (stripped on publish) may cycle back to D or be unpublished
                     "dependencies": [
-                        {"name": "nativeview-d", "kind": "dev"},
-                        {"name": "nativeview-internal", "kind": "dev"},
+                        {"name": "nativeview-d", "kind": "dev", "req": "*"},
+                        {"name": "nativeview-internal", "kind": "dev", "req": "*"},
                     ],
                 },
                 {
@@ -840,6 +840,58 @@ class PublishCratesTopoSortTest(unittest.TestCase):
                 ["nativeview-d"],
             ],
         )
+
+    def test_versioned_dev_dep_is_published_first(self) -> None:
+        # `nativeview-view-macros` dev-depends on `nativeview-engine = { version, path }`;
+        # cargo keeps it in the published manifest, so engine must be on crates.io first.
+        metadata = {
+            "workspace_members": ["id-m", "id-e"],
+            "packages": [
+                {
+                    "id": "id-m",
+                    "name": "nativeview-m",
+                    "version": "0.1.0",
+                    "publish": None,
+                    "dependencies": [{"name": "nativeview-e", "kind": "dev", "req": "^0.1.0"}],
+                },
+                {
+                    "id": "id-e",
+                    "name": "nativeview-e",
+                    "version": "0.1.0",
+                    "publish": None,
+                    "dependencies": [],
+                },
+            ],
+        }
+        res = self._run_topo(metadata)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(json.loads(res.stdout), [["nativeview-e"], ["nativeview-m"]])
+
+    def test_versioned_dev_dep_on_unpublished_crate_fails(self) -> None:
+        metadata = {
+            "workspace_members": ["id-m", "id-internal"],
+            "packages": [
+                {
+                    "id": "id-m",
+                    "name": "nativeview-m",
+                    "version": "0.1.0",
+                    "publish": None,
+                    "dependencies": [
+                        {"name": "nativeview-internal", "kind": "dev", "req": "^0.1.0"}
+                    ],
+                },
+                {
+                    "id": "id-internal",
+                    "name": "nativeview-internal",
+                    "version": "0.1.0",
+                    "publish": [],
+                    "dependencies": [],
+                },
+            ],
+        }
+        res = self._run_topo(metadata)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("nativeview-m --(dev)--> nativeview-internal", res.stderr)
 
     def test_detects_dependency_cycle(self) -> None:
         metadata = {
