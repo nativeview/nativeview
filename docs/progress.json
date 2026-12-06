@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated": "2026-12-04",
+  "updated": "2026-12-06",
   "rubric": {
     "L0": {
       "name": "Stub / Mock / Spec-Only",
@@ -894,16 +894,25 @@
       {
         "id": "native-component",
         "category": "ui-primitive",
-        "level": "L0",
+        "level": "L1",
         "direct_spec": false,
         "leaves": {
-          "skia": "stub",
-          "web": "stub"
+          "android": "cross-verified",
+          "apple": "verified",
+          "compose": "cross-verified",
+          "cxx": "cross-verified",
+          "dart": "cross-verified",
+          "flutter": "cross-verified",
+          "gtk": "cross-verified",
+          "qt": "cross-verified",
+          "skia": "cross-verified",
+          "web": "cross-verified",
+          "windows": "cross-verified"
         },
-        "disposition": "implement",
-        "summary": "Host-native components by name (React Native Fabric imports): nv.native_component table, typed view! bindings, per-host factory registries. Scaffolded by `nv new module`: leaf registration stubs, no capability logic yet.",
+        "disposition": "keep-and-harden",
+        "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "Scaffolded L0 stub; implement capability logic and real-target verification."
+          "No live run on iOS Simulator, Android device/emulator, Windows, or GTK/Qt live hosts; Android/Compose/Dart/Flutter verified by Robolectric and widget tests only."
         ]
       },
       {
@@ -1230,10 +1239,25 @@
         ]
       },
       {
+        "id": "host-conformance",
+        "level": "L1",
+        "disposition": "keep-and-wire",
+        "summary": "Single host conformance spec ([INV:host-conformance-single-source]): NV02 scene cases built with the production NodeStore, input steps and reference-layout observations; Rust hosts run it through a Probe, nv codegen abi renders the probe interface and runner for the C++ and Java hosts; skips are data with ratcheted ceilings.",
+        "gaps": [
+          "Only skia-shell runs the spec live; the other hosts' runners are pending (PENDING_RUNNER_CEILING)."
+        ]
+      },
+      {
         "id": "host-fixtures",
         "level": "L2",
         "disposition": "keep",
         "summary": "Deterministic NV02 v3/NV0V v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnv_runtime v15 for all native host test suites."
+      },
+      {
+        "id": "import-rn-tests",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Test-only crate whose build.rs runs `nv codegen import-rn` over Flow and TypeScript React Native Fabric spec fixtures; its tests mount the generated typed view! components (children, signals, typed callbacks, enum / keyword / reserved-name edge cases) and a bench measures them."
       },
       {
         "id": "module-build",
@@ -1246,6 +1270,12 @@
         "level": "L2",
         "disposition": "keep",
         "summary": "Shared serde/serde_json schema, canonical pretty serializer, derived rollup engine, and tracked-tree validator for docs/progress.json and docs/progress-history.jsonl consumed by nativeview-scaffold, nativeview-arch-invariants, nativeview-cli, and docs build scripts."
+      },
+      {
+        "id": "repo-tools",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "`nv-repo`, the Rust repository tool behind scripts/: affected-package selection for test-affected.sh (owners, reverse dependencies, readers), worktree target-dir seeding, wasm sorting, WASI P2 E2E, flock, and the release tooling (version bump, crates.io / npm / pub.dev / Homebrew / Swift mirror manifests, SDK bundles)."
       },
       {
         "id": "scaffold",
