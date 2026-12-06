@@ -17,6 +17,8 @@ fn sync(el: &web_sys::Element, node: &web_sys::Node) {
     let _ = web_sys::Element::get_attribute(el, "y");
     let _ = format!("{:?}", el.text_content());
     el.set_attribute("class", "a");
+    let _ = el.style().set_property("width", "1px");
+    let _ = row.style().is_linear();
     let _ = slot_data.inner_html(node_id);
     let _ = sys.tag_name(store, node_id);
     let _ = store.first_child(node_id);
@@ -34,10 +36,11 @@ mod tests { fn t(el: &web_sys::Element) { let _ = el.get_attribute("x"); } }
     };
     // `attach_into` is an allowed read in wasm/dom.rs only.
     assert_eq!(lines("packages/backends/web/src/wasm/dom.rs"), vec![2, 5, 6, 7, 8, 9, 10, 11, 12]);
-    assert_eq!(lines("packages/backends/web/src/wasm/element.rs"), vec![2, 5, 6, 7, 8, 9, 10, 11, 12, 19]);
-    // Module systems additionally may not write core-owned names (`class` here, line 9 twice).
+    assert_eq!(lines("packages/backends/web/src/wasm/element.rs"), vec![2, 5, 6, 7, 8, 9, 10, 11, 12, 21]);
+    // Module systems additionally may not write core-owned state: `class_list()` (line 9 twice),
+    // `setAttribute("class")` (13), CSSOM `style()` writes (14); a row's `style()` is no write.
     let module = lines("packages/modules/x/web/src/lib.rs");
-    assert_eq!(module, vec![2, 5, 6, 7, 8, 9, 9, 10, 11, 12, 13, 19]);
+    assert_eq!(module, vec![2, 5, 6, 7, 8, 9, 9, 10, 11, 12, 13, 14, 21]);
     // Hydration and event code read browser state by design.
     assert!(lines("packages/backends/web/src/hydrate/wasm.rs").is_empty());
 }

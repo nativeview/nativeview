@@ -75,6 +75,14 @@ pub const ALLOWED_READS: &[(&str, &str, &str)] = &[
     ("packages/backends/web/src/wasm/mod.rs", "", "control `.value` is user input (hydration reconciles it)"),
     ("packages/backends/web/src/wasm/dom.rs", "attach_into", "reads the host-authored surface scope once at mount, before any sync"),
     ("packages/backends/web/src/wasm/inline.rs", "canonicalize_own_text", "shapes an adopted element's child nodes once"),
+    ("packages/modules/inspector/web/src/", "", "the inspector inspects the live DOM by design"),
+    ("packages/modules/tv/web/src/dom.rs", "", "D-Pad navigation ranks focusable candidates of the whole document, foreign markup included"),
+    ("packages/modules/web-html/web/src/overlay.rs", "", "dialog / popover open state is browser-owned (Escape, light dismiss, form submit)"),
+    ("packages/modules/island/web/src/loader.rs", "", "the island loader bootstraps islands from server markup"),
+    ("packages/modules/native-component/web/src/wasm.rs", "component_event", "event bridge: identifies the dispatching element"),
+    ("packages/modules/charts/web/src/lib.rs", "", "selection events resolve and restyle the tiles of the chart's own inner SVG markup"),
+    ("packages/modules/video/web/src/wasm.rs", "", "adopts an SSR <video> once (keeps a src the browser already loads)"),
+    ("packages/modules/webview/web/src/wasm.rs", "adopted_content", "reads an iframe's markup once when first met, so an adopted frame is not reloaded"),
 ];
 
 /// `(path or path prefix, why)`: module files that write `class` / `style` / core attribute names
@@ -139,8 +147,10 @@ pub fn scan_dom_access(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Viol
                 Some(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. })) => is_core_owned(&s.value()),
                 _ => false,
             };
+            let on_style = || matches!(&*node.receiver, syn::Expr::MethodCall(r) if r.method == "style" && r.args.is_empty());
             let hit = match name.as_str() {
-                "style" | "class_list" => node.args.is_empty(),
+                "set_property" | "remove_property" | "set_css_text" => on_style(),
+                "class_list" => node.args.is_empty(),
                 "set_class_name" => true,
                 "set_attribute" | "remove_attribute" | "toggle_attribute" => core_literal(),
                 _ => false,
@@ -159,7 +169,7 @@ pub fn scan_dom_access(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Viol
         }
 
         fn inline_js(&mut self, attrs: &[syn::Attribute]) {
-            if self.rel.starts_with(BACKEND_SRC) && allowed_read(self.rel, "") {
+            if allowed_read(self.rel, "") {
                 return;
             }
             for attr in attrs.iter().filter(|a| a.path().is_ident("wasm_bindgen")) {

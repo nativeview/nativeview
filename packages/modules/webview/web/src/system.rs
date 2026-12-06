@@ -57,10 +57,7 @@ impl WebViewWebSystem {
         }
         if sid == 0 {
             if let Some(valid) = validate_webview_url(row.initial_url()) {
-                let existing = el.get_attribute("src");
-                if crate::registry::should_apply_iframe_src(existing.as_deref(), valid) {
-                    let _ = el.set_attribute("src", valid);
-                }
+                crate::wasm_impl::sync_initial_src(self.registry.registry_id(), node, el, valid);
             }
             return;
         }
@@ -145,6 +142,8 @@ impl WebTableSystem for WebViewWebSystem {
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm_impl::forget_initial_src(self.registry.registry_id(), node);
         if let Some(sid) = self.registry.detach_node(node) {
             #[cfg(target_arch = "wasm32")]
             crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), sid);

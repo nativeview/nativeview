@@ -22,6 +22,78 @@ struct MountedIframe {
     iframe: web_sys::HtmlIFrameElement,
     load_cb: Closure<dyn FnMut(web_sys::Event)>,
     error_cb: Closure<dyn FnMut(web_sys::Event)>,
+    /// What this module last loaded into the iframe (`None`: not yet decided this mount).
+    written: Option<IframeContent>,
+}
+
+/// What an iframe shows, as this module last wrote it (`srcdoc` wins over `src`, as in HTML).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IframeContent {
+    Srcdoc(String),
+    Src(String),
+}
+
+/// An iframe's content as the page (SSR markup) left it: read once, when the module first meets
+/// the element, so an adopted frame is not reloaded ([INV:web-no-dom-readback] allows this read).
+fn adopted_content(iframe: &web_sys::Element) -> Option<IframeContent> {
+    iframe
+        .get_attribute("srcdoc")
+        .map(IframeContent::Srcdoc)
+        .or_else(|| iframe.get_attribute("src").map(IframeContent::Src))
+}
+
+/// Loads `desired` into `iframe` unless it already shows it (`written`, else the adopted
+/// markup); `true` when it started a navigation.
+pub(crate) fn apply_content(iframe: &web_sys::Element, written: &mut Option<IframeContent>, desired: IframeContent) -> bool {
+    let current = written.take().or_else(|| adopted_content(iframe));
+    let changed = current.as_ref() != Some(&desired);
+    if changed {
+        match &desired {
+            IframeContent::Srcdoc(html) => {
+                let _ = iframe.set_attribute("srcdoc", html);
+            }
+            IframeContent::Src(url) => {
+                if matches!(current, Some(IframeContent::Srcdoc(_))) {
+                    let _ = iframe.remove_attribute("srcdoc");
+                }
+                let _ = iframe.set_attribute("src", url);
+            }
+        }
+    }
+    *written = Some(desired);
+    changed
+}
+
+thread_local! {
+    /// Initial-URL iframes without a session (`session_id == 0`), by (registry, node).
+    static INITIAL: RefCell<HashMap<(u64, nativeview_store::NodeId), Option<IframeContent>>> = RefCell::new(HashMap::new());
+}
+
+/// Shows `url` in a session-less iframe node, writing `src` only when it changes.
+pub(crate) fn sync_initial_src(registry_id: u64, node: nativeview_store::NodeId, el: &web_sys::Element, url: &str) {
+    let mut written = INITIAL.with_borrow_mut(|m| m.remove(&(registry_id, node)).flatten());
+    apply_content(el, &mut written, IframeContent::Src(url.to_owned()));
+    INITIAL.with_borrow_mut(|m| m.insert((registry_id, node), written));
+}
+
+pub(crate) fn forget_initial_src(registry_id: u64, node: nativeview_store::NodeId) {
+    INITIAL.with_borrow_mut(|m| m.remove(&(registry_id, node)));
+}
+
+/// Runs `f` on the mounted iframe's `written` state outside the `DOM_STATES` borrow (iframe
+/// writes can re-enter through synchronous `load` events).
+fn with_written<R>(registry_id: u64, session_id: u32, f: impl FnOnce(&mut Option<IframeContent>) -> R) -> R {
+    let take = |st: &mut HashMap<u64, RegistryDomState>| {
+        st.get_mut(&registry_id).and_then(|s| s.iframes.get_mut(&session_id)).and_then(|m| m.written.take())
+    };
+    let mut written = DOM_STATES.with(|s| take(&mut s.borrow_mut()));
+    let out = f(&mut written);
+    DOM_STATES.with(|s| {
+        if let Some(m) = s.borrow_mut().get_mut(&registry_id).and_then(|s| s.iframes.get_mut(&session_id)) {
+            m.written = written;
+        }
+    });
+    out
 }
 
 impl MountedIframe {
@@ -238,6 +310,7 @@ pub(crate) fn sync_iframe(
                     iframe: iframe.clone(),
                     load_cb,
                     error_cb,
+                    written: None,
                 },
             )
         });
@@ -248,23 +321,11 @@ pub(crate) fn sync_iframe(
 
     // Mutate DOM attributes strictly AFTER dropping the `DOM_STATES` borrow so synchronous
     // `load` events (e.g. `about:blank`) re-entering `WebWebView` can never trigger RefCell panic.
-    let mut started_nav = false;
-    if let Some(html) = desired_srcdoc {
-        if iframe.get_attribute("srcdoc").as_deref() != Some(html) {
-            let _ = iframe.set_attribute("srcdoc", html);
-            started_nav = true;
-        }
-    } else {
-        if iframe.has_attribute("srcdoc") {
-            let _ = iframe.remove_attribute("srcdoc");
-            started_nav = true;
-        }
-        let existing = iframe.get_attribute("src");
-        if should_apply_iframe_src(existing.as_deref(), desired_url) {
-            let _ = iframe.set_attribute("src", desired_url);
-            started_nav = true;
-        }
-    }
+    let desired = match desired_srcdoc {
+        Some(html) => Some(IframeContent::Srcdoc(html.to_owned())),
+        None => should_apply_iframe_src(None, desired_url).then(|| IframeContent::Src(desired_url.to_owned())),
+    };
+    let started_nav = desired.is_some_and(|d| with_written(reg_id, session_id, |w| apply_content(el, w, d)));
     if started_nav
         && let Some((owner, url)) = registry.mark_load_started(session_id)
         && !owner.is_null()
@@ -288,10 +349,9 @@ pub(crate) fn navigate_mounted(registry_id: u64, session_id: u32, url: &str) {
     let Some(iframe) = cloned_iframe(registry_id, session_id) else {
         return;
     };
-    if iframe.has_attribute("srcdoc") {
-        let _ = iframe.remove_attribute("srcdoc");
-    }
+    let _ = iframe.remove_attribute("srcdoc");
     iframe.set_src(url);
+    with_written(registry_id, session_id, |w| *w = Some(IframeContent::Src(url.to_owned())));
 }
 
 pub(crate) fn load_html_mounted(registry_id: u64, session_id: u32, html: &str) {
@@ -299,6 +359,7 @@ pub(crate) fn load_html_mounted(registry_id: u64, session_id: u32, html: &str) {
         return;
     };
     iframe.set_srcdoc(html);
+    with_written(registry_id, session_id, |w| *w = Some(IframeContent::Srcdoc(html.to_owned())));
 }
 
 pub(crate) fn reload_mounted(registry_id: u64, session_id: u32, desired_url: &str, srcdoc: Option<&str>) {
