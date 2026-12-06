@@ -180,6 +180,8 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) own_text: wasm::inline::OwnTextNodes,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) text_lane: wasm::element::TextOnlyLane,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dropped_files: Rc<RefCell<nativeview_engine::drag::DroppedFileLru<web_sys::File>>>,
@@ -288,6 +290,8 @@ impl WebBackend {
             live_elements: HashMap::default(),
             #[cfg(target_arch = "wasm32")]
             own_text: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            text_lane: Default::default(),
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]

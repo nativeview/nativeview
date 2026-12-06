@@ -38,6 +38,51 @@ impl AttrSync<'_> {
     }
 }
 
+/// Nodes whose only change this commit is their `TextContent` row: no other table changed or
+/// detached, and the row neither attached nor detached. Their classes, inline style, attributes
+/// and ARIA cannot have changed (none of them reads `TextContent`), so the sync writes just the
+/// own text.
+#[derive(Default)]
+pub(crate) struct TextOnlyLane {
+    text: Vec<u64>,
+    other: Vec<u64>,
+}
+
+impl TextOnlyLane {
+    fn mark(bits: &mut Vec<u64>, id: NodeId) {
+        let (w, b) = (id.index() / 64, id.index() % 64);
+        if w >= bits.len() {
+            bits.resize(w + 1, 0);
+        }
+        bits[w] |= 1 << b;
+    }
+
+    fn has(bits: &[u64], id: NodeId) -> bool {
+        bits.get(id.index() / 64).is_some_and(|w| w & (1 << (id.index() % 64)) != 0)
+    }
+
+    pub(crate) fn compute(&mut self, changes: &nativeview_store::ChangeSet) {
+        self.text.iter_mut().chain(self.other.iter_mut()).for_each(|w| *w = 0);
+        let text_slot = <nativeview_tables::tables::TextContent as nativeview_store::NvTable>::slot();
+        for tc in changes.tables() {
+            let bits = if tc.slot == text_slot { &mut self.text } else { &mut self.other };
+            for &id in &tc.nodes {
+                Self::mark(bits, id);
+            }
+            for &id in &tc.detached {
+                Self::mark(&mut self.other, id);
+            }
+        }
+        for &id in &changes.created {
+            Self::mark(&mut self.other, id);
+        }
+    }
+
+    pub(crate) fn contains(&self, id: NodeId) -> bool {
+        Self::has(&self.text, id) && !Self::has(&self.other, id)
+    }
+}
+
 /// A string attribute: absent when empty.
 #[inline]
 const fn non_empty(v: &str) -> Option<&str> {

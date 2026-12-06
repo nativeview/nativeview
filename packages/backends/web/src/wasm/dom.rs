@@ -175,10 +175,23 @@ impl WebBackend {
             let _ = mount_root.append_child(root_el);
         }
 
-        // 3. Touched nodes: non-destructive COMPOSITE-only fast lane vs full sync.
+        // 3. Touched nodes: non-destructive COMPOSITE-only and text-only fast lanes vs full sync.
+        let mut text_lane = std::mem::take(&mut self.text_lane);
+        text_lane.compute(changes);
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
             if !store.is_live(id) || created_set.contains(&id) {
                 continue;
+            }
+            if text_lane.contains(id)
+                && self.renderer.dom_shadow.inline_flags(id) == Some((store.is_inline(id), store.is_inline_context_root(id)))
+                && let Some(el) = self.live_elements.get(&id).cloned()
+            {
+                let (tag, ns) = self.live_tag(store, id);
+                if self.renderer.dom_shadow.tag_is(id, self.renderer.dom_shadow.tag_key(ns, tag)) {
+                    self.sync_own_text_node(store, id, &el, tag);
+                    core_muts += 1;
+                    continue;
+                }
             }
             if fx == effect::COMPOSITE {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
@@ -211,6 +224,8 @@ impl WebBackend {
                 self.resync_inline_subtree(&doc, store, id, &mut retagged);
             }
         }
+
+        self.text_lane = text_lane;
 
         // 4. Sync plugin live elements (`WebTableRegistry`), commands, and retagged nodes ONCE.
         let plugin_muts = self.renderer.commit_plugins_active(
