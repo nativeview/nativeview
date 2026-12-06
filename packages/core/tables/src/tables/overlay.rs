@@ -240,6 +240,11 @@ pub struct Overlay {
     #[effect(paint)]
     #[default(DEFAULT_OVERLAY_BACKDROP)]
     pub backdrop_color: Rgba,
+    /// Optional explicit return-focus target (`DebugId::id` or `DebugId::test_id`, `""` = auto).
+    /// Consumed by shared runtime focus-unmount recovery (`[INV:focus-unmount-recovery]`) across
+    /// every host when this overlay closes or unmounts.
+    #[effect(semantics)]
+    pub return_focus_id: Str,
 }
 
-const _: () = assert!(Overlay::DESC.words() == 7);
+const _: () = assert!(Overlay::DESC.words() == 9);

@@ -2,10 +2,10 @@
 //! over `&NodeStore`, shared across `LaidOutScene` (Skia/Headless) and `WebBackend`.
 
 use nativeview_abi::NodeId;
-use nativeview_store::NodeStore;
+use nativeview_store::{NodeStore, NvTable, TableStorage};
 use nativeview_tables::interaction::{resolve_focus_visible, FocusModality};
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{DebugId, Interaction, Overlay};
 
 pub use crate::focus_query::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
@@ -16,12 +16,13 @@ use crate::focus_query::{is_open_modal, pick_modal_initial_focus, MAX_TREE_DEPTH
 
 const PRE_MODAL_STACK_CAP: usize = 8;
 
-/// Paired `(modal, saved_return_focus)` entry in [`FocusAnchor`]'s inline modal stack.
-/// Empty slots use `modal == NodeId::NULL` so no separate length field is needed.
+/// Paired `(modal, saved_return_focus, explicit_return_focus)` entry in [`FocusAnchor`]'s inline
+/// modal stack. Empty slots use `modal == NodeId::NULL` so no separate length field is needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ModalStackEntry {
     modal: NodeId,
     return_focus: NodeId,
+    explicit_return_focus: NodeId,
 }
 
 impl Default for ModalStackEntry {
@@ -30,8 +31,41 @@ impl Default for ModalStackEntry {
         Self {
             modal: NodeId::NULL,
             return_focus: NodeId::NULL,
+            explicit_return_focus: NodeId::NULL,
         }
     }
+}
+
+/// Resolves `Overlay::return_focus_id` on `modal` to a live connected node matching `DebugId::id`
+/// (preferred) or `DebugId::test_id`, skipping `modal` itself and its descendants. Zero heap
+/// allocations.
+fn resolve_overlay_return_focus(store: &NodeStore, modal: NodeId) -> Option<NodeId> {
+    let target_id = store.try_row::<Overlay>(modal)?.return_focus_id();
+    if target_id.is_empty() {
+        return None;
+    }
+    let TableStorage {
+        owners, row_count, ..
+    } = store.table_storage(DebugId::slot())?;
+    let mut test_id_fallback = None;
+    for &nid in owners.iter().take(row_count) {
+        if nid.is_null()
+            || nid == modal
+            || !store.is_connected(nid)
+            || is_within_subtree(store, nid, modal)
+        {
+            continue;
+        }
+        if let Some(d) = store.try_row::<DebugId>(nid) {
+            if d.id() == target_id {
+                return Some(nid);
+            }
+            if test_id_fallback.is_none() && d.test_id() == target_id {
+                test_id_fallback = Some(nid);
+            }
+        }
+    }
+    test_id_fallback
 }
 
 /// Snapshot of the currently focused node's structural context used to recover focus deterministically
@@ -79,13 +113,24 @@ impl FocusAnchor {
     }
 
     #[inline]
-    fn push_modal(&mut self, modal: NodeId, return_focus: Option<NodeId>) {
-        if modal.is_null() || self.modal_stack_index(modal).is_some() {
+    fn push_modal(
+        &mut self,
+        modal: NodeId,
+        return_focus: Option<NodeId>,
+        explicit_return_focus: Option<NodeId>,
+    ) {
+        if modal.is_null() {
+            return;
+        }
+        if let Some(idx) = self.modal_stack_index(modal) {
+            self.modal_stack[idx].explicit_return_focus =
+                explicit_return_focus.unwrap_or(NodeId::NULL);
             return;
         }
         let entry = ModalStackEntry {
             modal,
             return_focus: return_focus.unwrap_or(NodeId::NULL),
+            explicit_return_focus: explicit_return_focus.unwrap_or(NodeId::NULL),
         };
         if let Some(slot) = self.modal_stack.iter_mut().find(|e| e.modal.is_null()) {
             *slot = entry;
@@ -102,10 +147,11 @@ impl FocusAnchor {
         store: &NodeStore,
         oracle: &O,
         scope_root: NodeId,
-    ) -> Option<NodeId> {
+    ) -> (Option<NodeId>, Option<NodeId>) {
         let stop_len = target_modal
             .and_then(|m| self.modal_stack_index(m))
             .map_or(0, |idx| idx + 1);
+        let mut explicit = None;
         let mut returned = None;
         for idx in (stop_len..PRE_MODAL_STACK_CAP).rev() {
             let entry = self.modal_stack[idx];
@@ -113,6 +159,13 @@ impl FocusAnchor {
                 continue;
             }
             self.modal_stack[idx] = ModalStackEntry::default();
+            if explicit.is_none()
+                && !entry.explicit_return_focus.is_null()
+                && is_focusable_node(store, oracle, entry.explicit_return_focus)
+                && is_within_subtree(store, entry.explicit_return_focus, scope_root)
+            {
+                explicit = Some(entry.explicit_return_focus);
+            }
             if returned.is_none()
                 && !entry.return_focus.is_null()
                 && is_focusable_node(store, oracle, entry.return_focus)
@@ -121,7 +174,7 @@ impl FocusAnchor {
                 returned = Some(entry.return_focus);
             }
         }
-        returned
+        (explicit, returned)
     }
 
     #[inline]
@@ -141,12 +194,16 @@ impl FocusAnchor {
                 break;
             }
             self.modal_stack[idx] = ModalStackEntry::default();
-            if carried.is_none()
-                && !entry.return_focus.is_null()
-                && is_focusable_node(store, oracle, entry.return_focus)
-                && !is_within_subtree(store, entry.return_focus, exclude_subtree)
-            {
-                carried = Some(entry.return_focus);
+            if carried.is_none() {
+                for cand in [entry.explicit_return_focus, entry.return_focus] {
+                    if !cand.is_null()
+                        && is_focusable_node(store, oracle, cand)
+                        && !is_within_subtree(store, cand, exclude_subtree)
+                    {
+                        carried = Some(cand);
+                        break;
+                    }
+                }
             }
         }
         carried
@@ -191,7 +248,7 @@ pub fn snapshot_focus_anchor<O: SemanticStyleOracle + ?Sized>(
     let topmost = topmost_open_modal(store, oracle, dfs_scratch);
     anchor.active_modal = topmost;
     if let Some(m) = topmost {
-        anchor.push_modal(m, None);
+        anchor.push_modal(m, None, resolve_overlay_return_focus(store, m));
     }
 
     let Some(id) = focused else {
@@ -321,7 +378,19 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     {
         anchor.active_modal = new_modal;
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
-        let popped_return = anchor.unwind_modals_above(new_modal, store, oracle, scope_root);
+        let (popped_explicit, popped_return) =
+            anchor.unwind_modals_above(new_modal, store, oracle, scope_root);
+        // If `closed_modal` stayed mounted (`keep_mounted`), prefer its current `Overlay::return_focus_id`
+        // (so clearing `previous_focus` on the close commit takes effect immediately); if unmounted,
+        // use the `explicit_return_focus` captured on the modal stack while it was open.
+        let overlay_explicit = if store.is_live(closed_modal) && store.has::<Overlay>(closed_modal)
+        {
+            resolve_overlay_return_focus(store, closed_modal).filter(|&id| {
+                is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root)
+            })
+        } else {
+            popped_explicit
+        };
         let needs_return = prev_focus.is_none_or(|p| {
             !is_focusable_node(store, oracle, p)
                 || !is_within_subtree(store, p, scope_root)
@@ -330,6 +399,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
         if needs_return {
             let target = explicit_return_focus
                 .filter(|&id| is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root))
+                .or(overlay_explicit)
                 .or(popped_return)
                 .or_else(|| recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch));
             if let Some(next) = target {
@@ -384,7 +454,11 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
                         .filter(|&id| store.is_live(id) && !is_within_subtree(store, id, modal_id))
                 })
         };
-        anchor.push_modal(modal_id, saved_return);
+        anchor.push_modal(
+            modal_id,
+            saved_return,
+            resolve_overlay_return_focus(store, modal_id),
+        );
         anchor.active_modal = Some(modal_id);
         if let Some(cur) = current_focused
             && is_focusable_node(store, oracle, cur)
@@ -420,6 +494,9 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     }
 
     anchor.active_modal = new_modal;
+    if let Some(m) = new_modal {
+        anchor.push_modal(m, None, resolve_overlay_return_focus(store, m));
+    }
     let scope_root = new_modal.unwrap_or(NodeId::ROOT);
 
     let Some(prev_id) = prev_focus else {

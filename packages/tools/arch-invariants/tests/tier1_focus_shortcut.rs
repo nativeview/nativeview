@@ -156,6 +156,22 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
             );
         }
     }
+
+    // Single-source overlay return-focus: Dialog/Sheet return focus travels via `Overlay::return_focus_id`
+    // and shared `resolve_focus_recovery`, never via a Web-only DOM `data-nv-return-focus` branch.
+    for path in [
+        "packages/modules/web-html/web/src/overlay.rs",
+        "packages/framework/ui/src/components/overlays/dialog.rs",
+        "packages/framework/ui/src/components/overlays/sheet.rs",
+    ] {
+        let src = idx.read_text(path).expect("read overlay return-focus source");
+        for banned in ["data-nv-return-focus", "nv-return-focus", "restore_overlay_focus"] {
+            assert!(
+                !src.contains(banned),
+                "[INV:focus-unmount-recovery] {path} must not contain Web-only return-focus branch `{banned}`"
+            );
+        }
+    }
 }
 
 /// Enforces [INV:focus-visible-modality].

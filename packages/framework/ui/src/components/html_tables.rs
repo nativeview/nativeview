@@ -33,6 +33,7 @@ use crate::positioning::PositionOptions;
 pub(crate) struct OverlaySpec {
     pub layer: OverlayLayer,
     pub anchor_id: String,
+    pub return_focus_id: String,
     pub placement: OverlayPlacement,
     pub offset_px: f32,
     pub viewport_padding_px: f32,
@@ -57,12 +58,20 @@ impl OverlaySpec {
         Self {
             layer: OverlayLayer::Modal,
             anchor_id: String::new(),
+            return_focus_id: String::new(),
             placement: OverlayPlacement::Bottom,
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
             backdrop_color: Rgba::from(scrim),
         }
+    }
+
+    /// Sets the explicit return-focus target (`Overlay::return_focus_id`) honored by shared
+    /// runtime focus-unmount recovery (`[INV:focus-unmount-recovery]`) across every host.
+    pub(crate) fn with_return_focus_id(mut self, target: Option<String>) -> Self {
+        self.return_focus_id = target.unwrap_or_default();
+        self
     }
 
     /// Manual (`popover="manual"`) top-layer region: no light dismiss, never a close-request target.
@@ -74,6 +83,7 @@ impl OverlaySpec {
         Self {
             layer: OverlayLayer::Popover,
             anchor_id: String::new(),
+            return_focus_id: String::new(),
             placement: OverlayPlacement::Bottom,
             offset_px: 0.0,
             viewport_padding_px: 8.0,
@@ -109,6 +119,7 @@ impl OverlaySpec {
         Self {
             layer,
             anchor_id,
+            return_focus_id: String::new(),
             placement: opts.placement,
             offset_px: opts.offset,
             viewport_padding_px: opts.viewport_padding,
@@ -153,6 +164,7 @@ impl OverlaySpec {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
             .anchor_id(&self.anchor_id)
+            .return_focus_id(&self.return_focus_id)
             .placement(self.placement)
             .offset_px(self.offset_px)
             .viewport_padding_px(self.viewport_padding_px)

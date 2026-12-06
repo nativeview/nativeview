@@ -205,12 +205,10 @@ pub fn Dialog(
         let dialog_mod = crate::components::html_tables::html_dialog_mod(move || {
             let theme = use_theme();
             let is_open = open_copy.get();
-            let mut dialog_data = Vec::new();
-            if let Some(pf) = prev_focus_copy.get()
-                && !pf.is_empty()
-            {
-                dialog_data.push(("nv-return-focus".to_owned(), pf.into_owned()));
-            }
+            let return_focus = prev_focus_copy
+                .get()
+                .filter(|pf| !pf.is_empty())
+                .map(Cow::into_owned);
             (
                 is_open,
                 OverlaySpec::modal(
@@ -218,8 +216,9 @@ pub fn Dialog(
                     close_bd_copy.get(),
                     close_esc_copy.get(),
                     theme.scrim,
-                ),
-                dialog_data,
+                )
+                .with_return_focus_id(return_focus),
+                Vec::new(),
             )
         });
 

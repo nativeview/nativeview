@@ -244,7 +244,6 @@ export function nv_toggle_event_closed(ev) {
             let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
             let want_open = overlay_open.unwrap_or(row.data_nv_open());
             let was_opened = popover_was_opened(el);
-            let active_was_inside = !want_open && focus_within(el);
             let light_dismiss = overlay
                 .as_ref()
                 .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
@@ -260,7 +259,6 @@ export function nv_toggle_event_closed(ev) {
                 let _ = el.set_attribute("data-nv-opened", "true");
             } else if was_opened {
                 let _ = el.remove_attribute("data-nv-opened");
-                restore_overlay_focus(el, active_was_inside);
             }
         }
     }
@@ -275,72 +273,13 @@ export function nv_toggle_event_closed(ev) {
         }
     }
 
-    /// Whether the document's focused element is `el` or inside it.
-    fn focus_within(el: &web_sys::Element) -> bool {
-        el.owner_document()
-            .and_then(|d| d.active_element())
-            .is_some_and(|a| el.contains(Some(&a)))
-    }
-
     /// Whether a `[popover]` was shown by NV (or is open in the top layer).
     fn popover_was_opened(el: &web_sys::Element) -> bool {
         el.has_attribute("data-nv-opened") || el.matches(":popover-open").unwrap_or(false)
     }
 
-    /// Restores focus to the element referenced by `data-nv-return-focus` when a `<dialog>` or
-    /// `[popover]` closes or unmounts, unless focus has already intentionally moved to another
-    /// interactive element outside the overlay.
-    fn restore_overlay_focus(overlay_el: &web_sys::Element, active_was_inside: bool) {
-        let Some(target_id) = overlay_el.get_attribute("data-nv-return-focus") else {
-            return;
-        };
-        if target_id.is_empty() {
-            return;
-        }
-        let Some(doc) = overlay_el.owner_document() else {
-            return;
-        };
-        let active = doc.active_element();
-        let active_tag = active.as_ref().map(|el| el.tag_name());
-        let active_inside = active_was_inside
-            || active
-                .as_ref()
-                .is_some_and(|el| overlay_el.contains(Some(el)));
-        if !super::should_restore_focus_from_active(active_tag.as_deref(), active_inside) {
-            return;
-        }
-        let mount_root = overlay_el
-            .closest(nativeview_backend_web::document_host::MOUNT_ROOT_SELECTOR)
-            .ok()
-            .flatten();
-        let target = find_scoped_in_surface(overlay_el, &target_id).or_else(|| {
-            if !target_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-            {
-                return None;
-            }
-            let sel = format!("[data-testid=\"{target_id}\"]");
-            if let Some(ref root) = mount_root {
-                let list = root.query_selector_all(&sel).ok()?;
-                for i in 0..list.length() {
-                    if let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok())
-                        && nativeview_backend_web::owned_target(&el, root)
-                    {
-                        return Some(el);
-                    }
-                }
-                None
-            } else {
-                doc.query_selector(&sel).ok().flatten()
-            }
-        });
-        if let Some(html_el) = target.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
-            let _ = html_el.focus();
-        }
-    }
-
-    /// Closes an open `<dialog>` or `[popover]` and restores focus before its DOM node unmounts.
+    /// Closes an open `<dialog>` or `[popover]` before its DOM node unmounts. Focus return is
+    /// handled centrally by shared runtime focus-unmount recovery (`[INV:focus-unmount-recovery]`).
     pub(crate) fn cleanup_removed_overlay(el: &web_sys::Element) {
         app_sync(|| close_removed_overlay(el));
     }
@@ -349,22 +288,15 @@ export function nv_toggle_event_closed(ev) {
         track(el, None, "");
         if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
             let was_opened = dialog.open() || dialog.has_attribute("data-nv-opened");
-            let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
                 let _ = dialog.remove_attribute("data-nv-opened");
-                restore_overlay_focus(dialog.as_ref(), active_was_inside);
             }
-        } else if el.has_attribute("popover") {
-            let was_opened = popover_was_opened(el);
-            let active_was_inside = focus_within(el);
-            if was_opened {
-                nv_sync_popover_state(el, false, None);
-                let _ = el.remove_attribute("data-nv-opened");
-                restore_overlay_focus(el, active_was_inside);
-            }
+        } else if el.has_attribute("popover") && popover_was_opened(el) {
+            nv_sync_popover_state(el, false, None);
+            let _ = el.remove_attribute("data-nv-opened");
         }
     }
 
@@ -377,13 +309,11 @@ export function nv_toggle_event_closed(ev) {
         }
         if !open {
             let was_opened = dialog.open() || dialog.has_attribute("data-nv-opened");
-            let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
                 let _ = dialog.remove_attribute("data-nv-opened");
-                restore_overlay_focus(dialog.as_ref(), active_was_inside);
             }
             return;
         }
@@ -591,18 +521,6 @@ export function nv_toggle_event_closed(ev) {
     }
 }
 
-/// Returns `true` when closing `dialog` should restore focus to `data-nv-return-focus`:
-/// only when document focus is absent, fell back to `<body>`/`<html>`, or is still inside `dialog`.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) fn should_restore_focus_from_active(
-    active_tag: Option<&str>,
-    active_inside_dialog: bool,
-) -> bool {
-    active_inside_dialog
-        || active_tag
-            .is_none_or(|t| t.eq_ignore_ascii_case("BODY") || t.eq_ignore_ascii_case("HTML"))
-}
-
 /// Pure native HTML `[popover]` invoker (`auto`, `manual`, or `hint`, with no `nv.overlay`,
 /// `!data_nv_open`, never opened by NV): skip `hidePopover()` on connect so pre-hydration
 /// user-opened popovers stay open.
@@ -620,17 +538,10 @@ pub(crate) fn should_preserve_native_auto_popover(
 mod tests {
     use nativeview_web_html::PopoverMode;
 
-    use super::{should_preserve_native_auto_popover, should_restore_focus_from_active};
+    use super::should_preserve_native_auto_popover;
 
     #[test]
-    fn restore_dialog_focus_and_preserve_native_auto_popover() {
-        assert!(should_restore_focus_from_active(None, false));
-        assert!(should_restore_focus_from_active(Some("BODY"), false));
-        assert!(should_restore_focus_from_active(Some("html"), false));
-        assert!(should_restore_focus_from_active(Some("INPUT"), true));
-        assert!(!should_restore_focus_from_active(Some("INPUT"), false));
-        assert!(!should_restore_focus_from_active(Some("BUTTON"), false));
-        assert!(!should_restore_focus_from_active(Some("DIALOG"), false));
+    fn preserve_native_auto_popover() {
         assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), false, false));
         assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Manual), false, false));
         assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Hint), false, false));

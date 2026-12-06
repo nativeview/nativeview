@@ -182,12 +182,11 @@ pub fn Sheet(
         let sheet_mod = crate::components::html_tables::html_dialog_mod(move || {
             let theme = use_theme();
             let is_open = open_copy.get();
-            let mut sheet_data = vec![("sheet-side".to_owned(), side_copy.get().as_str().to_owned())];
-            if let Some(pf) = prev_focus_copy.get()
-                && !pf.is_empty()
-            {
-                sheet_data.push(("nv-return-focus".to_owned(), pf.into_owned()));
-            }
+            let sheet_data = vec![("sheet-side".to_owned(), side_copy.get().as_str().to_owned())];
+            let return_focus = prev_focus_copy
+                .get()
+                .filter(|pf| !pf.is_empty())
+                .map(Cow::into_owned);
             (
                 is_open,
                 OverlaySpec::modal(
@@ -195,7 +194,8 @@ pub fn Sheet(
                     close_bd_copy.get(),
                     close_esc_copy.get(),
                     theme.scrim,
-                ),
+                )
+                .with_return_focus_id(return_focus),
                 sheet_data,
             )
         });
@@ -580,7 +580,7 @@ mod tests {
     }
 
     #[test]
-    fn dialog_keep_mounted_clearing_previous_focus_detaches_return_focus_attr() {
+    fn dialog_keep_mounted_clearing_previous_focus_clears_overlay_return_focus_id() {
         use crate::components::overlays::Dialog;
         use nativeview_web_html::HtmlDataAttrs;
 
@@ -611,7 +611,14 @@ mod tests {
             .store()
             .find_by_test_id("km-dialog")
             .expect("dialog");
-        assert!(surface.store().has::<HtmlDataAttrs>(dlg));
+        assert!(
+            !surface.store().has::<HtmlDataAttrs>(dlg),
+            "Dialog must not attach Web-only HtmlDataAttrs for return focus"
+        );
+        assert_eq!(
+            surface.store().try_row::<Overlay>(dlg).map(|o| o.return_focus_id()),
+            Some("trigger-btn"),
+        );
 
         let clear_btn = surface
             .store()
@@ -626,9 +633,10 @@ mod tests {
             .store()
             .find_by_test_id("km-dialog")
             .expect("dialog still mounted");
-        assert!(
-            !surface.store().has::<HtmlDataAttrs>(dlg),
-            "clearing previous_focus on keep_mounted Dialog must detach HtmlDataAttrs"
+        assert_eq!(
+            surface.store().try_row::<Overlay>(dlg).map(|o| o.return_focus_id()),
+            Some(""),
+            "clearing previous_focus on keep_mounted Dialog must clear Overlay::return_focus_id"
         );
     }
 }

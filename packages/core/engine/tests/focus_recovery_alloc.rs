@@ -511,3 +511,219 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
         assert_eq!(anchor.active_modal, Some(modal_a));
     }
 }
+
+#[test]
+fn overlay_return_focus_id_restores_across_unmount_and_keep_mounted_with_zero_allocs() {
+    use nativeview_tables::tables::DebugId;
+
+    nativeview_test_support::assert_counts_only_this_thread();
+    register_core_tables();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (other_btn, id_target, test_id_target, dlg_unmount, dlg_btn, dlg_km, dlg_km_btn) = {
+        let mut tx = store.tx();
+        let other_btn = tx.create();
+        let id_target = tx.create();
+        let test_id_target = tx.create();
+        let dlg_unmount = tx.create();
+        let dlg_btn = tx.create();
+        let dlg_km = tx.create();
+        let dlg_km_btn = tx.create();
+
+        for n in [other_btn, id_target, test_id_target, dlg_btn, dlg_km_btn] {
+            tx.edit::<Interaction>(n).focusable(true).tab_index(Some(0));
+        }
+        tx.edit::<DebugId>(id_target).id("search-trigger");
+        tx.edit::<DebugId>(test_id_target).test_id("drawer-toggle");
+
+        tx.edit::<Overlay>(dlg_unmount)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN)
+            .return_focus_id("search-trigger");
+        tx.set_children(dlg_unmount, &[dlg_btn]);
+
+        tx.edit::<Overlay>(dlg_km)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY)
+            .return_focus_id("drawer-toggle");
+        tx.set_children(dlg_km, &[dlg_km_btn]);
+
+        tx.set_children(
+            NodeId::ROOT,
+            &[other_btn, id_target, test_id_target, dlg_unmount, dlg_km],
+        );
+        tx.commit_into(&mut changes);
+        (
+            other_btn,
+            id_target,
+            test_id_target,
+            dlg_unmount,
+            dlg_btn,
+            dlg_km,
+            dlg_km_btn,
+        )
+    };
+
+    let mut anchor = FocusAnchor::default();
+    let mut scratch = Vec::with_capacity(32);
+
+    // 1. Open modal while `other_btn` was focused -> modal enters `dlg_btn`, records explicit target.
+    snapshot_focus_anchor(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        Some(other_btn),
+        FocusModality::Keyboard,
+        &mut scratch,
+    );
+    // Re-open transition from closed state:
+    anchor.clear();
+    snapshot_focus_anchor(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        Some(other_btn),
+        FocusModality::Keyboard,
+        &mut scratch,
+    );
+    assert_eq!(anchor.active_modal, Some(dlg_unmount));
+
+    // Unmount `dlg_unmount` completely (like `Show(open)`): must recover to `id_target`
+    // (`DebugId::id == "search-trigger"`), NOT `other_btn`, with 0 heap allocations.
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[other_btn, id_target, test_id_target, dlg_km]);
+        tx.remove(dlg_btn);
+        tx.remove(dlg_unmount);
+        tx.commit_into(&mut changes);
+    }
+    let (res_unmount, allocs_unmount) = count_allocs(|| {
+        resolve_focus_recovery(
+            &store,
+            &StaticSemanticOracle,
+            &mut anchor,
+            FocusModality::Keyboard,
+            Some(dlg_btn),
+            None,
+            &mut scratch,
+        )
+    });
+    assert_eq!(allocs_unmount, 0, "unmount return-focus must allocate 0 bytes");
+    assert_eq!(
+        res_unmount,
+        FocusRecoveryResult::Moved {
+            previous: Some(dlg_btn),
+            next: id_target,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        }
+    );
+
+    // 2. Open `keep_mounted` modal (`return_focus_id == "drawer-toggle"` matching `DebugId::test_id`)
+    // while `other_btn` is focused.
+    snapshot_focus_anchor(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        Some(other_btn),
+        FocusModality::Keyboard,
+        &mut scratch,
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(dlg_km).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r_open = resolve_focus_recovery(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        FocusModality::Keyboard,
+        Some(other_btn),
+        None,
+        &mut scratch,
+    );
+    assert!(matches!(r_open, FocusRecoveryResult::Moved { next, .. } if next == dlg_km_btn));
+
+    // Close `dlg_km` -> must restore to `test_id_target` with 0 heap allocations.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(dlg_km).options(OverlayFlags::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    let (res_km, allocs_km) = count_allocs(|| {
+        resolve_focus_recovery(
+            &store,
+            &StaticSemanticOracle,
+            &mut anchor,
+            FocusModality::Keyboard,
+            Some(dlg_km_btn),
+            None,
+            &mut scratch,
+        )
+    });
+    assert_eq!(allocs_km, 0, "keep_mounted return-focus must allocate 0 bytes");
+    assert_eq!(
+        res_km,
+        FocusRecoveryResult::Moved {
+            previous: Some(dlg_km_btn),
+            next: test_id_target,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        }
+    );
+
+    // 3. Re-open `dlg_km`, then clear `return_focus_id` on the same close commit -> must fall back
+    // to the saved pre-modal focused node (`test_id_target` was focused when reopened? Let's focus `other_btn` first).
+    snapshot_focus_anchor(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        Some(other_btn),
+        FocusModality::Keyboard,
+        &mut scratch,
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(dlg_km)
+            .options(OverlayFlags::OPEN)
+            .return_focus_id("drawer-toggle");
+        tx.commit_into(&mut changes);
+    }
+    let _ = resolve_focus_recovery(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        FocusModality::Keyboard,
+        Some(other_btn),
+        None,
+        &mut scratch,
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(dlg_km)
+            .options(OverlayFlags::EMPTY)
+            .return_focus_id("");
+        tx.commit_into(&mut changes);
+    }
+    let res_cleared = resolve_focus_recovery(
+        &store,
+        &StaticSemanticOracle,
+        &mut anchor,
+        FocusModality::Keyboard,
+        Some(dlg_km_btn),
+        None,
+        &mut scratch,
+    );
+    assert_eq!(
+        res_cleared,
+        FocusRecoveryResult::Moved {
+            previous: Some(dlg_km_btn),
+            next: other_btn,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        },
+        "clearing return_focus_id on close must fall back to saved pre-modal focus"
+    );
+}
